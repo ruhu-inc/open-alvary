@@ -28,7 +28,7 @@ def _measured(store, work):
     source = next(s for s in held.sources if s.id == work)
     texts = sorted((v for v in held.versions if v.source_id == work), key=lambda v: v.id)
     nodes = {v.id: [n for n in held.structure if n.version_id == v.id] for v in texts}
-    return {v.id: (v, record_page.largest_answer(v, texts, nodes[v.id], source.language)) for v in texts}
+    return {v.id: (v, record_page.largest_answer(v, texts, nodes[v.id], source)) for v in texts}
 
 
 def test_a_texts_measure_is_the_largest_answer_the_site_sends_holding_it(tmp_path):

@@ -602,7 +602,9 @@ class LegacyCatalogue:
         if version.content_hash != chosen.content_hash or not decide(rights, version, now=self.now).full_text:
             raise PublicUnavailable("Version policy changed during lookup")
         page = self._version_page(source, rights, [version], None, False)
-        return reader.answer(page.items[0], page.structure, texts, matched, missed)
+        return reader.answer(
+            page.items[0], page.structure, texts, matched, missed, languages=reader.stated(source)
+        )
 
     def still_served(self, source_id, version_id=None, content_hash=None) -> bool:
         """The check before a text is sent (REL-01), reading no text: the source is still public (else

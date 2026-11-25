@@ -231,11 +231,45 @@ def test_a_record_with_no_public_text_has_an_empty_reading(tmp_path):
         "missed": None,
         "nodes": [],
         "notice": "No version has passed both rights and content review.",
+        "language_rule": None,
+        "editions": [],
     }
     # Asking for a language changes nothing: there is no line to show for a text that is not there.
     assert client.get(f"/site/v1/sources/{records[0]['id']}/text?language=fr").json() == page
     missing = client.get("/site/v1/sources/no-such-record/text")
     assert missing.status_code == 404 and missing.json()["code"] == "unavailable"
+
+
+def test_each_text_of_a_record_says_what_the_record_states_about_its_languages(tmp_path):
+    client = _client(tmp_path)
+    # The invented law states that its Kinyarwanda version prevails and what each version is worth.
+    # Every answer says so in the same words, whichever text it holds and however it was chosen: the
+    # text opened is never what makes a version prevail.
+    asked = ("", "?language=en", "?language=fr", "?language=rw", "?language=pt", "?version=ver-gone")
+    answers = [client.get(LAW + "/text" + query).json() for query in asked]
+    assert {a["text"]["language"] for a in answers} == {"en", "fr", "rw"}
+    for page in answers:
+        assert page["schema"] == "reader-1"  # two added fields, the same contract (PRD-04)
+        assert page["language_rule"] == {
+            "rule": "Where the versions of this invented law differ, the Kinyarwanda version prevails.",
+            "prevails": "rw",
+            "provision": "Article 4",
+        }
+        assert page["editions"] == [
+            {"language": "en", "authority": "official_translation"},
+            {"language": "fr", "authority": "official_translation"},
+            {"language": "rw", "authority": "authoritative"},
+        ]
+    # The second law's rule names a language it has no public text in; the answer says both things as
+    # they are, and no version's authority, which its record does not state.
+    long = client.get(f"/site/v1/sources/{record_page_local.LONG_ID}/text").json()
+    assert long["language_rule"]["prevails"] == "rw" and long["editions"] == []
+    assert [listed["language"] for listed in long["texts"]] == ["en"]
+    # A record that states nothing: nothing, though it has a text and a language of its own.
+    plain = client.get(f"/site/v1/sources/{record_page_local.PLAIN_ID}/text").json()
+    assert plain["text"]["language"] == "en" and plain["language_rule"] is None and plain["editions"] == []
+    # The record's own answer is unchanged: these are said with the texts, not on the record.
+    assert not {"language_rule", "editions"} & set(client.get(LAW).json())
 
 
 def test_the_second_law_has_a_long_printed_contents_and_a_table_inside_an_article(tmp_path):

@@ -473,9 +473,99 @@ export function layoutText(text: string, nodes: TextNode[]): Laid {
 }
 
 // A long Contents entry, cut at a word.
-function shortened(label: string): string {
-  if (label.length <= ENTRY_LIMIT) return label;
-  const head = label.slice(0, ENTRY_LIMIT);
+function shortened(label: string, limit = ENTRY_LIMIT): string {
+  if (label.length <= limit) return label;
+  const head = label.slice(0, limit);
   const space = head.lastIndexOf(" ");
-  return (space > ENTRY_LIMIT / 2 ? head.slice(0, space) : head) + "…";
+  return (space > limit / 2 ? head.slice(0, space) : head) + "…";
+}
+
+// What the record states about its languages (PRD-10), as `reader-1` sends it: its own rule where
+// its language versions differ, when it states one, and what each language version is worth as law,
+// where it states that.
+export type LanguageRule = {
+  rule: string;
+  prevails?: string | null; // the language whose version prevails, when the rule names one
+  provision?: string | null; // where the rule is stated: "Article 42"
+};
+export type Edition = { language: string; authority: string };
+
+// The rule's own words are shown only where it names no language, cut at a word past this length.
+const RULE_LIMIT = 400;
+// Each authority a record can state, in the order the page says them: for one language, for several.
+const AUTHORITIES: [string, string, string][] = [
+  ["authoritative", "is the authoritative text", "are the authoritative texts"],
+  [
+    "equally_authentic",
+    "is one of several equally authentic texts",
+    "are equally authentic",
+  ],
+  [
+    "official_translation",
+    "is an official translation",
+    "are official translations",
+  ],
+  [
+    "unofficial_translation",
+    "is an unofficial translation",
+    "are unofficial translations",
+  ],
+  [
+    "machine_translation",
+    "is a machine translation",
+    "are machine translations",
+  ],
+];
+
+// The same language, whatever its case; "rw" is also the language of a text in "rw-RW".
+function speaks(tag: string | null | undefined, language: string): boolean {
+  const have = (tag ?? "").toLowerCase();
+  const want = language.toLowerCase();
+  return have === want || have.startsWith(want + "-");
+}
+
+// The sentences the record page shows under its language switch: the record's own statements in
+// the record's terms, and none where it states nothing. Nothing here looks at the text that is open,
+// so the page can never present the language it opens as the one that prevails; and "prevails" is
+// said only where the record's rule names the language, never worked out from an authority.
+// `languages` are the languages of the record's public texts; `name` gives a language's name, or
+// null where the site has none, and its code is shown then, as the switch shows it.
+export function languageStatement(
+  rule: LanguageRule | null | undefined,
+  editions: Edition[] | null | undefined,
+  languages: (string | null | undefined)[],
+  name: (code: string) => string | null,
+): string[] {
+  const named = (code: string) => name(code) ?? code;
+  const said: string[] = [];
+  if (rule?.rule) {
+    const where = rule.provision ? ` (${rule.provision})` : "";
+    if (rule.prevails) {
+      const prevails = rule.prevails;
+      said.push(
+        `Where the language versions differ, the ${named(prevails)} version prevails${where}.`,
+      );
+      if (!languages.some((language) => speaks(language, prevails)))
+        said.push(`This record has no ${named(prevails)} text.`);
+    } else
+      said.push(
+        `On differences between the language versions, this record states: “${shortened(rule.rule, RULE_LIMIT)}”${where}`,
+      );
+  }
+  for (const [authority, one, several] of AUTHORITIES) {
+    const of = (editions ?? [])
+      .filter((edition) => edition.authority === authority)
+      .map((edition) => named(edition.language));
+    if (!of.length) continue;
+    const listed =
+      of.length === 1
+        ? of[0]
+        : of.slice(0, -1).join(", ") + " and " + of[of.length - 1];
+    said.push(
+      of.length === 1
+        ? `The ${listed} version ${one}.`
+        : `The ${listed} versions ${several}.`,
+    );
+  }
+  return said;
 }

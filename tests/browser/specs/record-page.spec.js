@@ -31,6 +31,10 @@ test.afterEach(async ({ page }) => {
 const text = (page) => page.locator(".pub-text");
 const languages = (page) => page.getByRole("navigation", { name: "Language versions" });
 const contents = (page) => page.getByRole("navigation", { name: "Contents" });
+// What the record states about its languages (PRD-10), under the switch.
+const stated = (page) => page.locator(".pub-reader .pub-language-statement");
+const sideways = (page) =>
+  page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 
 /** The record's texts as the data path serves them one at a time, by language: what the page is compared with. */
 async function served(page, source) {
@@ -84,6 +88,34 @@ test.describe("a published law in three languages", () => {
     await expect(page.locator(".pub-reader .hash")).toHaveText("SHA-256 " + versions.fr.content_hash);
     expect(await text(page).evaluate((element) => element.textContent)).toBe(versions.fr.canonical_text);
     await expect(contents(page).getByRole("link").first()).toHaveText("CHAPITRE PREMIER: DISPOSITIONS GÉNÉRALES");
+  });
+
+  test("says under the switch what the record states about its languages, the same whichever text is open @smoke", async ({ page }) => {
+    const words =
+      "Where the language versions differ, the Ikinyarwanda version prevails (Article 4). " +
+      "The Ikinyarwanda version is the authoritative text. " +
+      "The English and Français versions are official translations.";
+    // Opened in English by a link: the page does not call the text it opens the one that prevails.
+    await page.goto(LAW + "?lang=en");
+    await expect(languages(page).locator("[aria-current]")).toHaveText("English");
+    await expect(stated(page)).toHaveText(words);
+    // Between the switch and the text.
+    expect(await top(stated(page))).toBeGreaterThan(await top(languages(page)));
+    expect(await top(stated(page))).toBeLessThan(await top(text(page)));
+    // The record's statement, not the open text's: it stays as it is through every switch.
+    for (const language of ["Français", "Ikinyarwanda", "English"]) {
+      await languages(page).getByRole("link", { name: language }).click();
+      await expect(languages(page).locator("[aria-current]")).toHaveText(language);
+      await expect(stated(page)).toHaveText(words);
+    }
+    // Opened with nothing asked for, in the record's own language: the same words again.
+    await page.goto(LAW);
+    await expect(languages(page).locator("[aria-current]")).toHaveText("Ikinyarwanda");
+    await expect(stated(page)).toHaveText(words);
+    // On a phone it wraps under the switch and nothing scrolls sideways.
+    await page.setViewportSize({ width: 375, height: 740 });
+    await expect(stated(page)).toBeVisible();
+    expect(await sideways(page)).toBeLessThanOrEqual(0);
   });
 
   test("is fetched one text at a time: the switch fetches the next, once @smoke", async ({ page }) => {
@@ -329,10 +361,8 @@ test.describe("a published law in three languages", () => {
     for (const language of ["English", "Français", "Ikinyarwanda"]) {
       await languages(page).getByRole("link", { name: language }).click();
       await expect(languages(page).locator("[aria-current]")).toHaveText(language);
-      const sideways = await page.evaluate(
-        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-      );
-      expect(sideways, language).toBeLessThanOrEqual(0);
+      await expect(stated(page)).toBeVisible();
+      expect(await sideways(page), language).toBeLessThanOrEqual(0);
     }
   });
 
@@ -357,6 +387,15 @@ test.describe("a longer law in one language", () => {
     // One text: nothing to switch between.
     await expect(languages(page)).toHaveCount(0);
     await expect(contents(page).getByRole("link")).toHaveCount(14);
+    // What its record states is said all the same, where the switch would be: the version that
+    // prevails is one this record has no text of, and the English text it opens is not called it.
+    await expect(text(page)).toHaveAttribute("lang", "en");
+    await expect(stated(page)).toHaveText(
+      "Where the language versions differ, the Ikinyarwanda version prevails (Article 14). " +
+        "This record has no Ikinyarwanda text.",
+    );
+    expect(await top(stated(page))).toBeGreaterThan(await top(page.locator(".pub-reader .copy-note")));
+    expect(await top(stated(page))).toBeLessThan(await top(text(page)));
 
     const printed = page.locator("details.pub-printed-contents");
     const summary = printed.locator("summary");
@@ -401,6 +440,9 @@ test.describe("a published text with no structure", () => {
     await expect(contents(page)).toHaveCount(0);
     await expect(languages(page)).toHaveCount(0);
     await expect(page.locator(".pub-text")).toHaveCount(0);
+    // Its record states nothing about its languages, and the page says nothing: no line, no space.
+    await expect(stated(page)).toHaveCount(0);
+    await expect(page.locator(".pub-reader")).not.toContainText("language versions");
   });
 });
 

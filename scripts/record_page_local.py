@@ -7,11 +7,13 @@ website's own data path (``/site/v1``, the real one) over a small database that 
 - ``rw-law-000-2099``: an invented Rwandan law, not legislation, in Kinyarwanda, English and French. Its
   structure is made by the structure rules that Rwandan laws are published with (``rw-law-1``), from
   units as a reviewer leaves them: a printed table of contents, two chapters, a division and four
-  articles in each language.
+  articles in each language. Its record states that the Kinyarwanda version prevails, and what each
+  version is worth as law (PRD-10); the page opens it in the record's own language whatever that says.
 - ``rw-law-001-2099``: a second invented law, in English only, with fourteen articles, so that its printed
-  table of contents is long enough to be folded away, and a table inside an article.
+  table of contents is long enough to be folded away, and a table inside an article. Its record states
+  that a version it has no text of prevails.
 - ``ng-foi-act-2011``: the catalogue's record with one invented text and no structure, as texts were
-  published before they had any.
+  published before they had any. Its record states nothing about its languages.
 
 Nothing here reads a secret or calls another machine.
 
@@ -39,11 +41,14 @@ from api.store import Store, metadata
 from schema.models import (
     Authority,
     Corpus,
+    Edition,
     Jurisdiction,
     Language,
+    LanguageRule,
     RightsRecord,
     Source,
     SourceVersion,
+    StatedEvidence,
     StructureNode,
 )
 from workbench.serialize import serialize
@@ -142,6 +147,40 @@ LAW = {
     ],
 }
 LONG_ARTICLES = 14
+
+
+def _rule(words: str, provision: str) -> LanguageRule:
+    """An invented law's rule that its Kinyarwanda version prevails, as a reviewed record states one."""
+    return LanguageRule(
+        status="stated",
+        rule=words,
+        prevails="rw",
+        provision=provision,
+        evidence=StatedEvidence(source="document", page=1, quote=words),
+    )
+
+
+# What each invented law's record states about its languages (PRD-10): the rule where its versions
+# differ, and each version's authority. The first has all three texts; the second has no text in the
+# language that prevails, and states no version's authority.
+STATED = {
+    LAW_ID: (
+        _rule(
+            "Where the versions of this invented law differ, the Kinyarwanda version prevails.", "Article 4"
+        ),
+        [
+            Edition(language="rw", authority="authoritative"),
+            Edition(language="en", authority="official_translation"),
+            Edition(language="fr", authority="official_translation"),
+        ],
+    ),
+    LONG_ID: (
+        _rule(
+            "Where the versions of this invented list differ, the Kinyarwanda version prevails.", "Article 14"
+        ),
+        [],
+    ),
+}
 
 
 def long_law() -> list[dict]:
@@ -307,6 +346,8 @@ def corpus() -> Corpus:
                 language=language,
                 summary="An invented text for testing the record page. It is not legislation.",
                 year=2099,
+                language_rule=STATED[source_id][0],
+                editions=STATED[source_id][1],
             )
         )
         digests = []

@@ -1760,11 +1760,11 @@ def _largest_answers(store) -> dict[str, int]:
     from operations import record_page
 
     held = store.load()
-    languages = {s.id: s.language for s in held.sources}
+    records = {s.id: s for s in held.sources}
     sizes = {}
     for text in held.versions:
         nodes = [n for n in held.structure if n.version_id == text.id]
-        sizes[text.source_id] = record_page.largest_answer(text, [text], nodes, languages[text.source_id])
+        sizes[text.source_id] = record_page.largest_answer(text, [text], nodes, records[text.source_id])
     return sizes
 
 

@@ -5,8 +5,8 @@ by a copy of these rules in JavaScript; the cases marked "as the page's tests" h
 from datetime import UTC, date, datetime
 from types import SimpleNamespace
 
-from api.reader import listed, reader_nodes, reader_text
-from schema.models import NodeKind
+from api.reader import answer, listed, reader_nodes, reader_text, stated
+from schema.models import Edition, LanguageRule, NodeKind, StatedEvidence
 from schema.public import TextDetails
 
 DAY = datetime(2026, 11, 25, tzinfo=UTC)
@@ -91,6 +91,75 @@ def test_the_records_texts_are_listed_by_language_then_latest_first_without_thei
         "effective_from": "2020-01-01",
         "retrieved_at": "2026-11-25T00:00:00Z",
     }
+
+
+PRINTED = StatedEvidence(source="document", page=3, quote="the Kinyarwanda version prevails")
+
+
+def record(rule=None, editions=()):
+    return SimpleNamespace(language_rule=rule, editions=list(editions))
+
+
+def test_what_the_record_states_about_its_languages_is_sent_as_stated_and_never_worked_out():
+    # A rule that names the language that prevails, and where it is stated. Where that is shown (the
+    # page, the printed words) is not sent: the page does not show it.
+    prevails = LanguageRule(
+        status="stated",
+        rule="Where the versions differ, the Kinyarwanda version prevails.",
+        prevails="rw",
+        provision="Article 9",
+        evidence=PRINTED,
+    )
+    assert stated(record(prevails)) == {
+        "language_rule": {
+            "rule": "Where the versions differ, the Kinyarwanda version prevails.",
+            "prevails": "rw",
+            "provision": "Article 9",
+        },
+        "editions": [],
+    }
+    # A rule that names none, such as equal authenticity: its words, and no language.
+    equal = LanguageRule(status="stated", rule="The versions are equally authentic.", evidence=PRINTED)
+    assert stated(record(equal))["language_rule"] == {"rule": "The versions are equally authentic."}
+    # The reviewed copy states none, none applies, or nothing is recorded: nothing is sent, and the
+    # three are not told apart, since the page says nothing in each.
+    for silent in (LanguageRule(status="not_stated"), LanguageRule(status="not_applicable"), None):
+        assert stated(record(silent)) == {"language_rule": None, "editions": []}
+    # Each version's authority where the record states it, by language code whatever its case; a
+    # language listed twice is read once, the first, as the keyed API reads it. No authority makes a
+    # rule: a version recorded as authoritative is not said to prevail.
+    editions = [
+        Edition(language="rw", authority="authoritative", evidence=PRINTED),
+        Edition(language="FR", authority="official_translation"),
+        Edition(language="en", authority="official_translation"),
+        Edition(language="fr", authority="unofficial_translation"),
+    ]
+    assert stated(record(None, editions)) == {
+        "language_rule": None,
+        "editions": [
+            {"language": "en", "authority": "official_translation"},
+            {"language": "FR", "authority": "official_translation"},
+            {"language": "rw", "authority": "authoritative"},
+        ],
+    }
+    both = stated(record(prevails, editions))
+    assert both["language_rule"]["prevails"] == "rw" and len(both["editions"]) == 3
+
+
+def test_the_answer_carries_what_the_record_states_only_with_a_text():
+    said = stated(record(None, [Edition(language="en", authority="equally_authentic")]))
+    version = SimpleNamespace(
+        canonical_text="Text\n",
+        model_dump=lambda **_: {"id": "ver-en", "language": "en", "content_hash": "a" * 64},
+    )
+    with_text = answer(version, (), [text("ver-en", "en")], "default", [], languages=said)
+    assert with_text["editions"] == said["editions"] and with_text["language_rule"] is None
+    # An answer made without them says the record states nothing, in the same two fields.
+    plain = answer(version, (), [text("ver-en", "en")], "default", [])
+    assert plain["language_rule"] is None and plain["editions"] == []
+    # No public text: there is no reader to say it in, whatever the record states.
+    none = answer(None, (), [], None, None, "No text.", languages=said)
+    assert none["language_rule"] is None and none["editions"] == [] and none["text"] is None
 
 
 def node(kind, locator, start, end, parent=None, order=0, **more):

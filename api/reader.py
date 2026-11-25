@@ -153,12 +153,35 @@ def reader_nodes(nodes: Sequence) -> list[dict] | None:
     return out
 
 
-def answer(version, nodes: Sequence, texts: Sequence, matched, missed, notice=None) -> dict:
+def stated(source) -> dict:
+    """What the record states about its languages, as the page says it (PRD-10): its own rule where its
+    language versions differ, only when it states one, and each language edition's authority, only where
+    it states that. Never worked out from the text opened, the record's own language or which texts are
+    public. Where they are stated (the evidence) stays on the keyed API: the page does not show it."""
+    rule, said = source.language_rule, None
+    if rule is not None and rule.status == "stated":
+        said = {"rule": rule.rule}
+        for name in ("prevails", "provision"):
+            if value := getattr(rule, name):
+                said[name] = value
+    editions: dict[str, dict] = {}
+    for edition in source.editions:  # the first of a language, as the keyed API reads them
+        editions.setdefault(
+            edition.language.casefold(), {"language": edition.language, "authority": edition.authority}
+        )
+    return {"language_rule": said, "editions": [editions[language] for language in sorted(editions)]}
+
+
+NOTHING_STATED = {"language_rule": None, "editions": []}
+
+
+def answer(version, nodes: Sequence, texts: Sequence, matched, missed, notice=None, languages=None) -> dict:
     """The ``reader-1`` answer: ``version`` with its ``nodes``, or no text. ``texts`` are the record's
-    public texts' details."""
+    public texts' details; ``languages`` is what the record states about them (``stated``), sent only
+    with a text, since without one there is no reader to say it in."""
     shown = {"schema": SCHEMA, "modes": ["reading"], "text": None, "texts": listed(texts)}
     if version is None:
-        return {**shown, "matched": None, "missed": None, "nodes": [], "notice": notice}
+        return {**shown, "matched": None, "missed": None, "nodes": [], "notice": notice, **NOTHING_STATED}
     details = version.model_dump(
         mode="json", include={"id", "language", "content_hash", "effective_from", "retrieved_at"}
     )
@@ -170,4 +193,5 @@ def answer(version, nodes: Sequence, texts: Sequence, matched, missed, notice=No
         "canonical_text": version.canonical_text,
         "nodes": reader_nodes(nodes) or [],
         "notice": None,
+        **(languages or NOTHING_STATED),
     }

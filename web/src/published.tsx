@@ -6,6 +6,10 @@
 // chooses the text to open (the one a link names, else the record's own language) and says what a
 // link asked for that the record does not have. The switch fetches another text when it is asked
 // for. Every state a reader can meet is named here; none shows a status number alone.
+//
+// Under the switch the page says what the record itself states about its languages (which version
+// prevails where they differ, what each is worth as law), and nothing where it states nothing. That
+// comes with every text and is the same for each: the text opened is only what is shown first.
 
 import {
   useEffect,
@@ -18,9 +22,12 @@ import {
 import { ChevronDown } from "lucide-react";
 import {
   foldsAway,
+  languageStatement,
   layoutText,
   nodesFor,
+  type Edition,
   type Laid,
+  type LanguageRule,
   type Piece,
   type TextNode,
   type TextVersion,
@@ -52,6 +59,9 @@ type ReaderAnswer = {
   missed: Missed | null;
   canonical_text?: string;
   nodes: TextNode[];
+  // What the record states about its languages (PRD-10); absent from an answer made before them.
+  language_rule?: LanguageRule | null;
+  editions?: Edition[];
 };
 
 export type Reading = {
@@ -61,6 +71,7 @@ export type Reading = {
   pending: string | null; // the text being fetched, by its ID, while the one before it stays shown
   failed: boolean; // the text last asked for could not be fetched
   line: string | null; // what the link asked for that the record does not have
+  stated: string[]; // what the record states about its languages; empty where it states nothing
   choose: (text: ListedText) => void;
 };
 
@@ -299,6 +310,12 @@ export function useReading(source: string): {
             pending: mine.pending ?? null,
             failed: Boolean(mine.failed),
             line: mine.line ?? null,
+            stated: languageStatement(
+              answer.language_rule,
+              answer.editions,
+              answer.texts.map((listed) => listed.language),
+              languageName,
+            ),
             choose: (next) => {
               if (next.id === text.id && !mine.failed) return;
               // The line belonged to the link that was opened: it goes with the first choice.
@@ -520,6 +537,14 @@ export function TextLanguages({ reading }: { reading: Reading }) {
       ) : null}
     </nav>
   );
+}
+
+// What the record states about its languages: which version prevails where they differ, and what
+// each is worth as law. It is the record's statement, the same whichever text is open; a record that
+// states nothing shows nothing. Under the switch, or in its place where there is one text and so none.
+export function TextLanguageStatement({ reading }: { reading: Reading }) {
+  if (!reading.stated.length) return null;
+  return <p className="pub-language-statement">{reading.stated.join(" ")}</p>;
 }
 
 const CELL_STATES: Record<string, string> = {

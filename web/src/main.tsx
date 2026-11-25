@@ -47,7 +47,14 @@ import {
   type Source,
 } from "./site";
 import { RootBoundary } from "./safe";
-import { PublishedText, TextContents, TextLanguages, TextProblem, useReading } from "./published";
+import {
+  PublishedText,
+  TextContents,
+  TextLanguages,
+  TextLanguageStatement,
+  TextProblem,
+  useReading,
+} from "./published";
 import { LiveStatsBlock } from "./livestats";
 
 // The documentation loads only when a /docs page is opened.
@@ -838,6 +845,7 @@ function Reader({ id }: { id: string }) {
                 </p>
               ) : null}
               <TextLanguages reading={reading} />
+              <TextLanguageStatement reading={reading} />
               <PublishedText reading={reading} />
               <p className="hash">SHA-256 {reading.version.content_hash}</p>
             </article>

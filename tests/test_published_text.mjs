@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import {
   byteLength,
   foldsAway,
+  languageStatement,
   layoutText,
   nodesFor,
 } from "../web/src/published-text.ts";
@@ -510,5 +511,101 @@ describe("nodes as the data path sends them", () => {
     const [entry] = laid.contents;
     assert.ok(entry.label.length <= 141 && entry.label.endsWith("…") && entry.label.startsWith("2. Interpretation of the words"));
     assert.ok(!entry.label.slice(0, -1).endsWith(" "));
+  });
+});
+
+// What the record states about its languages (PRD-10): the sentences under the language switch.
+describe("what the record states about its languages", () => {
+  // The names the switch shows; a language the site has no name for is shown by its code.
+  const NAMES = { rw: "Ikinyarwanda", en: "English", fr: "Français" };
+  const name = (code) => NAMES[code.toLowerCase()] ?? null;
+  const said = (rule, editions, languages = ["en", "fr", "rw"]) => languageStatement(rule, editions, languages, name);
+  const edition = (language, authority) => ({ language, authority });
+
+  it("says nothing where the record states nothing", () => {
+    assert.deepEqual(said(null, []), []);
+    assert.deepEqual(said(undefined, undefined), []); // an answer made before the two fields
+    assert.deepEqual(said(null, [], ["en"]), []);
+  });
+
+  it("says a version prevails only where the rule names it, and where the rule is stated", () => {
+    const rule = { rule: "The Kinyarwanda version prevails.", prevails: "rw", provision: "Constitution, article 96" };
+    assert.deepEqual(said(rule, []), [
+      "Where the language versions differ, the Ikinyarwanda version prevails (Constitution, article 96).",
+    ]);
+    assert.deepEqual(said({ rule: "x", prevails: "RW" }, []), [
+      "Where the language versions differ, the Ikinyarwanda version prevails.",
+    ]);
+    // A version recorded as authoritative is called that; no authority is turned into "prevails".
+    const authority = said(null, [edition("rw", "authoritative")]);
+    assert.deepEqual(authority, ["The Ikinyarwanda version is the authoritative text."]);
+    assert.ok(!authority.join(" ").includes("prevails"));
+  });
+
+  it("says so when the record has no public text in the language that prevails", () => {
+    const rule = { rule: "x", prevails: "rw" };
+    assert.deepEqual(said(rule, [], ["en"]), [
+      "Where the language versions differ, the Ikinyarwanda version prevails.",
+      "This record has no Ikinyarwanda text.",
+    ]);
+    // A text in a regional form of the language is a text in it.
+    assert.equal(said(rule, [], ["en", "rw-RW"]).length, 1);
+    assert.equal(said(rule, [], [null]).length, 2);
+  });
+
+  it("gives the rule's own words where it names no language, cut at a word when long", () => {
+    assert.deepEqual(said({ rule: "The versions are equally authentic.", provision: "Article 9" }, []), [
+      "On differences between the language versions, this record states: “The versions are equally authentic.” (Article 9)",
+    ]);
+    const long = "The language in which the law was adopted prevails. ".repeat(12).trim();
+    const [sentence] = said({ rule: long }, []);
+    const words = sentence.slice(sentence.indexOf("“") + 1, sentence.lastIndexOf("”"));
+    assert.ok(words.length <= 401 && words.endsWith("…") && long.startsWith(words.slice(0, -1)));
+    assert.ok(!words.slice(0, -1).endsWith(" "));
+  });
+
+  it("says each authority the record states, for one language and for several, in a fixed order", () => {
+    assert.deepEqual(
+      said({ rule: "x", prevails: "rw", provision: "Article 4" }, [
+        edition("en", "official_translation"),
+        edition("fr", "official_translation"),
+        edition("rw", "authoritative"),
+      ]),
+      [
+        "Where the language versions differ, the Ikinyarwanda version prevails (Article 4).",
+        "The Ikinyarwanda version is the authoritative text.",
+        "The English and Français versions are official translations.",
+      ],
+    );
+    assert.deepEqual(said(null, [edition("en", "equally_authentic"), edition("fr", "equally_authentic")]), [
+      "The English and Français versions are equally authentic.",
+    ]);
+    assert.deepEqual(said(null, [edition("en", "equally_authentic")]), [
+      "The English version is one of several equally authentic texts.",
+    ]);
+    assert.deepEqual(
+      said(null, [
+        edition("en", "authoritative"),
+        edition("fr", "authoritative"),
+        edition("rw", "official_translation"),
+        edition("sw", "unofficial_translation"),
+        edition("pt", "machine_translation"),
+      ]),
+      [
+        "The English and Français versions are the authoritative texts.",
+        "The Ikinyarwanda version is an official translation.",
+        "The sw version is an unofficial translation.",
+        "The pt version is a machine translation.",
+      ],
+    );
+    assert.deepEqual(
+      said(null, ["en", "fr", "rw"].map((language) => edition(language, "unofficial_translation"))),
+      ["The English, Français and Ikinyarwanda versions are unofficial translations."],
+    );
+    assert.deepEqual(said(null, [edition("en", "machine_translation"), edition("fr", "machine_translation")]), [
+      "The English and Français versions are machine translations.",
+    ]);
+    // An authority the page does not know is not put into words.
+    assert.deepEqual(said(null, [edition("en", "something_new")]), []);
   });
 });

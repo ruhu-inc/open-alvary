@@ -51,18 +51,20 @@ class Unshown:
         return f"its answer is up to {self.size:,} bytes; the page reads at most {site.MAX_TEXT_BYTES:,}"
 
 
-def largest_answer(text, texts, nodes, record_language) -> int:
+def largest_answer(text, texts, nodes, record) -> int:
     """The bytes of the largest answer the site gives that holds ``text``, over every way of asking that
     opens it: by its ID, by its language, or as the record's first text, with or without also asking for
-    something the record does not have. ``texts`` are the record's public texts, ``text`` among them."""
+    something the record does not have. ``texts`` are the public texts of ``record`` (its source), ``text``
+    among them; what the record states about its languages is in every answer, so it is counted."""
     asked = product((text.id, None, ELSEWHERE), (None, text.language, ELSEWHERE))
     outcomes = set()
     for version_id, language in asked:
-        chosen, matched, missed = reader.reader_text(texts, record_language, version_id, language)
+        chosen, matched, missed = reader.reader_text(texts, record.language, version_id, language)
         if chosen.id == text.id:
             outcomes.add((matched, tuple(missed)))
+    languages = reader.stated(record)
     return max(
-        len(site.text_payload(reader.answer(text, nodes, texts, matched, list(missed))))
+        len(site.text_payload(reader.answer(text, nodes, texts, matched, list(missed), languages=languages)))
         for matched, missed in outcomes
     )
 
@@ -88,7 +90,7 @@ def unshown(corpus: Corpus, jurisdiction: str) -> list[Unshown]:
             if count > catalogue.MAX_STRUCTURE_ROWS:
                 found.append(Unshown(work, text.language, text.id, text.content_hash, count, None))
                 continue
-            size = largest_answer(text, texts, nodes[text.id], places[work].language)
+            size = largest_answer(text, texts, nodes[text.id], places[work])
             if size > site.MAX_TEXT_BYTES:
                 found.append(Unshown(work, text.language, text.id, text.content_hash, count, size))
     return sorted(found, key=lambda u: (u.work, u.language, u.version))
