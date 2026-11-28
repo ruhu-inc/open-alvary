@@ -34,14 +34,20 @@ export const ANSWER_SCHEMA = {
   },
 };
 
+// Country names for the jurisdictions Open Alvary publishes, so the model can say whose law it is.
+const COUNTRIES = { ng: "Nigeria", rw: "Rwanda", gh: "Ghana", ke: "Kenya", za: "South Africa" };
+
 export function answerPrompt(question, sections) {
-  const listed = sections.map((s, i) => `[${i + 1}] ${s.citation}\n${s.text}`).join("\n\n");
+  const listed = sections
+    .map((s, i) => `[${i + 1}] ${s.country ? `(${s.country}) ` : ""}${s.citation}\n${s.text}`)
+    .join("\n\n");
   return `You help people understand the law. You are not a lawyer and do not give legal advice.
 
 Use ONLY the numbered sections below, copied from laws published by Open Alvary. Do not use anything you remember about other laws.
 
 If none of the sections answers the question, set "covered" to false and say in one sentence that Open Alvary has no published section on it.
-Otherwise set "covered" to true, answer in two to four short plain-English sentences, and in "quotes" give the section number and the exact words you rely on, copied character for character from that section (one to three quotes, each at least eight words).
+Each section says which country's law it is. Use a section only if it is from the country the question is about; if the question names no country, say which country's law you are using.
+Otherwise set "covered" to true, answer in two to four short plain-English sentences, and in "quotes" give the section number and the exact words you rely on, copied character for character from that section, without adding quotation marks around them (one to three quotes, each at least eight words).
 
 Sections:
 ${listed || "(none found)"}
@@ -57,8 +63,46 @@ export function sectionsFromEvidence(evidence) {
     .map((unit) => ({
       anchor_id: unit.anchor_id,
       citation: unit.citation || unit.title || "",
+      country: COUNTRIES[unit.jurisdiction_id] || "",
       text: unit.text.slice(0, MAX_SECTION_CHARS),
     }));
+}
+
+// Small models often wrap a quotation in its own quote marks, which are not the law's words.
+// Marks inside the quotation, such as a defined term in "applicant", are kept.
+const MARK_PAIRS = [['"', '"'], ["'", "'"], ["\u201c", "\u201d"], ["\u2018", "\u2019"]];
+function balancedInside(inner, open, close) {
+  if (open !== close) {
+    let depth = 0;
+    for (const ch of inner) {
+      if (ch === open) depth += 1;
+      else if (ch === close && --depth < 0) return false;
+    }
+    return depth === 0;
+  }
+  const at = [...inner].flatMap((ch, i) => (ch === open ? [i] : []));
+  if (at.length % 2) return false;
+  // The first mark inside must open a quoted term: at the start or after a space or bracket.
+  return !at.length || at[0] === 0 || /[\s(\[]/.test(inner[at[0] - 1]);
+}
+
+export function stripOuterQuoteMarks(text) {
+  let value = String(text || "").trim();
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const [open, close] of MARK_PAIRS) {
+      if (value.length > 2 && value.startsWith(open) && value.endsWith(close)) {
+        const inner = value.slice(open.length, value.length - close.length);
+        // Not when the outer marks belong to quoted terms at the two ends, as in
+        // "applicant" means a "person": inside, every mark must pair up, opening first.
+        if (balancedInside(inner, open, close)) {
+          value = inner.trim();
+          changed = true;
+        }
+      }
+    }
+  }
+  return value;
 }
 
 // Keep only quotations that name a section we gave the model, at most three.
@@ -66,7 +110,7 @@ export function quotesToCheck(answer, sections) {
   const out = [];
   for (const q of answer?.quotes || []) {
     const section = sections[Number(q?.section) - 1];
-    const quote = String(q?.quote || "").trim();
+    const quote = stripOuterQuoteMarks(q?.quote);
     if (section && quote) out.push({ section, quote });
     if (out.length >= MAX_QUOTES) break;
   }

@@ -25,6 +25,7 @@ function installFakeNano(page, { availability = "available" } = {}) {
       // Skip a leading section number such as "1." or "(1)".
       while (words.length && /^\(?\d+[a-z]?[).]?$/i.test(words[0])) words.shift();
       let quote = words.slice(0, 12).join(" ");
+      if (question.includes("[wrapped]")) quote = `'${quote}'`;
       if (question.includes("[altered]")) quote = quote.replace(/\b(shall|any|is|a|the)\b/, (w) => ({ shall: "may", any: "every", is: "was", a: "one", the: "a" })[w]);
       return { covered: true, answer: "Under this section, the right described belongs to every person. Plain answer from the stand-in model.", quotes: [{ section: 1, quote }] };
     };
@@ -67,6 +68,7 @@ test.beforeEach(async ({ page, baseURL }) => {
 // step is answered here with the local catalogue's real section 1(1); the check that follows is real.
 const FOI_SECTION = {
   anchor_id: "anc-ng-foi-s1-1",
+  jurisdiction_id: "ng",
   citation: "Freedom of Information Act 2011, s. 1(1)",
   text: "(1) Notwithstanding anything contained in any other Act, law or regulation, the right of any person to access or request information, whether or not contained in any written form, which is in the custody or possession of any public official, agency or institution howsoever described, is established.",
 };
@@ -108,7 +110,7 @@ test.describe("Ask AI with Gemini Nano on this computer", () => {
     const prompts = await page.evaluate(() => globalThis.__nanoPrompts);
     expect(prompts).toHaveLength(1);
     expect(prompts[0]).toContain("Use ONLY the numbered sections below");
-    expect(prompts[0]).toMatch(/\[1\] Freedom of Information Act/);
+    expect(prompts[0]).toMatch(/\[1\] \(Nigeria\) Freedom of Information Act/);
     expect(page.outside).toEqual([]);
   });
 
@@ -119,6 +121,15 @@ test.describe("Ask AI with Gemini Nano on this computer", () => {
     await ask(page, "Who can ask for information? [altered]");
     await expect(page.locator(".lc-msg-ai")).toHaveCount(1);
     await expect(bands(page).first()).toContainText("Quoted words not found");
+  });
+
+  test("quote marks the model wraps around a quotation are not taken for the law's words", async ({ page }) => {
+    await installFakeNano(page);
+    await stubSearch(page);
+    await page.goto("/agents/#ask");
+    await ask(page, "Who can ask for information? [wrapped]");
+    await expect(page.locator(".lc-msg-ai")).toHaveCount(1);
+    await expect(bands(page).first()).toContainText("Quoted words found");
   });
 
   test("when the sections do not cover the question, nothing is quoted or checked", async ({ page }) => {
