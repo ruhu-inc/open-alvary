@@ -33,7 +33,11 @@
         "storageBucket": "open-alvary-law-check.firebasestorage.app",
         "messagingSenderId": "105137979423",
         "appId": "1:105137979423:web:73e2ab11af84793554552a"
-      }
+      },
+      "jurisdictions": [
+        "ng",
+        "rw"
+      ]
     }
   },
   "allowed_peers": [

@@ -500,12 +500,29 @@ export class Engine {
     const config = onDeviceConfig(this.top.manifest);
     const mcpUrl = resolveUrl(this.top.base, config.mcp || "/agents/mcp");
     const mcp = await this.resolveMcp(mcpUrl, runSpan, {}, this.top.manifest);
+    const origin = hostOf(this.top.base);
+    // Each step is a tool span, so the page shows its status line and lists it under the answer.
+    const step = async (name, fn) => {
+      const span = this.trace.start("tool", {
+        parent: runSpan, origin, tool: name, callId: randomUuid(),
+        toolKind: name.startsWith("gemini_nano") ? "on-device model" : "MCP",
+      });
+      try {
+        const value = await fn();
+        this.trace.end(span);
+        return value;
+      } catch (error) {
+        this.trace.fail(span, error);
+        throw error;
+      }
+    };
     const result = await runDeviceTurn({
       mcp,
       model: this.deviceModel(),
       question: message,
       parentSpan: runSpan,
-      onStatus: (text) => this.trace.note("device_status", { parent: runSpan, origin: hostOf(this.top.base), message: text }),
+      step,
+      jurisdictions: config.jurisdictions || [],
     });
     return { text: result.text };
   }

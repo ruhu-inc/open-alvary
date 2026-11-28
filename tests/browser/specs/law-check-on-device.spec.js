@@ -16,6 +16,7 @@ function installFakeNano(page, { availability = "available" } = {}) {
       return "";
     };
     const reply = (prompt) => {
+      if (prompt.startsWith("Rewrite this question")) return { words: "public institution application for information applicant" };
       const question = (prompt.match(/Question: ([\s\S]*)$/) || [])[1] || "";
       if (question.includes("[none]")) {
         return { covered: false, answer: "Open Alvary has no published section on this.", quotes: [] };
@@ -76,6 +77,7 @@ async function stubSearch(page) {
   await page.route("**/agents/mcp", async (route) => {
     const body = route.request().postDataJSON?.() || {};
     if (body?.params?.name !== "retrieve_evidence") return route.fallback();
+    await page.evaluate((scope) => { (globalThis.__searchScopes ||= []).push(scope); }, body.params.arguments.jurisdictions || null).catch(() => {});
     const result = { schema_version: "oa-evidence-1", status: "ok", evidence: [FOI_SECTION] };
     return route.fulfill({
       contentType: "application/json",
@@ -108,9 +110,12 @@ test.describe("Ask AI with Gemini Nano on this computer", () => {
     await expect(bands(page).first()).toContainText("Quoted words found");
     // The model was given the sections the site found, not asked from memory.
     const prompts = await page.evaluate(() => globalThis.__nanoPrompts);
+    // The question as asked found sections that answer it, so the model was asked once.
     expect(prompts).toHaveLength(1);
     expect(prompts[0]).toContain("Use ONLY the numbered sections below");
     expect(prompts[0]).toMatch(/\[1\] \(Nigeria\) Freedom of Information Act/);
+    // One search, in the first country the site lists, as the question names none.
+    expect(await page.evaluate(() => globalThis.__searchScopes)).toEqual([["ng"]]);
     expect(page.outside).toEqual([]);
   });
 
@@ -132,13 +137,32 @@ test.describe("Ask AI with Gemini Nano on this computer", () => {
     await expect(bands(page).first()).toContainText("Quoted words found");
   });
 
+  test("when Open Alvary's limit for one connection is reached, the visitor is told to wait", async ({ page }) => {
+    await installFakeNano(page);
+    await page.route("**/agents/mcp", async (route) => {
+      const body = route.request().postDataJSON?.() || {};
+      if (body?.params?.name !== "retrieve_evidence") return route.fallback();
+      return route.fulfill({
+        contentType: "application/json",
+        body: JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { isError: true, content: [{ type: "text", text: "rate_limited: try again in 12 seconds." }], structuredContent: { code: "rate_limited", retry_after_seconds: 12 } } }),
+      });
+    });
+    await page.goto("/agents/#ask");
+    await ask(page, "Who can ask for information?");
+    await expect(page.locator("#thread-list")).toContainText("Too many questions from your connection just now. Try again in 12 seconds.");
+  });
+
   test("when the sections do not cover the question, nothing is quoted or checked", async ({ page }) => {
     await installFakeNano(page);
     await stubSearch(page);
     await page.goto("/agents/#ask");
     await ask(page, "Can my landlord lock my shop? [none]");
     await expect(page.locator(".lc-msg-ai .lc-ai-text")).toContainText("Open Alvary has no published section on this.");
+    await expect(page.locator(".lc-msg-ai .lc-ai-text")).toContainText("Try naming the law or the country");
     await expect(page.locator("oa-receipt")).toHaveCount(0);
+    // A miss is tried once more with the words a law would use.
+    const prompts = await page.evaluate(() => globalThis.__nanoPrompts);
+    expect(prompts[1]).toContain("Rewrite this question as 8 to 20 search words");
   });
 
   test("the AI key dialog offers the download when the model is not on this computer yet", async ({ page }) => {
