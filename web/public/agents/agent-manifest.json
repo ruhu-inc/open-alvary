@@ -27,11 +27,13 @@
       "mcp": "https://open.alvary.ai/agents/mcp",
       "library": "../vendor/firebase-ai.js",
       "firebase": {
-        "apiKey": "on-device-only",
-        "projectId": "open-alvary-on-device",
-        "appId": "on-device-only"
-      },
-      "note": "Gemini Nano runs in the visitor's Chrome in ONLY_ON_DEVICE mode. The Firebase library needs app settings to start, but contacts no Firebase project: these values name no real project and nothing is sent to Firebase or Google."
+        "apiKey": "AIzaSyBEELqNgU1R2gxHU8otDhopSdGlLXHWKHM",
+        "authDomain": "open-alvary-law-check.firebaseapp.com",
+        "projectId": "open-alvary-law-check",
+        "storageBucket": "open-alvary-law-check.firebasestorage.app",
+        "messagingSenderId": "105137979423",
+        "appId": "1:105137979423:web:73e2ab11af84793554552a"
+      }
     }
   },
   "allowed_peers": [
