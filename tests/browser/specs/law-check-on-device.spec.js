@@ -117,6 +117,12 @@ test.describe("Ask AI with Gemini Nano on this computer", () => {
     // One search, in the first country the site lists, as the question names none.
     expect(await page.evaluate(() => globalThis.__searchScopes)).toEqual([["ng"]]);
     expect(page.outside).toEqual([]);
+
+    // With no saved key there is nothing to switch back to, so the dialog offers no such button.
+    await page.locator("#open-provider-modal").click();
+    await expect(page.locator("#on-device")).toBeVisible();
+    await expect(page.locator("#on-device-text")).toContainText("Ask AI answers with Gemini Nano on this computer");
+    await expect(page.locator("#on-device-btn")).toBeHidden();
   });
 
   test("a quotation the model got wrong is shown as not found", async ({ page }) => {

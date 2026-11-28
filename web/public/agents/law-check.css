@@ -2387,3 +2387,9 @@ dialog.lc-dialog::backdrop {
     row-gap: 2px;
   }
 }
+
+/* "No key? Answer on this computer" in the AI key dialog: its button and hint are hidden when they
+   do not apply, which the button's own display rule would otherwise override. */
+.lc-on-device [hidden] {
+  display: none !important;
+}
