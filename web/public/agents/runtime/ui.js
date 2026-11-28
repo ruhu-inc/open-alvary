@@ -27,6 +27,7 @@ import { createTurnStatusController } from "./turn-status.js";
 import { reviewActions, setActionWindowPrompt } from "./action-transport.js";
 import { OpenRouterConnect } from "./openrouter-connect.js";
 import { OtariConnect } from "./otari-connect.js";
+import { ON_DEVICE_ROUTER, deviceModelStatus, onDeviceConfig } from "./device-model.js";
 import { InUseLine } from "./in-use-line.js";
 import { EnterKey } from "./enter-key.js";
 import { isPublisherFundedRouter } from "./engine.js";
@@ -339,7 +340,9 @@ export function mountApp(root, { engine, trace, manifest, connect = null }) {
 
   const net = engine.top?.network;
   const title = manifest?.networks?.[0]?.description || net?.name || "Agent network";
-  const needsByok = !engine.mockLLM && !engine.publisherFundedLLM && (!engine.byokKey || engine.byokKey === "demo");
+  const needsByok = !engine.mockLLM && !engine.publisherFundedLLM && !engine.onDeviceLLM && (!engine.byokKey || engine.byokKey === "demo");
+  // Gemini Nano on this computer, when the site offers it (device-model.js).
+  const onDevice = onDeviceConfig(manifest);
   // The Connect buttons need an https page (or this computer's own address) in its own tab.
   const canConnect = OpenRouterConnect.isAvailable();
   const canConnectOtari = OtariConnect.isAvailable();
@@ -366,6 +369,12 @@ export function mountApp(root, { engine, trace, manifest, connect = null }) {
   const settingsBodyHtml = `
     <div class="ns-settings-body">
       <div class="ns-in-use" id="ns-in-use"></div>
+      ${onDevice ? `<div class="ns-on-device" id="ns-on-device" hidden>
+        <strong>No API key? Answer on this computer</strong>
+        <p id="ns-on-device-text"></p>
+        <div class="ns-start-actions"><button id="ns-on-device-use" type="button"></button></div>
+        <div class="ns-hint" id="ns-on-device-hint"></div>
+      </div>` : ""}
       <label>Saved setup <select id="ns-profile"></select></label>
       <div class="ns-key-help"${needsByok ? "" : " hidden"}>
         <strong>Don't have an API key?</strong>
@@ -1120,6 +1129,7 @@ export function mountApp(root, { engine, trace, manifest, connect = null }) {
   const activeRouter = engine.top?.llm?.baseUrl || "";
   const inUseEl = root.querySelector("#ns-in-use");
   inUseEl.textContent = InUseLine.text({
+    onDevice: engine.onDeviceLLM,
     mock: engine.mockLLM,
     publisherFunded: engine.publisherFundedLLM,
     key: engine.byokKey,
@@ -1130,6 +1140,48 @@ export function mountApp(root, { engine, trace, manifest, connect = null }) {
     viaThisSite: !staticMode && !!byokRouter && resolveByokRouter(activeRouter) === resolveByokRouter(byokRouter),
   });
   inUseEl.title = activeRouter;
+  // "Answer on this computer": Gemini Nano through Firebase AI Logic, no key. Shown only
+  // where Chrome can run it; the one-time download starts only from the visitor's click.
+  const onDeviceEl = root.querySelector("#ns-on-device");
+  if (onDeviceEl) {
+    const textEl = root.querySelector("#ns-on-device-text");
+    const useBtn = root.querySelector("#ns-on-device-use");
+    const deviceHintEl = root.querySelector("#ns-on-device-hint");
+    const startOnDevice = () => {
+      saveTabByokSetup({ router: ON_DEVICE_ROUTER, key: "", model: "" });
+      location.reload();
+    };
+    deviceModelStatus().then((status) => {
+      if (engine.onDeviceLLM) {
+        onDeviceEl.hidden = false;
+        textEl.textContent = "This chat answers with Gemini Nano on this computer: free, no key, and your question stays here. Only searches and quotations go to Open Alvary.";
+        useBtn.textContent = "Use my own key instead";
+        useBtn.addEventListener("click", () => {
+          saveTabByokSetup(null);
+          location.reload();
+        });
+        return;
+      }
+      if (status === "unavailable") return;
+      onDeviceEl.hidden = false;
+      textEl.textContent = "Gemini Nano can answer on this computer: free, no key, and your question stays here. It is a small model, so every quotation it gives is checked against the published law.";
+      useBtn.textContent = status === "available" ? "Answer on this computer" : "Download and answer on this computer";
+      deviceHintEl.textContent = status === "available" ? "" : "Chrome downloads Google's on-device model once. It needs a few gigabytes of space.";
+      useBtn.addEventListener("click", async () => {
+        if (status === "available") { startOnDevice(); return; }
+        useBtn.disabled = true;
+        try {
+          await engine.deviceModel().prepare((value) => {
+            deviceHintEl.textContent = `Downloading the on-device model: ${Math.round(value * 100)}%`;
+          });
+          startOnDevice();
+        } catch (error) {
+          useBtn.disabled = false;
+          deviceHintEl.textContent = `The on-device model could not be prepared: ${error.message}`;
+        }
+      });
+    });
+  }
   // Without a visitor-chosen model, each agent sends its declared model, then the
   // network's, or else the mock placeholder. Check the same model the runner sends.
   let everyAgentHasModel = true;

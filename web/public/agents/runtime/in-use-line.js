@@ -22,13 +22,15 @@ export class InUseLine {
   /**
    * Build the line's text.
    *
-   * :param setup: The applied setup, with `mock` (true for the demo mock router), `key`,
+   * :param setup: The applied setup, with `onDevice` (true for Gemini Nano on this computer),
+   *   `mock` (true for the demo mock router), `key`,
    *   `router` (the Provider URL the chat calls), `model` (the visitor's model, or empty),
    *   `siteModel` (the model the site's front agent declares), `providers` (the panel's
    *   provider list) and `viaThisSite` (true when this site's server passes the key on).
    * :return: The text, starting with "In use:".
    */
   static text(setup) {
+    if (setup.onDevice) return "In use: Gemini Nano on this computer · no key · free";
     if (setup.mock) return "In use: the demo mock, no real model";
     // A publisher-funded router is paid for by the site, so there is no key to show.
     if (setup.publisherFunded) {

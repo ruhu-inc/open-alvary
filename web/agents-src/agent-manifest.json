@@ -20,7 +20,19 @@
   "llm_router": {
     "base_url": "https://api.otari.ai/api/v1",
     "mock": false,
-    "byok_router": "https://api.otari.ai/api/v1"
+    "byok_router": "https://api.otari.ai/api/v1",
+    "on_device": {
+      "provider": "firebase",
+      "model": "Gemini Nano",
+      "mcp": "https://open.alvary.ai/agents/mcp",
+      "library": "../vendor/firebase-ai.js",
+      "firebase": {
+        "apiKey": "REPLACE-with-the-Firebase-web-app-settings",
+        "authDomain": "REPLACE.firebaseapp.com",
+        "projectId": "REPLACE",
+        "appId": "REPLACE"
+      }
+    }
   },
   "allowed_peers": [
     "https://open.alvary.ai"

@@ -19,6 +19,8 @@ import { TurnControl } from "./turn-control.js";
 import { ActionRegistry, actionBindings, cloneData } from "./actions.js";
 import { loadActionModule, registerRemoteActions } from "./action-transport.js";
 import { randomUuid } from "./web-crypto.js";
+import { DeviceModel, ON_DEVICE_ROUTER, isOnDeviceRouter, onDeviceConfig } from "./device-model.js";
+import { runDeviceTurn } from "./device-pipeline.js";
 
 function normOrigin(url) {
   try { return new URL(url).origin; } catch { return String(url || ""); }
@@ -64,6 +66,11 @@ export function isPublisherFundedRouter(manifest, url) {
 
 export function selectTopRouter(manifest, routerOverride, byokKey, modelOverride = "") {
   const declared = manifest?.llm_router || {};
+  // Gemini Nano on the visitor's computer (device-model.js): chosen only when the site
+  // offers it. It takes no key, so a saved key is never sent anywhere on this route.
+  if (isOnDeviceRouter(routerOverride) && onDeviceConfig(manifest)) {
+    return { baseUrl: ON_DEVICE_ROUTER, mock: false, publisherFunded: false, upgradedToByok: false, onDevice: true };
+  }
   const hasRealKey = !!(byokKey && byokKey !== "demo");
   const hasExplicitModel = !!String(modelOverride || "").trim();
   let requested = String(routerOverride || "").replace(/\/$/, "");
@@ -234,6 +241,7 @@ export class Engine {
       publisherFunded = selected.publisherFunded === true;
       this.routerOverride = selected.upgradedToByok ? routerBase : this.routerOverride;
       this.userRouter = { baseUrl: routerBase, mock, publisherFunded };
+      this.onDeviceLLM = selected.onDevice === true;
     } else {
       // A peer contributes its network definition, not its execution environment.
       // It always runs in this browser with the top caller's active router, even
@@ -476,6 +484,32 @@ export class Engine {
     return client;
   }
 
+  // The model on this computer (device-model.js), built on first use.
+  deviceModel() {
+    if (!this._deviceModel) {
+      const config = onDeviceConfig(this.top?.manifest);
+      if (!config) throw new Error("This site does not offer an AI model on your computer.");
+      this._deviceModel = new DeviceModel(config);
+    }
+    return this._deviceModel;
+  }
+
+  // A turn on the visitor's computer: the site finds sections, Gemini Nano explains them,
+  // and every quotation is checked (device-pipeline.js). No agent loop and no key.
+  async _runDeviceTurn(message, runSpan) {
+    const config = onDeviceConfig(this.top.manifest);
+    const mcpUrl = resolveUrl(this.top.base, config.mcp || "/agents/mcp");
+    const mcp = await this.resolveMcp(mcpUrl, runSpan, {}, this.top.manifest);
+    const result = await runDeviceTurn({
+      mcp,
+      model: this.deviceModel(),
+      question: message,
+      parentSpan: runSpan,
+      onStatus: (text) => this.trace.note("device_status", { parent: runSpan, origin: hostOf(this.top.base), message: text }),
+    });
+    return { text: result.text };
+  }
+
   async run(userText, { slyData } = {}) {
     return (await this.runTurn(userText, { slyData })).text;
   }
@@ -555,7 +589,9 @@ export class Engine {
         },
       });
       const message = interactionMessage(userText, interaction);
-      const result = await runAgent(ctx, this.top.network.findFrontMan(), message, runSpan, ctx_chain(ctx, this.top));
+      const result = this.onDeviceLLM
+        ? await this._runDeviceTurn(message, runSpan)
+        : await runAgent(ctx, this.top.network.findFrontMan(), message, runSpan, ctx_chain(ctx, this.top));
       _turnControl?.close();
       result.turnId = runSpan;
       this.rememberActionPresentation(result);

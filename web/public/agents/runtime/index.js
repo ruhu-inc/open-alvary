@@ -13,6 +13,8 @@ export { parseHocon } from "./hocon.js";
 export { ActionRegistry } from "./actions.js";
 
 import { Engine } from "./engine.js";
+import { ON_DEVICE_ROUTER, deviceModelStatus, onDeviceConfig } from "./device-model.js";
+import { fetchManifest } from "./remote.js";
 import { TraceBus } from "./trace.js";
 import { mountApp } from "./ui.js";
 import { getSelectedByokProfile, loadTabByokSetup } from "./byok.js";
@@ -63,6 +65,17 @@ export async function boot(rootSelector = "#app", opts = {}) {
   // (neuro-san-web owns the loop). 'langgraph' kept as an alias for older links.
   // A saved setup's runner flag is ignored, because the panel has no setting to turn it off.
   const runnerChoice = opts.runner || params.get("runner") || "";
+  // A visitor with no key and no setup in this tab gets Gemini Nano on this computer when
+  // the site offers it and Chrome already has the model (device-model.js). Nothing is
+  // downloaded without the visitor's click.
+  if (!tabSetup.key && !tabSetup.router && !opts.router && !opts.byokKey && await deviceModelStatus() === "available") {
+    try {
+      const { manifest: offered } = await fetchManifest(siteBase);
+      if (onDeviceConfig(offered)) engine.routerOverride = ON_DEVICE_ROUTER;
+    } catch {
+      // loadTop below reports a manifest it cannot read.
+    }
+  }
   const { manifest } = await engine.loadTop();
   if (manifest?.deployment?.mode !== "static"
       && (runnerChoice === "langchain" || runnerChoice === "langgraph")) {

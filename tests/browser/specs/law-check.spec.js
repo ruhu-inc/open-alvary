@@ -12,6 +12,11 @@ const ALTERED_QUOTE = TRUE_QUOTE.replace("any person", "any citizen");
 
 // Nothing may leave this computer. Every request to another address is stopped and written down.
 test.beforeEach(async ({ page, baseURL }) => {
+  // These tests are about the page without an on-device model; Chromium's own Prompt API is hidden.
+  // Gemini Nano on this computer is tested in law-check-on-device.spec.js.
+  await page.addInitScript(() => {
+    Object.defineProperty(globalThis, "LanguageModel", { value: undefined, configurable: true, writable: true });
+  });
   const origin = new URL(baseURL).origin;
   page.outside = [];
   await page.route("**/*", (route) => {
