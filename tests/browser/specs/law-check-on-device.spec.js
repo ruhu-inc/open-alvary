@@ -143,19 +143,43 @@ test.describe("Ask AI with Gemini Nano on this computer", () => {
     await expect(bands(page).first()).toContainText("Quoted words found");
   });
 
-  test("when Open Alvary's limit for one connection is reached, the visitor is told to wait", async ({ page }) => {
+  test("a long wait for Open Alvary's limit is reported to the visitor", async ({ page }) => {
     await installFakeNano(page);
     await page.route("**/agents/mcp", async (route) => {
       const body = route.request().postDataJSON?.() || {};
       if (body?.params?.name !== "retrieve_evidence") return route.fallback();
       return route.fulfill({
         contentType: "application/json",
-        body: JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { isError: true, content: [{ type: "text", text: "rate_limited: try again in 12 seconds." }], structuredContent: { code: "rate_limited", retry_after_seconds: 12 } } }),
+        body: JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { isError: true, content: [{ type: "text", text: "rate_limited: try again in 40 seconds." }], structuredContent: { code: "rate_limited", retry_after_seconds: 40 } } }),
       });
     });
     await page.goto("/agents/#ask");
     await ask(page, "Who can ask for information?");
-    await expect(page.locator("#thread-list")).toContainText("Too many questions from your connection just now. Try again in 12 seconds.");
+    await expect(page.locator("#thread-list")).toContainText("Too many questions from your connection just now. Try again in 40 seconds.");
+  });
+
+  test("a short wait for Open Alvary's limit is waited out, shown, and the answer still comes", async ({ page }) => {
+    await installFakeNano(page);
+    let limited = true;
+    await page.route("**/agents/mcp", async (route) => {
+      const body = route.request().postDataJSON?.() || {};
+      if (body?.params?.name !== "retrieve_evidence") return route.fallback();
+      if (limited) {
+        limited = false;
+        return route.fulfill({
+          contentType: "application/json",
+          body: JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { isError: true, content: [{ type: "text", text: "rate_limited: try again in 2 seconds." }], structuredContent: { code: "rate_limited", retry_after_seconds: 2 } } }),
+        });
+      }
+      const result = { schema_version: "oa-evidence-1", status: "ok", evidence: [FOI_SECTION] };
+      return route.fulfill({ contentType: "application/json", body: JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { content: [{ type: "text", text: JSON.stringify(result) }], isError: false } }) });
+    });
+    await page.goto("/agents/#ask");
+    await ask(page, "Who can ask for information?");
+    await expect(page.getByText("Waiting 2 seconds for Open Alvary's limit, then continuing…")).toBeVisible();
+    await expect(page.locator(".lc-msg-ai")).toHaveCount(1);
+    await expect(bands(page).first()).toContainText("Quoted words found");
+    await expect(page.locator("#thread-list")).not.toContainText("Too many questions");
   });
 
   test("when the sections do not cover the question, nothing is quoted or checked", async ({ page }) => {

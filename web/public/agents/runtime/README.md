@@ -147,7 +147,9 @@ Added files:
 - `device-pipeline.js` answers one turn on the device. The site's search tool finds the
   sections (no model); the model explains only those, as JSON with the section number and
   exact words of each quotation; every quotation goes to `check_claim`. A small model
-  invents laws when it answers from memory, so it is never asked to.
+  invents laws when it answers from memory, so it is never asked to. When Open Alvary
+  asks a connection to wait 15 seconds or less, the call waits (shown on the page) and is
+  made again, at most twice; a longer wait is reported to the visitor.
 - `trusted-types.js` holds the runtime's one Trusted Types policy, `agentify-website`. It
   returns each string unchanged. That is safe because the runtime escapes every value it
   puts in its own HTML, cleans a model's HTML with `renderSafeHtml`, keeps the pages it

@@ -523,6 +523,10 @@ export function statusLineForEvent(event) {
       return "Working on your question…";
     case "tool.started":
     case "tool.progress":
+      // A wait for Open Alvary's limit (runtime/device-pipeline.js), in the runtime's own words.
+      if (event.type === "tool.progress" && /^Waiting \d+ seconds? for Open Alvary/.test(String(event.message || ""))) {
+        return String(event.message);
+      }
       if (name.includes("check_claim")) return "Checking a quote against the published text…";
       if (name.includes("resolve_citation")) return "Finding the section…";
       if (name.includes("get_anchor")) return "Reading the section…";

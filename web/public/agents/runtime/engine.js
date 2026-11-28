@@ -502,11 +502,13 @@ export class Engine {
     const mcp = await this.resolveMcp(mcpUrl, runSpan, {}, this.top.manifest);
     const origin = hostOf(this.top.base);
     // Each step is a tool span, so the page shows its status line and lists it under the answer.
+    const open = new Map();
     const step = async (name, fn) => {
       const span = this.trace.start("tool", {
         parent: runSpan, origin, tool: name, callId: randomUuid(),
         toolKind: name.startsWith("gemini_nano") ? "on-device model" : "MCP",
       });
+      open.set(name, span);
       try {
         const value = await fn();
         this.trace.end(span);
@@ -514,14 +516,21 @@ export class Engine {
       } catch (error) {
         this.trace.fail(span, error);
         throw error;
+      } finally {
+        open.delete(name);
       }
     };
+    // A wait for Open Alvary's limit, shown as that step's progress.
+    const notify = (name, message) => this.trace.note("tool_progress", {
+      parent: open.get(name) ?? runSpan, origin, tool: name, toolKind: "MCP", message,
+    });
     const result = await runDeviceTurn({
       mcp,
       model: this.deviceModel(),
       question: message,
       parentSpan: runSpan,
       step,
+      notify,
       jurisdictions: config.jurisdictions || [],
     });
     return { text: result.text };

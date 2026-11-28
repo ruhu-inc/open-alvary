@@ -160,6 +160,26 @@ function parseToolText(text) {
   return JSON.parse(text);
 }
 
+// Open Alvary's limit for one connection: a short wait is waited out and the call made again, at
+// most twice, with up to a second of random extra so many visitors do not all retry at once. A longer
+// wait is reported to the visitor instead.
+export const RETRY_MAX_WAIT_SECONDS = 15;
+export const RETRY_ATTEMPTS = 2;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export async function callWithRetry(call, { onWait, wait = sleep, random = Math.random } = {}) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return parseToolText(await call());
+    } catch (error) {
+      const seconds = error.retryAfterSeconds;
+      if (seconds == null || seconds > RETRY_MAX_WAIT_SECONDS || attempt >= RETRY_ATTEMPTS) throw error;
+      onWait?.(seconds);
+      await wait(seconds * 1000 + Math.round(random() * 1000));
+    }
+  }
+}
+
 // Which countries to search: those the question names, or else the first the site lists. One search
 // per country keeps each question within Open Alvary's limits for one connection.
 const COUNTRY_WORDS = {
@@ -213,15 +233,24 @@ export function mergeByCountry(lists, limit = MAX_TOTAL_SECTIONS) {
  * :param step: Runs one step, (name, fn) → fn(); the engine records it in its trace.
  * :return: { text, sections, answer, checked }.
  */
-export async function runDeviceTurn({ mcp, model, question, parentSpan, onStatus, step, jurisdictions = [], language = "en" }) {
+export async function runDeviceTurn({ mcp, model, question, parentSpan, onStatus, step, notify, wait, jurisdictions = [], language = "en" }) {
   const run = step || ((_name, fn) => fn());
+  // One call to Open Alvary, as a step, waiting out a short limit.
+  const tool = (name, args) => run(name, () => callWithRetry(() => mcp.callTool(name, args, parentSpan), {
+    wait,
+    onWait: (seconds) => {
+      const line = `Waiting ${seconds} ${seconds === 1 ? "second" : "seconds"} for Open Alvary's limit, then continuing…`;
+      onStatus?.(line);
+      notify?.(name, line);
+    },
+  }));
   const scopes = jurisdictions.length ? countriesForQuestion(question, jurisdictions).map((j) => [j]) : [null];
   const search = async (query) => {
     const lists = [];
     for (const scope of scopes) {
       const args = { query, language, max_units: MAX_SECTIONS };
       if (scope) args.jurisdictions = scope;
-      const evidence = parseToolText(await run("retrieve_evidence", () => mcp.callTool("retrieve_evidence", args, parentSpan)));
+      const evidence = await tool("retrieve_evidence", args);
       lists.push(sectionsFromEvidence(evidence));
     }
     return mergeByCountry(lists);
@@ -267,7 +296,7 @@ export async function runDeviceTurn({ mcp, model, question, parentSpan, onStatus
       let found = false;
       let status = "";
       try {
-        const result = parseToolText(await run("check_claim", () => mcp.callTool("check_claim", { anchor_id: section.anchor_id, quote }, parentSpan)));
+        const result = await tool("check_claim", { anchor_id: section.anchor_id, quote });
         const receipt = result.receipt || result;
         status = receipt.status || "";
         found = FOUND.has(receipt.findings?.quote);
