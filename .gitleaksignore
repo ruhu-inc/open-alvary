@@ -13,3 +13,8 @@ d829440c27d0e7baed1f998c3456ed9a3f651cfa:tests/test_postgres_assembly.py:generic
 
 # The id of the public key python:3.12-slim's Python release is signed with, as that image sets GPG_KEY.
 4b28413151a75475ae134ca131d5e0c19d1df800:tests/test_render_service.py:generic-api-key:281
+
+# The Law check Firebase project's web settings (Gemini Nano on this device): a Firebase web API key is
+# an identifier the page must send, public by design, not a secret (firebase.google.com/docs/projects/api-keys).
+2b13b70ab50495cd2c1f66b257caa8ee24ae7a1a:web/agents-src/agent-manifest.json:gcp-api-key:30
+2b13b70ab50495cd2c1f66b257caa8ee24ae7a1a:web/public/agents/agent-manifest.json:gcp-api-key:30
