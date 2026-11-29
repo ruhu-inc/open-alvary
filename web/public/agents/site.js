@@ -1117,8 +1117,11 @@ class LawCheckController {
       const next = e.relatedTarget;
       if (next && !dock.contains(next) && !next.contains(dock)) dock.classList.remove("is-open");
     });
-    document.addEventListener("pointerdown", (e) => {
-      if (!dock.contains(e.target)) dock.classList.remove("is-open");
+    // A tap outside folds it once the tap has landed: folding on the press itself moved everything above
+    // the composer down before the click, so a tap on a button in the thread landed beside it (found on
+    // a phone, 29 November 2026, on the cloud example's notice).
+    document.addEventListener("click", (e) => {
+      if (!dock.contains(e.target)) setTimeout(() => dock.classList.remove("is-open"), 0);
     });
 
     $("mode-quote")?.addEventListener("click", () => this._setMode("quote", { focus: true }));

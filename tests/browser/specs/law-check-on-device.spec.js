@@ -343,3 +343,22 @@ test.describe("the page's examples, answered by Gemini in the cloud where Gemini
     await expect(page.locator(".lc-msg-ai")).toHaveCount(0);
   });
 });
+
+test.describe("on a phone", () => {
+  test.use({ viewport: { width: 412, height: 839 }, hasTouch: true });
+
+  test("a tap on a button in the thread lands, though the composer folds (found on a phone, 29 November)", async ({ page }) => {
+    await offerCloudExample(page);
+    await page.goto("/agents/#ask");
+    await page.locator("#try-question-2").tap();
+    const notice = page.locator(".lc-msg-note[data-kind='cloud-example']");
+    await expect(notice).toBeVisible();
+    // The reader has tapped into the box (the keyboard is up), so the composer is open when they tap.
+    await page.locator("#composer-input").tap();
+    await expect(page.locator("#composer-dock")).toHaveClass(/is-open/);
+    await page.waitForTimeout(500);
+    await notice.getByRole("button", { name: "Answer the example in the cloud" }).tap();
+    await expect(page.locator(".lc-msg-ai .lc-ai-text")).toContainText("Answered by Gemini in Google's cloud");
+    await expect(page.locator("#composer-dock")).not.toHaveClass(/is-open/);
+  });
+});
