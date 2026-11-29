@@ -53,6 +53,33 @@ class ByteLimits:
 
 
 @dataclass(frozen=True)
+class SessionLimits:
+    """Law check's per-browser sessions (proposal 2026-11-29, 5.4): a signed ``Mcp-Session-Id`` given on
+    ``initialize`` is limited on its own, and the address limits become the ceiling for everyone behind one
+    address. Making sessions is limited per address, so a client cannot escape its session's limit by
+    starting new ones."""
+
+    secret: bytes
+    capacity: int
+    refill_per_minute: float
+    concurrency: int
+    issue_capacity: int
+    issue_per_hour: float
+    lifetime_seconds: int
+    previous_secret: bytes | None = None
+
+    def __post_init__(self):
+        if (
+            len(self.secret) < 32
+            or (self.previous_secret is not None and len(self.previous_secret) < 32)
+            or min(self.capacity, self.refill_per_minute, self.concurrency) <= 0
+            or min(self.issue_capacity, self.issue_per_hour) <= 0
+            or not 60 <= self.lifetime_seconds <= 7 * 24 * 3600
+        ):
+            raise ValueError("Invalid session limits")
+
+
+@dataclass(frozen=True)
 class AdmissionConfig:
     policy_revision: str
     capacity: int
@@ -71,6 +98,7 @@ class AdmissionConfig:
     public_pool_size: int
     api_replicas: int
     byte_limits: "ByteLimits | None" = None
+    sessions: "SessionLimits | None" = None
 
     def __post_init__(self):
         positive = (
@@ -100,6 +128,9 @@ class AdmissionConfig:
             raise ValueError("Public connection pool exceeds the database budget")
         if self.api_replicas < 1 or self.public_pool_size // self.api_replicas < 1:
             raise ValueError("Each API replica needs at least one pooled connection")
+        # A session is one browser behind an address: it never holds more than the address may.
+        if self.sessions is not None and self.sessions.concurrency > self.identity_concurrency:
+            raise ValueError("Per-session concurrency must not exceed the per-address cap")
 
     @classmethod
     def load(cls, path: Path) -> "AdmissionConfig":
@@ -109,6 +140,14 @@ class AdmissionConfig:
         data["previous_hmac_secret"] = bytes.fromhex(previous) if previous else None
         if data.get("byte_limits") is not None:
             data["byte_limits"] = ByteLimits(**data["byte_limits"])
+        if data.get("sessions") is not None:
+            sessions = dict(data["sessions"])
+            sessions["secret"] = bytes.fromhex(sessions["secret"])
+            if sessions.get("previous_secret"):
+                sessions["previous_secret"] = bytes.fromhex(sessions["previous_secret"])
+            else:
+                sessions["previous_secret"] = None
+            data["sessions"] = SessionLimits(**sessions)
         return cls(**data)
 
     @classmethod
@@ -147,6 +186,22 @@ def network_group(address: str) -> str:
             return str(parsed.ipv4_mapped)
         return str(ipaddress.ip_network(f"{parsed}/64", strict=False))
     return str(parsed)
+
+
+def refusal_wait(retry_after, buckets: list[dict]) -> int:
+    """The seconds a refused caller is told to wait. The store answers the longest wait among the limits
+    that refused: for a bucket, the time to earn one token; for a concurrency cap, the time until the
+    oldest lease would expire (up to ``lease_seconds``), although leases are released as soon as their
+    requests finish, normally within a second. So any wait longer than the slowest bucket's time to earn
+    one token comes from a concurrency cap, and is cut to that bucket time: a client that waits as told
+    then tries again soon, instead of waiting up to 30 seconds for a slot freed in milliseconds."""
+    try:
+        told = int(math.ceil(float(retry_after)))
+    except (TypeError, ValueError):
+        told = 1
+    refills = [float(b["refill_per_minute"]) for b in buckets if float(b.get("refill_per_minute") or 0) > 0]
+    longest = max((math.ceil(60 / r) for r in refills), default=1)
+    return max(1, min(told, longest))
 
 
 def pseudonym(secret: bytes, group: str) -> str:
@@ -274,7 +329,8 @@ class AdmissionMiddleware:
                 if result["admitted"]:
                     break
                 if set(result["blocked"]) != {self.key(GLOBAL_KEY)}:
-                    response = self._failure(429, "Rate limit exceeded", result["retry_after"])
+                    wait = refusal_wait(result["retry_after"], request["buckets"])
+                    response = self._failure(429, "Rate limit exceeded", wait)
                     return await response(scope, receive, send)
                 # Only global capacity is exhausted: wait in the bounded ingress queue, uncharged.
                 if not queued:

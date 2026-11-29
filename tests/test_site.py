@@ -470,11 +470,12 @@ def test_site_class_keeps_its_own_buckets_and_ceiling():
 
 def test_site_class_refusals_are_problem_details():
     key = "site:" + pseudonym(SECRET, "203.0.113.7").replace(":", "-")
-    store = FakeStore([{"admitted": False, "blocked": [key], "retry_after": 7}])
+    # A wait is never longer than the bucket's time to earn one token (2 s at 30 a minute).
+    store = FakeStore([{"admitted": False, "blocked": [key], "retry_after": 2}])
     response = site_app(store).get("/sources", headers=HEADERS)
-    assert response.status_code == 429 and response.headers["retry-after"] == "7"
+    assert response.status_code == 429 and response.headers["retry-after"] == "2"
     assert response.headers["content-type"] == "application/problem+json"
-    assert response.json()["code"] == "rate_limited" and response.json()["retry_after_seconds"] == 7
+    assert response.json()["code"] == "rate_limited" and response.json()["retry_after_seconds"] == 2
     down = site_app(FakeStore(["down"])).get("/sources", headers=HEADERS)
     assert down.status_code == 503 and down.json()["code"] == "temporarily_unavailable"
 

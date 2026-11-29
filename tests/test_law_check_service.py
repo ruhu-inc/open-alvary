@@ -190,8 +190,8 @@ def test_preflight_cors_and_handshakes_succeed_even_when_paused(store):
     listed = client.post("/agents/mcp", json=_rpc("tools/list"))
     assert listed.status_code == 200
     tools = listed.json()["result"]["tools"]
-    assert {t["name"] for t in tools} == ALLOWED_TOOLS
-    assert len(tools) == 5
+    assert {t["name"] for t in tools} == ALLOWED_TOOLS | {"check_claims"}
+    assert len(tools) == 6
     for tool in tools:
         desc = tool["description"].lower()
         assert "withdrawn" not in desc and "withdrawal" not in desc
@@ -461,6 +461,7 @@ def test_per_visitor_admission_and_structured_logs_never_log_arguments(cleared, 
     )
 
     # Visitor rate limited -> HTTP 200 rate_limited with seconds.
+    # The store says 23 s (a full concurrency cap's lease); 20 a minute earns a token in 3 s, so 3 is told.
     visitor_store.response = {"admitted": False, "blocked": ["agents:ip-abc"], "retry_after": 23}
     with caplog.at_level(logging.INFO, logger="open_alvary.law_check"):
         r_lim = client.post(
@@ -480,7 +481,7 @@ def test_per_visitor_admission_and_structured_logs_never_log_arguments(cleared, 
     assert r_lim.status_code == 200
     res = r_lim.json()["result"]
     assert res["isError"] is True
-    assert res["structuredContent"] == {"code": "rate_limited", "retry_after_seconds": 23}
+    assert res["structuredContent"] == {"code": "rate_limited", "retry_after_seconds": 3}
     assert res["content"][0]["text"].startswith("rate_limited:")
 
     # Verify structured JSON log has required fields and ZERO argument content.

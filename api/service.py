@@ -60,7 +60,7 @@ from api.bodylimit import BodyLimit, TooLarge, mcp_too_large_response
 from api.catalogue import LegacyCatalogue
 from api.console import ConsoleConfig, Provider, create_console_app
 from api.credentials import CredentialGate, DiscoverControl, FailedKeys, GateConfig, TokenVerifier
-from api.law_check import LawCheckMCP
+from api.law_check import LawCheckMCP, enable_call_log
 from api.main import create_app
 from api.mcp import create_router as create_mcp_router
 from api.mcp import normalize_host
@@ -407,6 +407,7 @@ def create_service(
         with catalogue.engine.connect() as connection:
             agents_namespace = PolicyNamespace(connection.scalar(text("SELECT current_schema()")))
         agents_admission_store = AdmissionStore(catalogue.engine, agents_namespace)
+    enable_call_log()
     service.router.routes.append(
         Route(
             "/agents/mcp",

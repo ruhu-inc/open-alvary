@@ -267,3 +267,45 @@ def test_real_service_admits_the_website_in_its_own_class(pg_engine, tmp_path, m
         )
         keys = conn.scalars(text(f"SELECT scope_key FROM {table}")).all()
     assert any(k.startswith("site:ip-") for k in keys) and any(k.startswith("ip:") for k in keys)
+
+
+def test_law_check_session_requests_fit_the_store(store, cleared, pg_engine):
+    """Law check's session keys and its issuance bucket (no concurrency, a fractional refill) are
+    accepted by the real store, and a session has its own share inside the address ceiling."""
+    from dataclasses import replace
+
+    from test_law_check_service import _admission_config
+
+    from api.admission import SessionLimits
+    from api.law_check import SESSION_HEADER, LawCheckMCP
+
+    limits = SessionLimits(
+        secret=b"k" * 32,
+        capacity=2,
+        refill_per_minute=1,
+        concurrency=2,
+        issue_capacity=2,
+        issue_per_hour=1,
+        lifetime_seconds=3600,
+    )
+    law_check = LawCheckMCP(
+        None, admission_config=replace(_admission_config(capacity=3), sessions=limits), admission_store=store
+    )
+    scope = {"client": ("203.0.113.9", 1), "headers": []}
+    import asyncio
+
+    identity = law_check._identity(scope)
+    issued = [asyncio.run(law_check._issue_session(identity)) for _ in range(3)]
+    assert issued[0] and issued[1] and issued[2] is None  # two sessions an address, then none
+    with_session = law_check._identity(
+        {**scope, "headers": [(SESSION_HEADER.lower().encode(), issued[0].encode())]}
+    )
+    assert with_session["session"]
+    request_ = law_check._admission_request(scope, with_session)
+    results = [store.admit(request_) for _ in range(3)]
+    assert [r["admitted"] for r in results] == [True, True, False]
+    assert set(results[2]["blocked"]) == {f"agents:session-{with_session['session']}"}
+    # The address still has one left of its ceiling of 3, for a caller without a session.
+    other = law_check._admission_request(scope, identity)
+    assert store.admit(other)["admitted"] is True
+    assert store.admit(other)["admitted"] is False

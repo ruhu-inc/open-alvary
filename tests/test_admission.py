@@ -15,6 +15,7 @@ from api.admission import (
     client_address,
     network_group,
     pseudonym,
+    refusal_wait,
 )
 from api.service import create_service
 
@@ -178,10 +179,28 @@ def test_lease_is_released_even_when_the_handler_fails():
 
 
 def test_identity_limit_returns_429_with_retry_after():
-    store = FakeStore([{"admitted": False, "blocked": ["ip:x"], "retry_after": 7}])
+    # 30 a minute earns a token in 2 s: a bucket wait is never longer than that.
+    store = FakeStore([{"admitted": False, "blocked": ["ip:x"], "retry_after": 2}])
     response = client(store).get("/sources", headers=HEADERS)
-    assert response.status_code == 429 and response.headers["Retry-After"] == "7"
-    assert response.json()["retry_after_seconds"] == 7 and store.released == []
+    assert response.status_code == 429 and response.headers["Retry-After"] == "2"
+    assert response.json()["retry_after_seconds"] == 2 and store.released == []
+
+
+def test_a_concurrency_refusal_is_told_a_short_wait_not_the_lease():
+    # The store answers the oldest lease's expiry (up to 30 s) for a full concurrency cap; leases are
+    # released when requests finish, so the caller is told the bucket's time to earn a token instead.
+    store = FakeStore([{"admitted": False, "blocked": ["ip:x"], "retry_after": 29}])
+    response = client(store).get("/sources", headers=HEADERS)
+    assert response.status_code == 429 and response.headers["Retry-After"] == "2"
+
+
+def test_refusal_wait_keeps_shorter_waits_and_caps_longer_ones():
+    buckets = [{"key": "ip:a", "capacity": 40, "refill_per_minute": 20}]
+    assert refusal_wait(1, buckets) == 1
+    assert refusal_wait(2.2, buckets) == 3
+    assert refusal_wait(29, buckets) == 3
+    assert refusal_wait(None, buckets) == 1
+    assert refusal_wait(29, []) == 1
 
 
 def test_global_capacity_waits_in_queue_then_proceeds_uncharged():
