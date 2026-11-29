@@ -55,6 +55,7 @@ The PostgreSQL tests need a database with `pgvector`: set `TEST_DATABASE_URL` an
 
 ## Licences and contact
 
-Software: MIT ([LICENSE](LICENSE)). Catalogue metadata: [DATA-LICENSE.md](DATA-LICENSE.md). The licences do not
-cover linked legal texts. Contributions: [CONTRIBUTING.md](CONTRIBUTING.md). Security: [SECURITY.md](SECURITY.md).
+Software: MIT ([LICENSE](LICENSE)), for the software and project documentation only; it excludes corpus data,
+source legal texts, third-party publications, permissions and trademarks. Catalogue metadata:
+[DATA-LICENSE.md](DATA-LICENSE.md). The licences do not cover linked legal texts. Contributions: [CONTRIBUTING.md](CONTRIBUTING.md). Security: [SECURITY.md](SECURITY.md).
 Maintained by Ruhu, Inc.: hello@ruhu.ai.
