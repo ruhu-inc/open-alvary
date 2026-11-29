@@ -325,6 +325,25 @@ async function settle(answer, sections, { question, judge }) {
   return answer;
 }
 
+// Asked to say whose law it uses, a small model sometimes puts the country on a line by itself
+// ("Nigeria"). Such a line is folded into a sentence, or dropped when the answer already names the
+// country; the answer's lines become one paragraph.
+const COUNTRY_LINE = new RegExp(`^(?:country\\s*:\\s*)?(${Object.values(COUNTRIES).join("|")})[.:]?$`, "i");
+export function tidyAnswer(text) {
+  const kept = [];
+  const named = [];
+  for (const line of String(text || "").split(/\n+/).map((l) => l.trim()).filter(Boolean)) {
+    const country = line.match(COUNTRY_LINE);
+    if (country) named.push(Object.values(COUNTRIES).find((c) => c.toLowerCase() === country[1].toLowerCase()));
+    else kept.push(line);
+  }
+  let out = kept.join(" ");
+  for (const country of new Set(named)) {
+    if (!new RegExp(`\\b${country}`, "i").test(out)) out += `${out ? " " : ""}This is the law of ${country}.`;
+  }
+  return out;
+}
+
 // The chat's text: the answer and the words it relies on. The page draws a receipt for each
 // check itself, so found or not found is not repeated here.
 export function replyText({ answer, checked }) {
@@ -437,5 +456,6 @@ export async function runDeviceTurn({ mcp, model, question, parentSpan, onStatus
   }
   // Nothing the model says about the law is shown unless a quotation of it was checked.
   if (answer && !answer.covered) answer = { ...answer, answer: NOT_ANSWERED, quotes: [] };
+  else if (answer) answer = { ...answer, answer: tidyAnswer(answer.answer) };
   return { text: replyText({ answer, checked }), sections, answer, checked };
 }

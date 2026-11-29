@@ -38,6 +38,7 @@ import {
   sectionsFromEvidence,
   replyText,
   stretched,
+  tidyAnswer,
 } from "../web/public/agents/runtime/device-pipeline.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -806,5 +807,15 @@ describe("Gemini Nano on this computer: sections and quotations", () => {
     assert.equal(only.section, s21);
     assert.equal(only.located, true);
     assert.equal(only.quote, "No person under the age of 18 years is capable of contracting a valid marriage");
+  });
+
+  it("folds a country the model put on a line by itself into the answer (found live, 29 November)", () => {
+    assert.equal(
+      tidyAnswer("The Child's Rights Act, 2003, s. 21 states that no person under 18 can marry.\n\nNigeria"),
+      "The Child's Rights Act, 2003, s. 21 states that no person under 18 can marry. This is the law of Nigeria.",
+    );
+    // Dropped when the answer already names the country; other answers are left as they are.
+    assert.equal(tidyAnswer("Under Nigeria's Act, any person may apply.\nNigeria."), "Under Nigeria's Act, any person may apply.");
+    assert.equal(tidyAnswer("Every Rwandan has the right to education."), "Every Rwandan has the right to education.");
   });
 });
