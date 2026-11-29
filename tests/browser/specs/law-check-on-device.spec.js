@@ -1,0 +1,219 @@
+// Ask AI with Gemini Nano on the visitor's computer (runtime/device-model.js, device-pipeline.js).
+//
+// The test browser has no on-device model, so each test puts a stand-in for Chrome's Prompt API
+// (globalThis.LanguageModel) in the page before it loads. Firebase AI Logic's real library then runs
+// against it, as it would against Gemini Nano. The stand-in answers from the sections it is given:
+// it quotes the first section's opening words, changes one word for "[altered]", and says the
+// sections do not cover the question for "[none]".
+import { test, expect } from "@playwright/test";
+
+function installFakeNano(page, { availability = "available" } = {}) {
+  return page.addInitScript((status) => {
+    const textOf = (value) => {
+      if (typeof value === "string") return value;
+      if (Array.isArray(value)) return value.map(textOf).join("\n");
+      if (value && typeof value === "object") return textOf(value.value ?? value.content ?? "");
+      return "";
+    };
+    const reply = (prompt) => {
+      if (prompt.startsWith("Rewrite this question")) return { words: "public institution application for information applicant" };
+      const question = (prompt.match(/Question: ([\s\S]*)$/) || [])[1] || "";
+      if (question.includes("[none]")) {
+        return { covered: false, answer: "Open Alvary has no published section on this.", quotes: [] };
+      }
+      const first = (prompt.match(/\[1\] [^\n]*\n([\s\S]*?)(?:\n\n\[2\]|\n\nQuestion:)/) || [])[1] || "";
+      const words = first.replace(/\s+/g, " ").trim().split(" ");
+      // Skip a leading section number such as "1." or "(1)".
+      while (words.length && /^\(?\d+[a-z]?[).]?$/i.test(words[0])) words.shift();
+      let quote = words.slice(0, 12).join(" ");
+      if (question.includes("[wrapped]")) quote = `'${quote}'`;
+      if (question.includes("[altered]")) quote = quote.replace(/\b(shall|any|is|a|the)\b/, (w) => ({ shall: "may", any: "every", is: "was", a: "one", the: "a" })[w]);
+      return { covered: true, answer: "Under this section, the right described belongs to every person. Plain answer from the stand-in model.", quotes: [{ section: 1, quote }] };
+    };
+    globalThis.__nanoPrompts = [];
+    let current = status;
+    globalThis.LanguageModel = {
+      availability: async () => current,
+      create: async (options) => {
+        // A download finishes at once here, and the model is then on this computer.
+        if (current !== "available") options?.monitor?.({ addEventListener: (_type, fn) => fn({ loaded: 1 }) });
+        current = "available";
+        return {
+          prompt: async (contents) => {
+            const text = textOf(contents);
+            globalThis.__nanoPrompts.push(text);
+            return JSON.stringify(reply(text));
+          },
+          promptStreaming: () => { throw new Error("not used"); },
+          destroy: () => {},
+        };
+      },
+      params: async () => ({ defaultTopK: 3, maxTopK: 8, defaultTemperature: 1 }),
+    };
+  }, availability);
+}
+
+// Nothing may leave this computer: on the device route Firebase calls no Google service.
+test.beforeEach(async ({ page, baseURL }) => {
+  const origin = new URL(baseURL).origin;
+  page.outside = [];
+  await page.route("**/*", (route) => {
+    const url = route.request().url();
+    if (url.startsWith(origin) || url.startsWith("data:") || url.startsWith("blob:")) return route.continue();
+    page.outside.push(url);
+    return route.abort();
+  });
+});
+
+// The local server's small catalogue has no search index, so its search finds nothing. The search
+// step is answered here with the local catalogue's real section 1(1); the check that follows is real.
+const FOI_SECTION = {
+  anchor_id: "anc-ng-foi-s1-1",
+  jurisdiction_id: "ng",
+  citation: "Freedom of Information Act 2011, s. 1(1)",
+  text: "(1) Notwithstanding anything contained in any other Act, law or regulation, the right of any person to access or request information, whether or not contained in any written form, which is in the custody or possession of any public official, agency or institution howsoever described, is established.",
+};
+async function stubSearch(page) {
+  await page.route("**/agents/mcp", async (route) => {
+    const body = route.request().postDataJSON?.() || {};
+    if (body?.params?.name !== "retrieve_evidence") return route.fallback();
+    await page.evaluate((scope) => { (globalThis.__searchScopes ||= []).push(scope); }, body.params.arguments.jurisdictions || null).catch(() => {});
+    const result = { schema_version: "oa-evidence-1", status: "ok", evidence: [FOI_SECTION] };
+    return route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { content: [{ type: "text", text: JSON.stringify(result) }], isError: false } }),
+    });
+  });
+}
+
+const messageBox = (page) => page.locator("#composer-input");
+const bands = (page) => page.locator("oa-receipt .band-text");
+
+async function ask(page, question) {
+  await messageBox(page).fill(question);
+  await messageBox(page).press("Enter");
+}
+
+test.describe("Ask AI with Gemini Nano on this computer", () => {
+  test("with no key, Ask AI uses the on-device model and every quotation gets a receipt @smoke", async ({ page }) => {
+    await installFakeNano(page);
+    await stubSearch(page);
+    await page.goto("/agents/#ask");
+    await expect(page.locator("#provider-pill-label")).toHaveText("Gemini Nano · on this computer");
+    await ask(page, "Who can ask for information under the Freedom of Information Act?");
+
+    const answer = page.locator(".lc-msg-ai");
+    await expect(answer).toHaveCount(1);
+    await expect(answer.locator(".lc-ai-text")).toContainText("Plain answer from the stand-in model.");
+    await expect(answer.locator(".lc-ai-text")).toContainText("Answered on this computer by Gemini Nano");
+    await expect(bands(page)).toHaveCount(1);
+    await expect(bands(page).first()).toContainText("Quoted words found");
+    // The model was given the sections the site found, not asked from memory.
+    const prompts = await page.evaluate(() => globalThis.__nanoPrompts);
+    // The question as asked found sections that answer it, so the model was asked once.
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain("Use ONLY the numbered sections below");
+    expect(prompts[0]).toMatch(/\[1\] \(Nigeria\) Freedom of Information Act/);
+    // One search, in the first country the site lists, as the question names none.
+    expect(await page.evaluate(() => globalThis.__searchScopes)).toEqual([["ng"]]);
+    expect(page.outside).toEqual([]);
+
+    // With no saved key there is nothing to switch back to, so the dialog offers no such button.
+    await page.locator("#open-provider-modal").click();
+    await expect(page.locator("#on-device")).toBeVisible();
+    await expect(page.locator("#on-device-text")).toContainText("Ask AI answers with Gemini Nano on this computer");
+    await expect(page.locator("#on-device-btn")).toBeHidden();
+  });
+
+  test("a quotation the model got wrong is shown as not found", async ({ page }) => {
+    await installFakeNano(page);
+    await stubSearch(page);
+    await page.goto("/agents/#ask");
+    await ask(page, "Who can ask for information? [altered]");
+    await expect(page.locator(".lc-msg-ai")).toHaveCount(1);
+    await expect(bands(page).first()).toContainText("Quoted words not found");
+  });
+
+  test("quote marks the model wraps around a quotation are not taken for the law's words", async ({ page }) => {
+    await installFakeNano(page);
+    await stubSearch(page);
+    await page.goto("/agents/#ask");
+    await ask(page, "Who can ask for information? [wrapped]");
+    await expect(page.locator(".lc-msg-ai")).toHaveCount(1);
+    await expect(bands(page).first()).toContainText("Quoted words found");
+  });
+
+  test("a long wait for Open Alvary's limit is reported to the visitor", async ({ page }) => {
+    await installFakeNano(page);
+    await page.route("**/agents/mcp", async (route) => {
+      const body = route.request().postDataJSON?.() || {};
+      if (body?.params?.name !== "retrieve_evidence") return route.fallback();
+      return route.fulfill({
+        contentType: "application/json",
+        body: JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { isError: true, content: [{ type: "text", text: "rate_limited: try again in 40 seconds." }], structuredContent: { code: "rate_limited", retry_after_seconds: 40 } } }),
+      });
+    });
+    await page.goto("/agents/#ask");
+    await ask(page, "Who can ask for information?");
+    await expect(page.locator("#thread-list")).toContainText("Too many questions from your connection just now. Try again in 40 seconds.");
+  });
+
+  test("a short wait for Open Alvary's limit is waited out, shown, and the answer still comes", async ({ page }) => {
+    await installFakeNano(page);
+    let limited = true;
+    await page.route("**/agents/mcp", async (route) => {
+      const body = route.request().postDataJSON?.() || {};
+      if (body?.params?.name !== "retrieve_evidence") return route.fallback();
+      if (limited) {
+        limited = false;
+        return route.fulfill({
+          contentType: "application/json",
+          body: JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { isError: true, content: [{ type: "text", text: "rate_limited: try again in 2 seconds." }], structuredContent: { code: "rate_limited", retry_after_seconds: 2 } } }),
+        });
+      }
+      const result = { schema_version: "oa-evidence-1", status: "ok", evidence: [FOI_SECTION] };
+      return route.fulfill({ contentType: "application/json", body: JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { content: [{ type: "text", text: JSON.stringify(result) }], isError: false } }) });
+    });
+    await page.goto("/agents/#ask");
+    await ask(page, "Who can ask for information?");
+    await expect(page.getByText("Waiting 2 seconds for Open Alvary's limit, then continuing…")).toBeVisible();
+    await expect(page.locator(".lc-msg-ai")).toHaveCount(1);
+    await expect(bands(page).first()).toContainText("Quoted words found");
+    await expect(page.locator("#thread-list")).not.toContainText("Too many questions");
+  });
+
+  test("when the sections do not cover the question, nothing is quoted or checked", async ({ page }) => {
+    await installFakeNano(page);
+    await stubSearch(page);
+    await page.goto("/agents/#ask");
+    await ask(page, "Can my landlord lock my shop? [none]");
+    await expect(page.locator(".lc-msg-ai .lc-ai-text")).toContainText("Open Alvary has no published section on this.");
+    await expect(page.locator(".lc-msg-ai .lc-ai-text")).toContainText("Try naming the law or the country");
+    await expect(page.locator("oa-receipt")).toHaveCount(0);
+    // A miss is tried once more with the words a law would use.
+    const prompts = await page.evaluate(() => globalThis.__nanoPrompts);
+    expect(prompts[1]).toContain("Rewrite this question as 8 to 20 search words");
+  });
+
+  test("the AI key dialog offers the download when the model is not on this computer yet", async ({ page }) => {
+    await installFakeNano(page, { availability: "downloadable" });
+    await page.goto("/agents/");
+    await expect(page.locator("#provider-pill-label")).toHaveText("Add AI key (optional)");
+    await page.locator("#open-provider-modal").click();
+    const box = page.locator("#on-device");
+    await expect(box).toBeVisible();
+    await expect(page.locator("#on-device-btn")).toHaveText("Download and answer on this computer");
+    await page.locator("#on-device-btn").click();
+    await expect(page.locator("#provider-pill-label")).toHaveText("Gemini Nano · on this computer");
+  });
+
+  test("without an on-device model, nothing changes", async ({ page }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(globalThis, "LanguageModel", { value: undefined, configurable: true, writable: true });
+    });
+    await page.goto("/agents/");
+    await expect(page.locator("#provider-pill-label")).toHaveText("Add AI key (optional)");
+    await page.locator("#open-provider-modal").click();
+    await expect(page.locator("#on-device")).toBeHidden();
+  });
+});

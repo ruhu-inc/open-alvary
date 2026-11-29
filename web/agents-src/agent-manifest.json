@@ -20,7 +20,25 @@
   "llm_router": {
     "base_url": "https://api.otari.ai/api/v1",
     "mock": false,
-    "byok_router": "https://api.otari.ai/api/v1"
+    "byok_router": "https://api.otari.ai/api/v1",
+    "on_device": {
+      "provider": "firebase",
+      "model": "Gemini Nano",
+      "mcp": "https://open.alvary.ai/agents/mcp",
+      "library": "../vendor/firebase-ai.js",
+      "firebase": {
+        "apiKey": "AIzaSyBEELqNgU1R2gxHU8otDhopSdGlLXHWKHM",
+        "authDomain": "open-alvary-law-check.firebaseapp.com",
+        "projectId": "open-alvary-law-check",
+        "storageBucket": "open-alvary-law-check.firebasestorage.app",
+        "messagingSenderId": "105137979423",
+        "appId": "1:105137979423:web:73e2ab11af84793554552a"
+      },
+      "jurisdictions": [
+        "ng",
+        "rw"
+      ]
+    }
   },
   "allowed_peers": [
     "https://open.alvary.ai"

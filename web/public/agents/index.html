@@ -133,8 +133,9 @@
           <p class="lc-welcome-title">Check a legal quote against Open Alvary's published text</p>
           <p class="lc-welcome-sub">
             Name a law and its section, paste the exact words, and get a signed check that this browser
-            verifies. No AI or key is needed. With your own AI key you can also ask questions, and each
-            quote in the answer is checked the same way.
+            verifies. No AI or key is needed. You can also ask questions, with your own AI key or, in Chrome
+            on a computer, with Gemini Nano on that computer, and each quote in the answer is checked the
+            same way.
           </p>
           <div class="lc-starter-pills">
             <button type="button" class="lc-starter-pill" id="try-true-quote">Try a true quote</button>
@@ -266,6 +267,13 @@
       <p class="lc-dialog-sub">
         Your API key is stored only in this browser and sent directly to your chosen provider. Open Alvary never receives it.
       </p>
+
+      <div class="lc-connect lc-on-device" id="on-device" hidden>
+        <strong>No key? Answer on this computer</strong>
+        <p class="lc-hint" id="on-device-text"></p>
+        <button type="button" class="lc-btn-primary" id="on-device-btn"></button>
+        <p class="lc-hint" id="on-device-hint" aria-live="polite"></p>
+      </div>
 
       <div class="lc-provider-presets" role="group" aria-label="Choose AI provider">
         <button type="button" class="lc-preset-btn" data-preset="otari" aria-pressed="true">

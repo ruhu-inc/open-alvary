@@ -8,7 +8,8 @@
  *   from /agents/mcp before the challenge runtime ever loads.
  * - Verifies every receipt via ./receipt.js before rendering <oa-receipt>.
  * - Keeps the thread in sessionStorage and verifies every saved receipt again on load.
- * - Loads ./runtime/index.js only once there is an AI key, and runs each question through the
+ * - Loads ./runtime/index.js only once there is an AI key or Gemini Nano on this computer
+ *   (runtime/device-model.js, chosen in the AI key dialog), and runs each question through the
  *   runtime's own engine (engine.streamTurn); the runtime's files are not changed.
  * - A result card comes only from a receipt this page verified; the AI's words are drawn as
  *   plain text and never as a card. Zero innerHTML with untrusted data.
@@ -522,10 +523,16 @@ export function statusLineForEvent(event) {
       return "Working on your question…";
     case "tool.started":
     case "tool.progress":
+      // A wait for Open Alvary's limit (runtime/device-pipeline.js), in the runtime's own words.
+      if (event.type === "tool.progress" && /^Waiting \d+ seconds? for Open Alvary/.test(String(event.message || ""))) {
+        return String(event.message);
+      }
       if (name.includes("check_claim")) return "Checking a quote against the published text…";
       if (name.includes("resolve_citation")) return "Finding the section…";
       if (name.includes("get_anchor")) return "Reading the section…";
       if (name.includes("search_catalogue") || name.includes("retrieve_evidence")) return "Searching the published laws…";
+      if (name === "gemini_nano_search_words") return "Turning your question into legal words, on this computer…";
+      if (name.startsWith("gemini_nano")) return "Writing a plain answer on this computer…";
       if (name.startsWith("website_")) return "Updating this page…";
       if (event.tool?.kind === "remote network" || event.tool?.kind === "linked network") return "Contacting another site…";
       return "Working on your question…";
@@ -904,7 +911,9 @@ class LawCheckController {
         ? "No AI is used for this check."
         : this.hasProviderKey
           ? `Answers come from ${this.providerName || "your AI provider"}. Open Alvary checks each quote.`
-          : "Asking a question needs your own AI key.";
+          : this.deviceOffered
+            ? "Asking a question needs your own AI key, or Gemini Nano on this computer: open AI key settings."
+            : "Asking a question needs your own AI key.";
     }
   }
 
@@ -1592,6 +1601,14 @@ class LawCheckController {
       if (!byokMod) byokMod = await import("./runtime/byok.js");
       return byokMod;
     };
+    // Gemini Nano on this computer (runtime/device-model.js): no key, nothing leaves the computer
+    // but searches and quotations. Chrome's own check says whether it can run here.
+    let deviceMod = null;
+    let deviceStatus = "unavailable";
+    const loadDevice = async () => {
+      if (!deviceMod) deviceMod = await import("./runtime/device-model.js");
+      return deviceMod;
+    };
 
     const detectPreset = (router = "") => {
       const r = String(router).toLowerCase();
@@ -1806,24 +1823,35 @@ class LawCheckController {
         const byok = await loadByok();
         const profile = byok.getSelectedByokProfile();
         const hasKey = Boolean(profile?.key && profile?.router);
-        this.hasProviderKey = hasKey;
+        const device = await loadDevice();
+        deviceStatus = await device.deviceModelStatus();
+        const deviceChosen = device.isOnDeviceRouter(byok.loadTabByokSetup(profile).router);
+        // Chosen in this tab, or the default for a visitor with no key, while Chrome has the model.
+        const usingDevice = deviceStatus === "available" && (deviceChosen || !hasKey);
+        // A tab set to the device whose model has gone back to the saved key, if any.
+        if (deviceChosen && !usingDevice) byok.saveTabByokSetup(null);
+        this.usingDevice = usingDevice;
+        this.deviceOffered = deviceStatus !== "unavailable";
+        this.hasProviderKey = hasKey || usingDevice;
         if (pillLabel) {
-          pillLabel.textContent = hasKey
-            ? `${profile.name || "AI"} · ${String(profile.model || "ready").replace(/^models\//, "")}`
-            : "Add AI key (optional)";
+          pillLabel.textContent = usingDevice
+            ? "Gemini Nano · on this computer"
+            : hasKey
+              ? `${profile.name || "AI"} · ${String(profile.model || "ready").replace(/^models\//, "")}`
+              : "Add AI key (optional)";
         }
         if (pillDot) {
-          pillDot.classList.toggle("is-connected", hasKey);
+          pillDot.classList.toggle("is-connected", hasKey || usingDevice);
         }
-        this.providerName = hasKey ? profile.name || "your AI provider" : "";
-        this.providerModel = hasKey ? profile.model || "" : "";
+        this.providerName = usingDevice ? "Gemini Nano on this computer" : hasKey ? profile.name || "your AI provider" : "";
+        this.providerModel = usingDevice ? "Gemini Nano" : hasKey ? profile.model || "" : "";
         // A visitor who already saved a key and gave no address starts on Ask AI.
-        if (hasKey && !this.modeChosen && this.mode !== "ask") {
+        if ((hasKey || usingDevice) && !this.modeChosen && this.mode !== "ask") {
           this._setMode("ask", { updateHash: false, chosen: false });
         }
         this._refreshComposerState();
         if (removeBtn) removeBtn.hidden = !hasKey;
-        if (hasKey && this.mode === "ask") this._ensureRuntimeLoaded();
+        if ((hasKey || usingDevice) && this.mode === "ask") this._ensureRuntimeLoaded();
         return profile;
       } catch {
         return null;
@@ -1831,6 +1859,69 @@ class LawCheckController {
     };
 
     this._refreshProviderUi = refreshProviderUi;
+
+    // The "answer on this computer" block at the top of the dialog.
+    const onDeviceBox = $("on-device");
+    const onDeviceText = $("on-device-text");
+    const onDeviceBtn = $("on-device-btn");
+    const onDeviceHint = $("on-device-hint");
+    const startOnDevice = async () => {
+      const byok = await loadByok();
+      const device = await loadDevice();
+      byok.saveTabByokSetup({ router: device.ON_DEVICE_ROUTER, key: "", model: "" });
+      const chatStarted = this.runtimeLoaded || this.runtimeLoading;
+      returnFocus = false;
+      dialog.close();
+      await refreshProviderUi();
+      this._announce("Ask AI now answers with Gemini Nano on this computer.");
+      if (chatStarted) location.reload();
+      else this._setMode("ask", { focus: true });
+    };
+    const showOnDevice = (profile) => {
+      if (!onDeviceBox) return;
+      onDeviceHint.textContent = "";
+      onDeviceBtn.disabled = false;
+      if (deviceStatus === "unavailable") { onDeviceBox.hidden = true; return; }
+      onDeviceBox.hidden = false;
+      const hasKey = Boolean(profile?.key && profile?.router);
+      if (this.usingDevice) {
+        onDeviceText.textContent = "Ask AI answers with Gemini Nano on this computer: free, no key, and your question stays here. Only searches and quotations go to Open Alvary.";
+        onDeviceBtn.hidden = !hasKey;
+        onDeviceBtn.textContent = "Use my saved key instead";
+        if (!hasKey) onDeviceHint.textContent = "To use a provider instead, choose one below and save its key.";
+        return;
+      }
+      onDeviceBtn.hidden = false;
+      onDeviceText.textContent = "Gemini Nano can answer on this computer: free, no key, and your question stays here. It is a small model, so every quotation it gives is checked against the published law.";
+      onDeviceBtn.textContent = deviceStatus === "available" ? "Answer on this computer" : "Download and answer on this computer";
+      if (deviceStatus !== "available") onDeviceHint.textContent = "Chrome downloads Google's on-device model once. It needs a few gigabytes of free space.";
+    };
+    onDeviceBtn?.addEventListener("click", async () => {
+      if (this.usingDevice) {
+        // Shown only with a saved key: clearing this tab's choice puts that key back in use.
+        (await loadByok()).saveTabByokSetup(null);
+        returnFocus = false;
+        dialog.close();
+        location.reload();
+        return;
+      }
+      if (deviceStatus === "available") { await startOnDevice(); return; }
+      onDeviceBtn.disabled = true;
+      try {
+        const device = await loadDevice();
+        const manifest = await (await fetch("./agent-manifest.json", { cache: "no-store" })).json();
+        const config = device.onDeviceConfig(manifest);
+        if (!config) throw new Error("this page does not offer it");
+        await new device.DeviceModel(config).prepare((value) => {
+          onDeviceHint.textContent = `Downloading the on-device model: ${Math.round(value * 100)}%`;
+        });
+        deviceStatus = "available";
+        await startOnDevice();
+      } catch (error) {
+        onDeviceBtn.disabled = false;
+        onDeviceHint.textContent = `The on-device model could not be prepared: ${error.message}`;
+      }
+    });
 
     const resetKeyVisibility = () => {
       keyInput.type = "password";
@@ -1863,6 +1954,7 @@ class LawCheckController {
         selectPreset(DEFAULT_PRESET);
       }
       resetKeyVisibility();
+      showOnDevice(profile);
       dirty = false;
       dialog.setAttribute("closedby", "any");
       this._setFieldError(keyInput, null);

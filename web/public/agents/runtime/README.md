@@ -106,6 +106,22 @@ in `agent-manifest.json` (ignored when `mock` is true). Then:
   the model check before Save and start skips a keyed request to `base_url`.
 - `in-use-line.js` says the site pays and shows no key.
 
+Gemini Nano on the visitor's computer. A site can offer an AI model that runs in the
+visitor's own browser, with no key, through Firebase AI Logic. It declares it with
+`llm_router.on_device` in `agent-manifest.json`: `provider: "firebase"`, the Firebase web
+app's settings (`firebase`, public by design), the MCP server whose tools find and check the
+sections (`mcp`), and the bundled library (`library`). Then:
+
+- `engine.js` `selectTopRouter()` returns the on-device route when the tab's router is
+  `on-device:gemini-nano` (`ON_DEVICE_ROUTER`) and the site offers it. On that route a turn
+  runs `device-pipeline.js` instead of the agent loop, and no key is sent anywhere.
+  `Engine.deviceModel()` builds the model once.
+- `index.js` chooses that route for a visitor with no key and no setup in this tab, when
+  Chrome reports the model `available`. It never starts a download.
+- `ui.js` adds "No API key? Answer on this computer" to ⚙ AI model settings where Chrome
+  can run the model, with the one-time download behind the visitor's click, and a way back
+  to a saved key. `in-use-line.js` says "Gemini Nano on this computer · no key · free".
+
 Added files:
 
 - `openrouter-connect.js` runs the Connect with OpenRouter sign-in (OAuth with PKCE). It
@@ -123,6 +139,17 @@ Added files:
 - `enter-key.js` tells whether Enter in the chat box sends the message. It does not while
   an input method (IME) is composing text, such as Japanese, Chinese or Korean, so the
   Enter that confirms the characters does not send a half-written message.
+- `device-model.js` is the only file that touches Firebase. `deviceModelStatus()` asks
+  Chrome whether Gemini Nano can run here, without loading any library. `DeviceModel`
+  loads the Firebase library only when used, runs it in `ONLY_ON_DEVICE` mode (nothing is
+  sent to Firebase's or Google's cloud), downloads the model once on the visitor's click
+  (`prepare`) and returns JSON that fits a schema (`generateJson`).
+- `device-pipeline.js` answers one turn on the device. The site's search tool finds the
+  sections (no model); the model explains only those, as JSON with the section number and
+  exact words of each quotation; every quotation goes to `check_claim`. A small model
+  invents laws when it answers from memory, so it is never asked to. When Open Alvary
+  asks a connection to wait 15 seconds or less, the call waits (shown on the page) and is
+  made again, at most twice; a longer wait is reported to the visitor.
 - `trusted-types.js` holds the runtime's one Trusted Types policy, `agentify-website`. It
   returns each string unchanged. That is safe because the runtime escapes every value it
   puts in its own HTML, cleans a model's HTML with `renderSafeHtml`, keeps the pages it
