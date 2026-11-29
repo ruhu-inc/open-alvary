@@ -30,30 +30,34 @@ export const ANSWER_SCHEMA = {
       type: "array",
       items: {
         type: "object",
-        required: ["section", "quote"],
+        required: ["quote"],
         additionalProperties: false,
-        properties: { section: { type: "integer" }, quote: { type: "string" } },
+        properties: { quote: { type: "string" } },
       },
     },
     answer: { type: "string" },
   },
 };
 
+// Each section is headed by its citation only, with no list number: a small model wrote "section 2"
+// for the second section listed, which is not the law's numbering. Which section a quotation comes
+// from is found from its words (quotesToCheck).
 // Country names for the jurisdictions Open Alvary publishes, so the model can say whose law it is.
 const COUNTRIES = { ng: "Nigeria", rw: "Rwanda", gh: "Ghana", ke: "Kenya", za: "South Africa" };
 
 export function answerPrompt(question, sections) {
   const listed = sections
-    .map((s, i) => `[${i + 1}] ${s.country ? `(${s.country}) ` : ""}${s.citation}\n${s.text}`)
+    .map((s) => `=== ${s.country ? `(${s.country}) ` : ""}${s.citation} ===\n${s.text}`)
     .join("\n\n");
   return `You help people understand the law. You are not a lawyer and do not give legal advice.
 
-Use ONLY the numbered sections below, copied from laws published by Open Alvary. Do not use anything you remember about other laws.
+Use ONLY the sections below, each headed by its law and section, copied from laws published by Open Alvary. Do not use anything you remember about other laws.
 
 A section answers the question only if it is about the same subject and situation. A section about a different subject (for example customs officers, the armed forces or tax, when the question is about the police, a landlord or a shop) does not answer it, even if it shares some words.
 If none of the sections answers the question, set "covered" to false, give no quotes, and say in one sentence that the sections found do not answer it. If you would have to say that a section does not directly address the question, or that it only implies an answer, it does not answer it.
 Each section says which country's law it is. Use a section only if it is from the country the question is about; if the question names no country, say which country's law you are using.
-Otherwise set "covered" to true. First, in "quotes", give the section number and the exact words you rely on, copied character for character from that section, without adding quotation marks around them (one or two quotes, each at least eight words). Then, in "answer", answer in two to four short plain-English sentences that say only what those quoted words say. Keep each number, time limit and condition with the words it belongs to.
+Otherwise set "covered" to true. First, in "quotes", give the exact words you rely on, copied character for character from one section, without adding quotation marks around them (one or two quotes, each at least eight words). Then, in "answer", answer in two to four short plain-English sentences that say only what those quoted words say. Keep each number, time limit and condition with the words it belongs to.
+In "answer", name a law and its section only as its heading gives them, such as "s. 21" or "art. 29", or do not name the section at all.
 
 Sections:
 ${listed || "(none found)"}
@@ -190,15 +194,29 @@ export function locateQuote(quote, named, sections) {
   return { section: named, quote, located: false };
 }
 
-// Keep only quotations that name a section we gave the model, at most two, each placed in the
-// section that holds its words.
+// The section a quotation shares the most words with: where it is checked when it is in no section,
+// so the check says the words were not found there.
+function closestSection(quote, sections) {
+  const words = new Set(fold(quote).out.split(" "));
+  let best = sections[0];
+  let bestScore = -1;
+  for (const section of sections) {
+    const score = fold(section.text).out.split(" ").filter((w) => words.has(w)).length;
+    if (score > bestScore) [best, bestScore] = [section, score];
+  }
+  return best;
+}
+
+// The quotations to check, at most two, each in the section that holds its words.
 export function quotesToCheck(answer, sections) {
   const out = [];
+  if (!sections.length) return out;
   for (const q of answer?.quotes || []) {
-    const named = sections[Number(q?.section) - 1];
-    const written = stripOuterQuoteMarks(q?.quote);
-    if (!named || !written) continue;
-    const found = locateQuote(written, named, sections);
+    // The punctuation after the last word is the model's, not part of what it quotes: it ended
+    // s. 21's words with ";" where the law goes on after a comma.
+    const written = stripOuterQuoteMarks(q?.quote).replace(/[\s;:,.]+$/, "");
+    if (!written) continue;
+    const found = locateQuote(written, closestSection(written, sections), sections);
     if (out.some((o) => o.section === found.section && o.quote === found.quote)) continue;
     out.push(found);
     if (out.length >= MAX_QUOTES) break;
@@ -417,5 +435,7 @@ export async function runDeviceTurn({ mcp, model, question, parentSpan, onStatus
       checked.push({ section, quote, found, status });
     }
   }
+  // Nothing the model says about the law is shown unless a quotation of it was checked.
+  if (answer && !answer.covered) answer = { ...answer, answer: NOT_ANSWERED, quotes: [] };
   return { text: replyText({ answer, checked }), sections, answer, checked };
 }

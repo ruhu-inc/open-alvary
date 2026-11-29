@@ -764,7 +764,7 @@ describe("Gemini Nano on this computer: sections and quotations", () => {
   it("checks a quotation in the section that holds its words, in the law's own characters (found live, 29 November)", () => {
     // Gemini Nano moved a quote mark, wrote a space for a tab and named the heading, not s. 3.
     const [only] = quotesToCheck(
-      { quotes: [{ section: 1, quote: 'applicant "refers to any person who applies for information under this Act"' }] },
+      { quotes: [{ quote: 'applicant "refers to any person who applies for information under this Act"' }] },
       [heading, s3],
     );
     assert.equal(only.section, s3);
@@ -781,7 +781,7 @@ describe("Gemini Nano on this computer: sections and quotations", () => {
 
   it("checks the same words once, and at most two quotations", () => {
     const quote = "refers to any person who applies for information";
-    const quotes = quotesToCheck({ quotes: [{ section: 1, quote }, { section: 2, quote }, { section: 1, quote: "made up words one two three" }, { section: 1, quote: "more made up words here" }] }, [s3, heading]);
+    const quotes = quotesToCheck({ quotes: [{ quote }, { quote }, { quote: "made up words one two three" }, { quote: "more made up words here" }] }, [s3, heading]);
     assert.equal(quotes.length, 2);
     assert.equal(quotes[0].quote, quote);
   });
@@ -797,5 +797,14 @@ describe("Gemini Nano on this computer: sections and quotations", () => {
     // Saying what the law does not require is an answer, not a stretch.
     assert.equal(stretched({ covered: true, answer: "Any person may apply. The law does not state that applicants must say why." }), false);
     assert.equal(stretched({ covered: false, answer: "The sections do not address this." }), false);
+  });
+
+  it("ignores the model's punctuation after a quotation's last word (found live, 29 November)", () => {
+    const s21 = { anchor_id: "anc-s21", citation: "Child's Rights Act, 2003, s. 21", text: "21. No person under the age of 18 years is capable of contracting a valid marriage, and accordingly, a marriage so contracted is null and void." };
+    const s277 = { anchor_id: "anc-s277", citation: "Child's Rights Act, 2003, s. 277", text: "277. In this Act, a child means a person under the age of 18 years." };
+    const [only] = quotesToCheck({ quotes: [{ quote: "No person under the age of 18 years is capable of contracting a valid marriage;" }] }, [s277, s21]);
+    assert.equal(only.section, s21);
+    assert.equal(only.located, true);
+    assert.equal(only.quote, "No person under the age of 18 years is capable of contracting a valid marriage");
   });
 });

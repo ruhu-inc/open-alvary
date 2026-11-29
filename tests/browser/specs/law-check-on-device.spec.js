@@ -23,14 +23,14 @@ function installFakeNano(page, { availability = "available" } = {}) {
       if (question.includes("[none]")) {
         return { covered: false, answer: "Open Alvary has no published section on this.", quotes: [] };
       }
-      const first = (prompt.match(/\[1\] [^\n]*\n([\s\S]*?)(?:\n\n\[2\]|\n\nQuestion:)/) || [])[1] || "";
+      const first = (prompt.match(/=== [^\n]* ===\n([\s\S]*?)(?:\n\n===|\n\nQuestion:)/) || [])[1] || "";
       const words = first.replace(/\s+/g, " ").trim().split(" ");
       // Skip a leading section number such as "1." or "(1)".
       while (words.length && /^\(?\d+[a-z]?[).]?$/i.test(words[0])) words.shift();
       let quote = words.slice(0, 12).join(" ");
       if (question.includes("[wrapped]")) quote = `'${quote}'`;
       if (question.includes("[altered]")) quote = quote.replace(/\b(shall|any|is|a|the)\b/, (w) => ({ shall: "may", any: "every", is: "was", a: "one", the: "a" })[w]);
-      return { covered: true, answer: "Under this section, the right described belongs to every person. Plain answer from the stand-in model.", quotes: [{ section: 1, quote }] };
+      return { covered: true, answer: "Under this section, the right described belongs to every person. Plain answer from the stand-in model.", quotes: [{ quote }] };
     };
     globalThis.__nanoPrompts = [];
     let current = status;
@@ -115,9 +115,11 @@ test.describe("Ask AI with Gemini Nano on this computer", () => {
     // The question as asked found sections that answer it: the model answered, then judged that the
     // words it quoted fit the question.
     expect(prompts).toHaveLength(2);
-    expect(prompts[0]).toContain("Use ONLY the numbered sections below");
+    expect(prompts[0]).toContain("Use ONLY the sections below");
     expect(prompts[1]).toContain("Decide whether words from a published law directly answer");
-    expect(prompts[0]).toMatch(/\[1\] \(Nigeria\) Freedom of Information Act/);
+    expect(prompts[0]).toMatch(/=== \(Nigeria\) Freedom of Information Act 2011, s\. 1\(1\) ===/);
+    // Sections are not numbered, so the model cannot take a list number for the law's.
+    expect(prompts[0]).not.toMatch(/\[1\]/);
     // One search, in the first country the site lists, as the question names none.
     expect(await page.evaluate(() => globalThis.__searchScopes)).toEqual([["ng"]]);
     expect(page.outside).toEqual([]);
@@ -191,7 +193,9 @@ test.describe("Ask AI with Gemini Nano on this computer", () => {
     await stubSearch(page);
     await page.goto("/agents/#ask");
     await ask(page, "Can my landlord lock my shop? [none]");
-    await expect(page.locator(".lc-msg-ai .lc-ai-text")).toContainText("Open Alvary has no published section on this.");
+    // Whatever the model wrote, nothing it says about the law is shown without a checked quotation.
+    await expect(page.locator(".lc-msg-ai .lc-ai-text")).toContainText("The published sections found do not answer this question.");
+    await expect(page.locator(".lc-msg-ai .lc-ai-text")).not.toContainText("Open Alvary has no published section on this.");
     await expect(page.locator(".lc-msg-ai .lc-ai-text")).toContainText("Try naming the law or the country");
     await expect(page.locator("oa-receipt")).toHaveCount(0);
     // A miss is tried once more with the words a law would use.
