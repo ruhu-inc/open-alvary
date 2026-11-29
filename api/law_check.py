@@ -1246,3 +1246,24 @@ class LawCheckMCP:
             ),
             "ok" if checked == len(results) else "partial",
         )
+
+
+# The page's preset examples may be answered by Gemini in Google's cloud on the site's free Firebase
+# project, for visitors whose computer cannot run Gemini Nano. Google's terms do not allow that free
+# tier to serve visitors in the European Economic Area, the United Kingdom or Switzerland, so the page
+# asks here first. The country is the edge's own lookup (X-Client-Country); it is read, never stored.
+# Unknown counts as not allowed.
+CLOUD_EXAMPLE_EXCLUDED = frozenset(
+    "AT BE BG HR CY CZ DK EE FI FR DE GR HU IE IT LV LT LU MT NL PL PT RO SK SI ES SE IS LI NO GB CH".split()
+)
+
+
+def cloud_example_allowed(country: str | None) -> bool:
+    code = (country or "").strip().upper()
+    return len(code) == 2 and code.isalpha() and code not in CLOUD_EXAMPLE_EXCLUDED
+
+
+async def cloud_example(request) -> Response:
+    """GET /agents/cloud-example: {"available": true|false} for this visitor's region."""
+    allowed = cloud_example_allowed(request.headers.get("x-client-country"))
+    return JSONResponse({"available": allowed}, headers={"Cache-Control": "no-store"})

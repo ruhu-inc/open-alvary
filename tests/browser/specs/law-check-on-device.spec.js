@@ -236,3 +236,95 @@ test.describe("Ask AI with Gemini Nano on this computer", () => {
     await expect(page.locator("#on-device")).toBeHidden();
   });
 });
+
+// The page's preset examples, on a computer without Gemini Nano: Firebase AI Logic's hybrid mode
+// answers them with Gemini in the cloud, behind App Check. The Firebase library is replaced by a
+// stand-in that records how it was asked (mode, model, App Check key) and answers like the stand-in
+// model above; no request leaves this computer.
+const FAKE_FIREBASE = `
+  const reply = (prompt) => {
+    if (prompt.startsWith("Decide whether")) return { answers: true };
+    if (prompt.startsWith("Rewrite this question")) return { words: "marriage age" };
+    const first = (prompt.match(/=== [^\\n]* ===\\n([\\s\\S]*?)(?:\\n\\n===|\\n\\nQuestion:)/) || [])[1] || "";
+    const words = first.replace(/\\s+/g, " ").trim().split(" ");
+    while (words.length && /^\\(?\\d+[a-z]?[).]?$/i.test(words[0])) words.shift();
+    return { covered: true, quotes: [{ quote: words.slice(0, 12).join(" ") }], answer: "Plain answer from the stand-in cloud model." };
+  };
+  const log = (globalThis.__firebase ||= { models: [], appCheck: [], prompts: [] });
+  export const InferenceMode = { PREFER_ON_DEVICE: "prefer_on_device", ONLY_ON_DEVICE: "only_on_device", ONLY_IN_CLOUD: "only_in_cloud" };
+  export function initializeApp(config, name) { return { name }; }
+  export class ReCaptchaV3Provider { constructor(key) { this.key = key; this.kind = "v3"; } }
+  export class ReCaptchaEnterpriseProvider { constructor(key) { this.key = key; this.kind = "enterprise"; } }
+  export function initializeAppCheck(app, options) { log.appCheck.push({ app: app.name, key: options.provider.key, kind: options.provider.kind }); }
+  export class GoogleAIBackend {}
+  export function getAI(app, options) { return { app: app.name, limited: options.useLimitedUseAppCheckTokens === true }; }
+  export function getGenerativeModel(ai, params) {
+    log.models.push({ app: ai.app, mode: params.mode, model: params.inCloudParams?.model || null, limited: ai.limited });
+    return {
+      initializeDeviceModel: async () => {},
+      generateContent: async (prompt) => { log.prompts.push(prompt); return { response: { text: () => JSON.stringify(reply(prompt)) } }; },
+    };
+  }
+`;
+
+async function offerCloudExample(page, { available = true } = {}) {
+  await page.addInitScript(() => {
+    Object.defineProperty(globalThis, "LanguageModel", { value: undefined, configurable: true, writable: true });
+  });
+  await page.route("**/agents/vendor/firebase-ai.js", (route) => route.fulfill({ contentType: "text/javascript", body: FAKE_FIREBASE }));
+  await page.route("**/agents/cloud-example", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify({ available }) }));
+  await page.route("**/agents/agent-manifest.json", async (route) => {
+    const manifest = await (await route.fetch()).json();
+    manifest.llm_router.on_device.cloud_example = { model: "gemini-3.5-flash-lite", app_check_provider: "recaptcha-enterprise", app_check_site_key: "test-site-key" };
+    return route.fulfill({ contentType: "application/json", body: JSON.stringify(manifest) });
+  });
+  await stubSearch(page);
+}
+
+test.describe("the page's examples, answered by Gemini in the cloud where Gemini Nano cannot run", () => {
+  test("an example is sent only after the visitor agrees, through Firebase's hybrid mode with App Check @smoke", async ({ page }) => {
+    await offerCloudExample(page);
+    await page.goto("/agents/#ask");
+    await page.locator("#try-question-2").click();
+    const notice = page.locator(".lc-msg-note[data-kind='cloud-example']");
+    await expect(notice).toContainText("answered by Gemini in Google's cloud, free");
+    await expect(notice).toContainText("Your own questions are never sent this way");
+    // Nothing goes anywhere before the visitor agrees: no model, no App Check.
+    expect(await page.evaluate(() => globalThis.__firebase || null)).toBeNull();
+
+    await notice.getByRole("button", { name: "Answer the example in the cloud" }).click();
+    const answer = page.locator(".lc-msg-ai");
+    await expect(answer).toHaveCount(1);
+    await expect(answer.locator(".lc-ai-text")).toContainText("Plain answer from the stand-in cloud model.");
+    await expect(answer.locator(".lc-ai-text")).toContainText("Answered by Gemini in Google's cloud, as a free example");
+    await expect(bands(page).first()).toContainText("Quoted words found");
+
+    const firebase = await page.evaluate(() => globalThis.__firebase);
+    expect(firebase.appCheck).toEqual([{ app: "open-alvary-hybrid", key: "test-site-key", kind: "enterprise" }]);
+    expect(firebase.models.length).toBeGreaterThan(0);
+    for (const model of firebase.models) {
+      expect(model).toEqual({ app: "open-alvary-hybrid", mode: "prefer_on_device", model: "gemini-3.5-flash-lite", limited: true });
+    }
+    // Only the example question went to the model, with the published section.
+    expect(firebase.prompts[0]).toContain("Question: What is the minimum age of marriage under the Child's Rights Act?");
+    expect(page.outside).toEqual([]);
+  });
+
+  test("a question the visitor typed or edited is never sent to the cloud", async ({ page }) => {
+    await offerCloudExample(page);
+    await page.goto("/agents/#ask");
+    await ask(page, "My landlord wants to lock my shop. Is that allowed?");
+    await expect(page.locator(".lc-msg-note[data-kind='key-needed']")).toBeVisible();
+    await expect(page.locator(".lc-msg-note[data-kind='cloud-example']")).toHaveCount(0);
+    expect(await page.evaluate(() => globalThis.__firebase || null)).toBeNull();
+  });
+
+  test("where Google's free tier may not serve the visitor, the example asks for a key as before", async ({ page }) => {
+    await offerCloudExample(page, { available: false });
+    await page.goto("/agents/#ask");
+    await page.locator("#try-question-2").click();
+    await expect(page.locator(".lc-msg-note[data-kind='key-needed']")).toBeVisible();
+    await expect(page.locator(".lc-msg-note[data-kind='cloud-example']")).toHaveCount(0);
+    expect(await page.evaluate(() => globalThis.__firebase || null)).toBeNull();
+  });
+});

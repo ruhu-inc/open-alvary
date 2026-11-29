@@ -534,6 +534,9 @@ export function statusLineForEvent(event) {
       if (name === "gemini_nano_search_words") return "Turning your question into legal words, on this computer…";
       if (name === "gemini_nano_fit_check") return "Checking the sections fit your question, on this computer…";
       if (name.startsWith("gemini_nano")) return "Writing a plain answer on this computer…";
+      if (name === "gemini_cloud_search_words") return "Turning the question into legal words, with Gemini in the cloud…";
+      if (name === "gemini_cloud_fit_check") return "Checking the sections fit the question, with Gemini in the cloud…";
+      if (name.startsWith("gemini_cloud")) return "Writing a plain answer with Gemini in the cloud…";
       if (name.startsWith("website_")) return "Updating this page…";
       if (event.tool?.kind === "remote network" || event.tool?.kind === "linked network") return "Contacting another site…";
       return "Working on your question…";
@@ -1242,12 +1245,15 @@ class LawCheckController {
     };
     $("try-true-quote")?.addEventListener("click", () => runExample(false));
     $("try-altered-quote")?.addEventListener("click", () => runExample(true));
-    // The example questions. With no key yet, sending one shows how to add a key.
+    // The example questions. With no key and no Gemini Nano, an example can be answered by Gemini in
+    // the cloud (_offerCloudExample); anything else typed without a key shows how to add one.
     for (const id of ["try-question", "try-question-2"]) {
       $(id)?.addEventListener("click", (event) => {
         this._setMode("ask");
         input.value = event.currentTarget.dataset.question
           || "What does the Freedom of Information Act 2011 say about who may ask for information? Quote the words.";
+        // Remembered exactly, so only the example's own words, never an edited question, can go to the cloud.
+        this.exampleQuestion = input.value;
         input.focus();
         form.requestSubmit();
       });
@@ -1331,7 +1337,13 @@ class LawCheckController {
       return;
     }
 
+    const isExample = Boolean(this.exampleQuestion) && this.exampleQuestion === text;
+    this.exampleQuestion = null;
     if (!this.hasProviderKey) {
+      if (isExample && await this._cloudExampleAvailable()) {
+        await this._offerCloudExample(text);
+        return;
+      }
       // The question stays in the box, so nothing typed is lost while a key is added.
       this._appendKeyNeeded();
       return;
@@ -2847,7 +2859,62 @@ class LawCheckController {
     });
   }
 
-  async _runAiTurn(text) {
+  // Whether the page's examples can be answered by Gemini in the cloud for this visitor: the site
+  // offers it (its manifest), and the server says the visitor's region allows Google's free tier.
+  _cloudExampleAvailable() {
+    this.cloudExampleCheck ||= (async () => {
+      try {
+        const device = await import("./runtime/device-model.js");
+        const manifest = await (await fetch("./agent-manifest.json", { cache: "no-store" })).json();
+        if (!device.cloudExampleConfig(manifest)) return false;
+        const reply = await fetch("./cloud-example", { cache: "no-store" });
+        return reply.ok && (await reply.json())?.available === true;
+      } catch {
+        return false;
+      }
+    })();
+    return this.cloudExampleCheck;
+  }
+
+  // Before the first example goes to the cloud, the visitor is told what is sent and to whom.
+  async _offerCloudExample(text) {
+    const run = async () => {
+      this._beginTurn();
+      this._appendUser({ text });
+      this._clearComposerText();
+      await this._runAiTurn(text, { hybridExample: true });
+    };
+    if (this.cloudExampleAccepted) {
+      await run();
+      return;
+    }
+    $("thread-list").querySelector(".lc-msg-note[data-kind='cloud-example']")?.remove();
+    const li = this._appendNotice(
+      "This computer cannot run Gemini Nano, so this example can be answered by Gemini in Google's cloud, free. "
+        + "Only the example question and the published law it quotes are sent; Google may use them to improve its products. "
+        + "Google's reCAPTCHA checks the request comes from this page. Your own questions are never sent this way: they need Gemini Nano or your own AI key.",
+      "grey",
+      {
+        actions: [
+          {
+            label: "Answer the example in the cloud",
+            primary: true,
+            onClick: async (_item, row) => {
+              this.cloudExampleAccepted = true;
+              const done = document.createElement("p");
+              done.textContent = "Sent to Gemini in the cloud.";
+              row.replaceWith(done);
+              await run();
+            },
+          },
+          { label: "Add my own AI key", onClick: () => $("open-provider-modal")?.click() },
+        ],
+      },
+    );
+    if (li) li.dataset.kind = "cloud-example";
+  }
+
+  async _runAiTurn(text, options = {}) {
     // Stop (the Send button while an answer is coming) and the time limit both end the turn here.
     const stop = new AbortController();
     this.aiTurnStop = stop;
@@ -2869,7 +2936,7 @@ class LawCheckController {
       }
       let result = null;
       const steps = [];
-      const stream = this.runtime.engine.streamTurn(text, {});
+      const stream = this.runtime.engine.streamTurn(text, { hybridExample: options.hybridExample === true });
       const events = stream[Symbol.asyncIterator]();
       const stopped = new Promise((resolve) => {
         stop.signal.addEventListener("abort", () => resolve({ stopped: true }), { once: true });

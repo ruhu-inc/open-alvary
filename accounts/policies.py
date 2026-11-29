@@ -4,15 +4,25 @@ NOTICE_DAYS before a new version takes effect (terms of service, "Changes"), wit
 python -m accounts.operator --operator <you> terms-notice VERSION --effective DATE --reason R."""
 
 CURRENT = {
-    "terms": "2026-11-29",
-    "acceptable_use": "2026-11-29",
-    "privacy": "2026-11-29",
+    "terms": "2026-11-30",
+    "acceptable_use": "2026-11-30",
+    "privacy": "2026-11-30",
 }
 PATHS = {"terms": "/terms", "acceptable_use": "/acceptable-use", "privacy": "/privacy"}
 NOTICE_DAYS = 30
 
 # What each version changes, as the owner approved it, for the notice emailed to owners.
 CHANGES = {
+    "2026-11-30": (
+        "- Privacy notice: on a computer that cannot run Gemini Nano, Law check's example questions can be"
+        " answered by Gemini in Google's cloud through Open Alvary's free Firebase project, if the visitor"
+        " chooses that for an example. Only the example question and the published law it quotes are sent,"
+        " under Google's free-service terms, which let Google use them to improve its products. Google's"
+        " reCAPTCHA checks such requests come from the page. Not offered in the European Economic Area,"
+        " the United Kingdom or Switzerland; the country is read for that decision and not stored. Typed"
+        " questions are never sent this way.\n"
+        "- The terms of service and the acceptable use policy themselves have not changed."
+    ),
     "2026-11-29": (
         "- Privacy notice: Law check's Ask AI can now answer with Gemini Nano, a model in the reader's own"
         " Chrome on a desktop computer; the question is then sent to no AI provider. With any model, Ask AI"

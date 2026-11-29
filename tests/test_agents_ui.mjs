@@ -372,7 +372,8 @@ describe("page behaviour the 2026-11-23 review found broken", () => {
   it("the chat runtime starts only once there is a key, and its questions are asked in the thread", () => {
     assert.match(siteSrc, /if \(!quote && this\.hasProviderKey\) this\._ensureRuntimeLoaded\(\);/);
     assert.match(siteSrc, /booted\.engine\.onConsent = \(info\) => this\._askConsent\(info\);/);
-    assert.match(siteSrc, /this\.runtime\.engine\.streamTurn\(text, \{\}\)/);
+    // Only the page's own example may ask for the hybrid model, and only as true or false.
+    assert.match(siteSrc, /this\.runtime\.engine\.streamTurn\(text, \{ hybridExample: options\.hybridExample === true \}\)/);
   });
 
   it("only the thread scrolls once it exists: the header and the composer keep their places", () => {

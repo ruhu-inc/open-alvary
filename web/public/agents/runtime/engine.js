@@ -19,7 +19,7 @@ import { TurnControl } from "./turn-control.js";
 import { ActionRegistry, actionBindings, cloneData } from "./actions.js";
 import { loadActionModule, registerRemoteActions } from "./action-transport.js";
 import { randomUuid } from "./web-crypto.js";
-import { DeviceModel, ON_DEVICE_ROUTER, isOnDeviceRouter, onDeviceConfig } from "./device-model.js";
+import { DeviceModel, ON_DEVICE_ROUTER, cloudExampleConfig, isOnDeviceRouter, onDeviceConfig } from "./device-model.js";
 import { runDeviceTurn } from "./device-pipeline.js";
 
 function normOrigin(url) {
@@ -484,19 +484,22 @@ export class Engine {
     return client;
   }
 
-  // The model on this computer (device-model.js), built on first use.
-  deviceModel() {
-    if (!this._deviceModel) {
+  // The model on this computer (device-model.js), built on first use. "hybrid" is the same model with
+  // Gemini in Google's cloud where this computer cannot run it, for the page's preset examples only.
+  deviceModel(mode = "device") {
+    this._deviceModels ||= new Map();
+    if (!this._deviceModels.has(mode)) {
       const config = onDeviceConfig(this.top?.manifest);
       if (!config) throw new Error("This site does not offer an AI model on your computer.");
-      this._deviceModel = new DeviceModel(config);
+      if (mode === "hybrid" && !cloudExampleConfig(this.top?.manifest)) throw new Error("This site offers no cloud example.");
+      this._deviceModels.set(mode, new DeviceModel(config, { mode }));
     }
-    return this._deviceModel;
+    return this._deviceModels.get(mode);
   }
 
   // A turn on the visitor's computer: the site finds sections, Gemini Nano explains them,
   // and every quotation is checked (device-pipeline.js). No agent loop and no key.
-  async _runDeviceTurn(message, runSpan) {
+  async _runDeviceTurn(message, runSpan, { hybrid = false } = {}) {
     const config = onDeviceConfig(this.top.manifest);
     const mcpUrl = resolveUrl(this.top.base, config.mcp || "/agents/mcp");
     const mcp = await this.resolveMcp(mcpUrl, runSpan, {}, this.top.manifest);
@@ -506,7 +509,7 @@ export class Engine {
     const step = async (name, fn) => {
       const span = this.trace.start("tool", {
         parent: runSpan, origin, tool: name, callId: randomUuid(),
-        toolKind: name.startsWith("gemini_nano") ? "on-device model" : "MCP",
+        toolKind: name.startsWith("gemini_nano") ? "on-device model" : name.startsWith("gemini_cloud") ? "cloud model" : "MCP",
       });
       open.set(name, span);
       try {
@@ -526,7 +529,8 @@ export class Engine {
     });
     const result = await runDeviceTurn({
       mcp,
-      model: this.deviceModel(),
+      model: this.deviceModel(hybrid ? "hybrid" : "device"),
+      where: hybrid ? "cloud" : "device",
       question: message,
       parentSpan: runSpan,
       step,
@@ -587,7 +591,9 @@ export class Engine {
     return stream;
   }
 
-  async runTurn(userText, { slyData, interaction, _streamToken, _turnControl } = {}) {
+  // hybridExample: the page's preset example, answered by the hybrid model (Gemini Nano where it can
+  // run, Gemini in the cloud otherwise). Only the page sets it, and only for its own example text.
+  async runTurn(userText, { slyData, interaction, _streamToken, _turnControl, hybridExample = false } = {}) {
     if (!this.top) await this.loadTop();
     const runSpan = this.trace.start("run", { origin: hostOf(this.top.base), input: userText, streamToken: _streamToken });
     _turnControl?.attach(this.trace, runSpan);
@@ -615,7 +621,9 @@ export class Engine {
         },
       });
       const message = interactionMessage(userText, interaction);
-      const result = this.onDeviceLLM
+      const result = hybridExample
+        ? await this._runDeviceTurn(message, runSpan, { hybrid: true })
+        : this.onDeviceLLM
         ? await this._runDeviceTurn(message, runSpan)
         : await runAgent(ctx, this.top.network.findFrontMan(), message, runSpan, ctx_chain(ctx, this.top));
       _turnControl?.close();

@@ -60,7 +60,7 @@ from api.bodylimit import BodyLimit, TooLarge, mcp_too_large_response
 from api.catalogue import LegacyCatalogue
 from api.console import ConsoleConfig, Provider, create_console_app
 from api.credentials import CredentialGate, DiscoverControl, FailedKeys, GateConfig, TokenVerifier
-from api.law_check import LawCheckMCP, enable_call_log
+from api.law_check import LawCheckMCP, cloud_example, enable_call_log
 from api.main import create_app
 from api.mcp import create_router as create_mcp_router
 from api.mcp import normalize_host
@@ -86,9 +86,15 @@ DEFAULT_CSP = (
     "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; "
     "connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
 )
+# Law check's page. Google's reCAPTCHA (script and frame) is allowed for Firebase App Check, which
+# protects the preset examples answered by Gemini in the cloud; the page loads it only after the
+# visitor chooses that (runtime/device-model.js, hybrid mode).
+RECAPTCHA_SCRIPTS = "https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/"
+RECAPTCHA_FRAMES = "https://www.google.com/recaptcha/ https://recaptcha.google.com/recaptcha/"
 AGENTS_CSP = (
-    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
-    "font-src 'self'; connect-src 'self' https:; frame-src 'none'; worker-src 'self'; "
+    f"default-src 'self'; script-src 'self' {RECAPTCHA_SCRIPTS}; style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data:; "
+    f"font-src 'self'; connect-src 'self' https:; frame-src {RECAPTCHA_FRAMES}; worker-src 'self'; "
     "object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
 )
 AGENTS_BRIDGE_CSP = (
@@ -408,6 +414,7 @@ def create_service(
             agents_namespace = PolicyNamespace(connection.scalar(text("SELECT current_schema()")))
         agents_admission_store = AdmissionStore(catalogue.engine, agents_namespace)
     enable_call_log()
+    service.router.routes.append(Route("/agents/cloud-example", cloud_example, methods=["GET"]))
     service.router.routes.append(
         Route(
             "/agents/mcp",

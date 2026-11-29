@@ -5,7 +5,7 @@
 import React from "react";
 import { Link, PageTitle } from "./site";
 
-export const LEGAL_VERSION = "2026-11-29";
+export const LEGAL_VERSION = "2026-11-30";
 // Approved by the owner on 2026-10-16 (terms, acceptable use, privacy, and the security page's
 // disclosure terms); version 2026-10-18 (data a day in the terms, no request logs for the API and MCP
 // in the privacy notice) approved on 2026-10-18; version 2026-10-21 (no query strings in website request
@@ -20,7 +20,9 @@ export const LEGAL_VERSION = "2026-11-29";
 // Law check first-party service in the acceptable use policy, and Law check browser/check privacy in the
 // privacy notice, LC-10) approved on 2026-11-23; version 2026-11-29 (Law check: Gemini Nano on the
 // reader's computer, the searches Ask AI sends, and the call log, in the privacy notice; the tools without
-// a count in the acceptable use policy) approved on 2026-11-29. A new version starts as a draft again: set this to false
+// a count in the acceptable use policy) approved on 2026-11-29; version 2026-11-30 (Law check's example
+// questions answered by Gemini in Google's cloud, with reCAPTCHA, outside the EEA, UK and Switzerland,
+// in the privacy notice) approved on 2026-11-29. A new version starts as a draft again: set this to false
 // until it is approved.
 const APPROVED = true;
 const TO_CONFIRM: string[] = [];
@@ -328,6 +330,16 @@ export function Privacy() {
           If you choose Gemini Nano on this computer, in Chrome on a desktop computer, the answer is written
           by a model that runs in your own browser, and your question is not sent to Google or to any AI
           provider (Chrome downloads the model from Google once, under Google's terms).
+        </p>
+        <p>
+          On a computer that cannot run Gemini Nano, Law check's example questions can be answered by Gemini in
+          Google's cloud, through Open Alvary's free Firebase project, if you choose that for an example. Only
+          the example question and the published law it quotes are sent to Google, under the terms of Google's
+          free service, which let Google use them to improve its products. Before such a request, Google's
+          reCAPTCHA checks that it comes from this page; reCAPTCHA is subject to Google's Privacy Policy and Terms
+          of Service. This is not offered in the European Economic Area, the United Kingdom or Switzerland: to
+          decide, the page asks our server, which reads the country your request comes from and does not store
+          it. Questions you type are never sent this way.
         </p>
         <p>
           To find and check the law, Ask AI sends Open Alvary the words of your question, or search words the

@@ -925,3 +925,40 @@ def test_the_card_and_the_verifier_may_be_imported_by_another_site(store, tmp_pa
         assert answer.status_code == 200 and answer.headers["access-control-allow-origin"] == "*"
     for private in ("/agents/site.js", "/agents/", "/"):
         assert "access-control-allow-origin" not in client.get(private).headers
+
+
+def test_the_cloud_example_is_offered_only_where_googles_free_tier_may_serve(store, tmp_path, monkeypatch):
+    """The page's preset examples may go to Gemini in the cloud on Google's free tier, which its terms do
+    not allow for visitors in the EEA, the UK or Switzerland: the edge's country decides, unknown is no."""
+    monkeypatch.delenv("ALVARY_RECEIPT_KEYS_JSON", raising=False)
+    (tmp_path / "index.html").write_text("<html>root</html>")
+    (tmp_path / "agents").mkdir()
+    (tmp_path / "agents" / "index.html").write_text("<html>agents</html>")
+    client = TestClient(create_service(store=store, frontend=tmp_path))
+    for country, expected in (
+        ("NG", True),
+        ("rw", True),
+        ("US", True),
+        ("GB", False),
+        ("DE", False),
+        ("NO", False),
+        ("CH", False),
+        ("", False),
+        ("ZZZ", False),
+    ):
+        headers = {"X-Client-Country": country} if country else {}
+        answer = client.get("/agents/cloud-example", headers=headers)
+        assert answer.status_code == 200
+        assert answer.json() == {"available": expected}, country
+        assert answer.headers["cache-control"] == "no-store"
+    assert client.get("/agents/cloud-example").json() == {"available": False}
+
+
+def test_recaptcha_is_allowed_on_law_check_only():
+    """App Check's reCAPTCHA may load on Law check's page; no other page's policy changes."""
+    assert "https://www.google.com/recaptcha/" in AGENTS_CSP
+    assert (
+        "frame-src https://www.google.com/recaptcha/ https://recaptcha.google.com/recaptcha/;" in AGENTS_CSP
+    )
+    assert "recaptcha" not in DEFAULT_CSP
+    assert "recaptcha" not in AGENTS_BRIDGE_CSP

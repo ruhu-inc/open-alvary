@@ -346,15 +346,22 @@ export function tidyAnswer(text) {
 
 // The chat's text: the answer and the words it relies on. The page draws a receipt for each
 // check itself, so found or not found is not repeated here.
-export function replyText({ answer, checked }) {
+// Who wrote the answer: Gemini Nano on this computer, or (for the page's preset examples on a
+// computer without it) Gemini in Google's cloud.
+const BY = {
+  device: "Answered on this computer by Gemini Nano, a small model.",
+  cloud: "Answered by Gemini in Google's cloud, as a free example, because this computer cannot run Gemini Nano.",
+};
+
+export function replyText({ answer, checked, where = "device" }) {
   const lines = [String(answer?.answer || "").trim()];
   for (const c of checked) lines.push("", `${c.section.citation}: “${c.quote.replace(/\s+/g, " ")}”`);
   if (answer && !answer.covered) {
     lines.push("", "Try naming the law or the country, or use Check a quote with a section you know.");
   }
   lines.push("", checked.length
-    ? "Answered on this computer by Gemini Nano, a small model. Each quotation above was checked against the published law."
-    : "Answered on this computer by Gemini Nano, a small model.");
+    ? `${BY[where] || BY.device} Each quotation above was checked against the published law.`
+    : BY[where] || BY.device);
   return lines.join("\n");
 }
 
@@ -384,7 +391,11 @@ export function mergeByCountry(lists, limit = MAX_TOTAL_SECTIONS) {
  * :param step: Runs one step, (name, fn) → fn(); the engine records it in its trace.
  * :return: { text, sections, answer, checked }.
  */
-export async function runDeviceTurn({ mcp, model, question, parentSpan, onStatus, step, notify, wait, jurisdictions = [], language = "en" }) {
+export async function runDeviceTurn({ mcp, model, question, parentSpan, onStatus, step, notify, wait, jurisdictions = [], language = "en", where = "device" }) {
+  // The model's steps are named for where it runs, so the page says "on this computer" only when true.
+  const steps = where === "cloud"
+    ? { answer: "gemini_cloud_answer", fit: "gemini_cloud_fit_check", words: "gemini_cloud_search_words" }
+    : { answer: "gemini_nano_on_this_computer", fit: "gemini_nano_fit_check", words: "gemini_nano_search_words" };
   const run = step || ((_name, fn) => fn());
   // One call to Open Alvary, as a step, waiting out a short limit.
   const tool = (name, args) => run(name, () => callWithRetry(() => mcp.callTool(name, args, parentSpan), {
@@ -406,20 +417,20 @@ export async function runDeviceTurn({ mcp, model, question, parentSpan, onStatus
     }
     return mergeByCountry(lists);
   };
-  const explain = (sections) => run("gemini_nano_on_this_computer", () => model.generateJson(answerPrompt(question, sections), ANSWER_SCHEMA));
-  const judge = (prompt) => run("gemini_nano_fit_check", () => model.generateJson(prompt, FIT_SCHEMA));
+  const explain = (sections) => run(steps.answer, () => model.generateJson(answerPrompt(question, sections), ANSWER_SCHEMA));
+  const judge = (prompt) => run(steps.fit, () => model.generateJson(prompt, FIT_SCHEMA));
 
   // First the question as asked: the search matches its words.
   onStatus?.("Searching the published laws…");
   let sections = await search(question);
-  onStatus?.("Writing a plain answer on this computer…");
+  onStatus?.(where === "cloud" ? "Writing a plain answer with Gemini in the cloud…" : "Writing a plain answer on this computer…");
   let answer = await settle(await explain(sections), sections, { question, judge });
 
   // If those sections do not answer it, once more with the words a law would use.
   if (!answer?.covered) {
     let words = "";
     try {
-      words = (await run("gemini_nano_search_words", () => model.generateJson(searchWordsPrompt(question), SEARCH_WORDS_SCHEMA)))?.words || "";
+      words = (await run(steps.words, () => model.generateJson(searchWordsPrompt(question), SEARCH_WORDS_SCHEMA)))?.words || "";
     } catch {
       // Keep the first answer.
     }
@@ -457,5 +468,5 @@ export async function runDeviceTurn({ mcp, model, question, parentSpan, onStatus
   // Nothing the model says about the law is shown unless a quotation of it was checked.
   if (answer && !answer.covered) answer = { ...answer, answer: NOT_ANSWERED, quotes: [] };
   else if (answer) answer = { ...answer, answer: tidyAnswer(answer.answer) };
-  return { text: replyText({ answer, checked }), sections, answer, checked };
+  return { text: replyText({ answer, checked, where }), sections, answer, checked };
 }

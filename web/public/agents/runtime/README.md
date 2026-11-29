@@ -153,7 +153,13 @@ Added files:
   and checked in the law's own characters; one found in no section is checked as written,
   so it shows as not found. The model then judges, as a separate yes-or-no question,
   whether its quoted words answer the question; if not, or if its answer says the section
-  does not address it, the visitor is told the sections found do not answer it. When Open Alvary
+  does not address it, the visitor is told the sections found do not answer it.
+  The same pipeline also answers the page's preset example questions in Firebase AI Logic's
+  hybrid mode (`DeviceModel` with `mode: "hybrid"`, `PREFER_ON_DEVICE`): Gemini Nano where it
+  runs, otherwise Gemini in the cloud on the site's free Firebase project, behind App Check
+  (reCAPTCHA v3, loaded only then). Only an example's own text, never a typed question, and
+  only after the visitor agrees and the server says the region allows Google's free tier
+  (`/agents/cloud-example`). The engine's `runTurn(text, { hybridExample: true })` selects it. When Open Alvary
   asks a connection to wait 15 seconds or less, the call waits (shown on the page) and is
   made again, at most twice; a longer wait is reported to the visitor.
 - `trusted-types.js` holds the runtime's one Trusted Types policy, `agentify-website`. It
