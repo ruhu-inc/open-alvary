@@ -54,6 +54,40 @@ export async function deviceModelStatus(globalScope = globalThis) {
   }
 }
 
+// A cloud answer for one of the page's examples gets at most this long. App Check waits for Google's
+// reCAPTCHA, which some browsers and extensions block; without a limit the page would wait for minutes.
+export const CLOUD_TIMEOUT_MS = 30_000;
+
+// What went wrong with a cloud example, in the reader's words (they gave no key, so key advice is wrong).
+export function cloudExampleError(error) {
+  const raw = String(error?.message || error || "");
+  let message;
+  if (error === "timeout" || /appcheck|app check|recaptcha/i.test(raw)) {
+    message = "Gemini in the cloud could not be reached from this browser. Something may be blocking Google's reCAPTCHA, such as a browser extension. Try another browser, or add your own AI key.";
+  } else if (/\b429\b|quota|resource.?exhausted|rate limit/i.test(raw)) {
+    message = "Today's free cloud examples are used up. Try again later, or add your own AI key.";
+  } else {
+    message = "Gemini in the cloud could not answer this example just now. Try again in a minute, or add your own AI key.";
+  }
+  const wrapped = new Error(message);
+  wrapped.code = "CLOUD_EXAMPLE_UNAVAILABLE";
+  return wrapped;
+}
+
+async function cloudCall(promise, timeoutMs = CLOUD_TIMEOUT_MS) {
+  let timer;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise((_resolve, reject) => { timer = setTimeout(() => reject("timeout"), timeoutMs); }),
+    ]);
+  } catch (error) {
+    throw cloudExampleError(error);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export class DeviceModel {
   /**
    * :param config: The manifest's `llm_router.on_device` block.
@@ -136,7 +170,9 @@ export class DeviceModel {
   async generateJson(prompt, schema) {
     await this.prepare();
     const model = await this._model(schema);
-    const result = await model.generateContent(prompt);
+    const result = this.mode === "hybrid"
+      ? await cloudCall(model.generateContent(prompt))
+      : await model.generateContent(prompt);
     const text = result.response.text();
     try {
       return JSON.parse(text);

@@ -819,4 +819,15 @@ describe("Gemini Nano on this computer: sections and quotations", () => {
     assert.equal(tidyAnswer("Under Nigeria's Act, any person may apply.\nNigeria."), "Under Nigeria's Act, any person may apply.");
     assert.equal(tidyAnswer("Every Rwandan has the right to education."), "Every Rwandan has the right to education.");
   });
+
+  it("a cloud example's failure is worded for a reader who gave no key", async () => {
+    const { cloudExampleError } = await import("../web/public/agents/runtime/device-model.js");
+    assert.match(cloudExampleError("timeout").message, /could not be reached from this browser/);
+    assert.match(cloudExampleError(new Error("AppCheck: 400 error")).message, /blocking Google's reCAPTCHA/);
+    assert.match(cloudExampleError(new Error("[429] RESOURCE_EXHAUSTED quota")).message, /free cloud examples are used up/);
+    assert.equal(cloudExampleError(new Error("boom")).code, "CLOUD_EXAMPLE_UNAVAILABLE");
+    const notice = providerErrorNotice(cloudExampleError(new Error("AppCheck: 400 error")));
+    assert.doesNotMatch(notice.text, /key and model/);
+    assert.equal(notice.detail, "");
+  });
 });

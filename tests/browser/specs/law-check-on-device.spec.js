@@ -262,15 +262,19 @@ const FAKE_FIREBASE = `
     log.models.push({ app: ai.app, mode: params.mode, model: params.inCloudParams?.model || null, limited: ai.limited });
     return {
       initializeDeviceModel: async () => {},
-      generateContent: async (prompt) => { log.prompts.push(prompt); return { response: { text: () => JSON.stringify(reply(prompt)) } }; },
+      generateContent: async (prompt) => {
+        log.prompts.push(prompt);
+        if (globalThis.__cloudFails) throw new Error("AI: Error fetching from https://firebasevertexai.googleapis.com/...: AppCheck: 400 error.");
+        return { response: { text: () => JSON.stringify(reply(prompt)) } }; },
     };
   }
 `;
 
-async function offerCloudExample(page, { available = true } = {}) {
-  await page.addInitScript(() => {
+async function offerCloudExample(page, { available = true, fails = false } = {}) {
+  await page.addInitScript((failing) => {
     Object.defineProperty(globalThis, "LanguageModel", { value: undefined, configurable: true, writable: true });
-  });
+    globalThis.__cloudFails = failing;
+  }, fails);
   await page.route("**/agents/vendor/firebase-ai.js", (route) => route.fulfill({ contentType: "text/javascript", body: FAKE_FIREBASE }));
   await page.route("**/agents/cloud-example", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify({ available }) }));
   await page.route("**/agents/agent-manifest.json", async (route) => {
@@ -326,5 +330,16 @@ test.describe("the page's examples, answered by Gemini in the cloud where Gemini
     await expect(page.locator(".lc-msg-note[data-kind='key-needed']")).toBeVisible();
     await expect(page.locator(".lc-msg-note[data-kind='cloud-example']")).toHaveCount(0);
     expect(await page.evaluate(() => globalThis.__firebase || null)).toBeNull();
+  });
+
+  test("when App Check or the cloud fails, the reader is told plainly, with no advice about a key they never gave", async ({ page }) => {
+    await offerCloudExample(page, { fails: true });
+    await page.goto("/agents/#ask");
+    await page.locator("#try-question-2").click();
+    await page.locator(".lc-msg-note[data-kind='cloud-example']").getByRole("button", { name: "Answer the example in the cloud" }).click();
+    const thread = page.locator("#thread-list");
+    await expect(thread).toContainText("Gemini in the cloud could not be reached from this browser");
+    await expect(thread).not.toContainText("check the key and model");
+    await expect(page.locator(".lc-msg-ai")).toHaveCount(0);
   });
 });

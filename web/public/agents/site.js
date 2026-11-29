@@ -247,6 +247,10 @@ export function providerErrorNotice(error, { model = "" } = {}) {
   const detail = shortenWords(said || (/^[\[{]/.test(plain) ? "" : plain), 200);
   const named = model ? ` \u201c${model.replace(/^models\//, "")}\u201d` : "";
   let text;
+  // A cloud example (no key given) explains itself; key advice would be wrong (device-model.js).
+  if (error?.code === "CLOUD_EXAMPLE_UNAVAILABLE" || /^(?:Gemini in the cloud could not|Today's free cloud examples)/.test(raw)) {
+    return { text: raw, detail: "" };
+  }
   if (error?.code === "LLM_NETWORK_ERROR" || /failed to fetch|networkerror|load failed/i.test(raw)) {
     text = "Could not reach your AI provider. Check your connection, then try again.";
   } else if (status === 401 || status === 403 || /api key not valid|invalid api key|invalid x-api-key|incorrect api key/i.test(raw)) {
