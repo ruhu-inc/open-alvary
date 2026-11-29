@@ -24,10 +24,18 @@ structured, versioned public data, for people and machines.
 ## Law check with Gemini Nano on your computer
 
 [Law check](https://open.alvary.ai/agents/) checks quoted words against the published text and returns a
-signed receipt. Its Ask AI answers plain questions. Readers with their own AI key use their provider; in
-Chrome on a desktop computer, a reader with no key can choose Gemini Nano on their own computer, through
-Firebase AI Logic in on-device mode. The question stays on the computer; only searches and quotations
-reach Open Alvary.
+signed receipt. Its Ask AI answers plain questions, through Firebase AI Logic in two modes:
+
+- **A reader's own questions:** in Chrome on a desktop computer, with no key, Gemini Nano on their own
+  computer (`ONLY_ON_DEVICE`); no prompt goes to a cloud model. Readers can instead connect their own AI
+  provider, which then receives the questions they ask it.
+- **The page's preset examples:** hybrid inference (`PREFER_ON_DEVICE`). Gemini Nano answers where it runs;
+  on phones and other browsers, Gemini Flash-Lite answers in Google's cloud on the site's free Firebase
+  project, only after the reader agrees, behind Firebase App Check (reCAPTCHA Enterprise, enforced), and
+  not where Google's free tier may not serve the visitor (the EEA, the UK and Switzerland).
+
+In every case Open Alvary receives the question, or search words drawn from it, to search the law, and
+each quotation to check it.
 
 A small model invents laws when it answers from memory, so it is never asked to. The site's search finds
 the sections, Gemini Nano explains only those and names the exact words it relies on, and every quotation
@@ -35,13 +43,19 @@ is checked against the published text before the reader sees the answer.
 
 | File | What it does |
 |---|---|
-| [`web/public/agents/runtime/device-model.js`](web/public/agents/runtime/device-model.js) | Firebase AI Logic: `getGenerativeModel` in `ONLY_ON_DEVICE` mode, the one-time download, JSON answers |
+| [`web/public/agents/runtime/device-model.js`](web/public/agents/runtime/device-model.js) | Firebase AI Logic: `getGenerativeModel` in `ONLY_ON_DEVICE` and `PREFER_ON_DEVICE` modes, App Check, the one-time download, JSON answers |
 | [`web/public/agents/runtime/device-pipeline.js`](web/public/agents/runtime/device-pipeline.js) | find, explain, check: one answer on the device |
-| [`web/public/agents/site.js`](web/public/agents/site.js), [`runtime/engine.js`](web/public/agents/runtime/engine.js) | the choice in the AI key dialog, and the route that runs a turn on the device |
+| [`web/public/agents/site.js`](web/public/agents/site.js), [`runtime/engine.js`](web/public/agents/runtime/engine.js) | the choice in the AI key dialog, the consent for a cloud example, and the route that runs a turn |
+| [`api/law_check.py`](api/law_check.py) | `/agents/cloud-example`: whether the visitor's region may use the cloud examples |
 | [`web/public/agents/vendor/`](web/public/agents/vendor/) | the Firebase library, bundled and served by the site |
-| [`tests/browser/specs/law-check-on-device.spec.js`](tests/browser/specs/law-check-on-device.spec.js) | browser tests with a stand-in for Chrome's on-device model |
+| [`tests/browser/specs/law-check-on-device.spec.js`](tests/browser/specs/law-check-on-device.spec.js) | browser tests with stand-ins for Chrome's on-device model and the Firebase library |
 
-Built from 28 November 2026 on the existing Law check (public since October 2026).
+Open Alvary has been public since October 2026; Law check was built from 23 November 2026, and Firebase
+AI Logic was added on 28–29 November 2026 (see the commit history).
+
+The Firebase web settings in `web/public/agents/agent-manifest.json`, including its API key, are public by
+design: the page must send them, and Firebase App Check, enforced, refuses requests that do not come from
+the page.
 
 ## Working on it
 
