@@ -5,7 +5,7 @@
 import React from "react";
 import { Link, PageTitle } from "./site";
 
-export const LEGAL_VERSION = "2026-11-22";
+export const LEGAL_VERSION = "2026-11-29";
 // Approved by the owner on 2026-10-16 (terms, acceptable use, privacy, and the security page's
 // disclosure terms); version 2026-10-18 (data a day in the terms, no request logs for the API and MCP
 // in the privacy notice) approved on 2026-10-18; version 2026-10-21 (no query strings in website request
@@ -18,7 +18,9 @@ export const LEGAL_VERSION = "2026-11-22";
 // the acceptable use policy) approved on 2026-11-02; version 2026-11-03 (the estimate of different visitors
 // in the privacy notice) approved on 2026-11-02; version 2026-11-22 (Law check receipts in the terms,
 // Law check first-party service in the acceptable use policy, and Law check browser/check privacy in the
-// privacy notice, LC-10) approved on 2026-11-23. A new version starts as a draft again: set this to false
+// privacy notice, LC-10) approved on 2026-11-23; version 2026-11-29 (Law check: Gemini Nano on the
+// reader's computer, the searches Ask AI sends, and the call log, in the privacy notice; the tools without
+// a count in the acceptable use policy) approved on 2026-11-29. A new version starts as a draft again: set this to false
 // until it is approved.
 const APPROVED = true;
 const TO_CONFIRM: string[] = [];
@@ -252,8 +254,8 @@ export function AcceptableUse() {
         <h2>Law check</h2>
         <p>
           Law check (at open.alvary.ai/agents/ and open.alvary.ai/agents/mcp) is Open Alvary's own public
-          service. It offers five read-only tools (catalogue search, citation resolution, passage retrieval,
-          section reading, and quote checking with signed receipts) over Open Alvary's published Law check
+          service. It offers read-only tools (catalogue search, citation resolution, passage retrieval,
+          section reading, and quote checking with signed receipts, for one quote or a few at once) over Open Alvary's published Law check
           record list without requiring a developer key, subject to per-visitor and service limits. Do not
           send developer API keys or Authorization headers to Law check's public endpoint.
         </p>
@@ -323,10 +325,19 @@ export function Privacy() {
         <p>
           When you use Law check at open.alvary.ai/agents/, any AI provider key you enter stays in your
           browser's storage and is sent only to the AI provider you choose; Open Alvary never receives it.
-          Verified receipts are kept only in your browser tab's session storage and are cleared when you close
-          the tab. A quote check sends the citation, quoted words, and any optional reading sentence to Open
-          Alvary solely to answer that check; we do not log or store your questions, claims, quotes, readings,
-          or receipts on our servers.
+          If you choose Gemini Nano on this computer, in Chrome on a desktop computer, the answer is written
+          by a model that runs in your own browser, and your question is not sent to Google or to any AI
+          provider (Chrome downloads the model from Google once, under Google's terms).
+        </p>
+        <p>
+          To find and check the law, Ask AI sends Open Alvary the words of your question, or search words the
+          AI model draws from it, and each quotation in the answer with its citation. A quote check you make
+          yourself sends the citation, quoted words, and any optional reading sentence. We use these solely to
+          answer that search or check; we do not log or store your questions, search words, claims, quotes,
+          readings, or receipts on our servers. To limit abuse, we log for each call which tool it used, its
+          outcome, its size and how long it took, with a code for your network that changes every day; we
+          keep these logs for 30 days, and they never hold your words. Verified receipts are kept only in your
+          browser tab's session storage and are cleared when you close the tab.
         </p>
       </section>
       <section>

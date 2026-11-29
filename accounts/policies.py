@@ -4,15 +4,26 @@ NOTICE_DAYS before a new version takes effect (terms of service, "Changes"), wit
 python -m accounts.operator --operator <you> terms-notice VERSION --effective DATE --reason R."""
 
 CURRENT = {
-    "terms": "2026-11-22",
-    "acceptable_use": "2026-11-22",
-    "privacy": "2026-11-22",
+    "terms": "2026-11-29",
+    "acceptable_use": "2026-11-29",
+    "privacy": "2026-11-29",
 }
 PATHS = {"terms": "/terms", "acceptable_use": "/acceptable-use", "privacy": "/privacy"}
 NOTICE_DAYS = 30
 
 # What each version changes, as the owner approved it, for the notice emailed to owners.
 CHANGES = {
+    "2026-11-29": (
+        "- Privacy notice: Law check's Ask AI can now answer with Gemini Nano, a model in the reader's own"
+        " Chrome on a desktop computer; the question is then sent to no AI provider. With any model, Ask AI"
+        " sends Open Alvary the question's words or search words drawn from them, and each quotation with its"
+        " citation, only to answer that search or check; none of it is logged or stored. To limit abuse,"
+        " Law check logs each call's tool, outcome, size and duration with a code for the caller's network"
+        " that changes every day, kept for 30 days and never holding the words sent.\n"
+        "- Acceptable use policy: Law check's tools are listed without a count, since quote checking now also"
+        " takes a few quotes at once.\n"
+        "- The terms of service themselves have not changed."
+    ),
     "2026-11-22": (
         "- Terms of service: added a clause for Law check receipts explaining what a signed receipt"
         " describes (a published text and what Open Alvary's record lists on a date, with no warranty and"
