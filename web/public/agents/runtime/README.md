@@ -147,7 +147,13 @@ Added files:
 - `device-pipeline.js` answers one turn on the device. The site's search tool finds the
   sections (no model); the model explains only those, as JSON with the section number and
   exact words of each quotation; every quotation goes to `check_claim`. A small model
-  invents laws when it answers from memory, so it is never asked to. When Open Alvary
+  invents laws when it answers from memory, so it is never asked to. Only provisions go
+  to the model, never a law's title or the words between provisions. Each quotation is
+  matched to the section that holds its words (ignoring spacing, case and quote marks)
+  and checked in the law's own characters; one found in no section is checked as written,
+  so it shows as not found. The model then judges, as a separate yes-or-no question,
+  whether its quoted words answer the question; if not, or if its answer says the section
+  does not address it, the visitor is told the sections found do not answer it. When Open Alvary
   asks a connection to wait 15 seconds or less, the call waits (shown on the page) and is
   made again, at most twice; a longer wait is reported to the visitor.
 - `trusted-types.js` holds the runtime's one Trusted Types policy, `agentify-website`. It

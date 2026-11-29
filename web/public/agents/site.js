@@ -532,6 +532,7 @@ export function statusLineForEvent(event) {
       if (name.includes("get_anchor")) return "Reading the section…";
       if (name.includes("search_catalogue") || name.includes("retrieve_evidence")) return "Searching the published laws…";
       if (name === "gemini_nano_search_words") return "Turning your question into legal words, on this computer…";
+      if (name === "gemini_nano_fit_check") return "Checking the sections fit your question, on this computer…";
       if (name.startsWith("gemini_nano")) return "Writing a plain answer on this computer…";
       if (name.startsWith("website_")) return "Updating this page…";
       if (event.tool?.kind === "remote network" || event.tool?.kind === "linked network") return "Contacting another site…";

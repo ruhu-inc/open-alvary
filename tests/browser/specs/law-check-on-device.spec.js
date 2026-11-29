@@ -4,7 +4,8 @@
 // (globalThis.LanguageModel) in the page before it loads. Firebase AI Logic's real library then runs
 // against it, as it would against Gemini Nano. The stand-in answers from the sections it is given:
 // it quotes the first section's opening words, changes one word for "[altered]", and says the
-// sections do not cover the question for "[none]".
+// sections do not cover the question for "[none]". Asked whether its quotation fits the question, it
+// says yes, except for "[unfit]".
 import { test, expect } from "@playwright/test";
 
 function installFakeNano(page, { availability = "available" } = {}) {
@@ -17,6 +18,7 @@ function installFakeNano(page, { availability = "available" } = {}) {
     };
     const reply = (prompt) => {
       if (prompt.startsWith("Rewrite this question")) return { words: "public institution application for information applicant" };
+      if (prompt.startsWith("Decide whether")) return { answers: !prompt.includes("[unfit]") };
       const question = (prompt.match(/Question: ([\s\S]*)$/) || [])[1] || "";
       if (question.includes("[none]")) {
         return { covered: false, answer: "Open Alvary has no published section on this.", quotes: [] };
@@ -110,9 +112,11 @@ test.describe("Ask AI with Gemini Nano on this computer", () => {
     await expect(bands(page).first()).toContainText("Quoted words found");
     // The model was given the sections the site found, not asked from memory.
     const prompts = await page.evaluate(() => globalThis.__nanoPrompts);
-    // The question as asked found sections that answer it, so the model was asked once.
-    expect(prompts).toHaveLength(1);
+    // The question as asked found sections that answer it: the model answered, then judged that the
+    // words it quoted fit the question.
+    expect(prompts).toHaveLength(2);
     expect(prompts[0]).toContain("Use ONLY the numbered sections below");
+    expect(prompts[1]).toContain("Decide whether words from a published law directly answer");
     expect(prompts[0]).toMatch(/\[1\] \(Nigeria\) Freedom of Information Act/);
     // One search, in the first country the site lists, as the question names none.
     expect(await page.evaluate(() => globalThis.__searchScopes)).toEqual([["ng"]]);
@@ -193,6 +197,17 @@ test.describe("Ask AI with Gemini Nano on this computer", () => {
     // A miss is tried once more with the words a law would use.
     const prompts = await page.evaluate(() => globalThis.__nanoPrompts);
     expect(prompts[1]).toContain("Rewrite this question as 8 to 20 search words");
+  });
+
+  test("an answer whose quotation the model judges does not fit the question is not given", async ({ page }) => {
+    await installFakeNano(page);
+    await stubSearch(page);
+    await page.goto("/agents/#ask");
+    await ask(page, "Can my landlord lock me out of my shop? [unfit]");
+    await expect(page.locator(".lc-msg-ai .lc-ai-text")).toContainText("The published sections found do not answer this question.");
+    await expect(page.locator(".lc-msg-ai .lc-ai-text")).not.toContainText("Plain answer from the stand-in model.");
+    await expect(page.locator(".lc-msg-ai .lc-ai-text")).toContainText("Try naming the law or the country");
+    await expect(page.locator("oa-receipt")).toHaveCount(0);
   });
 
   test("the AI key dialog offers the download when the model is not on this computer yet", async ({ page }) => {

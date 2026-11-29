@@ -32,6 +32,13 @@ import {
   sectionHash,
   sectionHref,
 } from "../web/public/agents/receipt-card.js";
+import {
+  locateQuote,
+  quotesToCheck,
+  sectionsFromEvidence,
+  replyText,
+  stretched,
+} from "../web/public/agents/runtime/device-pipeline.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "..");
@@ -732,5 +739,63 @@ describe("what a person testing the page found (2026-11-28)", () => {
   it("never offers one provider's saved key to another", () => {
     assert.match(siteSrc, /const profileForChoice = \(\) =>/);
     assert.doesNotMatch(siteSrc, /const existing = byok\.getSelectedByokProfile\(\);/);
+  });
+});
+
+describe("Gemini Nano on this computer: sections and quotations", () => {
+  const s3 = {
+    anchor_id: "anc-s3",
+    citation: "Freedom of Information Act, 2011, s. 3",
+    text: '3. In this Act -\n\n"applicant"\trefers to any person who applies for information under this Act;\n\n"information" includes all records',
+  };
+  const heading = { anchor_id: "anc-run", citation: "Freedom of Information Act, 2011", text: "Freedom of Information Act 2011 Laws of the Federation of Nigeria" };
+
+  it("gives the model provisions only, never a law's title or the words between provisions", () => {
+    const sections = sectionsFromEvidence({
+      evidence: [
+        { anchor_id: "d", unit: "document", text: "An Act to make public records more freely available" },
+        { anchor_id: "c", unit: "container_run", text: "Arrangement of Sections" },
+        { anchor_id: "p", unit: "provision", jurisdiction_id: "ng", citation: "s. 1", text: "1. (1) The right of any person" },
+      ],
+    });
+    assert.deepEqual(sections.map((s) => s.anchor_id), ["p"]);
+  });
+
+  it("checks a quotation in the section that holds its words, in the law's own characters (found live, 29 November)", () => {
+    // Gemini Nano moved a quote mark, wrote a space for a tab and named the heading, not s. 3.
+    const [only] = quotesToCheck(
+      { quotes: [{ section: 1, quote: 'applicant "refers to any person who applies for information under this Act"' }] },
+      [heading, s3],
+    );
+    assert.equal(only.section, s3);
+    assert.equal(only.quote, '"applicant"\trefers to any person who applies for information under this Act');
+    assert.equal(only.located, true);
+  });
+
+  it("leaves a quotation that is in no section as the model wrote it, so its check says not found", () => {
+    const found = locateQuote("any person who asks for records under this Act", s3, [heading, s3]);
+    assert.equal(found.located, false);
+    assert.equal(found.section, s3);
+    assert.equal(found.quote, "any person who asks for records under this Act");
+  });
+
+  it("checks the same words once, and at most two quotations", () => {
+    const quote = "refers to any person who applies for information";
+    const quotes = quotesToCheck({ quotes: [{ section: 1, quote }, { section: 2, quote }, { section: 1, quote: "made up words one two three" }, { section: 1, quote: "more made up words here" }] }, [s3, heading]);
+    assert.equal(quotes.length, 2);
+    assert.equal(quotes[0].quote, quote);
+  });
+
+  it("shows a quotation on one line", () => {
+    const text = replyText({ answer: { covered: true, answer: "Any person may apply." }, checked: [{ section: s3, quote: '"applicant"\trefers to\nany person' }] });
+    assert.match(text, /s\. 3: “"applicant" refers to any person”/);
+  });
+
+  it("treats an answer that says its section does not address the question as not covered (found live, 29 November)", () => {
+    assert.equal(stretched({ covered: true, answer: "This section does not specifically address whether a landlord can lock someone out for late rent, but it implies that…" }), true);
+    assert.equal(stretched({ covered: true, answer: "The sections don't deal with eviction." }), true);
+    // Saying what the law does not require is an answer, not a stretch.
+    assert.equal(stretched({ covered: true, answer: "Any person may apply. The law does not state that applicants must say why." }), false);
+    assert.equal(stretched({ covered: false, answer: "The sections do not address this." }), false);
   });
 });

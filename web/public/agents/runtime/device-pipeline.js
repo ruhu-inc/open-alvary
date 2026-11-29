@@ -21,11 +21,11 @@ const MAX_QUOTES = 2;
 
 export const ANSWER_SCHEMA = {
   type: "object",
-  required: ["covered", "answer", "quotes"],
+  required: ["covered", "quotes", "answer"],
   additionalProperties: false,
+  // In this order: the model copies the words it relies on before it writes the answer from them.
   properties: {
     covered: { type: "boolean" },
-    answer: { type: "string" },
     quotes: {
       type: "array",
       items: {
@@ -35,6 +35,7 @@ export const ANSWER_SCHEMA = {
         properties: { section: { type: "integer" }, quote: { type: "string" } },
       },
     },
+    answer: { type: "string" },
   },
 };
 
@@ -50,9 +51,9 @@ export function answerPrompt(question, sections) {
 Use ONLY the numbered sections below, copied from laws published by Open Alvary. Do not use anything you remember about other laws.
 
 A section answers the question only if it is about the same subject and situation. A section about a different subject (for example customs officers, the armed forces or tax, when the question is about the police, a landlord or a shop) does not answer it, even if it shares some words.
-If none of the sections answers the question, set "covered" to false, give no quotes, and say in one sentence that the sections found do not answer it.
+If none of the sections answers the question, set "covered" to false, give no quotes, and say in one sentence that the sections found do not answer it. If you would have to say that a section does not directly address the question, or that it only implies an answer, it does not answer it.
 Each section says which country's law it is. Use a section only if it is from the country the question is about; if the question names no country, say which country's law you are using.
-Otherwise set "covered" to true, answer in two to four short plain-English sentences, and in "quotes" give the section number and the exact words you rely on, copied character for character from that section, without adding quotation marks around them (one or two quotes, each at least eight words).
+Otherwise set "covered" to true. First, in "quotes", give the section number and the exact words you rely on, copied character for character from that section, without adding quotation marks around them (one or two quotes, each at least eight words). Then, in "answer", answer in two to four short plain-English sentences that say only what those quoted words say. Keep each number, time limit and condition with the words it belongs to.
 
 Sections:
 ${listed || "(none found)"}
@@ -81,10 +82,16 @@ export function searchQuery(question, words) {
   return extra ? `${question} ${extra}` : question;
 }
 
-// The sections retrieve_evidence returned, in the form the prompt and the checks use.
+// The search is asked for as many units as it gives (five), as some are not provisions.
+const SEARCH_UNITS = 5;
+
+// The sections retrieve_evidence returned, in the form the prompt and the checks use. Only provisions:
+// a "document" unit is a law's title and preamble and a "container_run" the words between provisions
+// (such as a heading or the list of sections), so neither is a section a quotation can rest on.
 export function sectionsFromEvidence(evidence) {
   return (evidence?.evidence || [])
     .filter((unit) => unit && unit.anchor_id && typeof unit.text === "string" && unit.text.trim())
+    .filter((unit) => !unit.unit || unit.unit === "provision")
     .slice(0, MAX_SECTIONS)
     .map((unit) => ({
       anchor_id: unit.anchor_id,
@@ -131,13 +138,69 @@ export function stripOuterQuoteMarks(text) {
   return value;
 }
 
-// Keep only quotations that name a section we gave the model, at most three.
+// Text folded for finding a quotation: quote marks dropped, every run of spaces, tabs and line breaks
+// made one space, and lower case. `map` gives, for each folded character, where it came from.
+const QUOTE_MARK = /["'“”‘’]/;
+function fold(text) {
+  let out = "";
+  const map = [];
+  let space = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (QUOTE_MARK.test(ch)) continue;
+    if (/\s/.test(ch)) {
+      space = out.length > 0;
+      continue;
+    }
+    if (space) {
+      out += " ";
+      map.push(i);
+      space = false;
+    }
+    for (const lower of ch.toLowerCase()) {
+      out += lower;
+      map.push(i);
+    }
+  }
+  return { out, map };
+}
+
+const unbalanced = (s) => (s.match(/"/g) || []).length % 2 === 1
+  || (s.match(/“/g) || []).length !== (s.match(/”/g) || []).length;
+
+// Where a quotation is in the sections: a small model copies the law's words but may space them
+// differently, move a quote mark or name the wrong section. The section that holds the words is
+// searched first in the one named, then the others, and the law's own characters are returned.
+// A quotation in no section is returned as written, so its check says the words were not found.
+export function locateQuote(quote, named, sections) {
+  const wanted = fold(quote).out;
+  if (wanted.split(" ").length < 3) return { section: named, quote, located: false };
+  for (const section of [named, ...sections.filter((s) => s !== named)]) {
+    if (!section) continue;
+    const { text } = section;
+    const folded = fold(text);
+    const at = folded.out.indexOf(wanted);
+    if (at < 0) continue;
+    let start = folded.map[at];
+    let end = folded.map[at + wanted.length - 1] + 1;
+    if (start > 0 && QUOTE_MARK.test(text[start - 1])) start -= 1;
+    if (end < text.length && QUOTE_MARK.test(text[end]) && unbalanced(text.slice(start, end))) end += 1;
+    return { section, quote: text.slice(start, end).trim(), located: true };
+  }
+  return { section: named, quote, located: false };
+}
+
+// Keep only quotations that name a section we gave the model, at most two, each placed in the
+// section that holds its words.
 export function quotesToCheck(answer, sections) {
   const out = [];
   for (const q of answer?.quotes || []) {
-    const section = sections[Number(q?.section) - 1];
-    const quote = stripOuterQuoteMarks(q?.quote);
-    if (section && quote) out.push({ section, quote });
+    const named = sections[Number(q?.section) - 1];
+    const written = stripOuterQuoteMarks(q?.quote);
+    if (!named || !written) continue;
+    const found = locateQuote(written, named, sections);
+    if (out.some((o) => o.section === found.section && o.quote === found.quote)) continue;
+    out.push(found);
     if (out.length >= MAX_QUOTES) break;
   }
   return out;
@@ -193,11 +256,62 @@ export function countriesForQuestion(question, jurisdictions) {
 
 const FOUND = new Set(["exact", "normalised", "with_omissions"]);
 
+// A small model sometimes marks an answer covered and then says itself that its section does not
+// address the question. Such an answer is a stretch, and is treated as not covered.
+const SAYS_NOT_COVERED = /\b(?:does|do|did)\s*(?:not|n['’]t)\s+(?:specifically\s+|directly\s+|explicitly\s+)?(?:address|answer|cover|deal\s+with|apply\s+to|mention)\b/i;
+export function stretched(answer) {
+  return Boolean(answer?.covered && SAYS_NOT_COVERED.test(String(answer.answer || "")));
+}
+
+const NOT_ANSWERED = "The published sections found do not answer this question.";
+
+// A second, narrower question to the model once it has answered: do the words it quoted answer the
+// question, on the same subject and situation? A small model judges that one point better than it
+// keeps to it while writing.
+export const FIT_SCHEMA = {
+  type: "object",
+  required: ["answers"],
+  additionalProperties: false,
+  properties: { answers: { type: "boolean" } },
+};
+
+export function fitPrompt(question, quotes) {
+  const listed = quotes.map((q) => `${q.section.citation}: ${q.quote.replace(/\s+/g, " ")}`).join("\n\n");
+  return `Decide whether words from a published law directly answer a person's question.
+
+They answer it only if they are about the same subject and the same situation as the question. Words about a related but different matter (another kind of person, body, act or transaction than the one asked about) do not answer it, even if they share some words. Words that only suggest or imply an answer do not answer it.
+
+Words from the law:
+${listed}
+
+Question: ${question}
+
+Set "answers" to true or false.`;
+}
+
+// Covered only with a quotation from the sections, no word that it does not answer the question, and
+// the model's own judgement that the quoted words answer it. If that judgement cannot be made, the
+// answer stands: its quotations are still checked.
+async function settle(answer, sections, { question, judge }) {
+  if (!answer?.covered) return answer;
+  const notAnswered = { ...answer, covered: false, quotes: [], answer: NOT_ANSWERED };
+  if (stretched(answer)) return notAnswered;
+  const quotes = quotesToCheck(answer, sections);
+  if (!quotes.length) return { ...answer, covered: false };
+  try {
+    const verdict = await judge(fitPrompt(question, quotes));
+    if (verdict && verdict.answers === false) return notAnswered;
+  } catch {
+    // Keep the answer.
+  }
+  return answer;
+}
+
 // The chat's text: the answer and the words it relies on. The page draws a receipt for each
 // check itself, so found or not found is not repeated here.
 export function replyText({ answer, checked }) {
   const lines = [String(answer?.answer || "").trim()];
-  for (const c of checked) lines.push("", `${c.section.citation}: “${c.quote}”`);
+  for (const c of checked) lines.push("", `${c.section.citation}: “${c.quote.replace(/\s+/g, " ")}”`);
   if (answer && !answer.covered) {
     lines.push("", "Try naming the law or the country, or use Check a quote with a section you know.");
   }
@@ -248,7 +362,7 @@ export async function runDeviceTurn({ mcp, model, question, parentSpan, onStatus
   const search = async (query) => {
     const lists = [];
     for (const scope of scopes) {
-      const args = { query, language, max_units: MAX_SECTIONS };
+      const args = { query, language, max_units: SEARCH_UNITS };
       if (scope) args.jurisdictions = scope;
       const evidence = await tool("retrieve_evidence", args);
       lists.push(sectionsFromEvidence(evidence));
@@ -256,13 +370,13 @@ export async function runDeviceTurn({ mcp, model, question, parentSpan, onStatus
     return mergeByCountry(lists);
   };
   const explain = (sections) => run("gemini_nano_on_this_computer", () => model.generateJson(answerPrompt(question, sections), ANSWER_SCHEMA));
+  const judge = (prompt) => run("gemini_nano_fit_check", () => model.generateJson(prompt, FIT_SCHEMA));
 
   // First the question as asked: the search matches its words.
   onStatus?.("Searching the published laws…");
   let sections = await search(question);
   onStatus?.("Writing a plain answer on this computer…");
-  let answer = await explain(sections);
-  if (answer && answer.covered && !quotesToCheck(answer, sections).length) answer = { ...answer, covered: false };
+  let answer = await settle(await explain(sections), sections, { question, judge });
 
   // If those sections do not answer it, once more with the words a law would use.
   if (!answer?.covered) {
@@ -276,7 +390,7 @@ export async function runDeviceTurn({ mcp, model, question, parentSpan, onStatus
       const more = await search(searchQuery(question, words));
       const fresh = more.filter((m) => !sections.some((s) => s.anchor_id === m.anchor_id));
       if (fresh.length) {
-        const second = await explain(more);
+        const second = await settle(await explain(more), more, { question, judge });
         if (second?.covered) {
           sections = more;
           answer = second;
@@ -284,9 +398,6 @@ export async function runDeviceTurn({ mcp, model, question, parentSpan, onStatus
       }
     }
   }
-
-  // An answer with no quotation from the sections is treated as not covered.
-  if (answer && answer.covered && !quotesToCheck(answer, sections).length) answer = { ...answer, covered: false };
 
   const checked = [];
   if (answer?.covered) {
