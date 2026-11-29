@@ -18,3 +18,8 @@ d829440c27d0e7baed1f998c3456ed9a3f651cfa:tests/test_postgres_assembly.py:generic
 # an identifier the page must send, public by design, not a secret (firebase.google.com/docs/projects/api-keys).
 2b13b70ab50495cd2c1f66b257caa8ee24ae7a1a:web/agents-src/agent-manifest.json:gcp-api-key:30
 2b13b70ab50495cd2c1f66b257caa8ee24ae7a1a:web/public/agents/agent-manifest.json:gcp-api-key:30
+
+# The Law check reCAPTCHA Enterprise site key for Firebase App Check: a site key is sent by every page
+# that uses it and is public by design; only the project's own credentials can read its assessments.
+612fbf1d39c36adb51e93bf5aafc58e8a5536bd9:web/public/agents/agent-manifest.json:generic-api-key:41
+612fbf1d39c36adb51e93bf5aafc58e8a5536bd9:web/agents-src/agent-manifest.json:generic-api-key:41
