@@ -157,7 +157,7 @@ Added files:
   The same pipeline also answers the page's preset example questions in Firebase AI Logic's
   hybrid mode (`DeviceModel` with `mode: "hybrid"`, `PREFER_ON_DEVICE`): Gemini Nano where it
   runs, otherwise Gemini in the cloud on the site's free Firebase project, behind App Check
-  (reCAPTCHA v3, loaded only then). Only an example's own text, never a typed question, and
+  (reCAPTCHA Enterprise, loaded only then). Only an example's own text, never a typed question, and
   only after the visitor agrees and the server says the region allows Google's free tier
   (`/agents/cloud-example`). The engine's `runTurn(text, { hybridExample: true })` selects it. When Open Alvary
   asks a connection to wait 15 seconds or less, the call waits (shown on the page) and is
