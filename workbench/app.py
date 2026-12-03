@@ -318,22 +318,33 @@ def create_app(
     details_key, described, built, state = review.details_key, review.described, review.built, review.state
     shown_title = review.shown_title
 
+    _work_docs_cache: tuple[list, dict[str, list[dict]]] | None = None
+
     def work_documents(work_id: str) -> list[dict]:
-        return [d for d in library.documents() if details_key(d) == work_id]
+        nonlocal _work_docs_cache
+        docs = library.documents()
+        if _work_docs_cache is None or _work_docs_cache[0] is not docs:
+            index: dict[str, list[dict]] = {}
+            for d in docs:
+                index.setdefault(details_key(d), []).append(d)
+            _work_docs_cache = (docs, index)
+        return _work_docs_cache[1].get(work_id, [])
 
     def work_components(act: dict) -> list[dict]:
         """All sibling documents in the same Work, sorted by integer component_order, with per-Work
         ordinal display labels (never leaking Gazette issue-wide annex-7 as 'Annex 7')."""
         wid = details_key(act)
+        work_record = store.latest_details(wid)
         raw_items = []
         annex_keys: list[str] = []
         for doc in work_documents(wid):
-            comp = review.component_info(doc, store.latest_component_details(doc["id"]))["values"]
+            comp_full = review.component_info(doc, store.latest_component_details(doc["id"]))
+            comp = comp_full["values"]
             if comp["component_role"] == "annex" and comp.get("component_key"):
                 annex_keys.append(comp["component_key"])
-            raw_items.append((doc, comp))
+            raw_items.append((doc, comp_full, comp))
         items = []
-        for doc, comp in raw_items:
+        for doc, comp_full, comp in raw_items:
             role = comp["component_role"]
             if role == "annex":
                 label = content.annex_display_label(comp.get("component_key"), annex_keys)
@@ -345,7 +356,7 @@ def create_app(
                 {
                     "id": doc["id"],
                     "language": doc.get("language"),
-                    "title": shown_title(doc),
+                    "title": shown_title(doc, record=work_record, component=comp_full),
                     "component_role": role,
                     "component_key": comp.get("component_key"),
                     "component_order": comp["component_order"],
@@ -606,10 +617,18 @@ def create_app(
     def _serialize_audit_row(row: dict) -> dict:
         return {k: (_aware(v).isoformat() if isinstance(v, datetime) else v) for k, v in row.items()}
 
-    def document_summary(document: dict) -> dict:
-        now = state(library.act(document["id"]))
+    _UNSET = object()
+
+    def document_summary(
+        document: dict, *, prefetched: dict | None = None, last_event=_UNSET
+    ) -> dict:
+        now = state(library.act(document["id"]), prefetched=prefetched)
         reading, latest, ready, head = now["reading"], now["latest"], now["readiness"], now["head"]
-        last = store.events(act_id=document["id"], limit=1)
+        if last_event is _UNSET:
+            events = store.events(act_id=document["id"], limit=1)
+            last_row = events[0] if events else None
+        else:
+            last_row = last_event
         approval = None
         if head and head["decision"] == "approved":
             approval = "approved" if now["approved"] else "out_of_date"
@@ -627,8 +646,12 @@ def create_app(
                 "stale": len(ready["stale_pages"]),
                 "ready": ready["ready"],
                 "approval": approval,
-                "last": {"at": last[0]["at"].isoformat(), "actor": last[0]["actor"], "page": last[0]["page"]}
-                if last
+                "last": {
+                    "at": last_row["at"].isoformat(),
+                    "actor": last_row["actor"],
+                    "page": last_row["page"],
+                }
+                if last_row
                 else None,
                 "_latest": latest,
                 "_reading": reading,
@@ -686,38 +709,63 @@ def create_app(
 
     # Each worked-on document's summary, kept until its latest event or details revision changes.
     summary_cache: dict[str, tuple[tuple, dict]] = {}
+    summary_lock = threading.Lock()
+    summary_cache_lock = threading.Lock()
 
     def summaries() -> list[dict]:
-        acts, details = store.activity_stamps(), store.detail_stamps()
-        docs = library.documents()
-        to_compute: list[tuple[int, dict, tuple]] = []
-        rows: list[dict | None] = [None] * len(docs)
-        for idx, document in enumerate(docs):
-            stamp = (acts.get(document["id"]), details.get(details_key(document)))
-            if stamp == (None, None) and document.get("page_count") is not None:
-                rows[idx] = untouched(document)
-                continue
-            cached = summary_cache.get(document["id"])
-            if cached is not None and cached[0] == stamp and stamp != (None, None):
-                rows[idx] = cached[1]
-            else:
-                to_compute.append((idx, document, stamp))
-        if to_compute:
-            def _build(item: tuple[int, dict, tuple]) -> tuple[int, str, tuple, dict]:
-                idx, document, stamp = item
-                row = document_summary(document)
-                clean = {k: v for k, v in row.items() if not k.startswith("_")}
-                return idx, document["id"], stamp, clean
+        with summary_lock:
+            acts = store.activity_stamps()
+            details = store.detail_stamps()
+            comp_stamps = store.component_detail_stamps()
+            docs = library.documents()
+            to_compute: list[tuple[int, dict, tuple]] = []
+            rows: list[dict | None] = [None] * len(docs)
+            for idx, document in enumerate(docs):
+                doc_id = document["id"]
+                stamp = (acts.get(doc_id), details.get(details_key(document)), comp_stamps.get(doc_id))
+                if stamp == (None, None, None) and document.get("page_count") is not None:
+                    rows[idx] = untouched(document)
+                    continue
+                with summary_cache_lock:
+                    cached = summary_cache.get(doc_id)
+                if cached is not None and cached[0] == stamp and stamp != (None, None, None):
+                    rows[idx] = cached[1]
+                else:
+                    to_compute.append((idx, document, stamp))
+            if to_compute:
+                act_ids = [doc["id"] for _, doc, _ in to_compute]
+                work_ids = [details_key(doc) for _, doc, _ in to_compute]
+                pages_by_act = store.latest_pages_for(act_ids)
+                details_by_work = store.latest_details_for(work_ids)
+                comp_by_act = store.latest_component_details_all()
+                approvals_by_act = store.latest_approvals_for(act_ids)
+                events_by_act = store.latest_events_for(act_ids)
 
-            if len(to_compute) > 4:
-                with ThreadPoolExecutor(max_workers=8) as pool:
-                    results = list(pool.map(_build, to_compute))
-            else:
-                results = [_build(item) for item in to_compute]
-            for idx, doc_id, stamp, clean in results:
-                summary_cache[doc_id] = (stamp, clean)
-                rows[idx] = clean
-        return rows  # type: ignore[return-value]
+                def _build(item: tuple[int, dict, tuple]) -> tuple[int, dict]:
+                    idx, document, stamp = item
+                    doc_id = document["id"]
+                    prefetched = {
+                        "latest": pages_by_act.get(doc_id, {}),
+                        "record": details_by_work.get(details_key(document)),
+                        "component_record": comp_by_act.get(doc_id),
+                        "approvals": approvals_by_act.get(doc_id, []),
+                    }
+                    row = document_summary(
+                        document, prefetched=prefetched, last_event=events_by_act.get(doc_id)
+                    )
+                    clean = {k: v for k, v in row.items() if not k.startswith("_")}
+                    with summary_cache_lock:
+                        summary_cache[doc_id] = (stamp, clean)
+                    return idx, clean
+
+                if len(to_compute) > 4:
+                    with ThreadPoolExecutor(max_workers=12) as pool:
+                        results = list(pool.map(_build, to_compute))
+                else:
+                    results = [_build(item) for item in to_compute]
+                for idx, clean in results:
+                    rows[idx] = clean
+            return rows  # type: ignore[return-value]
 
     SORTS = {
         "recent": lambda r: r["last"]["at"] if r["last"] else "",

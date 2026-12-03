@@ -13,6 +13,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -167,14 +168,16 @@ def trim_cache(*, min_interval: float = 0.0) -> None:
 
 
 _STORES: dict = {}
+_STORES_LOCK = threading.Lock()
 
 
 def _store(bucket: str):
     from ingestion.corpus_store import open_store
 
-    if bucket not in _STORES:
-        _STORES[bucket] = open_store(bucket)
-    return _STORES[bucket]
+    with _STORES_LOCK:
+        if bucket not in _STORES:
+            _STORES[bucket] = open_store(bucket)
+        return _STORES[bucket]
 
 
 def render_fonts() -> list[str]:
@@ -228,6 +231,7 @@ class Library:
         }
         self._details: dict[str, dict] = {}
         self._unassessed: set[str] = set()
+        self._lock = threading.Lock()
 
     def documents(self) -> list[dict]:
         """Documents of any type in the collections that have a reconciled reading, as listed in
@@ -286,7 +290,9 @@ class Library:
         found = self._index.get(act_id)
         if found is None:
             raise KeyError(act_id)
-        if act_id not in self._details:
+        with self._lock:
+            cached = self._details.get(act_id)
+        if cached is None:
             details: dict = {}
             manifest, staging = self._where(act_id)
             local = staging / f"{act_id}.document.json"
@@ -294,16 +300,34 @@ class Library:
             if local.exists():
                 details = json.loads(local.read_text())
             elif remote:
-                name = f"{remote['prefix']}{found.get('objects', '')}{act_id}.document.json"
-                store = _store(remote["bucket"])
-                if store.exists(name):
-                    details = json.loads(store.get(name))
-            if len(self._details) >= 2000:  # a bounded cache: drop the oldest
-                self._details.pop(next(iter(self._details)))
-            self._details[act_id] = details
+                objects = found.get("objects", "")
+                cached_file = staging / objects / f"{act_id}.document.json"
+                if cached_file.exists():
+                    try:
+                        os.utime(cached_file)
+                    except OSError:
+                        pass
+                    details = json.loads(cached_file.read_text())
+                else:
+                    name = f"{remote['prefix']}{objects}{act_id}.document.json"
+                    store = _store(remote["bucket"])
+                    if hasattr(store, "get_optional"):
+                        raw = store.get_optional(name)
+                    else:
+                        raw = store.get(name) if store.exists(name) else None
+                    if raw is not None:
+                        cached_file.parent.mkdir(parents=True, exist_ok=True)
+                        write_whole(cached_file, raw)
+                        trim_cache(min_interval=30.0)
+                        details = json.loads(raw)
+            with self._lock:
+                if len(self._details) >= 10000:  # a bounded cache: drop the oldest
+                    self._details.pop(next(iter(self._details)))
+                self._details[act_id] = details
+                cached = details
         # The names its reader suggested as cases and laws are cited (Nigeria's, in English): collections
         # prepared before 2026-11-16 hold them in the capitals they are printed in.
-        return cited_names.cited_document({**found, **self._details[act_id]})
+        return cited_names.cited_document({**found, **cached})
 
     def provenance(self, act_id: str) -> dict:
         """How and when the original file was retrieved (written by the fetch step)."""
@@ -358,11 +382,32 @@ class Library:
         if not remote:
             path = staging / f"{act_id}.native.json"
             return json.loads(path.read_text()) if path.exists() else None
-        if act_id in self._unassessed:
-            return None
-        name = f"{remote['prefix']}{self._index[act_id].get('objects', '')}{act_id}.native.json"
-        if not _store(remote["bucket"]).exists(name):
-            self._unassessed.add(act_id)  # asked once: a listing reads many documents
+        with self._lock:
+            if act_id in self._unassessed:
+                return None
+        objects = self._index[act_id].get("objects", "")
+        cached_file = staging / objects / f"{act_id}.native.json"
+        if cached_file.exists():
+            try:
+                os.utime(cached_file)
+            except OSError:
+                pass
+            return json.loads(cached_file.read_text())
+        name = f"{remote['prefix']}{objects}{act_id}.native.json"
+        store = _store(remote["bucket"])
+        if hasattr(store, "get_optional"):
+            raw = store.get_optional(name)
+            if raw is None:
+                with self._lock:
+                    self._unassessed.add(act_id)  # asked once: a listing reads many documents
+                return None
+            cached_file.parent.mkdir(parents=True, exist_ok=True)
+            write_whole(cached_file, raw)
+            trim_cache(min_interval=30.0)
+            return json.loads(raw)
+        if not store.exists(name):
+            with self._lock:
+                self._unassessed.add(act_id)  # asked once: a listing reads many documents
             return None
         return json.loads(self._here(act_id, ".native.json").read_text())
 

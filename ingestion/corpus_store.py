@@ -69,15 +69,32 @@ class CorpusStore:
 
     def __init__(self, bucket: str = BUCKET, session=None):
         self.bucket = bucket
+        self._fixed_session = session
+        self._credentials = None
+        self._local = threading.local()
         if session is None:
             import google.auth
-            from google.auth.transport.requests import AuthorizedSession
 
             credentials, _ = google.auth.default(
                 scopes=["https://www.googleapis.com/auth/devstorage.read_write"]
             )
-            session = AuthorizedSession(credentials)
-        self.session = session
+            self._credentials = credentials
+
+    @property
+    def session(self):
+        if self._fixed_session is not None:
+            return self._fixed_session
+        sess = getattr(self._local, "session", None)
+        if sess is None:
+            from google.auth.transport.requests import AuthorizedSession
+            from requests.adapters import HTTPAdapter
+
+            sess = AuthorizedSession(self._credentials)
+            adapter = HTTPAdapter(pool_connections=16, pool_maxsize=16)
+            sess.mount("https://", adapter)
+            sess.mount("http://", adapter)
+            self._local.session = sess
+        return sess
 
     # Waits, in seconds, before a request is tried again when the connection drops or the service
     # answers with a server error: about twenty minutes in all, then the error is raised.
@@ -198,6 +215,19 @@ class CorpusStore:
             params={"alt": "media"},
             timeout=600,
         )
+        response.raise_for_status()
+        return response.content
+
+    def get_optional(self, name: str) -> bytes | None:
+        """Fetch an object in one request, returning None if it does not exist (404)."""
+        response = self._request(
+            "GET",
+            f"{API}/storage/v1/b/{self.bucket}/o/{quote(name, safe='')}",
+            params={"alt": "media"},
+            timeout=600,
+        )
+        if response.status_code == 404:
+            return None
         response.raise_for_status()
         return response.content
 
@@ -331,6 +361,17 @@ class AzureBlobStore:
 
     def get(self, name: str) -> bytes:
         response = self._request("GET", name, timeout=600)
+        response.raise_for_status()
+        held = response.headers.get("Content-MD5")
+        if held and held != _md5(response.content):
+            raise OSError(f"{name} arrived damaged: its bytes do not match the MD5 the container holds")
+        return response.content
+
+    def get_optional(self, name: str) -> bytes | None:
+        """Fetch an object in one request, returning None if it does not exist (404)."""
+        response = self._request("GET", name, timeout=600)
+        if response.status_code == 404:
+            return None
         response.raise_for_status()
         held = response.headers.get("Content-MD5")
         if held and held != _md5(response.content):

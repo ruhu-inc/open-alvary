@@ -259,32 +259,47 @@ class Review:
     def approved(self, document: dict) -> bool:
         """Whether the document's latest approval still covers its text and Details exactly: the
         test state() and the publisher apply, without building the text."""
-        reading, latest = self.library.reading(document["id"]), self.store.latest_pages(document["id"])
-        record = self.store.latest_details(self.details_key(document))
-        details_sha = content.details_sha256(record, self.store.latest_component_details(document["id"]))
         approvals = self.store.approvals(document["id"])
         head = approvals[0] if approvals else None
+        if not head or head["decision"] != "approved":
+            return False
+        record = self.store.latest_details(self.details_key(document))
+        if not record or record["status"] != "confirmed":
+            return False
+        details_sha = content.details_sha256(record, self.store.latest_component_details(document["id"]))
+        if head.get("details_sha256") != details_sha:
+            return False
+        reading, latest = self.library.reading(document["id"]), self.store.latest_pages(document["id"])
         return covers(head, content.content_sha256(content.final_pages(reading, latest)), details_sha, record)
 
-    def state(self, document: dict, text: bool = False) -> dict:
+    def state(self, document: dict, text: bool = False, *, prefetched: dict | None = None) -> dict:
         """Everything that decides a document's review status, read once: its pages, its details,
         and whether the latest approval still covers both exactly. With text, also the canonical
         text and structure (workbench.publication), whose errors block approval; lists of many
         documents leave it out."""
-        reading, latest = self.library.reading(document["id"]), self.store.latest_pages(document["id"])
+        reading = self.library.reading(document["id"])
+        if prefetched is not None:
+            latest = prefetched.get("latest", {})
+            record = prefetched.get("record")
+            component_record = prefetched.get("component_record")
+            approvals = prefetched.get("approvals", [])
+        else:
+            latest = self.store.latest_pages(document["id"])
+            record = self.store.latest_details(self.details_key(document))
+            component_record = self.store.latest_component_details(document["id"])
+            approvals = self.store.approvals(document["id"])
         final = content.final_pages(reading, latest)
-        record = self.store.latest_details(self.details_key(document))
-        component_record = self.store.latest_component_details(document["id"])
         component = self.component_info(document, component_record)
         view = self.described(document, record, reading, component_record)
         sha, details_sha = content.content_sha256(final), content.details_sha256(record, component_record)
-        approvals = self.store.approvals(document["id"])
         head = approvals[0] if approvals else None
         approved = covers(head, sha, details_sha, record)
         readiness = content.readiness(reading, latest, content.details_state(record, view["missing"]))
         policy = routing.load_policy()
         built = (
-            publication.build(publication.as_confirmed(document, self.store), final, reading)
+            publication.build(
+                publication.as_confirmed(document, self.store, record=record), final, reading
+            )
             if text or policy
             else None
         )

@@ -813,6 +813,39 @@ class Store:
         with self.engine.connect() as db:
             return {key: revision for key, revision in db.execute(query)}
 
+    def component_detail_stamps(self) -> dict[str, int]:
+        """For each document with saved Level 2 component details, its latest revision."""
+        query = select(
+            component_detail_revision.c.act_id, func.max(component_detail_revision.c.revision)
+        ).group_by(component_detail_revision.c.act_id)
+        try:
+            with self.engine.connect() as db:
+                return {act_id: revision for act_id, revision in db.execute(query)}
+        except (OperationalError, ProgrammingError) as error:
+            if not _missing_table(error):
+                raise
+            return {}
+
+    def latest_events_for(self, act_ids) -> dict[str, dict]:
+        """Latest audit_event row for each requested act_id in batched SQL queries."""
+        ids = list(dict.fromkeys(act_ids))
+        if not ids:
+            return {}
+        out: dict[str, dict] = {}
+        with self.engine.connect() as db:
+            for i in range(0, len(ids), 500):
+                chunk = ids[i : i + 500]
+                sub = (
+                    select(audit.c.act_id, func.max(audit.c.id).label("max_id"))
+                    .where(audit.c.act_id.in_(chunk))
+                    .group_by(audit.c.act_id)
+                    .subquery()
+                )
+                query = select(audit).join(sub, audit.c.id == sub.c.max_id)
+                for row in db.execute(query):
+                    out[row.act_id] = dict(row._mapping)
+        return out
+
     def activity_began(self) -> dict[str, datetime]:
         """For each document anyone has worked on, when its first audited event was recorded."""
         query = select(audit.c.act_id, func.min(audit.c.at)).where(audit.c.act_id.is_not(None))
@@ -1142,6 +1175,62 @@ class Store:
         with self.engine.connect() as db:
             return {row.page: dict(row._mapping) for row in db.execute(query)}
 
+    def latest_pages_for(self, act_ids) -> dict[str, dict[int, dict]]:
+        """Latest page_revision per page for each requested act_id in batched SQL queries."""
+        ids = list(dict.fromkeys(act_ids))
+        if not ids:
+            return {}
+        out: dict[str, dict[int, dict]] = {}
+        with self.engine.connect() as db:
+            for i in range(0, len(ids), 500):
+                chunk = ids[i : i + 500]
+                latest = (
+                    select(
+                        page_revision.c.act_id,
+                        page_revision.c.page,
+                        func.max(page_revision.c.revision).label("revision"),
+                    )
+                    .where(page_revision.c.act_id.in_(chunk))
+                    .group_by(page_revision.c.act_id, page_revision.c.page)
+                    .subquery()
+                )
+                query = select(page_revision).join(
+                    latest,
+                    (page_revision.c.act_id == latest.c.act_id)
+                    & (page_revision.c.page == latest.c.page)
+                    & (page_revision.c.revision == latest.c.revision),
+                )
+                for row in db.execute(query):
+                    out.setdefault(row.act_id, {})[row.page] = dict(row._mapping)
+        return out
+
+    def latest_details_for(self, work_ids) -> dict[str, dict]:
+        """Latest detail_revision for each requested work/act key in batched SQL queries."""
+        ids = list(dict.fromkeys(work_ids))
+        if not ids:
+            return {}
+        out: dict[str, dict] = {}
+        with self.engine.connect() as db:
+            for i in range(0, len(ids), 500):
+                chunk = ids[i : i + 500]
+                latest = (
+                    select(
+                        detail_revision.c.act_id,
+                        func.max(detail_revision.c.revision).label("revision"),
+                    )
+                    .where(detail_revision.c.act_id.in_(chunk))
+                    .group_by(detail_revision.c.act_id)
+                    .subquery()
+                )
+                query = select(detail_revision).join(
+                    latest,
+                    (detail_revision.c.act_id == latest.c.act_id)
+                    & (detail_revision.c.revision == latest.c.revision),
+                )
+                for row in db.execute(query):
+                    out[row.act_id] = dict(row._mapping)
+        return out
+
     def page_history(self, act_id: str, page: int) -> list[dict]:
         query = (
             select(page_revision)
@@ -1452,6 +1541,29 @@ class Store:
         query = select(approval).where(approval.c.act_id == act_id).order_by(approval.c.revision.desc())
         with self.engine.connect() as db:
             return [dict(row._mapping) for row in db.execute(query)]
+
+    def latest_approvals_for(self, act_ids) -> dict[str, list[dict]]:
+        """Latest approval row (as a 1-element list) for each requested act_id in batched SQL queries."""
+        ids = list(dict.fromkeys(act_ids))
+        if not ids:
+            return {}
+        out: dict[str, list[dict]] = {}
+        with self.engine.connect() as db:
+            for i in range(0, len(ids), 500):
+                chunk = ids[i : i + 500]
+                latest = (
+                    select(approval.c.act_id, func.max(approval.c.revision).label("revision"))
+                    .where(approval.c.act_id.in_(chunk))
+                    .group_by(approval.c.act_id)
+                    .subquery()
+                )
+                query = select(approval).join(
+                    latest,
+                    (approval.c.act_id == latest.c.act_id) & (approval.c.revision == latest.c.revision),
+                )
+                for row in db.execute(query):
+                    out[row.act_id] = [dict(row._mapping)]
+        return out
 
     def record_approval(self, act_id: str, expected: int, author: str, **values) -> int:
         with self.engine.begin() as db:

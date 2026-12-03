@@ -59,14 +59,18 @@ RULES_KIND = {
 }
 
 
-def as_confirmed(document: dict, store) -> dict:
+_UNSET = object()
+
+
+def as_confirmed(document: dict, store, *, record=_UNSET) -> dict:
     """The document as its structure rules see it: of the kind a reviewer confirmed in its details
     (identity.type), where rules are written for that kind in its jurisdiction; else of its collection's
     type. Every place that builds a text asks here, so approval, routing, citations, editorial work and
     consolidation all read it by the same rules (findings 2026-11-16, item 27: the confirmed kind never
     reached the rules, so a document filed "other" could never be approved, and one reclassified kept the
     rules of the kind it was filed as)."""
-    record = store.latest_details(document.get("work") or document["id"])
+    if record is _UNSET:
+        record = store.latest_details(document.get("work") or document["id"])
     if not record or record.get("status") != "confirmed":
         return document
     kind = (record.get("details") or {}).get("identity.type")

@@ -10,8 +10,9 @@ by the publisher's own login; what the next run would do is worked out here from
 owner's decisions, as the run itself decides it.
 """
 
-from concurrent.futures import ThreadPoolExecutor
 import os
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 
 from fastapi import FastAPI, Request
@@ -247,6 +248,10 @@ def install(app: FastAPI, store, library, state, relying) -> None:
             )
         return out
 
+    pub_cache: dict[str, tuple[tuple, tuple[str, dict, dict] | None]] = {}
+    pub_lock = threading.Lock()
+    pub_cache_lock = threading.Lock()
+
     @app.get("/api/publishing")
     def overview(request: Request):
         found = reader(request)
@@ -255,18 +260,75 @@ def install(app: FastAPI, store, library, state, relying) -> None:
         approved_ids = sorted(store.approved_ids())
         candidates = [act_id for act_id in approved_ids if library.has(act_id)]
 
-        def _load_one(act_id: str) -> tuple[str, dict, dict] | None:
-            act = library.act(act_id)
-            if not (act.get("jurisdiction") or ""):
-                return None
-            return act_id, act, state(act)
+        with pub_lock:
+            acts = store.activity_stamps()
+            details = store.detail_stamps()
+            comp_stamps = store.component_detail_stamps()
+            loaded: list[tuple[str, dict, dict]] = []
+            misses: list[tuple[str, str, tuple]] = []
+            for act_id in candidates:
+                listed = library.listed(act_id) if hasattr(library, "listed") else {}
+                wid = listed.get("work") or act_id
+                stamp = (acts.get(act_id), details.get(wid), comp_stamps.get(act_id))
+                with pub_cache_lock:
+                    cached = pub_cache.get(act_id)
+                if cached is not None and cached[0] == stamp:
+                    if cached[1] is not None:
+                        loaded.append(cached[1])
+                else:
+                    misses.append((act_id, wid, stamp))
 
-        if len(candidates) > 4:
-            with ThreadPoolExecutor(max_workers=8) as pool:
-                raw_loaded = list(pool.map(_load_one, candidates))
-        else:
-            raw_loaded = [_load_one(act_id) for act_id in candidates]
-        loaded: list[tuple[str, dict, dict]] = [item for item in raw_loaded if item is not None]
+            if misses:
+                miss_ids = [act_id for act_id, _, _ in misses]
+                miss_works = [wid for _, wid, _ in misses]
+                pages_by_act = store.latest_pages_for(miss_ids)
+                details_by_work = store.latest_details_for(miss_works)
+                comp_by_act = store.latest_component_details_all()
+                approvals_by_act = store.latest_approvals_for(miss_ids)
+
+                def _load_one(item: tuple[str, str, tuple]) -> tuple[str, dict, dict] | None:
+                    act_id, wid, stamp = item
+                    act = library.act(act_id)
+                    if not (act.get("jurisdiction") or ""):
+                        with pub_cache_lock:
+                            pub_cache[act_id] = (stamp, None)
+                        return None
+                    prefetched = {
+                        "latest": pages_by_act.get(act_id, {}),
+                        "record": details_by_work.get(act.get("work") or act_id),
+                        "component_record": comp_by_act.get(act_id),
+                        "approvals": approvals_by_act.get(act_id, []),
+                    }
+                    now = state(act, prefetched=prefetched)
+                    # Keep only the compact fields standing() needs so large reading/final payloads
+                    # are released immediately and never accumulate across hundreds of documents.
+                    slim_act = {
+                        "id": act_id,
+                        "work": act.get("work"),
+                        "jurisdiction": act.get("jurisdiction"),
+                        "title": act.get("title"),
+                        "text_held": act.get("text_held"),
+                    }
+                    slim_now = {
+                        "head": now.get("head"),
+                        "approved": now.get("approved"),
+                        "component": now.get("component"),
+                        "view": {
+                            "family": (now.get("view") or {}).get("family"),
+                            "kind": (now.get("view") or {}).get("kind"),
+                        },
+                    }
+                    entry = (act_id, slim_act, slim_now)
+                    with pub_cache_lock:
+                        pub_cache[act_id] = (stamp, entry)
+                    return entry
+
+                if len(misses) > 4:
+                    with ThreadPoolExecutor(max_workers=12) as pool:
+                        raw_loaded = list(pool.map(_load_one, misses))
+                else:
+                    raw_loaded = [_load_one(item) for item in misses]
+                loaded.extend(item for item in raw_loaded if item is not None)
         approved_main_works: set[str] = set()
         for act_id, act, now in loaded:
             comp = (now.get("component") or {}).get("values") or {}
