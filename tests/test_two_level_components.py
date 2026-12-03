@@ -522,7 +522,7 @@ def test_migrate_components_dry_run_and_apply_restoration(tmp_path: Path):
     assert report["nicn_duplicates_count"] == 1
 
     # Apply restoration and confirm Work title is restored cleanly while preserving later status research
-    applied = migrate_components.apply_migration(store, report)
+    applied = migrate_components.apply_migration(store, report, actor="owner@example.org", docs=docs)
     assert len(applied["restored_works"]) == 1
     assert store.latest_details("rw-law-031-2024")["details"]["identity.title"] == "Law n° 031/2024"
 
@@ -629,7 +629,7 @@ def test_migration_dry_run_is_strictly_read_only_and_surgical_restore_preserves_
     assert "identity.full_title" in report["overwritten_works"][0]["overwritten_fields"]
     assert "expressions.en.title" in report["overwritten_works"][0]["overwritten_fields"]
 
-    migrate_components.apply_migration(store, report)
+    migrate_components.apply_migration(store, report, actor="owner@example.org")
     restored = store.latest_details("rw-law-016-2024")["details"]
     assert restored["identity.full_title"] == "Law n° 016/2024 approving the Grant Agreement"
     assert restored["publication.pages"] == "54–58"

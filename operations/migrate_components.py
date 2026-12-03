@@ -1,12 +1,15 @@
 """Dry-run-first migration & repair tool for the Two-Level Work vs. Component architecture.
 
-Strictly read-only in `--dry-run` mode: never runs `create_all`, never creates tables, and never
-mutates any database unless `--apply` is explicitly passed. Surgical restoration replaces ONLY
-overwritten Work identity/page/expression-title fields while preserving all later status research.
+Strictly read-only by default: never runs `create_all`, never creates tables, and never mutates
+any database unless `--apply` is passed (only on the owner's word). Restoring sets back only the
+Work identity fields an annex's Details page overwrote (titles, number, language titles, pages) and
+only while they still hold the overwritten value; every later edit is kept. The report names the
+approvals a restore would make stale.
 
 Usage:
-    python -m operations.migrate_components --db-url sqlite:///private-staging/workbench.db
-    python -m operations.migrate_components --db-url "$ALVARY_REVIEW_DATABASE_URL" --apply
+    python -m operations.migrate_components --db-url sqlite:///copy.db --collections-root live/
+    python -m operations.migrate_components --db-url "$ALVARY_REVIEW_DATABASE_URL" \\
+        --collections-root live/ --apply --actor owner@example.org
 """
 
 from __future__ import annotations
@@ -15,13 +18,14 @@ import argparse
 import json
 import os
 import re
+from itertools import pairwise
 from pathlib import Path
 
 from sqlalchemy import create_engine, func, inspect, select
 from sqlalchemy.engine import Engine
 
 from workbench import content
-from workbench.store import Store, approval, component_detail_revision, connect, detail_revision
+from workbench.store import Conflict, Store, approval, component_detail_revision, connect, detail_revision
 
 # 14 Rwandan works (42 parent-law docs) observed overwritten to "Annex to Law..." on 2026-12-02.
 KNOWN_OVERWRITTEN_RW_WORKS = (
@@ -42,7 +46,8 @@ KNOWN_OVERWRITTEN_RW_WORKS = (
 )
 
 _NICN_DUP_RE = re.compile(r"^(ng-nicn-.+-\d{4}-\d\d-\d\d)-r(\d+)$")
-_IDENTITY_FIELDS = ("identity.title", "identity.full_title", "identity.number.printed", "publication.pages")
+_TITLE_FIELDS = ("identity.title", "identity.full_title", "identity.number.printed")
+_PAGES = "publication.pages"
 
 
 def _load_manifest_docs(collections_root: Path | None) -> list[dict]:
@@ -82,15 +87,118 @@ def find_duplicate_nicn_docs(docs: list[dict]) -> list[dict]:
 
 
 def _overwritten_fields(details: dict) -> list[str]:
-    """Return every Work identity field overwritten with an Annex / Annexe / Umugereka prefix."""
-    found: list[str] = []
-    for key in ("identity.title", "identity.full_title", "identity.number.printed"):
-        if content.is_annex_title_prefix(details.get(key)):
-            found.append(key)
+    """Every Work identity field in `details` that starts Annex / Annexe / Umugereka."""
+    return [
+        field
+        for field, value in _identity_values(details).items()
+        if field != _PAGES and content.is_annex_title_prefix(value)
+    ]
+
+
+def _identity_values(details: dict) -> dict[str, object]:
+    """The Work identity fields an annex's Details page could overwrite, each language's title as
+    `expressions.<language>.title`."""
+    values: dict[str, object] = {field: details.get(field) for field in (*_TITLE_FIELDS, _PAGES)}
     for row in details.get("expressions") or []:
-        if isinstance(row, dict) and content.is_annex_title_prefix(row.get("title")):
-            found.append(f"expressions.{row.get('language') or '?'}.title")
+        if isinstance(row, dict) and row.get("language"):
+            values[f"expressions.{row['language']}.title"] = row.get("title")
+    return values
+
+
+def _pages_key(value: object) -> str:
+    return re.sub(r"\s*[-–—]\s*", "–", str(value).strip()) if value else ""
+
+
+def _component_pages(docs: list[dict]) -> dict[str, set[str]]:
+    """For each work, the pages its annexes and opinions occupy as their Details would give them,
+    leaving out any that a main text of the work also gives (one page holding both, say), since those
+    pages are no sign of an overwrite."""
+    pages: dict[str, set[str]] = {}
+    main: dict[str, set[str]] = {}
+    for doc in docs:
+        defaults = content.component_defaults(doc)
+        if defaults.get("component_pages"):
+            into = main if defaults["component_role"] == "main" else pages
+            into.setdefault(doc.get("work") or doc["id"], set()).add(_pages_key(defaults["component_pages"]))
+    return {work: found - main.get(work, set()) for work, found in pages.items()}
+
+
+def _is_bad(field: str, value: object, annex_pages: set[str]) -> bool:
+    if field == _PAGES:
+        return bool(value) and _pages_key(value) in annex_pages
+    return content.is_annex_title_prefix(value)
+
+
+def find_overwrites(history: list[dict], annex_pages: set[str]) -> dict[str, dict]:
+    """Each Work identity field a save overwrote with an annex's value, oldest save first in
+    `history`: {field: {"before", "bad", "revision"}}. A save overwrote a field when it gave it an
+    annex title, or the pages of one of the work's annexes or opinions; a save that overwrote a title
+    also overwrote any pages it changed, since an annex's Details page sends its own pages with it."""
+    found: dict[str, dict] = {}
+    for prev, rev in pairwise(history):
+        before, after = _identity_values(prev["details"] or {}), _identity_values(rev["details"] or {})
+        changed = {f for f in before.keys() | after.keys() if before.get(f) != after.get(f)}
+        bad = {
+            f
+            for f in changed
+            if _is_bad(f, after.get(f), annex_pages) and not _is_bad(f, before.get(f), annex_pages)
+        }
+        if bad - {_PAGES} and _PAGES in changed:
+            bad.add(_PAGES)
+        for field in bad:
+            if field in found and found[field]["bad"] == before.get(field):
+                found[field].update(bad=after.get(field), revision=rev["revision"])  # overwritten again
+            else:
+                found[field] = {
+                    "before": before.get(field),
+                    "bad": after.get(field),
+                    "revision": rev["revision"],
+                }
     return found
+
+
+def plan_restore(history: list[dict], annex_pages: set[str]) -> dict:
+    """What restoring a work would change, newest save first in `history`: a field goes back to its
+    value before the overwrite only while it still holds the overwritten value. A field someone has
+    corrected since is left alone, and one with no earlier value is left for a person."""
+    latest = history[0]
+    now = _identity_values(latest["details"] or {})
+    found = find_overwrites(list(reversed(history)), annex_pages)
+    restore, corrected, manual = {}, [], []
+    for field, hit in sorted(found.items()):
+        if now.get(field) != hit["bad"]:
+            corrected.append(field)
+        elif hit["before"] in (None, ""):
+            manual.append(field)
+        else:
+            restore[field] = hit["before"]
+    # An overwritten title with no clean save before it (the work's first save was already an annex's).
+    manual += [f for f in _overwritten_fields(latest["details"] or {}) if f not in found and f not in manual]
+    return {
+        "restore": restore,
+        "corrected_since": corrected,
+        "manual": manual,
+        "overwritten_in": sorted({hit["revision"] for hit in found.values()}),
+    }
+
+
+def restored_details(details: dict, restore: dict[str, object]) -> dict:
+    """`details` with only the fields in `restore` set back; every other field is kept as it is."""
+    merged = dict(details)
+    titles: dict[str, object] = {}
+    for field, value in restore.items():
+        if field.startswith("expressions."):
+            titles[field.split(".")[1]] = value
+        else:
+            merged[field] = value
+    if titles and isinstance(merged.get("expressions"), list):
+        merged["expressions"] = [
+            {**row, "title": titles[row["language"]]}
+            if isinstance(row, dict) and row.get("language") in titles
+            else row
+            for row in merged["expressions"]
+        ]
+    return merged
 
 
 def _read_existing_component_details(engine: Engine) -> dict[str, dict]:
@@ -179,8 +287,9 @@ def analyze_migration(
             if legacy_sha == head["details_sha256"] and new_sha != legacy_sha:
                 hash_drift.append({"act_id": act_id, "legacy_sha": legacy_sha, "new_sha": new_sha})
 
-    # 2. Detect overwritten Level 1 Work identity fields (Short title, Full title, Number, expressions[].title).
+    # 2. Work identity fields an annex's Details page overwrote (titles, numbers, language titles, pages).
     restoration_plan: list[dict] = []
+    annex_pages = _component_pages(docs)
     if "detail_revision" in tables:
         with engine.connect() as db:
             work_ids = sorted(
@@ -190,29 +299,47 @@ def analyze_migration(
             history = _read_detail_history(engine, work_id)
             if not history:
                 continue
+            plan = plan_restore(history, annex_pages.get(work_id, set()))
+            if not (plan["restore"] or plan["corrected_since"] or plan["manual"]):
+                continue
             latest = history[0]
             det = latest.get("details") or {}
-            bad_fields = _overwritten_fields(det)
-            if not bad_fields:
-                continue
-            clean_prior = next(
-                (rev for rev in history[1:] if not _overwritten_fields(rev.get("details") or {})),
-                None,
-            )
+            new_details = restored_details(det, plan["restore"])
+            # Approvals that bind the work's Details as they stand now go stale when it is restored,
+            # and the 01:30 UTC run then takes those documents down until they are approved again.
+            stale = []
+            for act_id, head in latest_approvals.items():
+                doc = by_id.get(act_id) or {"id": act_id}
+                if (doc.get("work") or act_id) != work_id or head["decision"] != "approved":
+                    continue
+                comp = existing_comp.get(act_id)
+                if plan["restore"] and head.get("details_sha256") == content.details_sha256(latest, comp):
+                    if (
+                        content.details_sha256({**latest, "details": new_details}, comp)
+                        != head["details_sha256"]
+                    ):
+                        stale.append(act_id)
             restoration_plan.append(
                 {
                     "work_id": work_id,
                     "in_known_14": work_id in KNOWN_OVERWRITTEN_RW_WORKS,
                     "current_revision": latest["revision"],
-                    "overwritten_fields": bad_fields,
-                    "overwritten_title": det.get("identity.title") or "",
-                    "overwritten_full_title": det.get("identity.full_title") or "",
-                    "overwritten_pages": det.get("publication.pages") or "",
-                    "restore_from_revision": clean_prior["revision"] if clean_prior else None,
-                    "restored_title": (clean_prior["details"].get("identity.title") if clean_prior else None),
-                    "restored_pages": (
-                        clean_prior["details"].get("publication.pages") if clean_prior else None
+                    "overwritten_in_revisions": plan["overwritten_in"],
+                    "overwritten_fields": sorted(
+                        [*plan["restore"], *plan["corrected_since"], *plan["manual"]]
                     ),
+                    "restore": {
+                        f: {"now": _identity_values(det).get(f), "back_to": v}
+                        for f, v in plan["restore"].items()
+                    },
+                    "corrected_since": plan["corrected_since"],
+                    "left_for_a_person": plan["manual"],
+                    "restore_from_revision": (plan["overwritten_in"][0] - 1)
+                    if plan["overwritten_in"]
+                    else None,
+                    "restored_title": new_details.get("identity.title"),
+                    "restored_pages": new_details.get("publication.pages"),
+                    "approvals_made_stale": sorted(stale),
                 }
             )
 
@@ -231,55 +358,39 @@ def analyze_migration(
     }
 
 
-def apply_migration(store: Store, report: dict, *, actor: str = "migration-cli") -> dict:
-    """Surgically restore ONLY overwritten identity/page/expression-title fields from clean prior
-    revisions while preserving all later edits (such as status.legal, status.as_of, relations)."""
+def apply_migration(store: Store, report: dict, *, actor: str, docs: list[dict] | None = None) -> dict:
+    """Set back only the fields an annex overwrote and that still hold the overwritten value, each
+    work planned again from its history at the moment of writing; every later edit (status research,
+    relations, a corrected title or pages) is kept. A save made since the report raises Conflict."""
+    annex_pages = _component_pages(docs or [])
     restored = []
     for item in report["overwritten_works"]:
         work_id = item["work_id"]
-        prior_rev = item["restore_from_revision"]
-        if not prior_rev:
-            continue
         history = store.detail_history(work_id)
+        if history[0]["revision"] != item["current_revision"]:
+            raise Conflict(
+                f"{work_id}'s details are at revision {history[0]['revision']}, not the report's "
+                f"{item['current_revision']}: run the dry run again and have it read before applying"
+            )
+        plan = plan_restore(history, annex_pages.get(work_id, set()))
+        if not plan["restore"]:
+            continue
         latest = history[0]
-        clean = next(r for r in history if r["revision"] == prior_rev)
-        merged_details = dict(latest["details"])
-        clean_details = clean["details"]
-        # Restore only identity/page fields; preserve all later status research & relations!
-        for field in _IDENTITY_FIELDS:
-            if field in clean_details:
-                merged_details[field] = clean_details[field]
-        if isinstance(merged_details.get("expressions"), list) and isinstance(
-            clean_details.get("expressions"), list
-        ):
-            clean_by_lang = {
-                row.get("language"): row.get("title")
-                for row in clean_details["expressions"]
-                if isinstance(row, dict) and row.get("language") and row.get("title")
-            }
-            merged_details["expressions"] = [
-                (
-                    {**row, "title": clean_by_lang[row["language"]]}
-                    if isinstance(row, dict)
-                    and row.get("language") in clean_by_lang
-                    and content.is_annex_title_prefix(row.get("title"))
-                    else row
-                )
-                for row in merged_details["expressions"]
-            ]
         new_rev = store.save_details(
             work_id,
-            latest["revision"],
+            item["current_revision"],
             actor,
-            details=merged_details,
+            details=restored_details(latest["details"], plan["restore"]),
             absent=latest["absent"],
             status=latest["status"],
             comment=(
-                f"Surgically restored Main Law Work identity/pages from revision {prior_rev} "
-                "(reversing Annex overwrite while preserving later status research)."
+                "Restored the work's "
+                + ", ".join(sorted(plan["restore"]))
+                + f" from before revision {', '.join(map(str, plan['overwritten_in']))}, where an annex's"
+                " Details page overwrote them; later edits are kept."
             ),
         )
-        restored.append({"work_id": work_id, "new_revision": new_rev, "from_revision": prior_rev})
+        restored.append({"work_id": work_id, "new_revision": new_rev, "fields": sorted(plan["restore"])})
     return {"restored_works": restored}
 
 
@@ -292,8 +403,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--collections-root",
-        default="private-staging",
-        help="Directory to scan for manifest.json files (default: private-staging).",
+        required=True,
+        help="Directory holding the live collections' manifest.json files (for example a download of "
+        "collections-2026-11-16-n/rw and collections-2026-11-06/ng); old local manifests miss annexes.",
+    )
+    parser.add_argument(
+        "--actor",
+        help="The email the restoring saves are recorded under (required with --apply): the person "
+        "who approved running it.",
     )
     parser.add_argument(
         "--apply",
@@ -301,6 +418,8 @@ def main(argv: list[str] | None = None) -> int:
         help="Apply surgical restorations to the database (default is strictly read-only --dry-run).",
     )
     args = parser.parse_args(argv)
+    if args.apply and not args.actor:
+        parser.error("--apply needs --actor, the email the restoring saves are recorded under")
 
     # Strictly read-only engine for --dry-run (never calls connect()/create_all()).
     engine = create_engine(args.db_url, future=True)
@@ -309,7 +428,7 @@ def main(argv: list[str] | None = None) -> int:
     output: dict = {"mode": "apply" if args.apply else "dry-run", "db_url": args.db_url, **report}
     if args.apply:
         store = Store(connect(args.db_url))
-        output["applied"] = apply_migration(store, report)
+        output["applied"] = apply_migration(store, report, actor=args.actor, docs=docs)
     print(json.dumps(output, indent=2, ensure_ascii=False))
     return 0
 

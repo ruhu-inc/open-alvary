@@ -1,0 +1,127 @@
+"""operations.migrate_components restores only what an annex's Details page overwrote, and only while
+it still holds the overwritten value: a correction made since is kept, as is all later research."""
+
+from __future__ import annotations
+
+import pytest
+
+from operations import migrate_components as mig
+from workbench import content
+from workbench.store import Conflict, Store, connect
+
+WORK = "rw-law-016-2024"
+MAIN = {"id": f"{WORK}-en", "work": WORK, "jurisdiction": "rw", "language": "en", "type": "law"}
+ANNEX = {
+    "id": f"{WORK}-annex-7-en",
+    "work": WORK,
+    "part": "annex-7",
+    "jurisdiction": "rw",
+    "language": "en",
+    "type": "law",
+    "title": "Annex to Law n° 016/2024",
+    "pages": [59, 97],
+}
+DOCS = [MAIN, ANNEX]
+CLEAN = {
+    "identity.title": "Law n° 016/2024",
+    "identity.full_title": "Law n° 016/2024 approving the Grant Agreement",
+    "identity.number.printed": "N° 016/2024",
+    "publication.pages": "54–58",
+    "status.legal": "in_force",
+    "status.as_of": "2026-11-20",
+    "expressions": [{"language": "en", "title": "Law n° 016/2024"}],
+}
+
+
+def _store(tmp_path, *revisions: dict) -> Store:
+    store = Store(connect(f"sqlite:///{tmp_path / 'review.db'}"))
+    for number, details in enumerate(revisions):
+        store.save_details(WORK, number, "rev@example.org", details=details, absent={}, status="confirmed")
+    return store
+
+
+def _report(store: Store) -> dict:
+    return mig.analyze_migration(store.engine, DOCS)
+
+
+def test_a_pages_only_overwrite_is_found_from_the_annexs_pages(tmp_path):
+    store = _store(tmp_path, CLEAN, {**CLEAN, "publication.pages": "59-97"})
+    [item] = _report(store)["overwritten_works"]
+    assert item["restore"] == {"publication.pages": {"now": "59-97", "back_to": "54–58"}}
+    mig.apply_migration(store, _report(store), actor="owner@example.org", docs=DOCS)
+    assert store.latest_details(WORK)["details"]["publication.pages"] == "54–58"
+
+
+def test_a_pages_edit_that_is_no_annexs_pages_is_left_alone(tmp_path):
+    store = _store(tmp_path, CLEAN, {**CLEAN, "publication.pages": "54–60"})
+    assert _report(store)["overwritten_works"] == []
+
+
+def test_a_field_corrected_since_the_overwrite_is_kept_and_the_rest_restored(tmp_path):
+    overwritten = {
+        **CLEAN,
+        "identity.title": "Annex to Law n° 016/2024",
+        "identity.full_title": "Annex to Law n° 016/2024 approving the Grant Agreement",
+        "publication.pages": "59–97",
+    }
+    corrected = {**overwritten, "identity.title": "Law n° 016/2024 (Grant)", "status.legal": "repealed"}
+    store = _store(tmp_path, CLEAN, overwritten, corrected)
+    [item] = _report(store)["overwritten_works"]
+    assert item["corrected_since"] == ["identity.title"]
+    assert set(item["restore"]) == {"identity.full_title", "publication.pages"}
+
+    mig.apply_migration(store, _report(store), actor="owner@example.org", docs=DOCS)
+    latest = store.latest_details(WORK)
+    details = latest["details"]
+    assert details["identity.title"] == "Law n° 016/2024 (Grant)"  # the later correction stays
+    assert details["identity.full_title"] == CLEAN["identity.full_title"]
+    assert details["publication.pages"] == "54–58"
+    assert details["status.legal"] == "repealed"  # later research stays
+    assert latest["author"] == "owner@example.org"
+    assert "identity.full_title" in latest["comment"]
+
+
+def test_a_work_whose_first_save_was_an_annexs_is_left_for_a_person(tmp_path):
+    store = _store(tmp_path, {**CLEAN, "identity.title": "Annex to Law n° 016/2024"})
+    [item] = _report(store)["overwritten_works"]
+    assert item["restore"] == {} and item["left_for_a_person"] == ["identity.title"]
+    assert mig.apply_migration(store, _report(store), actor="owner@example.org")["restored_works"] == []
+
+
+def test_the_report_names_approvals_a_restore_makes_stale(tmp_path):
+    overwritten = {**CLEAN, "identity.title": "Annex to Law n° 016/2024"}
+    store = _store(tmp_path, CLEAN, overwritten)
+    store.record_approval(
+        MAIN["id"],
+        0,
+        "approver@example.org",
+        decision="approved",
+        content_sha256="c" * 64,
+        details_sha256=content.details_sha256(store.latest_details(WORK)),
+        rights_basis="RW-1",
+        materials={},
+    )
+    [item] = _report(store)["overwritten_works"]
+    assert item["approvals_made_stale"] == [MAIN["id"]]
+
+
+def test_a_save_made_after_the_report_stops_the_restore(tmp_path):
+    store = _store(tmp_path, CLEAN, {**CLEAN, "identity.title": "Annex to Law n° 016/2024"})
+    report = _report(store)
+    store.save_details(WORK, 2, "rev@example.org", details=CLEAN, absent={}, status="confirmed")
+    with pytest.raises(Conflict):
+        mig.apply_migration(store, report, actor="owner@example.org")
+
+
+def test_apply_needs_an_actor_and_the_live_manifests(tmp_path, capsys):
+    url = f"sqlite:///{tmp_path / 'review.db'}"
+    with pytest.raises(SystemExit):
+        mig.main(["--db-url", url, "--apply", "--collections-root", str(tmp_path)])
+    with pytest.raises(SystemExit):
+        mig.main(["--db-url", url])
+
+
+def test_pages_a_main_text_shares_with_an_annex_are_no_sign_of_an_overwrite(tmp_path):
+    one_page = [{**MAIN, "pages": [22, 22]}, {**ANNEX, "pages": [22, 22]}]
+    store = _store(tmp_path, CLEAN, {**CLEAN, "publication.pages": "22"})
+    assert mig.analyze_migration(store.engine, one_page)["overwritten_works"] == []
