@@ -13,6 +13,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 from ingestion import cited_names, first_collection, layout_parser, native, render
@@ -126,19 +127,35 @@ def mirror(place: str) -> Path:
     return root
 
 
-def trim_cache() -> None:
+_LAST_TRIM_AT = 0.0
+
+
+def trim_cache(*, min_interval: float = 0.0) -> None:
     """Keep the cache of a deployed workbench (source PDFs, readings, page images fetched from the
     bucket) within ALVARY_REVIEW_CACHE_MB: when it grows past that, the files least recently used
     go until it is back to four fifths. Without the setting the cache is not trimmed."""
+    global _LAST_TRIM_AT
     budget = int(os.environ.get("ALVARY_REVIEW_CACHE_MB") or 0) * 1024 * 1024
     root = cache_root()
     if not budget or not root.is_dir():
         return
+    now = time.monotonic()
+    if min_interval and (now - _LAST_TRIM_AT) < min_interval:
+        return
+    _LAST_TRIM_AT = now
     files = []
     for path in root.rglob("*"):
-        if path.is_file() and (root / "mirror") not in path.parents:  # the first collection stays whole
+        if path.suffix == ".part":
+            continue
+        if (root / "mirror") in path.parents:  # the first collection stays whole
+            continue
+        try:
+            if not path.is_file():
+                continue
             stat = path.stat()
-            files.append((stat.st_mtime, stat.st_size, path))
+        except FileNotFoundError:
+            continue
+        files.append((stat.st_mtime, stat.st_size, path))
     total = sum(size for _, size, _ in files)
     if total <= budget:
         return
@@ -260,7 +277,7 @@ class Library:
                 )
                 path.parent.mkdir(parents=True, exist_ok=True)
                 write_whole(path, data)
-                trim_cache()
+                trim_cache(min_interval=30.0)
         return path
 
     def act(self, act_id: str) -> dict:

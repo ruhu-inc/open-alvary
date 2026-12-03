@@ -616,7 +616,7 @@ def create_app(
         return with_status(
             {
                 **listed(document),
-                "title": shown_title(document),
+                "title": shown_title(document, record=now["record"], component=now["component"]),
                 "pages": 0 if held else ready["pages"],
                 "checked": 0
                 if held

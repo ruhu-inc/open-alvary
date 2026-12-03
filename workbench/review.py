@@ -137,16 +137,17 @@ class Review:
             )
         return out
 
-    def shown_title(self, act: dict) -> str:
+    def shown_title(self, act: dict, *, record: dict | None = None, component: dict | None = None) -> str:
         """A document's title as the workbench heads and lists it: for non-main components (annexes,
         concurring opinions), its Level 2 component_title or prepared title; for main documents, its
         version's title given in the shared Work details, else the title it was prepared with."""
-        comp = self.component_info(act, self.store.latest_component_details(act["id"]))
+        comp = component or self.component_info(act, self.store.latest_component_details(act["id"]))
         if comp["values"]["component_role"] != "main":
             return (
                 (comp["values"].get("component_title") or "").strip() or self.prepared_title(act) or act["id"]
             )
-        record = self.store.latest_details(self.details_key(act))
+        if record is None:
+            record = self.store.latest_details(self.details_key(act))
         rows = [
             r for r in ((record or {}).get("details") or {}).get("expressions") or [] if isinstance(r, dict)
         ]
