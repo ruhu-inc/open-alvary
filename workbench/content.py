@@ -1194,6 +1194,25 @@ def component_defaults(act: dict) -> dict:
     }
 
 
+def opinion_orders(documents) -> dict[str, int]:
+    """Each opinion's place within its work when no reviewer has given one: 1, 2, 3 … after the lead
+    judgment (0), by its key, which is the judge's name as the court's listing gives it. The Supreme
+    Court's site does not say in what order opinions were delivered, so this order is only stable and
+    defensible, not the court's; a reviewer's saved order takes precedence."""
+    by_work: dict[str, list[tuple[str, str]]] = {}
+    for doc in documents:
+        defaults = component_defaults(doc)
+        if defaults["component_role"] == "opinion" and not isinstance(doc.get("component_order"), int):
+            by_work.setdefault(doc.get("work") or doc["id"], []).append(
+                (defaults["component_key"] or "", doc["id"])
+            )
+    return {
+        act_id: rank
+        for found in by_work.values()
+        for rank, (_key, act_id) in enumerate(sorted(found), start=1)
+    }
+
+
 def normalize_component_details(raw: dict | None) -> dict:
     """Canonical sparse dict of Level 2 overrides. Empty dict means 'no overrides' -> identical hash."""
     if not raw or not isinstance(raw, dict):

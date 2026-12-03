@@ -366,27 +366,15 @@ def create_app(
         return False
 
     def main_approved(act: dict) -> bool:
-        """True if this document is a main component, or at least one main sibling in its Work has a
-        current approval (checked lightly without re-reading every sibling's reading.json)."""
+        """True if this document is a main component, or a main document of its work is approved as it
+        now stands, text and Details: the test the publisher applies (Review.approved), so an annex or
+        opinion never reads as publishing while the publisher holds it back."""
         comp = review.component_info(act, store.latest_component_details(act["id"]))["values"]
         if comp["component_role"] == "main":
             return True
-        wid = details_key(act)
-        rec = store.latest_details(wid)
-        if not rec or rec.get("status") != "confirmed":
-            return False
-        for doc in work_documents(wid):
-            sib_comp_rec = store.latest_component_details(doc["id"])
-            sib_comp = review.component_info(doc, sib_comp_rec)["values"]
-            if sib_comp["component_role"] != "main":
-                continue
-            approvals = store.approvals(doc["id"])
-            head = approvals[0] if approvals else None
-            if (
-                head
-                and head["decision"] == "approved"
-                and head.get("details_sha256") == content.details_sha256(rec, sib_comp_rec)
-            ):
+        for doc in work_documents(details_key(act)):
+            sib_comp = review.component_info(doc, store.latest_component_details(doc["id"]))["values"]
+            if sib_comp["component_role"] == "main" and review.approved(doc):
                 return True
         return False
 

@@ -64,9 +64,30 @@ def blind(readiness: dict) -> dict:
     return {key: value for key, value in readiness.items() if key != "routing"}
 
 
+def covers(head: dict | None, content_sha: str, details_sha: str | None, record: dict | None) -> bool:
+    """Whether an approval covers a document as it now stands: approved, with the same text and the
+    same confirmed Details."""
+    return bool(
+        head
+        and head["decision"] == "approved"
+        and head["content_sha256"] == content_sha
+        and head.get("details_sha256") == details_sha
+        and record
+        and record["status"] == "confirmed"
+    )
+
+
 class Review:
     def __init__(self, store, library, profiles):
         self.store, self.library, self.profiles = store, library, profiles
+        self._opinion_orders: tuple[list, dict[str, int]] | None = None
+
+    def opinion_order(self, act: dict) -> int | None:
+        """An opinion's default place in its work (content.opinion_orders), read once per library."""
+        documents = self.library.documents() if hasattr(self.library, "documents") else []
+        if self._opinion_orders is None or self._opinion_orders[0] is not documents:
+            self._opinion_orders = (documents, content.opinion_orders(documents))
+        return self._opinion_orders[1].get(act["id"])
 
     def details_key(self, document: dict) -> str:
         """Whose details these are: the work, shared by its language versions (Rwanda's three
@@ -94,6 +115,8 @@ class Review:
     def component_info(self, act: dict, component_record: dict | None = None) -> dict:
         """Resolved Level 2 component metadata: manifest defaults overlaid with any saved Level 2 revision."""
         defaults = content.component_defaults(act)
+        if defaults["component_role"] == "opinion" and not isinstance(act.get("component_order"), int):
+            defaults["component_order"] = self.opinion_order(act) or defaults["component_order"]
         saved = content.normalize_component_details(component_record)
         values = {**defaults, **{k: v for k, v in saved.items() if v is not None}}
         if values["component_role"] == "main":
@@ -232,6 +255,16 @@ class Review:
         except (ValueError, KeyError) as error:
             return None, str(error) or type(error).__name__
 
+    def approved(self, document: dict) -> bool:
+        """Whether the document's latest approval still covers its text and Details exactly: the
+        test state() and the publisher apply, without building the text."""
+        reading, latest = self.library.reading(document["id"]), self.store.latest_pages(document["id"])
+        record = self.store.latest_details(self.details_key(document))
+        details_sha = content.details_sha256(record, self.store.latest_component_details(document["id"]))
+        approvals = self.store.approvals(document["id"])
+        head = approvals[0] if approvals else None
+        return covers(head, content.content_sha256(content.final_pages(reading, latest)), details_sha, record)
+
     def state(self, document: dict, text: bool = False) -> dict:
         """Everything that decides a document's review status, read once: its pages, its details,
         and whether the latest approval still covers both exactly. With text, also the canonical
@@ -246,14 +279,7 @@ class Review:
         sha, details_sha = content.content_sha256(final), content.details_sha256(record, component_record)
         approvals = self.store.approvals(document["id"])
         head = approvals[0] if approvals else None
-        approved = bool(
-            head
-            and head["decision"] == "approved"
-            and head["content_sha256"] == sha
-            and head.get("details_sha256") == details_sha
-            and record
-            and record["status"] == "confirmed"
-        )
+        approved = covers(head, sha, details_sha, record)
         readiness = content.readiness(reading, latest, content.details_state(record, view["missing"]))
         policy = routing.load_policy()
         built = (

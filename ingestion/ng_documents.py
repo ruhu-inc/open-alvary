@@ -449,7 +449,6 @@ def documents(reading: dict, record: dict) -> list[tuple[dict, dict]]:
                     "justice": listed.get("justice"),
                     "component_role": "opinion",
                     "component_key": f"opinion-{contrib_suffix}" if contrib_suffix else "opinion-1",
-                    "component_order": 1,
                     "component_title": f"Opinion — {listed['justice']}"
                     if listed.get("justice")
                     else "Opinion",
