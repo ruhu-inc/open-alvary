@@ -657,9 +657,14 @@ class LegacyRepository:
             statement = text(
                 "SELECT v.id, v.source_id, v.language, v.gate_content_hash AS content_hash,"
                 " v.gate_verified_at AS content_verified_at, d.effective_from, d.retrieved_at,"
-                " d.prior_version_id"
+                " d.prior_version_id, d.component_role, d.component_key, d.component_order,"
+                " d.component_title, d.component_pages, d.component_status_override,"
+                " d.component_status_note, d.document_id"
                 " FROM versions v, json_to_record(v.payload)"
-                " AS d(effective_from text, retrieved_at text, prior_version_id text)"
+                " AS d(effective_from text, retrieved_at text, prior_version_id text,"
+                " component_role text, component_key text, component_order int,"
+                " component_title text, component_pages text, component_status_override text,"
+                " component_status_note text, document_id text)"
                 " WHERE v.source_id = :source AND v.gate_text"
                 " AND v.gate_content_hash = ANY(CAST(:hashes AS text[]))"
                 " ORDER BY v.id LIMIT :bound"
@@ -668,7 +673,19 @@ class LegacyRepository:
         else:
             table = tables["versions"]
             fields = ("content_hash", "verification_status", "content_verifier", "content_verified_at")
-            fields += ("effective_from", "retrieved_at", "prior_version_id")
+            fields += (
+                "effective_from",
+                "retrieved_at",
+                "prior_version_id",
+                "component_role",
+                "component_key",
+                "component_order",
+                "component_title",
+                "component_pages",
+                "component_status_override",
+                "component_status_note",
+                "document_id",
+            )
             statement = (
                 select(
                     table.c.id,

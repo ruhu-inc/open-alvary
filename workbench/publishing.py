@@ -70,7 +70,14 @@ def kind_of(now: dict) -> str:
     return publish.document_type(view.get("family"), view.get("kind"))
 
 
-def standing(act: dict, now: dict, status: dict | None, decided: dict) -> dict:
+def standing(
+    act: dict,
+    now: dict,
+    status: dict | None,
+    decided: dict,
+    *,
+    main_approved: bool = True,
+) -> dict:
     """Where one document stands in public view, and what the next run will do with it, in words:
     {"state", "words", "text"}. `now` is its review state (workbench.review), `status` what the latest
     run recorded, `decided` its country's decisions. A run takes down what no current approval binds
@@ -102,6 +109,13 @@ def standing(act: dict, now: dict, status: dict | None, decided: dict) -> dict:
                 "text": None,
             }
         return {"state": "not_approved", "words": "", "text": None}
+    comp = (now.get("component") or {}).get("values") or {}
+    if comp.get("component_role", "main") != "main" and not main_approved:
+        return {
+            "state": "waiting_main",
+            "words": "Approved: waiting for the Main Law to be approved before publishing.",
+            "text": None,
+        }
     if "refused" in decided["catalogue"]:
         return {
             "state": "blocked",
@@ -237,13 +251,23 @@ def install(app: FastAPI, store, library, state, relying) -> None:
         found = reader(request)
         statuses = store.publication_statuses()
         countries: dict[str, dict] = {}
-        for act_id in sorted(store.approved_ids()):
+        approved_ids = sorted(store.approved_ids())
+        loaded: list[tuple[str, dict, dict]] = []
+        approved_main_works: set[str] = set()
+        for act_id in approved_ids:
             if not library.has(act_id):
                 continue
             act = library.act(act_id)
             code = act.get("jurisdiction") or ""
-            if act.get("part") or not code:
+            if not code:
                 continue
+            now = state(act)
+            loaded.append((act_id, act, now))
+            comp = (now.get("component") or {}).get("values") or {}
+            if comp.get("component_role", "main") == "main" and now.get("approved"):
+                approved_main_works.add(act.get("work") or act_id)
+        for act_id, act, now in loaded:
+            code = act.get("jurisdiction") or ""
             country = countries.setdefault(
                 code,
                 {
@@ -253,11 +277,22 @@ def install(app: FastAPI, store, library, state, relying) -> None:
                     "documents": [],
                 },
             )
-            now = state(act)
-            where = standing(act, now, statuses.get(act_id), country["decisions"])
+            comp = (now.get("component") or {}).get("values") or {}
+            is_main = comp.get("component_role", "main") == "main"
+            wid = act.get("work") or act_id
+            parent_ok = is_main or (wid in approved_main_works)
+            where = standing(act, now, statuses.get(act_id), country["decisions"], main_approved=parent_ok)
             if where["state"] == "not_approved":
                 continue
-            country["documents"].append({"id": act_id, "title": act.get("title") or act_id, **where})
+            country["documents"].append(
+                {
+                    "id": act_id,
+                    "title": act.get("title") or act_id,
+                    "component_role": comp.get("component_role", "main"),
+                    "component_key": comp.get("component_key"),
+                    **where,
+                }
+            )
         recent = runs()
         waiting = next((r for r in recent if r["status"] in ("requested", "running")), None)
         return {

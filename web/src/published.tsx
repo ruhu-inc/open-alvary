@@ -35,6 +35,14 @@ export type ListedText = {
   language?: string | null;
   effective_from?: string | null;
   retrieved_at: string;
+  component_role?: "main" | "annex" | "opinion" | null;
+  component_key?: string | null;
+  component_order?: number | null;
+  component_title?: string | null;
+  component_pages?: string | null;
+  component_status_override?: string | null;
+  component_status_note?: string | null;
+  document_id?: string | null;
 };
 type Missed = ("version" | "language")[];
 type ReaderAnswer = {
@@ -363,6 +371,108 @@ export function TextProblem({
 export function TextLanguages({ reading }: { reading: Reading }) {
   const { texts, version: current } = reading;
   if (texts.length < 2) return null;
+  const hasComponents = texts.some(
+    (t) => t.component_role && t.component_role !== "main",
+  );
+  if (hasComponents) {
+    const activeLang = (current.language ?? "").toLowerCase();
+    // Group by component_key (null/"main" for main document), sorted strictly by integer component_order.
+    const groups = new Map<string, ListedText[]>();
+    for (const t of texts) {
+      const key = t.component_role && t.component_role !== "main" ? (t.component_key || t.id) : "__main__";
+      const list = groups.get(key) ?? [];
+      list.push(t);
+      groups.set(key, list);
+    }
+    // By order, then by key: a judgment's opinions all share one order, and their tabs keep one place.
+    const orderedGroups = [...groups.entries()].sort((a, b) => {
+      const ao = a[0] === "__main__" ? 0 : (a[1][0].component_order ?? 1);
+      const bo = b[0] === "__main__" ? 0 : (b[1][0].component_order ?? 1);
+      return ao - bo || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
+    });
+    const currentGroupKey =
+      current.component_role && current.component_role !== "main"
+        ? (current.component_key || current.id)
+        : "__main__";
+    const currentGroup = groups.get(currentGroupKey) ?? [];
+    const keysOf = (role: string) =>
+      orderedGroups.filter(([k, list]) => k !== "__main__" && list[0]?.component_role === role).map(([k]) => k);
+    const annexKeys = keysOf("annex");
+    const opinionKeys = keysOf("opinion");
+    // Numbered within this record, never by the Gazette issue's own count ("annex-7" of a law's only annex).
+    const numbered = (word: string, keys: string[], key: string) =>
+      keys.length <= 1 ? word : `${word} ${keys.indexOf(key) + 1}`;
+    return (
+      <div className="pub-component-switcher">
+        <nav className="doc-languages pub-components" aria-label="Document components">
+          {orderedGroups.map(([key, groupTexts]) => {
+            // Prefer the version matching the active language; gracefully fall back to available language with badge.
+            const preferred =
+              groupTexts.find((t) => (t.language ?? "").toLowerCase() === activeLang) ??
+              groupTexts[0];
+            const isFallbackLang =
+              Boolean(activeLang) &&
+              (preferred.language ?? "").toLowerCase() !== activeLang;
+            const isCurrent = key === currentGroupKey;
+            // A title only where a reviewer gave one (the publisher sends no other).
+            const label =
+              key === "__main__"
+                ? (opinionKeys.length ? "Lead judgment" : "Main text")
+                : (preferred.component_title ||
+                    (preferred.component_role === "annex"
+                      ? numbered("Annex", annexKeys, key)
+                      : numbered("Opinion", opinionKeys, key)));
+            return (
+              <a
+                key={key}
+                href={`?lang=${encodeURIComponent(preferred.language ?? "")}&version=${encodeURIComponent(preferred.id)}`}
+                aria-current={isCurrent ? "true" : undefined}
+                className={isCurrent ? "current" : undefined}
+                onClick={(event) => {
+                  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                  event.preventDefault();
+                  reading.choose(preferred);
+                }}
+              >
+                {label}
+                {isFallbackLang && preferred.language ? (
+                  <span className="doc-languages-note" lang="en">
+                    {` (${preferred.language.toUpperCase()})`}
+                  </span>
+                ) : null}
+                {preferred.component_status_override ? (
+                  <span className="doc-languages-note" lang="en">
+                    {` · ${preferred.component_status_override.replace(/_/g, " ")}`}
+                  </span>
+                ) : null}
+              </a>
+            );
+          })}
+        </nav>
+        {currentGroup.length > 1 ? (
+          <nav className="doc-languages pub-languages" aria-label="Language versions">
+            {currentGroup.map((text) => (
+              <a
+                key={text.id}
+                href={`?lang=${encodeURIComponent(text.language ?? "")}&version=${encodeURIComponent(text.id)}`}
+                lang={text.language ?? undefined}
+                hrefLang={text.language ?? undefined}
+                aria-current={text.id === current.id ? "true" : undefined}
+                className={text.id === current.id ? "current" : undefined}
+                onClick={(event) => {
+                  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                  event.preventDefault();
+                  reading.choose(text);
+                }}
+              >
+                {languageName(text.language) ?? text.language ?? "Text"}
+              </a>
+            ))}
+          </nav>
+        ) : null}
+      </div>
+    );
+  }
   const several = (text: ListedText) =>
     texts.filter((other) => other.language === text.language).length > 1;
   return (

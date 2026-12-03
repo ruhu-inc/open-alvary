@@ -1611,6 +1611,11 @@ def prepare_selection(
                 )
                 title = annex_title(annex, language, nodes, parent["kind"])
                 write_document(doc_id, reading, [annex["pages"][0], annex["pages"][-1]])
+                page_span = (
+                    f"{annex['pages'][0]}"
+                    if annex["pages"][0] == annex["pages"][-1]
+                    else f"{annex['pages'][0]}–{annex['pages'][-1]}"
+                )
                 documents[doc_id] = {
                     "id": doc_id,
                     "summary": reading["summary"],
@@ -1620,6 +1625,11 @@ def prepare_selection(
                     "language": language,
                     "work": work,
                     "part": part,
+                    "component_role": "annex",
+                    "component_key": part,
+                    "component_order": int(annex["annex"]),
+                    "component_title": title,
+                    "component_pages": page_span,
                     "versions": {lang: f"{work}-{part}-{lang}" for lang in annex["versions"]},
                     "url": record["url"],
                     "source_object": source_object,

@@ -426,8 +426,16 @@ def documents(reading: dict, record: dict) -> list[tuple[dict, dict]]:
     listed = record.get("listed") or {}
     if record.get("source") == "supreme-court" and record.get("type") in ("judgment", "ruling"):
         values, evidence = sc_details(listed, record["type"], record.get("url") or "")
+        is_contrib = listed.get("opinion") == "contribution"
+        lead_id = sc_document_id({**listed, "opinion": "lead"}) if is_contrib else None
+        doc_id = sc_document_id(listed)
+        contrib_suffix = (
+            doc_id[len(lead_id) :].lstrip("-")
+            if is_contrib and lead_id and doc_id.startswith(lead_id)
+            else ""
+        )
         document = {
-            "id": sc_document_id(listed),
+            "id": doc_id,
             "type": record["type"],
             "title": values.get("identity.title") or listed.get("case_title") or "",
             "jurisdiction": COUNTRY,
@@ -435,8 +443,19 @@ def documents(reading: dict, record: dict) -> list[tuple[dict, dict]]:
             "url": record.get("url"),
             "catalogued": True,
             **(
-                {"work": sc_document_id({**listed, "opinion": "lead"})}
-                if listed.get("opinion") == "contribution"
+                {
+                    "work": lead_id,
+                    "opinion": "contribution",
+                    "justice": listed.get("justice"),
+                    "component_role": "opinion",
+                    "component_key": f"opinion-{contrib_suffix}" if contrib_suffix else "opinion-1",
+                    "component_order": 1,
+                    "component_title": f"Opinion — {listed['justice']}"
+                    if listed.get("justice")
+                    else "Opinion",
+                    "official_copy_url": record.get("url"),
+                }
+                if is_contrib
                 else {}
             ),
             "suggested": values,

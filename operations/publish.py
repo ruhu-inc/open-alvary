@@ -96,6 +96,7 @@ from schema.models import (
     StructureNode,
     TreatyStatus,
 )
+from workbench import content
 from workbench.content import Library
 from workbench.review import Review
 from workbench.store import Store as ReviewStore
@@ -296,6 +297,11 @@ def from_workbench(
             if into is not None:
                 read_approvals(into, act, now, library)
             if not now["approved"]:
+                continue
+            # Only a main document's approval makes the work public (owner, Option A): an approved opinion
+            # or annex waits for its lead judgment or main law, and holds no record up when that lapses.
+            # Annexes never reach here (`part`, above); a judgment's opinions share its work and do.
+            if ((now.get("component") or {}).get("values") or {}).get("component_role", "main") != "main":
                 continue
             record = review.built(act, now["view"])
             if record is None:
@@ -1033,6 +1039,14 @@ class ApprovedText:
     from_mirror: bool = (
         False  # True when its collection declares retrieval_mirror (never published as official_url)
     )
+    component_role: str | None = None
+    component_key: str | None = None
+    component_order: int | None = None
+    component_title: str | None = None
+    component_pages: str | None = None
+    component_status_override: str | None = None
+    component_status_note: str | None = None
+    official_copy_url: str | None = None
 
 
 @dataclass
@@ -1140,7 +1154,7 @@ def texts_from_workbench(review, library, store, jurisdiction: str, only=None) -
     found = Texts()
     raw_by_published: dict[str, set[str]] = {}
     for listed in library.documents():
-        if listed.get("jurisdiction") != jurisdiction or listed.get("part"):
+        if listed.get("jurisdiction") != jurisdiction:
             continue
         if only is not None and listed["id"] not in only:
             continue
@@ -1188,6 +1202,14 @@ def texts_from_workbench(review, library, store, jurisdiction: str, only=None) -
         when = when if isinstance(when, datetime) else datetime.fromisoformat(str(when))
         manifest = library.manifest_for(act["id"]) if hasattr(library, "manifest_for") else {}
         from_mirror = bool(manifest.get("retrieval_mirror"))
+        comp = (now.get("component") or {}).get("values") or {}
+        comp_role = comp.get("component_role")
+        is_non_main = comp_role in ("annex", "opinion")
+        # What a reader is told of a component is what a reviewer gave, or what its own pages show: never
+        # the collection's guesses (a title cut short at 200 characters; a case name shared by all its
+        # opinions; "8–87" for an annex printed on pages 8, 9 and 87 of an issue).
+        given = (now.get("component") or {}).get("overrides") or {}
+        own_pages = content.page_ranges([page["page"] for page in now.get("final") or []])
         found.approved.append(
             ApprovedText(
                 document_id=act["id"],
@@ -1200,6 +1222,14 @@ def texts_from_workbench(review, library, store, jurisdiction: str, only=None) -
                 provenance=provenance,
                 past=approvals.past,
                 from_mirror=from_mirror,
+                component_role=comp_role if is_non_main else None,
+                component_key=comp.get("component_key") if is_non_main else None,
+                component_order=comp.get("component_order") if is_non_main else None,
+                component_title=given.get("component_title") if is_non_main else None,
+                component_pages=(given.get("component_pages") or own_pages) if is_non_main else None,
+                component_status_override=comp.get("component_status_override"),
+                component_status_note=comp.get("component_status_note"),
+                official_copy_url=comp.get("official_copy_url"),
             )
         )
     # Details are shared by a work's language versions, so one withheld is all of them; whichever order
@@ -1217,9 +1247,10 @@ def version_from(item: ApprovedText, source: Source, prior: SourceVersion | None
     version = SourceVersion(
         id=f"ver_{uuid.uuid4()}",
         source_id=item.work,
-        canonical_url=source.canonical_url
-        if item.from_mirror
-        else (item.provenance.get("url") or source.canonical_url),
+        canonical_url=item.official_copy_url
+        or (
+            source.canonical_url if item.from_mirror else (item.provenance.get("url") or source.canonical_url)
+        ),
         retrieved_at=datetime.fromisoformat(item.provenance["retrieved_at"]),
         raw_hash=item.provenance["sha256"],
         content_hash=built.text_sha256,
@@ -1232,6 +1263,14 @@ def version_from(item: ApprovedText, source: Source, prior: SourceVersion | None
         content_verified_at=item.approved_at,
         serialization_profile=built.profile_id,
         prior_version_id=prior.id if prior else None,
+        component_role=item.component_role,
+        component_key=item.component_key,
+        component_order=item.component_order,
+        component_title=item.component_title,
+        component_pages=item.component_pages,
+        component_status_override=item.component_status_override,
+        component_status_note=item.component_status_note,
+        document_id=item.document_id if item.component_role in ("annex", "opinion") else None,
     )
     raw = text.encode()
     nodes = built.structure.nodes
@@ -1544,14 +1583,24 @@ def publish_texts(store, jurisdiction: str, texts: Texts, decision: dict, dry_ru
             report["skipped"][item.document_id] = f"the text decision does not cover {item.document_type}s"
             continue
         if item.work not in sources or item.work not in rights:
-            report["skipped"][item.document_id] = "its catalogue record is not published: run `records` first"
+            report["skipped"][item.document_id] = (
+                "waiting for Main Law approval: its parent work is not yet published"
+                if item.component_role in ("annex", "opinion")
+                else "its catalogue record is not published: run `records` first"
+            )
             continue
         if rights[item.work].privacy_status == "blocked":
             report["skipped"][item.document_id] = (
                 "its record's privacy review is blocked: only an operator can clear it"
             )
             continue
-        mine = [v for v in corpus.versions if v.source_id == item.work and v.language == item.language]
+        mine = [
+            v
+            for v in corpus.versions
+            if v.source_id == item.work
+            and v.language == item.language
+            and (v.component_key or None) == item.component_key
+        ]
         same = next(
             (
                 v

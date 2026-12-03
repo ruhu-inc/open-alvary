@@ -32,6 +32,14 @@ export type TextVersion = {
   canonical_text: string;
   content_hash: string;
   bytes: number; // the text's length in UTF-8, as the data path states it
+  component_role?: "main" | "annex" | "opinion" | null;
+  component_key?: string | null;
+  component_order?: number | null;
+  component_title?: string | null;
+  component_pages?: string | null;
+  component_status_override?: string | null;
+  component_status_note?: string | null;
+  document_id?: string | null;
 };
 
 export type Piece =

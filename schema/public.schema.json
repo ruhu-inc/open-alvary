@@ -3574,6 +3574,128 @@
           "default": null,
           "title": "Prior Version Id"
         },
+        "component_role": {
+          "anyOf": [
+            {
+              "enum": [
+                "main",
+                "annex",
+                "opinion"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Component role within the parent work: main, annex, or opinion.",
+          "title": "Component Role"
+        },
+        "component_key": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Stable component identifier within the work, such as annex-1 or opinion-2.",
+          "title": "Component Key"
+        },
+        "component_order": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Integer display order of this component within its work (0 for main).",
+          "title": "Component Order"
+        },
+        "component_title": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Display label for this specific annex, schedule, or judicial opinion.",
+          "title": "Component Title"
+        },
+        "component_pages": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Page range of this specific component in its official publication.",
+          "title": "Component Pages"
+        },
+        "component_status_override": {
+          "anyOf": [
+            {
+              "enum": [
+                "in_force",
+                "superseded",
+                "repealed",
+                "amended",
+                "not_yet_in_force"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional legal status override when this component's status differs from the parent work.",
+          "title": "Component Status Override"
+        },
+        "component_status_note": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional note explaining why this component's status differs from the parent work.",
+          "title": "Component Status Note"
+        },
+        "document_id": {
+          "anyOf": [
+            {
+              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Workbench document identifier for deep-linking to this specific component.",
+          "title": "Document Id"
+        },
         "expression_id": {
           "anyOf": [
             {

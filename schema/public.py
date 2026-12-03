@@ -535,6 +535,14 @@ class TextDetails(VersionGate):
     effective_from: date | None = None
     retrieved_at: AwareDatetime
     prior_version_id: ID | None = None
+    component_role: Literal["main", "annex", "opinion"] | None = None
+    component_key: str | None = None
+    component_order: int | None = None
+    component_title: str | None = None
+    component_pages: str | None = None
+    component_status_override: str | None = None
+    component_status_note: str | None = None
+    document_id: str | None = None
 
 
 LEGAL_STATUS = Literal["unknown", "current", "historical", "repealed", "superseded"]

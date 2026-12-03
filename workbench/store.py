@@ -35,7 +35,7 @@ from sqlalchemy import (
     update,
 )
 from sqlalchemy.engine import Engine, make_url
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError, ProgrammingError
 
 ROLES = {"reviewer", "approver", "admin", "access_admin"}
 SESSION_IDLE = timedelta(hours=1)
@@ -137,6 +137,23 @@ detail_revision = Table(
     Column("details", JSON, nullable=False),  # field -> value (workbench/details.py, DETAILS-1)
     Column("absent", JSON, nullable=False),  # field -> why it is not given
     Column("status", String(20), nullable=False),  # draft | confirmed
+    Column("comment", Text, nullable=False, default=""),
+    Column("author", String(320), nullable=False),
+    Column("label", String(40)),
+    Column("task", String(20)),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    UniqueConstraint("act_id", "revision"),
+)
+
+# Level 2 per-document component details (annexes, schedules, concurring/dissenting opinions).
+# Keyed by document act_id (never shared across siblings); optional overlay on top of Level 1 detail_revision.
+component_detail_revision = Table(
+    "component_detail_revision",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("act_id", String(140), nullable=False),
+    Column("revision", Integer, nullable=False),
+    Column("component", JSON, nullable=False),
     Column("comment", Text, nullable=False, default=""),
     Column("author", String(320), nullable=False),
     Column("label", String(40)),
@@ -338,7 +355,7 @@ publication_status = Table(
     Column("updated_at", DateTime(timezone=True), nullable=False),
 )
 PUBLISHER = "review_publisher"
-PUBLISHER_READS = ("operator", "page_revision", "detail_revision", "approval")
+PUBLISHER_READS = ("operator", "page_revision", "detail_revision", "component_detail_revision", "approval")
 PUBLISHER_WRITES = ("publication_run", "publication_status")
 
 
@@ -418,6 +435,16 @@ def connect(url: str) -> Engine:
                 f"workbench: the publisher's login was not made: {said(error)}", file=sys.stderr, flush=True
             )
     return engine
+
+
+def _missing_table(error: BaseException) -> bool:
+    """Whether a database error says only that a table does not exist: PostgreSQL's undefined_table
+    (SQLSTATE 42P01), or SQLite's "no such table"."""
+    orig = getattr(error, "orig", None)
+    code = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
+    if code is not None:
+        return code == "42P01"
+    return "no such table" in str(orig or error).lower()
 
 
 def said(error: BaseException) -> str:
@@ -539,6 +566,10 @@ def _upgrade(engine: Engine) -> None:
         "detail_revision": {
             "detail_revision_author_label_idx": "CREATE INDEX IF NOT EXISTS detail_revision_author_label_idx "
             "ON detail_revision (author, label)",
+        },
+        "component_detail_revision": {
+            "component_detail_revision_author_label_idx": "CREATE INDEX IF NOT EXISTS "
+            "component_detail_revision_author_label_idx ON component_detail_revision (author, label)",
         },
         "audit_event": {
             "audit_event_actor_at_idx": "CREATE INDEX IF NOT EXISTS audit_event_actor_at_idx "
@@ -1238,6 +1269,107 @@ class Store:
                 act_id,
                 None,
                 {"revision": expected + 1, "status": values["status"], "given": len(values["details"])},
+            )
+            return expected + 1
+
+        if db is not None:
+            return _write(db)
+        with self.engine.begin() as conn:
+            return _write(conn)
+
+    # --- Level 2 per-document component details ------------------------------------------------
+
+    def component_detail_history(self, act_id: str) -> list[dict]:
+        query = (
+            select(component_detail_revision)
+            .where(component_detail_revision.c.act_id == act_id)
+            .order_by(component_detail_revision.c.revision.desc())
+        )
+        try:
+            with self.engine.connect() as db:
+                return [dict(row._mapping) for row in db.execute(query)]
+        except (OperationalError, ProgrammingError) as error:
+            # A publishing job on the new image may run before the workbench has started on it and made the
+            # table: then no one can have saved component details, and none is the truth. Any other error
+            # (a dropped connection, a refused grant) is raised: read as "none saved", it would change a
+            # document's details hash and its approval would silently go out of date.
+            if not _missing_table(error):
+                raise
+            return []
+
+    def latest_component_details(self, act_id: str) -> dict | None:
+        history = self.component_detail_history(act_id)
+        return history[0] if history else None
+
+    def latest_component_details_all(self) -> dict[str, dict]:
+        sub = (
+            select(
+                component_detail_revision.c.act_id,
+                func.max(component_detail_revision.c.revision).label("rev"),
+            )
+            .group_by(component_detail_revision.c.act_id)
+            .subquery()
+        )
+        query = select(component_detail_revision).join(
+            sub,
+            (component_detail_revision.c.act_id == sub.c.act_id)
+            & (component_detail_revision.c.revision == sub.c.rev),
+        )
+        try:
+            with self.engine.connect() as db:
+                return {row.act_id: dict(row._mapping) for row in db.execute(query)}
+        except (OperationalError, ProgrammingError) as error:
+            if not _missing_table(error):  # as component_detail_history
+                raise
+            return {}
+
+    def save_component_details(
+        self,
+        act_id: str,
+        expected: int,
+        author: str,
+        *,
+        component: dict,
+        comment: str = "",
+        label: str | None = None,
+        task: str | None = None,
+        db=None,
+    ) -> int:
+        """Write Level 2 component details revision expected+1; Conflict on concurrent edit."""
+
+        def _write(conn) -> int:
+            current = (
+                conn.execute(
+                    select(func.max(component_detail_revision.c.revision)).where(
+                        component_detail_revision.c.act_id == act_id
+                    )
+                ).scalar()
+                or 0
+            )
+            if current != expected:
+                raise Conflict(f"component details are at revision {current}, not {expected}")
+            try:
+                conn.execute(
+                    insert(component_detail_revision).values(
+                        act_id=act_id,
+                        revision=expected + 1,
+                        component=component,
+                        comment=comment,
+                        author=author,
+                        label=label,
+                        task=task,
+                        created_at=db_now(conn),
+                    )
+                )
+            except IntegrityError as error:
+                raise Conflict(str(error)) from error
+            self._audit(
+                conn,
+                author,
+                "component_details_saved",
+                act_id,
+                None,
+                {"revision": expected + 1, "keys": sorted(component.keys())},
             )
             return expected + 1
 

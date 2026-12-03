@@ -2469,13 +2469,48 @@ def same_text(one: Counter, other: Counter) -> bool:
     return _numbers(one) == _numbers(other) and shared >= COPY_WORDS * max(one.total(), other.total())
 
 
-def prepare_items(items: dict, chosen: list[str], fetch, collection, log=print) -> dict:
+def find_duplicate_record_ids(items: dict) -> dict[str, str]:
+    """Map duplicate NICN `-r<id>` doc_ids to their canonical (lowest record_id) sibling sharing the
+    same (suit_no, judgment_date)."""
+    ids = document_ids(items)
+    by_base: dict[str, str] = {}
+    dups: dict[str, str] = {}
+    for doc_id in sorted(ids.values()):
+        match = re.match(r"^(ng-nicn-.+-\d{4}-\d\d-\d\d)-r(\d+)$", doc_id)
+        if not match:
+            by_base[doc_id] = doc_id
+    for doc_id in ids.values():
+        match = re.match(r"^(ng-nicn-.+-\d{4}-\d\d-\d\d)-r(\d+)$", doc_id)
+        if match and match.group(1) in by_base:
+            dups[doc_id] = by_base[match.group(1)]
+    return dups
+
+
+def prepare_items(
+    items: dict,
+    chosen: list[str],
+    fetch,
+    collection,
+    log=print,
+    *,
+    skip_duplicates: bool = False,
+) -> dict:
     """Prepare stored record pages for review: `items` is the ledger's items (for the ids and the
     likely duplicates), `chosen` the items to prepare, `fetch(record)` returns a page's bytes and its
-    sidecar. A page already prepared by this reader version is skipped; one that fails is noted and the
-    rest go on."""
+    sidecar. A page already prepared by this reader version is skipped first (`collection.done(sha)`).
+    Opt-in `skip_duplicates=True` only skips exact-text duplicates (`same_text`) whose canonical copy
+    is already prepared and not text-held."""
     ids = document_ids(items)
-    counts = {"prepared": 0, "skipped_done": 0, "empty": 0, "held": 0, "text_held": 0, "failed": 0}
+    dup_map = find_duplicate_record_ids(items) if skip_duplicates else {}
+    counts = {
+        "prepared": 0,
+        "skipped_done": 0,
+        "empty": 0,
+        "held": 0,
+        "text_held": 0,
+        "failed": 0,
+    }
+    prepared_texts: dict[str, tuple[str, bool]] = {}  # doc_id -> (full_text, text_held)
     for item_id in chosen:
         record = items[item_id]
         sha = record.get("sha256")
@@ -2484,13 +2519,14 @@ def prepare_items(items: dict, chosen: list[str], fetch, collection, log=print) 
         if collection.done(sha):
             counts["skipped_done"] += 1
             continue
+        doc_id = ids[item_id]
         try:
             raw, sidecar = fetch(record)
             duplicates = sorted(
                 {ids[d["item"]] for d in record.get("likely_duplicates") or [] if d.get("item") in ids}
-                - {ids[item_id]}
+                - {doc_id}
             )
-            result, reason = prepare_page(item_id, record, raw, sidecar, ids[item_id], duplicates)
+            result, reason = prepare_page(item_id, record, raw, sidecar, doc_id, duplicates)
             if result is None and isinstance(reason, dict):  # only part of a judgment: held back
                 collection.finish(sha, [], held=[reason])
                 counts["held"] += 1
@@ -2501,10 +2537,20 @@ def prepare_items(items: dict, chosen: list[str], fetch, collection, log=print) 
                 log(f"no judgment in {item_id}: {reason}")
                 continue
             document, reading_, provenance = result
+            full_text = "\n".join(p.get("text") or "" for p in reading_.get("pages") or [])
+            is_held = bool(document.get("text_held"))
+            if skip_duplicates and doc_id in dup_map:
+                canon_id = dup_map[doc_id]
+                canon = prepared_texts.get(canon_id)
+                if canon and not canon[1] and same_text(canon[0], full_text):
+                    counts["skipped_duplicate"] = counts.get("skipped_duplicate", 0) + 1
+                    log(f"skipping exact-text duplicate NICN record {doc_id} (canonical: {canon_id})")
+                    continue
+            prepared_texts[doc_id] = (full_text, is_held)
             entry = collection.write(document, reading_, provenance, sha)
             collection.finish(sha, [entry])
             counts["prepared"] += 1
-            counts["text_held"] += bool(document.get("text_held"))
+            counts["text_held"] += is_held
         except Exception as error:  # noqa: BLE001 - noted and left for a later run
             counts["failed"] += 1
             log(f"failed {item_id}: {type(error).__name__}: {str(error)[:300]}")

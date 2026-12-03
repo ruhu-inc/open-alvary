@@ -783,11 +783,26 @@ def annex_pages(split: list[dict]) -> dict[int, int]:
             count, inside, just_closed = count + 1, True, False
         elif inside and opens_instrument and not has_annexed:
             inside, just_closed = False, False  # the next instrument begins
-        elif just_closed and not opens_instrument and _page_has(page, ANNEX_CLOSING_SEAL):
-            # Standalone trilingual signature/Seal page immediately following "Seen to be annexed…":
-            # stays with the annex rather than leaking onto the parent instrument.
+        elif (
+            just_closed
+            and not opens_instrument
+            and (
+                _page_has(page, ANNEX_CLOSING_SEAL)
+                or (
+                    page["columns"]
+                    and all(
+                        signature_line(line["text"])
+                        for col in page["columns"]
+                        for line in col["lines"]
+                        if line["text"].strip()
+                    )
+                    and any(line["text"].strip() for col in page["columns"] for line in col["lines"])
+                )
+            )
+        ):
+            # Standalone trilingual signature/Seal page(s) immediately following "Seen to be annexed…":
+            # stay with the annex rather than leaking onto the parent instrument.
             roles[page["page"]] = count
-            just_closed = False
             continue
         else:
             just_closed = False

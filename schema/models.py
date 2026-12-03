@@ -262,6 +262,51 @@ class SourceVersion(Model):
     # corrects or replaces (TXP-04); absent for texts published before either existed.
     serialization_profile: Nonempty | None = None
     prior_version_id: ID | None = None
+    # Level 2 per-component metadata (annexes, schedules, concurring/dissenting opinions).
+    # Omitted when None so existing published SourceVersion rows remain byte-for-byte unchanged (DAT-08).
+    component_role: Literal["main", "annex", "opinion"] | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="Component role within the parent work: main, annex, or opinion.",
+    )
+    component_key: Nonempty | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="Stable component identifier within the work, such as annex-1 or opinion-2.",
+    )
+    component_order: int | None = Field(
+        default=None,
+        ge=0,
+        exclude_if=lambda value: value is None,
+        description="Integer display order of this component within its work (0 for main).",
+    )
+    component_title: Nonempty | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="Display label for this specific annex, schedule, or judicial opinion.",
+    )
+    component_pages: Nonempty | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="Page range of this specific component in its official publication.",
+    )
+    component_status_override: (
+        Literal["in_force", "superseded", "repealed", "amended", "not_yet_in_force"] | None
+    ) = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="Optional legal status override when this component's status differs from the parent work.",
+    )
+    component_status_note: Nonempty | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="Optional note explaining why this component's status differs from the parent work.",
+    )
+    document_id: ID | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="Workbench document identifier for deep-linking to this specific component.",
+    )
 
     @model_validator(mode="after")
     def verify_hash(self):

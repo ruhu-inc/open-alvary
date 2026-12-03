@@ -320,6 +320,76 @@ def create_app(
     def work_documents(work_id: str) -> list[dict]:
         return [d for d in library.documents() if details_key(d) == work_id]
 
+    def work_components(act: dict) -> list[dict]:
+        """All sibling documents in the same Work, sorted by integer component_order, with per-Work
+        ordinal display labels (never leaking Gazette issue-wide annex-7 as 'Annex 7')."""
+        wid = details_key(act)
+        raw_items = []
+        annex_keys: list[str] = []
+        for doc in work_documents(wid):
+            comp = review.component_info(doc, store.latest_component_details(doc["id"]))["values"]
+            if comp["component_role"] == "annex" and comp.get("component_key"):
+                annex_keys.append(comp["component_key"])
+            raw_items.append((doc, comp))
+        items = []
+        for doc, comp in raw_items:
+            role = comp["component_role"]
+            if role == "annex":
+                label = content.annex_display_label(comp.get("component_key"), annex_keys)
+            elif role == "opinion":
+                label = "Opinion"
+            else:
+                label = "Main document"
+            items.append(
+                {
+                    "id": doc["id"],
+                    "language": doc.get("language"),
+                    "title": shown_title(doc),
+                    "component_role": role,
+                    "component_key": comp.get("component_key"),
+                    "component_order": comp["component_order"],
+                    "component_title": comp.get("component_title"),
+                    "component_pages": comp.get("component_pages"),
+                    "component_status_override": comp.get("component_status_override"),
+                    "display_label": label,
+                }
+            )
+        items.sort(key=lambda item: (item["component_order"], item["language"] or "", item["id"]))
+        return items
+
+    def work_has_main(act: dict) -> bool:
+        wid = details_key(act)
+        for doc in work_documents(wid):
+            comp = review.component_info(doc, store.latest_component_details(doc["id"]))["values"]
+            if comp["component_role"] == "main":
+                return True
+        return False
+
+    def main_approved(act: dict) -> bool:
+        """True if this document is a main component, or at least one main sibling in its Work has a
+        current approval (checked lightly without re-reading every sibling's reading.json)."""
+        comp = review.component_info(act, store.latest_component_details(act["id"]))["values"]
+        if comp["component_role"] == "main":
+            return True
+        wid = details_key(act)
+        rec = store.latest_details(wid)
+        if not rec or rec.get("status") != "confirmed":
+            return False
+        for doc in work_documents(wid):
+            sib_comp_rec = store.latest_component_details(doc["id"])
+            sib_comp = review.component_info(doc, sib_comp_rec)["values"]
+            if sib_comp["component_role"] != "main":
+                continue
+            approvals = store.approvals(doc["id"])
+            head = approvals[0] if approvals else None
+            if (
+                head
+                and head["decision"] == "approved"
+                and head.get("details_sha256") == content.details_sha256(rec, sib_comp_rec)
+            ):
+                return True
+        return False
+
     def sibling_act_ids(act: dict) -> set[str]:
         work_id = details_key(act)
         ids = {act["id"]} | {d["id"] for d in work_documents(work_id)}
@@ -872,13 +942,17 @@ def create_app(
             "original_pdf": library.has_original(act_id),
             **({"is_mirror": True, "mirror": mirror} if is_mirror else {}),
         }
+        siblings = work_components(act)
+        own_label = next((s["display_label"] for s in siblings if s["id"] == act_id), "Main document")
         return {
             "act": {
                 **act,
                 "title": shown_title(act),
                 "rights_basis": manifest.get("rights_basis", ""),
             },
-            "standing": standing(act),
+            "component": {**now["component"], "display_label": own_label},
+            "work_components": siblings,
+            "standing": standing(act, now["record"]),
             "readers": {"primary": reading["primary"], "checks": reading["checks"]},
             "pages": pages,
             # Where to check the document against its source: the address it was fetched from, and
@@ -900,6 +974,7 @@ def create_app(
                 now,
                 store.publication_statuses().get(act_id),
                 publishing_section.decisions(act.get("jurisdiction") or ""),
+                main_approved=main_approved(act),
             ),
         }
 
@@ -1362,13 +1437,15 @@ def create_app(
         found = document_of(latest["work"], act.get("language")) if latest else None
         return bool(found) and (library.listed(found).get("currency") or {}).get("status") == "in_force"
 
-    def standing(act: dict) -> dict | None:
+    def standing(act: dict, confirmed_record: dict | None = None) -> dict | None:
         """Whether the document is current, as its collection was prepared to tell: repealed by a later
         text (with the words of its provision that does, their page, and the last law of its line, said
         to be in force only where its listing files it so), as its country's official listing files it
         (named, where it has one: record_view.LISTINGS), or not yet known; what amends it, and whether
         the text here is known to be as published (a Gazette's; an agency's copy may be brought up to
-        date); a law it was made under that is since repealed; and the instruments made under it."""
+        date); a law it was made under that is since repealed; and the instruments made under it.
+        When confirmed Details exist, classifies the standing state as neutral informational,
+        superseded by review, or actionable stale warning."""
         current = act.get("currency")
         if not current:
             return None
@@ -1401,6 +1478,29 @@ def create_app(
                 "total": len(listed),
                 "shown": [{"id": d["id"], "title": d["title"]} for d in listed[:50]],
             }
+        # Reconcile imported standing snapshot against confirmed Details so agents/reviewers never
+        # confuse normal RLRC omissions or older RLRC imports with actionable stale-status warnings.
+        if confirmed_record and confirmed_record.get("status") == "confirmed":
+            det = confirmed_record.get("details") or {}
+            confirmed_status = (det.get("status.legal") or "").strip().lower()
+            confirmed_as_of = (det.get("status.as_of") or "").strip()
+            out["confirmed_status"] = confirmed_status or None
+            out["confirmed_as_of"] = confirmed_as_of or None
+            has_repeal_evidence = bool(current.get("repealed_by") or current.get("parents_repealed"))
+            if has_repeal_evidence and confirmed_status not in ("repealed", "superseded", "expired"):
+                out["standing_state"] = "stale_warning"
+            elif (
+                confirmed_status in ("repealed", "superseded")
+                and current.get("status") == "in_force"
+                and out.get("listing")
+            ):
+                out["standing_state"] = "superseded_by_review"
+            elif not current.get("status") or current.get("status") == "unknown":
+                out["standing_state"] = "listing_omitted"
+            else:
+                out["standing_state"] = "aligned"
+        elif out.get("listing") and (not current.get("status") or current.get("status") == "unknown"):
+            out["standing_state"] = "listing_omitted"
         return out
 
     def current_details(record: dict | None, view: dict) -> dict:
@@ -1459,7 +1559,9 @@ def create_app(
         auth.current(request, store)
         act = act_or_404(act_id)
         reading, record = library.reading(act_id), store.latest_details(details_key(act))
-        view = described(act, record, reading)
+        component_record = store.latest_component_details(act_id)
+        component = review.component_info(act, component_record)
+        view = described(act, record, reading, component_record)
         # Each detail as read, with its page and words, beside its field; the legal facts are only ever
         # here, never in the first draft, until the reviewer chooses them.
         suggestions = (
@@ -1505,6 +1607,28 @@ def create_app(
             "document_type": view["kind"],
             "place": view["place"].model_dump(),
             "record": current_details(record, view),
+            "component": component,
+            "component_schema": {
+                "roles": [
+                    {"value": r, "label": r.replace("_", " ").capitalize()} for r in content.COMPONENT_ROLES
+                ],
+                "status_overrides": [
+                    {"value": s, "label": content.COMPONENT_STATUS_LABELS[s]}
+                    for s in content.COMPONENT_STATUS_OVERRIDES
+                ],
+            },
+            "component_history": [
+                {
+                    "revision": r["revision"],
+                    "author": r["author"],
+                    "at": r["created_at"].isoformat(),
+                    "comment": r["comment"],
+                    "component": r["component"],
+                }
+                for r in store.component_detail_history(act_id)
+            ],
+            "work_components": work_components(act),
+            "work_has_main": work_has_main(act),
             "suggestions": suggestions,
             "related": related,
             "missing": view["missing"],
@@ -1552,6 +1676,32 @@ def create_app(
             given, absent = record_view.validate(submitted, body.get("absent") or {}, specs)
         except ValueError as error:
             raise HTTPException(422, str(error)) from error
+        # Guard against overwriting the shared Work identity with an Annex title/number when a Main Law exists.
+        if work_has_main(act):
+            bad_fields = []
+            for key, label in (
+                ("identity.title", "Short title"),
+                ("identity.full_title", "Full title"),
+                ("identity.number.printed", "Number as printed"),
+            ):
+                if content.is_annex_title_prefix(given.get(key)):
+                    bad_fields.append(label)
+            for row in given.get("expressions") or []:
+                if isinstance(row, dict) and content.is_annex_title_prefix(row.get("title")):
+                    bad_fields.append(f"Language version title ({row.get('language') or '?'})")
+            if bad_fields:
+                raise HTTPException(
+                    422,
+                    f"Shared Work {', '.join(bad_fields)} cannot start with 'Annex', 'Annexe', or 'Umugereka' "
+                    "when a Main Law exists in this Work. Edit 'This document (Component Details)' instead.",
+                )
+        component_payload = None
+        if "component" in body and body["component"] is not None:
+            try:
+                component_payload = content.validate_component_details(body["component"])
+            except ValueError as error:
+                raise HTTPException(422, str(error)) from error
+        existing_comp = store.latest_component_details(act_id)
         if status == "confirmed":
             if given.get("publication.url") and not given.get("publication.name"):
                 raise HTTPException(
@@ -1570,6 +1720,7 @@ def create_app(
             except ValueError as error:
                 raise HTTPException(422, {"message": f"The record does not validate: {error}"}) from error
         token = request.headers.get("X-Claim-Token")
+        component_revision = None
         with store.engine.begin() as db:
             claim_info = claims.guard(
                 db,
@@ -1599,6 +1750,22 @@ def create_app(
                     status=status,
                     comment=str(body.get("comment", ""))[:2000],
                 )
+                if component_payload is not None:
+                    component_revision = store.save_component_details(
+                        act_id,
+                        int(
+                            body.get(
+                                "expected_component_revision",
+                                existing_comp["revision"] if existing_comp else 0,
+                            )
+                        ),
+                        who["email"],
+                        component=component_payload,
+                        comment=str(body.get("component_comment") or body.get("comment") or "")[:2000],
+                        label=label,
+                        task=task,
+                        db=db,
+                    )
             except Conflict as error:
                 raise HTTPException(409, str(error)) from error
         if claim_info and claim_info.get("implicit") and claim_info.get("claim_token"):
@@ -1607,6 +1774,7 @@ def create_app(
             return JSONResponse(
                 {
                     "revision": revision,
+                    **({"component_revision": component_revision} if component_revision is not None else {}),
                     "claim_token": claim_info["claim_token"],
                     "claim_label": claim_info["label"],
                     "claim_expires_at": claim_info["claim_expires_at"],
@@ -1615,7 +1783,52 @@ def create_app(
                 },
                 headers={"X-Claim-Token": claim_info["claim_token"]},
             )
-        return {"revision": revision}
+        return {
+            "revision": revision,
+            **({"component_revision": component_revision} if component_revision is not None else {}),
+        }
+
+    @app.post("/api/documents/{act_id}/component-details")
+    def save_component_details_route(request: Request, act_id: str, body: dict = JSON_BODY):
+        """Save Level 2 per-document Component Details without touching Level 1 Work Details.
+        Invalidates ONLY this component's approval; sibling Main Law and Annexes remain untouched."""
+        who = auth.current(request, store, write=True, role="reviewer")
+        act = act_or_404(act_id)
+        try:
+            normalized = content.validate_component_details(body.get("component") or {})
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
+        token = request.headers.get("X-Claim-Token")
+        with store.engine.begin() as db:
+            claim_info = claims.guard(
+                db,
+                act,
+                who,
+                token=token,
+                write=True,
+                act_id=act_id,
+                approved_act_ids={act_id},
+            )
+            if claim_info and claim_info.get("task") == "audit":
+                raise HTTPException(
+                    403, "Audit claims may only submit page audits, not change component details."
+                )
+            label = claim_info.get("label") if claim_info else None
+            task = claim_info.get("task") if claim_info else None
+            try:
+                revision = store.save_component_details(
+                    act_id,
+                    int(body.get("expected_revision", -1)),
+                    who["email"],
+                    component=normalized,
+                    comment=str(body.get("comment", ""))[:2000],
+                    label=label,
+                    task=task,
+                    db=db,
+                )
+            except Conflict as error:
+                raise HTTPException(409, str(error)) from error
+        return {"revision": revision, "component": normalized}
 
     @app.get("/api/documents/{act_id}/original.pdf")
     def original(request: Request, act_id: str):

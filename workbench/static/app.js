@@ -982,9 +982,26 @@ async function actView(actId) {
   const nextTodo = data.pages.find((p) => p.todo);
   const head = data.approvals[0];
   const current = data.approved; // the approval covers exactly the current text and confirmed details
+  const comp = (data.component && data.component.values) || {};
+  const compRole = comp.component_role || "main";
+  const compLabel = (data.component && data.component.display_label)
+    || (compRole === "annex" ? "Annex" : compRole === "opinion" ? "Opinion" : "Main document");
+  const siblings = (data.work_components || []).filter((s) => s.id !== actId);
+  const compBar = (compRole !== "main" || siblings.length > 0)
+    ? el("div", { class: "component-nav", style: "margin: 0.4rem 0 0.6rem; display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center;" },
+        pill(compRole === "main" ? "ok" : "medium", compLabel),
+        comp.component_status_override ? pill("warn", `Component status: ${comp.component_status_override.replace(/_/g, " ")}`) : null,
+        siblings.length ? el("span", { class: "muted small", text: "In this work:" }) : null,
+        ...siblings.map((s) => {
+          const baseLabel = s.display_label || (s.component_role === "main" ? "Main" : s.component_role);
+          const sLabel = `${baseLabel}${s.language ? ` (${s.language.toUpperCase()})` : ""}`;
+          return el("a", { href: `#/doc/${encodeURIComponent(s.id)}`, class: "small", text: sLabel, title: s.title });
+        }))
+    : null;
   main(
     el("div", { class: "card" },
       el("h2", { text: act.title }),
+      compBar,
       claimBanner(actId, data.claim, () => actView(actId)),
       el("p", { class: "muted", text: readingDescription(data) }),
       act.text_held ? el("div", { class: "notice warn" },
@@ -1027,11 +1044,21 @@ function standingPanel(standing) {
   const list = (items) => items.flatMap((item, i) => [i ? "; " : "", doc(item)]);
   const listing = standing.listing;
   const lines = [];
-  if (standing.status === "repealed" && standing.repealed_by && !listing) {
-    lines.push(el("p", {}, "A later text says it is ", el("strong", { text: "repealed" }), ": ", ...list(standing.repealed_by), ". Read from that text by machine and not yet confirmed: check its words against the page they are on before recording the status."));
+  const stateKind = standing.standing_state || "";
+  if (stateKind === "superseded_by_review" && standing.confirmed_status) {
+    lines.push(el("p", { class: "muted" },
+      pill("ok", "Confirmed review"), " ",
+      `Confirmed Details (${standing.confirmed_status.replace(/_/g, " ")}${standing.confirmed_as_of ? `, checked ${standing.confirmed_as_of}` : ""}) supersedes older ${listing || "imported"} snapshot (${standing.status || "in force"}).`));
+  } else if (stateKind === "listing_omitted" && listing) {
+    lines.push(el("p", { class: "muted" },
+      pill("medium", "Informational"), " ",
+      `${listing} has no entry for this law (common for bilateral ratification laws).`,
+      standing.confirmed_status ? ` Confirmed Details records: ${standing.confirmed_status.replace(/_/g, " ")}.` : ""));
+  } else if (standing.status === "repealed" && standing.repealed_by && !listing) {
+    lines.push(el("p", { class: stateKind === "stale_warning" ? "warn" : "" }, "A later text says it is ", el("strong", { text: "repealed" }), ": ", ...list(standing.repealed_by), ". Read from that text by machine and not yet confirmed: check its words against the page they are on before recording the status."));
     if (!standing.repealed_by.some((by) => by.words)) lines.push(el("p", { class: "muted", text: "The words of its provision were not read: find them in that text." }));
   } else if (standing.status === "repealed" && standing.repealed_by) {
-    lines.push(el("p", {}, el("strong", { text: "Repealed" }), " by ", ...list(standing.repealed_by), "."));
+    lines.push(el("p", { class: stateKind === "stale_warning" ? "warn" : "" }, el("strong", { text: "Repealed" }), " by ", ...list(standing.repealed_by), "."));
   }
   if (standing.status === "repealed" && standing.repealed_by) {
     // The provision that repeals it, as printed in the later law, and the page it is on there.
@@ -1042,12 +1069,14 @@ function standingPanel(standing) {
     // The last law of the line is in force only where its listing files it so; else it is the latest held.
     if (standing.latest) lines.push(el("p", {}, standing.latest.in_force ? "That law was repealed in turn. The law in force now: " : "That law was repealed in turn. The latest in its line that the collection holds: ", doc(standing.latest), "."));
     if (standing.disagrees) lines.push(el("p", { class: "warn", text: `But ${standing.disagrees}: check which is right before confirming the status.` }));
+  } else if (stateKind === "superseded_by_review" || stateKind === "listing_omitted") {
+    // Already rendered clearly above.
   } else if (standing.status === "repealed") {
     lines.push(el("p", {}, el("strong", { text: "Repealed" }), `, as ${listing || "its listing"} files it. No later text in the collection names it as repealed.`));
   } else if (standing.status === "in_force") {
     lines.push(el("p", {}, el("strong", { text: "In force" }), `, as ${listing || "its listing"} files it; no later text in the collection was found to repeal it.`));
   } else if (listing) {
-    lines.push(el("p", {}, el("strong", { text: "Not yet known" }), ` whether it is in force: no later text in the collection was found to repeal it, and ${listing} does not file it.`));
+    lines.push(el("p", { class: "muted" }, `${listing} has no entry for this law (common for bilateral ratification laws); no later text in the collection was found to repeal it.`));
   } else {
     lines.push(el("p", {}, el("strong", { text: "Not yet known" }), " whether it is in force: no later text in the collection was found to repeal it, and there is no official listing of the laws in force to check it against."));
   }
@@ -1069,8 +1098,8 @@ function standingPanel(standing) {
 // Where the document stands in public view: published, waiting for the next run, or why not.
 function publicationLine(where, { link = true } = {}) {
   if (!where || where.state === "not_approved") return null;
-  const tone = { public: "ok", next_run: "medium", blocked: "warn", taken_down_next: "warn", taken_down: "warn", text_withdrawn: "warn" }[where.state] || "medium";
-  const label = { public: "Public", next_run: "Next run", blocked: "Not publishable", taken_down_next: "Comes down", taken_down: "Taken down", text_withdrawn: "Text withdrawn" }[where.state] || where.state;
+  const tone = { public: "ok", next_run: "medium", waiting_main: "medium", blocked: "warn", taken_down_next: "warn", taken_down: "warn", text_withdrawn: "warn" }[where.state] || "medium";
+  const label = { public: "Public", next_run: "Next run", waiting_main: "Waiting for Main Law", blocked: "Not publishable", taken_down_next: "Comes down", taken_down: "Taken down", text_withdrawn: "Text withdrawn" }[where.state] || where.state;
   return el("div", { class: "publication-line" },
     pill(tone, label), " ", el("span", { text: where.words }),
     where.text ? el("div", { class: "muted small", text: where.text }) : null,
@@ -1775,6 +1804,73 @@ async function detailsView(actId) {
     return banner;
   })() : null;
   drawGroups();
+  // Section 1: Per-document Component Details (Level 2 — never overwrites shared Work Details).
+  // Initialize inputs from saved `overrides` only (show manifest `defaults` as placeholders), so
+  // saving one field never persists unverified manifest defaults (like cut-off titles or issue spans).
+  const compInfo = data.component || { revision: 0, values: {}, defaults: {}, overrides: {} };
+  const compDefaults = compInfo.defaults || {};
+  const compVals = structuredClone(compInfo.overrides || {});
+  const compSchema = data.component_schema || { roles: [], status_overrides: [] };
+  const currentRole = compVals.component_role || compDefaults.component_role || "main";
+  const compRoleSelect = el("select", { "aria-label": "Component role", disabled: !canEdit,
+    on: { change: () => { compVals.component_role = compRoleSelect.value; } } },
+    (compSchema.roles.length ? compSchema.roles : [{ value: "main", label: "Main" }, { value: "annex", label: "Annex" }, { value: "opinion", label: "Opinion" }])
+      .map((r) => el("option", { value: r.value, text: r.label, selected: currentRole === r.value })));
+  const compOrderInput = el("input", { type: "number", min: "0", "aria-label": "Component order", disabled: !canEdit,
+    placeholder: String(compDefaults.component_order ?? 0),
+    value: compVals.component_order !== undefined && compVals.component_order !== null ? String(compVals.component_order) : "",
+    on: { input: () => {
+      if (compOrderInput.value === "") delete compVals.component_order;
+      else compVals.component_order = Number(compOrderInput.value);
+    } } });
+  const compTitleInput = el("input", { type: "text", "aria-label": "Component title", disabled: !canEdit,
+    placeholder: compDefaults.component_title ? `Default: ${compDefaults.component_title}` : "e.g. Annex — Grant Agreement, or Opinion — Hon. Justice ...",
+    value: compVals.component_title || "",
+    on: { input: () => { compVals.component_title = compTitleInput.value; } } });
+  const compPagesInput = el("input", { type: "text", "aria-label": "Component pages", disabled: !canEdit,
+    placeholder: compDefaults.component_pages ? `Manifest span: ${compDefaults.component_pages}` : "This component's own Gazette/PDF page range (e.g. 59–97)",
+    value: compVals.component_pages || "",
+    on: { input: () => { compVals.component_pages = compPagesInput.value; } } });
+  const compUrlInput = el("input", { type: "url", "aria-label": "Component official copy online", disabled: !canEdit,
+    placeholder: compDefaults.official_copy_url ? `Default: ${compDefaults.official_copy_url}` : "Per-document official copy URL (overrides Work URL for this component)",
+    value: compVals.official_copy_url || "",
+    on: { input: () => { compVals.official_copy_url = compUrlInput.value; } } });
+  const compStatusSelect = el("select", { "aria-label": "Component status override", disabled: !canEdit,
+    on: { change: () => { compVals.component_status_override = compStatusSelect.value || null; } } },
+    [el("option", { value: "", text: "Inherit from Work (default)", selected: !compVals.component_status_override }),
+      ...(compSchema.status_overrides || []).map((s) => el("option", { value: s.value, text: s.label, selected: compVals.component_status_override === s.value }))]);
+  const compStatusNoteInput = el("input", { type: "text", "aria-label": "Component status note", disabled: !canEdit,
+    placeholder: "Optional note if this component's status differs from the Main Law",
+    value: compVals.component_status_note || "",
+    on: { input: () => { compVals.component_status_note = compStatusNoteInput.value; } } });
+  const compCommentInput = el("input", { type: "text", "aria-label": "Component save note", disabled: !canEdit,
+    placeholder: "Note for component save (optional)" });
+  const saveComponent = async () => {
+    const result = await api(`/api/documents/${encodeURIComponent(actId)}/component-details`, {
+      method: "POST",
+      body: { expected_revision: compInfo.revision || 0, component: compVals, comment: compCommentInput.value },
+    });
+    if (!result.ok) return toast(message(result));
+    toast("Component details saved (sibling documents untouched)");
+    if (location.hash === address) detailsView(actId);
+  };
+  const ownWorkComp = (data.work_components || []).find((s) => s.id === actId);
+  const compRoleLabel = (ownWorkComp && ownWorkComp.display_label)
+    || (currentRole === "annex" ? "Annex" : currentRole === "opinion" ? "Opinion" : "Main Law / Document");
+  const componentSection = el("div", { class: "card details-group component-details-section" },
+    el("h3", {}, "Section 1 — This document (", compRoleLabel, ") ", pill("medium", "Per-document")),
+    el("p", { class: "muted small", text: "Applies ONLY to this document component. Saving here never overwrites the Shared Work Details or invalidates sibling Main Law / Annex approvals." }),
+    el("div", { class: "field-row" }, el("label", { text: "Component role" }), compRoleSelect),
+    el("div", { class: "field-row" }, el("label", { text: "Component order" }), compOrderInput),
+    el("div", { class: "field-row" }, el("label", { text: "Component title" }), compTitleInput),
+    el("div", { class: "field-row" }, el("label", { text: "Component pages" }), compPagesInput),
+    el("div", { class: "field-row" }, el("label", { text: "Official copy online (this document)" }), compUrlInput),
+    el("div", { class: "field-row" }, el("label", { text: "Status override (optional)" }), compStatusSelect),
+    el("div", { class: "field-row" }, el("label", { text: "Status override note" }), compStatusNoteInput),
+    canEdit ? el("p", {}, compCommentInput, " ", el("button", { text: "Save component details", on: { click: saveComponent } })) : null);
+  const workHeaderBanner = el("div", { class: "card details-group work-details-banner" },
+    el("h3", {}, "Section 2 — Shared Work Details ", pill("warn", "Applies to Main Law & all languages / annexes")),
+    el("p", { class: "muted small", text: "Always record the Main Law / Lead Case title, number, and overall Work metadata here — never an Annex title or Annex page range." }));
   const history = data.history.length ? el("div", { class: "card" }, el("h3", { text: "Details record" }),
     el("ul", {}, data.history.map((h) => el("li", { text: `${h.at.slice(0, 16).replace("T", " ")} · revision ${h.revision} · ${h.status} by ${h.author}${h.comment ? ` — ${h.comment}` : ""}` })))) : null;
   main(
@@ -1791,6 +1887,8 @@ async function detailsView(actId) {
           canEdit ? el("p", {}, el("button", { text: "Save draft", on: { click: () => save("draft") } }), " ", confirmButton, " ", previewLink(actId)) : el("p", { class: "muted", text: "Editing needs the reviewer role." }),
           canEdit ? comment : null,
           canEdit ? commentHelp : null),
+        componentSection,
+        workHeaderBanner,
         groupsSlot,
         history),
       original.panel),

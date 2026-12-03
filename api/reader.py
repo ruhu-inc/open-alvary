@@ -26,8 +26,12 @@ def reader_text(texts: Sequence, record_language=None, version_id=None, language
     if not texts:
         return None, None, None
 
-    def latest(wanted):
+    def latest(wanted, *, prefer_main: bool = True):
         group = [t for t in texts if wanted and t.language.casefold() == wanted.casefold()]
+        if prefer_main:
+            main_group = [t for t in group if getattr(t, "component_role", None) in (None, "main")]
+            if main_group:
+                group = main_group
         replaced = {t.prior_version_id for t in group if t.prior_version_id}
         # Texts that name each other as replaced leave none: then all of them count.
         return max([t for t in group if t.id not in replaced] or group, key=_age, default=None)
@@ -50,16 +54,41 @@ def _age(text) -> tuple:
     return (text.effective_from or date.min, text.retrieved_at, text.id)
 
 
+def _component_order(text) -> int:
+    role = getattr(text, "component_role", None)
+    if role in (None, "main"):
+        return 0
+    order = getattr(text, "component_order", None)
+    return int(order) if isinstance(order, int) else 1
+
+
 def listed(texts: Sequence) -> list[dict]:
-    """A record's public texts without their words, by language code and within a language latest first."""
-    by_language: dict[str, list] = {}
+    """A record's public texts without their words, sorted by integer component_order, then language code,
+    and within each (component, language) group latest first by _age (matching the reader spec)."""
+    component_fields = (
+        "component_role",
+        "component_key",
+        "component_order",
+        "component_title",
+        "component_pages",
+        "component_status_override",
+        "component_status_note",
+        "document_id",
+    )
+    groups: dict[tuple[int, str], list] = {}
     for text in texts:
-        by_language.setdefault(text.language.casefold(), []).append(text)
-    return [
-        text.model_dump(mode="json", include={"id", "language", "effective_from", "retrieved_at"})
-        for language in sorted(by_language)
-        for text in sorted(by_language[language], key=_age, reverse=True)
-    ]
+        key = (_component_order(text), text.language.casefold())
+        groups.setdefault(key, []).append(text)
+    out = []
+    for key in sorted(groups):
+        for text in sorted(groups[key], key=_age, reverse=True):
+            row = text.model_dump(mode="json", include={"id", "language", "effective_from", "retrieved_at"})
+            for name in component_fields:
+                val = getattr(text, name, None)
+                if val is not None:
+                    row[name] = val
+            out.append(row)
+    return out
 
 
 def reader_nodes(nodes: Sequence) -> list[dict] | None:

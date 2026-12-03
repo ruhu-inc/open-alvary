@@ -1064,13 +1064,205 @@ def public_pages(final: list[dict], latest: dict[int, dict]) -> list[dict]:
     return pages
 
 
-def details_sha256(record: dict | None) -> str | None:
-    """The fingerprint of a details record: what an approval of the details binds to."""
+COMPONENT_ROLES = ("main", "annex", "opinion")
+COMPONENT_STATUS_OVERRIDES = (
+    "in_force",
+    "superseded",
+    "repealed",
+    "amended",
+    "not_yet_in_force",
+)
+COMPONENT_STATUS_LABELS = {
+    "in_force": "In force",
+    "superseded": "Superseded",
+    "repealed": "Repealed",
+    "amended": "Amended",
+    "not_yet_in_force": "Not yet in force",
+}
+_ANNEX_PREFIX_RE = re.compile(r"^\s*(?:annexe?|annexure|umugereka)\b", re.I)
+_ANNEX_ORDER_RE = re.compile(r"(?:^|-)annex-(\d+)(?:$|-)", re.I)
+_OPINION_ORDER_RE = re.compile(r"(?:^|-)opinion-(\d+)(?:$|-)", re.I)
+
+
+def is_annex_title_prefix(value: str | None) -> bool:
+    """True when a title or printed number begins with Annex / Annexe / Umugereka."""
+    return bool(value and _ANNEX_PREFIX_RE.match(str(value)))
+
+
+def parse_component_order(key: str | None, fallback: int = 0) -> int:
+    """Strict integer sort order from component_key (annex-10 -> 10, never lexicographical)."""
+    if not key:
+        return fallback
+    match = _ANNEX_ORDER_RE.search(key) or _OPINION_ORDER_RE.search(key)
+    if match:
+        return int(match.group(1))
+    digits = re.search(r"(\d+)", key)
+    return int(digits.group(1)) if digits else fallback
+
+
+def page_ranges(pages) -> str | None:
+    """A document's own pages as a reader is told them: runs joined, others listed ("8–9, 87"), never
+    the span from its first page to its last."""
+    numbers = sorted({int(p) for p in pages if isinstance(p, int) or str(p).isdigit()})
+    if not numbers:
+        return None
+    runs: list[list[int]] = []
+    for number in numbers:
+        if runs and number == runs[-1][1] + 1:
+            runs[-1][1] = number
+        else:
+            runs.append([number, number])
+    return ", ".join(f"{a}" if a == b else f"{a}–{b}" for a, b in runs)
+
+
+def annex_display_label(component_key: str | None, work_annex_keys: list[str] | set[str]) -> str:
+    """Per-Work annex label (never leaks Gazette issue-wide numbering like 'Annex 7' for a work's
+    only annex): returns 'Annex' when the work has 1 annex, else 'Annex 1', 'Annex 2', ... by ordinal."""
+    distinct = sorted({k for k in work_annex_keys if k}, key=lambda k: (parse_component_order(k, 1), k))
+    if len(distinct) <= 1:
+        return "Annex"
+    if component_key and component_key in distinct:
+        return f"Annex {distinct.index(component_key) + 1}"
+    return "Annex"
+
+
+def component_defaults(act: dict) -> dict:
+    """Infer Level 2 component defaults from manifest metadata without mutating Level 1."""
+    part = (act.get("part") or "").strip()
+    role = (act.get("component_role") or "").strip().lower()
+    if not role:
+        if part.startswith("annex"):
+            role = "annex"
+        elif (act.get("opinion") or "").strip().lower() == "contribution" or (
+            act.get("work")
+            and act.get("work") != act.get("id")
+            and not part
+            and act.get("type") in ("judgment", "ruling")
+        ):
+            role = "opinion"
+        else:
+            role = "main"
+    key = (act.get("component_key") or "").strip() or None
+    if not key:
+        if role == "annex" and part:
+            key = part
+        elif role == "opinion":
+            work = act.get("work") or ""
+            act_id = act.get("id") or ""
+            suffix = act_id[len(work) :].lstrip("-") if work and act_id.startswith(work) else act_id
+            key = f"opinion-{suffix}" if suffix else "opinion-1"
+    raw_order = act.get("component_order")
+    if isinstance(raw_order, int) and raw_order >= 0:
+        order = raw_order
+    elif role == "main":
+        order = 0
+    else:
+        order = parse_component_order(key, fallback=1)
+
+    pages_val = act.get("component_pages")
+    if not pages_val:
+        raw_pages = act.get("pages")
+        if isinstance(raw_pages, list) and len(raw_pages) == 2 and all(isinstance(p, int) for p in raw_pages):
+            pages_val = (
+                f"{raw_pages[0]}" if raw_pages[0] == raw_pages[1] else f"{raw_pages[0]}–{raw_pages[1]}"
+            )
+        elif isinstance(raw_pages, str) and raw_pages.strip():
+            pages_val = raw_pages.strip()
+        else:
+            pages_val = None
+
+    title_val = (act.get("component_title") or "").strip() or None
+    if not title_val and role != "main":
+        if role == "opinion" and act.get("justice"):
+            title_val = f"Opinion — {act['justice']}"
+        elif act.get("title"):
+            title_val = str(act["title"]).strip()
+
+    url_val = (act.get("official_copy_url") or "").strip() or None
+    if not url_val and role == "opinion" and act.get("url"):
+        url_val = str(act["url"]).strip()
+
+    return {
+        "component_role": role,
+        "component_key": key,
+        "component_order": order,
+        "component_title": title_val,
+        "component_pages": pages_val,
+        "official_copy_url": url_val,
+        "component_status_override": None,
+        "component_status_note": None,
+    }
+
+
+def normalize_component_details(raw: dict | None) -> dict:
+    """Canonical sparse dict of Level 2 overrides. Empty dict means 'no overrides' -> identical hash."""
+    if not raw or not isinstance(raw, dict):
+        return {}
+    data = raw.get("component") if "component" in raw and isinstance(raw["component"], dict) else raw
+    out: dict = {}
+    role = (data.get("component_role") or "").strip().lower()
+    if role in COMPONENT_ROLES and role != "main":
+        out["component_role"] = role
+    key = (data.get("component_key") or "").strip()
+    if key:
+        out["component_key"] = key
+    order = data.get("component_order")
+    if order is not None and order != "":
+        try:
+            order_int = int(order)
+            if order_int > 0 or role in ("annex", "opinion"):
+                out["component_order"] = order_int
+        except (TypeError, ValueError):
+            pass
+    for field in ("component_title", "component_pages", "official_copy_url", "component_status_note"):
+        val = (data.get(field) or "").strip() if isinstance(data.get(field), str) else None
+        if val:
+            out[field] = val
+    override = (data.get("component_status_override") or "").strip().lower().replace(" ", "_")
+    if override in COMPONENT_STATUS_OVERRIDES:
+        out["component_status_override"] = override
+    return out
+
+
+def validate_component_details(raw: dict | None) -> dict:
+    """Validate and normalize a Level 2 component details submission."""
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise ValueError("component details must be an object")
+    role = (raw.get("component_role") or "main").strip().lower()
+    if role not in COMPONENT_ROLES:
+        raise ValueError(f"component_role must be one of {', '.join(COMPONENT_ROLES)}")
+    order = raw.get("component_order")
+    if order is not None and order != "":
+        try:
+            order_int = int(order)
+        except (TypeError, ValueError) as error:
+            raise ValueError("component_order must be an integer") from error
+        if order_int < 0:
+            raise ValueError("component_order must be 0 or greater")
+    override = (raw.get("component_status_override") or "").strip().lower().replace(" ", "_")
+    if override and override not in COMPONENT_STATUS_OVERRIDES:
+        raise ValueError(
+            f"component_status_override must be empty or one of {', '.join(COMPONENT_STATUS_OVERRIDES)}"
+        )
+    url = (raw.get("official_copy_url") or "").strip()
+    if url and not re.match(r"^https?://\S+$", url, re.I):
+        raise ValueError("official_copy_url must be a valid http(s) URL")
+    return normalize_component_details(raw)
+
+
+def details_sha256(record: dict | None, component_record: dict | None = None) -> str | None:
+    """The fingerprint of a details record (+ optional Level 2 component overrides): what an approval
+    binds to. When component overrides are absent/empty, produces the exact legacy hash so zero
+    existing approved documents are invalidated on migration."""
     if not record:
         return None
-    return hashlib.sha256(
-        canonical_json({"details": record["details"], "absent": record["absent"]}).encode()
-    ).hexdigest()
+    payload: dict = {"details": record["details"], "absent": record["absent"]}
+    comp = normalize_component_details(component_record)
+    if comp:
+        payload["component"] = comp
+    return hashlib.sha256(canonical_json(payload).encode()).hexdigest()
 
 
 def details_state(record: dict | None, gaps: list[str]) -> dict:

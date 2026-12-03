@@ -91,9 +91,38 @@ class Review:
             return cited_names.listed_title(title)
         return cited_names.title_of(title, act["suggested"])[0]
 
+    def component_info(self, act: dict, component_record: dict | None = None) -> dict:
+        """Resolved Level 2 component metadata: manifest defaults overlaid with any saved Level 2 revision."""
+        defaults = content.component_defaults(act)
+        saved = content.normalize_component_details(component_record)
+        values = {**defaults, **{k: v for k, v in saved.items() if v is not None}}
+        if values["component_role"] == "main":
+            values["component_order"] = 0
+        elif not isinstance(values.get("component_order"), int):
+            values["component_order"] = content.parse_component_order(values.get("component_key"), 1)
+        out = {
+            "values": values,
+            "defaults": defaults,
+            "overrides": saved,
+            "revision": component_record["revision"] if component_record else 0,
+        }
+        if component_record:
+            out.update(
+                author=component_record["author"],
+                at=component_record["created_at"].isoformat(),
+                comment=component_record.get("comment", ""),
+            )
+        return out
+
     def shown_title(self, act: dict) -> str:
-        """A document's title as the workbench heads and lists it: its version's title given in the
-        details, else the title it was prepared with."""
+        """A document's title as the workbench heads and lists it: for non-main components (annexes,
+        concurring opinions), its Level 2 component_title or prepared title; for main documents, its
+        version's title given in the shared Work details, else the title it was prepared with."""
+        comp = self.component_info(act, self.store.latest_component_details(act["id"]))
+        if comp["values"]["component_role"] != "main":
+            return (
+                (comp["values"].get("component_title") or "").strip() or self.prepared_title(act) or act["id"]
+            )
         record = self.store.latest_details(self.details_key(act))
         rows = [
             r for r in ((record or {}).get("details") or {}).get("expressions") or [] if isinstance(r, dict)
@@ -104,7 +133,13 @@ class Review:
         )
         return given or self.prepared_title(act) or act["id"]
 
-    def described(self, act: dict, record: dict | None, reading: dict) -> dict:
+    def described(
+        self,
+        act: dict,
+        record: dict | None,
+        reading: dict,
+        component_record: dict | None = None,
+    ) -> dict:
         """The document's details in the record view: values, what is accounted for, its fields."""
         place, profile = record_view.place_for(act, self.library.manifest_for(act["id"]), self.profiles)
         if record:
@@ -205,8 +240,10 @@ class Review:
         reading, latest = self.library.reading(document["id"]), self.store.latest_pages(document["id"])
         final = content.final_pages(reading, latest)
         record = self.store.latest_details(self.details_key(document))
-        view = self.described(document, record, reading)
-        sha, details_sha = content.content_sha256(final), content.details_sha256(record)
+        component_record = self.store.latest_component_details(document["id"])
+        component = self.component_info(document, component_record)
+        view = self.described(document, record, reading, component_record)
+        sha, details_sha = content.content_sha256(final), content.details_sha256(record, component_record)
         approvals = self.store.approvals(document["id"])
         head = approvals[0] if approvals else None
         approved = bool(
@@ -295,6 +332,8 @@ class Review:
             "latest": latest,
             "final": final,
             "record": record,
+            "component": component,
+            "component_record": component_record,
             "content_sha256": sha,
             "details_sha256": details_sha,
             "approvals": approvals,
