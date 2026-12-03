@@ -1173,8 +1173,23 @@ def component_defaults(act: dict) -> dict:
 
     title_val = (act.get("component_title") or "").strip() or None
     if not title_val and role != "main":
-        if role == "opinion" and act.get("justice"):
-            title_val = f"Opinion — {act['justice']}"
+        if role == "opinion":
+            if act.get("justice"):
+                title_val = f"Opinion — {act['justice']}"
+            else:
+                # Readable fallback from live SC doc_id suffix (e.g. hon-justice-haruna-simon-tsammani)
+                work = act.get("work") or ""
+                act_id = act.get("id") or ""
+                suffix = act_id[len(work) :].lstrip("-") if work and act_id.startswith(work) else ""
+                if suffix:
+                    pretty = " ".join(
+                        ("Hon." if w.lower() == "hon" else w.capitalize())
+                        for w in suffix.split("-")
+                        if w
+                    )
+                    title_val = f"Opinion — {pretty}"
+                else:
+                    title_val = "Opinion"
         elif act.get("title"):
             title_val = str(act["title"]).strip()
 

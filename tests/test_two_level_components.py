@@ -292,6 +292,16 @@ def test_annex_title_guard_and_component_endpoints(tmp_path: Path, monkeypatch):
     assert r_bad.status_code == 422
     assert "Component Details" in (r_bad.json().get("message") or r_bad.json().get("detail") or "")
 
+    # Pages guard blocks saving Annex's own page span (59–97) into shared Work publication.pages
+    bad_pages_details = {**_valid_rw_details(), "publication.pages": "59–97"}
+    r_bad_pages = client.post(
+        "/api/documents/rw-law-031-2024-annex-1-en/details",
+        json={"expected_revision": 0, "status": "draft", "details": bad_pages_details, "absent": {}},
+        headers=headers,
+    )
+    assert r_bad_pages.status_code == 422
+    assert "Component Details" in (r_bad_pages.json().get("message") or r_bad_pages.json().get("detail") or "")
+
     # Saving Level 2 component details independently works & returns revision 1
     r_comp = client.post(
         "/api/documents/rw-law-031-2024-annex-1-en/component-details",
@@ -546,6 +556,7 @@ def test_live_sc_opinion_detection_and_per_work_annex_labels():
     defaults = content.component_defaults(live_sc_opinion)
     assert defaults["component_role"] == "opinion"
     assert defaults["official_copy_url"] == "https://supremecourt.gov.ng/contributor_c8868172.pdf"
+    assert defaults["component_title"] == "Opinion — Hon. Justice Haruna Simon Tsammani"
 
     # Blocking #4: Gazette issue-wide annex-7 on a work with 1 annex renders as "Annex", never "Annex 7"
     assert content.annex_display_label("annex-7", ["annex-7"]) == "Annex"
@@ -637,3 +648,64 @@ def test_migration_dry_run_is_strictly_read_only_and_surgical_restore_preserves_
     # Later status research MUST be preserved!
     assert restored["status.legal"] == "repealed"
     assert restored["status.as_of"] == "2026-12-02"
+
+
+def test_nicn_opt_in_skip_duplicates_uses_word_counter_without_crashing(monkeypatch):
+    """Verify prepare_items(..., skip_duplicates=True) passes Counter objects to same_text()."""
+    from collections import Counter
+
+    assert nicn.same_text(Counter(["judgment", "2026", "award"]), Counter(["judgment", "2026", "award"])) is True
+    assert nicn.same_text(Counter(["judgment", "2026", "award"]), Counter(["ruling", "2026", "dismissed"])) is False
+
+    class _FakeCollection:
+        def __init__(self):
+            self.written = []
+
+        def done(self, sha):
+            return False
+
+        def write(self, doc, reading, prov, sha):
+            self.written.append(doc["id"])
+            return doc
+
+        def finish(self, sha, entries, reason=None, held=None):
+            pass
+
+    items = {
+        "nicn:100": {
+            "source": nicn.SOURCE,
+            "sha256": "1" * 64,
+            "listed": {"record_id": 100, "suit_no": "NICN/LA/497/2020", "judgment_date": "2026-01-08"},
+        },
+        "nicn:10704": {
+            "source": nicn.SOURCE,
+            "sha256": "2" * 64,
+            "listed": {"record_id": 10704, "suit_no": "NICN/LA/497/2020", "judgment_date": "2026-01-08"},
+        },
+        "nicn:10705": {
+            "source": nicn.SOURCE,
+            "sha256": "3" * 64,
+            "listed": {"record_id": 10705, "suit_no": "NICN/LA/497/2020", "judgment_date": "2026-01-08"},
+        },
+    }
+
+    def fake_prepare_page(item_id, record, raw, sidecar, doc_id, duplicates):
+        text = "In the National Industrial Court 2026 judgment entered for claimant."
+        if item_id == "nicn:10705":
+            text = "Completely different ruling 2026 dismissing preliminary objection."
+        return ({"id": doc_id, "type": "judgment"}, {"pages": [{"page": 1, "text": text}]}, {"sha256": record["sha256"]}), None
+
+    monkeypatch.setattr(nicn, "prepare_page", fake_prepare_page)
+    col = _FakeCollection()
+    counts = nicn.prepare_items(
+        items,
+        ["nicn:100", "nicn:10704", "nicn:10705"],
+        lambda rec: (b"html", {}),
+        col,
+        log=lambda m: None,
+        skip_duplicates=True,
+    )
+    assert counts["prepared"] == 2
+    assert counts["skipped_duplicate"] == 1
+    assert col.written == ["ng-nicn-la-497-2020-2026-01-08", "ng-nicn-la-497-2020-2026-01-08-r10705"]
+

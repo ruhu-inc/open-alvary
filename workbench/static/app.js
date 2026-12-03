@@ -988,7 +988,7 @@ async function actView(actId) {
     || (compRole === "annex" ? "Annex" : compRole === "opinion" ? "Opinion" : "Main document");
   const siblings = (data.work_components || []).filter((s) => s.id !== actId);
   const compBar = (compRole !== "main" || siblings.length > 0)
-    ? el("div", { class: "component-nav", style: "margin: 0.4rem 0 0.6rem; display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center;" },
+    ? el("div", { class: "component-nav" },
         pill(compRole === "main" ? "ok" : "medium", compLabel),
         comp.component_status_override ? pill("warn", `Component status: ${comp.component_status_override.replace(/_/g, " ")}`) : null,
         siblings.length ? el("span", { class: "muted small", text: "In this work:" }) : null,

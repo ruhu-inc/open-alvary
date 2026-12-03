@@ -1683,6 +1683,22 @@ def create_app(
                     f"Shared Work {', '.join(bad_fields)} cannot start with 'Annex', 'Annexe', or 'Umugereka' "
                     "when a Main Law exists in this Work. Edit 'This document (Component Details)' instead.",
                 )
+            # Guard against saving an annex's own page span into Shared Work `publication.pages`.
+            own_comp = review.component_info(act, store.latest_component_details(act_id))["values"]
+            submitted_pages = re.sub(r"\s+", "", str(given.get("publication.pages") or "")).replace("-", "–")
+            own_pages = re.sub(r"\s+", "", str(own_comp.get("component_pages") or "")).replace("-", "–")
+            if own_comp.get("component_role") != "main" and submitted_pages and own_pages and submitted_pages == own_pages:
+                main_pages = {
+                    re.sub(r"\s+", "", str(content.component_defaults(d).get("component_pages") or "")).replace("-", "–")
+                    for d in work_documents(details_key(act))
+                    if content.component_defaults(d).get("component_role") == "main"
+                } - {""}
+                if main_pages and submitted_pages not in main_pages:
+                    raise HTTPException(
+                        422,
+                        f"Shared Work Pages ({given.get('publication.pages')}) matches this component's own page span "
+                        "rather than the Main Law's. Record this component's pages in 'Section 1 — This document (Component Details)' instead.",
+                    )
         component_payload = None
         if "component" in body and body["component"] is not None:
             try:

@@ -506,3 +506,11 @@ table.publishing th, table.publishing td { text-align: left; padding: .35rem .5r
 .agents-inline-form input { flex: 1 1 11rem; min-width: 9rem; }
 .sessions-details { margin-top: .35rem; }
 .operator-sessions { margin-top: .35rem; }
+
+.component-nav {
+  margin: 0.4rem 0 0.6rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: center;
+}

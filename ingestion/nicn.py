@@ -2510,7 +2510,7 @@ def prepare_items(
         "text_held": 0,
         "failed": 0,
     }
-    prepared_texts: dict[str, tuple[str, bool]] = {}  # doc_id -> (full_text, text_held)
+    prepared_texts: dict[str, tuple[Counter, bool]] = {}  # doc_id -> (word_counts, text_held)
     for item_id in chosen:
         record = items[item_id]
         sha = record.get("sha256")
@@ -2538,15 +2538,16 @@ def prepare_items(
                 continue
             document, reading_, provenance = result
             full_text = "\n".join(p.get("text") or "" for p in reading_.get("pages") or [])
+            word_counts = Counter(re.findall(r"[a-z0-9]+", full_text.lower()))
             is_held = bool(document.get("text_held"))
             if skip_duplicates and doc_id in dup_map:
                 canon_id = dup_map[doc_id]
                 canon = prepared_texts.get(canon_id)
-                if canon and not canon[1] and same_text(canon[0], full_text):
+                if canon and not canon[1] and same_text(canon[0], word_counts):
                     counts["skipped_duplicate"] = counts.get("skipped_duplicate", 0) + 1
                     log(f"skipping exact-text duplicate NICN record {doc_id} (canonical: {canon_id})")
                     continue
-            prepared_texts[doc_id] = (full_text, is_held)
+            prepared_texts[doc_id] = (word_counts, is_held)
             entry = collection.write(document, reading_, provenance, sha)
             collection.finish(sha, [entry])
             counts["prepared"] += 1
