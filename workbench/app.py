@@ -14,6 +14,7 @@ import subprocess
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlsplit
@@ -688,19 +689,35 @@ def create_app(
 
     def summaries() -> list[dict]:
         acts, details = store.activity_stamps(), store.detail_stamps()
-        rows = []
-        for document in library.documents():
+        docs = library.documents()
+        to_compute: list[tuple[int, dict, tuple]] = []
+        rows: list[dict | None] = [None] * len(docs)
+        for idx, document in enumerate(docs):
             stamp = (acts.get(document["id"]), details.get(details_key(document)))
             if stamp == (None, None) and document.get("page_count") is not None:
-                rows.append(untouched(document))
+                rows[idx] = untouched(document)
                 continue
             cached = summary_cache.get(document["id"])
-            if cached is None or cached[0] != stamp or stamp == (None, None):
+            if cached is not None and cached[0] == stamp and stamp != (None, None):
+                rows[idx] = cached[1]
+            else:
+                to_compute.append((idx, document, stamp))
+        if to_compute:
+            def _build(item: tuple[int, dict, tuple]) -> tuple[int, str, tuple, dict]:
+                idx, document, stamp = item
                 row = document_summary(document)
-                cached = (stamp, {k: v for k, v in row.items() if not k.startswith("_")})
-                summary_cache[document["id"]] = cached
-            rows.append(cached[1])
-        return rows
+                clean = {k: v for k, v in row.items() if not k.startswith("_")}
+                return idx, document["id"], stamp, clean
+
+            if len(to_compute) > 4:
+                with ThreadPoolExecutor(max_workers=8) as pool:
+                    results = list(pool.map(_build, to_compute))
+            else:
+                results = [_build(item) for item in to_compute]
+            for idx, doc_id, stamp, clean in results:
+                summary_cache[doc_id] = (stamp, clean)
+                rows[idx] = clean
+        return rows  # type: ignore[return-value]
 
     SORTS = {
         "recent": lambda r: r["last"]["at"] if r["last"] else "",

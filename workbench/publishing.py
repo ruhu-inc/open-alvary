@@ -10,6 +10,7 @@ by the publisher's own login; what the next run would do is worked out here from
 owner's decisions, as the run itself decides it.
 """
 
+from concurrent.futures import ThreadPoolExecutor
 import os
 from datetime import UTC, datetime
 
@@ -252,17 +253,22 @@ def install(app: FastAPI, store, library, state, relying) -> None:
         statuses = store.publication_statuses()
         countries: dict[str, dict] = {}
         approved_ids = sorted(store.approved_ids())
-        loaded: list[tuple[str, dict, dict]] = []
-        approved_main_works: set[str] = set()
-        for act_id in approved_ids:
-            if not library.has(act_id):
-                continue
+        candidates = [act_id for act_id in approved_ids if library.has(act_id)]
+
+        def _load_one(act_id: str) -> tuple[str, dict, dict] | None:
             act = library.act(act_id)
-            code = act.get("jurisdiction") or ""
-            if not code:
-                continue
-            now = state(act)
-            loaded.append((act_id, act, now))
+            if not (act.get("jurisdiction") or ""):
+                return None
+            return act_id, act, state(act)
+
+        if len(candidates) > 4:
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                raw_loaded = list(pool.map(_load_one, candidates))
+        else:
+            raw_loaded = [_load_one(act_id) for act_id in candidates]
+        loaded: list[tuple[str, dict, dict]] = [item for item in raw_loaded if item is not None]
+        approved_main_works: set[str] = set()
+        for act_id, act, now in loaded:
             comp = (now.get("component") or {}).get("values") or {}
             if comp.get("component_role", "main") == "main" and now.get("approved"):
                 approved_main_works.add(act.get("work") or act_id)

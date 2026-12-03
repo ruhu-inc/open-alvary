@@ -514,3 +514,16 @@ table.publishing th, table.publishing td { text-align: left; padding: .35rem .5r
   gap: 0.4rem;
   align-items: center;
 }
+
+.component-details-section .field-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin-bottom: 0.65rem;
+}
+
+.component-details-section .field-row input,
+.component-details-section .field-row select {
+  width: 100%;
+  box-sizing: border-box;
+}
