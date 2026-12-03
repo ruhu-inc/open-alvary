@@ -321,7 +321,7 @@ class Library:
                         trim_cache(min_interval=30.0)
                         details = json.loads(raw)
             with self._lock:
-                if len(self._details) >= 10000:  # a bounded cache: drop the oldest
+                if len(self._details) >= 1000:  # a bounded cache: drop the oldest (on-disk cache backs it)
                     self._details.pop(next(iter(self._details)))
                 self._details[act_id] = details
                 cached = details

@@ -733,38 +733,48 @@ def create_app(
                 else:
                     to_compute.append((idx, document, stamp))
             if to_compute:
-                act_ids = [doc["id"] for _, doc, _ in to_compute]
-                work_ids = [details_key(doc) for _, doc, _ in to_compute]
-                pages_by_act = store.latest_pages_for(act_ids)
-                details_by_work = store.latest_details_for(work_ids)
                 comp_by_act = store.latest_component_details_all()
-                approvals_by_act = store.latest_approvals_for(act_ids)
-                events_by_act = store.latest_events_for(act_ids)
+                # Process in bounded chunks so large page_revision JSON payloads never accumulate in RAM.
+                chunk_size = 100
+                for start in range(0, len(to_compute), chunk_size):
+                    chunk = to_compute[start : start + chunk_size]
+                    act_ids = [doc["id"] for _, doc, _ in chunk]
+                    work_ids = [details_key(doc) for _, doc, _ in chunk]
+                    pages_by_act = store.latest_pages_for(act_ids)
+                    details_by_work = store.latest_details_for(work_ids)
+                    approvals_by_act = store.latest_approvals_for(act_ids)
+                    events_by_act = store.latest_events_for(act_ids)
 
-                def _build(item: tuple[int, dict, tuple]) -> tuple[int, dict]:
-                    idx, document, stamp = item
-                    doc_id = document["id"]
-                    prefetched = {
-                        "latest": pages_by_act.get(doc_id, {}),
-                        "record": details_by_work.get(details_key(document)),
-                        "component_record": comp_by_act.get(doc_id),
-                        "approvals": approvals_by_act.get(doc_id, []),
-                    }
-                    row = document_summary(
-                        document, prefetched=prefetched, last_event=events_by_act.get(doc_id)
-                    )
-                    clean = {k: v for k, v in row.items() if not k.startswith("_")}
-                    with summary_cache_lock:
-                        summary_cache[doc_id] = (stamp, clean)
-                    return idx, clean
+                    def _build(
+                        item: tuple[int, dict, tuple],
+                        _pages=pages_by_act,
+                        _details=details_by_work,
+                        _approvals=approvals_by_act,
+                        _events=events_by_act,
+                    ) -> tuple[int, dict]:
+                        idx, document, stamp = item
+                        doc_id = document["id"]
+                        prefetched = {
+                            "latest": _pages.get(doc_id, {}),
+                            "record": _details.get(details_key(document)),
+                            "component_record": comp_by_act.get(doc_id),
+                            "approvals": _approvals.get(doc_id, []),
+                        }
+                        row = document_summary(
+                            document, prefetched=prefetched, last_event=_events.get(doc_id)
+                        )
+                        clean = {k: v for k, v in row.items() if not k.startswith("_")}
+                        with summary_cache_lock:
+                            summary_cache[doc_id] = (stamp, clean)
+                        return idx, clean
 
-                if len(to_compute) > 4:
-                    with ThreadPoolExecutor(max_workers=12) as pool:
-                        results = list(pool.map(_build, to_compute))
-                else:
-                    results = [_build(item) for item in to_compute]
-                for idx, clean in results:
-                    rows[idx] = clean
+                    if len(chunk) > 4:
+                        with ThreadPoolExecutor(max_workers=6) as pool:
+                            results = list(pool.map(_build, chunk))
+                    else:
+                        results = [_build(item) for item in chunk]
+                    for idx, clean in results:
+                        rows[idx] = clean
             return rows  # type: ignore[return-value]
 
     SORTS = {

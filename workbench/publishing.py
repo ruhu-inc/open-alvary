@@ -279,56 +279,64 @@ def install(app: FastAPI, store, library, state, relying) -> None:
                     misses.append((act_id, wid, stamp))
 
             if misses:
-                miss_ids = [act_id for act_id, _, _ in misses]
-                miss_works = [wid for _, wid, _ in misses]
-                pages_by_act = store.latest_pages_for(miss_ids)
-                details_by_work = store.latest_details_for(miss_works)
                 comp_by_act = store.latest_component_details_all()
-                approvals_by_act = store.latest_approvals_for(miss_ids)
+                chunk_size = 100
+                for start in range(0, len(misses), chunk_size):
+                    chunk = misses[start : start + chunk_size]
+                    miss_ids = [act_id for act_id, _, _ in chunk]
+                    miss_works = [wid for _, wid, _ in chunk]
+                    pages_by_act = store.latest_pages_for(miss_ids)
+                    details_by_work = store.latest_details_for(miss_works)
+                    approvals_by_act = store.latest_approvals_for(miss_ids)
 
-                def _load_one(item: tuple[str, str, tuple]) -> tuple[str, dict, dict] | None:
-                    act_id, wid, stamp = item
-                    act = library.act(act_id)
-                    if not (act.get("jurisdiction") or ""):
+                    def _load_one(
+                        item: tuple[str, str, tuple],
+                        _pages=pages_by_act,
+                        _details=details_by_work,
+                        _approvals=approvals_by_act,
+                    ) -> tuple[str, dict, dict] | None:
+                        act_id, wid, stamp = item
+                        act = library.act(act_id)
+                        if not (act.get("jurisdiction") or ""):
+                            with pub_cache_lock:
+                                pub_cache[act_id] = (stamp, None)
+                            return None
+                        prefetched = {
+                            "latest": _pages.get(act_id, {}),
+                            "record": _details.get(act.get("work") or act_id),
+                            "component_record": comp_by_act.get(act_id),
+                            "approvals": _approvals.get(act_id, []),
+                        }
+                        now = state(act, prefetched=prefetched)
+                        # Keep only the compact fields standing() needs so large reading/final payloads
+                        # are released immediately and never accumulate across hundreds of documents.
+                        slim_act = {
+                            "id": act_id,
+                            "work": act.get("work"),
+                            "jurisdiction": act.get("jurisdiction"),
+                            "title": act.get("title"),
+                            "text_held": act.get("text_held"),
+                        }
+                        slim_now = {
+                            "head": now.get("head"),
+                            "approved": now.get("approved"),
+                            "component": now.get("component"),
+                            "view": {
+                                "family": (now.get("view") or {}).get("family"),
+                                "kind": (now.get("view") or {}).get("kind"),
+                            },
+                        }
+                        entry = (act_id, slim_act, slim_now)
                         with pub_cache_lock:
-                            pub_cache[act_id] = (stamp, None)
-                        return None
-                    prefetched = {
-                        "latest": pages_by_act.get(act_id, {}),
-                        "record": details_by_work.get(act.get("work") or act_id),
-                        "component_record": comp_by_act.get(act_id),
-                        "approvals": approvals_by_act.get(act_id, []),
-                    }
-                    now = state(act, prefetched=prefetched)
-                    # Keep only the compact fields standing() needs so large reading/final payloads
-                    # are released immediately and never accumulate across hundreds of documents.
-                    slim_act = {
-                        "id": act_id,
-                        "work": act.get("work"),
-                        "jurisdiction": act.get("jurisdiction"),
-                        "title": act.get("title"),
-                        "text_held": act.get("text_held"),
-                    }
-                    slim_now = {
-                        "head": now.get("head"),
-                        "approved": now.get("approved"),
-                        "component": now.get("component"),
-                        "view": {
-                            "family": (now.get("view") or {}).get("family"),
-                            "kind": (now.get("view") or {}).get("kind"),
-                        },
-                    }
-                    entry = (act_id, slim_act, slim_now)
-                    with pub_cache_lock:
-                        pub_cache[act_id] = (stamp, entry)
-                    return entry
+                            pub_cache[act_id] = (stamp, entry)
+                        return entry
 
-                if len(misses) > 4:
-                    with ThreadPoolExecutor(max_workers=12) as pool:
-                        raw_loaded = list(pool.map(_load_one, misses))
-                else:
-                    raw_loaded = [_load_one(item) for item in misses]
-                loaded.extend(item for item in raw_loaded if item is not None)
+                    if len(chunk) > 4:
+                        with ThreadPoolExecutor(max_workers=6) as pool:
+                            raw_loaded = list(pool.map(_load_one, chunk))
+                    else:
+                        raw_loaded = [_load_one(item) for item in chunk]
+                    loaded.extend(item for item in raw_loaded if item is not None)
         approved_main_works: set[str] = set()
         for act_id, act, now in loaded:
             comp = (now.get("component") or {}).get("values") or {}
