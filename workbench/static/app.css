@@ -515,15 +515,19 @@ table.publishing th, table.publishing td { text-align: left; padding: .35rem .5r
   align-items: center;
 }
 
-.component-details-section .field-row {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  margin-bottom: 0.65rem;
-}
-
-.component-details-section .field-row input,
-.component-details-section .field-row select {
-  width: 100%;
-  box-sizing: border-box;
-}
+/* The two parts of the Details form: this document only, then what the whole work shares. Each heads
+   its cards outside them, so the parts read apart from the cards (Identity, Publication...) within. */
+.details-part { margin: 1.4rem .2rem .6rem; }
+.details-part h3 { margin: 0 0 .2rem; font-size: 1.15rem; }
+.details-part > p { margin: 0 0 .5rem; }
+.details-part .details-group { margin-bottom: 0; }
+.component-details .detail-input input[type=number].narrow { width: 6rem; box-sizing: border-box; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: .35rem .5rem; }
+.component-details .detail-input input:not(.narrow), .component-details .detail-input select { width: 100%; box-sizing: border-box; }
+.component-details .detail-input input[hidden] { display: none; }
+.component-details .detail-input > * + * { margin-top: .3rem; }
+.component-details .component-save { display: flex; gap: .5rem; align-items: center; padding: .7rem .4rem 0; border-top: 1px solid var(--line); }
+.component-details .component-save input { flex: 1 1 auto; min-width: 0; }
+.work-parts { display: flex; flex-wrap: wrap; gap: .35rem; margin: 0 0 .25rem; }
+.work-part { font-size: 12px; padding: .1rem .5rem; border-radius: 6px; background: var(--low-bg); color: var(--muted); }
+.work-part.here { background: var(--accent-soft); color: var(--ink); }
+.work-part strong { color: var(--accent); }

@@ -290,7 +290,7 @@ def test_annex_title_guard_and_component_endpoints(tmp_path: Path, monkeypatch):
         headers=headers,
     )
     assert r_bad.status_code == 422
-    assert "Component Details" in (r_bad.json().get("message") or r_bad.json().get("detail") or "")
+    assert "This document only" in (r_bad.json().get("message") or r_bad.json().get("detail") or "")
 
     # Pages guard blocks saving Annex's own page span (59–97) into shared Work publication.pages
     bad_pages_details = {**_valid_rw_details(), "publication.pages": "59–97"}
@@ -300,7 +300,7 @@ def test_annex_title_guard_and_component_endpoints(tmp_path: Path, monkeypatch):
         headers=headers,
     )
     assert r_bad_pages.status_code == 422
-    assert "Component Details" in (r_bad_pages.json().get("message") or r_bad_pages.json().get("detail") or "")
+    assert "This document only" in (r_bad_pages.json().get("message") or r_bad_pages.json().get("detail") or "")
 
     # Saving Level 2 component details independently works & returns revision 1
     r_comp = client.post(

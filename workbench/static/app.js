@@ -1804,73 +1804,111 @@ async function detailsView(actId) {
     return banner;
   })() : null;
   drawGroups();
-  // Section 1: Per-document Component Details (Level 2 — never overwrites shared Work Details).
-  // Initialize inputs from saved `overrides` only (show manifest `defaults` as placeholders), so
-  // saving one field never persists unverified manifest defaults (like cut-off titles or issue spans).
+  // "This document only" (Level 2, the component's own Details) and "Shared by the whole law" (Level
+  // 1, the work's). The first starts from what was saved for this document alone: what the collection
+  // says (a title it may have cut off, its page span) is offered under each field with a "Use" button,
+  // as the other fields' suggestions are, and is never saved unless a reviewer takes it.
   const compInfo = data.component || { revision: 0, values: {}, defaults: {}, overrides: {} };
   const compDefaults = compInfo.defaults || {};
   const compVals = structuredClone(compInfo.overrides || {});
   const compSchema = data.component_schema || { roles: [], status_overrides: [] };
   const currentRole = compVals.component_role || compDefaults.component_role || "main";
-  const compRoleSelect = el("select", { "aria-label": "Component role", disabled: !canEdit,
+  const judgment = data.family === "judgment";
+  const treaty = ["treaty", "regional_instrument"].includes(data.family);
+  const whole = judgment ? "case" : treaty ? "treaty" : ["legislation", "constitution", "bill", "subsidiary_legislation", "executive_instrument"].includes(data.family) ? "law" : null;
+  const mainName = judgment ? "lead judgment" : `main ${whole || "document"}`;
+  const compRoleSelect = el("select", { "aria-label": "Role", disabled: !canEdit,
     on: { change: () => { compVals.component_role = compRoleSelect.value; } } },
     (compSchema.roles.length ? compSchema.roles : [{ value: "main", label: "Main" }, { value: "annex", label: "Annex" }, { value: "opinion", label: "Opinion" }])
       .map((r) => el("option", { value: r.value, text: r.label, selected: currentRole === r.value })));
-  const compOrderInput = el("input", { type: "number", min: "0", "aria-label": "Component order", disabled: !canEdit,
+  const compOrderInput = el("input", { type: "number", min: "0", class: "narrow", "aria-label": "Order in the " + (whole || "work"), disabled: !canEdit,
     placeholder: String(compDefaults.component_order ?? 0),
     value: compVals.component_order !== undefined && compVals.component_order !== null ? String(compVals.component_order) : "",
     on: { input: () => {
       if (compOrderInput.value === "") delete compVals.component_order;
       else compVals.component_order = Number(compOrderInput.value);
     } } });
-  const compTitleInput = el("input", { type: "text", "aria-label": "Component title", disabled: !canEdit,
-    placeholder: compDefaults.component_title ? `Default: ${compDefaults.component_title}` : "e.g. Annex — Grant Agreement, or Opinion — Hon. Justice ...",
+  const compTitleInput = el("input", { type: "text", "aria-label": "Title", disabled: !canEdit,
     value: compVals.component_title || "",
     on: { input: () => { compVals.component_title = compTitleInput.value; } } });
-  const compPagesInput = el("input", { type: "text", "aria-label": "Component pages", disabled: !canEdit,
-    placeholder: compDefaults.component_pages ? `Manifest span: ${compDefaults.component_pages}` : "This component's own Gazette/PDF page range (e.g. 59–97)",
+  const compPagesInput = el("input", { type: "text", "aria-label": "Pages", disabled: !canEdit,
     value: compVals.component_pages || "",
     on: { input: () => { compVals.component_pages = compPagesInput.value; } } });
-  const compUrlInput = el("input", { type: "url", "aria-label": "Component official copy online", disabled: !canEdit,
-    placeholder: compDefaults.official_copy_url ? `Default: ${compDefaults.official_copy_url}` : "Per-document official copy URL (overrides Work URL for this component)",
+  const compUrlInput = el("input", { type: "url", "aria-label": "Official copy online", disabled: !canEdit, placeholder: "https://",
     value: compVals.official_copy_url || "",
     on: { input: () => { compVals.official_copy_url = compUrlInput.value; } } });
-  const compStatusSelect = el("select", { "aria-label": "Component status override", disabled: !canEdit,
-    on: { change: () => { compVals.component_status_override = compStatusSelect.value || null; } } },
-    [el("option", { value: "", text: "Inherit from Work (default)", selected: !compVals.component_status_override }),
-      ...(compSchema.status_overrides || []).map((s) => el("option", { value: s.value, text: s.label, selected: compVals.component_status_override === s.value }))]);
-  const compStatusNoteInput = el("input", { type: "text", "aria-label": "Component status note", disabled: !canEdit,
-    placeholder: "Optional note if this component's status differs from the Main Law",
+  const compStatusNoteInput = el("input", { type: "text", "aria-label": "Why its status differs", disabled: !canEdit,
+    placeholder: `Why it stands apart from the ${mainName}`,
     value: compVals.component_status_note || "",
     on: { input: () => { compVals.component_status_note = compStatusNoteInput.value; } } });
-  const compCommentInput = el("input", { type: "text", "aria-label": "Component save note", disabled: !canEdit,
-    placeholder: "Note for component save (optional)" });
+  const showStatusNote = () => { compStatusNoteInput.hidden = !compVals.component_status_override && !compStatusNoteInput.value; };
+  const compStatusSelect = el("select", { "aria-label": "Status", disabled: !canEdit,
+    on: { change: () => { compVals.component_status_override = compStatusSelect.value || null; showStatusNote(); } } },
+    [el("option", { value: "", text: `Same as the ${mainName}`, selected: !compVals.component_status_override }),
+      ...(compSchema.status_overrides || []).map((s) => el("option", { value: s.value, text: s.label, selected: compVals.component_status_override === s.value }))]);
+  showStatusNote();
+  // What the collection says, under its field, with a button that puts it in the box.
+  const fromCollection = (value, input, key) => {
+    if (value === undefined || value === null || value === "") return null;
+    const shown = String(value);
+    const cut = /…$|\.\.\.$/.test(shown.trim());
+    return el("div", { class: "hint" },
+      el("span", { text: cut ? "From the collection, cut off:" : "From the collection:" }),
+      el("span", { class: "evidence", text: shown }),
+      canEdit ? el("button", { class: "small", text: "Use", on: { click: () => { input.value = shown; compVals[key] = shown; } } }) : null);
+  };
+  const help = (text) => el("div", { class: "muted small", text });
+  const compRow = (label, controls, side = "optional") =>
+    el("div", { class: "detail-row" }, el("label", { text: label }), el("div", { class: "detail-input" }, ...controls),
+      el("span", { class: "muted small", text: side }));
+  const compCommentInput = el("input", { type: "text", "aria-label": "Note for this save", placeholder: "Note for this save (optional)" });
   const saveComponent = async () => {
     const result = await api(`/api/documents/${encodeURIComponent(actId)}/component-details`, {
       method: "POST",
       body: { expected_revision: compInfo.revision || 0, component: compVals, comment: compCommentInput.value },
     });
     if (!result.ok) return toast(message(result));
-    toast("Component details saved (sibling documents untouched)");
+    toast("Saved for this document only");
     if (location.hash === address) detailsView(actId);
   };
-  const ownWorkComp = (data.work_components || []).find((s) => s.id === actId);
+  const workComponents = data.work_components || [];
+  const ownWorkComp = workComponents.find((s) => s.id === actId);
+  const ownLanguage = doc.data.act.language;
   const compRoleLabel = (ownWorkComp && ownWorkComp.display_label)
-    || (currentRole === "annex" ? "Annex" : currentRole === "opinion" ? "Opinion" : "Main Law / Document");
-  const componentSection = el("div", { class: "card details-group component-details-section" },
-    el("h3", {}, "Section 1 — This document (", compRoleLabel, ") ", pill("medium", "Per-document")),
-    el("p", { class: "muted small", text: "Applies ONLY to this document component. Saving here never overwrites the Shared Work Details or invalidates sibling Main Law / Annex approvals." }),
-    el("div", { class: "field-row" }, el("label", { text: "Component role" }), compRoleSelect),
-    el("div", { class: "field-row" }, el("label", { text: "Component order" }), compOrderInput),
-    el("div", { class: "field-row" }, el("label", { text: "Component title" }), compTitleInput),
-    el("div", { class: "field-row" }, el("label", { text: "Component pages" }), compPagesInput),
-    el("div", { class: "field-row" }, el("label", { text: "Official copy online (this document)" }), compUrlInput),
-    el("div", { class: "field-row" }, el("label", { text: "Status override (optional)" }), compStatusSelect),
-    el("div", { class: "field-row" }, el("label", { text: "Status override note" }), compStatusNoteInput),
-    canEdit ? el("p", {}, compCommentInput, " ", el("button", { text: "Save component details", on: { click: saveComponent } })) : null);
-  const workHeaderBanner = el("div", { class: "card details-group work-details-banner" },
-    el("h3", {}, "Section 2 — Shared Work Details ", pill("warn", "Applies to Main Law & all languages / annexes")),
-    el("p", { class: "muted small", text: "Always record the Main Law / Lead Case title, number, and overall Work metadata here — never an Annex title or Annex page range." }));
+    || (currentRole === "annex" ? "Annex" : currentRole === "opinion" ? "Opinion" : "Main document");
+  const componentSection = el("section", { class: "details-part", "aria-labelledby": "this-document-only" },
+    el("h3", { id: "this-document-only", text: "This document only" }),
+    el("p", { class: "muted small", text: `${compRoleLabel}${ownLanguage ? `, ${LANGUAGE_NAMES[ownLanguage] || ownLanguage}` : ""}. Saving here leaves the shared details below, and every other document's approval, as they are.` }),
+    el("div", { class: "card details-group component-details" },
+      compRow("Role", [compRoleSelect], "must be given"),
+      compRow(`Order in the ${whole || "work"}`, [compOrderInput, help(currentRole === "main" ? `The ${mainName} comes first, at 0.` : `After the ${mainName}, which is 0.`)]),
+      compRow("Title", [compTitleInput, fromCollection(compDefaults.component_title, compTitleInput, "component_title")]),
+      compRow("Pages", [compPagesInput, fromCollection(compDefaults.component_pages, compPagesInput, "component_pages")]),
+      compRow("Official copy online", [compUrlInput, compDefaults.official_copy_url
+        ? fromCollection(compDefaults.official_copy_url, compUrlInput, "official_copy_url")
+        : help(`Leave it empty to use the ${mainName}'s own official copy.`)]),
+      compRow("Status", [compStatusSelect, compStatusNoteInput, help(`Choose another only if this document stands apart from the ${mainName}, then say why.`)]),
+      canEdit ? el("div", { class: "component-save" }, el("button", { text: "Save this document", on: { click: saveComponent } }), compCommentInput) : null));
+  // The documents that share the details below: each part of the work by its label, with its languages.
+  const parts = [];
+  for (const item of workComponents) {
+    const last = parts.at(-1);
+    if (last && last.role === item.component_role && last.display === item.display_label) last.items.push(item);
+    else parts.push({ role: item.component_role, display: item.display_label, label: item.component_role === "main" ? mainName[0].toUpperCase() + mainName.slice(1) : item.display_label, items: [item] });
+  }
+  const sharedBy = parts.length > 1 || (parts[0] && parts[0].items.length > 1)
+    ? el("p", { class: "work-parts" }, parts.map((part) => el("span", { class: part.items.some((i) => i.id === actId) ? "work-part here" : "work-part" },
+        el("span", { text: part.label }), " ",
+        part.items.map((i) => [" ", i.id === actId
+          ? el("strong", { text: i.language || "·", title: "This document" })
+          : el("a", { href: `#/doc/${encodeURIComponent(i.id)}/details`, text: i.language || "·", title: i.title })]).flat())))
+    : null;
+  const workHeaderBanner = el("section", { class: "details-part", "aria-labelledby": "shared-details" },
+    el("h3", { id: "shared-details", text: whole ? `Shared by the whole ${whole}` : "Shared by all its documents" }),
+    el("p", { class: "muted small", text: judgment
+      ? "Give the case's own name, number and court here, as the lead judgment prints them, never an opinion's." + (sharedBy ? " Every document below shares them:" : "")
+      : `Give the ${mainName}'s own title, number and pages here, never an annex's.` + (sharedBy ? " Every document below shares them:" : "") }),
+    sharedBy);
   const history = data.history.length ? el("div", { class: "card" }, el("h3", { text: "Details record" }),
     el("ul", {}, data.history.map((h) => el("li", { text: `${h.at.slice(0, 16).replace("T", " ")} · revision ${h.revision} · ${h.status} by ${h.author}${h.comment ? ` — ${h.comment}` : ""}` })))) : null;
   main(

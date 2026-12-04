@@ -1686,6 +1686,7 @@ def create_app(
                 related[work] = document_of(work, act.get("language"))
         return {
             "standard": view_schema(view),
+            "family": view["family"],
             "document_type": view["kind"],
             "place": view["place"].model_dump(),
             "record": current_details(record, view),
@@ -1774,8 +1775,8 @@ def create_app(
             if bad_fields:
                 raise HTTPException(
                     422,
-                    f"Shared Work {', '.join(bad_fields)} cannot start with 'Annex', 'Annexe', or 'Umugereka' "
-                    "when a Main Law exists in this Work. Edit 'This document (Component Details)' instead.",
+                    f"The shared {', '.join(bad_fields)} cannot start with 'Annex', 'Annexe' or 'Umugereka' "
+                    "when the work has a main law. Give this document's own title under 'This document only' instead.",
                 )
             # Guard against saving an annex's own page span into Shared Work `publication.pages`.
             own_comp = review.component_info(act, store.latest_component_details(act_id))["values"]
@@ -1797,8 +1798,8 @@ def create_app(
                 if main_pages and submitted_pages not in main_pages:
                     raise HTTPException(
                         422,
-                        f"Shared Work Pages ({given.get('publication.pages')}) matches this component's own page span "
-                        "rather than the Main Law's. Record this component's pages in 'Section 1 — This document (Component Details)' instead.",
+                        f"The shared Pages ({given.get('publication.pages')}) are this document's own, not the main "
+                        "law's. Give this document's own pages under 'This document only' instead.",
                     )
         component_payload = None
         if "component" in body and body["component"] is not None:
