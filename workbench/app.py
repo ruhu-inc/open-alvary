@@ -619,9 +619,7 @@ def create_app(
 
     _UNSET = object()
 
-    def document_summary(
-        document: dict, *, prefetched: dict | None = None, last_event=_UNSET
-    ) -> dict:
+    def document_summary(document: dict, *, prefetched: dict | None = None, last_event=_UNSET) -> dict:
         now = state(library.act(document["id"]), prefetched=prefetched)
         reading, latest, ready, head = now["reading"], now["latest"], now["readiness"], now["head"]
         if last_event is _UNSET:
@@ -707,10 +705,43 @@ def create_app(
             }
         )
 
+    def in_batches(documents: list[dict], build, *, events: bool = False) -> list:
+        """build(document, prefetched, last_event) for each document, in order. Their pages, Details,
+        component Details, approvals (and, with events, latest audit events) are read a hundred
+        documents at a time in a few queries, and six are built at once: a list of many documents on a
+        fresh instance would otherwise read each one by one and run past the request timeout. Chunks
+        keep no more than a hundred documents' pages in memory."""
+        if not documents:
+            return []
+        components = store.latest_component_details_all()
+        out: list = []
+        for start in range(0, len(documents), 100):
+            chunk = documents[start : start + 100]
+            ids = [document["id"] for document in chunk]
+            pages = store.latest_pages_for(ids)
+            records = store.latest_details_for([details_key(document) for document in chunk])
+            approvals = store.latest_approvals_for(ids)
+            last_events = store.latest_events_for(ids) if events else {}
+
+            def one(document: dict, pages=pages, records=records, approvals=approvals, last=last_events):
+                prefetched = {
+                    "latest": pages.get(document["id"], {}),
+                    "record": records.get(details_key(document)),
+                    "component_record": components.get(document["id"]),
+                    "approvals": approvals.get(document["id"], []),
+                }
+                return build(document, prefetched, last.get(document["id"]))
+
+            if len(chunk) > 4:
+                with ThreadPoolExecutor(max_workers=6) as pool:
+                    out.extend(pool.map(one, chunk))
+            else:
+                out.extend(one(document) for document in chunk)
+        return out
+
     # Each worked-on document's summary, kept until its latest event or details revision changes.
     summary_cache: dict[str, tuple[tuple, dict]] = {}
     summary_lock = threading.Lock()
-    summary_cache_lock = threading.Lock()
 
     def summaries() -> list[dict]:
         with summary_lock:
@@ -726,55 +757,20 @@ def create_app(
                 if stamp == (None, None, None) and document.get("page_count") is not None:
                     rows[idx] = untouched(document)
                     continue
-                with summary_cache_lock:
-                    cached = summary_cache.get(doc_id)
+                cached = summary_cache.get(doc_id)
                 if cached is not None and cached[0] == stamp and stamp != (None, None, None):
                     rows[idx] = cached[1]
                 else:
                     to_compute.append((idx, document, stamp))
-            if to_compute:
-                comp_by_act = store.latest_component_details_all()
-                # Process in bounded chunks so large page_revision JSON payloads never accumulate in RAM.
-                chunk_size = 100
-                for start in range(0, len(to_compute), chunk_size):
-                    chunk = to_compute[start : start + chunk_size]
-                    act_ids = [doc["id"] for _, doc, _ in chunk]
-                    work_ids = [details_key(doc) for _, doc, _ in chunk]
-                    pages_by_act = store.latest_pages_for(act_ids)
-                    details_by_work = store.latest_details_for(work_ids)
-                    approvals_by_act = store.latest_approvals_for(act_ids)
-                    events_by_act = store.latest_events_for(act_ids)
 
-                    def _build(
-                        item: tuple[int, dict, tuple],
-                        _pages=pages_by_act,
-                        _details=details_by_work,
-                        _approvals=approvals_by_act,
-                        _events=events_by_act,
-                    ) -> tuple[int, dict]:
-                        idx, document, stamp = item
-                        doc_id = document["id"]
-                        prefetched = {
-                            "latest": _pages.get(doc_id, {}),
-                            "record": _details.get(details_key(document)),
-                            "component_record": comp_by_act.get(doc_id),
-                            "approvals": _approvals.get(doc_id, []),
-                        }
-                        row = document_summary(
-                            document, prefetched=prefetched, last_event=_events.get(doc_id)
-                        )
-                        clean = {k: v for k, v in row.items() if not k.startswith("_")}
-                        with summary_cache_lock:
-                            summary_cache[doc_id] = (stamp, clean)
-                        return idx, clean
+            def build(document: dict, prefetched: dict, last_event) -> dict:
+                row = document_summary(document, prefetched=prefetched, last_event=last_event)
+                return {k: v for k, v in row.items() if not k.startswith("_")}
 
-                    if len(chunk) > 4:
-                        with ThreadPoolExecutor(max_workers=6) as pool:
-                            results = list(pool.map(_build, chunk))
-                    else:
-                        results = [_build(item) for item in chunk]
-                    for idx, clean in results:
-                        rows[idx] = clean
+            built_rows = in_batches([document for _, document, _ in to_compute], build, events=True)
+            for (idx, document, stamp), clean in zip(to_compute, built_rows, strict=True):
+                summary_cache[document["id"]] = (stamp, clean)
+                rows[idx] = clean
             return rows  # type: ignore[return-value]
 
     SORTS = {
@@ -845,27 +841,50 @@ def create_app(
 
     # Each worked-on document's page tasks, kept until its latest event or details revision changes.
     task_cache: dict[str, tuple[tuple, list[dict]]] = {}
+    task_lock = threading.Lock()
+
+    def page_tasks_of(documents: list[dict]) -> list[dict]:
+        """Every document's page tasks (or, untouched, its place as not started), the worked-on ones
+        built in batches and kept until they change. One request builds at a time; another waits and
+        then finds them kept."""
+        with task_lock:
+            activity, saved = store.activity_stamps(), store.detail_stamps()
+            components, began = store.component_detail_stamps(), store.activity_began()
+            per_document: list[list[dict]] = []
+            to_build: list[tuple[int, dict, tuple]] = []
+            for index, document in enumerate(documents):
+                doc_id = document["id"]
+                stamp = (activity.get(doc_id), saved.get(details_key(document)), components.get(doc_id))
+                if stamp == (None, None, None) and document.get("page_count") is not None:
+                    per_document.append([queue.not_started({**document, **listed(document)})])
+                    continue
+                cached = task_cache.get(doc_id)
+                if cached is not None and cached[0] == stamp and stamp != (None, None, None):
+                    per_document.append(cached[1])
+                else:
+                    per_document.append([])
+                    to_build.append((index, document, stamp))
+
+            def build(document: dict, prefetched: dict, _last_event) -> list[dict]:
+                now = state(library.act(document["id"]), prefetched=prefetched)
+                found = queue.page_tasks(
+                    listed(document), now["readiness"], now["latest"], began.get(document["id"])
+                )
+                started = (activity.get(document["id"]), saved.get(details_key(document))) != (None, None)
+                return [{**t, "started": started} for t in found]
+
+            found_all = in_batches([document for _, document, _ in to_build], build)
+            for (index, document, stamp), found in zip(to_build, found_all, strict=True):
+                task_cache[document["id"]] = (stamp, found)
+                per_document[index] = found
+            return [t for found in per_document for t in found]
 
     @app.get("/api/queue")
     def work_queue(request: Request, kind: str = "", offset: int = 0, limit: int = 100):
         """The work waiting across documents (workbench.queue): pages to review, flags to resolve and
         proposals to review, each with its document, kind, priority and age; optionally of one kind."""
         auth.current(request, store)
-        activity, saved, began = store.activity_stamps(), store.detail_stamps(), store.activity_began()
-        tasks = []
-        for document in library.documents():
-            stamp = (activity.get(document["id"]), saved.get(details_key(document)))
-            if stamp == (None, None) and document.get("page_count") is not None:
-                tasks.append(queue.not_started({**document, **listed(document)}))
-                continue
-            cached = task_cache.get(document["id"])
-            if cached is None or cached[0] != stamp or stamp == (None, None):
-                now = state(library.act(document["id"]))
-                found = queue.page_tasks(
-                    listed(document), now["readiness"], now["latest"], began.get(document["id"])
-                )
-                cached = task_cache[document["id"]] = (stamp, found)
-            tasks += [{**t, "started": stamp != (None, None)} for t in cached[1]]
+        tasks = page_tasks_of(library.documents())
 
         def document_of(act_id: str) -> dict:
             return listed(library.listed(act_id)) if library.has(act_id) else {"id": act_id, "title": act_id}
@@ -1762,9 +1781,16 @@ def create_app(
             own_comp = review.component_info(act, store.latest_component_details(act_id))["values"]
             submitted_pages = re.sub(r"\s+", "", str(given.get("publication.pages") or "")).replace("-", "–")
             own_pages = re.sub(r"\s+", "", str(own_comp.get("component_pages") or "")).replace("-", "–")
-            if own_comp.get("component_role") != "main" and submitted_pages and own_pages and submitted_pages == own_pages:
+            if (
+                own_comp.get("component_role") != "main"
+                and submitted_pages
+                and own_pages
+                and submitted_pages == own_pages
+            ):
                 main_pages = {
-                    re.sub(r"\s+", "", str(content.component_defaults(d).get("component_pages") or "")).replace("-", "–")
+                    re.sub(
+                        r"\s+", "", str(content.component_defaults(d).get("component_pages") or "")
+                    ).replace("-", "–")
                     for d in work_documents(details_key(act))
                     if content.component_defaults(d).get("component_role") == "main"
                 } - {""}
