@@ -297,9 +297,7 @@ class Review:
         readiness = content.readiness(reading, latest, content.details_state(record, view["missing"]))
         policy = routing.load_policy()
         built = (
-            publication.build(
-                publication.as_confirmed(document, self.store, record=record), final, reading
-            )
+            publication.build(publication.as_confirmed(document, self.store, record=record), final, reading)
             if text or policy
             else None
         )

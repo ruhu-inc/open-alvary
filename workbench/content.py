@@ -1245,9 +1245,7 @@ def component_defaults(act: dict) -> dict:
                 suffix = act_id[len(work) :].lstrip("-") if work and act_id.startswith(work) else ""
                 if suffix:
                     pretty = " ".join(
-                        ("Hon." if w.lower() == "hon" else w.capitalize())
-                        for w in suffix.split("-")
-                        if w
+                        ("Hon." if w.lower() == "hon" else w.capitalize()) for w in suffix.split("-") if w
                     )
                     title_val = f"Opinion — {pretty}"
                 else:

@@ -300,7 +300,9 @@ def test_annex_title_guard_and_component_endpoints(tmp_path: Path, monkeypatch):
         headers=headers,
     )
     assert r_bad_pages.status_code == 422
-    assert "This document only" in (r_bad_pages.json().get("message") or r_bad_pages.json().get("detail") or "")
+    assert "This document only" in (
+        r_bad_pages.json().get("message") or r_bad_pages.json().get("detail") or ""
+    )
 
     # Saving Level 2 component details independently works & returns revision 1
     r_comp = client.post(
@@ -654,8 +656,13 @@ def test_nicn_opt_in_skip_duplicates_uses_word_counter_without_crashing(monkeypa
     """Verify prepare_items(..., skip_duplicates=True) passes Counter objects to same_text()."""
     from collections import Counter
 
-    assert nicn.same_text(Counter(["judgment", "2026", "award"]), Counter(["judgment", "2026", "award"])) is True
-    assert nicn.same_text(Counter(["judgment", "2026", "award"]), Counter(["ruling", "2026", "dismissed"])) is False
+    assert (
+        nicn.same_text(Counter(["judgment", "2026", "award"]), Counter(["judgment", "2026", "award"])) is True
+    )
+    assert (
+        nicn.same_text(Counter(["judgment", "2026", "award"]), Counter(["ruling", "2026", "dismissed"]))
+        is False
+    )
 
     class _FakeCollection:
         def __init__(self):
@@ -693,7 +700,11 @@ def test_nicn_opt_in_skip_duplicates_uses_word_counter_without_crashing(monkeypa
         text = "In the National Industrial Court 2026 judgment entered for claimant."
         if item_id == "nicn:10705":
             text = "Completely different ruling 2026 dismissing preliminary objection."
-        return ({"id": doc_id, "type": "judgment"}, {"pages": [{"page": 1, "text": text}]}, {"sha256": record["sha256"]}), None
+        return (
+            {"id": doc_id, "type": "judgment"},
+            {"pages": [{"page": 1, "text": text}]},
+            {"sha256": record["sha256"]},
+        ), None
 
     monkeypatch.setattr(nicn, "prepare_page", fake_prepare_page)
     col = _FakeCollection()
@@ -708,4 +719,3 @@ def test_nicn_opt_in_skip_duplicates_uses_word_counter_without_crashing(monkeypa
     assert counts["prepared"] == 2
     assert counts["skipped_duplicate"] == 1
     assert col.written == ["ng-nicn-la-497-2020-2026-01-08", "ng-nicn-la-497-2020-2026-01-08-r10705"]
-
