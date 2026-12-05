@@ -480,6 +480,7 @@ async function loadMe() {
     result.data.agents ? el("a", { class: "nav-link", href: "#/agents", text: "Agents" }) : "",
     result.data.access ? el("a", { class: "nav-link", href: "#/access", text: "Access" }) : "",
     result.data.operators ? el("a", { class: "nav-link", href: "#/operators", text: "Operators" }) : "",
+    result.data.reader_reports ? el("a", { class: "nav-link", href: "#/reports", text: "Reader reports" }) : "",
     result.data.traffic ? el("a", { class: "nav-link", href: "#/traffic", text: "Traffic" }) : "",
     result.data.publishing ? el("a", { class: "nav-link", href: "#/publishing", text: "Publishing" }) : "",
     el("span", { class: "who-name", text: result.data.name, title: `${result.data.email} · ${result.data.roles.join(", ")}` }),
@@ -758,7 +759,7 @@ async function dashboard() {
     remember("q", search.value); remember("type", typeSelect.value); remember("language", languageSelect.value); remember("status", statusSelect.value); remember("sort", sortSelect.value);
     const params = new URLSearchParams({ q: search.value.trim(), type: typeSelect.value, language: languageSelect.value, status: statusSelect.value, sort: sortSelect.value, offset: String(offset), limit: String(PAGE) });
     const ticket = ++asked;
-    const { data: page } = await api(`/api/documents?${params}`);
+    const [{ data: page }, reported] = await Promise.all([api(`/api/documents?${params}`), readerReportCounts()]);
     if (ticket !== asked) return; // a later search has been asked since
     cards.replaceChildren(...(page.documents.length ? page.documents.map((d) => {
       const pct = d.pages ? Math.round((100 * d.checked) / d.pages) : 0;
@@ -766,7 +767,7 @@ async function dashboard() {
         el("div", { class: "doc-meta" }, el("span", { class: "type", text: TYPE_LABEL[d.type] || d.type.replace(/_/g, " ") }), d.year ? el("span", { text: String(d.year) }) : null, d.language ? el("span", { text: d.language.toUpperCase() }) : null, d.jurisdiction ? el("span", { text: d.jurisdiction.toUpperCase() }) : null),
         el("strong", { class: "doc-title", text: d.title }),
         meter(pct),
-        el("div", { class: "doc-foot" }, el("span", { class: "muted", text: d.text_held ? "Details only: text held" : `${d.checked} / ${d.pages} pages checked` }), pill(STATUS_CLASS[d.status] || "medium", d.status), d.open_high ? pill("high", `${d.open_high} high`) : null, d.publication ? pill(...PUBLICATION_PILL[d.publication]) : null),
+        el("div", { class: "doc-foot" }, el("span", { class: "muted", text: d.text_held ? "Details only: text held" : `${d.checked} / ${d.pages} pages checked` }), pill(STATUS_CLASS[d.status] || "medium", d.status), d.open_high ? pill("high", `${d.open_high} high`) : null, d.publication ? pill(...PUBLICATION_PILL[d.publication]) : null, reported[d.id] ? pill("warn", `⚑ ${reported[d.id]} reader ${reported[d.id] === 1 ? "report" : "reports"}`) : null),
         el("div", { class: "muted small", text: d.last ? `Last activity: ${operatorName(d.last.actor)}, ${ago(d.last.at)}` : "No review activity yet" }));
     }) : [el("p", { class: "muted", text: "No documents match." })]));
     const last = Math.min(page.offset + page.documents.length, page.total);
@@ -2810,6 +2811,7 @@ async function pageView(actId, pageNumber) {
   app.dirty = false;
   setCrumbs(el("a", { href: "#/", text: "Documents" }), el("a", { href: `#/doc/${encodeURIComponent(actId)}`, text: detail.act.title }), `Page ${pageNumber}`);
   renderPage(view);
+  showReportedWords();
 }
 
 // Every edit counts (view.edits), so a save can tell whether the page changed while it was being sent.
@@ -4147,7 +4149,7 @@ async function route() {
   const { parts } = parseHash(location.hash);
   if (!location.hash.includes("/page/") || !document.querySelector(".review")) main(el("div", { class: "loading" }, el("span", { class: "spinner" }), "Loading…"));
   for (const link of document.querySelectorAll("#who .nav-link")) {
-    const section = ["access", "operators", "agents", "traffic", "queue", "publishing"].includes(parts[0]) ? `#/${parts[0]}` : "#/";
+    const section = ["access", "operators", "agents", "reports", "traffic", "queue", "publishing"].includes(parts[0]) ? `#/${parts[0]}` : "#/";
     link.classList.toggle("on", link.hash === section);
   }
   try {
@@ -4165,6 +4167,8 @@ async function route() {
     if (parts[0] === "access" && app.me.access) return await accessView(parts.slice(1));
     if (parts[0] === "operators" && app.me.operators) return await agentsOperatorsView();
     if (parts[0] === "agents" && app.me.agents) return await agentsView();
+    if (parts[0] === "reports" && parts[1] && app.me.reader_reports) return await readerReportView(parts[1]);
+    if (parts[0] === "reports" && app.me.reader_reports) return await readerReportsView();
     if (parts[0] === "traffic" && app.me.traffic) return await trafficView();
     if (parts[0] === "publishing" && app.me.publishing) return await publishingView();
     return await dashboard();

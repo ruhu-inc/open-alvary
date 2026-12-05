@@ -538,3 +538,11 @@ table.publishing th, table.publishing td { text-align: left; padding: .35rem .5r
 .subjects .chip.free { border-style: dashed; }
 .subjects .chip button { padding: 0 4px; line-height: 1; }
 .subjects select { max-width: 100%; }
+
+/* Reader reports (reports.js) */
+.reported-quote { font-family: Georgia, "Times New Roman", serif; }
+.reported-spot { border: 1px solid var(--line); border-radius: 8px; padding: .75rem 1rem; margin: .75rem 0; }
+.reported-head { display: flex; justify-content: space-between; gap: .5rem; flex-wrap: wrap; }
+.reported-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .5rem; }
+.reported-banner { border-left: 4px solid var(--medium); }
+.reader-reports td { vertical-align: top; }

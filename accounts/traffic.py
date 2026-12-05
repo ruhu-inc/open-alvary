@@ -24,6 +24,9 @@ SERIES = (
     ("texts", "records", "texts"),
     ("downloads", "downloads", None),
     ("bots", "bots", None),
+    ("citations", "citations", "copied"),
+    ("reports", "reports", "taken"),
+    ("report_networks", "reports", "networks"),
 )
 LISTS = {
     "landing": "arrivals",
@@ -36,6 +39,9 @@ LISTS = {
     "downloads": "downloads",
     "bots": "bots",
     "lost": "lost",
+    "cited_country": "citations.jurisdiction",
+    "report_outcomes": "reports",
+    "report_reasons": "reports.reason",
 }
 
 
@@ -114,6 +120,16 @@ def report(engine: Engine, namespace: PolicyNamespace, days: int = 30, today: da
             **span,
         )[0]
 
+        # What people with accounts said describes them and where they mainly work: totals only, each on its
+        # own, never beside their usage.
+        about = {
+            column: rows(
+                f"SELECT coalesce({column}, 'not_said') AS label, count(*) AS count FROM {people}"
+                f" WHERE state <> 'closed' GROUP BY 1 ORDER BY 2 DESC, 1"
+            )
+            for column in ("describes", "works_in")
+        }
+
     sums = {name: sum(line[name] for line in daily) for name, _, _ in SERIES}
     return {
         "days": days,
@@ -127,5 +143,11 @@ def report(engine: Engine, namespace: PolicyNamespace, days: int = 30, today: da
             "computed_at": top[0]["computed_at"].isoformat() if top else None,
             "items": [{"source_id": row["source_id"], "views": int(row["views"])} for row in top],
         },
-        "developers": {name: int(value) for name, value in developers.items()},
+        "developers": {
+            **{name: int(value) for name, value in developers.items()},
+            "about": {
+                column: [{"label": row["label"], "count": int(row["count"])} for row in found]
+                for column, found in about.items()
+            },
+        },
     }

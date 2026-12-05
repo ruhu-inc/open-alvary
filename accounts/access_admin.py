@@ -165,7 +165,7 @@ class AccessAdmin:
                 conn,
                 self._t(conn, "person"),
                 where,
-                "x.id, x.email, x.display_name, x.state, x.created_at, x.closed_at",
+                "x.id, x.email, x.display_name, x.describes, x.works_in, x.state, x.created_at, x.closed_at",
                 "coalesce((SELECT jsonb_agg(jsonb_build_object('id', o.id, 'name', o.name, 'role', m.role)"
                 f" ORDER BY m.joined_at) FROM {self._t(conn, 'membership')} m"
                 f" JOIN {self._t(conn, 'organisation')} o ON o.id = m.organisation_id"

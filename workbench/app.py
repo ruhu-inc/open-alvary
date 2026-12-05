@@ -55,6 +55,7 @@ from workbench import (
 from workbench import audit as audit_mod
 from workbench import operators as operators_section
 from workbench import publishing as publishing_section
+from workbench import reader_reports as reader_reports_section
 from workbench import traffic as traffic_section
 from workbench.review import Review, blind, status_research_pending, to_do
 from workbench.store import (
@@ -263,6 +264,7 @@ def create_app(
             "csrf": who["csrf"],
             "access": access is not None and relying is not None and access_section.ROLE in person["roles"],
             "traffic": access is not None and traffic_section.ROLE in person["roles"],
+            "reader_reports": access is not None and reader_reports_section.may_see(person),
             "operators": relying is not None and operators_section.ROLE in person["roles"],
             "publishing": bool(person["roles"] & publishing_section.READERS),
             # Many agents at once (docs: multi-agent-review-design): whether works are claimed, whether
@@ -2638,6 +2640,7 @@ def create_app(
     privileged.install(app, store, relying)
     access_section.install(app, store, access, relying)
     traffic_section.install(app, store, access)
+    reader_reports_section.install(app, store, library, access)
     operators_section.install(app, store, relying)
     publishing_section.install(app, store, library, state, relying)
 

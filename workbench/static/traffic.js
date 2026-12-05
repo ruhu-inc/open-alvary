@@ -4,6 +4,25 @@
 // operators with the admin role. el, api, main, setCrumbs and message are in app.js. No inline handlers.
 
 const TRAFFIC_RANGES = [7, 30, 90, 365];
+const REPORT_REASONS = {
+  text_missing: "The text is missing",
+  different_law: "The text is for a different law",
+  status_wrong: "Dates or legal status are wrong",
+  details_wrong: "The title or other details are wrong",
+  words_wrong: "Words or numbers are wrong",
+  missing_here: "Something is missing here",
+  layout_broken: "The layout is broken here",
+};
+const REPORT_OUTCOMES = {
+  repeat: "Repeated the same report",
+  over_limit: "Over one network's daily limit",
+  capped: "Over the daily limit for everyone",
+  no_ticket: "Page out of date or no ticket",
+  not_in_text: "Words not in the text",
+  not_a_page: "Not sent from the record page",
+  no_network: "Network could not be told",
+  invalid: "Not a valid report",
+};
 let trafficDays = 30;
 
 const trafficNumber = (value) => value.toLocaleString("en-GB");
@@ -136,7 +155,9 @@ async function trafficView() {
       trafficTile("Records opened", trafficNumber(totals.records)),
       trafficTile("Texts read", trafficNumber(totals.texts)),
       trafficTile("Release downloads", trafficNumber(totals.downloads)),
-      trafficTile("Automated requests", trafficNumber(totals.bots), "not counted above")),
+      trafficTile("Automated requests", trafficNumber(totals.bots), "not counted above"),
+      trafficTile("Citations copied", trafficNumber(totals.citations), "times, not people"),
+      trafficTile("Reader reports", trafficNumber(totals.reports), `from ${trafficNumber(totals.report_networks)} networks · ${trafficNumber(lists.report_outcomes.filter((row) => !["taken", "networks"].includes(row.label)).reduce((sum, row) => sum + row.count, 0))} refused`)),
     el("div", { class: "traffic-grid-cards" },
       trafficLine("Page arrivals per day", daily, "arrivals"),
       trafficLine("Searches per day", daily, "searches"),
@@ -150,6 +171,9 @@ async function trafficView() {
       trafficList("Searches, by the country chosen", lists.searched_country, trafficCountry),
       trafficList("Search result opened, by position", lists.opened_position, (label) => `Result ${label}`),
       trafficList("Release downloads, by country and kind", lists.downloads),
+      trafficList("Reader reports, by reason", lists.report_reasons, (label) => REPORT_REASONS[label] || label),
+      trafficList("Reports not taken, by why", lists.report_outcomes.filter((row) => !["taken", "networks"].includes(row.label)), (label) => REPORT_OUTCOMES[label] || label),
+      trafficList("Citations copied, by the record's country", lists.cited_country, trafficCountry),
       trafficList("Automated clients", lists.bots, (label) => label.replace(/^ai:/, "AI: ").replace(/^search:/, "Search: ").replace(/^monitor:/, "Monitor: ").replace(/^other$/, "Other programs"))),
     el("div", { class: "card" },
       el("h3", { text: `Most opened records, last ${top.window === "7d" ? "7" : "30"} days` }),
@@ -168,7 +192,10 @@ async function trafficView() {
         trafficTile("Keys and apps active", trafficNumber(developers.credentials_week), "in the last 7 days"),
         trafficTile("API requests", trafficNumber(developers.requests_rest), "in this period"),
         trafficTile("MCP requests", trafficNumber(developers.requests_mcp), "in this period"),
-        trafficTile("Bulk requests", trafficNumber(developers.requests_bulk), "in this period"))),
+        trafficTile("Bulk requests", trafficNumber(developers.requests_bulk), "in this period")),
+      el("div", { class: "traffic-grid-cards" },
+        trafficList("What best describes them, as they said", developers.about.describes, describesLabel),
+        trafficList("Where they mainly work, as they said", developers.about.works_in, worksInLabel))),
     el("details", { class: "card" }, el("summary", { text: "Day by day" }),
       el("div", { class: "traffic-wide" }, el("table", { class: "list" },
         el("thead", {}, el("tr", {}, ["Day", "Arrivals", ...(totals.visitors ? ["Visitors"] : []), "Searches", "Found nothing", "Records", "Texts", "Downloads", "Automated"].map((name) => el("th", { text: name })))),

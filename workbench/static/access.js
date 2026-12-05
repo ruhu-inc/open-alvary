@@ -23,6 +23,8 @@ const accessPersonRow = (p) => el("tr", {},
   el("td", {}, p.organisations.length
     ? p.organisations.flatMap((o, i) => [i ? ", " : "", accessOrganisation(o), ` (${o.role})`])
     : "None yet"),
+  el("td", { text: p.describes ? describesLabel(p.describes) : "—" }),
+  el("td", { text: p.works_in ? worksInLabel(p.works_in) : "—" }),
   el("td", { text: day(p.created_at) }),
   el("td", {}, pill(p.state === "active" ? "ok" : "warn", p.state)));
 
@@ -76,7 +78,7 @@ async function accessView(parts) {
     accessList("Organisations", "/api/access/organisations", "Organisation name or ID, or a member's email",
       ["Organisation", "Type", "Country", "Owner", "Registered", "Status", "Plan"], accessOrganisationRow),
     accessList("People", "/api/access/people", "Name, email or ID",
-      ["Name", "Email", "Organisations", "Joined", "Status"], accessPersonRow),
+      ["Name", "Email", "Organisations", "Describes them", "Works in", "Joined", "Status"], accessPersonRow),
   ]);
   if (turn !== app.turn) return;
   const credential = el("input", { type: "text", autocomplete: "off", placeholder: "The leaked key, its ID, or a grt_… app ID" });
