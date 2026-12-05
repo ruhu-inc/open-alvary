@@ -38,7 +38,7 @@ import sys
 from collections.abc import Callable
 from datetime import UTC, datetime
 
-from ingestion import corpus_store, polite, rwanda
+from ingestion import corpus_store, polite, registry, rwanda
 
 OLE = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"  # an old Word document (and other Office files)
 
@@ -363,7 +363,8 @@ class HttpFailure(Exception):
 
 
 def main() -> int:
-    country = os.environ.get("FETCH_COUNTRY", "ng")
+    # Named and enabled (ingestion.registry), never assumed: each execution names its country.
+    country = registry.require(os.environ.get("FETCH_COUNTRY"), "fetch")
     task = int(os.environ.get("CLOUD_RUN_TASK_INDEX", "0"))
     tasks = int(os.environ.get("CLOUD_RUN_TASK_COUNT", "1"))
     store = corpus_store.open_store()

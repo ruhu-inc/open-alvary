@@ -22,7 +22,7 @@ import tempfile
 from io import BytesIO
 from pathlib import Path
 
-from ingestion import corpus_store, gazette_layout, ruled_tables
+from ingestion import corpus_store, gazette_layout, registry, ruled_tables
 from ingestion.sync import now, stamp
 
 FOLDERS = {"layout": "docai", "ocr": "ocr"}
@@ -257,6 +257,7 @@ def share(items: list, task: int, tasks: int) -> list:
 
 def run(kind: str, country: str, task: int, tasks: int, log=print) -> int:
     """One task of the scan-reader job for a collection read here (scan_job, SCAN_COUNTRY)."""
+    registry.require(country, "read")
     store = corpus_store.open_store()
     if kind == "survey":
         mine = share(stored_files(store, country), task, tasks)
@@ -327,6 +328,7 @@ def main(argv=None) -> int:
         "--skip", type=Path, help="JSON: copies not to read, by sha256, each with the copy read"
     )
     args = parser.parse_args(argv)
+    registry.require(args.country, "read")
     store = corpus_store.open_store()
     if args.command == "summary":
         print(json.dumps(summary(store, args.country), indent=1))

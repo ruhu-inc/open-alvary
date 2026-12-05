@@ -134,3 +134,141 @@ def test_a_check_is_kept_where_only_a_pages_flags_changed_and_none_serious_is_ne
     assert kept["revision"] == 2 and kept["author"] == "rev@example.org" and kept["resolutions"] == {}
     assert kept["reading_sha256"] == content.reading_sha256(after["pages"][0])
     assert impact.carry_unchanged(store, previous, library)["carried"] == {}  # its check stands now
+
+
+# --- the gate before a switch (docs/architecture/multi-country-ingestion-design.md, 4.4) -------------
+
+
+def _checked(store, pages):
+    for page in pages:
+        store.save_page(ACT, page["page"], 0, "rev@example.org", reading_sha256=content.reading_sha256(page),
+                        units=[], status="checked", resolutions={}, comment="")  # fmt: skip
+
+
+def test_the_gate_passes_a_copy_that_reads_the_same_and_refuses_a_changed_page_unless_allowed(tmp_path):
+    old, same, changed = tmp_path / "old", tmp_path / "same", tmp_path / "changed"
+    for folder in (old, same, changed):
+        folder.mkdir()
+    before = reading()
+    after = json.loads(json.dumps(before))
+    after["pages"][1]["nodes"][0]["text"] = "2. Short title."
+    (old / f"{ACT}.reading.json").write_text(json.dumps(before))
+    (same / f"{ACT}.reading.json").write_text(json.dumps(before))
+    (changed / f"{ACT}.reading.json").write_text(json.dumps(after))
+    store = Store(connect(f"sqlite:///{tmp_path / 'workbench.db'}"))
+    _checked(store, before["pages"])
+    current = content.Library(old)
+    assert impact.gate(store, current, content.Library(same), registry())["passes"]
+    refused = impact.gate(store, current, content.Library(changed), registry())
+    assert not refused["passes"]
+    assert [(r["kind"], r["id"], r["pages"]) for r in refused["blocking"]] == [
+        ("page_text_changed", ACT, [2])
+    ]
+    allowed = impact.gate(store, current, content.Library(changed), registry(), allow=[ACT])
+    assert allowed["passes"] and allowed["summary"]["allowed by id"] == 1
+
+
+def test_the_gate_names_every_key_a_review_table_holds_that_the_new_copy_loses(tmp_path):
+    """Review of draft 2, C2: keys in tables the first report never read, and work keys inside JSON."""
+    from datetime import UTC, datetime
+
+    from workbench.store import citation_revision
+
+    old, empty = tmp_path / "old", tmp_path / "empty"
+    old.mkdir()
+    empty.mkdir()
+    (old / f"{ACT}.reading.json").write_text(json.dumps(reading()))
+    store = Store(connect(f"sqlite:///{tmp_path / 'workbench.db'}"))
+    with store.engine.begin() as db:
+        db.execute(
+            citation_revision.insert().values(
+                citation_id="cit_1",
+                work="ng-judgment-elsewhere",  # the citing judgment: in neither copy, so not this switch's loss
+                act_id="ng-judgment-elsewhere",
+                revision=0,
+                citation={"cited_work": ACT, "citing_locator": "para_1"},
+                status="confirmed",
+                comment="",
+                author="rev@example.org",
+                created_at=datetime.now(UTC),
+            )
+        )
+    found = impact.gate(store, content.Library(old), content.Library(empty), registry())
+    assert not found["passes"]
+    assert [(r["kind"], r["id"]) for r in found["blocking"]] == [("key_lost", ACT)]
+    assert "citation_revision.citation.cited_work" in found["blocking"][0]["why"]
+
+
+def test_every_review_table_that_holds_an_id_is_read_by_the_gate():
+    """A table added to workbench.store with a document or work key must be added to impact.KEY_COLUMNS."""
+    from workbench import store as tables
+
+    keyed = {
+        table.name
+        for table in tables.metadata.sorted_tables
+        if {"act_id", "work", "work_id", "document_id", "target_work"} & set(table.c.keys())
+    }
+    read = {table.name for table, _ in impact.KEY_COLUMNS.values()}
+    assert keyed == read
+
+
+def test_the_manifests_are_copied_before_a_switch():
+    class Bucket:
+        def __init__(self):
+            self.objects = {"collections-2026-11-16-n/rw/manifest.json": b'{"documents": []}'}
+
+        def get(self, name):
+            return self.objects[name]
+
+        def put(self, name, data, content_type, replace=False):
+            self.objects[name] = data
+            return True
+
+    class Library:
+        collections = [
+            ({"_remote": {"bucket": "b", "prefix": "collections-2026-11-16-n/rw/"}}, None),
+            ({"documents": []}, None),  # a local collection: nothing to copy
+        ]
+
+    bucket = Bucket()
+    from datetime import UTC, datetime
+
+    names = impact.snapshot_manifests(Library(), bucket, at=datetime(2026, 12, 5, 12, tzinfo=UTC))
+    assert names == ["work/rw/manifests/2026-12-05T120000Z-collections-2026-11-16-n.json"]
+    assert bucket.objects[names[0]] == b'{"documents": []}'
+
+
+def test_the_gate_refuses_a_standing_approval_the_new_copy_would_not_cover(tmp_path):
+    """Review of draft 1, C3: an approval whose document now comes from another file or span, or whose
+    text changed, is named; one the new copy covers as it stands is not."""
+    from datetime import UTC, datetime
+
+    from workbench.store import approval
+
+    old, moved = tmp_path / "old", tmp_path / "moved"
+    old.mkdir()
+    moved.mkdir()
+    before = reading()
+    (old / f"{ACT}.reading.json").write_text(json.dumps(before))
+    after = json.loads(json.dumps(before))
+    after["pages"][0]["nodes"][0]["text"] = "1. Another text."
+    (moved / f"{ACT}.reading.json").write_text(json.dumps(after))
+    store = Store(connect(f"sqlite:///{tmp_path / 'workbench.db'}"))
+    with store.engine.begin() as db:
+        db.execute(
+            approval.insert().values(
+                act_id=ACT,
+                revision=0,
+                decision="approved",
+                content_sha256="0" * 64,
+                details_sha256=None,
+                rights_basis="NG-1",
+                materials={},
+                note="",
+                author="owner@example.org",
+                created_at=datetime.now(UTC),
+            )  # fmt: skip
+        )
+    found = impact.gate(store, content.Library(old), content.Library(moved), registry())
+    reasons = [r["why"] for r in found["blocking"] if r["kind"] == "approval"]
+    assert reasons == ["its text or details changed"]

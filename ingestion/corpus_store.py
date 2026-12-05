@@ -181,7 +181,9 @@ class CorpusStore:
             names += [item["name"] for item in page.get("items", [])]
             token = page.get("nextPageToken")
             if not token:
-                return names
+                # Sorted here, not trusted to the service's order: what is built from a listing (a
+                # manifest, a share of files) must not depend on it (design 4.1).
+                return sorted(names)
 
     def describe(self, prefix: str) -> dict[str, dict]:
         """Each object under a prefix: its content type, MD5 (base64, as the service holds it; None
@@ -329,7 +331,7 @@ class AzureBlobStore:
                 names.append(unquote(found.text) if found.get("Encoded") == "true" else found.text)
             marker = page.findtext("NextMarker")
             if not marker:
-                return names
+                return sorted(names)
 
     def describe(self, prefix: str) -> dict[str, dict]:
         """Each blob under a prefix: its content type, MD5 (base64) and metadata."""

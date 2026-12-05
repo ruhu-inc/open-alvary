@@ -9,6 +9,7 @@ python -m workbench.admin enrol someone@example.org --replace   ...after revokin
 """
 
 import argparse
+import sys
 
 from sqlalchemy import select
 
@@ -39,6 +40,23 @@ def main(argv=None) -> int:
         "impact", help="what a newly prepared copy of the collections would do to review work"
     )
     impact.add_argument("places", help="the new copy's collections, as ALVARY_REVIEW_COLLECTIONS names them")
+    impact.add_argument(
+        "--gate",
+        action="store_true",
+        help="the check before a switch: exit 1 if the new copy would harm review work (design 4.4)",
+    )
+    impact.add_argument(
+        "--allow",
+        action="append",
+        default=[],
+        metavar="ID",
+        help="with --gate: a document or work id the owner allows to be affected (repeat; never a count)",
+    )
+    impact.add_argument(
+        "--snapshot",
+        action="store_true",
+        help="with --gate: when it passes, copy the current manifests to work/<country>/manifests/",
+    )
     carry = sub.add_parser(
         "carry",
         help="a renamed document's page checks carried to its successor, where its pages read the same",
@@ -73,6 +91,20 @@ def main(argv=None) -> int:
         from workbench import impact
 
         current, new = impact.libraries(args.places)
+        if args.gate:
+            checked = impact.gate(store, current, new, registry(), allow=args.allow)
+            print(json.dumps({"passes": checked["passes"], **checked["summary"]}, ensure_ascii=False))
+            for row in checked["blocking"]:
+                print(json.dumps({"blocking": row}, ensure_ascii=False))
+            for act_id, pages in sorted(checked["carried_after_switch"].items()):
+                print(json.dumps({"carry_after_switch": {"id": act_id, "pages": pages}}, ensure_ascii=False))
+            if not checked["passes"]:
+                print("The gate refuses this switch: see the blocking rows above.", file=sys.stderr)
+                return 1
+            if args.snapshot:
+                for name in impact.snapshot_manifests(current):
+                    print(json.dumps({"snapshot": name}, ensure_ascii=False))
+            return 0
         found = impact.report(store, current, new, registry())
         print(json.dumps(found["summary"], ensure_ascii=False))
         for key in ("documents_gone", "changed", "approvals_lapsing", "details_orphaned"):

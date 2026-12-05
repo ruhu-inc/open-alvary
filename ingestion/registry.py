@@ -1,0 +1,78 @@
+"""Which countries each ingestion stage may run for (docs/architecture/multi-country-ingestion-design.md).
+
+    python -m ingestion.registry check ng prepare      # exit 0 if allowed, else 2 with the reason
+
+Phase 0 holds only the allow-list: a country, and the stages built for it. A job asked to run a stage
+for a country not listed here refuses before it touches the bucket, rather than falling through to
+another country's code (before 2026-12-05 an unknown PREPARE_COUNTRY ran the Rwandan preparation).
+Legal facts about a place (languages, gazettes, numbering) stay in schema/jurisdictions.json; this
+file holds only what the pipeline may do. A country is added here when its stage is built and the
+owner has approved it.
+
+Stages:
+    catalogue  read the sources' listings into the ledger (local, polite)
+    fetch      the corpus-fetcher job: fetch an approved work list into sources/<country>/
+    read       the scan-reader job: survey, Layout Parser, OCR (and Rwanda's text-layer check)
+    prepare    the corpus-preparer job: prepare, audit and details modes
+"""
+
+import sys
+
+STAGES = ("catalogue", "fetch", "read", "prepare")
+
+# Rwanda fetched from the operator's machine (ingestion.rwanda fetch); the cloud fetch job was built
+# for Nigeria and has no Rwandan work list, so "fetch" is not enabled for rw.
+COUNTRIES: dict[str, frozenset[str]] = {
+    "rw": frozenset({"catalogue", "read", "prepare"}),
+    "ng": frozenset({"catalogue", "fetch", "read", "prepare"}),
+}
+
+
+class NotEnabled(SystemExit):
+    """A stage asked for a country it is not built or approved for (exit status 2)."""
+
+    def __init__(self, message: str):
+        super().__init__(message)
+        self.message = message
+        self.code = 2
+
+    def __str__(self) -> str:
+        return self.message
+
+
+def require(country: str | None, stage: str) -> str:
+    """The country, checked: named, listed, and enabled for this stage. Raises NotEnabled otherwise."""
+    if stage not in STAGES:
+        raise ValueError(f"unknown stage {stage!r}")
+    if not country:
+        raise NotEnabled(f"no country named for {stage}: set it explicitly (one of {', '.join(COUNTRIES)})")
+    if country not in COUNTRIES:
+        raise NotEnabled(
+            f"{country!r} is not an enabled country (enabled: {', '.join(COUNTRIES)}); "
+            "add it to ingestion/registry.py when its pipeline is built and approved"
+        )
+    if stage not in COUNTRIES[country]:
+        raise NotEnabled(
+            f"{stage} is not enabled for {country} (enabled stages: {', '.join(sorted(COUNTRIES[country]))})"
+        )
+    return country
+
+
+def main(argv=None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    if len(args) != 3 or args[0] != "check":
+        print("usage: python -m ingestion.registry check <country> <stage>", file=sys.stderr)
+        return 2
+    try:
+        require(args[1], args[2])
+    except NotEnabled as refused:
+        print(refused.message, file=sys.stderr)
+        return 2
+    except ValueError as error:
+        print(str(error), file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

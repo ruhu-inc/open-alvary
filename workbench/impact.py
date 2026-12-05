@@ -11,15 +11,45 @@ reviewer has worked on is looked up in the new copy and its work compared, nothi
 
 python -m workbench.admin impact <place>[:<place>…] (ALVARY_REVIEW_COLLECTIONS for the new copy, the
 current one from the environment) prints the summary and a line per document affected.
+
+With --gate (docs/architecture/multi-country-ingestion-design.md, 4.4) it is the check before a switch,
+and exits non-zero when the new copy would harm review work:
+
+- a document or work key that any review table holds (page checks, details, component details,
+  approvals, legal events and the works they name, consolidation instructions and their target works,
+  citations and the works they cite, the audit log, claims, releases, page audits, publication status)
+  and that the current copy holds, but the new copy does not;
+- a checked page whose text changed, or that gained a medium or high flag, or that is no longer in its
+  document (a page whose flags alone changed is carried by carry-unchanged after the switch);
+- an approval that the new copy would not cover: its text or details changed, its original file or
+  page span changed, or the text and structure publishing would build differ from what it bound.
+
+Each is named by id; the owner may allow named ids (--allow), never a count. With --snapshot, when the
+gate passes, the current copy's manifests are copied to work/<country>/manifests/ in the corpus bucket.
 """
 
+import json
 import os
+from datetime import UTC, datetime
 
 from sqlalchemy import select
 
 from workbench import content
 from workbench.review import Review
-from workbench.store import approval, detail_revision, page_revision
+from workbench.store import (
+    approval,
+    audit,
+    citation_revision,
+    component_detail_revision,
+    detail_revision,
+    instruction_revision,
+    legal_event_revision,
+    page_revision,
+    publication_status,
+    review_audit,
+    work_claim,
+    work_release,
+)
 
 
 def reviewed(store) -> dict[str, set[str]]:
@@ -108,6 +138,159 @@ def report(store, current: content.Library, new: content.Library, profiles) -> d
         "details whose work is gone": len(out["details_orphaned"]),
     }
     return out
+
+
+# Every column of the review database that holds a document or work key, and the keys held inside JSON:
+# the twelve tables of design 3.1. A table or key added to workbench.store that holds an id belongs here.
+KEY_COLUMNS = {
+    "page_revision": (page_revision, ("act_id",)),
+    "detail_revision": (detail_revision, ("act_id",)),
+    "component_detail_revision": (component_detail_revision, ("act_id",)),
+    "approval": (approval, ("act_id",)),
+    "legal_event_revision": (legal_event_revision, ("work", "act_id")),
+    "instruction_revision": (instruction_revision, ("work", "act_id", "target_work")),
+    "citation_revision": (citation_revision, ("work", "act_id")),
+    "audit_event": (audit, ("act_id",)),
+    "work_claim": (work_claim, ("work_id",)),
+    "work_release": (work_release, ("work_id",)),
+    "review_audit": (review_audit, ("work_id", "act_id")),
+    "publication_status": (publication_status, ("document_id", "work")),
+}
+KEYS_IN_JSON = {
+    "legal_event_revision": (legal_event_revision, "event", ("affected_work", "asserting_work")),
+    "citation_revision": (citation_revision, "citation", ("cited_work",)),
+}
+
+
+def held_keys(store) -> dict[str, set[str]]:
+    """Every document or work key each review table holds, by "table.column" (JSON keys as
+    "table.column.key")."""
+    out: dict[str, set[str]] = {}
+    with store.engine.connect() as db:
+        for name, (table, columns) in KEY_COLUMNS.items():
+            for column in columns:
+                rows = db.execute(select(table.c[column]).distinct())
+                out[f"{name}.{column}"] = {row[0] for row in rows if row[0]}
+        for name, (table, column, keys) in KEYS_IN_JSON.items():
+            found: dict[str, set[str]] = {key: set() for key in keys}
+            for (value,) in db.execute(select(table.c[column])):
+                value = json.loads(value) if isinstance(value, str) else value or {}
+                for key in keys:
+                    if isinstance(value, dict) and value.get(key):
+                        found[key].add(str(value[key]))
+            for key in keys:
+                out[f"{name}.{column}.{key}"] = found[key]
+    return out
+
+
+def known(library: content.Library) -> set[str]:
+    """The document ids and work ids a library holds."""
+    documents = library.documents()
+    return {d["id"] for d in documents} | {d["work"] for d in documents if d.get("work")}
+
+
+def _approval_problems(store, current, new, review: Review, act_id: str) -> list[str]:
+    """Why the new copy would not cover a standing approval, or nothing."""
+    if not new.has(act_id):
+        return ["the document is not in the new copy"]
+    problems = []
+    if current.has(act_id):
+        before, after = current.provenance(act_id), new.provenance(act_id)
+        if before.get("sha256") and before.get("sha256") != after.get("sha256"):
+            problems.append("its original file changed")
+        if (current.listed(act_id).get("pages") or None) != (new.listed(act_id).get("pages") or None):
+            problems.append("its page span changed")
+    state = review.state(new.act(act_id), text=True)
+    if not state.get("approved"):
+        problems.append("its text or details changed")
+    head = (store.approvals(act_id) or [{}])[0]
+    if head.get("text_sha256"):
+        from workbench import publication
+
+        reading = new.reading(act_id)
+        final = content.final_pages(reading, store.latest_pages(act_id))
+        built = publication.build(publication.as_confirmed(new.act(act_id), store), final, reading)
+        if (head.get("text_sha256"), head.get("structure_sha256")) != (
+            built.text_sha256,
+            built.structure_sha256,
+        ):
+            problems.append("the text or structure publishing would build differs from what it approved")
+    return problems
+
+
+def gate(store, current: content.Library, new: content.Library, profiles, allow=()) -> dict:
+    """The check before a switch (design 4.4): what the new copy would harm, by id, and whether that
+    blocks. A key the current copy does not hold either is not counted: its loss is older than this
+    switch (and already in the report of the switch that lost it)."""
+    allowed = set(allow)
+    blocking: list[dict] = []
+
+    def block(kind: str, key: str, why: str, **more) -> None:
+        blocking.append({"kind": kind, "id": key, "why": why, "allowed": key in allowed, **more})
+
+    before, after = known(current), known(new)
+    for column, keys in sorted(held_keys(store).items()):
+        for key in sorted(keys & before - after):
+            block("key_lost", key, f"held in {column}, in the current copy, not in the new one")
+    carried = carry_unchanged(store, current, new)
+    for kind, why in (
+        ("text_changed", "a checked page's text changed"),
+        ("new_flags", "a checked page gained a medium or high flag"),
+        ("not_as_checked", "a page was checked on a reading the current copy no longer shows"),
+    ):
+        for act_id, pages in sorted(carried[kind].items()):
+            block("page_" + kind, act_id, why, pages=pages)
+    review = Review(store, new, profiles)
+    for act_id in sorted(reviewed(store)["approvals"]):
+        head = (store.approvals(act_id) or [{}])[0]
+        if head.get("decision") != "approved" or not current.has(act_id):
+            continue  # revoked, or not standing in the current copy
+        for why in _approval_problems(store, current, new, review, act_id):
+            block("approval", act_id, why)
+    gone_pages = [
+        {
+            "id": act_id,
+            "pages": sorted(
+                set(store.latest_pages(act_id)) - {p["page"] for p in new.reading(act_id)["pages"]}
+            ),
+        }
+        for act_id in sorted(reviewed(store)["pages"])
+        if new.has(act_id) and current.has(act_id)
+    ]
+    for row in gone_pages:
+        if row["pages"]:
+            block("page_gone", row["id"], "checked pages are no longer in the document", pages=row["pages"])
+    refused = [row for row in blocking if not row["allowed"]]
+    return {
+        "passes": not refused,
+        "blocking": blocking,
+        "carried_after_switch": {k: v for k, v in carried["carried"].items()},
+        "summary": {
+            "blocking": len(refused),
+            "allowed by id": len(blocking) - len(refused),
+            "pages carried after the switch (flags only)": sum(map(len, carried["carried"].values())),
+        },
+    }
+
+
+def snapshot_manifests(library: content.Library, store=None, at: datetime | None = None) -> list[str]:
+    """Each of a library's collections' manifests, copied to work/<country>/manifests/<when>-<folder>.json
+    in its bucket, before the switch away from it (design 4.2). Returns the names written."""
+    from ingestion import corpus_store
+
+    stamp = (at or datetime.now(UTC)).strftime("%Y-%m-%dT%H%M%SZ")
+    written = []
+    for manifest, _staging in library.collections:
+        remote = manifest.get("_remote")
+        if not remote:
+            continue
+        bucket = store or corpus_store.open_store(remote["bucket"])
+        prefix = remote["prefix"].strip("/")
+        folder, _, country = prefix.rpartition("/")
+        name = f"work/{country}/manifests/{stamp}-{folder or 'collections'}.json"
+        bucket.put(name, bucket.get(f"{prefix}/manifest.json"), "application/json", replace=False)
+        written.append(name)
+    return written
 
 
 def libraries(places: str) -> tuple[content.Library, content.Library]:

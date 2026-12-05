@@ -7,7 +7,8 @@ documents to collections/<country>/ in the bucket, with an index per file. A fil
 by this version of the pipeline is skipped, so an execution that stops is simply run again; each
 task assembles the manifest from the indexes when it ends, the last to end seeing them all.
 
-PREPARE_COUNTRY chooses the collection: rw (the default) prepares Rwanda's Gazette and RLRC files;
+PREPARE_COUNTRY chooses the collection and must be named (ingestion.registry: a country not enabled
+for "prepare" is refused, in every mode): rw prepares Rwanda's Gazette and RLRC files;
 ng prepares Nigeria's stored files of the sources named in PREPARE_SOURCES into collections/ng/: by
 default the National Industrial Court's judgment pages (nicn-judgments, read by ingestion.nicn: web
 pages, no OCR); a PDF source's files (nass-acts, nln-repository, supreme-court …) once the scan-reader
@@ -23,6 +24,13 @@ accounts to work/<country>/audit/lines/<execution>/task-NNN-of-NNN.json; `python
 ingestion.accounting summary <folder>` sums them once downloaded (owner, 2026-10-29: measure before
 fixing).
 
+A preparation always goes into a new folder (PREPARE_COLLECTIONS): the job refuses a folder that a
+country's live marker names (state/<country>/live.json, written by Terraform from the folders the
+workbench and the publisher read) and a folder whose <country>/manifest.json already exists, so the
+collection reviewers see is never written over (docs/architecture/multi-country-ingestion-design.md,
+4.2). PREPARE_REBUILD_MANIFEST=1 writes no document: it rebuilds only the manifest of a folder that is
+not live, from its indexes, in one task.
+
 The sync ledger and the catalogues come from the bucket (state/<country>/, written by mirror_state
 on the operator's machine). The PDF's text layer is read by pdftotext inside this container, which
 is the sandbox (ALVARY_TEXT_LAYER=direct); nothing here holds a key.
@@ -35,7 +43,7 @@ import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
-from ingestion import corpus_store, rwanda
+from ingestion import corpus_store, registry, rwanda
 
 
 def collections() -> str:
@@ -73,7 +81,41 @@ def last_to_finish(store, country: str, task: int, tasks: int) -> bool:
         return True
     prefix = f"work/{country}/runs/{run}/"
     store.put(f"{prefix}task-{task + 1:03d}-of-{tasks:03d}.done", b"{}", "application/json", replace=True)
-    return len([name for name in store.list(prefix) if name.endswith(".done")]) >= tasks
+    if len([name for name in store.list(prefix) if name.endswith(".done")]) < tasks:
+        return False
+    # Two tasks finishing together can both find every mark: only the one that creates the lock (an
+    # object written only if absent) builds the manifest (design 4.2).
+    return store.put(f"{prefix}manifest.lock", b"{}", "application/json", replace=False) is not False
+
+
+def live_folders(store) -> dict[str, list[str]]:
+    """Each folder a country's live marker names (state/<country>/live.json, written by Terraform), with
+    the countries it is live for."""
+    out: dict[str, list[str]] = {}
+    for country in sorted(registry.COUNTRIES):
+        name = f"state/{country}/live.json"
+        if store.exists(name):
+            folder = json.loads(store.get(name)).get("folder")
+            if folder:
+                out.setdefault(folder, []).append(country)
+    return out
+
+
+def check_destination(store, country: str, place: str, rebuild: bool = False) -> None:
+    """Refuse to prepare into a live folder, or into one already prepared for this country (its manifest
+    exists) unless only its manifest is rebuilt: a preparation always goes into a new folder."""
+    live = live_folders(store).get(place)
+    if live:
+        raise SystemExit(
+            f"{place} is live for {', '.join(live)} (state/<country>/live.json): prepare into a new folder "
+            "(PREPARE_COLLECTIONS=collections-<date>) and switch to it after workbench.admin impact --gate"
+        )
+    if not rebuild and store.exists(f"{place}/{country}/manifest.json"):
+        raise SystemExit(
+            f"{place}/{country}/ is already prepared (its manifest.json exists): prepare into a new folder "
+            "(PREPARE_COLLECTIONS=collections-<date>), or set PREPARE_REBUILD_MANIFEST=1 to rebuild only "
+            "its manifest"
+        )
 
 
 def prepare_nigeria(store, task: int, tasks: int) -> dict:
@@ -205,22 +247,80 @@ def audit_rwanda(store, ledger: dict, mine: list[str]) -> dict:
     return {"country": "rw", "reports": collection.reports, "failed": failed, "not_reported": unreported}
 
 
+def record_environment(store, country: str, task: int) -> None:
+    """What a run's output may depend on beyond the code and its inputs, kept beside the run (design
+    4.1): poppler's version (unpinned in the image), Python's, the hash seed and the run's settings. The
+    first task writes it; an equivalence comparison reads both runs'."""
+    run = os.environ.get("CLOUD_RUN_EXECUTION")
+    if not run or task != 0:
+        return
+    import platform
+    import subprocess
+
+    try:
+        found = subprocess.run(["pdftotext", "-v"], capture_output=True, text=True, timeout=30)
+        poppler = (found.stderr or found.stdout).strip().splitlines()[0]
+    except (OSError, subprocess.SubprocessError, IndexError):
+        poppler = None
+    environment = {
+        "run": run,
+        "country": country,
+        "pdftotext": poppler,
+        "python": platform.python_version(),
+        "pythonhashseed": os.environ.get("PYTHONHASHSEED"),
+        "settings": {k: v for k, v in sorted(os.environ.items()) if k.startswith("PREPARE_")},
+        "image": os.environ.get("K_REVISION") or os.environ.get("CLOUD_RUN_JOB"),
+        "at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+    store.put(
+        f"work/{country}/runs/{run}/environment.json",
+        json.dumps(environment, ensure_ascii=False).encode(),
+        "application/json",
+        replace=True,
+    )
+
+
+def rebuild_manifest(store, country: str) -> dict:
+    """The manifest of a folder that is not live, rebuilt from its indexes; no document is written."""
+    prefix = f"{collections()}/{country}/"
+    if country == "ng":
+        from ingestion import nicn
+
+        nicn.BucketCollection(store, prefix=prefix).save_manifest()
+    else:
+        rwanda.BucketCollection(store, prefix=prefix).save_manifest(rwanda.new_manifest())
+    return {"rebuilt": f"{prefix}manifest.json"}
+
+
 def main() -> int:
     os.environ.setdefault("ALVARY_TEXT_LAYER", "direct")
     task = int(os.environ.get("CLOUD_RUN_TASK_INDEX", "0"))
     tasks = int(os.environ.get("CLOUD_RUN_TASK_COUNT", "1"))
+    # Named and enabled, in every mode: an unknown country never falls through to Rwanda's preparation.
+    country = registry.require(os.environ.get("PREPARE_COUNTRY"), "prepare")
     store = corpus_store.open_store()
-    if os.environ.get("PREPARE_MODE") == "details":  # each work's first draft of details, measured
+    mode = os.environ.get("PREPARE_MODE") or "prepare"
+    if mode not in ("prepare", "audit", "details"):
+        raise SystemExit(f"PREPARE_MODE is prepare, audit or details, not {mode!r}")
+    if mode == "prepare":
+        rebuild = os.environ.get("PREPARE_REBUILD_MANIFEST") == "1"
+        check_destination(store, country, collections(), rebuild=rebuild)
+        record_environment(store, country, task)
+        if rebuild:
+            if tasks > 1:
+                raise SystemExit("PREPARE_REBUILD_MANIFEST runs in one task")
+            print(json.dumps(rebuild_manifest(store, country)), flush=True)
+            return 0
+    if mode == "details":  # each work's first draft of details, measured
         from workbench import details_audit
 
-        country = os.environ.get("PREPARE_COUNTRY", rwanda.COUNTRY)
         limit = int(os.environ["PREPARE_LIMIT"]) if os.environ.get("PREPARE_LIMIT") else None
         payload = details_audit.audit_collection(store, country, task, tasks, limit, collections())
         name = write_audit(store, country, task, tasks, payload, kind="details")
         print(json.dumps({"audit": name, "works": len(payload["reports"]), "failed": len(payload["failed"])}))
         return 0
-    audit = os.environ.get("PREPARE_MODE") == "audit"
-    if os.environ.get("PREPARE_COUNTRY", rwanda.COUNTRY) == "ng":
+    audit = mode == "audit"
+    if country == "ng":
         if audit:
             payload = audit_nigeria(store, task, tasks)
             name = write_audit(store, "ng", task, tasks, payload)

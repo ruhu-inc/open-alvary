@@ -2316,7 +2316,7 @@ def names_in(nodes: list[dict], language: str = "en") -> dict[str, str]:
     for word, count in single.items():
         if count >= 2 and word.lower() not in lower:
             names[word.lower()] = word
-    for word in acronyms:
+    for word in sorted(acronyms):  # sorted: the same names in the same order whatever the hash seed
         if word.lower() not in lower:
             names[word.lower()] = word
     for run, _ in runs.most_common():
@@ -2377,7 +2377,7 @@ def cited_title(printed: str, names: dict[str, str], language: str, treaty: bool
         for word in re.findall(r"(?<![\w’'])[IVXLCDM]{2,}(?![\w’'])", printed)
         if _VALID_ROMAN.fullmatch(word) and word not in _NOT_NUMERALS
     }
-    for word in numerals:
+    for word in sorted(numerals):
         title = re.sub(rf"(?<!\w){word}(?!\w)", word, title, flags=re.I)
     return title[:1].upper() + title[1:]
 

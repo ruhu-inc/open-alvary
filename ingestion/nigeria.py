@@ -356,7 +356,9 @@ SOURCES: dict[str, dict] = {
         "hosts": ["www.cbn.gov.ng"],
         "file_hosts": ["www.cbn.gov.ng", "cbn.gov.ng"],
         "cadence": "weekly",
-        "fetch": True,
+        "fetch": False,
+        # Owner, 2026-10-22: the Central Bank waits for its permission (its files sit behind a bot check).
+        "held": "owner 2026-10-22: needs the Central Bank's permission first (files behind a bot check)",
     },
     "court-of-appeal": {
         "name": "Court of Appeal: judgments",
@@ -2932,7 +2934,10 @@ def fetch_worklist(
     for key in ("approved_by", "basis"):
         if not (approval.get(key) or "").strip():
             raise ValueError(f"a fetch work list needs {key}")
-    chosen = sources or [s for s, meta in SOURCES.items() if meta.get("fetch")]
+    for source_id in sources or []:
+        if SOURCES.get(source_id, {}).get("held"):
+            raise ValueError(f"{source_id} is held: {SOURCES[source_id]['held']}")
+    chosen = sources or [s for s, meta in SOURCES.items() if meta.get("fetch") and not meta.get("held")]
     ledger = Ledger(STAGING / "sync-ledger.json")
     items, left_out = [], {}
     for item_id, record in sorted(ledger.data["items"].items()):
@@ -3369,7 +3374,10 @@ def main(argv=None) -> int:
     if args.delay < polite.LEAST_DELAY:
         parser.error(f"--delay must be at least {polite.LEAST_DELAY:.0f} seconds")
     ledger = Ledger(STAGING / "sync-ledger.json")
-    chosen = list(SOURCES) if args.source == "all" else [args.source]
+    if args.source != "all" and SOURCES[args.source].get("held"):
+        parser.error(f"{args.source} is held: {SOURCES[args.source]['held']}")
+    # A held source is never catalogued by "all": it waits for the owner (its reason in SOURCES).
+    chosen = [s for s in SOURCES if not SOURCES[s].get("held")] if args.source == "all" else [args.source]
     code = 0
     for source_id in chosen:
         cursor = ledger.source(source_id).get("cursor") or {}

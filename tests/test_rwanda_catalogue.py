@@ -979,6 +979,10 @@ def test_a_prepare_task_notes_a_file_it_cannot_prepare_and_goes_on(monkeypatch, 
         def list(self, prefix):
             return []
 
+        def exists(self, name):
+            return False
+
+    monkeypatch.setenv("PREPARE_COUNTRY", "rw")
     prepared, saved = [], []
     monkeypatch.setattr(rwanda, "STAGING", rwanda.STAGING)  # the job points it at its own folder
     monkeypatch.setattr(prepare_job.corpus_store, "open_store", Store)

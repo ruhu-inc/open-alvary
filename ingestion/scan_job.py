@@ -5,8 +5,10 @@
     SCAN_READER=check   Google's OCR of born-digital pages, the check on their text layer (the work
                         list rwanda check-worklist writes; readings/<country>/ocr-check/)
 
-With SCAN_COUNTRY other than rw (the Rwandan Gazette, the default), the job reads that collection
-through ingestion.cloud_read instead: SCAN_READER=survey, layout or ocr.
+SCAN_COUNTRY names the collection and must be given (ingestion.registry: a country not enabled for
+"read" is refused). For rw (the Rwandan Gazette) the job reads as below; for any other enabled
+country it reads that collection through ingestion.cloud_read instead: SCAN_READER=survey, layout or
+ocr.
 
 The files to read are the work list in the corpus bucket (rwanda scan-worklist, written with the
 operator's approval of the budget). Each of the job's tasks takes every n-th file of the list
@@ -23,7 +25,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from ingestion import cloud_read, corpus_store, rwanda
+from ingestion import cloud_read, corpus_store, registry, rwanda
 
 
 def share(files: list[dict], task: int, tasks: int) -> list[dict]:
@@ -35,7 +37,7 @@ def main() -> int:
     kind = os.environ["SCAN_READER"]
     task = int(os.environ.get("CLOUD_RUN_TASK_INDEX", "0"))
     tasks = int(os.environ.get("CLOUD_RUN_TASK_COUNT", "1"))
-    country = os.environ.get("SCAN_COUNTRY", "rw")
+    country = registry.require(os.environ.get("SCAN_COUNTRY"), "read")
     if country != "rw":  # every other collection: cloud_read (survey, layout, ocr)
         return cloud_read.run(kind, country, task, tasks, log=lambda message: print(message, flush=True))
     if kind not in ("ocr", "layout", "check"):

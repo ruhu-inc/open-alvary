@@ -4,27 +4,33 @@
 #   deployment/gcp/ingestion_jobs.sh plan            # print what would be created; creates nothing
 #   deployment/gcp/ingestion_jobs.sh setup           # APIs, registry, the jobs' service accounts and access
 #   deployment/gcp/ingestion_jobs.sh deploy          # build the image from the committed code, deploy both jobs
-#   deployment/gcp/ingestion_jobs.sh run ocr 2       # read scanned pages with Google's OCR, in 2 tasks
-#   deployment/gcp/ingestion_jobs.sh run layout 1    # read them with the Layout Parser, in 1 task
-#   deployment/gcp/ingestion_jobs.sh run check 8     # Google's OCR checks born-digital pages' text layer, in 8
+# Every command that runs a job names its country (ingestion.registry: a country or stage not enabled
+# there is refused before anything runs). A "-" for files-at-once takes the default.
+#
+#   deployment/gcp/ingestion_jobs.sh run ocr 2 - rw     # read scanned pages with Google's OCR, in 2 tasks
+#   deployment/gcp/ingestion_jobs.sh run layout 1 - rw  # read them with the Layout Parser, in 1 task
+#   deployment/gcp/ingestion_jobs.sh run check 8 - rw   # Google's OCR checks born-digital pages' text layer, in 8
 #                                                    # tasks (the work list: python -m ingestion.rwanda check-worklist)
 #   deployment/gcp/ingestion_jobs.sh run survey 8 1 ng  # another collection (ingestion.cloud_read): survey, then
 #                                                    # layout and ocr from its reading work list
-#   deployment/gcp/ingestion_jobs.sh prepare 8       # prepare every stored file for review, in 8 tasks
-#   deployment/gcp/ingestion_jobs.sh prepare 8 ng    # Nigeria: the National Industrial Court's stored judgment
-#                                                    # pages into collections/ng/ (web pages: no OCR billed)
-#   deployment/gcp/ingestion_jobs.sh prepare 4 ng nass-acts,nln-repository,supreme-court
+#   PREPARE_COLLECTIONS=collections-<date> deployment/gcp/ingestion_jobs.sh prepare 8 rw
+#                                                    # prepare every stored file for review, in 8 tasks, into a
+#                                                    # NEW folder: the job refuses a live folder, or one
+#                                                    # already prepared (its manifest exists)
+#   PREPARE_COLLECTIONS=collections-<date> deployment/gcp/ingestion_jobs.sh prepare 8 ng
+#                                                    # Nigeria: the National Industrial Court's stored judgment
+#                                                    # pages (web pages: no OCR billed)
+#   PREPARE_COLLECTIONS=collections-<date> deployment/gcp/ingestion_jobs.sh prepare 4 ng nass-acts,nln-repository,supreme-court
 #                                                    # Nigeria's PDFs once read (run layout, then ocr, with
 #                                                    # country ng); a file not yet read waits
-#   deployment/gcp/ingestion_jobs.sh audit 8         # write no document: account for every printed line of
+#   deployment/gcp/ingestion_jobs.sh audit 8 rw      # write no document: account for every printed line of
 #                                                    # every stored file (ingestion.accounting), into
 #                                                    # work/<country>/audit/lines/<execution>/ (PREPARE_LIMIT=3
 #                                                    # in the environment: a trial of 3 files per task)
 #   deployment/gcp/ingestion_jobs.sh audit 4 ng nicn-judgments,nass-acts,nln-repository,supreme-court
-#   PREPARE_COLLECTIONS=collections-next deployment/gcp/ingestion_jobs.sh prepare 12
-#                                                    # a new copy beside the live collections, compared
-#                                                    # (python -m workbench.admin impact) before switching
-#   deployment/gcp/ingestion_jobs.sh fetch 4         # fetch the approved Nigerian work list, in 4 tasks
+#                                                    # a new folder is compared (python -m workbench.admin
+#                                                    # impact --gate) before the workbench is switched to it
+#   deployment/gcp/ingestion_jobs.sh fetch 4 ng      # fetch the approved Nigerian work list, in 4 tasks
 #                                                    # (the list: python -m ingestion.nigeria fetch-worklist)
 #   deployment/gcp/ingestion_jobs.sh status
 #
@@ -144,16 +150,25 @@ deploy() {
     --set-env-vars="$env"
   # The fetcher names itself to the sites it reads (OpenAlvaryBot), with a contact when one is set;
   # a contact already on the job stays when none is named here.
-  local fetch_env="ALVARY_CORPUS_BUCKET=$CORPUS_BUCKET,FETCH_COUNTRY=${FETCH_COUNTRY:-ng}" contact
+  # No country is set on the job: each execution names it (fetch below), and one left from before is removed.
+  local fetch_env="ALVARY_CORPUS_BUCKET=$CORPUS_BUCKET" contact
   contact="$(setting ALVARY_CRAWLER_CONTACT)"
   [[ -z "$contact" ]] || fetch_env+=",ALVARY_CRAWLER_CONTACT=$contact"
   "${GC[@]}" run jobs deploy "$FETCH_JOB" --image="$IMAGE" --region="$REGION" --service-account="$RUNNER_EMAIL" \
     --args=ingestion.fetch_job --tasks=1 --max-retries=0 --task-timeout="${FETCH_TASK_TIMEOUT:-48h}" \
-    --cpu=1 --memory=2Gi --update-env-vars="$fetch_env"
+    --cpu=1 --memory=2Gi --update-env-vars="$fetch_env" --remove-env-vars=FETCH_COUNTRY
+}
+
+allowed() {  # allowed <country> <stage>: the registry's word, before any job runs
+  local country="${1:?name the country (ingestion.registry)}" stage="$2"
+  python3 -m ingestion.registry check "$country" "$stage" || exit 2
 }
 
 run() {
-  local reader="${1:?ocr, layout, check or survey}" tasks="${2:-1}" files="${3:-}" country="${4:-rw}"
+  local reader="${1:?ocr, layout, check or survey}" tasks="${2:-1}" files="${3:-}"
+  local country="${4:?name the country: run <reader> <tasks> <files-at-once|-> <country>}"
+  allowed "$country" read
+  [[ "$files" == "-" ]] && files=""
   # The Layout Parser's quota is per minute for the whole project: one file at a time is enough.
   [[ -n "$files" ]] || { [[ "$reader" == "layout" ]] && files=1 || files=4; }
   "${GC[@]}" run jobs execute "$SCAN_JOB" --region="$REGION" --tasks="$tasks" --async \
@@ -161,21 +176,26 @@ run() {
 }
 
 # The variables are separated by ";" (gcloud's "^;^" form), as a list of sources holds commas.
-prepare() {  # prepare [tasks] [country] [sources]: rw by default; ng prepares the National Industrial Court
-  local tasks="${1:-8}" country="${2:-rw}" sources="${3:-}"
+prepare() {  # prepare <tasks> <country> [sources]: ng without sources prepares the National Industrial Court
+  local tasks="${1:-8}" country="${2:?name the country: prepare <tasks> <country> [sources]}" sources="${3:-}"
+  allowed "$country" prepare
   # Named every time: the workbench reads the folder staging.tfvars names (collections-next since
   # 2026-10-30), and a run into any other is a copy prepared beside it, never the one under review.
   local into="${PREPARE_COLLECTIONS:?Set PREPARE_COLLECTIONS: the collections folder to prepare into}"
   local env="PREPARE_COUNTRY=$country;PREPARE_MODE=prepare;PREPARE_COLLECTIONS=$into"
-  if [[ "$country" == ng ]]; then env+=";PREPARE_SOURCES=${sources:-nicn-judgments}"; fi
+  [[ -z "$sources" ]] || env+=";PREPARE_SOURCES=$sources"
+  # An A/A run (design 4.1) prepares the same commit twice with different hash seeds: PYTHONHASHSEED=1 …
+  [[ -z "${PYTHONHASHSEED:-}" ]] || env+=";PYTHONHASHSEED=$PYTHONHASHSEED"
+  [[ -z "${PREPARE_LIMIT:-}" ]] || env+=";PREPARE_LIMIT=$PREPARE_LIMIT"
   "${GC[@]}" run jobs execute "$PREPARE_JOB" --region="$REGION" --tasks="$tasks" --async --update-env-vars="^;^$env"
 }
 
 audit() {  # audit [tasks] [country] [sources]: as prepare, writing no document; each line's account instead
   # (AUDIT=details: each work's first draft of details measured instead, workbench.details_audit)
-  local tasks="${1:-8}" country="${2:-rw}" sources="${3:-}"
+  local tasks="${1:-8}" country="${2:?name the country: audit <tasks> <country> [sources]}" sources="${3:-}"
+  allowed "$country" prepare
   local env="PREPARE_COUNTRY=$country;PREPARE_MODE=${AUDIT:-audit}"
-  if [[ "$country" == ng ]]; then env+=";PREPARE_SOURCES=${sources:-nicn-judgments}"; fi
+  [[ -z "$sources" ]] || env+=";PREPARE_SOURCES=$sources"
   [[ -z "${PREPARE_LIMIT:-}" ]] || env+=";PREPARE_LIMIT=$PREPARE_LIMIT"
   if [[ "${AUDIT:-}" == details ]]; then  # the details read from a prepared collections folder, named
     env+=";PREPARE_COLLECTIONS=${PREPARE_COLLECTIONS:?Set PREPARE_COLLECTIONS: the collections folder to measure}"
@@ -184,7 +204,8 @@ audit() {  # audit [tasks] [country] [sources]: as prepare, writing no document;
 }
 
 fetch() {  # more tasks than the work list has hosts only leaves some idle: each host is one task's
-  local tasks="${1:-4}" country="${2:-ng}"
+  local tasks="${1:-4}" country="${2:?name the country: fetch <tasks> <country>}"
+  allowed "$country" fetch
   "${GC[@]}" run jobs execute "$FETCH_JOB" --region="$REGION" --tasks="$tasks" --async \
     --update-env-vars="FETCH_COUNTRY=$country"
 }
@@ -212,5 +233,5 @@ case "${1:-plan}" in
   audit) shift; audit "$@" ;;
   fetch) shift; fetch "$@" ;;
   status) status ;;
-  *) echo "usage: $0 plan|setup|deploy|run <ocr|layout> [tasks] [files-at-once]|prepare [tasks] [rw|ng] [sources]|audit [tasks] [rw|ng] [sources]|fetch [tasks] [country]|status" >&2; exit 2 ;;
+  *) echo "usage: $0 plan|setup|deploy|run <ocr|layout|check|survey> <tasks> <files-at-once|-> <country>|prepare <tasks> <country> [sources]|audit <tasks> <country> [sources]|fetch <tasks> <country>|status" >&2; exit 2 ;;
 esac
