@@ -47,9 +47,8 @@ apply() {
   plan
   read -r -p "Apply these settings to $BUCKET? Type yes: " answer
   [[ "$answer" == yes ]] || { echo "Not changed."; exit 1; }
-  local rules
-  rules="$(mktemp)"
-  trap 'rm -f "$rules"' EXIT
+  rules="$(mktemp)"  # global: the EXIT trap runs after this function's locals are gone
+  trap 'rm -f "${rules:-}"' EXIT
   printf '{"rule": [{"action": {"type": "Delete"}, "condition": {"daysSinceNoncurrentTime": %d}}]}\n' \
     "$KEEP_DAYS" >"$rules"
   gcloud --project "$PROJECT" storage buckets update "$BUCKET" \
