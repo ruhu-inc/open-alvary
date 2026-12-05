@@ -2,6 +2,7 @@ import React, { useContext, useEffect, useRef, useState } from "react";
 import { ChangesPage } from "./changes";
 import { CurrentLaw, type History } from "./history";
 import { RecordActions, RecordCards, RecordTimeline, TextStatus } from "./record";
+import { RecordReport, ReportProvider, SelectionReport, TextReportHint } from "./report";
 import { createRoot } from "react-dom/client";
 import {
   ArrowUpRight,
@@ -90,7 +91,13 @@ class RequestFailed extends Error {
   }
 }
 function useData<T>(path: string) {
-  const [state, set] = useState<{ path: string; data?: T; error?: string; status?: number }>({
+  const [state, set] = useState<{
+    path: string;
+    data?: T;
+    error?: string;
+    status?: number;
+    ticket?: string | null; // a record's report ticket (api.reports), where reports are taken
+  }>({
     path: "",
   });
   useEffect(() => {
@@ -100,10 +107,10 @@ function useData<T>(path: string) {
     fetch("/site/v1" + path, { signal: controller.signal, headers: resultOpened(path) })
       .then((r) => {
         if (!r.ok) throw new RequestFailed(r.status);
-        return r.json();
+        return r.json().then((data) => ({ data, ticket: r.headers.get("X-Report-Ticket") }));
       })
-      .then((data) => {
-        if (!controller.signal.aborted) set({ path, data });
+      .then(({ data, ticket }) => {
+        if (!controller.signal.aborted) set({ path, data, ticket });
       })
       .catch((e) => {
         if (!controller.signal.aborted && e.name !== "AbortError")
@@ -111,7 +118,9 @@ function useData<T>(path: string) {
       });
     return () => controller.abort();
   }, [path]);
-  return state.path === path ? state : { data: undefined, error: undefined, status: undefined };
+  return state.path === path
+    ? state
+    : { data: undefined, error: undefined, status: undefined, ticket: undefined };
 }
 function Feedback({ error }: { error?: string }) {
   return (
@@ -801,66 +810,72 @@ function Reader({ id }: { id: string }) {
     );
   const s = source.data;
   return (
-    <div className="page">
-      <RecordTitle source={s} />
-      <nav className="breadcrumb" aria-label="Breadcrumb">
-        <Link to="/browse">Catalogue</Link>
-        <ChevronRight size={14} aria-hidden="true" />
-        <Link to={"/browse?jurisdiction=" + encodeURIComponent(s.jurisdiction_id)}>
-          {s.jurisdiction_name || jurisdictionName(s.jurisdiction_id)}
-        </Link>
-      </nav>
-      <PageTitle
-        label={[typeLabel(s.document_type), s.jurisdiction_name || jurisdictionName(s.jurisdiction_id), s.year]
-          .filter(Boolean)
-          .join(" · ")}
-        title={s.title}
-      >
-        {/* A judgment's citation is often its title: then the heading says it once. */}
-        {s.summary || (s.citation !== s.title ? s.citation : null)}
-      </PageTitle>
-      <CurrentLaw history={history.data} />
-      <RecordCards source={s} history={history.data} />
-      <RecordActions source={s} />
-      <div className={"reader-grid record-body" + (reading?.laid?.contents.length ? " has-contents" : "")}>
-        {reading ? <TextContents reading={reading} /> : null}
-        <div className="record-main">
-          {reading ? (
-            <article className="reader pub-reader" aria-labelledby="source-text">
-              <div className="reader-bar">
-                <FileText size={18} aria-hidden="true" /> <h2 id="source-text">Source text</h2>{" "}
-                <span className="badge green">Open full text</span>
-              </div>
-              <p className="copy-note">
-                A copy of the official text, checked against the official copy. Open Alvary is not its
-                publisher: the{" "}
-                <a href={s.canonical_url} target="_blank" rel="noreferrer">
-                  official copy
-                </a>{" "}
-                prevails where the two differ.
-              </p>
-              {reading.line ? (
-                <p className="pub-missed" role="status">
-                  {reading.line}
+    <ReportProvider sourceId={s.id} ticket={source.ticket ?? null} reading={reading}>
+      <div className="page">
+        <RecordTitle source={s} />
+        <nav className="breadcrumb" aria-label="Breadcrumb">
+          <Link to="/browse">Catalogue</Link>
+          <ChevronRight size={14} aria-hidden="true" />
+          <Link to={"/browse?jurisdiction=" + encodeURIComponent(s.jurisdiction_id)}>
+            {s.jurisdiction_name || jurisdictionName(s.jurisdiction_id)}
+          </Link>
+        </nav>
+        <PageTitle
+          label={[typeLabel(s.document_type), s.jurisdiction_name || jurisdictionName(s.jurisdiction_id), s.year]
+            .filter(Boolean)
+            .join(" · ")}
+          title={s.title}
+        >
+          {/* A judgment's citation is often its title: then the heading says it once. */}
+          {s.summary || (s.citation !== s.title ? s.citation : null)}
+        </PageTitle>
+        <CurrentLaw history={history.data} />
+        <RecordCards source={s} history={history.data} />
+        <RecordActions source={s}>
+          <RecordReport sourceId={s.id} />
+        </RecordActions>
+        <div className={"reader-grid record-body" + (reading?.laid?.contents.length ? " has-contents" : "")}>
+          {reading ? <TextContents reading={reading} /> : null}
+          <div className="record-main">
+            {reading ? (
+              <article className="reader pub-reader" aria-labelledby="source-text">
+                <div className="reader-bar">
+                  <FileText size={18} aria-hidden="true" /> <h2 id="source-text">Source text</h2>{" "}
+                  <span className="badge green">Open full text</span>
+                  <TextReportHint />
+                </div>
+                <p className="copy-note">
+                  A copy of the official text, checked against the official copy. Open Alvary is not its
+                  publisher: the{" "}
+                  <a href={s.canonical_url} target="_blank" rel="noreferrer">
+                    official copy
+                  </a>{" "}
+                  prevails where the two differ.
                 </p>
-              ) : null}
-              <TextLanguages reading={reading} />
-              <TextLanguageStatement reading={reading} />
-              <PublishedText reading={reading} />
-              <p className="hash">SHA-256 {reading.version.content_hash}</p>
-            </article>
-          ) : text.state === "none" ? (
-            <TextStatus source={s} />
-          ) : (
-            <TextProblem state={text.state} official={s.canonical_url} retry={text.retry} />
-          )}
-          <RecordTimeline source={s} history={history.data} />
+                {reading.line ? (
+                  <p className="pub-missed" role="status">
+                    {reading.line}
+                  </p>
+                ) : null}
+                <TextLanguages reading={reading} />
+                <TextLanguageStatement reading={reading} />
+                <PublishedText reading={reading} />
+                <SelectionReport />
+                <p className="hash">SHA-256 {reading.version.content_hash}</p>
+              </article>
+            ) : text.state === "none" ? (
+              <TextStatus source={s} />
+            ) : (
+              <TextProblem state={text.state} official={s.canonical_url} retry={text.retry} />
+            )}
+            <RecordTimeline source={s} history={history.data} />
+          </div>
+          <aside>
+            <SourceRecord source={s} rights={rights.data?.record} alone brief />
+          </aside>
         </div>
-        <aside>
-          <SourceRecord source={s} rights={rights.data?.record} alone brief />
-        </aside>
       </div>
-    </div>
+    </ReportProvider>
   );
 }
 // What each jurisdiction's coverage does and does not include.

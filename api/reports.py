@@ -93,13 +93,37 @@ def checked(sent: object) -> dict:
     return report
 
 
+# The record page's anchors, as web/src/published-text.ts makes them from a node's locator ("art_12" is
+# "article-12"); a second node with the same one gets "-2", and so on.
+TOKENS = {
+    "art": "article",
+    "sec": "section",
+    "chap": "chapter",
+    "dvs": "division",
+    "subdvs": "subdivision",
+    "sch": "schedule",
+    "sched": "schedule",
+}
+
+
+def page_anchor(node: dict) -> str:
+    tokens = []
+    for token in (node.get("locator") or node.get("kind") or "").lower().split("__"):
+        name, *rest = token.split("_")
+        tokens.append("-".join([TOKENS.get(name, name), *rest]))
+    return re.sub(r"[^a-z0-9-]+", "-", "-".join(tokens)).strip("-") or "part"
+
+
 def in_text(report: dict, answer: dict) -> bool:
     """Whether the words and the anchor of a report are in the text the reader had: ``answer`` is that
     text's ``reader-1`` answer."""
     if (answer.get("text") or {}).get("id") != report["text_id"]:
         return False
-    if report["anchor"] and report["anchor"] not in {node.get("id") for node in answer.get("nodes") or ()}:
-        return False
+    anchor = report["anchor"]
+    if anchor:
+        known = {page_anchor(node) for node in answer.get("nodes") or () if node.get("id")}
+        if anchor not in known and re.sub(r"-[0-9]+$", "", anchor) not in known:
+            return False
     return not report["quote"] or words(report["quote"]) in words(answer.get("canonical_text") or "")
 
 

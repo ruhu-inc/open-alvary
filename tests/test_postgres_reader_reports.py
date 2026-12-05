@@ -21,7 +21,7 @@ from test_v1_text import UNITS, WORK, publish_act
 from accounts import privacy
 from accounts.access_admin import provision_role
 from accounts.store import Accounts
-from api.reports import Reports
+from api.reports import Reports, page_anchor
 from api.service import create_service
 from api.store import Store
 from rights.database import PolicyNamespace
@@ -68,7 +68,7 @@ def send(client, report: dict, headers=BROWSER, source=WORK):
 def test_a_report_on_words_in_the_text_is_taken_once(site, pg_engine, namespace):
     ticket, answer = opened(site)
     text_id = answer["text"]["id"]
-    anchor = next(node["id"] for node in answer["nodes"] if node.get("id"))
+    anchor = next(page_anchor(node) for node in answer["nodes"] if node.get("id") and node.get("locator"))
     words = {"ticket": ticket, "scope": "quote", "reason": "words_wrong", "text_id": text_id}
     assert send(site, {**words, "quote": "The  Fund shall\nlend", "anchor": anchor}).json() == {
         "outcome": "taken"

@@ -2,7 +2,7 @@
 // where the official text is, whether it is in force and what it replaces; a row of ways to follow it;
 // a section that says why the text is or is not on this site and how far the record has got; and one
 // timeline of its checked links and its public changes.
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import {
   ArrowRight,
   ArrowUpRight,
@@ -129,7 +129,13 @@ export function RecordCards({
   );
 }
 
-export function RecordActions({ source: s }: { source: Source }) {
+export function RecordActions({
+  source: s,
+  children,
+}: {
+  source: Source;
+  children?: ReactNode;
+}) {
   const [copied, setCopied] = useState<"" | "copied" | "failed">("");
   return (
     <div className="record-actions">
@@ -148,9 +154,15 @@ export function RecordActions({ source: s }: { source: Source }) {
       <button
         type="button"
         className="button ghost"
-        onClick={async () =>
-          setCopied((await copyText(s.citation)) ? "copied" : "failed")
-        }
+        onClick={async () => {
+          const done = await copyText(s.citation);
+          setCopied(done ? "copied" : "failed");
+          // One more citation copied, in the day's count: nothing else is sent.
+          if (done)
+            fetch("/site/v1/sources/" + encodeURIComponent(s.id) + "/cited", {
+              method: "POST",
+            }).catch(() => undefined);
+        }}
       >
         {copied === "copied" ? (
           <Check size={16} aria-hidden="true" />
@@ -163,6 +175,7 @@ export function RecordActions({ source: s }: { source: Source }) {
             ? "Copy failed"
             : "Copy citation"}
       </button>
+      {children}
     </div>
   );
 }

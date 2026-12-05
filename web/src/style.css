@@ -3750,3 +3750,264 @@ header nav a {
     min-height: 44px;
   }
 }
+
+/* Reporting a problem with a record (report.tsx) */
+.record-report {
+  flex-basis: 100%;
+}
+.record-report-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  background: none;
+  padding: 4px 0;
+  color: var(--muted);
+  font-size: 14px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.record-report-panel {
+  max-width: 440px;
+  margin-top: 12px;
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+}
+.report-pop-title {
+  margin: 0 0 10px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.report-reasons {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.report-reason {
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid #d6d6d6;
+  border-radius: 6px;
+  background: #fff;
+  color: #1a1a1a;
+  text-align: left;
+  font-size: 14px;
+}
+.report-reason:hover:not(:disabled),
+.report-reason.chosen {
+  border-color: var(--accent);
+  background: #f8f2ec;
+}
+.report-reason:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.report-step {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 0 4px 12px;
+  padding-left: 12px;
+  border-left: 2px solid var(--accent);
+  font-size: 14px;
+}
+.report-step select,
+.report-changed input {
+  width: 100%;
+  min-height: 40px;
+  padding: 6px 8px;
+  border: 1px solid #d6d6d6;
+  border-radius: 6px;
+  background: #fff;
+}
+.report-changed {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.report-optional,
+.report-note,
+.report-where {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.report-note,
+.report-where {
+  margin: 0 0 8px;
+}
+.report-found {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.report-found button {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+  text-align: left;
+  font-size: 13.5px;
+}
+.report-found button span {
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.report-found button.chosen {
+  border-color: var(--accent);
+  background: #f8f2ec;
+}
+.report-status {
+  margin: 10px 0 0;
+  font-size: 13.5px;
+  color: #2f6b3a;
+}
+.report-undo,
+.report-close {
+  margin-left: 6px;
+  padding: 4px 10px;
+  border: 1px solid #d6d6d6;
+  border-radius: 6px;
+  background: #fff;
+  font-size: 13px;
+}
+.report-close {
+  margin: 10px 0 0;
+}
+.report-hint {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+/* The selection's toolbar (a computer) and bar (a phone), and the reasons that follow. */
+.report-tool {
+  position: absolute;
+  z-index: 30;
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid #d6d6d6;
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
+}
+.report-tool button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  font-size: 13px;
+}
+.report-tool button:hover,
+.report-tool .report-tool-report {
+  background: #f8f2ec;
+  color: var(--accent);
+}
+.report-pop {
+  position: absolute;
+  z-index: 31;
+  width: 360px;
+  max-width: calc(100vw - 32px);
+  padding: 14px 16px;
+  border: 1px solid #d6d6d6;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
+}
+.report-pop.report-sheet,
+.report-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  top: auto;
+  width: auto;
+  max-width: none;
+  border-radius: 14px 14px 0 0;
+  padding-bottom: calc(16px + env(safe-area-inset-bottom));
+}
+.report-bar {
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+  border-top: 1px solid #d6d6d6;
+  background: #fff;
+  box-shadow: 0 -4px 14px rgba(0, 0, 0, 0.1);
+}
+.report-bar-quote {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 13px;
+}
+.report-bar-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 1px solid #d6d6d6;
+  border-radius: 8px;
+  background: #fff;
+  flex-shrink: 0;
+}
+/* The faint flag on a provision's heading: brighter on hover or focus, always visible on a phone. */
+.pub-flagged {
+  position: relative;
+}
+.pub-flag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  margin-left: 6px;
+  vertical-align: middle;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  opacity: 0.25;
+  user-select: none;
+}
+.pub-flagged:hover .pub-flag,
+.pub-flag:focus-visible {
+  opacity: 1;
+}
+.pub-flag:hover {
+  background: #f3f3f3;
+}
+@media (pointer: coarse) {
+  .pub-flag {
+    opacity: 0.6;
+    width: 44px;
+    height: 44px;
+    margin: -6px 0 -6px 2px;
+  }
+}
+@media print {
+  .pub-flag,
+  .record-report,
+  .report-hint,
+  .report-tool,
+  .report-bar,
+  .report-pop {
+    display: none;
+  }
+}

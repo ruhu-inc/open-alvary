@@ -302,7 +302,8 @@ def create_site_app(
         if not 1 <= len(q) <= 200:
             raise SiteProblem(400, "invalid_input", "q must be 1 to 200 characters")
         found = _browse(request, q)
-        if traffic is not None and found["page"] == 1:
+        # The report panel's search for the law that changed a record is not a reader's search: not counted.
+        if traffic is not None and found["page"] == 1 and not request.headers.get("x-report-search"):
             # Whether it found anything and the country chosen, if that country is one offered: never the words.
             chosen = request.query_params.get("jurisdiction")
             offered = any(f["value"] == chosen for f in found["facets"].get("jurisdiction", ()))

@@ -32,6 +32,7 @@ import {
   type TextNode,
   type TextVersion,
 } from "./published-text";
+import { HeadingFlag } from "./report";
 import { LANGUAGE_NAMES } from "./site";
 
 const SCHEMA = "reader-1";
@@ -547,6 +548,8 @@ export function TextLanguageStatement({ reading }: { reading: Reading }) {
   return <p className="pub-language-statement">{reading.stated.join(" ")}</p>;
 }
 
+const PROVISION_KINDS = new Set(["article", "section"]);
+
 const CELL_STATES: Record<string, string> = {
   illegible: "Illegible in the original",
   unsupported: "Not text: not transcribed",
@@ -562,9 +565,13 @@ function Block({ piece }: { piece: Exclude<Piece, { type: "gap" }> }) {
       piece.kind === "section"
         ? "pub-section-heading"
         : "doc-heading doc-rank-" + piece.rank;
+    // A provision's heading carries the faint flag to report a problem in it (report.tsx): an icon with no
+    // text, so the heading's words and the text's characters are unchanged.
+    const flagged = piece.id && !piece.printed && PROVISION_KINDS.has(piece.kind);
     return (
-      <Tag {...target} className={look}>
+      <Tag {...target} className={look + (flagged ? " pub-flagged" : "")}>
         {piece.text}
+        {flagged ? <HeadingFlag anchor={piece.id!} label={piece.text} /> : null}
       </Tag>
     );
   }
