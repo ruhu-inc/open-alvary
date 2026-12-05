@@ -70,7 +70,8 @@ from schema.jurisdictions import registry
 # masthead, then the date in RLRC's name (rwanda.constitution_date), so it shares the Gazette copy's id.
 # 2026-12-05.1: an annex's signatures page, printed after "Seen to be annexed …", is the annex's (since
 # 2026-11-23, unversioned until now), and only a page of signatures is (signatures_page): no page an instrument's
-# heading is printed on, however it is broken over lines; a French heading printing "ARRȆTÉ" opens its instrument.
+# heading is printed on, however it is broken over lines; that page gives the annex no language version of its own
+# (annexes); a French heading printing "ARRȆTÉ" opens its instrument.
 PIPELINE = "2026-12-05.1"
 LANGUAGES = ("rw", "en", "fr")
 
@@ -775,9 +776,12 @@ def _page_has(page: dict, pattern: re.Pattern) -> bool:
 # The end of the sealing words, broken from them onto a line of its own ("Bibonywe kandi bishyizweho
 # Ikirango cya" / "Repubulika:", "Seen and sealed with the Seal of the" / "Republic:").
 _SEAL_TAIL = re.compile(r"(?i)^(?:of\s+the\s+)?(?:Republic|Repubulika|de\s+la\s+R[ée]publique)\s*:?$")
-# A signatures page is all signatures: at most this share of its lines may be anything else (a running
-# head the page's furniture missed, a signer's name with a title PERSON does not know).
-_SIGNATURES_ONLY = 0.8
+# A signatures page is mostly signatures: at least this share of its lines are. The rest are offices
+# broken over two lines ("The Minister of Public" / "Service and Labour"), offices the signature
+# patterns do not know ("Guverineri", "Umunyamabanga wa Leta …") or a running head the furniture missed.
+# On the 383 issues measured on 2026-12-05 every signatures page had at least 0.5, every page of text
+# after an annex without a heading at most 0.16 (a tariff, an erratum, an order whose heading prints "N˚").
+_SIGNATURES_ONLY = 0.5
 
 
 def _heading_anywhere(page: dict) -> bool:
@@ -955,6 +959,10 @@ def notices(
     return out
 
 
+def _page_lines(split: list[dict], number: int) -> list[dict]:
+    return [line for page in split if page["page"] == number for c in page["columns"] for line in c["lines"]]
+
+
 def annexes(split: list[dict], roles: dict[int, int]) -> list[dict]:
     """Each annex with its pages and its lines in every language it is printed in."""
     found: dict[int, dict] = {}
@@ -971,6 +979,20 @@ def annexes(split: list[dict], roles: dict[int, int]) -> list[dict]:
                 for line in column["lines"]
             )
     for annex in found.values():
+        # Its signatures page, after the page that says it is annexed, gives it no language of its own: an
+        # annex printed in one column (three languages in it, or one) would otherwise have a version in
+        # each other language holding that page alone (2026-12-05: seven such documents).
+        closed = [
+            n for n in annex["pages"] if any(ANNEXED.search(line["text"]) for line in _page_lines(split, n))
+        ]
+        if closed:
+            text_languages = {
+                language
+                for language, lines in annex["versions"].items()
+                if any(line["page"] <= closed[-1] and line["text"].strip() for line in lines)
+            }
+            if text_languages:
+                annex["versions"] = {k: v for k, v in annex["versions"].items() if k in text_languages}
         first = next(iter(annex["versions"].values()), [])
         annex["title"] = shortened(" ".join(line["text"] for line in first[:6] if line["text"]), 300)
         annex["headings"] = {language: annex_heading(lines) for language, lines in annex["versions"].items()}

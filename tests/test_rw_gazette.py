@@ -2562,7 +2562,7 @@ def _trilingual(n, rw, en, fr):
     return {
         "page": n,
         "columns": [
-            {"language": language, "lines": [{"text": t} for t in texts]}
+            {"language": language, "x0": 0, "x1": 1, "lines": [{"text": t} for t in texts]}
             for language, texts in (("rw", rw), ("en", en), ("fr", fr))
         ],
     }
@@ -2715,3 +2715,43 @@ def test_a_french_heading_printing_arrete_with_an_inverted_breve_opens_its_instr
         ("presidential_order", "076/01", "2019-06-25")
     ]
     assert found[0]["title"].startswith("ARRȆTÉ PRÉSIDENTIEL")  # the title as printed
+
+
+def test_an_annex_in_one_column_gets_no_version_made_of_its_signatures_page_alone():
+    # Gazette of 31/07/2011, pages 23-25: Presidential Order nº 42/01's annex printed in one column in its three
+    # languages, then the signatures in three columns. Its other languages hold that page alone: no versions.
+    split = [
+        {
+            "page": 23,
+            "columns": [
+                {
+                    "language": "fr",
+                    "x0": 0,
+                    "x1": 1,
+                    "lines": [{"text": "ANNEXE A L’ARRETE PRESIDENTIEL Nº 42/01"}],
+                }
+            ],
+        },
+        {
+            "page": 24,
+            "columns": [
+                {
+                    "language": "fr",
+                    "x0": 0,
+                    "x1": 1,
+                    "lines": [{"text": "Seen to be annexed to the Presidential Order nº 42/01"}],
+                }
+            ],
+        },
+        _trilingual(
+            25,
+            ["Kigali, kuwa 06/06/2011", "(sé)", "KAGAME Paul", "Perezida wa Repubulika"],
+            ["Kigali, on 06/06/2011", "(sé)", "KAGAME Paul", "President of the Republic"],
+            ["Kigali, le 06/06/2011", "(sé)", "KAGAME Paul", "Président de la République"],
+        ),
+    ]
+    roles = RG.annex_pages(split)
+    assert roles == {23: 1, 24: 1, 25: 1}
+    (annex,) = RG.annexes(split, roles)
+    assert list(annex["versions"]) == ["fr"] and annex["pages"] == [23, 24, 25]
+    assert annex["versions"]["fr"][-1]["text"] == "Président de la République"  # its own signatures stay
