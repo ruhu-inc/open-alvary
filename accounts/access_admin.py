@@ -675,7 +675,7 @@ READ = {
     "traffic_top": None,
     # Reader reports, for the Reader reports section; never the day's network code.
     "reader_report": "id, received_at, day, source_id, text_id, language, scope, anchor, quote, reason,"
-    " changed_by, state, closed_by, closed_at",
+    " changed_by, nth_on_record, first_today, state, closed_by, closed_at",
 }
 WRITE = (
     "INSERT ON {a}.audit_event, {a}.entitlement, {a}.entitlement_event",

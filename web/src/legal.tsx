@@ -5,7 +5,7 @@
 import React from "react";
 import { Link, PageTitle } from "./site";
 
-export const LEGAL_VERSION = "2026-11-30";
+export const LEGAL_VERSION = "2026-12-05";
 // Approved by the owner on 2026-10-16 (terms, acceptable use, privacy, and the security page's
 // disclosure terms); version 2026-10-18 (data a day in the terms, no request logs for the API and MCP
 // in the privacy notice) approved on 2026-10-18; version 2026-10-21 (no query strings in website request
@@ -22,7 +22,9 @@ export const LEGAL_VERSION = "2026-11-30";
 // reader's computer, the searches Ask AI sends, and the call log, in the privacy notice; the tools without
 // a count in the acceptable use policy) approved on 2026-11-29; version 2026-11-30 (Law check's example
 // questions answered by Gemini in Google's cloud, with reCAPTCHA, outside the EEA, UK and Switzerland,
-// in the privacy notice) approved on 2026-11-29. A new version starts as a draft again: set this to false
+// in the privacy notice) approved on 2026-11-29; version 2026-12-05 (reader reports, citation copies counted,
+// and what best describes a developer and where they work, in the privacy notice; wording approved by the
+// owner on 2026-12-05). A new version starts as a draft again: set this to false
 // until it is approved.
 const APPROVED = true;
 const TO_CONFIRM: string[] = [];
@@ -311,7 +313,8 @@ export function Privacy() {
           matching records, only to answer that search. We set no cookies on the website and use no advertising.
           We count how the website is used as daily totals: pages opened, searches and whether they found
           anything, records opened and files downloaded, by country, type of device and the website a visitor
-          came from. These totals hold no address, no searched words and nothing else about any one visit. To
+          came from. These totals hold no address, no searched words and nothing else about any one visit.
+          They also count how often a citation is copied. To
           estimate how many different people visit each day, we pass your network address and type of browser
           through a one-way calculation with a code that changes every day. We don't keep the result or the
           address, and we delete the code the next day, leaving only the day's number. Our hosting processes
@@ -320,6 +323,14 @@ export function Privacy() {
           a request whose address carries a search, or anything else after a question mark, is left out of
           them. Our pages also ask your browser to tell other sites at most that you came from Open Alvary,
           never which page or search. Please don't put personal or confidential information in searches.
+        </p>
+        <p>
+          If you report a problem with a record, we keep the reason you pick and, if you chose a part of the
+          text, the words and where they are. Those words must come from the law's text, so a report can't
+          carry anything you type. If you choose the law that changed a record, we keep which record you chose.
+          To limit how many reports one network can send, we pass your network address through a one-way
+          calculation that changes every day, keep the result until the next day, then delete it. We keep
+          nothing else about you with a report.
         </p>
       </section>
       <section>
@@ -358,6 +369,11 @@ export function Privacy() {
         <ul>
           <li>your email address, name and how you sign in (Google or an email code), to identify you and keep your account secure;</li>
           <li>your organisations, roles and invitations, and the access requests you make, to run access;</li>
+          <li>
+            what best describes you and the country you mainly work in, if you choose to say (for example legal
+            aid organisation, Nigeria), to understand who Open Alvary serves and to report it as totals, never by
+            name;
+          </li>
           <li>the versions of these documents you accepted, and when;</li>
           <li>the names and dates of your keys and connected apps (never a key's secret, which we store only as a keyed hash);</li>
           <li>daily totals of requests and data per key or app, with refusals and their reasons (never the content of your queries), to apply limits and show you your usage;</li>
@@ -410,6 +426,7 @@ export function Privacy() {
             days. Records of digests sent: 30 days.
           </li>
           <li>Website totals: kept, since they hold nothing about any one person.</li>
+          <li>Reports of a problem with a record: 90 days after a reviewer closes them.</li>
           <li>Backups: 35 days.</li>
         </ul>
       </section>

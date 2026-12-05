@@ -170,7 +170,15 @@ export type Organisation = {
   seats?: { active: number; limit: number; over_limit: boolean; grace_until: string | null };
 };
 export type Me = {
-  person: { id: string; email: string; display_name: string | null; second_factor: string; created_at: string };
+  person: {
+    id: string;
+    email: string;
+    display_name: string | null;
+    describes: string | null; // what best describes them, if they chose to say (about.tsx)
+    works_in: string | null; // the country they mainly work in, if they chose to say
+    second_factor: string;
+    created_at: string;
+  };
   policies: { pending: string[]; current: Record<string, string>; paths: Record<string, string> };
   organisations: Organisation[];
   invitations: { id: string; role: string; expires_at: string; organisation: string }[];

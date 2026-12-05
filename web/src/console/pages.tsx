@@ -1,5 +1,6 @@
 // The console's pages (MAC-10), in the words people use: access, keys, connected apps, members.
 
+import { AboutCard, AboutFields, aboutOf, saveAbout, type About } from "./about";
 import React, { useEffect, useRef, useState } from "react";
 import { BarChart3, BookOpen, ExternalLink, KeyRound, MoreHorizontal, PauseCircle, Plug, Plus, RefreshCw, Trash2 } from "lucide-react";
 import {
@@ -108,7 +109,7 @@ function NeedsAccess({ what }: { what: string; org?: Organisation }) {
 }
 
 // ---------- Dashboard ----------
-export function Overview({ me, org }: PageProps) {
+export function Overview({ me, org, refresh }: PageProps) {
   const keys = useAsync(() => api<{ keys: Key[] }>(`/organisations/${org.id}/keys`), [org.id]);
   const apps = useAsync(() => api<{ clients: Grant[] }>(`/organisations/${org.id}/clients`), [org.id]);
   const usage = useAsync(() => api<{ days: UsageDay[] }>(`/organisations/${org.id}/usage?days=7`), [org.id]);
@@ -129,6 +130,7 @@ export function Overview({ me, org }: PageProps) {
       <AccessEnded org={org} />
       <CountryNotice org={org} />
       <SeatNotice org={org} seats={org.seats} />
+      <AboutCard me={me} refresh={refresh} />
       {me.invitations.map((invitation) => (
         <Invitation key={invitation.id} invitation={invitation} />
       ))}
@@ -2904,6 +2906,7 @@ export function Security({ me, refresh }: { me: Me; refresh: () => void }) {
   const [error, setError] = useState<unknown>(null);
   const [sessionsError, setSessionsError] = useState<unknown>(null);
   const [name, setName] = useState(me.person.display_name ?? "");
+  const [about, setAbout] = useState<About>(() => aboutOf(me));
   const [saved, setSaved] = useState(false);
   const factorSeen = me.person.second_factor !== "none" || !!me.second_factor_until;
   async function unlink(identity: Identity) {
@@ -3004,6 +3007,7 @@ export function Security({ me, refresh }: { me: Me; refresh: () => void }) {
           setSaved(false);
           try {
             await api("/me", { method: "PATCH", body: { display_name: name } });
+            await saveAbout(about);
             setSaved(true);
             refresh();
           } catch (err) {
@@ -3017,6 +3021,7 @@ export function Security({ me, refresh }: { me: Me; refresh: () => void }) {
           <input id="profile-name" type="text" autoComplete="name" required maxLength={100} value={name} onChange={(e) => setName(e.target.value)} />
           <small>Members of your organisations see it. Your email ({me.person.email}) is shown only to their owners and admins.</small>
         </div>
+        <AboutFields value={about} onChange={setAbout} />
         <div className="row">
           <button className="btn secondary" type="submit">
             Save

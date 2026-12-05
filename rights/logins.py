@@ -376,7 +376,8 @@ NO_LOGIN = {
         "legacy_search_migration_state",
     },
     # A month's table is reached through its parent. So is each generation's vectors table, by plan: below.
-    "accounts": {"traffic_record_day_*"},
+    # The record page's ticket key is reached only through policy.site_ticket_key (migration 0060).
+    "accounts": {"traffic_record_day_*", "site_ticket_key"},
     "changes": {"vectors_*"},
 }
 

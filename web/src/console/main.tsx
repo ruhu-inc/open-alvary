@@ -1,5 +1,6 @@
 // The developer console (MAC-10) at /console: sign-in, first-sign-in terms, and the console shell.
 
+import { AboutFields, aboutOf, type About } from "./about";
 import React, { useEffect, useRef, useState } from "react";
 import {
   BarChart3,
@@ -579,6 +580,7 @@ function Welcome({ me, onDone }: { me: Me; onDone: () => void }) {
   const pending = new Set(me.policies.pending);
   const [name, setName] = useState(me.person.display_name ?? "");
   const [orgName, setOrgName] = useState(""); // blank: the person's name is used (submit)
+  const [about, setAbout] = useState<About>(() => aboutOf(me));
   const [agree, setAgree] = useState({ terms: !pending.has("terms") && !pending.has("acceptable_use"), privacy: !pending.has("privacy") });
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
@@ -589,7 +591,16 @@ function Welcome({ me, onDone }: { me: Me; onDone: () => void }) {
     setError(null);
     try {
       if (pending.size) await api("/me/policies", { method: "POST", body: { versions: me.policies.current } });
-      if (firstTime) await api("/me/welcome", { method: "POST", body: { display_name: name, organisation_name: orgName.trim() || name } });
+      if (firstTime)
+        await api("/me/welcome", {
+          method: "POST",
+          body: {
+            display_name: name,
+            organisation_name: orgName.trim() || name,
+            describes: about.describes || null,
+            works_in: about.works_in || null,
+          },
+        });
       onDone();
     } catch (e) {
       setError(e);
@@ -603,7 +614,7 @@ function Welcome({ me, onDone }: { me: Me; onDone: () => void }) {
         <Mark size={40} />
         <h1>{firstTime ? "Welcome to Open Alvary" : "Our terms have changed"}</h1>
         <p className="fine">
-          {firstTime ? "Two things before you start. You can change both later." : "Review and accept them to continue."}
+          {firstTime ? "A few details before you start. You can change them later." : "Review and accept them to continue."}
         </p>
         <form className="form" onSubmit={submit}>
           {firstTime ? (
@@ -636,6 +647,7 @@ function Welcome({ me, onDone }: { me: Me; onDone: () => void }) {
                   rename it any time. Inviting colleagues needs a plan with more than one seat, such as Team.
                 </small>
               </div>
+              <AboutFields value={about} onChange={setAbout} />
             </>
           ) : null}
           <label className="choice">

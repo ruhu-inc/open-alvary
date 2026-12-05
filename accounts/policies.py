@@ -4,15 +4,28 @@ NOTICE_DAYS before a new version takes effect (terms of service, "Changes"), wit
 python -m accounts.operator --operator <you> terms-notice VERSION --effective DATE --reason R."""
 
 CURRENT = {
-    "terms": "2026-11-30",
-    "acceptable_use": "2026-11-30",
-    "privacy": "2026-11-30",
+    "terms": "2026-12-05",
+    "acceptable_use": "2026-12-05",
+    "privacy": "2026-12-05",
 }
 PATHS = {"terms": "/terms", "acceptable_use": "/acceptable-use", "privacy": "/privacy"}
 NOTICE_DAYS = 30
 
 # What each version changes, as the owner approved it, for the notice emailed to owners.
 CHANGES = {
+    "2026-12-05": (
+        "- Privacy notice: readers of the website can report a problem with a record. We keep the reason they"
+        " pick and, if they chose a part of the text, the words and where they are; the words must come from"
+        " the law's text, so a report can't carry anything typed. If they choose the law that changed a record,"
+        " we keep which record. To limit how many reports one network can send, its address goes through a"
+        " one-way calculation that changes every day, kept until the next day and then deleted. Reports are"
+        " deleted 90 days after a reviewer closes them.\n"
+        "- Privacy notice: the website's daily totals also count how often a citation is copied.\n"
+        "- Privacy notice: a developer account may say what best describes the person and the country they"
+        " mainly work in. Both are optional, reported only as totals, never by name, and deleted with the"
+        " account.\n"
+        "- The terms of service and the acceptable use policy themselves have not changed."
+    ),
     "2026-11-30": (
         "- Privacy notice: on a computer that cannot run Gemini Nano, Law check's example questions can be"
         " answered by Gemini in Google's cloud through Open Alvary's free Firebase project, if the visitor"

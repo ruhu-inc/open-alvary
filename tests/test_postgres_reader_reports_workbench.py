@@ -1,0 +1,181 @@
+"""The workbench's Reader reports section and the console's two optional answers, end to end (migration 0060).
+
+Reviewers and admins see open reports grouped by the spot they point at, with the page of the review
+document where the words are, and close each spot on its own; nobody else sees them. A person's answers to
+"What best describes you?" and "Which country do you mainly work in?" are kept only as they chose, shown in
+Access, counted as totals, exported with their data and refused when not from the lists."""
+
+import pytest
+from fastapi.testclient import TestClient
+from test_postgres import pg_engine as pg_engine
+from test_postgres_access_admin import person
+from test_postgres_access_admin import world as world  # noqa: F401  (fixture)
+from test_postgres_console import client, onboard, sign_in
+from test_postgres_console import console as console  # noqa: F401  (fixture)
+from test_two_level_components import _make_reading, _MiniLibrary
+
+from accounts import policies, privacy
+from accounts.store import AccountError
+from accounts.traffic import report
+from api.reports import Reports
+from workbench.app import create_app
+from workbench.store import Store, connect
+
+pytestmark = pytest.mark.postgres
+WORK = "rw-law-043-2026"
+DOCS = [
+    {
+        "id": f"{WORK}-en",
+        "work": WORK,
+        "type": "law",
+        "jurisdiction": "rw",
+        "language": "en",
+        "title": "Law n° 043/2026 governing cooperatives",
+    }
+]
+PAGE_TEXT = "The Registrar shall decide within thirty (3O) days of receiving it."
+
+
+@pytest.fixture
+def bench(world, tmp_path):
+    owner_store, admin, _, _ = world
+    store = Store(connect(f"sqlite:///{tmp_path / 'workbench.db'}"))
+    store.add_operator("reviewer@example.org", "Rev", {"reviewer"})
+    store.add_operator("approver@example.org", "App", {"approver"})
+    library = _MiniLibrary(DOCS, {DOCS[0]["id"]: {**_make_reading(pages=3), "pages": pages()}})
+    app = create_app(store, library, dev_login=True, access=admin)
+    reports = Reports(owner_store.engine, owner_store.namespace)
+    return owner_store, app, reports
+
+
+def pages():
+    reading = _make_reading(pages=3)
+    reading["pages"][1]["text"] = PAGE_TEXT
+    reading["pages"][1]["nodes"][0]["text"] = PAGE_TEXT
+    return reading["pages"]
+
+
+def browser(app, email):
+    signed = TestClient(app, base_url="http://127.0.0.1")
+    assert signed.post("/auth/dev", json={"email": email}).status_code == 200
+    signed.headers["X-CSRF-Token"] = signed.get("/api/me").json()["csrf"]
+    return signed
+
+
+def test_reviewers_see_reports_by_spot_find_the_page_and_close_each_spot(bench):
+    _, app, reports = bench
+    quote = {
+        "scope": "quote",
+        "reason": "words_wrong",
+        "text_id": "t-1",
+        "language": "en",
+        "quote": "thirty (3O) days",
+    }
+    for network in ("aa", "bb", "aa"):
+        reports.record(
+            WORK, {**quote, "quote": quote["quote"] if network != "aa" else "thirty (3O)"}, network * 16
+        )
+    reports.record(
+        WORK, {"scope": "record", "reason": "status_wrong", "changed_by": "rw-law-012-2025"}, "cc" * 16
+    )
+    reviewer = browser(app, "reviewer@example.org")
+    assert reviewer.get("/api/me").json()["reader_reports"] is True
+    listed = reviewer.get("/api/reader-reports").json()["records"]
+    assert [(r["source_id"], r["title"], r["reports"], r["networks"]) for r in listed] == [
+        (WORK, DOCS[0]["title"], 3, 3)
+    ]
+    assert reviewer.get("/api/reader-reports/counts").json() == {"documents": {DOCS[0]["id"]: 3}}
+    one = reviewer.get(f"/api/reader-reports/{WORK}").json()
+    by_quote = {spot["quote"]: spot for spot in one["spots"]}
+    assert by_quote["thirty (3O) days"]["where"] == {"document": DOCS[0]["id"], "page": 2, "found": True}
+    assert by_quote["thirty (3O)"]["reports"] == 1  # its repeat from the same network was not taken
+    status = by_quote[None]
+    assert status["changed_by"] == ["rw-law-012-2025"] and status["where"]["found"] is None
+    closed = reviewer.post("/api/reader-reports/close", json={"ids": status["ids"], "state": "nothing_wrong"})
+    assert closed.json() == {"closed": 1}
+    assert reviewer.post(
+        "/api/reader-reports/close", json={"ids": status["ids"], "state": "fixed"}
+    ).json() == {"closed": 0}
+    assert (
+        reviewer.post("/api/reader-reports/close", json={"ids": status["ids"], "state": "open"}).status_code
+        == 422
+    )
+    assert reviewer.get(f"/api/reader-reports/{WORK}").json()["reports"] == 2
+
+
+def test_words_no_longer_in_the_reviewed_text_are_said_to_be_fixed_already(bench):
+    _, app, reports = bench
+    reports.record(
+        WORK, {"scope": "quote", "reason": "words_wrong", "text_id": "t-1", "quote": "forty days"}, "aa" * 16
+    )
+    spot = browser(app, "reviewer@example.org").get(f"/api/reader-reports/{WORK}").json()["spots"][0]
+    assert spot["where"] == {"document": DOCS[0]["id"], "page": None, "found": False}
+
+
+def test_an_operator_without_the_reviewer_or_admin_role_sees_none(bench):
+    _, app, reports = bench
+    reports.record(WORK, {"scope": "record", "reason": "text_missing"}, "aa" * 16)
+    approver = browser(app, "approver@example.org")
+    assert approver.get("/api/me").json()["reader_reports"] is False
+    assert approver.get("/api/reader-reports").status_code == 403
+    assert approver.post("/api/reader-reports/close", json={"ids": [1], "state": "spam"}).status_code == 403
+
+
+def test_the_answers_about_a_person_are_kept_shown_counted_and_exported(world):
+    owner_store, admin, restricted, _ = world
+    amina, _ = person(owner_store, "amina")
+    person(owner_store, "bola")
+    owner_store.set_about(amina, "legal_aid", "ng")
+    for wrong in (("judge", None), (None, "Nigeria"), (None, "NG"), (5, None)):
+        with pytest.raises(AccountError):
+            owner_store.set_about(amina, *wrong)
+    shown = admin.people("amina")["items"][0]
+    assert (shown["describes"], shown["works_in"]) == ("legal_aid", "ng")
+    totals = report(restricted, owner_store.namespace)["developers"]["about"]
+    assert {(row["label"], row["count"]) for row in totals["describes"]} == {
+        ("legal_aid", 1),
+        ("not_said", 1),
+    }
+    assert {(row["label"], row["count"]) for row in totals["works_in"]} == {("ng", 1), ("not_said", 1)}
+    exported = privacy.export_person(owner_store, amina)["person"]
+    assert (exported["describes"], exported["works_in"]) == ("legal_aid", "ng")
+    owner_store.set_about(amina, "", None)
+    assert owner_store.person(amina)["describes"] is None
+
+
+def test_the_console_takes_the_answers_at_welcome_and_later(console):
+    _, fake, app = console
+    browser_ = client(app)
+    _, headers, _ = onboard(browser_, fake)
+    assert browser_.get("/api/v1/me").json()["person"]["describes"] is None
+    put = browser_.put("/api/v1/me/about", json={"describes": "business", "works_in": "ke"}, headers=headers)
+    assert put.status_code == 204
+    me = browser_.get("/api/v1/me").json()["person"]
+    assert (me["describes"], me["works_in"]) == ("business", "ke")
+    wrong = browser_.put("/api/v1/me/about", json={"describes": "spy"}, headers=headers)
+    assert wrong.status_code == 400
+    other = client(app)
+    sign_in(other, fake, sub="google-oauth2|other", email="other@example.org", code="o")
+    token = {"X-CSRF-Token": other.get("/api/v1/me").json()["csrf"]}
+    other.post("/api/v1/me/policies", json={"versions": policies.CURRENT}, headers=token)
+    refused = other.post(
+        "/api/v1/me/welcome",
+        json={"display_name": "Other", "organisation_name": "Other", "describes": "spy"},
+        headers=token,
+    )
+    assert refused.status_code == 400
+    assert (
+        other.get("/api/v1/me").json()["organisations"] == []
+    )  # nothing made before the answers were checked
+    made = other.post(
+        "/api/v1/me/welcome",
+        json={
+            "display_name": "Other",
+            "organisation_name": "Other",
+            "describes": "student",
+            "works_in": "gh",
+        },
+        headers=token,
+    )
+    assert made.status_code == 200
+    assert other.get("/api/v1/me").json()["person"]["works_in"] == "gh"
