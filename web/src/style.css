@@ -3967,42 +3967,7 @@ header nav a {
   background: #fff;
   flex-shrink: 0;
 }
-/* The faint flag on a provision's heading: brighter on hover or focus, always visible on a phone. */
-.pub-flagged {
-  position: relative;
-}
-.pub-flag {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  margin-left: 6px;
-  vertical-align: middle;
-  border: 0;
-  border-radius: 6px;
-  background: none;
-  color: var(--muted);
-  opacity: 0.25;
-  user-select: none;
-}
-.pub-flagged:hover .pub-flag,
-.pub-flag:focus-visible {
-  opacity: 1;
-}
-.pub-flag:hover {
-  background: #f3f3f3;
-}
-@media (pointer: coarse) {
-  .pub-flag {
-    opacity: 0.6;
-    width: 44px;
-    height: 44px;
-    margin: -6px 0 -6px 2px;
-  }
-}
 @media print {
-  .pub-flag,
   .record-report,
   .report-hint,
   .report-tool,
@@ -4010,4 +3975,17 @@ header nav a {
   .report-pop {
     display: none;
   }
+}
+.report-send {
+  align-self: flex-start;
+  min-height: 40px;
+  padding: 8px 16px;
+  border: 0;
+  border-radius: 6px;
+  background: #1a1a1a;
+  color: #fff;
+  font-size: 14px;
+}
+.report-send:disabled {
+  opacity: 0.55;
 }

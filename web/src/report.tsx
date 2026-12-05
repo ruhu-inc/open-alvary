@@ -4,8 +4,9 @@
 //   - the link under the record's buttons, for the whole record, or a part of the text picked from the
 //     record's own Contents ("Where?", starting on the article last on screen);
 //   - selecting words in the text: a small toolbar (Copy · Report) on a computer, a bar at the bottom on a
-//     phone, then the reasons;
-//   - the faint flag on an article's heading, for the whole article.
+//     phone, then the reasons.
+// (Flags on every article's heading were drawn, then dropped by the owner on 2026-12-05: selecting is the
+// way in, and the link's "Where?" list reaches any article from a keyboard.)
 // One tap on a reason sends it, after a few seconds in which it can be undone. Nothing typed is ever sent:
 // the server takes words only if they are in the text the reader had open. The page offers reporting only
 // when the record's answer carries a ticket (X-Report-Ticket): where reports are not taken, nothing shows.
@@ -13,6 +14,7 @@
 import { Flag } from "lucide-react";
 import {
   createContext,
+  Fragment,
   useCallback,
   useContext,
   useEffect,
@@ -116,7 +118,7 @@ function useHeldSend(sourceId: string, ticket: string) {
   const undo = useCallback(() => {
     if (timer.current !== null) window.clearTimeout(timer.current);
     timer.current = null;
-    setState({ phase: "done", said: "Not sent." });
+    setState({ phase: "idle", said: "Not sent. Choose again if you like." });
   }, []);
   const reset = useCallback(() => setState({ phase: "idle" }), []);
   return { state, hold, undo, reset };
@@ -129,7 +131,12 @@ function Sending({
   state: { phase: string; said?: string };
   undo: () => void;
 }) {
-  if (state.phase === "idle") return null;
+  if (state.phase === "idle")
+    return state.said ? (
+      <p className="report-status" role="status">
+        {state.said}
+      </p>
+    ) : null;
   return (
     <p className="report-status" role="status">
       {state.phase === "held" ? (
@@ -179,15 +186,13 @@ function Reasons({
 
 // ---------- what the page shares: the ticket, the text open, the article last on screen ----------
 
-type Target =
-  | { kind: "part"; anchor: string; label: string; rect: DOMRect }
-  | {
-      kind: "quote";
-      quote: string;
-      anchor: string | null;
-      label: string | null;
-      rect: DOMRect;
-    };
+// Words selected in the text: what they are, the article they are in and where they are on screen.
+type Target = {
+  quote: string;
+  anchor: string | null;
+  label: string | null;
+  rect: DOMRect;
+};
 
 type Reporting = {
   sourceId: string;
@@ -267,7 +272,7 @@ export function ReportProvider({
   );
 }
 
-// ---------- B2 and B3: a part or words of the text ----------
+// ---------- B2: words of the text ----------
 
 const coarse = () => window.matchMedia?.("(pointer: coarse)").matches ?? false;
 
@@ -328,19 +333,13 @@ function TextReport({
           ),
         ),
       };
-  const where =
-    target.kind === "quote"
-      ? [`“${target.quote}”`, target.label].filter(Boolean).join(" · ")
-      : target.label;
-  const report: Omit<Report, "reason"> =
-    target.kind === "quote"
-      ? {
-          scope: "quote",
-          text_id: reading.version.id,
-          anchor: target.anchor,
-          quote: target.quote,
-        }
-      : { scope: "part", text_id: reading.version.id, anchor: target.anchor };
+  const where = [`“${target.quote}”`, target.label].filter(Boolean).join(" · ");
+  const report: Omit<Report, "reason"> = {
+    scope: "quote",
+    text_id: reading.version.id,
+    anchor: target.anchor,
+    quote: target.quote,
+  };
   return (
     <div
       ref={panel}
@@ -350,12 +349,10 @@ function TextReport({
       aria-labelledby={titleId}
     >
       <p className="report-pop-title" id={titleId}>
-        {target.kind === "part"
-          ? `Report a problem in ${target.label}`
-          : "Report a problem here"}
+        Report a problem here
       </p>
       <p className="report-where">{where}</p>
-      {target.kind === "quote" && target.quote.length >= QUOTE_MAX ? (
+      {target.quote.length >= QUOTE_MAX ? (
         <p className="report-note">
           Only the first {QUOTE_MAX} characters are sent.
         </p>
@@ -438,7 +435,7 @@ export function SelectionReport() {
   const keep = (event: React.MouseEvent | React.PointerEvent) =>
     event.preventDefault(); // the selection stays
   const report = () => {
-    reporting.open({ kind: "quote", ...chosen });
+    reporting.open(chosen);
     setChosen(null);
   };
   if (sheet)
@@ -478,36 +475,6 @@ export function SelectionReport() {
         <Flag size={14} aria-hidden="true" /> Report
       </button>
     </div>
-  );
-}
-
-// B3: the faint flag on a provision's heading. It holds no text, so the heading's words are unchanged.
-export function HeadingFlag({
-  anchor,
-  label,
-}: {
-  anchor: string;
-  label: string;
-}) {
-  const reporting = useReporting();
-  if (!reporting) return null;
-  return (
-    <button
-      type="button"
-      className="pub-flag"
-      aria-label={`Report a problem in ${label}`}
-      title={`Report a problem in ${label}`}
-      onClick={(event) =>
-        reporting.open({
-          kind: "part",
-          anchor,
-          label,
-          rect: event.currentTarget.getBoundingClientRect(),
-        })
-      }
-    >
-      <Flag size={15} aria-hidden="true" />
-    </button>
   );
 }
 
@@ -657,16 +624,43 @@ function RecordReportPanel({
       <div className="report-reasons">
         {RECORD_REASONS.map(([reason, label]) =>
           reason === "status_wrong" ? (
-            <button
-              key={reason}
-              type="button"
-              className={"report-reason" + (step === "status" ? " chosen" : "")}
-              aria-expanded={step === "status"}
-              disabled={busy}
-              onClick={() => setStep(step === "status" ? "" : "status")}
-            >
-              {label}
-            </button>
+            <Fragment key={reason}>
+              <button
+                type="button"
+                className={
+                  "report-reason" + (step === "status" ? " chosen" : "")
+                }
+                aria-expanded={step === "status"}
+                disabled={busy}
+                onClick={() => setStep(step === "status" ? "" : "status")}
+              >
+                {label}
+              </button>
+              {step === "status" ? (
+                <div className="report-step">
+                  <ChangedBy
+                    sourceId={sourceId}
+                    chosen={changedBy}
+                    choose={setChangedBy}
+                  />
+                  <button
+                    type="button"
+                    className="report-send"
+                    disabled={busy}
+                    onClick={() =>
+                      hold({
+                        scope: "record",
+                        reason: "status_wrong",
+                        ...(textId ? { text_id: textId } : {}),
+                        ...(changedBy ? { changed_by: changedBy.id } : {}),
+                      })
+                    }
+                  >
+                    Send report
+                  </button>
+                </div>
+              ) : null}
+            </Fragment>
           ) : (
             <button
               key={reason}
@@ -679,30 +673,6 @@ function RecordReportPanel({
             </button>
           ),
         )}
-        {step === "status" ? (
-          <div className="report-step">
-            <ChangedBy
-              sourceId={sourceId}
-              chosen={changedBy}
-              choose={setChangedBy}
-            />
-            <button
-              type="button"
-              className="button"
-              disabled={busy}
-              onClick={() =>
-                hold({
-                  scope: "record",
-                  reason: "status_wrong",
-                  ...(textId ? { text_id: textId } : {}),
-                  ...(changedBy ? { changed_by: changedBy.id } : {}),
-                })
-              }
-            >
-              Send report
-            </button>
-          </div>
-        ) : null}
         {reading ? (
           <button
             type="button"
