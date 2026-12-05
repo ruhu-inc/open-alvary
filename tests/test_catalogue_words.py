@@ -29,7 +29,9 @@ SUBSTRING_SQL = re.compile(
 # Named and explained: text_index.named_works asks whether a whole name (a title, citation or alias,
 # folded, between spaces) occurs in the query, to recognise an instrument the query names (RSV-03); it
 # never looks for the query inside a title or a text.
-ALLOWED = {("api/text_index.py", "named_works")}
+# reports.in_text asks whether a reader's report quotes words that are in the one text they had open, so
+# that a report can carry nothing typed (owner, 2026-12-05); it finds no record and answers no search.
+ALLOWED = {("api/text_index.py", "named_works"), ("api/reports.py", "in_text")}
 TEXT_FIELDS = re.compile(r"canonical_text|\btitle\b|\bcitation\b|\bsummary\b|normalize_citation")
 
 
