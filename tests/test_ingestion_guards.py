@@ -42,7 +42,7 @@ def test_only_enabled_countries_and_stages_pass():
     for country, stage, words in (
         (None, "prepare", "no country named"),
         ("", "read", "no country named"),
-        ("gh", "prepare", "not an enabled country"),
+        ("ke", "prepare", "not an enabled country"),
         ("rw", "fetch", "fetch is not enabled for rw"),
     ):
         with pytest.raises(registry.NotEnabled, match=words):
@@ -89,7 +89,7 @@ def test_an_unknown_or_unnamed_country_is_refused_in_every_mode(job, monkeypatch
     monkeypatch.setenv("PREPARE_MODE", mode)
     with pytest.raises(SystemExit, match="no country named"):
         prepare_job.main()
-    monkeypatch.setenv("PREPARE_COUNTRY", "gh")
+    monkeypatch.setenv("PREPARE_COUNTRY", "ke")
     with pytest.raises(SystemExit, match="not an enabled country"):
         prepare_job.main()
     assert store.objects == {}  # refused before anything was read or written
@@ -156,7 +156,7 @@ def test_the_scan_and_fetch_jobs_name_their_country(monkeypatch):
         monkeypatch.delenv(name, raising=False)
     with pytest.raises(SystemExit, match="no country named"):
         scan_job.main()
-    monkeypatch.setenv("SCAN_COUNTRY", "za")
+    monkeypatch.setenv("SCAN_COUNTRY", "ke")
     with pytest.raises(SystemExit, match="not an enabled country"):
         scan_job.main()
     with pytest.raises(SystemExit, match="no country named"):

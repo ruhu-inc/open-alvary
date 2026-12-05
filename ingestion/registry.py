@@ -25,6 +25,10 @@ STAGES = ("catalogue", "fetch", "read", "prepare")
 COUNTRIES: dict[str, frozenset[str]] = {
     "rw": frozenset({"catalogue", "read", "prepare"}),
     "ng": frozenset({"catalogue", "fetch", "read", "prepare"}),
+    # Owner, 2026-12-05: "continue with Ghana and South Africa": their wave 1 listings are catalogued
+    # (ingestion.countries.gh, .za). Fetching and billed reading wait for the owner's approval of each.
+    "gh": frozenset({"catalogue"}),
+    "za": frozenset({"catalogue"}),
 }
 
 
