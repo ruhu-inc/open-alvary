@@ -31,9 +31,11 @@ const networks = (n) => `${n} ${n === 1 ? "network" : "networks"}`;
 // Where a spot is, in words: the words quoted, the part, or the whole record.
 function reportedWhere(spot) {
   if (spot.scope === "record") return el("span", { class: "muted", text: "Whole record" });
-  const part = spot.anchor ? spot.anchor.replace(/-/g, " ").replace(/^./, (c) => c.toUpperCase()) : "Not sure where";
-  return el("span", {}, el("span", { class: "muted", text: part }),
-    spot.quote ? el("span", { class: "reported-quote", text: ` “${spot.quote}”` }) : "");
+  const part = spot.anchor
+    ? spot.anchor.replace(/-/g, " ").replace(/^./, (c) => c.toUpperCase())
+    : spot.quote ? "" : "Somewhere in the text";
+  return el("span", {}, part ? el("span", { class: "muted", text: part }) : "",
+    spot.quote ? el("span", { class: "reported-quote", text: `${part ? " " : ""}“${spot.quote}”` }) : "");
 }
 
 async function readerReportsView() {
