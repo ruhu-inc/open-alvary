@@ -2556,3 +2556,162 @@ def test_annex_closing_attestation_and_trailing_seal_stay_in_annex():
     roles = RG.annex_pages(split)
     assert roles == {71: 1, 75: 1, 76: 1}
     assert 70 not in roles and 77 not in roles
+
+
+def _trilingual(n, rw, en, fr):
+    return {
+        "page": n,
+        "columns": [
+            {"language": language, "lines": [{"text": t} for t in texts]}
+            for language, texts in (("rw", rw), ("en", en), ("fr", fr))
+        ],
+    }
+
+
+_ANNEX_SIGNATURES = (
+    [
+        "(sé)",
+        "MAKUZA Bernard",
+        "Minisitiri w’Intebe",
+        "Bibonywe kandi bishyizweho Ikirango cya",
+        "Repubulika:",
+    ],
+    ["(sé)", "MAKUZA Bernard", "Prime Minister", "Seen and sealed with the Seal of the", "Republic:"],
+    ["(sé)", "MAKUZA Bernard", "Premier Ministre", "Vu et scellé du Sceau de la République :"],
+)
+
+
+def test_the_next_order_whose_heading_is_broken_over_two_lines_is_no_annex_signatures_page():
+    # Gazette n° 15 of 12/04/2010, pages 35-38: an annex, its signatures page, then the next Prime Minister's
+    # order, its kind on one line and its number on the next, the office's words in its heading. Before
+    # 2026-12-05 the order's first pages went into the annex, its opening was lost in every language, and
+    # the annex after it was given to the order before.
+    split = [
+        _trilingual(
+            35,
+            [
+                "UMUGEREKA KU ITEKA RYA MINISITIRI",
+                "W’INTEBE N 0 14/03 RYO KUWA 03/03/2010",
+                "Bibonywe kugira ngo byomekwe ku iteka rya",
+            ],
+            [
+                "ANNEX TO THE PRIME MINISTER'S",
+                "ORDER N 0 14/03 OF 03/03/2010",
+                "Seen to be annexed to the Prime Minister's",
+            ],
+            [
+                "ANNEXE A L’ARRETE DU PREMIER",
+                "MINISTRE N 0 14/03 DU 03/03/2010",
+                "Vu pour être annexé à l‟Arrêté du Premier",
+            ],
+        ),
+        _trilingual(36, *_ANNEX_SIGNATURES),
+        _trilingual(
+            37,
+            [
+                "ITEKA RYA MINISITIRI W’INTEBE",
+                "Nº18/03 RYO KUWA 08/4/2010",
+                "RISHYIRAHO IMITERERE",
+                "ISHAKIRO",
+            ],
+            [
+                "PRIME MINISTER’S ORDER",
+                "Nº18/03 OF 08/4/2010 DETERMINING THE",
+                "STRUCTURE",
+                "TABLE OF CONTENTS",
+            ],
+            [
+                "ARRETE DU PREMIER MINISTRE",
+                "Nº18/03 DU 08/4/2010 DETERMINANT LA",
+                "STRUCTURE",
+                "TABLE DES MATIERES",
+            ],
+        ),
+        _trilingual(
+            38,
+            ["ITEKA RYA MINISITIRI W’INTEBE", "Nº18/03 RYO KUWA 08/4/2010", "Minisitiri w’Intebe,"],
+            ["PRIME MINISTER’S ORDER", "Nº18/03 OF 08/4/2010 DETERMINING THE", "The Prime Minister,"],
+            ["ARRETE DU PREMIER MINISTRE", "Nº18/03 DU 08/4/2010 DETERMINANT LA", "Le Premier Ministre,"],
+        ),
+    ]
+    assert RG.annex_pages(split) == {35: 1, 36: 1}
+    assert not RG.signatures_page(split[2]) and not RG.signatures_page(split[3])
+
+
+def test_an_order_body_naming_the_prime_minister_after_an_annex_is_not_its_signatures():
+    # The heading at the head of the page is read (as before), but a page of text that only names the
+    # office ("The Prime Minister;") is not a signatures page either, wherever its heading is.
+    split = [
+        _trilingual(10, ["UMUGEREKA W’ITEKA"], ["ANNEX TO ORDER N° 5/03"], ["ANNEXE À L’ARRÊTÉ"]),
+        _trilingual(
+            11,
+            ["Bibonywe kugira ngo bishyirwe ku mugereka"],
+            ["Seen to be annexed to Prime Minister’s Order nº 5/03"],
+            ["Vu pour être annexé à l’Arrêté"],
+        ),
+        _trilingual(
+            12,
+            ["Official Gazette nº 6 of 07/02/2024", "Minisitiri w’Intebe;", "Ashingiye ku Itegeko Nshinga"],
+            ["Official Gazette nº 6 of 07/02/2024", "The Prime Minister;", "Pursuant to the Constitution"],
+            ["Official Gazette nº 6 of 07/02/2024", "Le Premier Ministre;", "Vu la Constitution"],
+        ),
+    ]
+    assert RG.annex_pages(split) == {10: 1, 11: 1}
+
+
+def test_two_signatures_pages_after_an_annex_both_stay_with_it_and_then_it_ends():
+    split = [
+        _trilingual(20, ["UMUGEREKA W’ITEKA"], ["ANNEX TO ORDER N° 5/03"], ["ANNEXE À L’ARRÊTÉ"]),
+        _trilingual(
+            21, ["Bibonywe kugira ngo bishyirwe ku mugereka"], ["Seen to be annexed"], ["Vu pour être annexé"]
+        ),
+        {
+            "page": 22,
+            "columns": [
+                {
+                    "language": "fr",
+                    "lines": [
+                        {"text": t}
+                        for t in (
+                            "Kigali, 07/02/2024",
+                            "(sé)",
+                            "Dr NGIRENTE Edouard",
+                            "Minisitiri w’Intebe",
+                            "Prime Minister",
+                            "Premier Ministre",
+                            "(sé)",
+                            "Assoc. Prof. BAYISENGE Jeannette",
+                            "Minister of Public Service and Labour",
+                        )
+                    ],
+                }
+            ],
+        },
+        _trilingual(23, *_ANNEX_SIGNATURES),
+        _trilingual(
+            24,
+            ["Ingingo ya mbere: Icyo iri teka rigamije"],
+            ["Article One: Purpose"],
+            ["Article premier: Objet"],
+        ),
+    ]
+    assert RG.annex_pages(split) == {20: 1, 21: 1, 22: 1, 23: 1}
+
+
+def test_a_french_heading_printing_arrete_with_an_inverted_breve_opens_its_instrument():
+    # Gazette of 28/06/2019 prints "ARRȆTÉ" (U+0206): before 2026-12-05 the French of Arrêté présidentiel
+    # nº 076/01 was not found and the French of nº 075/01 ran on over it.
+    lines = [
+        {"text": t, "page": 112}
+        for t in (
+            "ARRȆTÉ PRÉSIDENTIEL Nº 076/01 DU",
+            "25/06/2019 RATIFIANT LE PROTOCOLE",
+            "D’ACCORD",
+            "Le Président;",
+        )
+    ]
+    found = RG.openings(lines, "fr")
+    assert [(f["kind"], f["number"], f["date"]) for f in found] == [
+        ("presidential_order", "076/01", "2019-06-25")
+    ]
+    assert found[0]["title"].startswith("ARRȆTÉ PRÉSIDENTIEL")  # the title as printed
