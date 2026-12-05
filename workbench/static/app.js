@@ -1701,6 +1701,8 @@ async function detailsView(actId) {
     } else if (field.kind === "list") {
       input = el("input", { type: "text", placeholder: "Separate with commas", on: { input: () => set(input.value.split(",").map((x) => x.trim()).filter(Boolean)), change: () => set(input.value.split(",").map((x) => x.trim()).filter(Boolean)) } });
       input.value = (value || []).join(", ");
+    } else if (field.kind === "subjects") {
+      input = subjectsEditor(field.choices, value || [], (list) => set(list), canEdit);
     } else if (field.kind === "relations") {
       input = relationsEditor(standard, value || [], (links) => set(links), related);
     } else if (field.kind === "rows") {  // its suggestions are by row: a version's authority, by its language
@@ -1991,6 +1993,35 @@ function sourcePanel(actId, numbers, source, first) {
   setZoom(1);
   show(page);
   return { panel: el("aside", { class: "details-source", "aria-label": "The original document" }, el("h3", { text: "The original" }), links, viewer), show };
+}
+
+// Subjects from the shared list (oa-subjects-1, owner 2026-12-05): up to three, the main one first, picked
+// from areas and their topics; an entry typed before the list existed stays as it was until removed.
+function subjectsEditor(choices, list, onChange, canEdit) {
+  const box = el("div", { class: "subjects" });
+  const known = new Set(choices.map((c) => c.value));
+  const onList = () => list.filter((v) => known.has(v)).length;
+  const draw = () => {
+    const groups = [...new Set(choices.map((c) => c.group))];
+    const pick = el("select", { "aria-label": "Add a subject", disabled: !canEdit || onList() >= 3,
+      on: { change: () => {
+        if (pick.value && !list.includes(pick.value)) { list.push(pick.value); onChange(list); }
+        draw();
+      } } },
+      el("option", { value: "", text: onList() >= 3 ? "Three subjects chosen" : "+ Add a subject…" }),
+      groups.map((group) => el("optgroup", { label: group },
+        choices.filter((c) => c.group === group).map((c) =>
+          el("option", { value: c.value, text: c.value === group ? `${group} (the whole area)` : c.label, disabled: list.includes(c.value) })))));
+    box.replaceChildren(
+      el("div", { class: "subject-chips" },
+        list.length ? list.map((v, i) => el("span", { class: known.has(v) ? "chip" : "chip free", title: known.has(v) ? "From the shared list" : "Typed before the shared list: replace it with a subject from the list" },
+          `${i === 0 ? "Main: " : ""}${v}`,
+          canEdit ? el("button", { class: "small", text: "×", "aria-label": `Remove ${v}`, on: { click: () => { list.splice(i, 1); onChange(list); draw(); } } }) : null))
+          : el("span", { class: "muted small", text: "No subject yet" })),
+      canEdit ? pick : null);
+  };
+  draw();
+  return box;
 }
 
 function relationsEditor(standard, links, onChange, related = {}) {

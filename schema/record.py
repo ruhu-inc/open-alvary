@@ -71,6 +71,9 @@ FAMILIES: dict[str, tuple[str, tuple[str, ...]]] = {
             "by_law",
             "rules_of_court",
             "practice_direction",
+            "constitutional_instrument",  # Ghana's C.I., made under the Constitution (subtype "ci")
+            "directive",  # a national regulator's binding directive (Bank of Ghana, SEC Ghana)
+            "regulatory_notice",  # a regulator's notice that binds; one that only informs is guidance
         ),
     ),
     "executive_instrument": (
@@ -84,6 +87,7 @@ FAMILIES: dict[str, tuple[str, tuple[str, ...]]] = {
             "ministerial_order",
             "instructions",
             "circular",
+            "executive_instrument",  # Ghana's E.I. (subtype "ei")
         ),
     ),
     "judgment": ("judgment", ("judgment", "ruling", "order", "advisory_opinion", "decision", "award")),
@@ -120,7 +124,16 @@ FAMILIES: dict[str, tuple[str, tuple[str, ...]]] = {
     ),
     "official_document": (
         "doc",
-        ("policy", "report", "guidance", "regulator_decision", "explanatory_note", "other"),
+        (
+            "policy",
+            "report",
+            "guidance",
+            "regulator_decision",
+            "explanatory_note",
+            "compilation",  # a bound volume of several laws: never published as one text (owner 2026-12-05)
+            "press_release",  # an official announcement (assent, commencement): evidence, never law
+            "other",
+        ),
     ),
 }
 Family = Literal[*FAMILIES]

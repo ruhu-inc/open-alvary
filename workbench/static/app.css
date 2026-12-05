@@ -531,3 +531,10 @@ table.publishing th, table.publishing td { text-align: left; padding: .35rem .5r
 .work-part { font-size: 12px; padding: .1rem .5rem; border-radius: 6px; background: var(--low-bg); color: var(--muted); }
 .work-part.here { background: var(--accent-soft); color: var(--ink); }
 .work-part strong { color: var(--accent); }
+
+/* Subjects from the shared list (oa-subjects-1): chips, the main one first, and a picker by area. */
+.subjects .subject-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.subjects .chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border: 1px solid var(--line, #ccd); border-radius: 12px; font-size: 0.9em; }
+.subjects .chip.free { border-style: dashed; }
+.subjects .chip button { padding: 0 4px; line-height: 1; }
+.subjects select { max-width: 100%; }

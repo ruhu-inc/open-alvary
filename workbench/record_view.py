@@ -16,6 +16,7 @@ import re
 from dataclasses import dataclass
 
 from schema import record as R
+from schema import subjects
 from schema.jurisdictions import JurisdictionProfile
 
 YES_NO = ("yes", "no")
@@ -58,7 +59,9 @@ class FieldSpec:
             "label": self.label,
             "group": self.group,
             "kind": self.kind,
-            "choices": [{"value": c, "label": label_of(c)} for c in self.choices],
+            "choices": subjects.choices()
+            if self.kind == "subjects"
+            else [{"value": c, "label": label_of(c)} for c in self.choices],
             "required": self.required,
             "accountable": self.accountable,
             "essential": self.key in ESSENTIAL,
@@ -584,7 +587,13 @@ def fields(family: str, kind: str, profile: JurisdictionProfile | None) -> list[
             R.HIERARCHY,
             required=True,
         ),
-        FieldSpec("classification.subjects", "Subjects", "classification", "list"),
+        FieldSpec(
+            "classification.subjects",
+            "Subjects",
+            "classification",
+            "subjects",
+            help="Up to three, the main one first, from the shared list (oa-subjects-1)",
+        ),
         FieldSpec("classification.keywords", "Keywords", "classification", "list"),
     ]
     return out + _profile_fields(family)
@@ -888,7 +897,7 @@ def to_record(values: dict, absent: dict, place: R.Place, profile: JurisdictionP
         classification=R.Classification(
             hierarchy=values.get("classification.hierarchy") or HIERARCHY[family],
             subjects=tuple(
-                R.Subject(scheme="free", code=R.slug(s), label=s)
+                R.Subject(**subjects.as_subject(s, place.code))
                 for s in values.get("classification.subjects") or []
             ),
             keywords=tuple(values.get("classification.keywords") or []),
@@ -1175,6 +1184,32 @@ def family_for(kind: str | None) -> str | None:
 
 
 def usable_suggestions(document: dict) -> tuple[dict, list[str]]:
+    """As _usable_suggestions, with subjects from the shared list suggested where none are confirmed yet
+    (schema.subjects; owner, 2026-12-05): from the country's own classification (Rwanda's RLRC subjects,
+    as the reader suggested them), the publisher, then the title. Worked out when the document is opened,
+    so no collection is prepared again; a reviewer confirms them before they are published."""
+    suggested, notices = _usable_suggestions(document)
+    official = [s for s in suggested.get("classification.subjects") or [] if not subjects.code_of(s)]
+    found = subjects.suggest(
+        document.get("jurisdiction"),
+        _source_of(document),
+        suggested.get("identity.title") or document.get("title"),
+        official,
+    )
+    if found:  # their reasons are shown beside the field (suggestions), not as notices
+        on_list = [s for s in suggested.get("classification.subjects") or [] if subjects.code_of(s)]
+        chosen = list(dict.fromkeys([*on_list, *(s["label"] for s in found)]))[: subjects.MOST]
+        suggested = {**suggested, "classification.subjects": [*chosen, *official]}
+    return suggested, notices
+
+
+def _source_of(document: dict) -> str | None:
+    """The catalogue source a document's file came from: sources/<country>/<source>/<sha256>.<ext>."""
+    parts = (document.get("source_object") or "").split("/")
+    return parts[2] if len(parts) > 3 and parts[0] == "sources" else None
+
+
+def _usable_suggestions(document: dict) -> tuple[dict, list[str]]:
     """The details a collection's reader suggested, ready for the first draft, and what was put right
     on the way, said to the reviewer. A family that does not go with the kind (Rwanda's reader filed
     every agreement, regulation and ordinance as an executive instrument) is put right from the kind,
@@ -1183,6 +1218,20 @@ def usable_suggestions(document: dict) -> tuple[dict, list[str]]:
     family, kind = suggested.get("identity.family"), suggested.get("identity.type")
     if not suggested or (family in R.FAMILIES and kind in R.FAMILIES[family][1]):
         return suggested, []
+    # The country's crosswalk first (schema.kinds): a catalogue's "notice", "regulation" or "directive" is
+    # the record type that country means by it (owner, 2026-12-05).
+    from schema.kinds import record_kind
+
+    mapped = record_kind(document.get("jurisdiction"), kind)
+    if mapped:
+        to_family, to_type, subtype = mapped
+        out = {**suggested, "identity.family": to_family, "identity.type": to_type}
+        if subtype and not out.get("identity.local_subtype"):
+            out["identity.local_subtype"] = subtype
+        return out, [
+            f"The reader suggested {kind!r}; it is filed as {label_of(to_type).lower()} under "
+            f"{label_of(to_family)}. Check the family and kind."
+        ]
     right = family_for(kind)
     if right:
         return {**suggested, "identity.family": right}, [
@@ -1331,6 +1380,14 @@ def validate(values: dict, absent: dict, specs: list[FieldSpec]) -> tuple[dict, 
         elif spec.kind == "choice":
             if value not in spec.choices:
                 raise ValueError(f"{label}: one of {', '.join(spec.choices)}")
+        elif spec.kind == "subjects":
+            if not isinstance(value, list) or not all(
+                isinstance(v, str) and 0 < len(v.strip()) <= 300 for v in value
+            ):
+                raise ValueError(f"{label}: a list of subjects")
+            value = list(dict.fromkeys(v.strip() for v in value))
+            if sum(1 for v in value if subjects.code_of(v)) > subjects.MOST:
+                raise ValueError(f"{label}: at most {subjects.MOST} subjects from the shared list")
         elif spec.kind == "list":
             if (
                 not isinstance(value, list)
@@ -1464,6 +1521,22 @@ def suggestions(document: dict, latest_in_force: bool = False) -> dict:
         **(document.get("suggested_inferred") or {}),
         **(document.get("suggested_legal") or {}),
     }
+    # Subjects from the shared list, beside the field for a reviewer to use (schema.subjects): a work whose
+    # Details are already saved gets them when it is next reviewed, never by a silent save (owner, 2026-12-05).
+    if "classification.subjects" not in out:
+        official = [
+            s
+            for s in (document.get("suggested") or {}).get("classification.subjects") or []
+            if isinstance(s, str) and not subjects.code_of(s)
+        ]
+        found = subjects.suggest(
+            document.get("jurisdiction"), _source_of(document), document.get("title"), official
+        )
+        if found:
+            out["classification.subjects"] = {
+                "value": [s["label"] for s in found] + official,
+                "evidence": "; ".join(f"{s['label']}: {s['reason']}" for s in found),
+            }
     return standing_suggestions(document, out, latest_in_force)
 
 

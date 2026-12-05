@@ -1,0 +1,1149 @@
+{
+ "scheme": "oa-subjects-1",
+ "version": 1,
+ "approved": "owner, 2026-12-05 (docs/specification/subjects-and-document-types-proposal.md)",
+ "note": "Codes are area or area.topic, stable and never reused; labels may be corrected. Suggestions are always confirmed by a reviewer.",
+ "areas": [
+  {
+   "code": "constitutional",
+   "label": "Constitutional and state",
+   "topics": [
+    {
+     "code": "constitutional.constitution",
+     "label": "Constitution and amendments"
+    },
+    {
+     "code": "constitutional.state_organs",
+     "label": "State organs and institutions"
+    },
+    {
+     "code": "constitutional.elections",
+     "label": "Elections and referendums"
+    },
+    {
+     "code": "constitutional.citizenship",
+     "label": "Citizenship and national identity"
+    },
+    {
+     "code": "constitutional.decentralisation",
+     "label": "Local government and decentralisation"
+    },
+    {
+     "code": "constitutional.national_symbols",
+     "label": "National symbols and honours"
+    }
+   ]
+  },
+  {
+   "code": "rights",
+   "label": "Human rights",
+   "topics": [
+    {
+     "code": "rights.fundamental_rights",
+     "label": "Fundamental rights"
+    },
+    {
+     "code": "rights.equality",
+     "label": "Equality and non-discrimination"
+    },
+    {
+     "code": "rights.children",
+     "label": "Children"
+    },
+    {
+     "code": "rights.disability",
+     "label": "Persons with disabilities"
+    },
+    {
+     "code": "rights.gender",
+     "label": "Gender"
+    }
+   ]
+  },
+  {
+   "code": "administration",
+   "label": "Public administration",
+   "topics": [
+    {
+     "code": "administration.civil_service",
+     "label": "Civil service"
+    },
+    {
+     "code": "administration.public_procurement",
+     "label": "Public procurement"
+    },
+    {
+     "code": "administration.access_to_information",
+     "label": "Access to information"
+    },
+    {
+     "code": "administration.records_archives",
+     "label": "Records and archives"
+    },
+    {
+     "code": "administration.statistics",
+     "label": "Statistics"
+    },
+    {
+     "code": "administration.immigration",
+     "label": "Immigration"
+    }
+   ]
+  },
+  {
+   "code": "public_finance",
+   "label": "Public finance",
+   "topics": [
+    {
+     "code": "public_finance.budget",
+     "label": "Budget and appropriation"
+    },
+    {
+     "code": "public_finance.public_debt",
+     "label": "Public debt and loans"
+    },
+    {
+     "code": "public_finance.audit",
+     "label": "Audit and accountability"
+    },
+    {
+     "code": "public_finance.public_enterprises",
+     "label": "State-owned enterprises"
+    }
+   ]
+  },
+  {
+   "code": "tax",
+   "label": "Tax and customs",
+   "topics": [
+    {
+     "code": "tax.income_tax",
+     "label": "Income tax"
+    },
+    {
+     "code": "tax.vat",
+     "label": "Value added tax"
+    },
+    {
+     "code": "tax.excise",
+     "label": "Excise and consumption taxes"
+    },
+    {
+     "code": "tax.customs",
+     "label": "Customs"
+    },
+    {
+     "code": "tax.tax_procedure",
+     "label": "Tax administration and procedure"
+    },
+    {
+     "code": "tax.levies",
+     "label": "Levies and fees"
+    },
+    {
+     "code": "tax.tax_exemptions",
+     "label": "Tax incentives and exemptions"
+    }
+   ]
+  },
+  {
+   "code": "finance",
+   "label": "Banking and finance",
+   "topics": [
+    {
+     "code": "finance.central_banking",
+     "label": "Central bank and monetary policy"
+    },
+    {
+     "code": "finance.banking",
+     "label": "Banking"
+    },
+    {
+     "code": "finance.microfinance",
+     "label": "Microfinance and cooperatives' finance"
+    },
+    {
+     "code": "finance.payments",
+     "label": "Payment systems and mobile money"
+    },
+    {
+     "code": "finance.foreign_exchange",
+     "label": "Foreign exchange"
+    },
+    {
+     "code": "finance.capital_markets",
+     "label": "Capital markets and securities"
+    },
+    {
+     "code": "finance.insurance",
+     "label": "Insurance"
+    },
+    {
+     "code": "finance.pensions",
+     "label": "Pensions"
+    },
+    {
+     "code": "finance.aml",
+     "label": "Anti-money laundering and terrorist financing"
+    }
+   ]
+  },
+  {
+   "code": "commerce",
+   "label": "Companies and commerce",
+   "topics": [
+    {
+     "code": "commerce.companies",
+     "label": "Companies and business registration"
+    },
+    {
+     "code": "commerce.insolvency",
+     "label": "Insolvency"
+    },
+    {
+     "code": "commerce.competition",
+     "label": "Competition"
+    },
+    {
+     "code": "commerce.consumer_protection",
+     "label": "Consumer protection"
+    },
+    {
+     "code": "commerce.trade",
+     "label": "Trade, imports and exports"
+    },
+    {
+     "code": "commerce.investment",
+     "label": "Investment"
+    },
+    {
+     "code": "commerce.partnerships_ppp",
+     "label": "Public-private partnerships"
+    }
+   ]
+  },
+  {
+   "code": "ip",
+   "label": "Intellectual property",
+   "topics": [
+    {
+     "code": "ip.copyright",
+     "label": "Copyright"
+    },
+    {
+     "code": "ip.industrial_property",
+     "label": "Patents, trade marks and designs"
+    },
+    {
+     "code": "ip.ip_other",
+     "label": "Other intellectual property"
+    }
+   ]
+  },
+  {
+   "code": "labour",
+   "label": "Labour and social security",
+   "topics": [
+    {
+     "code": "labour.employment",
+     "label": "Employment"
+    },
+    {
+     "code": "labour.industrial_relations",
+     "label": "Trade unions and industrial relations"
+    },
+    {
+     "code": "labour.occupational_safety",
+     "label": "Occupational safety and health"
+    },
+    {
+     "code": "labour.social_security",
+     "label": "Social security"
+    }
+   ]
+  },
+  {
+   "code": "civil",
+   "label": "Civil law",
+   "topics": [
+    {
+     "code": "civil.persons_family",
+     "label": "Persons and family"
+    },
+    {
+     "code": "civil.succession",
+     "label": "Succession and estates"
+    },
+    {
+     "code": "civil.contracts",
+     "label": "Contracts and obligations"
+    },
+    {
+     "code": "civil.property",
+     "label": "Property and securities"
+    },
+    {
+     "code": "civil.ngos",
+     "label": "Associations and non-profit organisations"
+    },
+    {
+     "code": "civil.professions",
+     "label": "Regulated professions"
+    }
+   ]
+  },
+  {
+   "code": "land",
+   "label": "Land and housing",
+   "topics": [
+    {
+     "code": "land.land_tenure",
+     "label": "Land tenure and registration"
+    },
+    {
+     "code": "land.planning",
+     "label": "Urban and physical planning"
+    },
+    {
+     "code": "land.housing",
+     "label": "Housing"
+    },
+    {
+     "code": "land.expropriation",
+     "label": "Expropriation"
+    }
+   ]
+  },
+  {
+   "code": "criminal",
+   "label": "Criminal law",
+   "topics": [
+    {
+     "code": "criminal.general_offences",
+     "label": "Offences and penalties"
+    },
+    {
+     "code": "criminal.corruption",
+     "label": "Corruption"
+    },
+    {
+     "code": "criminal.cybercrime",
+     "label": "Cybercrime"
+    },
+    {
+     "code": "criminal.trafficking",
+     "label": "Human trafficking"
+    },
+    {
+     "code": "criminal.narcotics",
+     "label": "Narcotics"
+    },
+    {
+     "code": "criminal.gbv",
+     "label": "Gender-based violence"
+    },
+    {
+     "code": "criminal.terrorism",
+     "label": "Terrorism"
+    }
+   ]
+  },
+  {
+   "code": "justice",
+   "label": "Courts and procedure",
+   "topics": [
+    {
+     "code": "justice.courts",
+     "label": "Courts and judicial organisation"
+    },
+    {
+     "code": "justice.civil_procedure",
+     "label": "Civil procedure"
+    },
+    {
+     "code": "justice.criminal_procedure",
+     "label": "Criminal procedure"
+    },
+    {
+     "code": "justice.evidence",
+     "label": "Evidence"
+    },
+    {
+     "code": "justice.arbitration_adr",
+     "label": "Arbitration and ADR"
+    },
+    {
+     "code": "justice.legal_profession",
+     "label": "Legal profession and legal aid"
+    },
+    {
+     "code": "justice.prosecution",
+     "label": "Prosecution"
+    },
+    {
+     "code": "justice.corrections",
+     "label": "Prisons and corrections"
+    }
+   ]
+  },
+  {
+   "code": "security",
+   "label": "Security and defence",
+   "topics": [
+    {
+     "code": "security.defence",
+     "label": "Defence and armed forces"
+    },
+    {
+     "code": "security.police",
+     "label": "Police"
+    },
+    {
+     "code": "security.intelligence",
+     "label": "Intelligence"
+    },
+    {
+     "code": "security.firearms",
+     "label": "Firearms and explosives"
+    }
+   ]
+  },
+  {
+   "code": "health",
+   "label": "Health",
+   "topics": [
+    {
+     "code": "health.health_services",
+     "label": "Health services"
+    },
+    {
+     "code": "health.medicines_food",
+     "label": "Medicines, food and drugs"
+    },
+    {
+     "code": "health.public_health",
+     "label": "Public health"
+    },
+    {
+     "code": "health.health_professions",
+     "label": "Health professions"
+    }
+   ]
+  },
+  {
+   "code": "education",
+   "label": "Education, culture and sport",
+   "topics": [
+    {
+     "code": "education.education",
+     "label": "Education"
+    },
+    {
+     "code": "education.higher_education",
+     "label": "Higher education and research"
+    },
+    {
+     "code": "education.culture_heritage",
+     "label": "Culture and heritage"
+    },
+    {
+     "code": "education.sport",
+     "label": "Sport"
+    },
+    {
+     "code": "education.media",
+     "label": "Media and broadcasting content"
+    }
+   ]
+  },
+  {
+   "code": "communications",
+   "label": "Communications and technology",
+   "topics": [
+    {
+     "code": "communications.telecoms",
+     "label": "Telecommunications"
+    },
+    {
+     "code": "communications.broadcasting",
+     "label": "Broadcasting and spectrum"
+    },
+    {
+     "code": "communications.data_protection",
+     "label": "Data protection and privacy"
+    },
+    {
+     "code": "communications.electronic_transactions",
+     "label": "Electronic transactions and cybersecurity"
+    },
+    {
+     "code": "communications.postal",
+     "label": "Postal services"
+    }
+   ]
+  },
+  {
+   "code": "resources",
+   "label": "Energy and natural resources",
+   "topics": [
+    {
+     "code": "resources.electricity",
+     "label": "Electricity"
+    },
+    {
+     "code": "resources.petroleum",
+     "label": "Petroleum and gas"
+    },
+    {
+     "code": "resources.mining",
+     "label": "Mining and minerals"
+    },
+    {
+     "code": "resources.renewables",
+     "label": "Renewable energy"
+    },
+    {
+     "code": "resources.water",
+     "label": "Water resources"
+    }
+   ]
+  },
+  {
+   "code": "environment",
+   "label": "Environment",
+   "topics": [
+    {
+     "code": "environment.environmental_protection",
+     "label": "Environmental protection and assessment"
+    },
+    {
+     "code": "environment.climate",
+     "label": "Climate change"
+    },
+    {
+     "code": "environment.forestry",
+     "label": "Forestry and wildlife"
+    },
+    {
+     "code": "environment.waste_pollution",
+     "label": "Waste and pollution"
+    }
+   ]
+  },
+  {
+   "code": "agriculture",
+   "label": "Agriculture and food",
+   "topics": [
+    {
+     "code": "agriculture.crops",
+     "label": "Crops and seeds"
+    },
+    {
+     "code": "agriculture.livestock",
+     "label": "Livestock and animal health"
+    },
+    {
+     "code": "agriculture.fisheries",
+     "label": "Fisheries"
+    },
+    {
+     "code": "agriculture.food_security",
+     "label": "Food security and marketing"
+    }
+   ]
+  },
+  {
+   "code": "transport",
+   "label": "Transport and infrastructure",
+   "topics": [
+    {
+     "code": "transport.aviation",
+     "label": "Civil aviation"
+    },
+    {
+     "code": "transport.road",
+     "label": "Road transport and traffic"
+    },
+    {
+     "code": "transport.maritime",
+     "label": "Maritime and ports"
+    },
+    {
+     "code": "transport.rail",
+     "label": "Railways"
+    },
+    {
+     "code": "transport.public_works",
+     "label": "Public works and construction"
+    }
+   ]
+  },
+  {
+   "code": "international",
+   "label": "International and regional",
+   "topics": [
+    {
+     "code": "international.treaties",
+     "label": "Treaties and their domestication"
+    },
+    {
+     "code": "international.regional_integration",
+     "label": "Regional integration (EAC, ECOWAS, SADC, AU)"
+    },
+    {
+     "code": "international.diplomatic",
+     "label": "Diplomatic and consular"
+    },
+    {
+     "code": "international.international_cooperation",
+     "label": "Development loans and cooperation agreements"
+    }
+   ]
+  }
+ ],
+ "maps": {
+  "rw-rlrc": {
+   "administrative › administrative organs": "constitutional.state_organs",
+   "administrative › civil service": "administration.civil_service",
+   "administrative › community works": "constitutional.decentralisation",
+   "administrative › education": "education.education",
+   "administrative › election": "constitutional.elections",
+   "administrative › governance": "constitutional.state_organs",
+   "administrative › health": "health.health_services",
+   "administrative › heritage and tradition": "education.culture_heritage",
+   "administrative › immigration": "administration.immigration",
+   "administrative › partnership": "commerce.partnerships_ppp",
+   "administrative › sports": "education.sport",
+   "administrative › state finance": "public_finance.budget",
+   "administrative › state organs": "constitutional.state_organs",
+   "administrative › urbanisation": "land.planning",
+   "administrative › urbanization": "land.planning",
+   "business › agriculture production": "agriculture.crops",
+   "business › animal production": "agriculture.livestock",
+   "business › aviation": "transport.aviation",
+   "business › banking": "finance.banking",
+   "business › capital market": "finance.capital_markets",
+   "business › central security depository": "finance.capital_markets",
+   "business › foreign exchange": "finance.foreign_exchange",
+   "business › gaming": "commerce",
+   "business › industry": "commerce",
+   "business › insurance": "finance.insurance",
+   "business › intellectual property": "ip",
+   "business › investment": "commerce.investment",
+   "business › microfinance": "finance.microfinance",
+   "business › national bank of rwanda": "finance.central_banking",
+   "business › organization of commercial activities": "commerce.companies",
+   "business › telecommunication": "communications.telecoms",
+   "business › tourism": "commerce",
+   "civil › contract and collaterals": "civil.contracts",
+   "civil › environment": "environment.environmental_protection",
+   "civil › labour": "labour.employment",
+   "civil › liberal professions": "civil.professions",
+   "civil › media and information": "education.media",
+   "civil › natural ressources": "resources",
+   "civil › non-governmental organization": "civil.ngos",
+   "civil › notary service": "civil.professions",
+   "civil › persons": "civil.persons_family",
+   "civil › property": "civil.property",
+   "criminal › abolition and death penalty": "criminal.general_offences",
+   "criminal › corruption": "criminal.corruption",
+   "criminal › cyber-crimes": "criminal.cybercrime",
+   "criminal › data protection": "communications.data_protection",
+   "criminal › extradition": "justice.criminal_procedure",
+   "criminal › gender based violance": "criminal.gbv",
+   "criminal › genocide ideology": "criminal.general_offences",
+   "criminal › human trafficking": "criminal.trafficking",
+   "criminal › offences and penalties in general": "criminal.general_offences",
+   "criminal › terrorism and money laundering": "criminal.terrorism",
+   "criminal › whistle blowers": "criminal.corruption",
+   "diplomatic": "international.diplomatic",
+   "fundamental › national instruments": "constitutional.constitution",
+   "fundamental › national legal instruments": "constitutional.constitution",
+   "human rights › national legal instruments": "rights.fundamental_rights",
+   "judicial › correctional service": "justice.corrections",
+   "judicial › court decision enforcement": "justice.civil_procedure",
+   "judicial › courts": "justice.courts",
+   "judicial › forensic institute": "justice.evidence",
+   "judicial › investigation": "justice.criminal_procedure",
+   "judicial › justice sector": "justice.courts",
+   "judicial › legal assistance": "justice.legal_profession",
+   "judicial › procedures": "justice",
+   "judicial › prosecution": "justice.prosecution",
+   "security › security activities": "security",
+   "security › security facilitation": "security",
+   "security › security means": "security.firearms",
+   "security › security organs and staff": "security",
+   "taxation › automatic exchange of information": "tax.tax_procedure",
+   "taxation › consumption tax": "tax.excise",
+   "taxation › customs": "tax.customs",
+   "taxation › development levies": "tax.levies",
+   "taxation › income tax": "tax.income_tax",
+   "taxation › rwanda revenue autholity": "tax.tax_procedure",
+   "taxation › specific tax": "tax.excise",
+   "taxation › tax exemption": "tax.tax_exemptions",
+   "taxation › tax procedures": "tax.tax_procedure",
+   "taxation › value added taxes": "tax.vat"
+  }
+ },
+ "publishers": {
+  "gh": {
+   "bog": "finance.banking",
+   "sec": "finance.capital_markets",
+   "nca": "communications.telecoms",
+   "mincom": "resources.mining",
+   "judicial-service": "justice.courts",
+   "osp-constitution": "constitutional.constitution",
+   "judicial-constitution": "constitutional.constitution"
+  },
+  "ng": {
+   "cbn": "finance.banking",
+   "sec": "finance.capital_markets",
+   "naicom": "finance.insurance",
+   "ncc": "communications.telecoms",
+   "ndpc": "communications.data_protection",
+   "nerc": "resources.electricity",
+   "ncaa": "transport.aviation",
+   "nafdac": "health.medicines_food",
+   "nesrea": "environment.environmental_protection",
+   "cac": "commerce.companies",
+   "nicn-judgments": "labour.employment",
+   "moj-constitution": "constitutional.constitution",
+   "fhc-rules": "justice.civil_procedure"
+  },
+  "za": {
+   "sars-legal-counsel": "tax",
+   "icasa": "communications.telecoms",
+   "inforegulator": "communications.data_protection",
+   "sarb": "finance.central_banking",
+   "dojcd-constitution": "constitutional.constitution",
+   "govza-constitution": "constitutional.constitution"
+  },
+  "ke": {
+   "cma": "finance.capital_markets",
+   "ca": "communications.telecoms",
+   "epra": "resources.electricity",
+   "kra": "tax",
+   "cbk": "finance.central_banking",
+   "odpc": "communications.data_protection",
+   "ira": "finance.insurance"
+  }
+ },
+ "keywords": [
+  {
+   "pattern": "\\bconstitution\\b",
+   "code": "constitutional.constitution"
+  },
+  {
+   "pattern": "\\belect(?:ion|oral)",
+   "code": "constitutional.elections"
+  },
+  {
+   "pattern": "\\bcitizenship\\b|\\bnational identit",
+   "code": "constitutional.citizenship"
+  },
+  {
+   "pattern": "\\blocal government\\b|\\bdecentrali[sz]",
+   "code": "constitutional.decentralisation"
+  },
+  {
+   "pattern": "\\bchild(?:ren)?\\b",
+   "code": "rights.children"
+  },
+  {
+   "pattern": "\\bdisabilit",
+   "code": "rights.disability"
+  },
+  {
+   "pattern": "\\bpublic service\\b|\\bcivil service\\b",
+   "code": "administration.civil_service"
+  },
+  {
+   "pattern": "\\bprocurement\\b",
+   "code": "administration.public_procurement"
+  },
+  {
+   "pattern": "\\b(?:freedom of|access to) information\\b|\\bright to information\\b",
+   "code": "administration.access_to_information"
+  },
+  {
+   "pattern": "\\bimmigration\\b",
+   "code": "administration.immigration"
+  },
+  {
+   "pattern": "\\bappropriation\\b|\\bsupplementary appropriation\\b|\\bbudget\\b",
+   "code": "public_finance.budget"
+  },
+  {
+   "pattern": "\\bpublic financial management\\b|\\bpublic finance\\b",
+   "code": "public_finance.budget"
+  },
+  {
+   "pattern": "\\baudit\\b",
+   "code": "public_finance.audit"
+  },
+  {
+   "pattern": "\\bincome tax\\b",
+   "code": "tax.income_tax"
+  },
+  {
+   "pattern": "\\bvalue added tax\\b|\\bvat\\b",
+   "code": "tax.vat"
+  },
+  {
+   "pattern": "\\bexcise\\b",
+   "code": "tax.excise"
+  },
+  {
+   "pattern": "\\bcustoms\\b",
+   "code": "tax.customs"
+  },
+  {
+   "pattern": "\\btax (?:administration|procedure)s?\\b|\\brevenue (?:authority|service)\\b",
+   "code": "tax.tax_procedure"
+  },
+  {
+   "pattern": "\\blev(?:y|ies)\\b",
+   "code": "tax.levies"
+  },
+  {
+   "pattern": "\\bcentral bank\\b|\\bmonetary\\b",
+   "code": "finance.central_banking"
+  },
+  {
+   "pattern": "\\bbank(?:s|ing)?\\b|\\bdeposit-taking\\b",
+   "code": "finance.banking"
+  },
+  {
+   "pattern": "\\bmicrofinance\\b|\\bsavings and credit\\b",
+   "code": "finance.microfinance"
+  },
+  {
+   "pattern": "\\bpayment systems?\\b|\\belectronic money\\b|\\bmobile money\\b",
+   "code": "finance.payments"
+  },
+  {
+   "pattern": "\\bforeign exchange\\b",
+   "code": "finance.foreign_exchange"
+  },
+  {
+   "pattern": "\\bsecurities\\b|\\bcapital markets?\\b|\\binvestment and securities\\b|\\bcollective investment\\b",
+   "code": "finance.capital_markets"
+  },
+  {
+   "pattern": "\\binsurance\\b",
+   "code": "finance.insurance"
+  },
+  {
+   "pattern": "\\bpensions?\\b|\\bretirement benefits\\b",
+   "code": "finance.pensions"
+  },
+  {
+   "pattern": "\\bmoney laundering\\b|\\bfinancing of terrorism\\b|\\bproceeds of crime\\b",
+   "code": "finance.aml"
+  },
+  {
+   "pattern": "\\bcompan(?:y|ies)\\b|\\bbusiness registration\\b|\\bregistrar of companies\\b",
+   "code": "commerce.companies"
+  },
+  {
+   "pattern": "\\binsolvency\\b|\\bbankruptcy\\b",
+   "code": "commerce.insolvency"
+  },
+  {
+   "pattern": "\\bcompetition\\b",
+   "code": "commerce.competition"
+  },
+  {
+   "pattern": "\\bconsumer protection\\b",
+   "code": "commerce.consumer_protection"
+  },
+  {
+   "pattern": "\\bexport\\b|\\bimport\\b|\\btrade\\b",
+   "code": "commerce.trade"
+  },
+  {
+   "pattern": "\\binvestment\\b",
+   "code": "commerce.investment"
+  },
+  {
+   "pattern": "\\bpublic[- ]private partnership",
+   "code": "commerce.partnerships_ppp"
+  },
+  {
+   "pattern": "\\bcopyright\\b",
+   "code": "ip.copyright"
+  },
+  {
+   "pattern": "\\bpatents?\\b|\\btrade ?marks?\\b|\\bindustrial (?:property|designs?)\\b",
+   "code": "ip.industrial_property"
+  },
+  {
+   "pattern": "\\blabou?r\\b|\\bemployment\\b|\\bminimum wage\\b",
+   "code": "labour.employment"
+  },
+  {
+   "pattern": "\\btrade unions?\\b|\\bindustrial relations\\b",
+   "code": "labour.industrial_relations"
+  },
+  {
+   "pattern": "\\boccupational (?:safety|health)\\b|\\bfactories\\b",
+   "code": "labour.occupational_safety"
+  },
+  {
+   "pattern": "\\bsocial security\\b",
+   "code": "labour.social_security"
+  },
+  {
+   "pattern": "\\bmarriage\\b|\\bfamily\\b|\\bpersons\\b",
+   "code": "civil.persons_family"
+  },
+  {
+   "pattern": "\\bsuccession\\b|\\bwills?\\b|\\binheritance\\b|\\bestate duty\\b",
+   "code": "civil.succession"
+  },
+  {
+   "pattern": "\\bcontracts?\\b|\\bsale of goods\\b",
+   "code": "civil.contracts"
+  },
+  {
+   "pattern": "\\bnon-governmental\\b|\\bassociations?\\b|\\bnot-for-profit\\b",
+   "code": "civil.ngos"
+  },
+  {
+   "pattern": "\\bland\\b|\\btitle registration\\b|\\bcadastr",
+   "code": "land.land_tenure"
+  },
+  {
+   "pattern": "\\bplanning\\b|\\burban\\b|\\bbuilding\\b",
+   "code": "land.planning"
+  },
+  {
+   "pattern": "\\bhousing\\b|\\brent\\b",
+   "code": "land.housing"
+  },
+  {
+   "pattern": "\\bexpropriation\\b|\\bcompulsory acquisition\\b",
+   "code": "land.expropriation"
+  },
+  {
+   "pattern": "\\bpenal code\\b|\\bcriminal code\\b|\\boffences\\b",
+   "code": "criminal.general_offences"
+  },
+  {
+   "pattern": "\\bcorruption\\b|\\bwhistle",
+   "code": "criminal.corruption"
+  },
+  {
+   "pattern": "\\bcyber ?crimes?\\b|\\bcybercrime\\b",
+   "code": "criminal.cybercrime"
+  },
+  {
+   "pattern": "\\btrafficking in persons\\b|\\bhuman trafficking\\b",
+   "code": "criminal.trafficking"
+  },
+  {
+   "pattern": "\\bnarcotic\\b|\\bdrug abuse\\b|\\bdangerous drugs\\b",
+   "code": "criminal.narcotics"
+  },
+  {
+   "pattern": "\\bgender[- ]based violence\\b|\\bdomestic violence\\b|\\bsexual offences\\b",
+   "code": "criminal.gbv"
+  },
+  {
+   "pattern": "\\bterroris",
+   "code": "criminal.terrorism"
+  },
+  {
+   "pattern": "\\bcourts?\\b|\\bjudicature\\b|\\bjudicial\\b",
+   "code": "justice.courts"
+  },
+  {
+   "pattern": "\\bcivil procedure\\b",
+   "code": "justice.civil_procedure"
+  },
+  {
+   "pattern": "\\bcriminal procedure\\b",
+   "code": "justice.criminal_procedure"
+  },
+  {
+   "pattern": "\\bevidence\\b",
+   "code": "justice.evidence"
+  },
+  {
+   "pattern": "\\barbitration\\b|\\bmediation\\b|\\balternative dispute\\b",
+   "code": "justice.arbitration_adr"
+  },
+  {
+   "pattern": "\\blegal practitioners?\\b|\\blegal profession\\b|\\blegal aid\\b|\\badvocates?\\b",
+   "code": "justice.legal_profession"
+  },
+  {
+   "pattern": "\\bprosecut",
+   "code": "justice.prosecution"
+  },
+  {
+   "pattern": "\\bprisons?\\b|\\bcorrectional\\b",
+   "code": "justice.corrections"
+  },
+  {
+   "pattern": "\\barmed forces\\b|\\bdefence\\b|\\bdefense\\b",
+   "code": "security.defence"
+  },
+  {
+   "pattern": "\\bpolice\\b",
+   "code": "security.police"
+  },
+  {
+   "pattern": "\\bintelligence\\b",
+   "code": "security.intelligence"
+  },
+  {
+   "pattern": "\\bfirearms?\\b|\\bexplosives?\\b",
+   "code": "security.firearms"
+  },
+  {
+   "pattern": "\\bhealth\\b|\\bhospitals?\\b",
+   "code": "health.health_services"
+  },
+  {
+   "pattern": "\\bmedicines?\\b|\\bdrugs\\b|\\bfood and drugs\\b|\\bpharmac",
+   "code": "health.medicines_food"
+  },
+  {
+   "pattern": "\\bpublic health\\b|\\bquarantine\\b",
+   "code": "health.public_health"
+  },
+  {
+   "pattern": "\\bmedical\\b|\\bnurs(?:es|ing)\\b|\\bmidwi",
+   "code": "health.health_professions"
+  },
+  {
+   "pattern": "\\beducation\\b|\\bschools?\\b",
+   "code": "education.education"
+  },
+  {
+   "pattern": "\\buniversit|\\bhigher education\\b|\\bresearch\\b",
+   "code": "education.higher_education"
+  },
+  {
+   "pattern": "\\bheritage\\b|\\bmuseums?\\b|\\bculture\\b|\\bantiquities\\b",
+   "code": "education.culture_heritage"
+  },
+  {
+   "pattern": "\\bsports?\\b",
+   "code": "education.sport"
+  },
+  {
+   "pattern": "\\bmedia\\b|\\bpress\\b|\\bjournalis",
+   "code": "education.media"
+  },
+  {
+   "pattern": "\\btelecommunications?\\b|\\belectronic communications\\b|\\bcommunications?\\b",
+   "code": "communications.telecoms"
+  },
+  {
+   "pattern": "\\bbroadcast",
+   "code": "communications.broadcasting"
+  },
+  {
+   "pattern": "\\bdata protection\\b|\\bprivacy\\b|\\bpersonal (?:data|information)\\b",
+   "code": "communications.data_protection"
+  },
+  {
+   "pattern": "\\belectronic transactions\\b|\\bcybersecurity\\b|\\bcyber security\\b",
+   "code": "communications.electronic_transactions"
+  },
+  {
+   "pattern": "\\bpostal\\b",
+   "code": "communications.postal"
+  },
+  {
+   "pattern": "\\belectricity\\b|\\benergy\\b",
+   "code": "resources.electricity"
+  },
+  {
+   "pattern": "\\bpetroleum\\b|\\boil and gas\\b|\\bgas\\b",
+   "code": "resources.petroleum"
+  },
+  {
+   "pattern": "\\bmin(?:ing|erals?)\\b",
+   "code": "resources.mining"
+  },
+  {
+   "pattern": "\\brenewable\\b",
+   "code": "resources.renewables"
+  },
+  {
+   "pattern": "\\bwater\\b",
+   "code": "resources.water"
+  },
+  {
+   "pattern": "\\benvironment",
+   "code": "environment.environmental_protection"
+  },
+  {
+   "pattern": "\\bclimate\\b",
+   "code": "environment.climate"
+  },
+  {
+   "pattern": "\\bforest|\\bwildlife\\b",
+   "code": "environment.forestry"
+  },
+  {
+   "pattern": "\\bwaste\\b|\\bpollution\\b",
+   "code": "environment.waste_pollution"
+  },
+  {
+   "pattern": "\\bseeds?\\b|\\bcrops?\\b|\\bplant\\b|\\bfertili[sz]er",
+   "code": "agriculture.crops"
+  },
+  {
+   "pattern": "\\banimal\\b|\\blivestock\\b|\\bveterinary\\b",
+   "code": "agriculture.livestock"
+  },
+  {
+   "pattern": "\\bfisher",
+   "code": "agriculture.fisheries"
+  },
+  {
+   "pattern": "\\bagricultur",
+   "code": "agriculture"
+  },
+  {
+   "pattern": "\\baviation\\b|\\bairports?\\b",
+   "code": "transport.aviation"
+  },
+  {
+   "pattern": "\\broad\\b|\\btraffic\\b|\\bmotor vehicles?\\b",
+   "code": "transport.road"
+  },
+  {
+   "pattern": "\\bmaritime\\b|\\bshipping\\b|\\bports?\\b|\\bmerchant",
+   "code": "transport.maritime"
+  },
+  {
+   "pattern": "\\brailways?\\b",
+   "code": "transport.rail"
+  },
+  {
+   "pattern": "\\bpublic works\\b|\\bconstruction\\b",
+   "code": "transport.public_works"
+  },
+  {
+   "pattern": "\\bratif(?:y|ication|iant)\\b|\\byemeza burundu\\b|\\bdomesticat",
+   "code": "international.treaties"
+  },
+  {
+   "pattern": "\\beast african community\\b|\\becowas\\b|\\bsadc\\b|\\bafrican union\\b",
+   "code": "international.regional_integration"
+  },
+  {
+   "pattern": "\\bdiplomatic\\b|\\bconsular\\b",
+   "code": "international.diplomatic"
+  },
+  {
+   "pattern": "\\bloan agreement\\b|\\bfinancing agreement\\b|\\bcredit agreement\\b|\\bgrant agreement\\b|\\baccord de pr[eê]t\\b",
+   "code": "international.international_cooperation"
+  }
+ ]
+}

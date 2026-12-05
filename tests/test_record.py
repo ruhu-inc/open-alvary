@@ -652,3 +652,39 @@ def test_a_first_draft_accounts_only_for_what_its_source_never_prints():
     assert V.first_absent(law, set()) == {}
     judgment = {"identity.family": "judgment", "identity.type": "judgment"}
     assert V.first_absent(judgment) == {"identity.citation": "not_in_source"}
+
+
+def test_subjects_are_saved_on_the_shared_list_with_free_text_kept_and_at_most_three():
+    """Owner, 2026-12-05: subjects from oa-subjects-1, up to three; Rwanda's RLRC paths kept beside them,
+    and free text typed before the list existed never lost."""
+    import pytest
+
+    from schema.jurisdictions import registry
+    from workbench import record_view as V
+
+    profiles = registry()
+    place, profile = V.place_for({"jurisdiction": "rw"}, {}, profiles)
+    values = {
+        "identity.family": "legislation",
+        "identity.type": "law",
+        "identity.title": "Example Law",
+        "text.form": "gazette_publication",
+        "text.version.label": "As published",
+        "status.legal": "unknown",
+        "expressions": [{"language": "en", "this_text": "yes"}],
+        "classification.subjects": [
+            "Tax and customs › Tax administration and procedure",
+            "Taxation › Tax procedures",
+            "Old free subject",
+        ],
+    }
+    saved = V.to_record(values, {}, place, profile, "rw-example").classification.subjects
+    assert [(s.scheme, s.code) for s in saved] == [
+        ("oa-subjects-1", "tax.tax_procedure"),
+        ("rw-rlrc", "taxation-tax-procedures"),
+        ("free", "old-free-subject"),
+    ]
+    spec = next(s for s in V.fields("legislation", "law", profile) if s.key == "classification.subjects")
+    four = ["tax.vat", "tax.customs", "tax.excise", "tax.levies"]
+    with pytest.raises(ValueError, match="at most 3"):
+        V.validate({"classification.subjects": four}, {}, [spec])
