@@ -96,6 +96,8 @@ def main(argv=None) -> int:
             print(json.dumps({"passes": checked["passes"], **checked["summary"]}, ensure_ascii=False))
             for row in checked["blocking"]:
                 print(json.dumps({"blocking": row}, ensure_ascii=False))
+            for row in checked["already"]:
+                print(json.dumps({"already": row}, ensure_ascii=False))
             for act_id, pages in sorted(checked["carried_after_switch"].items()):
                 print(json.dumps({"carry_after_switch": {"id": act_id, "pages": pages}}, ensure_ascii=False))
             if not checked["passes"]:

@@ -220,13 +220,20 @@ def _approval_problems(store, current, new, review: Review, act_id: str) -> list
 
 def gate(store, current: content.Library, new: content.Library, profiles, allow=()) -> dict:
     """The check before a switch (design 4.4): what the new copy would harm, by id, and whether that
-    blocks. A key the current copy does not hold either is not counted: its loss is older than this
-    switch (and already in the report of the switch that lost it)."""
+    blocks. Only harm this switch would do blocks: a key, a page check or an approval that stands in the
+    current copy and would not in the new one. What is already lost, stale or out of date in the current
+    copy is listed apart ("already"), for the owner, and blocks nothing: it is the same before and after
+    (measured 2026-12-05 on staging: the live collections reported against themselves named 4 documents
+    gone, 18 checked pages changed or missing and 11 approvals no longer covering their text)."""
     allowed = set(allow)
     blocking: list[dict] = []
+    already: list[dict] = []
 
     def block(kind: str, key: str, why: str, **more) -> None:
         blocking.append({"kind": kind, "id": key, "why": why, "allowed": key in allowed, **more})
+
+    def note(kind: str, key: str, why: str, **more) -> None:
+        already.append({"kind": kind, "id": key, "why": why, **more})
 
     before, after = known(current), known(new)
     for column, keys in sorted(held_keys(store).items()):
@@ -236,38 +243,53 @@ def gate(store, current: content.Library, new: content.Library, profiles, allow=
     for kind, why in (
         ("text_changed", "a checked page's text changed"),
         ("new_flags", "a checked page gained a medium or high flag"),
-        ("not_as_checked", "a page was checked on a reading the current copy no longer shows"),
     ):
         for act_id, pages in sorted(carried[kind].items()):
             block("page_" + kind, act_id, why, pages=pages)
-    review = Review(store, new, profiles)
+    for act_id, pages in sorted(carried["not_as_checked"].items()):
+        note(
+            "page_stale", act_id, "checked on a reading the current copy already no longer shows", pages=pages
+        )
+    reviews = {"current": Review(store, current, profiles), "new": Review(store, new, profiles)}
     for act_id in sorted(reviewed(store)["approvals"]):
         head = (store.approvals(act_id) or [{}])[0]
         if head.get("decision") != "approved" or not current.has(act_id):
-            continue  # revoked, or not standing in the current copy
-        for why in _approval_problems(store, current, new, review, act_id):
+            continue  # revoked, or not in the current copy (a key lost earlier)
+        if not reviews["current"].state(current.act(act_id)).get("approved"):
+            note("approval", act_id, "its approval already does not cover the current copy")
+            continue
+        for why in _approval_problems(store, current, new, reviews["new"], act_id):
             block("approval", act_id, why)
-    gone_pages = [
-        {
-            "id": act_id,
-            "pages": sorted(
-                set(store.latest_pages(act_id)) - {p["page"] for p in new.reading(act_id)["pages"]}
-            ),
-        }
-        for act_id in sorted(reviewed(store)["pages"])
-        if new.has(act_id) and current.has(act_id)
-    ]
-    for row in gone_pages:
-        if row["pages"]:
-            block("page_gone", row["id"], "checked pages are no longer in the document", pages=row["pages"])
+    for act_id in sorted(reviewed(store)["pages"]):
+        if not (new.has(act_id) and current.has(act_id)):
+            continue
+        checked = set(store.latest_pages(act_id))
+        there = {p["page"] for p in current.reading(act_id)["pages"]}
+        missing = checked - {p["page"] for p in new.reading(act_id)["pages"]}
+        if missing & there:
+            block(
+                "page_gone",
+                act_id,
+                "checked pages would no longer be in the document",
+                pages=sorted(missing & there),
+            )
+        if missing - there:
+            note(
+                "page_gone",
+                act_id,
+                "checked pages already not in the current copy",
+                pages=sorted(missing - there),
+            )
     refused = [row for row in blocking if not row["allowed"]]
     return {
         "passes": not refused,
         "blocking": blocking,
+        "already": already,
         "carried_after_switch": {k: v for k, v in carried["carried"].items()},
         "summary": {
             "blocking": len(refused),
             "allowed by id": len(blocking) - len(refused),
+            "already so in the current copy (not blocking)": len(already),
             "pages carried after the switch (flags only)": sum(map(len, carried["carried"].values())),
         },
     }

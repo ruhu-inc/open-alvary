@@ -238,9 +238,12 @@ def test_the_manifests_are_copied_before_a_switch():
     assert bucket.objects[names[0]] == b'{"documents": []}'
 
 
-def test_the_gate_refuses_a_standing_approval_the_new_copy_would_not_cover(tmp_path):
-    """Review of draft 1, C3: an approval whose document now comes from another file or span, or whose
-    text changed, is named; one the new copy covers as it stands is not."""
+def test_the_gate_refuses_an_approval_the_switch_would_lapse_and_lists_one_already_lapsed(
+    tmp_path, monkeypatch
+):
+    """Review of draft 1, C3: an approval standing in the current copy that the new copy would not cover is
+    named and blocks. One that already does not cover the current copy blocks nothing: it is listed apart
+    (2026-12-05: the live copies measured against themselves named 11 such approvals)."""
     from datetime import UTC, datetime
 
     from workbench.store import approval
@@ -269,6 +272,39 @@ def test_the_gate_refuses_a_standing_approval_the_new_copy_would_not_cover(tmp_p
                 created_at=datetime.now(UTC),
             )  # fmt: skip
         )
-    found = impact.gate(store, content.Library(old), content.Library(moved), registry())
-    reasons = [r["why"] for r in found["blocking"] if r["kind"] == "approval"]
-    assert reasons == ["its text or details changed"]
+    current, new = content.Library(old), content.Library(moved)
+
+    class Review:  # covered where the reading is the one approved: the current copy's
+        def __init__(self, store, library, profiles):
+            self.library = library
+
+        def state(self, document, text=False):
+            return {"approved": self.library is current}
+
+    monkeypatch.setattr(impact, "Review", Review)
+    found = impact.gate(store, current, new, registry())
+    assert [(r["kind"], r["why"]) for r in found["blocking"]] == [("approval", "its text or details changed")]
+    lapsed_already = impact.gate(store, new, new, registry())  # not covered before the switch either
+    assert lapsed_already["passes"]
+    assert [(r["kind"], r["id"]) for r in lapsed_already["already"]] == [("approval", ACT)]
+
+
+def test_a_page_already_stale_in_the_current_copy_is_listed_not_blocking(tmp_path):
+    old = tmp_path / "old"
+    old.mkdir()
+    pages = reading()
+    (old / f"{ACT}.reading.json").write_text(json.dumps(pages))
+    store = Store(connect(f"sqlite:///{tmp_path / 'workbench.db'}"))
+    store.save_page(
+        ACT,
+        1,
+        0,
+        "rev@example.org",
+        reading_sha256="0" * 64,
+        units=[],
+        status="checked",
+        resolutions={},
+        comment="",
+    )  # fmt: skip  (checked on a reading no copy shows now)
+    found = impact.gate(store, content.Library(old), content.Library(old), registry())
+    assert found["passes"] and [(r["kind"], r["pages"]) for r in found["already"]] == [("page_stale", [1])]
