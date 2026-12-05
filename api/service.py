@@ -144,7 +144,9 @@ def create_service(
     catalogue = catalogue or store
     release_root = releases or ROOT / "releases"
     traffic = Traffic.from_environment(catalogue.engine, site_admission)
-    reports = Reports.from_environment(catalogue.engine, site_admission.trusted_proxies if site_admission else 0)
+    reports = Reports.from_environment(
+        catalogue.engine, site_admission.trusted_proxies if site_admission else 0
+    )
 
     @asynccontextmanager
     async def lifespan(_):
