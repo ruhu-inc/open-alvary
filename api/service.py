@@ -64,6 +64,7 @@ from api.law_check import LawCheckMCP, cloud_example, enable_call_log
 from api.main import create_app
 from api.mcp import create_router as create_mcp_router
 from api.mcp import normalize_host
+from api.reports import Reports
 from api.repositories import LegacyRepository, PublicUnavailable
 from api.security_txt import security_txt
 from api.site import create_downloads_app, create_site_app, create_sitemap_app
@@ -143,6 +144,7 @@ def create_service(
     catalogue = catalogue or store
     release_root = releases or ROOT / "releases"
     traffic = Traffic.from_environment(catalogue.engine, site_admission)
+    reports = Reports.from_environment(catalogue.engine, site_admission.trusted_proxies if site_admission else 0)
 
     @asynccontextmanager
     async def lifespan(_):
@@ -212,7 +214,7 @@ def create_service(
             return JSONResponse(status_code=503, content={"status": "unavailable"})
         return JSONResponse({"status": "ok"}, headers={"Cache-Control": "no-store"})
 
-    service.mount("/site/v1", create_site_app(catalogue, release_root, site_admission, traffic))
+    service.mount("/site/v1", create_site_app(catalogue, release_root, site_admission, traffic, reports))
     service.mount("/downloads", create_downloads_app(catalogue, release_root, site_admission, traffic))
     accounts_on = store.engine.dialect.name == "postgresql" and os.getenv("ALVARY_ACCOUNTS") == "1"
     domain = os.getenv("PUBLIC_DOMAIN")

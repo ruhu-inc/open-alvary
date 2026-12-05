@@ -112,6 +112,11 @@ METRICS = {
     "bots": "requests by automated clients: ai:<name>, search:<name>, monitor:<name> or other; other also takes "
     "a page load of an address the website has no page for",
     "visitors": "the day's estimate of different visitors (when switched on), written once the day is over",
+    "citations": "a citation copied from a record page: copied",
+    "citations.jurisdiction": "the same copies by the record's country",
+    "reports": "reader reports: taken, networks (a network's first that day), repeat, over_limit, capped, no_ticket,"
+    " not_in_text, not_a_page, no_network or invalid",
+    "reports.reason": "reports taken, by reason",
     "lost": "counts dropped because the instance's bounded memory was full, or refused by the database",
 }
 
@@ -302,6 +307,30 @@ class Traffic:
         with self._lock:
             self._add(day, "records", "texts")
             self._add_record(day, source_id, 1)
+        self._maybe_write()
+
+    def cited(self, scope, jurisdiction: str | None) -> None:
+        """A citation copied with the record page's button: one a click, sent once the copy worked."""
+        day = self._today()
+        if not self._person(scope, day):
+            return
+        with self._lock:
+            self._add(day, "citations", "copied")
+            self._add(day, "citations.jurisdiction", self._label(jurisdiction, "unknown"))
+        self._maybe_write()
+
+    def reported(self, outcome: str, reason: str | None = None) -> None:
+        """What became of a reader report (api.reports): never what it said or where it came from."""
+        day = self._today()
+        with self._lock:
+            if outcome in ("taken", "taken_first"):
+                self._add(day, "reports", "taken")
+                if outcome == "taken_first":
+                    self._add(day, "reports", "networks")
+                if reason:
+                    self._add(day, "reports.reason", self._label(reason, "other"))
+            else:
+                self._add(day, "reports", self._label(outcome, "other"))
         self._maybe_write()
 
     def downloaded(self, scope, jurisdiction: str, mode: str) -> None:

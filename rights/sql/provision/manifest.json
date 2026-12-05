@@ -328,5 +328,14 @@
     "requires": [
       "policy.public_usage_totals"
     ]
+  },
+  {
+    "revision": "0060",
+    "anchor": "policy.record_report",
+    "file": "v0060.sql",
+    "requires": [
+      "policy.record_report",
+      "policy.site_ticket_key"
+    ]
   }
 ]

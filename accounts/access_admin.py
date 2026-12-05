@@ -653,7 +653,8 @@ class AccessAdmin:
 # shows, write what its actions change. No secrets are readable: key hashes, session tokens and
 # CSRF values are left out column by column.
 READ = {
-    "person": "id, revision, email, display_name, state, second_factor, created_at, updated_at, closed_at",
+    "person": "id, revision, email, display_name, state, second_factor, created_at, updated_at, closed_at,"
+    " describes, works_in",
     "actor": "id, person_id, display_name",
     "organisation": None,
     "membership": None,
@@ -672,6 +673,9 @@ READ = {
     "verified_client": None,
     "traffic_day": None,
     "traffic_top": None,
+    # Reader reports, for the Reader reports section; never the day's network code.
+    "reader_report": "id, received_at, day, source_id, text_id, language, scope, anchor, quote, reason,"
+    " changed_by, state, closed_by, closed_at",
 }
 WRITE = (
     "INSERT ON {a}.audit_event, {a}.entitlement, {a}.entitlement_event",
@@ -686,6 +690,7 @@ WRITE = (
     "UPDATE (revoked_at) ON {a}.console_session",
     "INSERT ON {a}.verified_client",
     "UPDATE (name, publisher, pinned_by, reason, pinned_at, unpinned_at, unpinned_by) ON {a}.verified_client",
+    "UPDATE (state, closed_by, closed_at) ON {a}.reader_report",
 )
 
 

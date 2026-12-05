@@ -31,6 +31,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
+from starlette.concurrency import run_in_threadpool
 
 from api.admission import AdmissionConfig, AdmissionMiddleware, AdmissionStore
 from api.catalogue import FACETS, SORTS, InvalidSearch, LegacyCatalogue, SourceUnavailable
@@ -38,9 +39,10 @@ from api.emission import CheckedFileResponse, CheckedResponse
 from api.project import project_info
 from api.public_stats import PublicStats
 from api.release_adapter import BULK_ELSEWHERE, BulkRequired, LegacyReleases, ReleaseMissing, ReleaseWithdrawn
+from api.reports import LANGUAGE, Refused, Reports, checked, in_text
 from api.repositories import EDGE_ORDER, LegacyRepository, PublicUnavailable, ResultTooLarge
 from api.store import Store, check_legacy_authority
-from api.traffic import Traffic
+from api.traffic import Traffic, automated
 from changes.routes import create_router as create_changes_router
 from rights.bytes import ByteLedger, Scope
 from rights.database import PolicyNamespace
@@ -54,6 +56,7 @@ SITEMAP_RETRY_SECONDS = 5
 SITEMAP_REST_PER_WALK_SECOND = 49  # so walks take at most 2% of an instance's time
 MAX_PAGES = 25
 MAX_TEXT_BYTES = 2 * 1024 * 1024  # one answer of the record page's text (PRD-05)
+MAX_REPORT_BYTES = 2048  # a reader report: up to 300 characters of words and a few names
 ACCESS = {"all", "open", "metadata"}
 FILTER_VALUE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._:-]{0,63}")
 TEXT_ASKED = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}")  # an ID, as the schema bounds one
@@ -67,6 +70,7 @@ TITLES = {
     "temporarily_unavailable": "Temporarily unavailable",
     "rate_limited": "Too many requests for now",
     "capacity_exhausted": "At capacity for now",
+    "report_refused": "The report was not taken",
 }
 
 
@@ -214,6 +218,7 @@ def create_site_app(
     release_root: Path,
     admission: AdmissionConfig | None = None,
     traffic: Traffic | None = None,
+    reports: Reports | None = None,
 ) -> FastAPI:
     app = _base(admission, store)
     ledger = (
@@ -310,7 +315,7 @@ def create_site_app(
         return _browse(request, None)
 
     @app.get("/sources/{source_id}")
-    def source(source_id: str, request: Request):
+    def source(source_id: str, request: Request, response: Response):
         _only(request)
         with catalogue() as service:
             view = service.source(source_id)
@@ -321,6 +326,9 @@ def create_site_app(
         if traffic is not None:
             result = request.headers.get("x-search-result", "")
             traffic.record_opened(request.scope, view.id, view.jurisdiction_id, result)
+        if reports is not None:
+            # What a report on this record must send back (api.reports): the page shows reporting only with it.
+            response.headers["X-Report-Ticket"] = reports.ticket(view.id)
         # Plain names beside the identifiers, for the record page.
         return {
             **view.model_dump(mode="json"),
@@ -398,6 +406,82 @@ def create_site_app(
         payload = text_payload(answer)
         shown = answer["text"]
         return _text(request, source_id, payload, (shown["id"], shown["content_hash"]) if shown else None)
+
+    @app.post("/sources/{source_id}/cited")
+    def cited(source_id: str, request: Request):
+        """A citation copied with the record page's button: added to the day's count, and nothing else kept."""
+        _only(request)
+        with catalogue() as service:
+            view = service.source(source_id)
+        if traffic is not None:
+            traffic.cited(request.scope, view.jurisdiction_id)
+        return Response(status_code=204)
+
+    @app.post("/sources/{source_id}/reports")
+    async def report(source_id: str, request: Request):
+        """A reader report (api.reports): 202 with what became of it, or a problem. Its body is never logged."""
+        _only(request)
+        if reports is None:
+            raise SiteProblem(404, "unavailable", "Reports are not taken here")
+        body = b""
+        async for chunk in request.stream():  # read no further than a report can be
+            body += chunk
+            if len(body) > MAX_REPORT_BYTES:
+                break
+        try:
+            return await run_in_threadpool(_report, source_id, request, body)
+        except Refused as refused:
+            if traffic is not None:
+                traffic.reported(refused.outcome)
+            status = 400 if refused.outcome == "invalid" else 403
+            code = "invalid_input" if refused.outcome == "invalid" else "report_refused"
+            raise SiteProblem(status, code, refused.detail) from None
+
+    def _report(source_id: str, request: Request, body: bytes) -> JSONResponse:
+        if len(body) > MAX_REPORT_BYTES:
+            raise Refused("invalid", "The report is too long.")
+        try:
+            sent = json.loads(body)
+        except ValueError:
+            raise Refused("invalid", "Send the report as JSON.") from None
+        report = checked(sent)
+        # Sent by a person's browser from the record page: a program is counted with the bots, not heard.
+        agent = request.headers.get("user-agent", "")
+        if automated(agent) or request.headers.get("sec-fetch-site") != "same-origin":
+            raise Refused("not_a_page", "Reports are taken from the record page.")
+        if not reports.ticket_good(sent.get("ticket"), source_id):
+            raise Refused("no_ticket", "The page is out of date. Reload it and report again.")
+        with catalogue() as service:
+            service.source(source_id)  # unknown or withdrawn: 404, as its page
+            if report["changed_by"] is not None:
+                if report["changed_by"] == source_id:
+                    raise Refused("invalid", "Choose the law that changed this one.")
+                try:
+                    service.source(report["changed_by"])
+                except SourceUnavailable:
+                    raise Refused("invalid", "That law is not on Open Alvary.") from None
+            if report["text_id"] is not None:
+                answer = service.reading(source_id, version_id=report["text_id"])
+                if in_text(report, answer):
+                    language = answer["text"].get("language") or ""
+                    report["language"] = language.lower() if LANGUAGE.fullmatch(language.lower()) else None
+                elif report["scope"] == "record":
+                    report["text_id"] = report["language"] = (
+                        None  # the page's text changed: the record is still meant
+                    )
+                else:
+                    raise Refused(
+                        "not_in_text", "Those words are not in this text. Reload the page and try again."
+                    )
+            else:
+                report["language"] = None
+        network = reports.network(request.scope)
+        if network is None:  # without it no limit could hold: never the case behind the load balancer
+            raise Refused("no_network", "The report could not be taken. Please try again later.")
+        outcome = reports.record(source_id, report, network)
+        if traffic is not None:
+            traffic.reported(outcome, report["reason"])
+        return JSONResponse({"outcome": "taken" if outcome == "taken_first" else outcome}, status_code=202)
 
     @app.get("/sources/{source_id}/relationships")
     def relationships(source_id: str, request: Request):

@@ -152,11 +152,13 @@ READERS_SEE = {"base": _reading(CATALOGUE_TABLES), "changes": _reading(PUBLISHED
 ANONYMOUS_WRITES = (
     "policy.admit(jsonb)",
     "policy.begin_emission(uuid)",
+    "policy.record_report(jsonb)",  # reader reports (migration 0060): limits applied inside, no read back
     "policy.record_traffic(jsonb)",
     "policy.release_admission(uuid)",
     "policy.release_bytes(uuid)",
     "policy.reserve_bytes(jsonb)",
     "policy.settle_bytes(uuid, bigint, text)",
+    "policy.site_ticket_key(bytea)",  # the key of the record page's report tickets (migration 0060)
     "policy.traffic_salt(bytea)",
 )
 
@@ -264,6 +266,9 @@ JOBS = Login(
             # The seat grace, set or cleared when a timed grant lapses or Stripe ends access.
             "organisation": "SELECT, UPDATE (seat_grace_until)",
             "person": "SELECT, DELETE",
+            # Reader reports (migration 0060): yesterday's network codes cleared, closed reports deleted after
+            # 90 days (accounts.privacy purge); never their words.
+            "reader_report": "SELECT (id, day, network, closed_at), UPDATE (network), DELETE",
             "sign_in_flow": "SELECT (expires_at), DELETE",
             "stripe_webhook_event": "SELECT, DELETE",  # the 90-day purge (accounts.privacy purge)
             "tier": READ,

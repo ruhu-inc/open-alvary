@@ -157,7 +157,8 @@ def export_person(accounts: Accounts, person_id: str) -> dict:
     with accounts.engine.connect() as conn:
         person = _rows(
             conn,
-            f"SELECT id, email, email_verified_at, display_name, state, second_factor, created_at, updated_at"
+            f"SELECT id, email, email_verified_at, display_name, describes, works_in, state, second_factor, created_at,"
+            " updated_at"
             f" FROM {t(conn, 'person')} WHERE id = :p",
             p=person_id,
         )
@@ -410,6 +411,8 @@ def purge(accounts: Accounts, deleter: ProviderDeleter | None = None, now: datet
             ("usage_days", "usage_day", "day < CAST(:y2 AS date)", {}),
             # Stripe's events, long past its three days of retries (stripe-billing §4.3).
             ("stripe_events", "stripe_webhook_event", "received_at < :d90", {}),
+            # Reader reports 90 days after they were closed (migration 0060).
+            ("reader_reports", "reader_report", "closed_at < :d90", {}),
         ):
             done[name] = conn.execute(
                 text(f"DELETE FROM {t(conn, table)} WHERE {condition}"),
@@ -422,6 +425,13 @@ def purge(accounts: Accounts, deleter: ProviderDeleter | None = None, now: datet
                 }
                 | params,
             ).rowcount
+        # A reader report's network code lasts its day only: cleared here too on days no report came in.
+        done["report_networks"] = conn.execute(
+            text(
+                f"UPDATE {t(conn, 'reader_report')} SET network = NULL"
+                " WHERE day < (statement_timestamp() AT TIME ZONE 'UTC')::date AND network IS NOT NULL"
+            )
+        ).rowcount
         # The audit log keeps two years; only this purge may remove entries, and only older ones. It
         # removes whole UTC days by the database's clock, the one the append-only trigger checks (two
         # years is 731 days across a 29 February), so a sealed day is either all held or all gone.

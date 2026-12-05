@@ -50,7 +50,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 
 from accounts import billing as billing_module
 from accounts import mail, policies, privacy, roles
-from accounts.store import AccountError, Accounts, Context
+from accounts.store import AccountError, Accounts, Context, about_answers
 from api.admission import client_address
 from changes.routes import site_origin
 from changes.watches import Watches
@@ -602,7 +602,18 @@ def create_console_app(
         person_id = session["person_id"]
         person = accounts.person(person_id)
         return {
-            "person": {k: person[k] for k in ("id", "email", "display_name", "second_factor", "created_at")},
+            "person": {
+                k: person[k]
+                for k in (
+                    "id",
+                    "email",
+                    "display_name",
+                    "describes",
+                    "works_in",
+                    "second_factor",
+                    "created_at",
+                )
+            },
             "policies": {
                 "pending": person["policies_pending"],
                 "current": policies.CURRENT,
@@ -622,6 +633,14 @@ def create_console_app(
         accounts.update_profile(session["person_id"], body(sent).get("display_name", ""), context(request))
         return Response(status_code=204)
 
+    @app.put("/api/v1/me/about")
+    def about_me(request: Request, sent: object = Depends(json_sent)):
+        """What best describes the person and the country they mainly work in, both optional."""
+        session = guard(request, write=True)
+        data = body(sent)
+        accounts.set_about(session["person_id"], data.get("describes"), data.get("works_in"))
+        return Response(status_code=204)
+
     @app.post("/api/v1/me/policies")
     def accept(request: Request, sent: object = Depends(json_sent)):
         session = guard(request, write=True)
@@ -632,12 +651,15 @@ def create_console_app(
     def welcome(request: Request, sent: object = Depends(json_sent)):
         session = guard(request, write=True)
         data = body(sent)
+        about = about_answers(data.get("describes"), data.get("works_in"))  # refused before anything is made
         organisation, made = accounts.first_organisation(
             session["person_id"],
             data.get("display_name", ""),
             data.get("organisation_name", ""),
             context(request),
         )
+        if any(about):
+            accounts.set_about(session["person_id"], *about)
         answer = JSONResponse({"organisation": organisation})
         return registered(answer, "individual", None) if made else answer
 

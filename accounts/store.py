@@ -33,6 +33,36 @@ def listed_plans() -> list[dict]:
 
 
 COUNTRY = re.compile(r"^[a-z]{2}$")  # a plan's countries: ISO 3166-1 alpha-2, lower case
+# What best describes a person, if they choose to say (migration 0060); shown only as totals.
+DESCRIBES = (
+    "legal_aid",
+    "lawyer",
+    "business",
+    "government",
+    "journalist_civil_society",
+    "researcher",
+    "student",
+    "developer",
+    "other",
+    "prefer_not_to_say",
+)
+NOT_SAYING = "prefer_not_to_say"
+
+
+def about_answers(describes: object, works_in: object) -> tuple[str | None, str | None]:
+    """The two optional answers as stored, or AccountError: an empty answer is none."""
+    describes, works_in = describes or None, works_in or None
+    if describes is not None and describes not in DESCRIBES:
+        raise AccountError("invalid_input", 400, "Choose one of the descriptions offered.")
+    if (
+        works_in is not None
+        and works_in != NOT_SAYING
+        and not (isinstance(works_in, str) and COUNTRY.match(works_in))
+    ):
+        raise AccountError("invalid_input", 400, "Choose a country from the list.")
+    return describes, works_in
+
+
 COUNTRY_CHANGE_DAYS = 30
 # How long an organisation over its plan's seats keeps every credential working (teams-and-seats §5.3).
 SEAT_GRACE_DAYS = 7
@@ -534,8 +564,8 @@ class Accounts:
             row = (
                 conn.execute(
                     text(
-                        f"SELECT id, revision, email, display_name, state, second_factor, created_at"
-                        f" FROM {self._t(conn, 'person')} WHERE id = :p"
+                        f"SELECT id, revision, email, display_name, describes, works_in, state, second_factor,"
+                        f" created_at FROM {self._t(conn, 'person')} WHERE id = :p"
                     ),
                     {"p": person_id},
                 )
@@ -586,6 +616,19 @@ class Accounts:
             conn.execute(
                 text(f"UPDATE {self._t(conn, 'actor')} SET display_name = :n WHERE person_id = :p"),
                 {"n": name, "p": person_id},
+            )
+
+    def set_about(self, person_id: str, describes: str | None, works_in: str | None) -> None:
+        """What best describes the person and the country they mainly work in: both optional, and an empty
+        answer clears one. Kept on the person only, counted only as totals (accounts.traffic)."""
+        describes, works_in = about_answers(describes, works_in)
+        with self.engine.begin() as conn:
+            conn.execute(
+                text(
+                    f"UPDATE {self._t(conn, 'person')} SET describes = :d, works_in = :w, revision = revision + 1,"
+                    " updated_at = statement_timestamp() WHERE id = :p"
+                ),
+                {"d": describes, "w": works_in, "p": person_id},
             )
 
     def welcome(self, person_id: str, display_name: str, organisation_name: str, context=None) -> str:
