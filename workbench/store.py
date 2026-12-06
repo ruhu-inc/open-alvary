@@ -197,6 +197,9 @@ legal_event_revision = Table(
     Column("act_id", String(140), nullable=False),  # the document (language version) it was saved on
     Column("revision", Integer, nullable=False),
     Column("event", JSON, nullable=False),  # operations.events.EventIn fields, less its id and review
+    # The work the event changes (event["affected_work"]), so a law's "Changes" lists the events recorded on
+    # the law that makes them too (legal-status plan, Phase 1, 2026-12-06). Empty in rows saved before.
+    Column("affected_work", String(160)),
     Column("status", String(20), nullable=False),  # proposed | reviewed | rejected
     Column("proposed_from", String(400)),  # what the text proposed (type, provision, title), if it did
     Column("comment", Text, nullable=False, default=""),
@@ -547,6 +550,9 @@ def _upgrade(engine: Engine) -> None:
             "label": "VARCHAR(40)",
             "task": "VARCHAR(20)",
         },
+        "legal_event_revision": {
+            "affected_work": "VARCHAR(160)",
+        },
     }
     indexes = {
         "work_claim": {
@@ -576,6 +582,10 @@ def _upgrade(engine: Engine) -> None:
             "ON audit_event (actor, at)",
             "audit_event_act_id_id_idx": "CREATE INDEX IF NOT EXISTS audit_event_act_id_id_idx "
             "ON audit_event (act_id, id)",
+        },
+        "legal_event_revision": {
+            "legal_event_revision_affected_work_idx": "CREATE INDEX IF NOT EXISTS "
+            "legal_event_revision_affected_work_idx ON legal_event_revision (affected_work)",
         },
         "review_audit": {
             "review_audit_work_id_audited_at_idx": "CREATE INDEX IF NOT EXISTS "
@@ -1512,6 +1522,15 @@ class Store:
 
     def legal_event_revisions(self, work: str | None = None) -> list[dict]:
         return self._revisions(legal_event_revision, work)
+
+    def legal_events_touching(self, work: str) -> list[dict]:
+        """Every revision, oldest first, of the events recorded on this work or changing it (recorded on
+        the law that makes the change): a law's legal events and its "Changes" are one list."""
+        t = legal_event_revision
+        ids = select(t.c.event_id).where((t.c.work == work) | (t.c.affected_work == work)).distinct()
+        query = select(t).where(t.c.event_id.in_(ids)).order_by(t.c.id)
+        with self.engine.connect() as db:
+            return [{**row._mapping, "created_at": _aware(row.created_at)} for row in db.execute(query)]
 
     def save_legal_event(self, event_id: str, expected: int, author: str, **values) -> int:
         return self._save_revision(

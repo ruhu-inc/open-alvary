@@ -45,6 +45,18 @@ NOT_PROVISIONS = {"document", "contents", "contents_entry"}  # left out of the p
 INSTRUCTION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}")
 PLACEHOLDER_URL = "https://example.invalid/"  # stands in for a proposal's missing evidence address
 AGENT_WRITE_REFUSED = "Agent accounts may not change legal events, amendment instructions, or citations."
+AGENT_EVENT_REFUSED = (
+    "Agent accounts may propose legal events and changes, not review, reject or edit a reviewed one."
+)
+
+# "Changes to this law" (legal-status plan, Phase 1, 2026-12-06): what an amending law does to the words
+# of the law it changes (Akoma Ntoso's textual modifications), kept beside the event in its "change". It is
+# the workbench's for now: the events file leaves it out, and an insertion, whose new provision is not in
+# the published text, is not exported until publishing can place it (Phase 2).
+TEXTUAL_EFFECTS = ("substituted", "inserted", "repealed", "words_amended", "renumbered")
+EFFECT_TYPE = {"repealed": "repealed"}  # each other textual change is an "amended" event
+IN_THIS_TEXT = ("yes", "no", "partly", "unknown")
+MAX_BATCH = 200
 JSON_BODY = Body(...)
 
 
@@ -104,19 +116,65 @@ def event_fields(given: dict, work: str, url: str | None) -> dict:
             "quote": _clean(evidence.get("quote")),
         },
         "supersedes": _clean(given.get("supersedes")),
+        **({"change": change} if (change := change_fields(given.get("change"))) else {}),
     }
+
+
+def change_fields(given) -> dict | None:
+    """The change an event makes to the words of its law, as the editor gave it, or None. Unknown keys
+    are dropped; lengths are capped where the screen caps them."""
+    if not given:
+        return None
+    if not isinstance(given, dict):
+        raise ValueError("the change must be an object")
+    inserted = given.get("inserted") or []
+    if not isinstance(inserted, list):
+        raise ValueError("inserted provisions must be a list")
+    out = {
+        "effect": _clean(given.get("effect")),
+        "asserting_citation": (_clean(given.get("asserting_citation")) or "")[:300] or None,
+        "asserting_provision": (_clean(given.get("asserting_provision")) or "")[:80] or None,
+        "inserted": [x[:40] for x in (_clean(v) for v in inserted) if x][:50],
+        "insert_after": _clean(given.get("insert_after")),
+        "in_this_text": _clean(given.get("in_this_text")) or "unknown",
+        "text_sha256": _clean(given.get("text_sha256")),
+        "note": (_clean(given.get("note")) or "")[:1000] or None,
+    }
+    if out["effect"] is not None and out["effect"] not in TEXTUAL_EFFECTS:
+        raise ValueError(f"the change's effect must be one of {', '.join(TEXTUAL_EFFECTS)}")
+    if out["in_this_text"] not in IN_THIS_TEXT:
+        raise ValueError(f"in this text must be one of {', '.join(IN_THIS_TEXT)}")
+    if out["effect"] == "inserted" and not out["inserted"]:
+        raise ValueError("an insertion names the provisions it inserts (s. 41A)")
+    if out["inserted"] and out["effect"] != "inserted":
+        raise ValueError("only an insertion names new provisions")
+    return {k: v for k, v in out.items() if v not in (None, [], "")}
+
+
+def as_published(fields: dict) -> dict:
+    """The event as operations.events reads it: without the workbench's "change"."""
+    return {k: v for k, v in fields.items() if k != "change"}
 
 
 def check_event(event_id: str, fields: dict, *, complete: bool, work: str, provisions: set[str]) -> EventIn:
     """The event as publishing will read it (raises ValueError). A proposal may still lack its affected
     work and its evidence's address; a reviewed event may not. Provisions named in this work must be in
     its text as it now stands; another work's are checked when the events are published."""
-    probe = {**fields, "id": event_id, "reviewed_by": "-", "reviewed_at": datetime.now(UTC)}
+    probe = {**as_published(fields), "id": event_id, "reviewed_by": "-", "reviewed_at": datetime.now(UTC)}
     if not complete:
         probe["affected_work"] = probe["affected_work"] or "-"
         probe["evidence"] = {**probe["evidence"], "url": probe["evidence"]["url"] or PLACEHOLDER_URL}
     event = EventIn.model_validate(probe)
     unknown = [x for x in fields["locators"] if fields["affected_work"] == work and x not in provisions]
+    change = fields.get("change") or {}
+    after = change.get("insert_after")
+    if after and fields["affected_work"] == work and after not in provisions:
+        unknown.append(after)
+    if change.get("effect") and fields["type"] != EFFECT_TYPE.get(change["effect"], "amended"):
+        raise ValueError(
+            f"a change that is {change['effect'].replace('_', ' ')} is a "
+            f"{EFFECT_TYPE.get(change['effect'], 'amended')} event"
+        )
     anchor = fields["evidence"]["locator"]
     if anchor and fields["asserting_work"] == work and anchor not in provisions:
         unknown.append(anchor)
@@ -130,14 +188,14 @@ def event_file(items: dict[str, list[dict]], names: dict[str, str]) -> EventFile
     approver who marked it so (by name), at that time."""
     events = [
         {
-            **head["event"],
+            **as_published(head["event"]),
             "id": event_id,
             "review_state": "reviewed",
             "reviewed_by": names.get(head["author"]) or head["author"],
             "reviewed_at": head["created_at"].isoformat(),
         }
         for event_id, (head, *_) in items.items()
-        if head["status"] == "reviewed"
+        if head["status"] == "reviewed" and (head["event"].get("change") or {}).get("effect") != "inserted"
     ]
     return EventFile.model_validate({"events": events})
 
@@ -280,14 +338,21 @@ def install(app: FastAPI, store, library, review) -> None:
         auth.current(request, store)
         act = document(act_id)
         work = review.details_key(act)
-        items = histories(store.legal_event_revisions(work), "event_id")
+        items = histories(store.legal_events_touching(work), "event_id")
+        text = text_of(act)
         return {
             "work": work,
             "source_url": source_url(act),
             "types": list(get_args(EVENT_TYPES)),
             "precisions": list(PRECISIONS),
-            "provisions": provisions(text_of(act)),
-            "events": [_shown(revisions, "event_id", "event") for revisions in items.values()],
+            "effects": list(TEXTUAL_EFFECTS),
+            "in_this_text": list(IN_THIS_TEXT),
+            "text_sha256": text.text_sha256,  # the text "in this text?" was answered against
+            "provisions": provisions(text),
+            "events": [
+                {**_shown(revisions, "event_id", "event"), "recorded_on": revisions[0]["work"]}
+                for revisions in items.values()
+            ],
             "names": store.names({r["author"] for revisions in items.values() for r in revisions}),
         }
 
@@ -295,8 +360,6 @@ def install(app: FastAPI, store, library, review) -> None:
     def propose_events(request: Request, act_id: str):
         """Record, as proposals, the events the work's text states that are not recorded yet."""
         who = auth.current(request, store, write=True, role="reviewer")
-        if who["operator"].get("agent"):
-            raise HTTPException(403, AGENT_WRITE_REFUSED)
         act = document(act_id)
         work = review.details_key(act)
         recorded = {r["proposed_from"] for r in store.legal_event_revisions(work) if r["proposed_from"]}
@@ -309,6 +372,7 @@ def install(app: FastAPI, store, library, review) -> None:
                 who["email"],
                 work=work,
                 act_id=act_id,
+                affected_work=found["fields"]["affected_work"],
                 event=found["fields"],
                 status="proposed",
                 proposed_from=found["key"],
@@ -323,8 +387,6 @@ def install(app: FastAPI, store, library, review) -> None:
         or rejected by an approver."""
         status = body.get("status")
         who = auth.current(request, store, write=True, role=EVENT_STATUSES.get(status, "reviewer"))
-        if who["operator"].get("agent"):
-            raise HTTPException(403, AGENT_WRITE_REFUSED)
         if status not in EVENT_STATUSES:
             raise HTTPException(422, "status must be proposed, reviewed or rejected")
         act = document(act_id)
@@ -332,7 +394,11 @@ def install(app: FastAPI, store, library, review) -> None:
         event_id = str(body.get("event_id") or f"evt_{uuid.uuid4()}")
         if not re.fullmatch(EVENT_ID, event_id):
             raise HTTPException(422, "event_id must be evt_ followed by a UUID")
-        head = head_of(store.legal_event_revisions(work), "event_id", event_id)
+        head = head_of(store.legal_events_touching(work), "event_id", event_id)
+        # Agents propose (status research finds the changes); reviewing, rejecting and changing a reviewed
+        # event stay with approvers (CPR-02, EDT-04; plan review 2026-12-06, D-D).
+        if who["operator"].get("agent") and (status != "proposed" or (head and head["status"] != "proposed")):
+            raise HTTPException(403, AGENT_EVENT_REFUSED)
         try:
             if status == "rejected" and head:
                 fields = head["event"]  # a rejection keeps the event as it stood
@@ -349,8 +415,10 @@ def install(app: FastAPI, store, library, review) -> None:
                 event_id,
                 int(body.get("expected_revision", -1)),
                 who["email"],
-                work=work,
-                act_id=act_id,
+                # An event keeps the work it was recorded on, when edited from the law it changes.
+                work=head["work"] if head else work,
+                act_id=head["act_id"] if head else act_id,
+                affected_work=fields["affected_work"],
                 event=fields,
                 status=status,
                 proposed_from=head["proposed_from"] if head else None,
@@ -359,6 +427,87 @@ def install(app: FastAPI, store, library, review) -> None:
         except Conflict as error:
             raise HTTPException(409, str(error)) from error
         return {"event_id": event_id, "revision": revision}
+
+    @app.post("/api/documents/{act_id}/changes/batch")
+    def save_changes(request: Request, act_id: str, body: dict = JSON_BODY):
+        """Many changes one amending law makes to this law, proposed at once (a Finance Act's dozens of
+        sections): the amending law, date, evidence and "in this text?" are given once, then a row per
+        change. Every row is checked before any is saved."""
+        who = auth.current(request, store, write=True, role="reviewer")
+        act = document(act_id)
+        work = review.details_key(act)
+        rows = body.get("rows")
+        if not isinstance(rows, list) or not rows:
+            raise HTTPException(422, "give at least one change")
+        if len(rows) > MAX_BATCH:
+            raise HTTPException(422, f"at most {MAX_BATCH} changes at a time")
+        amending = body.get("amending") or {}
+        evidence = body.get("evidence") or {}
+        if not isinstance(amending, dict) or not isinstance(evidence, dict):
+            raise HTTPException(422, "amending and evidence must be objects")
+        text = text_of(act)
+        known = {p["locator"] for p in provisions(text)}
+        url = source_url(act)
+        made = []
+        for n, row in enumerate(rows, 1):
+            if not isinstance(row, dict):
+                raise HTTPException(422, f"change {n}: must be an object")
+            effect = _clean(row.get("effect"))
+            after = _clean(row.get("insert_after"))
+            locators = [after] if effect == "inserted" and after else (row.get("provisions") or [])
+            given = {
+                "type": EFFECT_TYPE.get(effect, "amended") if effect else row.get("type"),
+                "affected_work": work,
+                "asserting_work": _clean(amending.get("work")) or work,
+                "scope": "explicit_nodes" if locators else "whole",
+                "locators": locators,
+                "date_from": body.get("date_from"),
+                "precision": body.get("precision"),
+                "conditions": body.get("conditions"),
+                "evidence": {
+                    "url": evidence.get("url"),
+                    # The amending law's provision is a locator only in a law the workbench holds;
+                    # otherwise it is the change's "asserting provision" ("s. 3"), as cited.
+                    "locator": (row.get("evidence_locator") or amending.get("locator"))
+                    if _clean(amending.get("work"))
+                    else None,
+                    "quote": row.get("quote"),
+                },
+                "change": {
+                    "effect": effect,
+                    "asserting_citation": amending.get("citation"),
+                    "asserting_provision": row.get("asserting_provision"),
+                    "inserted": row.get("inserted") or [],
+                    "insert_after": after,
+                    "in_this_text": body.get("in_this_text"),
+                    "text_sha256": text.text_sha256,
+                    "note": row.get("note"),
+                },
+            }
+            event_id = f"evt_{uuid.uuid4()}"
+            try:
+                fields = event_fields(given, work, url)
+                check_event(event_id, fields, complete=False, work=work, provisions=known)
+            except ValidationError as error:
+                raise HTTPException(422, f"change {n}: {problems(error)}") from error
+            except ValueError as error:
+                raise HTTPException(422, f"change {n}: {error}") from error
+            made.append((event_id, fields))
+        comment = str(body.get("comment", ""))[:2000] or "Proposed with the other changes this law makes"
+        for event_id, fields in made:
+            store.save_legal_event(
+                event_id,
+                0,
+                who["email"],
+                work=work,
+                act_id=act_id,
+                affected_work=work,
+                event=fields,
+                status="proposed",
+                proposed_from=None,
+                comment=comment,
+            )
+        return {"added": [event_id for event_id, _ in made]}
 
     @app.get("/api/documents/{act_id}/events/export")
     def export_events(request: Request, act_id: str):

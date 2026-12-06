@@ -280,3 +280,100 @@ def test_events_source_url_prefers_official_publication_url_over_retrieval_mirro
     )
     assert saved.status_code == 200
     assert listed(reviewer)["source_url"] == official
+
+
+# --- changes to a law (legal-status plan, Phase 1, 2026-12-06) -----------------------------------------
+
+
+def batch(browser, rows, **more):
+    body = {
+        "amending": {"citation": "Finance Act, 2024"},
+        "date_from": "2024-06-12",
+        "evidence": {"url": "https://example.org/finance-act-2024.pdf"},
+        "in_this_text": "no",
+        "rows": rows,
+        **more,
+    }
+    return browser.post(f"/api/documents/{ACT}/changes/batch", json=body)
+
+
+def test_the_changes_one_amending_law_makes_are_proposed_at_once_and_kept_out_of_the_export(world):
+    """A Finance Act's changes, entered once for the amending law and once per section: substituted,
+    words amended, an inserted s. 3A after s. 3. Each is an event; what it does to the words stays in the
+    workbench, and the insertion, not in the published text, is not exported."""
+    reviewer = signed_in(world, "reviewer@example.org")
+    made = batch(reviewer, [
+        {"effect": "substituted", "provisions": ["sec_1"], "asserting_provision": "s. 3"},
+        {"effect": "words_amended", "provisions": ["sec_2"], "asserting_provision": "s. 4", "quote": "for “June” substitute “July”"},
+        {"effect": "inserted", "inserted": ["s. 3A"], "insert_after": "sec_3", "asserting_provision": "s. 5"},
+    ])  # fmt: skip
+    assert made.status_code == 200, made.text
+    assert len(made.json()["added"]) == 3
+    shown = listed(reviewer)
+    changes = {e["event"]["change"]["effect"]: e for e in shown["events"]}
+    assert set(changes) == {"substituted", "words_amended", "inserted"}
+    sub = changes["substituted"]["event"]
+    assert sub["type"] == "amended" and sub["locators"] == ["sec_1"] and sub["asserting_work"] == ACT
+    assert (
+        sub["change"]["asserting_citation"] == "Finance Act, 2024" and sub["change"]["in_this_text"] == "no"
+    )
+    assert sub["change"]["text_sha256"] == shown["text_sha256"]
+    assert changes["inserted"]["event"]["change"]["inserted"] == ["s. 3A"]
+    approver = signed_in(world, "approver@example.org")
+    for item in shown["events"]:
+        reviewed = save_event(approver, item["event"], "reviewed", item["revision"], item["event_id"])
+        assert reviewed.status_code == 200, reviewed.text
+    exported = approver.get(f"/api/documents/{ACT}/events/export").json()["events"]
+    assert len(exported) == 2 and all("change" not in e for e in exported)
+    events.EventFile.model_validate({"events": exported})
+
+
+def test_a_change_that_does_not_add_up_is_refused_and_nothing_of_its_batch_is_saved(world):
+    reviewer = signed_in(world, "reviewer@example.org")
+    unnamed = batch(
+        reviewer,
+        [{"effect": "substituted", "provisions": ["sec_1"]}, {"effect": "inserted", "insert_after": "sec_3"}],
+    )
+    assert unnamed.status_code == 422 and "change 2" in unnamed.json()["message"]
+    assert listed(reviewer)["events"] == []  # the first, valid row was not saved either
+    nowhere = batch(reviewer, [{"effect": "inserted", "inserted": ["s. 9A"], "insert_after": "sec_9"}])
+    assert nowhere.status_code == 422 and "sec_9" in nowhere.json()["message"]
+    wrong = save_event(reviewer, {"type": "amended", "scope": "whole", "change": {"effect": "repealed"}})
+    assert wrong.status_code == 422 and "repealed event" in wrong.json()["message"]
+
+
+def test_an_agent_proposes_changes_and_an_approver_reviews_them(world):
+    """Plan review, 2026-12-06 (D-D): agent accounts research status, so they may propose events and
+    changes; reviewing, rejecting and changing a reviewed event stay with approvers."""
+    store, _ = world
+    store.add_operator("agent@example.org", "Agent", {"reviewer"}, agent=True)
+    agent = signed_in(world, "agent@example.org")
+    proposed = save_event(agent, {"type": "commenced", "date_from": "2024-06-12"})
+    assert proposed.status_code == 200, proposed.text
+    assert batch(agent, [{"effect": "substituted", "provisions": ["sec_1"]}]).status_code == 200
+    event_id = proposed.json()["event_id"]
+    assert (
+        save_event(
+            agent, {"type": "commenced", "date_from": "2024-06-12"}, "reviewed", 1, event_id
+        ).status_code
+        == 403
+    )
+    approver = signed_in(world, "approver@example.org")
+    assert (
+        save_event(
+            approver, {"type": "commenced", "date_from": "2024-06-12"}, "reviewed", 1, event_id
+        ).status_code
+        == 200
+    )
+    again = save_event(agent, {"type": "commenced", "date_from": "2024-06-13"}, "proposed", 2, event_id)
+    assert again.status_code == 403
+
+
+def test_an_event_recorded_on_the_amending_law_is_listed_on_the_law_it_changes(tmp_path):
+    store = Store(connect(f"sqlite:///{tmp_path / 'workbench.db'}"))
+    event = {"type": "amended", "affected_work": "ng-old-act", "asserting_work": "ng-finance-act-2024"}
+    store.save_legal_event("evt_1", 0, "rev@example.org", work="ng-finance-act-2024", act_id="ng-finance-act-2024",
+                           affected_work="ng-old-act", event=event, status="proposed", proposed_from=None, comment="")  # fmt: skip
+    assert [r["event_id"] for r in store.legal_events_touching("ng-old-act")] == ["evt_1"]
+    assert [r["event_id"] for r in store.legal_events_touching("ng-finance-act-2024")] == ["evt_1"]
+    assert store.legal_events_touching("ng-other-act") == []

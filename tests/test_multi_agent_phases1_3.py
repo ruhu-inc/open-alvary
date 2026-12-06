@@ -201,9 +201,18 @@ def test_agent_refused_on_editorial_and_citations_write_routes(app_bench):
     human = _browser(app, "human@example.org")
 
     expected = "Agent accounts may not change legal events, amendment instructions, or citations."
+    # Legal-status plan, Phase 1 (owner, 2026-12-06): agents research status, so they may propose legal
+    # events and changes; reviewing them stays with approvers (tests/test_editorial.py). Proposing passes
+    # the agent check and reaches "No such document".
     for path, body in (
         ("/api/documents/doc-1/events/proposals", None),
         ("/api/documents/doc-1/events", {"status": "proposed", "event": {}}),
+        ("/api/documents/doc-1/changes/batch", {"rows": [{}]}),
+    ):
+        assert (agent.post(path, json=body) if body is not None else agent.post(path)).status_code == 404
+    reviewed = agent.post("/api/documents/doc-1/events", json={"status": "reviewed", "event": {}})
+    assert reviewed.status_code == 403  # reviewing needs the approver role
+    for path, body in (
         ("/api/documents/doc-1/instructions", {"status": "proposed", "instruction": {}}),
         ("/api/documents/doc-1/citations/proposals", {"work": "doc-1", "proposals": []}),
     ):
