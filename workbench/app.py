@@ -2302,7 +2302,9 @@ def create_app(
         account = who["email"].strip().lower()
         person = who["operator"]
         if person.get("agent"):
-            # By name an agent account reaches only what "Claim next" would hand it.
+            # By name an agent account may claim any work that is neither approved (unless it researches
+            # status with may_change_approved) nor parked: unlike "Claim next", no queue order, filters or
+            # task-specific choice apply. It is for resuming a work and for a list the owner assigns.
             approved, parked = _work_standing(work_id)
             if approved and not (task == "status" and person.get("may_change_approved")):
                 raise claims.ClaimError(403, claims.MSG_APPROVED, "approved_guard")

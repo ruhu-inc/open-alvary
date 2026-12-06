@@ -880,6 +880,11 @@ function claimBanner(actId, serverClaim, redraw, options = {}) {
       "aria-label": "Agent label",
       on: { input: () => setTabLabel(labelInput.value) },
     });
+    // "status" for legal status research or a Details-only fix: releasing a "review" claim as done draws
+    // audit pages in the claimant's name, so claim for review only when the pages are being reviewed.
+    const taskSelect = el("select", { name: "task", class: "claim-task-select", "aria-label": "Task" },
+      el("option", { value: "review", text: "review — pages and printed details" }),
+      el("option", { value: "status", text: "status — legal status research" }));
     const claimBtn = el("button", { class: "small primary", text: "Claim this work", on: { click: async () => {
       const label = labelInput ? setTabLabel(labelInput.value) : getTabLabel();
       if (!label) {
@@ -892,7 +897,7 @@ function claimBanner(actId, serverClaim, redraw, options = {}) {
       try {
         const result = await api(`/api/claims/${encodeURIComponent(targetWorkId)}`, {
           method: "POST",
-          body: { label, task: "review" },
+          body: { label, task: taskSelect.value || "review" },
         });
         if (!result.ok) {
           status.textContent = message(result);
@@ -913,7 +918,7 @@ function claimBanner(actId, serverClaim, redraw, options = {}) {
           work_id: claimedWorkId,
           account: app.me && app.me.email,
           label: claimedLabel,
-          task: claimed.task || "review",
+          task: claimed.task || taskSelect.value || "review",
           expires_at: claimed.expires_at,
         }, redraw, { workId: claimedWorkId, approved }));
       } finally {
@@ -922,7 +927,7 @@ function claimBanner(actId, serverClaim, redraw, options = {}) {
     } } });
     banner.append(el("div", { class: "claim-line" },
       el("span", { text: "This work is unclaimed." }),
-      el("span", { class: "claim-controls" }, labelInput, claimBtn),
+      el("span", { class: "claim-controls" }, labelInput, taskSelect, claimBtn),
       status));
     return banner;
   }

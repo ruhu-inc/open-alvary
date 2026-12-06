@@ -954,6 +954,10 @@ def test_unclaimed_work_claim_this_work_button_and_guards():
   const bannerWithLabel = sandbox.claimBanner("rw-2-en", null, null, { workId: "rw-2", approved: false });
   parent2.append(bannerWithLabel);
   const hasLabelInput2 = bannerWithLabel.findInputs().some((i) => i.attrs.name === "label");
+  // A status fix claims for "status", so releasing it as done draws no audit pages.
+  const taskSelect2 = bannerWithLabel.findInputs().find((i) => i.attrs.name === "task");
+  const taskOptions2 = taskSelect2.children.map((o) => o.value || o.attrs.value);
+  taskSelect2.value = "status";
   fetchCalls.length = 0;
   fetchHandler = async () => ({ ok: false, status: 409, json: async () => ({
     code: "claim_none", message: "This work is parked for the owner."
@@ -976,6 +980,7 @@ def test_unclaimed_work_claim_this_work_button_and_guards():
     redrawn1Buttons,
     sessionLabelAfter,
     hasLabelInput2,
+    taskOptions2,
     refusedCall,
     refusedText,
     tokenAfterRefusal,
@@ -998,10 +1003,10 @@ def test_unclaimed_work_claim_this_work_button_and_guards():
     assert "Release" in result["redrawn1Buttons"]
     assert result["sessionLabelAfter"] == "claude-m1-09"
     assert result["hasLabelInput2"] is False
+    assert result["taskOptions2"] == ["review", "status"]
     assert result["refusedCall"] == {
         "path": "/api/claims/rw-2",
-        "body": {"label": "claude-m1-09", "task": "review"},
+        "body": {"label": "claude-m1-09", "task": "status"},
     }
     assert "This work is parked for the owner." in result["refusedText"]
     assert result["tokenAfterRefusal"] is None
-

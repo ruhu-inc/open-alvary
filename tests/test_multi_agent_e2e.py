@@ -857,4 +857,3 @@ def test_agent_can_claim_from_doc_view_save_details_and_release_e2e(env):
     assert latest_details["revision"] >= 1
     assert latest_details["author"] == "claude@example.org"
     assert [c for c in claims.list_claims(store) if c["work_id"] == WORK_LAW] == []
-
