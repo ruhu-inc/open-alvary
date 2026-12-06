@@ -37,6 +37,7 @@ import os
 import sys
 from collections.abc import Callable
 from datetime import UTC, datetime
+from urllib.parse import urljoin, urlsplit
 
 from ingestion import corpus_store, polite, registry, rwanda
 
@@ -167,6 +168,23 @@ class Fetcher:
                     self.log(f"task {self.task + 1}: {host}: {n + 1} of {len(queue)} ({json.dumps(totals)})")
         return totals | {"hosts_stopped": stopped}
 
+    def renewed(self, item: dict, renew: dict, hosts) -> str:
+        """A file served only through a signed link whose token expires (Ghana's NIC): a fresh link
+        from the feed the catalogue read, checked to name the same file as the work list's address."""
+        answer = self.client.get(renew["feed"], hosts=hosts)
+        if answer.status != 200:
+            raise HttpFailure(f"HTTP {answer.status} renewing the signed link")
+        value = json.loads(answer.content)
+        for step in renew["at"]:
+            try:
+                value = value[step]
+            except (KeyError, IndexError, TypeError):
+                raise NotTaken(f"the feed gave no signed link at {renew['at']}") from None
+        fresh = urljoin(renew["base"], str(value))
+        if without_query(fresh) != item["url"]:
+            raise NotTaken("the renewed signed link names another file than the work list's")
+        return fresh
+
     def fetch(self, item: dict) -> str:
         known = item.get("known") or {}
         headers = {}
@@ -175,7 +193,12 @@ class Fetcher:
         if known.get("last_modified"):
             headers["If-Modified-Since"] = known["last_modified"]
         hosts = self.worklist["sources"][item["source"]]["file_hosts"]
-        answer = self.client.get(item["url"], limit=item["size_limit"], hosts=hosts, headers=headers or None)
+        renew = (item.get("listed") or {}).get("renew")
+        url = self.renewed(item, renew, hosts) if renew else item["url"]
+        answer = self.client.get(url, limit=item["size_limit"], hosts=hosts, headers=headers or None)
+        if renew:  # the signed link's token is never kept: not in the final address, not in redirects
+            answer.final_url = without_query(answer.final_url)
+            answer.redirects = [without_query(r) if isinstance(r, str) else r for r in answer.redirects or []]
         validators = {
             "etag": answer.headers.get("etag"),
             "last_modified": answer.headers.get("last-modified"),
@@ -356,6 +379,10 @@ class Fetcher:
             replace=True,
         )
         return stop
+
+
+def without_query(url: str) -> str:
+    return urlsplit(url)._replace(query="", fragment="").geturl()
 
 
 class HttpFailure(Exception):

@@ -339,7 +339,7 @@ SOURCES: dict[str, dict] = {
         "hosts": ["nic.gov.gh", "api.nic.gov.gh"],
         "file_hosts": ["api.nic.gov.gh", "nicsws.blob.core.windows.net"],
         "cadence": "monthly",
-        "fetch": False,  # wave 2: its fetch waits for the owner's approval
+        "fetch": True,  # owner, 2026-12-06: wave 2 fetch approved; the fetch renews each signed link
         "pages": {"insurance act": "https://nic.gov.gh/regulation/insurance-act"},
     },
 }

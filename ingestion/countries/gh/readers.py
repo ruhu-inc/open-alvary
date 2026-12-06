@@ -1609,6 +1609,13 @@ def nic_doc(found, client, doc: dict, listing_url: str, public: dict) -> dict | 
         return None
     if not copy:  # the token (in the raw record) changes daily: never in the address or what is listed
         listed["signed_link"] = NIC_SIGNED
+        if doc.get("documentId"):  # where the fetch asks for a fresh link, just before it downloads
+            listed["renew"] = {
+                "feed": f"{NIC_API}/regulatory-docs?filters%5BdocumentId%5D%5B%24eq%5D={doc['documentId']}"
+                "&populate=file",
+                "at": ["data", 0, "file", "url"],
+                "base": NIC_API,
+            }
     return found.add(
         url,
         kind,

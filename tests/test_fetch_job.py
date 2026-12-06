@@ -283,3 +283,38 @@ def test_an_industrial_court_page_is_read_once_stored_and_catalogued_and_pulled_
     assert item["listed_raw"]["header_text"].endswith("JUDGMENT")
     assert ledger.source("nicn-judgments")["empty_ids"] == [1]
     assert ledger.source("nicn-judgments")["cursor"]["next_id"] == 2  # id 2 was not fetched: it stays to do
+
+
+def test_a_signed_link_is_renewed_from_its_feed_and_its_token_is_never_kept():
+    """Ghana's NIC serves files only through signed links whose token expires daily (2026-12-06)."""
+    store = Store()
+    first = item(1, "nass.gov.ng")
+    feed = "https://nass.gov.ng/api/docs?id=1"
+    first["listed"] = {
+        "title": "Act 1",
+        "renew": {"feed": feed, "at": ["data", 0, "file", "url"], "base": feed},
+    }
+    other = item(2, "nass.gov.ng")
+    other["listed"] = {
+        "title": "Act 2",
+        "renew": {"feed": feed, "at": ["data", 0, "file", "url"], "base": feed},
+    }
+    work = worklist([first, other])
+    answers = {
+        feed: (200, {}, json.dumps({"data": [{"file": {"url": "/file/1?token=SECRET"}}]}).encode()),
+        "https://nass.gov.ng/file/1?token=SECRET": (200, {}, PDF),
+    }
+    seen = []
+    totals = fetcher(store, work, answers, seen).run(work["items"])
+    assert totals["stored"] == 1 and totals["failed"] == 1  # item 2's feed names file 1: refused
+    files = [n for n in store.list("sources/ng/") if n.endswith(".pdf")]
+    sidecar = json.loads(store.get(files[0][: -len(".pdf")] + ".json"))
+    assert (
+        sidecar["url"] == "https://nass.gov.ng/file/1"
+        and sidecar["final_url"] == "https://nass.gov.ng/file/1"
+    )
+    assert "SECRET" not in json.dumps(
+        [json.loads(store.get(n)) for n in store.list("") if n.endswith(".json")]
+    )
+    failed = json.loads(store.get("work/ng/fetch-failed/k2.json"))
+    assert "another file" in json.dumps(failed)
