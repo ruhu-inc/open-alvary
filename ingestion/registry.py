@@ -41,8 +41,10 @@ COUNTRIES: dict[str, frozenset[str]] = {
     # Owner, 2026-12-06: "Uganda's wave 1 ... We also need the OHADA": their wave 1 official sources
     # catalogued and fetched (surveys private-staging/ug-survey/, ohada-survey/). OHADA is the regional
     # business-law organisation (its Uniform Acts, Journal officiel and court), under its own code.
-    "ug": frozenset({"catalogue", "fetch"}),
-    "ohada": frozenset({"catalogue", "fetch"}),
+    # 2026-12-06, after their fetches: pages and text layers measured (the unbilled survey), so the owner
+    # sees each reading's cost against the credit before any reading is billed.
+    "ug": frozenset({"catalogue", "fetch", "survey"}),
+    "ohada": frozenset({"catalogue", "fetch", "survey"}),
 }
 
 
