@@ -140,9 +140,16 @@ def provision_state(
     at: date,
     profile: Profile | None,
     outer: frozenset[str] = frozenset(),
+    fallback: str | None = None,
 ) -> tuple[str, list[str], list[str]]:
     """One provision's state at ``at``: (state, reasons, the events relied on). ``outer``: the locators of
-    the parts the structure places around it. When unsure, the answer is unknown, never in force."""
+    the parts the structure places around it. When unsure, the answer is unknown, never in force.
+
+    ``fallback``: the record's own answer for the whole text (``record_fallback``), for a provision no
+    force event decides in an instrument with no reviewed commencement of any part (plan 9.1): a law with
+    only a repealed section, or only textual changes, keeps its record-level answer for its other
+    provisions instead of turning unknown. A stop or a suspension decides a provision from its date with or
+    without a commencement event. The events relied on are then none (``[]``)."""
     superseded = {e.supersedes for e in events if e.supersedes}
     relevant = [e for e in events if e.event_id not in superseded and covers(e, locator, outer)]
     used = [e.event_id for e in relevant]
@@ -159,7 +166,7 @@ def provision_state(
         assent = [e for e in relevant if e.event_type == "assented" and e.scope == "whole"]
         starts = assent  # the reviewed profile: an instrument silent on commencement commences on assent
     if not starts:
-        return "unknown", ["No reviewed commencement evidence covers this provision."], used
+        return _without_commencement(events, relevant, stops, at, fallback, used)
     # Conflicting commencement evidence is reported whatever date is asked, not only once both have passed.
     if len({e.date_from for e in starts if e.event_type != "revived"}) > 1:
         return "contested", ["Reviewed events give different commencement dates."], used
@@ -204,6 +211,50 @@ def provision_state(
     return "unknown", ["The commencement date is not certain relative to the date asked."], used
 
 
+FALLBACK_REASON = "No reviewed event decides this provision's force: the record's legal status is used."
+PARTLY_REASON = (
+    "The law is recorded as partly in force and no reviewed event says whether this provision has commenced."
+)
+
+
+def record_fallback(record: Currentness) -> str:
+    """The record-level state a provision falls back to: never "in force" for a law partly in force (an
+    uncommenced Part must not read in force), whatever the provision."""
+    return "unknown" if record.state == "partly_in_force" else record.state
+
+
+def _without_commencement(events, relevant, stops, at, fallback, used):
+    ceased = [e for e in stops if _before(e, at)]
+    if ceased:
+        return (
+            "not_in_force",
+            [f"Ceased: {ceased[0].event_type} from {ceased[0].date_from.isoformat()}."],
+            used,
+        )
+    for event in relevant:
+        if (
+            event.event_type == "suspended"
+            and _before(event, at)
+            and (event.date_to is None or at < event.date_to)
+        ):
+            return "not_in_force", ["Suspended on the date asked."], used
+    if fallback is None or not silent_on_commencement(events):
+        # Commencement is recorded for other parts of the instrument: this one is never assumed.
+        return "unknown", ["No reviewed commencement evidence covers this provision."], used
+    uncertain = [
+        e
+        for e in relevant
+        if (e.event_type in STOPS or e.event_type == "suspended")
+        and not _after(e, at)
+        and not (e.date_to is not None and e.date_to <= at)
+    ]
+    if uncertain:
+        reasons = [f"A reviewed {e.event_type} event's date is not certain relative to the date asked."
+                   for e in uncertain]  # fmt: skip
+        return "unknown", reasons, used
+    return fallback, [FALLBACK_REASON], []
+
+
 def aggregate(states: list[str]) -> str:
     unique = set(states)
     if len(unique) == 1:
@@ -223,17 +274,32 @@ def provision_currentness(
     as_of: date | None,
     today: date,
     outer: dict[str, frozenset[str]] | None = None,
+    record: Currentness | None = None,
 ) -> Currentness:
     """A unit's currentness: its own provision and every part inside it (``inner``) that an event names.
-    ``outer``: for each of those locators, the locators of the parts the structure places around it."""
+    ``outer``: for each of those locators, the locators of the parts the structure places around it.
+    ``record``: the record-level answer, for provisions no force event decides (plan 9.1); when no
+    provision of the unit is decided by an event, that answer is given as it is (basis ``record``)."""
     at = as_of or today
     outer = outer or {}
+    fallback = record_fallback(record) if record is not None else None
     named = {x for e in events for x in e.locators}
     assessed = [locator] + [i for i in inner if any(i == x or i.startswith(x + "__") for x in named)]
     results = [
-        provision_state(events, loc, at, profile, outer.get(loc, frozenset()))
+        provision_state(events, loc, at, profile, outer.get(loc, frozenset()), fallback)
         for loc in dict.fromkeys(assessed)
     ]
+    if record is not None and all(r[1] == [FALLBACK_REASON] for r in results):
+        reasons = [r for r in record.reasons if not r.startswith("Assessed for the whole text")]
+        reasons.append(
+            "Assessed for the whole text from the record; no reviewed event decides this part's force."
+        )
+        state = record.state
+        if state == "partly_in_force":
+            state = "unknown"
+            reasons.append(PARTLY_REASON)
+        return Currentness(state=state, basis="record", assessed_at=record.assessed_at,
+                           algorithm=record.algorithm, reasons=tuple(reasons))  # fmt: skip
     state = aggregate([r[0] for r in results])
     reasons = list(dict.fromkeys(reason for r in results for reason in r[1]))
     evidence = tuple(dict.fromkeys(e for r in results for e in r[2]))
@@ -308,13 +374,15 @@ class Events:
         """Provision-level when the work has reviewed events; otherwise record-level. ``nodes``: the
         version's structure, so an event on a part reaches every part the structure places inside it."""
         events = self.of(source.id)
+        status = getattr(source, "legal_status_detail", None) or source.legal_status
+        record = record_currentness(status, version, as_of, today)
         if not events:
-            status = getattr(source, "legal_status_detail", None) or source.legal_status
-            return record_currentness(status, version, as_of, today)
+            return record
         profile = self.profile(source.jurisdiction_id, source.document_type)
         return provision_currentness(
-            events, profile, locator, inner, as_of, today, outer=containing(nodes, [locator, *inner])
-        )
+            events, profile, locator, inner, as_of, today, outer=containing(nodes, [locator, *inner]),
+            record=record,
+        )  # fmt: skip
 
 
 def containing(nodes, locators: list[str]) -> dict[str, frozenset[str]]:

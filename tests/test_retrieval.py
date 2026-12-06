@@ -747,3 +747,59 @@ def test_the_reranker_and_the_engine_are_one_client_each_per_process(monkeypatch
     assert first.client.is_closed and one.query.is_closed
     assert rerank.configured() is not first  # afresh after closing
     rerank.close_shared()
+
+
+# --- Phase 2B, plan 9.1: force answers when no commencement event is recorded ---------------------------
+
+
+def _record(state):
+    version = SimpleNamespace(effective_from=None, effective_until=None)
+    status = {"in_force": "in_force", "partly_in_force": "partly_in_force", "unknown": "unknown"}[state]
+    return record_currentness(status, version, None, date(2026, 12, 6))
+
+
+def test_a_law_with_only_textual_changes_keeps_its_record_answer():
+    """The catch in plan section 1: one recorded amendment must not turn every section "unknown"."""
+    amended = [event("a1", "amended", date(2024, 3, 1), scope="explicit_nodes", locators=["sec_5"])]
+    today = date(2026, 12, 6)
+    for loc in ("sec_5", "sec_6"):
+        got = provision_currentness(amended, None, loc, [], None, today, record=_record("in_force"))
+        assert got.state == "in_force" and got.basis == "record"
+    # Without the record's answer (callers before 2B), the old rule stands.
+    assert provision_state(amended, "sec_6", today, None)[0] == "unknown"
+
+
+def test_a_repealed_section_without_commencement_stops_only_that_section():
+    repealed = [event("r1", "repealed", date(2024, 1, 1), scope="explicit_nodes", locators=["sec_5"])]
+    today = date(2026, 12, 6)
+    five = provision_currentness(repealed, None, "sec_5", [], None, today, record=_record("in_force"))
+    assert five.state == "not_in_force" and five.basis == "provision"
+    six = provision_currentness(repealed, None, "sec_6", [], None, today, record=_record("in_force"))
+    assert six.state == "in_force" and six.basis == "record"
+    before = provision_currentness(
+        repealed, None, "sec_5", [], date(2023, 6, 1), today, record=_record("in_force")
+    )
+    assert before.state != "not_in_force"  # before the repeal: the record decides
+    part = provision_currentness(
+        repealed, None, "part_2", ["sec_5", "sec_6"], None, today, record=_record("in_force")
+    )
+    assert part.state == "partly_in_force"  # a Part with one section stopped
+
+
+def test_a_suspension_without_commencement_decides_its_period():
+    suspended = [event("s1", "suspended", date(2025, 1, 1), until=date(2025, 7, 1))]
+    today = date(2026, 12, 6)
+    during = provision_currentness(
+        suspended, None, "sec_1", [], date(2025, 3, 1), today, record=_record("in_force")
+    )
+    assert during.state == "not_in_force"
+
+
+def test_staged_commencement_is_never_in_force_by_fallback():
+    today = date(2026, 12, 6)
+    amended = [event("a1", "amended", date(2024, 3, 1), scope="explicit_nodes", locators=["sec_5"])]
+    got = provision_currentness(amended, None, "sec_6", [], None, today, record=_record("partly_in_force"))
+    assert got.state == "unknown"  # an uncommenced Part must never read in force
+    commenced = [event("c1", "commenced", date(2023, 1, 1), scope="explicit_nodes", locators=["sec_1"])]
+    other = provision_currentness(commenced, None, "sec_9", [], None, today, record=_record("in_force"))
+    assert other.state == "unknown"  # commencement recorded for other parts: this one is never assumed
