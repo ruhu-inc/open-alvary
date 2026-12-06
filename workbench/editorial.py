@@ -57,6 +57,7 @@ TEXTUAL_EFFECTS = ("substituted", "inserted", "repealed", "words_amended", "renu
 EFFECT_TYPE = {"repealed": "repealed"}  # each other textual change is an "amended" event
 IN_THIS_TEXT = ("yes", "no", "partly", "unknown")
 MAX_BATCH = 200
+SHA256 = re.compile(r"[0-9a-f]{64}")
 JSON_BODY = Body(...)
 
 
@@ -90,9 +91,13 @@ def _clean(value) -> str | None:
 # --- legal events (CPR-02) ---------------------------------------------------------------------------
 
 
-def event_fields(given: dict, work: str, url: str | None) -> dict:
+def event_fields(given: dict, work: str, url: str | None, text_sha256: str | None = None) -> dict:
     """An event as the editor gave it, in operations.events' shape less its id and review. The affected
-    and asserting works default to this work, the evidence's address to the document's source."""
+    work defaults to this work. The asserting work defaults to this work too, unless the change names an
+    amending law only by its citation (one the workbench does not hold): then it is none, never this law,
+    which would say the law amends itself (correctness review, 2026-12-06). The evidence's address
+    defaults to the document's source only for what this law itself asserts. ``text_sha256``: the text of
+    the affected law the editor is looking at, which "in this text?" is answered for."""
     if not isinstance(given, dict):
         raise ValueError("the event must be an object")
     evidence = given.get("evidence") or {}
@@ -100,10 +105,17 @@ def event_fields(given: dict, work: str, url: str | None) -> dict:
     if not isinstance(evidence, dict) or not isinstance(locators, list):
         raise ValueError("evidence must be an object and locators a list")
     date_from = _clean(given.get("date_from"))
+    change = change_fields(given.get("change"), text_sha256)
+    cited = (change or {}).get("asserting_citation")
+    asserting = _clean(given.get("asserting_work")) if "asserting_work" in given else None
+    if asserting is None and not cited:
+        asserting = work
+    if asserting == work and cited and "asserting_work" not in given:
+        asserting = None
     return {
         "type": given.get("type"),
         "affected_work": _clean(given.get("affected_work", work)),
-        "asserting_work": _clean(given.get("asserting_work", work)),
+        "asserting_work": asserting,
         "scope": given.get("scope") or "whole",
         "locators": [x for x in (_clean(v) for v in locators) if x],
         "date_from": date_from,
@@ -111,18 +123,23 @@ def event_fields(given: dict, work: str, url: str | None) -> dict:
         "precision": given.get("precision") or ("day" if date_from else "unknown"),
         "conditions": _clean(given.get("conditions")),
         "evidence": {
-            "url": _clean(evidence.get("url")) or url,
+            "url": _clean(evidence.get("url")) or (url if asserting == work else None),
             "locator": _clean(evidence.get("locator")),
             "quote": _clean(evidence.get("quote")),
         },
         "supersedes": _clean(given.get("supersedes")),
-        **({"change": change} if (change := change_fields(given.get("change"))) else {}),
+        **({"change": change} if change else {}),
     }
 
 
-def change_fields(given) -> dict | None:
+def change_fields(given, text_sha256: str | None = None) -> dict | None:
     """The change an event makes to the words of its law, as the editor gave it, or None. Unknown keys
-    are dropped; lengths are capped where the screen caps them."""
+    are dropped; lengths are capped where the screen caps them.
+
+    "In this text?" is answered for one text of the affected law: ``text_sha256``, the text the server
+    built for the document it was saved on (never a hash the client sends). Answers are kept per text
+    (``in_texts``), since each language version and each later text of a law is its own text; a text
+    without an answer is "not checked" (correctness review, 2026-12-06)."""
     if not given:
         return None
     if not isinstance(given, dict):
@@ -137,7 +154,6 @@ def change_fields(given) -> dict | None:
         "inserted": [x[:40] for x in (_clean(v) for v in inserted) if x][:50],
         "insert_after": _clean(given.get("insert_after")),
         "in_this_text": _clean(given.get("in_this_text")) or "unknown",
-        "text_sha256": _clean(given.get("text_sha256")),
         "note": (_clean(given.get("note")) or "")[:1000] or None,
     }
     if out["effect"] is not None and out["effect"] not in TEXTUAL_EFFECTS:
@@ -148,7 +164,27 @@ def change_fields(given) -> dict | None:
         raise ValueError("an insertion names the provisions it inserts (s. 41A)")
     if out["inserted"] and out["effect"] != "inserted":
         raise ValueError("only an insertion names new provisions")
-    return {k: v for k, v in out.items() if v not in (None, [], "")}
+    if out["effect"] == "inserted" and not out["insert_after"]:
+        raise ValueError("an insertion says which provision it follows")
+    answer = out.pop("in_this_text")
+    explicit = "in_this_text" in given  # left out: the answers already given stand
+    if text_sha256 and not SHA256.fullmatch(text_sha256):
+        raise ValueError("the text's hash is not a SHA-256")
+    kept = {k: v for k, v in out.items() if v not in (None, [], "")}
+    if not kept and answer == "unknown":
+        return None
+    return {**kept, "in_texts": {text_sha256: answer} if text_sha256 and explicit else {}}
+
+
+def merged_answers(head: dict | None, fields: dict) -> None:
+    """Keep the answers a change already has for the law's other texts: the new answer replaces only its
+    own text's, and "not checked" removes it."""
+    change = fields.get("change")
+    if not change:
+        return
+    before = dict(((head or {}).get("event") or {}).get("change", {}).get("in_texts") or {})
+    before.update(change.get("in_texts") or {})
+    change["in_texts"] = {sha: a for sha, a in before.items() if a != "unknown"}
 
 
 def as_published(fields: dict) -> dict:
@@ -161,6 +197,13 @@ def check_event(event_id: str, fields: dict, *, complete: bool, work: str, provi
     work and its evidence's address; a reviewed event may not. Provisions named in this work must be in
     its text as it now stands; another work's are checked when the events are published."""
     probe = {**as_published(fields), "id": event_id, "reviewed_by": "-", "reviewed_at": datetime.now(UTC)}
+    inserting = (fields.get("change") or {}).get("effect") == "inserted"
+    if inserting:
+        # An insertion's new provision is not in the text: its event names no provision of the text (its
+        # neighbour is not what changed); it is checked here as if it named its place.
+        if fields["locators"]:
+            raise ValueError("an insertion names its new provisions and the one it follows, not changed ones")
+        probe = {**probe, "scope": "explicit_nodes", "locators": [fields["change"]["insert_after"]]}
     if not complete:
         probe["affected_work"] = probe["affected_work"] or "-"
         probe["evidence"] = {**probe["evidence"], "url": probe["evidence"]["url"] or PLACEHOLDER_URL}
@@ -399,12 +442,33 @@ def install(app: FastAPI, store, library, review) -> None:
         # event stay with approvers (CPR-02, EDT-04; plan review 2026-12-06, D-D).
         if who["operator"].get("agent") and (status != "proposed" or (head and head["status"] != "proposed")):
             raise HTTPException(403, AGENT_EVENT_REFUSED)
+        # A reviewed event is not edited: what publishing read stays as it was; a correction is a new event
+        # that supersedes it, or a rejection (operations.events; correctness review, 2026-12-06).
+        if head and head["status"] == "reviewed" and status != "rejected":
+            raise HTTPException(
+                409, "A reviewed event is not edited: record a new event that supersedes it, or reject it"
+            )
+        # Two accounts (D-D): an event is reviewed by an account other than the one that proposed it as it
+        # stands, so it is never reviewed on revision one. A proposal read from the text and not edited
+        # since may be reviewed by the account that asked for the proposals.
+        if status == "reviewed":
+            if not head or head["status"] != "proposed":
+                raise HTTPException(409, "Propose the event first: another account reviews it")
+            machine = head["revision"] == 1 and head["proposed_from"]
+            if head["author"] == who["email"] and not machine:
+                raise HTTPException(
+                    403, "An event is reviewed by an account other than the one that proposed it"
+                )
         try:
             if status == "rejected" and head:
                 fields = head["event"]  # a rejection keeps the event as it stood
             else:
-                fields = event_fields(body.get("event") or {}, work, source_url(act))
-                known = {p["locator"] for p in provisions(text_of(act))}
+                given = body.get("event") or {}
+                text = text_of(act)
+                own = (given.get("affected_work") or work) == work  # "in this text?" is for this law's text
+                fields = event_fields(given, work, source_url(act), text.text_sha256 if own else None)
+                merged_answers(head, fields)
+                known = {p["locator"] for p in provisions(text)}
                 check_event(event_id, fields, complete=status == "reviewed", work=work, provisions=known)
         except ValidationError as error:
             raise HTTPException(422, problems(error)) from error
@@ -454,12 +518,17 @@ def install(app: FastAPI, store, library, review) -> None:
                 raise HTTPException(422, f"change {n}: must be an object")
             effect = _clean(row.get("effect"))
             after = _clean(row.get("insert_after"))
-            locators = [after] if effect == "inserted" and after else (row.get("provisions") or [])
+            locators = [] if effect == "inserted" else (row.get("provisions") or [])
+            whole = bool(row.get("whole")) and effect != "inserted"
+            if effect != "inserted" and not locators and not whole:
+                raise HTTPException(
+                    422, f"change {n}: name the provisions it changes, or say it is the whole law"
+                )
             given = {
                 "type": EFFECT_TYPE.get(effect, "amended") if effect else row.get("type"),
                 "affected_work": work,
-                "asserting_work": _clean(amending.get("work")) or work,
-                "scope": "explicit_nodes" if locators else "whole",
+                "asserting_work": _clean(amending.get("work")),
+                "scope": "whole" if whole else "explicit_nodes",
                 "locators": locators,
                 "date_from": body.get("date_from"),
                 "precision": body.get("precision"),
@@ -480,13 +549,15 @@ def install(app: FastAPI, store, library, review) -> None:
                     "inserted": row.get("inserted") or [],
                     "insert_after": after,
                     "in_this_text": body.get("in_this_text"),
-                    "text_sha256": text.text_sha256,
                     "note": row.get("note"),
                 },
             }
             event_id = f"evt_{uuid.uuid4()}"
             try:
-                fields = event_fields(given, work, url)
+                if not given["asserting_work"] and not _clean(amending.get("citation")):
+                    raise ValueError("name the amending law: its record id or its citation")
+                fields = event_fields(given, work, url, text.text_sha256)
+                merged_answers(None, fields)
                 check_event(event_id, fields, complete=False, work=work, provisions=known)
             except ValidationError as error:
                 raise HTTPException(422, f"change {n}: {problems(error)}") from error
@@ -494,19 +565,15 @@ def install(app: FastAPI, store, library, review) -> None:
                 raise HTTPException(422, f"change {n}: {error}") from error
             made.append((event_id, fields))
         comment = str(body.get("comment", ""))[:2000] or "Proposed with the other changes this law makes"
-        for event_id, fields in made:
-            store.save_legal_event(
-                event_id,
-                0,
-                who["email"],
-                work=work,
-                act_id=act_id,
-                affected_work=work,
-                event=fields,
-                status="proposed",
-                proposed_from=None,
-                comment=comment,
-            )
+        # All or none: one transaction for every row.
+        store.save_new_legal_events(
+            [
+                {"event_id": event_id, "work": work, "act_id": act_id, "affected_work": work, "event": fields,
+                 "status": "proposed", "proposed_from": None, "comment": comment}
+                for event_id, fields in made
+            ],
+            who["email"],
+        )  # fmt: skip
         return {"added": [event_id for event_id, _ in made]}
 
     @app.get("/api/documents/{act_id}/events/export")

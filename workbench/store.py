@@ -613,6 +613,24 @@ def _upgrade(engine: Engine) -> None:
             if db.dialect.name == "postgresql":
                 db.execute(text("SET LOCAL lock_timeout = '5s'"))
             db.execute(text(statement))
+    _backfill_affected_work(engine)
+
+
+def _backfill_affected_work(engine: Engine) -> None:
+    """Rows saved before legal_event_revision had affected_work: filled from their event, once (a small
+    table; nothing is read when every row has it)."""
+    t = legal_event_revision
+    with engine.connect() as db:
+        rows = db.execute(select(t.c.id, t.c.event).where(t.c.affected_work.is_(None))).all()
+    filled = [(row.id, (row.event or {}).get("affected_work")) for row in rows]
+    filled = [(i, w) for i, w in filled if w]
+    if not filled:
+        return
+    with engine.begin() as db:
+        if db.dialect.name == "postgresql":
+            db.execute(text("SET LOCAL lock_timeout = '5s'"))
+        for row_id, affected in filled:
+            db.execute(update(t).where(t.c.id == row_id).values(affected_work=affected[:160]))
 
 
 class Store:
@@ -1522,6 +1540,16 @@ class Store:
 
     def legal_event_revisions(self, work: str | None = None) -> list[dict]:
         return self._revisions(legal_event_revision, work)
+
+    def save_new_legal_events(self, items: list[dict], author: str) -> None:
+        """New events (revision 1 each), all in one transaction: all are saved, or none."""
+        with self.engine.begin() as db:
+            for values in items:
+                db.execute(
+                    insert(legal_event_revision).values(revision=1, author=author, created_at=now(), **values)
+                )
+                self._audit(db, author, "legal_event_saved", values["act_id"], None,
+                            {"event_id": values["event_id"], "revision": 1, "status": values["status"]})  # fmt: skip
 
     def legal_events_touching(self, work: str) -> list[dict]:
         """Every revision, oldest first, of the events recorded on this work or changing it (recorded on

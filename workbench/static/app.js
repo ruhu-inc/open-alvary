@@ -2567,24 +2567,32 @@ async function eventsView(actId) {
     const drawInserted = () => insertedBox.replaceChildren(...(effect.value === "inserted"
       ? [field("Inserted provisions", insertedNames, "their numbers, as the amending law gives them"), field("Inserted after", after)] : []));
     drawInserted();
-    const stale = Boolean(ch.text_sha256 && data.text_sha256 && ch.text_sha256 !== data.text_sha256);
+    // "In this text?" is answered for the text shown here, and only when this is the changed law: the
+    // server records the answer against this text's hash (other language versions and later texts keep
+    // their own answers, or none).
+    const ownText = () => (affected.value.trim() || data.work) === data.work;
     const inText = el("select", { on: { change: touched } }, (data.in_this_text || []).map((x) => el("option", { value: x, text: IN_TEXT_LABEL[x] || x })));
-    inText.value = stale ? "unknown" : (ch.in_this_text || "unknown");
+    inText.value = (ch.in_texts || {})[data.text_sha256] || "unknown";
+    const answered = Object.keys(ch.in_texts || {}).filter((sha) => sha !== data.text_sha256).length;
     const changeNote = el("textarea", { rows: 2, maxlength: 1000, value: ch.note || "", placeholder: "What the boxes above cannot say (optional)", on: { input: touched } });
     const changeOf = () => {
       const names = insertedNames.value.split(",").map((x) => x.trim()).filter(Boolean);
       const given = { effect: optional(effect.value), asserting_citation: optional(citation.value.trim()), asserting_provision: optional(section.value.trim()),
         inserted: effect.value === "inserted" ? names : [], insert_after: effect.value === "inserted" ? optional(after.value) : null,
-        in_this_text: inText.value, note: optional(changeNote.value.trim()) };
-      const any = given.effect || given.asserting_citation || given.asserting_provision || given.note || given.in_this_text !== "unknown";
-      return any ? { ...given, text_sha256: data.text_sha256 } : null;
+        note: optional(changeNote.value.trim()) };
+      if (ownText()) given.in_this_text = inText.value;
+      const any = given.effect || given.asserting_citation || given.asserting_provision || given.note || (given.in_this_text && given.in_this_text !== "unknown") || Object.keys(ch.in_texts || {}).length;
+      return any ? given : null;
     };
     const comment = el("textarea", { rows: 1, placeholder: "Note for the record (optional)" });
     const otherLaw = () => asserting.value.trim() && asserting.value.trim() !== data.work;
-    const inserting = () => effect.value === "inserted" && after.value;
+    // An insertion names its new provisions and the one it follows (in "change"), never a changed one.
+    const inserting = () => effect.value === "inserted";
     const read = () => ({
-      type: type.value, affected_work: affected.value.trim() || null, asserting_work: asserting.value.trim() || data.work,
-      scope: inserting() ? "explicit_nodes" : scope.value, locators: inserting() ? [after.value] : scope.value === "explicit_nodes" ? locators : [],
+      type: type.value, affected_work: affected.value.trim() || null,
+      // An amending law named only by its citation is not this law: no asserting work, rather than this one.
+      asserting_work: asserting.value.trim() || (citation.value.trim() ? null : data.work),
+      scope: inserting() ? "explicit_nodes" : scope.value, locators: inserting() ? [] : scope.value === "explicit_nodes" ? locators : [],
       change: changeOf(),
       date_from: optional(from.value), date_to: optional(to.value), precision: precision.value, conditions: optional(conditions.value.trim()),
       evidence: { url: optional(url.value.trim()), locator: optional(otherLaw() ? typedAnchor.value.trim() : anchor.value), quote: optional(quote.value.trim()) }, supersedes: optional(supersedes.value.trim()),
@@ -2623,7 +2631,7 @@ async function eventsView(actId) {
         field("Kind of change", effect),
         field("Amending law, as cited", citation, "needed when the workbench does not hold it"),
         field("Its section", section),
-        field("In this text?", inText, stale ? "answered for an earlier text of this law: check again" : "does the text shown include this change")),
+        ownText() ? field("In this text?", inText, `does the text shown here include this change${answered ? ` (answered for ${answered} other text${answered === 1 ? "" : "s"} of this law too)` : ""}`) : null),
       insertedBox,
       field("Note on the change", changeNote),
       comment,
@@ -2699,8 +2707,7 @@ async function lawChangesView(actId) {
   const inTextOf = (e) => {
     const c = e.event.change || {};
     if (!e.event.change) return "—";
-    if (c.text_sha256 && c.text_sha256 !== data.text_sha256) return "not checked (the text has changed)";
-    return IN_TEXT_LABEL[c.in_this_text || "unknown"];
+    return IN_TEXT_LABEL[(c.in_texts || {})[data.text_sha256] || "unknown"];
   };
   const filter = el("input", { type: "search", placeholder: "Filter by section, law or change" });
   const stateFilter = el("select", {}, el("option", { value: "", text: "Every state" }), Object.keys(EVENT_STATUS).map((s) => el("option", { value: s, text: s })));
@@ -2758,7 +2765,7 @@ function batchForm(data, id, done) {
   const rows = [];
   const addRow = () => {
     const effect = el("select", {}, data.effects.map((x) => el("option", { value: x, text: spaced(x) })));
-    const where = el("input", { type: "text", placeholder: "sec_5, sec_6__subsec_2", list: "changes-provisions" });
+    const where = el("input", { type: "text", placeholder: "sec_5, sec_6__subsec_2, or: whole", list: "changes-provisions" });
     const names = el("input", { type: "text", placeholder: "s. 41A" });
     const after = provisionSelect(data.provisions, "");
     const section = el("input", { type: "text", placeholder: "s. 3" });
@@ -2785,7 +2792,8 @@ function batchForm(data, id, done) {
       evidence: { url: optional(url.value.trim()) }, in_this_text: inText.value,
       rows: rows.map((r) => ({
         effect: r.effect.value,
-        provisions: r.effect.value === "inserted" ? [] : r.where.value.split(",").map((x) => x.trim()).filter(Boolean),
+        whole: r.effect.value !== "inserted" && r.where.value.trim().toLowerCase() === "whole",
+        provisions: r.effect.value === "inserted" || r.where.value.trim().toLowerCase() === "whole" ? [] : r.where.value.split(",").map((x) => x.trim()).filter(Boolean),
         inserted: r.effect.value === "inserted" ? r.names.value.split(",").map((x) => x.trim()).filter(Boolean) : [],
         insert_after: r.effect.value === "inserted" ? optional(r.after.value) : null,
         asserting_provision: optional(r.section.value.trim()), quote: optional(r.quote.value.trim()), note: optional(r.note.value.trim()),
