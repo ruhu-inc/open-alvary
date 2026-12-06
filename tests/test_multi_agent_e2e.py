@@ -684,3 +684,177 @@ def test_block_unblock_label_and_pause_all_agents(env):
     assert set(paused.json()["paused"]) == {"claude@example.org", "codex@example.org"}
     assert claude.get("/api/me").status_code == 401
     assert human.get("/api/me").status_code == 200
+
+
+def test_agent_can_claim_from_doc_view_save_details_and_release_e2e(env):
+    """End-to-end: real workbench backend + real workbench/static/app.js UI for an agent=true reviewer.
+
+    Opens #/doc/<doc_id>, clicks 'Claim this work', saves Details, and clicks 'Release' -> 'Confirm release'.
+    """
+    import shutil
+    import socket
+    import subprocess
+    import threading
+    import time
+
+    import uvicorn
+    from test_multi_agent_ui import ROOT, _harness_preamble
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node not installed")
+
+    store, _, app = env
+
+    # Bind an ephemeral port on 127.0.0.1 and serve the real FastAPI workbench app.
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    sock.close()
+
+    config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error")
+    server = uvicorn.Server(config)
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    try:
+        deadline = time.monotonic() + 10.0
+        while not server.started and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert server.started, "uvicorn failed to start"
+
+        script = (
+            _harness_preamble()
+            + f"""
+(async () => {{
+  const baseUrl = "http://127.0.0.1:{port}";
+  let cookieHeader = "";
+
+  // Wire the sandbox fetch() to the real FastAPI workbench server with cookie persistence.
+  fetchHandler = async (path, options = {{}}) => {{
+    const headers = Object.assign({{}}, (options && options.headers) || {{}});
+    if (cookieHeader) headers["Cookie"] = cookieHeader;
+    const res = await fetch(baseUrl + path, {{
+      method: (options && options.method) || "GET",
+      headers,
+      body: options && options.body,
+    }});
+    const setCookies = typeof res.headers.getSetCookie === "function"
+      ? res.headers.getSetCookie()
+      : (res.headers.get("set-cookie") ? [res.headers.get("set-cookie")] : []);
+    if (setCookies.length) {{
+      cookieHeader = setCookies.map((c) => c.split(";")[0]).join("; ");
+    }}
+    const text = await res.text();
+    let parsed = null;
+    try {{ parsed = JSON.parse(text); }} catch {{ parsed = text; }}
+    return {{
+      ok: res.ok,
+      status: res.status,
+      headers: res.headers,
+      json: async () => parsed,
+      text: async () => text,
+    }};
+  }};
+
+  // Add minimal DOM helpers needed by detailsView (scrollIntoView / getBoundingClientRect / addEventListener).
+  FakeNode.prototype.scrollIntoView = function() {{}};
+  FakeNode.prototype.getBoundingClientRect = function() {{ return {{ width: 800, height: 600, top: 0, left: 0 }}; }};
+
+  // 1. Sign in as agent=true reviewer claude@example.org and load /api/me.
+  const loginRes = await fetchHandler("/auth/dev", {{
+    method: "POST",
+    headers: {{ "Content-Type": "application/json" }},
+    body: JSON.stringify({{ email: "claude@example.org" }}),
+  }});
+  if (!loginRes.ok) throw new Error("dev login failed: " + loginRes.status);
+  await sandbox.loadMe();
+
+  // 2. Open #/doc/{DOC_EN} (unclaimed, claims=enforce, agent=true reviewer).
+  sandbox.location.hash = "#/doc/{DOC_EN}";
+  await sandbox.route();
+  const docBannerBefore = mainEl.allText();
+  const docButtonsBefore = mainEl.findButtons().map((b) => b.textContent);
+  const labelInput = mainEl.findInputs().find((i) => i.attrs.name === "label");
+  if (!labelInput) throw new Error("Expected inline label input when sessionStorage has no label");
+
+  // 3. Enter label and click "Claim this work".
+  labelInput.value = "claude-e2e-01";
+  labelInput.listeners.input[0]();
+  const claimBtn = mainEl.findButtons().find((b) => b.textContent === "Claim this work");
+  await claimBtn.listeners.click[0]();
+  const docBannerAfterClaim = mainEl.allText();
+  const docButtonsAfterClaim = mainEl.findButtons().map((b) => b.textContent);
+  const storedEn = sandbox.getClaimForDoc("{DOC_EN}");
+  const storedFr = sandbox.getClaimForDoc("{DOC_FR}");
+
+  // 4. Open #/doc/{DOC_EN}/details and save Details draft.
+  sandbox.location.hash = "#/doc/{DOC_EN}/details";
+  await sandbox.route();
+  const saveDraftBtn = mainEl.findButtons().find((b) => b.textContent === "Save draft");
+  if (!saveDraftBtn) throw new Error("Save draft button not found on detailsView");
+  await saveDraftBtn.listeners.click[0]();
+  const toastAfterSave = toastEl.textContent;
+
+  // 5. Click "Release" -> select "done" -> "Confirm release" on the claim banner.
+  const releaseBtn = mainEl.findButtons().find((b) => b.textContent === "Release");
+  if (!releaseBtn) throw new Error("Release button not found");
+  releaseBtn.listeners.click[0]();
+  const outcomeSelect = mainEl.findInputs().find((i) => i.attrs["aria-label"] === "Release outcome");
+  if (!outcomeSelect) throw new Error("Release outcome select not found");
+  outcomeSelect.value = "done";
+  const confirmReleaseBtn = mainEl.findButtons().find((b) => b.textContent === "Confirm release");
+  if (!confirmReleaseBtn) throw new Error("Confirm release button not found");
+  await confirmReleaseBtn.listeners.click[0]();
+  // Wait a tick for the redraw() promise (detailsView) to settle.
+  await new Promise((r) => setTimeout(r, 150));
+  const toastAfterRelease = toastEl.textContent;
+  const tokenAfterRelease = sandbox.getClaimForDoc("{DOC_EN}");
+  const buttonsAfterRelease = mainEl.findButtons().map((b) => b.textContent);
+
+  console.log(JSON.stringify({{
+    meAgent: sandbox.app.me.agent,
+    meClaims: sandbox.app.me.claims,
+    docBannerBefore,
+    docButtonsBefore,
+    docBannerAfterClaim,
+    docButtonsAfterClaim,
+    storedEnToken: Boolean(storedEn && storedEn.token),
+    storedFrToken: Boolean(storedFr && storedFr.token),
+    toastAfterSave,
+    toastAfterRelease,
+    tokenAfterRelease,
+    buttonsAfterRelease,
+  }}));
+}})().catch((err) => {{
+  console.error(err && err.stack ? err.stack : String(err));
+  process.exit(1);
+}});
+"""
+        )
+        proc = subprocess.run([node, "-e", script], cwd=ROOT, capture_output=True, text=True, check=False)
+        assert proc.returncode == 0, f"node e2e failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+        out = json.loads(proc.stdout.strip())
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5)
+
+    assert out["meAgent"] is True
+    assert out["meClaims"] == "enforce"
+    assert "Claim this work" in out["docButtonsBefore"]
+    assert "You hold this work until" in out["docBannerAfterClaim"]
+    assert "(claude-e2e-01)" in out["docBannerAfterClaim"]
+    assert "Release" in out["docButtonsAfterClaim"]
+    assert out["storedEnToken"] is True
+    assert out["storedFrToken"] is True
+    assert "Saved" in out["toastAfterSave"] or "draft" in out["toastAfterSave"].lower()
+    assert "Released (done)" in out["toastAfterRelease"]
+    assert out["tokenAfterRelease"] is None
+    assert "Claim this work" in out["buttonsAfterRelease"]
+
+    # Backend store verification: Details saved by claude@example.org and claim is released.
+    latest_details = store.latest_details(WORK_LAW)
+    assert latest_details is not None
+    assert latest_details["revision"] >= 1
+    assert latest_details["author"] == "claude@example.org"
+    assert [c for c in claims.list_claims(store) if c["work_id"] == WORK_LAW] == []
+

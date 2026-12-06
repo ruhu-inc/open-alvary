@@ -134,8 +134,12 @@ function formatClockUtc(iso) {
 
 // The server's claims setting from /api/me: "off" (the default), "warn" or "enforce". With claims off
 // nothing about claims is shown or sent.
+function claimsMode() {
+  return (app.me && app.me.claims) || app.claims || "off";
+}
+
 function claimsOn() {
-  const mode = app.me && app.me.claims;
+  const mode = claimsMode();
   return mode === "warn" || mode === "enforce";
 }
 
@@ -856,12 +860,73 @@ function resolveClaimState(actId, serverClaim) {
   return null;
 }
 
-function claimBanner(actId, serverClaim, redraw) {
+function claimBanner(actId, serverClaim, redraw, options = {}) {
   if (!claimsOn()) return null;
-  const state = resolveClaimState(actId, serverClaim);
-  if (!state) return null;
-  const expiresSpan = el("span", { class: "claim-expires", text: formatClockUtc(state.expiresAt), title: state.expiresAt || "" });
+  const { workId = null, approved = false } = options || {};
   const roles = (app.me && app.me.roles) || [];
+  const state = resolveClaimState(actId, serverClaim);
+  if (!state) {
+    if (claimsMode() !== "enforce" || approved || !roles.includes("reviewer")) return null;
+    const targetWorkId = workId || actId;
+    const banner = el("div", { class: "claim-banner unclaimed" });
+    const existingLabel = getTabLabel();
+    const status = el("span", { class: "claim-status", role: "status" });
+    const labelInput = existingLabel ? null : el("input", {
+      type: "text",
+      name: "label",
+      class: "claim-label-input",
+      placeholder: "Label (e.g. claude-m1-07)",
+      maxlength: "40",
+      "aria-label": "Agent label",
+      on: { input: () => setTabLabel(labelInput.value) },
+    });
+    const claimBtn = el("button", { class: "small primary", text: "Claim this work", on: { click: async () => {
+      const label = labelInput ? setTabLabel(labelInput.value) : getTabLabel();
+      if (!label) {
+        status.textContent = "Enter your label (3 to 40 letters, digits, or hyphens) before claiming.";
+        if (labelInput) labelInput.focus();
+        return;
+      }
+      claimBtn.disabled = true;
+      status.textContent = "";
+      try {
+        const result = await api(`/api/claims/${encodeURIComponent(targetWorkId)}`, {
+          method: "POST",
+          body: { label, task: "review" },
+        });
+        if (!result.ok) {
+          status.textContent = message(result);
+          return;
+        }
+        const claimed = result.data || {};
+        const claimedWorkId = claimed.work_id || targetWorkId;
+        const claimedLabel = claimed.label || label;
+        storeClaimTokens({
+          work_id: claimedWorkId,
+          token: claimed.token,
+          label: claimedLabel,
+          expires_at: claimed.expires_at,
+          documents: claimed.documents,
+        });
+        toast("You hold this work.");
+        banner.replaceWith(claimBanner(actId, {
+          work_id: claimedWorkId,
+          account: app.me && app.me.email,
+          label: claimedLabel,
+          task: claimed.task || "review",
+          expires_at: claimed.expires_at,
+        }, redraw, { workId: claimedWorkId, approved }));
+      } finally {
+        claimBtn.disabled = false;
+      }
+    } } });
+    banner.append(el("div", { class: "claim-line" },
+      el("span", { text: "This work is unclaimed." }),
+      el("span", { class: "claim-controls" }, labelInput, claimBtn),
+      status));
+    return banner;
+  }
+  const expiresSpan = el("span", { class: "claim-expires", text: formatClockUtc(state.expiresAt), title: state.expiresAt || "" });
   const canForceRelease = !state.mine && (roles.includes("admin") || roles.includes("approver"));
   const banner = el("div", { class: `claim-banner ${state.lost ? "lost" : state.mine ? "mine" : "other"}` });
   const releaseForm = el("div", { class: "claim-release-form", hidden: true });
@@ -913,7 +978,7 @@ function claimBanner(actId, serverClaim, redraw) {
           documents: result.data.documents,
         });
         toast("You hold this work again.");
-        banner.replaceWith(claimBanner(actId, { ...serverClaim, account: app.me && app.me.email, label: state.label, expires_at: result.data.expires_at || serverClaim.expires_at }, redraw));
+        banner.replaceWith(claimBanner(actId, { ...serverClaim, account: app.me && app.me.email, label: state.label, expires_at: result.data.expires_at || serverClaim.expires_at }, redraw, options));
       } finally {
         takeUp.disabled = false;
       }
@@ -1003,7 +1068,7 @@ async function actView(actId) {
     el("div", { class: "card" },
       el("h2", { text: act.title }),
       compBar,
-      claimBanner(actId, data.claim, () => actView(actId)),
+      claimBanner(actId, data.claim, () => actView(actId), { workId: (act && act.work) || actId, approved: Boolean(current) }),
       el("p", { class: "muted", text: readingDescription(data) }),
       act.text_held ? el("div", { class: "notice warn" },
         el("strong", { text: "Text held: review the details only. " }),
@@ -1919,7 +1984,7 @@ async function detailsView(actId) {
       el("div", { class: "details-form" },
         el("div", { class: "card details-head" },
           el("h2", { text: `${title}: details` }),
-          claimBanner(actId, doc.data.claim, () => detailsView(actId)),
+          claimBanner(actId, doc.data.claim, () => detailsView(actId), { workId: (doc.data.act && doc.data.act.work) || actId, approved: Boolean(doc.data.approved) }),
           detailsDraftBanner,
           el("p", { class: "muted", text: "Each detail was read from the document where it is printed; the page and words are shown beside it. Check each against the original beside the form (a page number opens that page there), correct it, or say why it is not given. Legal facts (what each language version is worth as law, when it commences, whether it is current, the laws it affects) are only suggested: none is filled in until you use the suggestion or give it yourself, and an authority left empty is published as unknown. Confirmed details are approved with the text and shown to the public." }),
           el("p", {}, pill(record.status === "confirmed" ? "ok" : record.status === "draft" ? "warn" : "medium", DETAIL_STATUS[record.status] + (record.revision ? ` · revision ${record.revision} by ${record.author}` : "")), " ", counter),
@@ -2927,7 +2992,7 @@ function renderPage(view) {
   );
   const viewer = buildViewer(view);
   const right = el("div");
-  const heldBanner = claimBanner(actId, detail.claim, () => pageView(actId, pageNumber));
+  const heldBanner = claimBanner(actId, detail.claim, () => pageView(actId, pageNumber), { workId: (detail.act && detail.act.work) || actId, approved: Boolean(detail.approved) });
   if (heldBanner) right.append(heldBanner);
   const draft = loadDraft(view);
   if (draft && !view.draftHandled) right.append(draftBanner(view, draft));

@@ -900,3 +900,108 @@ console.log(JSON.stringify({ panel: panel.allText(), checklist: checklist.allTex
     )
     assert "Before approval: Legal status: research pending." in result["panel"]
     assert "Legal status: research pending." in result["checklist"]
+
+
+@pytest.mark.skipif(NODE is None, reason="node not installed")
+def test_unclaimed_work_claim_this_work_button_and_guards():
+    result = _run_node(
+        _harness_preamble()
+        + """
+(async () => {
+  sandbox.app.csrf = "c";
+
+  // Hidden when claims is "warn", when approved, or when user is not a reviewer.
+  sandbox.app.me = { email: "claude@example.org", roles: ["reviewer"], claims: "warn", agent: true };
+  const warnBanner = sandbox.claimBanner("rw-1-en", null, null, { workId: "rw-1", approved: false });
+
+  sandbox.app.me = { email: "claude@example.org", roles: ["reviewer"], claims: "enforce", agent: true };
+  const approvedBanner = sandbox.claimBanner("rw-1-en", null, null, { workId: "rw-1", approved: true });
+
+  sandbox.app.me = { email: "boss@example.org", roles: ["approver"], claims: "enforce", agent: false };
+  const nonReviewerBanner = sandbox.claimBanner("rw-1-en", null, null, { workId: "rw-1", approved: false });
+
+  // Visible when claims === "enforce", unclaimed, not approved, reviewer role.
+  // Case 1: no tab label in sessionStorage -> renders small label input; blank click shows message and makes no fetch.
+  sandbox.app.me = { email: "claude@example.org", roles: ["reviewer"], claims: "enforce", agent: true };
+  sandbox.sessionStorage.clear();
+  const parent1 = new FakeNode("div");
+  const bannerNoLabel = sandbox.claimBanner("rw-1-en", null, null, { workId: "rw-1", approved: false });
+  parent1.append(bannerNoLabel);
+  const labelInput1 = bannerNoLabel.findInputs().find((i) => i.attrs.name === "label");
+  const claimBtn1 = bannerNoLabel.findButtons().find((b) => b.textContent === "Claim this work");
+  fetchCalls.length = 0;
+  await claimBtn1.listeners.click[0]();
+  const blankClickText = bannerNoLabel.allText();
+  const blankClickCalls = fetchCalls.length;
+
+  // Fill label and click -> stores tab label, posts to /api/claims/rw-1, stores claim tokens, redraws banner.
+  labelInput1.value = "claude-m1-09";
+  labelInput1.listeners.input[0]();
+  fetchHandler = async () => ({ ok: true, status: 200, json: async () => ({
+    work_id: "rw-1", task: "review", label: "claude-m1-09", token: "tok-claim-1",
+    expires_at: "2026-11-20T16:00:00Z", documents: [{ id: "rw-1-en" }, { id: "rw-1-fr" }],
+  }) });
+  await claimBtn1.listeners.click[0]();
+  const claimCall1 = { path: fetchCalls[0].path, body: JSON.parse(fetchCalls[0].options.body) };
+  const storedTokens1 = [sandbox.getClaimForDoc("rw-1-en"), sandbox.getClaimForDoc("rw-1-fr")].map((c) => c && c.token);
+  const redrawn1 = parent1.children[0].allText();
+  const redrawn1Buttons = parent1.children[0].findButtons().map((b) => b.textContent);
+  const sessionLabelAfter = sandbox.getTabLabel();
+
+  // Case 2: tab label already in sessionStorage -> no label input; backend refusal shown in status.
+  sandbox.removeClaimTokensForWork("rw-1");
+  const parent2 = new FakeNode("div");
+  const bannerWithLabel = sandbox.claimBanner("rw-2-en", null, null, { workId: "rw-2", approved: false });
+  parent2.append(bannerWithLabel);
+  const hasLabelInput2 = bannerWithLabel.findInputs().some((i) => i.attrs.name === "label");
+  fetchCalls.length = 0;
+  fetchHandler = async () => ({ ok: false, status: 409, json: async () => ({
+    code: "claim_none", message: "This work is parked for the owner."
+  }) });
+  await bannerWithLabel.findButtons().find((b) => b.textContent === "Claim this work").listeners.click[0]();
+  const refusedCall = { path: fetchCalls[0].path, body: JSON.parse(fetchCalls[0].options.body) };
+  const refusedText = parent2.children[0].allText();
+  const tokenAfterRefusal = sandbox.getClaimForDoc("rw-2-en");
+
+  console.log(JSON.stringify({
+    warnBanner: warnBanner === null,
+    approvedBanner: approvedBanner === null,
+    nonReviewerBanner: nonReviewerBanner === null,
+    hasLabelInput1: Boolean(labelInput1),
+    blankClickText,
+    blankClickCalls,
+    claimCall1,
+    storedTokens1,
+    redrawn1,
+    redrawn1Buttons,
+    sessionLabelAfter,
+    hasLabelInput2,
+    refusedCall,
+    refusedText,
+    tokenAfterRefusal,
+  }));
+})();
+"""
+    )
+    assert result["warnBanner"] is True
+    assert result["approvedBanner"] is True
+    assert result["nonReviewerBanner"] is True
+    assert result["hasLabelInput1"] is True
+    assert "Enter your label" in result["blankClickText"]
+    assert result["blankClickCalls"] == 0
+    assert result["claimCall1"] == {
+        "path": "/api/claims/rw-1",
+        "body": {"label": "claude-m1-09", "task": "review"},
+    }
+    assert result["storedTokens1"] == ["tok-claim-1", "tok-claim-1"]
+    assert "You hold this work until 16:00 UTC (claude-m1-09)" in result["redrawn1"]
+    assert "Release" in result["redrawn1Buttons"]
+    assert result["sessionLabelAfter"] == "claude-m1-09"
+    assert result["hasLabelInput2"] is False
+    assert result["refusedCall"] == {
+        "path": "/api/claims/rw-2",
+        "body": {"label": "claude-m1-09", "task": "review"},
+    }
+    assert "This work is parked for the owner." in result["refusedText"]
+    assert result["tokenAfterRefusal"] is None
+
