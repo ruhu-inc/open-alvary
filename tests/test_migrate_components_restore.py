@@ -180,3 +180,25 @@ def test_the_printed_report_hides_the_database_password(tmp_path, capsys, monkey
     assert "s3cret" not in out
     assert "publisher:***@10.0.0.5/review" in out
     assert seen == ["postgresql://publisher:s3cret@10.0.0.5/review"]
+
+
+def test_a_title_naming_the_annex_in_brackets_reads_as_an_annexs():
+    assert content.is_annex_title("Air Services Agreement Rwanda - Maldives (Annex to Law n° 019/2024)")
+    assert content.is_annex_title("Accord (Annexe à la loi n° 019/2024)")
+    assert content.is_annex_title("Annex to Law n° 019/2024")
+    assert not content.is_annex_title("Law n° 012/2020 amending Annex I to Law n° 5/2019")
+    assert not content.is_annex_title(None)
+
+
+def test_a_first_save_with_an_annexs_pages_and_bracketed_title_is_left_for_a_person(tmp_path):
+    store = _store(
+        tmp_path,
+        {
+            **CLEAN,
+            "identity.title": "Grant Agreement (Annex to Law n° 016/2024)",
+            "publication.pages": "59–97",
+        },
+    )
+    [item] = _report(store)["overwritten_works"]
+    assert item["restore"] == {}
+    assert set(item["left_for_a_person"]) == {"identity.title", "publication.pages"}

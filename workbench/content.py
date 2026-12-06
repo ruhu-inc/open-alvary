@@ -1146,9 +1146,18 @@ _ANNEX_ORDER_RE = re.compile(r"(?:^|-)annex-(\d+)(?:$|-)", re.I)
 _OPINION_ORDER_RE = re.compile(r"(?:^|-)opinion-(\d+)(?:$|-)", re.I)
 
 
+_ANNEX_IN_BRACKETS_RE = re.compile(r"\(\s*(?:annexe?|annexure|umugereka)\b", re.I)
+
+
 def is_annex_title_prefix(value: str | None) -> bool:
     """True when a title or printed number begins with Annex / Annexe / Umugereka."""
     return bool(value and _ANNEX_PREFIX_RE.match(str(value)))
+
+
+def is_annex_title(value: str | None) -> bool:
+    """True when a title reads as an annex's: it begins with Annex / Annexe / Umugereka, or names the
+    annex in brackets, as in "Air Services Agreement Rwanda - Maldives (Annex to Law n° 019/2024)"."""
+    return is_annex_title_prefix(value) or bool(value and _ANNEX_IN_BRACKETS_RE.search(str(value)))
 
 
 def parse_component_order(key: str | None, fallback: int = 0) -> int:

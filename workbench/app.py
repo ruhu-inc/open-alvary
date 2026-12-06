@@ -1769,16 +1769,17 @@ def create_app(
                 ("identity.full_title", "Full title"),
                 ("identity.number.printed", "Number as printed"),
             ):
-                if content.is_annex_title_prefix(given.get(key)):
+                if content.is_annex_title(given.get(key)):
                     bad_fields.append(label)
             for row in given.get("expressions") or []:
-                if isinstance(row, dict) and content.is_annex_title_prefix(row.get("title")):
+                if isinstance(row, dict) and content.is_annex_title(row.get("title")):
                     bad_fields.append(f"Language version title ({row.get('language') or '?'})")
             if bad_fields:
                 raise HTTPException(
                     422,
-                    f"The shared {', '.join(bad_fields)} cannot start with 'Annex', 'Annexe' or 'Umugereka' "
-                    "when the work has a main law. Give this document's own title under 'This document only' instead.",
+                    f"The shared {', '.join(bad_fields)} cannot be an annex's title (starting with 'Annex', "
+                    "'Annexe' or 'Umugereka', or naming one in brackets) when the work has a main law. Give this "
+                    "document's own title under 'This document only' instead.",
                 )
             # Guard against saving an annex's own page span into Shared Work `publication.pages`.
             own_comp = review.component_info(act, store.latest_component_details(act_id))["values"]

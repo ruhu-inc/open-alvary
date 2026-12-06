@@ -87,11 +87,12 @@ def find_duplicate_nicn_docs(docs: list[dict]) -> list[dict]:
 
 
 def _overwritten_fields(details: dict) -> list[str]:
-    """Every Work identity field in `details` that starts Annex / Annexe / Umugereka."""
+    """Every Work identity field in `details` that reads as an annex's title: it starts Annex / Annexe /
+    Umugereka, or names the annex in brackets."""
     return [
         field
         for field, value in _identity_values(details).items()
-        if field != _PAGES and content.is_annex_title_prefix(value)
+        if field != _PAGES and content.is_annex_title(value)
     ]
 
 
@@ -126,7 +127,7 @@ def _component_pages(docs: list[dict]) -> dict[str, set[str]]:
 def _is_bad(field: str, value: object, annex_pages: set[str]) -> bool:
     if field == _PAGES:
         return bool(value) and _pages_key(value) in annex_pages
-    return content.is_annex_title_prefix(value)
+    return content.is_annex_title(value)
 
 
 def find_overwrites(history: list[dict], annex_pages: set[str]) -> dict[str, dict]:
@@ -183,8 +184,11 @@ def plan_restore(history: list[dict], annex_pages: set[str]) -> dict:
             manual.append(field)
         else:
             restore[field] = hit["before"]
-    # An overwritten title with no clean save before it (the work's first save was already an annex's).
+    # An overwritten title or pages with no clean save before it (the work's first save was already an
+    # annex's): there is nothing to set back, so a person enters the main law's values.
     manual += [f for f in _overwritten_fields(latest["details"] or {}) if f not in found and f not in manual]
+    if _PAGES not in found and _is_bad(_PAGES, now.get(_PAGES), annex_pages):
+        manual.append(_PAGES)
     return {
         "restore": restore,
         "corrected_since": corrected,

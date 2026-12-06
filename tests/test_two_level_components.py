@@ -292,6 +292,19 @@ def test_annex_title_guard_and_component_endpoints(tmp_path: Path, monkeypatch):
     assert r_bad.status_code == 422
     assert "This document only" in (r_bad.json().get("message") or r_bad.json().get("detail") or "")
 
+    # ... and an annex's title that names the annex in brackets (rw-law-019-2024 on staging)
+    r_bad_mid = client.post(
+        "/api/documents/rw-law-031-2024-annex-1-en/details",
+        json={
+            "expected_revision": 0,
+            "status": "draft",
+            "details": _valid_rw_details(title="Loan Agreement Rwanda - AfDB (Annex to Law n° 031/2024)"),
+            "absent": {},
+        },
+        headers=headers,
+    )
+    assert r_bad_mid.status_code == 422
+
     # Pages guard blocks saving Annex's own page span (59–97) into shared Work publication.pages
     bad_pages_details = {**_valid_rw_details(), "publication.pages": "59–97"}
     r_bad_pages = client.post(
