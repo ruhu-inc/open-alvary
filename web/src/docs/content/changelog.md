@@ -5,6 +5,10 @@ description: Changes to the API, the MCP server and these docs.
 
 Changes that affect how you use the API and the MCP server, newest first. New fields, values and routes can come at any time; a breaking change comes only as a new version, announced here first. See [Compatibility](/docs/compatibility).
 
+## 6 December 2026
+
+- A record merged into another, such as one judgment published twice under two IDs, is withdrawn with `reason_code` `merged`, and `merged_into` names the record to use instead. Unlike other withdrawals, a merge is named to every caller, with a key or without, for as long as the record it was merged into is public: in the change feed, and in the `410` [`withdrawn`](/docs/errors#withdrawn) that reading the old ID answers in the API, the MCP server and the site. [Check cited parts](/docs/api/check-currentness) answers `withdrawn` with the same two fields. The kept record lists the old IDs it had published in `former_ids`. See [When a text is published or withdrawn](/docs/changes#when-a-text-is-published-or-withdrawn).
+
 ## 6 November 2026
 
 - A record's `document_type` can be `treaty`: a treaty, convention, protocol, charter or agreement between states, which was `other`, as each is next published, so `type=treaty` finds them. In [Retrieve evidence](/docs/api/retrieve-evidence) a treaty's `instrument_rank` stays 5, with `other`: where a treaty stands among a country's laws differs from country to country.
