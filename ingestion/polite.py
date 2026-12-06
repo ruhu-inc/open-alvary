@@ -19,6 +19,7 @@ import time
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
 from ingestion.filelist import Refused, user_agent
@@ -205,6 +206,27 @@ class Answer:
         return json.loads(self.content)
 
 
+CERTS = Path(__file__).parent / "certs"
+
+
+def intermediates(entries) -> list[str]:
+    """The PEM text of each intermediate certificate a source names ({"file", "sha256"}), each checked
+    against its pinned fingerprint. For sites that send a valid certificate without the intermediate a
+    browser would fetch itself (Uganda's Parliament, 2026-12-06): the intermediate must still chain to a
+    root in the standard store, so nothing a browser would refuse is trusted."""
+    import hashlib
+    import ssl
+
+    out = []
+    for entry in entries or ():
+        pem = (CERTS / entry["file"]).read_text()
+        found = hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).hexdigest()
+        if found != entry["sha256"].replace(":", "").lower():
+            raise ValueError(f"{entry['file']} is not the pinned certificate ({found})")
+        out.append(pem)
+    return out
+
+
 class PoliteClient:
     """GET from a set of allowed hosts, politely. `windows` caps the requests to a host within a
     window of seconds (a stated rate limit: the Supreme Court API's 60 a minute)."""
@@ -222,6 +244,7 @@ class PoliteClient:
         log: Callable[[str], None] = lambda message: None,
         record: Callable[["Answer"], None] | None = None,
         resolver: Callable[[str], list[str]] = resolve,
+        extra_intermediates: list[str] | None = None,
     ):
         import httpx
 
@@ -230,8 +253,18 @@ class PoliteClient:
         self.hosts = {h.lower() for h in hosts}
         self.delay = delay
         self.windows = {h.lower(): w for h, w in (windows or {}).items()}
+        verify: object = True
+        if extra_intermediates:  # the standard roots, plus intermediates to complete a site's chain
+            import ssl
+
+            import certifi
+
+            context = ssl.create_default_context(cafile=certifi.where())
+            for pem in extra_intermediates:
+                context.load_verify_locations(cadata=pem)
+            verify = context  # hostname checks and required verification stay on (the default context)
         self.client = client or httpx.Client(
-            timeout=timeout, headers={"User-Agent": user_agent()}, follow_redirects=False
+            timeout=timeout, headers={"User-Agent": user_agent()}, follow_redirects=False, verify=verify
         )
         self.clock, self.sleep, self.retry_wait, self.log = clock, sleep, retry_wait, log
         self.robots: dict[str, Robots] = {}

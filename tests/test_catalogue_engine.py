@@ -103,3 +103,22 @@ def test_likely_duplicates_are_flagged_by_title_and_year(tmp_path):
     c = country(tmp_path, twice)
     engine.catalogue(c, "acts", client=Client(), log=lambda m: None)
     assert engine.flag_duplicates(c) == {"items_flagged": 2}
+
+
+def test_a_sources_intermediate_certificate_is_loaded_only_if_it_is_the_pinned_one():
+    """Uganda's Parliament sends its certificate without the intermediate (2026-12-06)."""
+    import ssl
+
+    import pytest
+
+    from ingestion import polite
+
+    pin = "c06e307f7cfc1d32fa72a4c033c87b90019af216f0775d64978a2eca6c8a230e"
+    (pem,) = polite.intermediates([{"file": "geotrust-tls-rsa-ca-g1.pem", "sha256": pin}])
+    assert "BEGIN CERTIFICATE" in pem
+    with pytest.raises(ValueError, match="not the pinned certificate"):
+        polite.intermediates([{"file": "geotrust-tls-rsa-ca-g1.pem", "sha256": "00" * 32}])
+    client = polite.PoliteClient({"example.org"}, extra_intermediates=[pem])
+    context = client.client._transport._pool._ssl_context
+    assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname
+    assert polite.intermediates(None) == []

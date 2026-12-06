@@ -195,9 +195,11 @@ def catalogue(
         client = polite.PoliteClient(
             set(source["hosts"]) | set(source["file_hosts"]),
             delay=max(delay, float(source.get("delay") or 0)),
+            timeout=float(source.get("timeout") or 60.0),
             windows=source.get("windows"),
             log=log,
             record=recorder,
+            extra_intermediates=polite.intermediates(source.get("intermediates")),
         )
     elif recorder is not None:
         client.record = recorder

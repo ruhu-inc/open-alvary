@@ -30,6 +30,14 @@ TYPES = (
 
 SOURCES: dict[str, dict] = {
     "parliament-acts": {
+        # Its certificate comes without the intermediate a browser fetches itself (from the certificate's
+        # own CA Issuers address); the intermediate is pinned, and must chain to a standard root.
+        "intermediates": [
+            {
+                "file": "geotrust-tls-rsa-ca-g1.pem",
+                "sha256": "c06e307f7cfc1d32fa72a4c033c87b90019af216f0775d64978a2eca6c8a230e",
+            }
+        ],
         "name": "Parliament of Uganda: Acts (year pages 2000-2024)",
         "publisher": "Parliament of the Republic of Uganda",
         "url": "https://www.parliament.go.ug/acts",
@@ -52,6 +60,7 @@ SOURCES: dict[str, dict] = {
         "fetch": True,
     },
     "bill-tracker": {
+        "timeout": 180,  # its pages took over 60 seconds on 2026-12-06
         "name": "Parliament of Uganda: Bill Tracker (assented Acts of 2025-2026 and later)",
         "publisher": "Parliament of the Republic of Uganda",
         "url": "https://bills.parliament.ug/",
