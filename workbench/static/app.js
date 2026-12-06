@@ -927,7 +927,9 @@ function claimBanner(actId, serverClaim, redraw, options = {}) {
     } } });
     banner.append(el("div", { class: "claim-line" },
       el("span", { text: "This work is unclaimed." }),
-      el("span", { class: "claim-controls" }, labelInput, taskSelect, claimBtn),
+      el("span", { class: "claim-controls" },
+        labelInput || el("span", { class: "muted claim-label-shown", text: `Label: ${existingLabel}` }),
+        taskSelect, claimBtn),
       status));
     return banner;
   }

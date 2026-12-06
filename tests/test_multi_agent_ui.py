@@ -954,6 +954,7 @@ def test_unclaimed_work_claim_this_work_button_and_guards():
   const bannerWithLabel = sandbox.claimBanner("rw-2-en", null, null, { workId: "rw-2", approved: false });
   parent2.append(bannerWithLabel);
   const hasLabelInput2 = bannerWithLabel.findInputs().some((i) => i.attrs.name === "label");
+  const shownLabel2 = bannerWithLabel.allText();
   // A status fix claims for "status", so releasing it as done draws no audit pages.
   const taskSelect2 = bannerWithLabel.findInputs().find((i) => i.attrs.name === "task");
   const taskOptions2 = taskSelect2.children.map((o) => o.value || o.attrs.value);
@@ -980,6 +981,7 @@ def test_unclaimed_work_claim_this_work_button_and_guards():
     redrawn1Buttons,
     sessionLabelAfter,
     hasLabelInput2,
+    shownLabel2,
     taskOptions2,
     refusedCall,
     refusedText,
@@ -1003,6 +1005,7 @@ def test_unclaimed_work_claim_this_work_button_and_guards():
     assert "Release" in result["redrawn1Buttons"]
     assert result["sessionLabelAfter"] == "claude-m1-09"
     assert result["hasLabelInput2"] is False
+    assert "Label: claude-m1-09" in result["shownLabel2"]  # the tab's label is shown before claiming
     assert result["taskOptions2"] == ["review", "status"]
     assert result["refusedCall"] == {
         "path": "/api/claims/rw-2",
