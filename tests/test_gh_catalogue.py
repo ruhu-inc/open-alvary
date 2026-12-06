@@ -689,9 +689,10 @@ def test_the_country_is_wired_to_every_source():
     assert gh.COUNTRY.html_sources == {"judicial-constitution"}
     for source in gh.SOURCES.values():
         assert source["wave"] in (1, 2) and source["robots"] and source["terms"]
-        # Wave 1's fetch was approved on 2026-12-06; wave 2's waits for its own approval.
-        assert source["fetch"] is (source["wave"] == 1)
         assert source["cadence"] in ("weekly", "monthly") and set(source["kinds"]) <= set(gh.TYPES)
+    # Wave 1's fetch was approved on 2026-12-06, and wave 2's the same day for three regulators; NIC's
+    # waits for a fetch that renews its signed links.
+    assert [s for s, source in gh.SOURCES.items() if not source["fetch"]] == ["nic"]
 
 
 # --- wave 2 regulators -----------------------------------------------------------------------------

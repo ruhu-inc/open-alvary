@@ -254,7 +254,7 @@ SOURCES: dict[str, dict] = {
         "hosts": ["www.purc.com.gh"],
         "file_hosts": ["www.purc.com.gh", "purc.com.gh"],
         "cadence": "monthly",
-        "fetch": False,  # wave 2: its fetch waits for the owner's approval
+        "fetch": True,  # owner, 2026-12-06: "We can start: Ghana's wave 2" (fetch approved)
         "pages": {
             "legislative instruments": "https://www.purc.com.gh/categ/regulatory-framework/subcategories/"
             "legislative-instruments",
@@ -278,7 +278,7 @@ SOURCES: dict[str, dict] = {
         "hosts": ["www.energycom.gov.gh"],
         "file_hosts": ["www.energycom.gov.gh", "energycom.gov.gh"],
         "cadence": "monthly",
-        "fetch": False,  # wave 2: its fetch waits for the owner's approval
+        "fetch": True,  # owner, 2026-12-06: "We can start: Ghana's wave 2" (fetch approved)
         "pages": {
             name: f"https://www.energycom.gov.gh/index.php/regulation/{slug}"
             for name, slug in (
@@ -316,7 +316,7 @@ SOURCES: dict[str, dict] = {
         "hosts": ["petrocom.gov.gh", "www.petrocom.gov.gh"],
         "file_hosts": ["petrocom.gov.gh"],
         "cadence": "monthly",
-        "fetch": False,  # wave 2: its fetch waits for the owner's approval
+        "fetch": True,  # owner, 2026-12-06: "We can start: Ghana's wave 2" (fetch approved)
     },
     "nic": {
         "name": "National Insurance Commission: Insurance Act 2021, directives, guidelines, circulars, frameworks",
