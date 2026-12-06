@@ -139,10 +139,19 @@ def main(argv=None) -> int:
     elif args.action == "carry-moved":
         import json
 
+        from schema.jurisdictions import registry
         from workbench import impact
+        from workbench.review import Review
 
         library, previous = impact.libraries(args.previous)
-        found = impact.carry_moved(store, previous, library, apply=args.apply)
+        review = Review(store, library, registry())
+        found = impact.carry_moved(
+            store,
+            previous,
+            library,
+            apply=args.apply,
+            stands_approved=lambda a: review.approved(library.act(a)),
+        )
         counts = {kind: len(rows) for kind, rows in found.items()}
         print(json.dumps({"previous": args.previous, "applied": args.apply, "pages": counts}))
         for kind, rows in found.items():

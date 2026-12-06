@@ -390,3 +390,24 @@ def test_a_moved_page_with_no_single_home_is_listed_never_carried(tmp_path):
     found = impact.carry_moved(store, previous, new, apply=True)
     assert found["ambiguous"] == [{"from": "a", "page": 3, "to": ["b", "c"]}] and found["carried"] == []
     assert store.latest_pages("b") == {} and store.latest_pages("c") == {}
+
+
+def test_a_moved_page_is_never_carried_into_a_document_that_stands_approved(tmp_path):
+    """A carried check brings its reviewer's words; written into an approved document it could change the
+    approved text and lapse it. Such a page is listed, never carried."""
+    url = "https://example.org/gazette.pdf"
+    page = _page(3, "words 3")
+
+    def doc(act_id, span):
+        return {"id": act_id, "url": url, "language": "fr", "pages": span}
+
+    previous = _Copy({"law": (doc("law", [1, 3]), [page]), "annex": (doc("annex", [4, 5]), [])})
+    new = _Copy({"law": (doc("law", [1, 2]), []), "annex": (doc("annex", [3, 5]), [page])})
+    store = Store(connect(f"sqlite:///{tmp_path / 'workbench.db'}"))
+    store.save_page("law", 3, 0, "rev@example.org", reading_sha256=content.reading_sha256(page), units=[],
+                    status="checked", resolutions={}, comment="")  # fmt: skip
+    found = impact.carry_moved(
+        store, previous, new, apply=True, stands_approved=lambda act_id: act_id == "annex"
+    )
+    assert found["approved_there"] == [{"from": "law", "page": 3, "to": "annex"}] and found["carried"] == []
+    assert store.latest_pages("annex") == {}

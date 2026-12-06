@@ -240,7 +240,8 @@ def gate(store, current: content.Library, new: content.Library, profiles, allow=
         for key in sorted(keys & before - after):
             block("key_lost", key, f"held in {column}, in the current copy, not in the new one")
     carried = carry_unchanged(store, current, new)
-    moving = carry_moved(store, current, new)
+    after_switch = Review(store, new, profiles)
+    moving = carry_moved(store, current, new, stands_approved=lambda a: after_switch.approved(new.act(a)))
     moving_from: dict[str, list[dict]] = {}
     for kind, rows in moving.items():
         for row in rows:
@@ -387,7 +388,13 @@ def carry_unchanged(store, previous: content.Library, library: content.Library, 
     return out
 
 
-def carry_moved(store, previous: content.Library, library: content.Library, apply: bool = False) -> dict:
+def carry_moved(
+    store,
+    previous: content.Library,
+    library: content.Library,
+    apply: bool = False,
+    stands_approved=None,
+) -> dict:
     """Page checks carried to the document a page moved into (owner, 2026-12-06: the Rwanda switch moved
     each annex's own signature page from its law into the annex, and 136 annexes, their pages checked in
     the law, could not be approved again). A checked page that the previous copy has in a document and
@@ -396,8 +403,19 @@ def carry_moved(store, previous: content.Library, library: content.Library, appl
     page, it is not already checked there, and the page reads exactly as it did when it was checked; the
     check keeps its reviewer and says where it came from. Anything else is listed, never carried: a page
     that reads otherwise ("changed"), one found in no document or in more than one, one already checked.
-    Nothing is written unless `apply`. Every switch runs it: what it would carry is in the gate's report."""
-    out: dict = {"carried": [], "changed": [], "already_checked": [], "no_home": [], "ambiguous": []}
+    Nothing is written unless `apply`. Every switch runs it: what it would carry is in the gate's report.
+
+    `stands_approved` (by id: an approval that still covers the document) keeps a carry out of a document
+    that stands approved, as the guard keeps agents out: a carried check brings its reviewer's words, which
+    could change an approved text and lapse it. Such pages are listed ("approved_there"), never written."""
+    out: dict = {
+        "carried": [],
+        "changed": [],
+        "already_checked": [],
+        "approved_there": [],
+        "no_home": [],
+        "ambiguous": [],
+    }
     homes: dict[tuple, list[dict]] = {}
     for document in library.documents():
         homes.setdefault((document.get("url"), document.get("language")), []).append(document)
@@ -431,6 +449,8 @@ def carry_moved(store, previous: content.Library, library: content.Library, appl
             (target, page), row = found[0], {**row, "to": found[0][0]}
             if number in store.latest_pages(target):
                 out["already_checked"].append(row)
+            elif stands_approved is not None and stands_approved(target):
+                out["approved_there"].append(row)
             elif content.reading_sha256(page) != revision["reading_sha256"]:
                 out["changed"].append(row)
             else:
