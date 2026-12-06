@@ -87,6 +87,8 @@ BY_COUNTRY: dict[str, dict[str, Kind]] = {
     "za": {"notice": ("subsidiary_legislation", "government_notice", "gn")},
     # Kenya: Legal Notices (the Legislative Supplement).
     "ke": {"notice": ("subsidiary_legislation", "legal_notice", "ln")},
+    # Tanzania: Government Notices (GN), the Gazette's numbered subsidiary legislation (Tangazo la Serikali).
+    "tz": {"notice": ("subsidiary_legislation", "government_notice", "gn")},
 }
 
 

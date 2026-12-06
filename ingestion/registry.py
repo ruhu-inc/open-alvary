@@ -47,6 +47,10 @@ COUNTRIES: dict[str, frozenset[str]] = {
     # pages, about $227; OHADA 13,645, about $157), each work list capped at its surveyed pages.
     "ug": frozenset({"catalogue", "fetch", "survey", "read"}),
     "ohada": frozenset({"catalogue", "fetch", "survey", "read"}),
+    # Owner, 2026-12-06: "We can fetch it but maybe not start Wave 1 and Wave 2 for OCR and Layout
+    # parsed": Tanzania's wave 1 and wave 2 official sources catalogued and fetched (survey
+    # private-staging/tz-survey/; ingestion.countries.tz). No survey, reading or preparation.
+    "tz": frozenset({"catalogue", "fetch"}),
 }
 
 

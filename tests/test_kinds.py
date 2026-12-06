@@ -24,6 +24,7 @@ def test_every_entry_of_the_crosswalk_is_a_record_type():
         ("gh", "ingestion.countries.gh:TYPES"),
         ("za", "ingestion.countries.za:TYPES"),
         ("ng", "ingestion.nigeria:TYPES"),
+        ("tz", "ingestion.countries.tz:TYPES"),
     ],
 )
 def test_every_kind_a_catalogue_gives_maps(country, types):
