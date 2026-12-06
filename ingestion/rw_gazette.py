@@ -68,7 +68,11 @@ from schema.jurisdictions import registry
 # lowers small words a mixed-case title printed and writes "No."; a UN resolution's two title lines are one.
 # 2026-11-18.1: a constitution in RLRC's extract is named by the Gazette issue it prints in its header or
 # masthead, then the date in RLRC's name (rwanda.constitution_date), so it shares the Gazette copy's id.
-PIPELINE = "2026-11-19.3"
+# 2026-12-05.1: an annex's signatures page, printed after "Seen to be annexed …", is the annex's (since
+# 2026-11-23, unversioned until now), and only a page of signatures is (signatures_page): no page an instrument's
+# heading is printed on, however it is broken over lines; that page gives the annex no language version of its own
+# (annexes); a French heading printing "ARRȆTÉ" opens its instrument.
+PIPELINE = "2026-12-05.1"
 LANGUAGES = ("rw", "en", "fr")
 
 # Running headers and page numbers: printed on every page, not part of any instrument.
@@ -138,7 +142,10 @@ _QUALIFIER = {
 }
 # Some issues print the apostrophe as "‟" ("PRIME MINISTER‟S ORDER", "ITEKA RYA MINISITIRI W‟INTEBE"; Gazette n° 08
 # of 24/02/2014 gave its fourteen Prime Minister's orders in French only): read as "’" where a heading is matched.
-_HEADING_APOSTROPHE = str.maketrans({"‟": "’"})
+# Others, from 2018, print the circumflex of "ARRÊTÉ" as an inverted breve, "ARRȆTÉ" (U+0206): read as "Ê" there.
+# Before 2026-12-05 such a French heading was not recognised, and the French text before it ran on over its
+# pages (Arrêté présidentiel nº 075/01 du 25/06/2019 over nº 076/01, pages 71–138).
+_HEADING_APOSTROPHE = str.maketrans({"‟": "’", "Ȇ": "Ê", "ȇ": "ê"})
 OPENING = {
     language: re.compile(rf"^({words}){_QUALIFIER[language]}(?:{_NUMBER}|{_DATED[language]})")
     for language, words in KIND_WORDS.items()
@@ -766,8 +773,53 @@ def _page_has(page: dict, pattern: re.Pattern) -> bool:
     return any(pattern.search(line["text"]) for c in page["columns"] for line in c["lines"])
 
 
+# The end of the sealing words, broken from them onto a line of its own ("Bibonywe kandi bishyizweho
+# Ikirango cya" / "Repubulika:", "Seen and sealed with the Seal of the" / "Republic:").
+_SEAL_TAIL = re.compile(r"(?i)^(?:of\s+the\s+)?(?:Republic|Repubulika|de\s+la\s+R[ée]publique)\s*:?$")
+# A signatures page is mostly signatures: at least this share of its lines are. The rest are offices
+# broken over two lines ("The Minister of Public" / "Service and Labour"), offices the signature
+# patterns do not know ("Guverineri", "Umunyamabanga wa Leta …") or a running head the furniture missed.
+# On the 383 issues measured on 2026-12-05 every signatures page had at least 0.5, every page of text
+# after an annex without a heading at most 0.16 (a tariff, an erratum, an order whose heading prints "N˚").
+_SIGNATURES_ONLY = 0.5
+
+
+def _heading_anywhere(page: dict) -> bool:
+    """Whether an instrument's heading is printed anywhere on the page, on one line or broken over two or
+    three ("ITEKA RYA MINISITIRI W’INTEBE" / "Nº18/03 RYO KUWA 08/4/2010 …")."""
+    for column in page["columns"]:
+        language = column["language"]
+        if language not in OPENING:
+            continue
+        texts = [line["text"].strip().translate(_HEADING_APOSTROPHE) for line in column["lines"]]
+        for i in range(len(texts)):
+            for more in (1, 2, 3):
+                text = " ".join(texts[i : i + more])
+                if OPENING[language].match(text) or CONSTITUTION[language].match(text):
+                    return True
+    return False
+
+
+def signatures_page(page: dict) -> bool:
+    """Whether a page holds signatures and nothing else: the date, "(sé)", the signers' names and
+    offices and the sealing words, in any language, with no instrument's heading (2026-12-05: a page
+    was taken for one wherever "Prime Minister" or "Minisitiri w’Intebe" was printed on it, and the
+    next Prime Minister's order, whose heading is printed in those words, went into the annex before
+    it)."""
+    texts = [line["text"].strip() for column in page["columns"] for line in column["lines"]]
+    texts = [text for text in texts if text]
+    if not texts or _heading_anywhere(page) or not any(ANNEX_CLOSING_SEAL.search(t) for t in texts):
+        return False
+    signed = sum(
+        bool(signature_line(t) or ANNEX_CLOSING_SEAL.search(t) or _SEAL_TAIL.match(t)) for t in texts
+    )
+    return signed >= _SIGNATURES_ONLY * len(texts)
+
+
 def annex_pages(split: list[dict]) -> dict[int, int]:
-    """Which pages belong to an annex: page number -> the annex's position in the issue (1, 2, …)."""
+    """Which pages belong to an annex: page number -> the annex's position in the issue (1, 2, …). An
+    annex runs from its title to the page that says it is annexed ("Seen to be annexed …"), and takes
+    the signatures page(s) printed after that (signatures_page), never a page an instrument opens on."""
     roles: dict[int, int] = {}
     count, inside, just_closed = 0, False, False
     for page in split:
@@ -783,25 +835,9 @@ def annex_pages(split: list[dict]) -> dict[int, int]:
             count, inside, just_closed = count + 1, True, False
         elif inside and opens_instrument and not has_annexed:
             inside, just_closed = False, False  # the next instrument begins
-        elif (
-            just_closed
-            and not opens_instrument
-            and (
-                _page_has(page, ANNEX_CLOSING_SEAL)
-                or (
-                    page["columns"]
-                    and all(
-                        signature_line(line["text"])
-                        for col in page["columns"]
-                        for line in col["lines"]
-                        if line["text"].strip()
-                    )
-                    and any(line["text"].strip() for col in page["columns"] for line in col["lines"])
-                )
-            )
-        ):
-            # Standalone trilingual signature/Seal page(s) immediately following "Seen to be annexed…":
-            # stay with the annex rather than leaking onto the parent instrument.
+        elif just_closed and not opens_instrument and signatures_page(page):
+            # The annex's signatures, printed on a page of their own after "Seen to be annexed…" (one
+            # page, or two where the signers are many): the annex's, not the instrument's.
             roles[page["page"]] = count
             continue
         else:
@@ -923,6 +959,10 @@ def notices(
     return out
 
 
+def _page_lines(split: list[dict], number: int) -> list[dict]:
+    return [line for page in split if page["page"] == number for c in page["columns"] for line in c["lines"]]
+
+
 def annexes(split: list[dict], roles: dict[int, int]) -> list[dict]:
     """Each annex with its pages and its lines in every language it is printed in."""
     found: dict[int, dict] = {}
@@ -939,6 +979,20 @@ def annexes(split: list[dict], roles: dict[int, int]) -> list[dict]:
                 for line in column["lines"]
             )
     for annex in found.values():
+        # Its signatures page, after the page that says it is annexed, gives it no language of its own: an
+        # annex printed in one column (three languages in it, or one) would otherwise have a version in
+        # each other language holding that page alone (2026-12-05: seven such documents).
+        closed = [
+            n for n in annex["pages"] if any(ANNEXED.search(line["text"]) for line in _page_lines(split, n))
+        ]
+        if closed:
+            text_languages = {
+                language
+                for language, lines in annex["versions"].items()
+                if any(line["page"] <= closed[-1] and line["text"].strip() for line in lines)
+            }
+            if text_languages:
+                annex["versions"] = {k: v for k, v in annex["versions"].items() if k in text_languages}
         first = next(iter(annex["versions"].values()), [])
         annex["title"] = shortened(" ".join(line["text"] for line in first[:6] if line["text"]), 300)
         annex["headings"] = {language: annex_heading(lines) for language, lines in annex["versions"].items()}
