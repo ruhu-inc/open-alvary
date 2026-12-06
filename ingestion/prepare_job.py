@@ -162,6 +162,41 @@ def prepare_nigeria(store, task: int, tasks: int) -> dict:
     return counts
 
 
+def prepare_ghana(store, task: int, tasks: int) -> dict:
+    """Ghana's stored PDFs, each task its share, into collections()/gh/ (ingestion.countries.gh.documents):
+    a file whose Layout Parser reading has arrived is prepared, the rest wait. Web pages (the Judicial
+    Service's Constitution pages) have no reader here and are left out."""
+    from ingestion.countries.gh import SOURCES
+    from ingestion.countries.gh import documents as gh_documents
+
+    pdf_sources = sorted(s for s in SOURCES if s != "judicial-constitution")
+    sources = [s for s in os.environ.get("PREPARE_SOURCES", ",".join(pdf_sources)).split(",") if s]
+    unready = sorted(set(sources) - set(pdf_sources))
+    if unready:
+        raise SystemExit(f"no review-document reader yet for {', '.join(unready)}")
+    items = json.loads(store.get("state/gh/sync-ledger.json"))["items"]
+    # Each stored file once, before the files are shared out (rwanda.one_per_file), as for Nigeria.
+    stored = rwanda.one_per_file(
+        items, sorted(i for i, r in items.items() if r.get("stored") and r.get("source") in sources)
+    )
+    mine = share(stored, task, tasks)
+    if os.environ.get("PREPARE_LIMIT"):  # a trial: the first few of this task's share
+        mine = mine[: int(os.environ["PREPARE_LIMIT"])]
+    print(f"task {task + 1} of {tasks}: {len(mine)} of {len(stored)} stored files", flush=True)
+
+    def log(message: str) -> None:
+        print(message, flush=True)
+
+    collection = gh_documents.BucketCollection(store, prefix=f"{collections()}/gh/")
+    counts: dict = {
+        "files": len(mine),
+        "pdf": gh_documents.prepare_pdfs(store, items, mine, collection, log=log),
+    }
+    if last_to_finish(store, "gh", task, tasks):
+        counts["manifest"] = collection.save_manifest(log=log)
+    return counts
+
+
 def write_audit(store, country: str, task: int, tasks: int, payload: dict, kind: str = "lines") -> str:
     """One task's accounts (kind "lines", or "details": workbench.details_audit), in the bucket beside
     the country's other work."""
@@ -287,8 +322,14 @@ def rebuild_manifest(store, country: str) -> dict:
         from ingestion import nicn
 
         nicn.BucketCollection(store, prefix=prefix).save_manifest()
-    else:
+    elif country == "gh":
+        from ingestion.countries.gh import documents as gh_documents
+
+        gh_documents.BucketCollection(store, prefix=prefix).save_manifest()
+    elif country == "rw":
         rwanda.BucketCollection(store, prefix=prefix).save_manifest(rwanda.new_manifest())
+    else:
+        raise SystemExit(f"no manifest builder for {country}")
     return {"rebuilt": f"{prefix}manifest.json"}
 
 
@@ -332,6 +373,13 @@ def main() -> int:
             return 0
         print(json.dumps(prepare_nigeria(store, task, tasks)), flush=True)
         return 0
+    if country == "gh":
+        if audit:
+            raise SystemExit("no line audit for gh yet")
+        print(json.dumps(prepare_ghana(store, task, tasks)), flush=True)
+        return 0
+    if country != "rw":  # every country has its own branch: none falls through to Rwanda's preparation
+        raise SystemExit(f"no preparation for {country} in this job")
     with tempfile.TemporaryDirectory() as scratch:
         rwanda.STAGING = Path(scratch)
         fetch_state(store, rwanda.STAGING)

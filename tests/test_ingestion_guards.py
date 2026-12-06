@@ -58,10 +58,10 @@ def test_a_survey_is_its_own_stage():
     assert registry.require("gh", "survey") == "gh"
     with pytest.raises(registry.NotEnabled, match="survey is not enabled for rw"):
         registry.require("rw", "survey")
-    # Read, not prepared: Ghana and South Africa have no preparation built yet.
-    for country in ("gh", "za"):
-        with pytest.raises(registry.NotEnabled, match=f"prepare is not enabled for {country}"):
-            registry.require(country, "prepare")
+    # Ghana is prepared since 2026-12-06; South Africa's preparation is not built yet.
+    assert registry.require("gh", "prepare") == "gh"
+    with pytest.raises(registry.NotEnabled, match="prepare is not enabled for za"):
+        registry.require("za", "prepare")
 
 
 def test_the_registry_check_command_answers_by_exit_status(capsys):
@@ -209,3 +209,28 @@ def test_the_central_bank_is_held_and_never_catalogued_or_fetched_by_default(tmp
     )
     nigeria.main(["catalogue", "all", "--force"])
     assert "cbn" not in caught and caught  # every other source due, the held one left out
+
+
+def test_ghana_is_prepared_by_its_own_module_never_by_rwandas(job, monkeypatch):
+    prepare_job, store = job
+    sha = "a" * 64
+    item = {
+        "source": "parliament-repository",
+        "type": "act",
+        "sha256": sha,
+        "url": "https://example.gh/a.pdf",
+        "stored": f"gs://b/sources/gh/parliament-repository/{sha}.pdf",
+        "listed": {"title": "Widget Act, 2020", "number": "Act 1038", "year": 2020},
+    }
+    store.objects["state/gh/sync-ledger.json"] = json.dumps({"items": {"r:1": item}}).encode()
+    page = {"page": 1, "nodes": [{"kind": "paragraph", "text": "words", "page": 1}], "text": "words"}
+    reading = {"sha256": sha, "version": {}, "pages": [{**page, "tables": [], "furniture": []}]}
+    store.objects[f"readings/gh/docai/{sha}.json"] = json.dumps(reading).encode()
+    monkeypatch.setenv("PREPARE_COUNTRY", "gh")
+    monkeypatch.setenv("PREPARE_COLLECTIONS", "collections-x")
+    from ingestion import rwanda
+
+    monkeypatch.setattr(rwanda, "prepare_selection", lambda *a, **k: pytest.fail("Rwanda's preparation ran"))
+    assert prepare_job.main() == 0
+    manifest = json.loads(store.objects["collections-x/gh/manifest.json"])
+    assert [d["id"] for d in manifest["documents"]] == ["gh-act-1038-2020"]

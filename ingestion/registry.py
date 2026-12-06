@@ -34,7 +34,9 @@ COUNTRIES: dict[str, frozenset[str]] = {
     # private bucket; 2026-12-06, "Yes, run the survey": pages and text layers measured, nothing
     # billed; 2026-12-06, "Yes, approve the $819 budget": the Layout Parser and OCR on every page of
     # their wave 1 files (gh 17,342 pages, za 53,915). Preparation is not built for them.
-    "gh": frozenset({"catalogue", "fetch", "survey", "read"}),
+    # 2026-12-06, "Yes, start Ghana's preparation after the switch": its PDFs into review collections
+    # (ingestion.countries.gh.documents), into new folders only, as every preparation.
+    "gh": frozenset({"catalogue", "fetch", "survey", "read", "prepare"}),
     "za": frozenset({"catalogue", "fetch", "survey", "read"}),
 }
 
