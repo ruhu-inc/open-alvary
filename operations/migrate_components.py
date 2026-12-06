@@ -45,6 +45,16 @@ KNOWN_OVERWRITTEN_RW_WORKS = (
     "rw-law-049-2026",
 )
 
+# Works whose history would restore values the owner chose not to put back (2026-12-06): every value
+# before the annex save is the French text's ("Loi n° …"), so reviewers enter the main law's Details
+# from the printed page instead, as for the works with no clean history. Their fields are reported as
+# left for a person and `--apply` never sets them back.
+LEFT_FOR_REVIEWERS = (
+    "rw-law-022-2026-2026-05-11",
+    "rw-law-031-2024",
+    "rw-law-031-2025",
+)
+
 _NICN_DUP_RE = re.compile(r"^(ng-nicn-.+-\d{4}-\d\d-\d\d)-r(\d+)$")
 _TITLE_FIELDS = ("identity.title", "identity.full_title", "identity.number.printed")
 _PAGES = "publication.pages"
@@ -197,6 +207,16 @@ def plan_restore(history: list[dict], annex_pages: set[str]) -> dict:
     }
 
 
+def _work_plan(history: list[dict], annex_pages: set[str], work_id: str) -> dict:
+    """`plan_restore`, with a work the owner left for reviewers setting nothing back: what it would have
+    restored is left for a person instead."""
+    plan = plan_restore(history, annex_pages)
+    if work_id in LEFT_FOR_REVIEWERS and plan["restore"]:
+        plan["manual"] = sorted({*plan["manual"], *plan["restore"]})
+        plan["restore"] = {}
+    return plan
+
+
 def restored_details(details: dict, restore: dict[str, object]) -> dict:
     """`details` with only the fields in `restore` set back; every other field is kept as it is."""
     merged = dict(details)
@@ -314,7 +334,7 @@ def analyze_migration(
             history = _read_detail_history(engine, work_id)
             if not history:
                 continue
-            plan = plan_restore(history, annex_pages.get(work_id, set()))
+            plan = _work_plan(history, annex_pages.get(work_id, set()), work_id)
             if not (plan["restore"] or plan["corrected_since"] or plan["manual"]):
                 continue
             latest = history[0]
@@ -338,6 +358,7 @@ def analyze_migration(
                 {
                     "work_id": work_id,
                     "in_known_14": work_id in KNOWN_OVERWRITTEN_RW_WORKS,
+                    "left_for_reviewers_by_owner": work_id in LEFT_FOR_REVIEWERS,
                     "current_revision": latest["revision"],
                     "overwritten_in_revisions": plan["overwritten_in"],
                     "overwritten_fields": sorted(
@@ -387,7 +408,7 @@ def apply_migration(store: Store, report: dict, *, actor: str, docs: list[dict] 
                 f"{work_id}'s details are at revision {history[0]['revision']}, not the report's "
                 f"{item['current_revision']}: run the dry run again and have it read before applying"
             )
-        plan = plan_restore(history, annex_pages.get(work_id, set()))
+        plan = _work_plan(history, annex_pages.get(work_id, set()), work_id)
         if not plan["restore"]:
             continue
         latest = history[0]

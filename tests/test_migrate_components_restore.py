@@ -105,6 +105,20 @@ def test_the_report_names_approvals_a_restore_makes_stale(tmp_path):
     assert item["approvals_made_stale"] == [MAIN["id"]]
 
 
+def test_a_work_the_owner_left_for_reviewers_is_never_set_back(tmp_path, monkeypatch):
+    monkeypatch.setattr(mig, "LEFT_FOR_REVIEWERS", (WORK,))
+    overwritten = {**CLEAN, "identity.title": "Annex to Law n° 016/2024", "publication.pages": "59–97"}
+    store = _store(tmp_path, CLEAN, overwritten)
+    [item] = _report(store)["overwritten_works"]
+    assert item["restore"] == {} and item["left_for_reviewers_by_owner"]
+    assert item["left_for_a_person"] == ["identity.title", "publication.pages"]
+    assert (
+        mig.apply_migration(store, _report(store), actor="owner@example.org", docs=DOCS)["restored_works"]
+        == []
+    )
+    assert store.latest_details(WORK)["details"]["identity.title"] == "Annex to Law n° 016/2024"
+
+
 def test_a_save_made_after_the_report_stops_the_restore(tmp_path):
     store = _store(tmp_path, CLEAN, {**CLEAN, "identity.title": "Annex to Law n° 016/2024"})
     report = _report(store)
