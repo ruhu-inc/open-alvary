@@ -82,6 +82,7 @@ def test_an_unknown_type_is_refused():
 def test_the_fetch_work_list_needs_the_owners_approval_and_fetch_enabled(tmp_path, monkeypatch):
     c = country(tmp_path, lists_two)
     engine.catalogue(c, "acts", client=Client(), log=lambda m: None)
+    monkeypatch.setitem(registry.COUNTRIES, "gh", frozenset({"catalogue"}))
     with pytest.raises(registry.NotEnabled, match="fetch is not enabled for gh"):
         engine.fetch_worklist(c, {"approved_by": "owner", "basis": "chat 2026-12-05"})
     monkeypatch.setitem(registry.COUNTRIES, "gh", frozenset({"catalogue", "fetch"}))
