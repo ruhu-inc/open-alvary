@@ -329,6 +329,12 @@ function Status({ view }: { view: View }) {
   }>(view, "relations");
   return (
     <Panel title="Status and related documents">
+      {/* Owner, 2026-12-06: reviewers should not take the preview for the public page. */}
+      <p className="doc-panel-note">
+        Preview only: the public page shows the legal status alone for now. The
+        date checked, the status note and the notes on related laws are kept for
+        review until they are published.
+      </p>
       <Details view={view} fields={fields} />
       {untracked(view) ? (
         <p className="doc-panel-note">{JUDGMENT_NOTE}</p>

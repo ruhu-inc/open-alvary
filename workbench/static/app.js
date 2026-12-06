@@ -1769,8 +1769,21 @@ async function detailsView(actId) {
         field.choices.map((c) => el("option", { value: c.value, text: c.label })));
       input.value = value || "";
     } else if (field.kind === "long") {
-      input = el("textarea", { rows: field.key === "summary" ? 4 : 2, on: { input: () => set(input.value), change: () => set(input.value) } });
-      input.value = value || "";
+      // The Status note holds the whole status research (status.md: five parts, often 500–1,000 characters)
+      // and the Summary a paragraph: each has a box of its own width that grows with the text (owner,
+      // 2026-12-06). Other long fields keep two rows.
+      const area = el("textarea", { rows: LONG_ROWS[field.key] || 2, maxlength: LONG_LIMIT[field.key] || null });
+      const count = LONG_LIMIT[field.key] ? el("div", { class: "muted small counter" }) : null;
+      const sized = () => {
+        if (LONG_ROWS[field.key] && area.style && area.scrollHeight) { area.style.height = "auto"; area.style.height = `${area.scrollHeight + 2}px`; }
+        if (count) count.textContent = `${area.value.length.toLocaleString()} / ${LONG_LIMIT[field.key].toLocaleString()} characters`;
+      };
+      area.addEventListener("input", () => { set(area.value); sized(); });
+      area.addEventListener("change", () => set(area.value));
+      area.value = value || "";
+      if (field.key === "status.note") area.placeholder = STATUS_NOTE_PLACEHOLDER;
+      input = count ? el("div", { class: "long-input" }, area, count) : area;
+      if (typeof requestAnimationFrame === "function") requestAnimationFrame(sized); else sized();
     } else if (field.kind === "list") {
       input = el("input", { type: "text", placeholder: "Separate with commas", on: { input: () => set(input.value.split(",").map((x) => x.trim()).filter(Boolean)), change: () => set(input.value.split(",").map((x) => x.trim()).filter(Boolean)) } });
       input.value = (value || []).join(", ");
@@ -1785,9 +1798,9 @@ async function detailsView(actId) {
       input = el("input", { type, inputmode: field.kind === "year" ? "numeric" : undefined, on: { input: () => set(input.value), change: () => set(input.value) } });
       input.value = value || "";
     }
-    if (!canEdit) input.setAttribute("disabled", "");
+    if (!canEdit) (input.tagName === "DIV" && input.querySelector("textarea") ? input.querySelector("textarea") : input).setAttribute("disabled", "");
     const why = el("select", { class: "absent", title: "Why this detail is not given", disabled: !canEdit,
-      on: { change: () => { if (why.value) { absent[field.key] = why.value; delete values[field.key]; if (input.tagName !== "DIV") input.value = ""; } else delete absent[field.key]; touched(); } } },
+      on: { change: () => { if (why.value) { absent[field.key] = why.value; delete values[field.key]; if (input.tagName !== "DIV") input.value = ""; else if (input.classList.contains("long-input")) input.querySelector("textarea").value = ""; } else delete absent[field.key]; touched(); } } },
       el("option", { value: "", text: "given" }), Object.entries(standard.absent).map(([k, label]) => el("option", { value: k, text: label })));
     why.value = absent[field.key] || "";
     const hint = field.kind === "rows" ? null : suggestions[field.key];
@@ -1823,7 +1836,8 @@ async function detailsView(actId) {
     const accounted = (field.required || field.accountable) && !field.essential;
     // Related documents hold titles, which are long: where the row's last column would be empty, they take it.
     const wide = field.kind === "relations" && !accounted && !field.essential;
-    const line = el("div", { class: wide ? "detail-row wide" : "detail-row", "data-key": field.key },
+    const stacked = Boolean(LONG_ROWS[field.key]);
+    const line = el("div", { class: stacked ? "detail-row stacked" : wide ? "detail-row wide" : "detail-row", "data-key": field.key },
       el("label", {}, field.label, field.required ? null : el("span", { class: "muted", text: " (optional)" })),
       el("div", { class: "detail-input" }, input, field.help ? el("div", { class: "muted small", text: field.help }) : null, note),
       wide ? null : accounted ? why : el("span", { class: "muted small", text: field.essential ? "must be given" : "" }));
@@ -2097,6 +2111,11 @@ function subjectsEditor(choices, list, onChange, canEdit) {
   return box;
 }
 
+// Long Details fields drawn across the whole pane, with their rows and limits (record_view: status.note 4,000).
+const LONG_ROWS = { "status.note": 8, "text.summary.text": 4 };
+const LONG_LIMIT = { "status.note": 4000 };
+const STATUS_NOTE_PLACEHOLDER = "What each source said (the official list, the Gazette, the amending laws), with dates; the laws that amend it and the sections they change; whether the text here includes those changes; and how far the search reached.";
+
 function relationsEditor(standard, links, onChange, related = {}) {
   const box = el("div", { class: "relations" });
   const draw = () => {
@@ -2106,14 +2125,19 @@ function relationsEditor(standard, links, onChange, related = {}) {
         kind.value = link.kind;
         const target = el("input", { type: "text", class: "target", placeholder: "Title or citation of the other law", "aria-label": "Title or citation of the other law", value: link.target || "", on: { input: () => { link.target = target.value; onChange(links); } } });
         const id = el("input", { type: "text", class: "id", placeholder: "Catalogue id, if known", "aria-label": "Catalogue id of the other law, if known", title: "The other document's id in the catalogue. Leave it empty if you do not have it: a title does not go here.", value: link.target_id || "", on: { input: () => { if (id.value) link.target_id = id.value; else delete link.target_id; onChange(links); } } });
-        const note = el("input", { type: "text", class: "note", placeholder: "Note (optional)", "aria-label": "Note on this link", value: link.note || "", on: { input: () => { if (note.value) link.note = note.value; else delete link.note; onChange(links); } } });
+        const noteCount = el("span", { class: "muted small", text: `${(link.note || "").length} / 300` });
+        // Where the sections an amending law changes are written ("ss. 2, 21 and 44; inserts s. 41A"):
+        // a box of its own line, as wide as the row (owner, 2026-12-06).
+        const note = el("textarea", { class: "note", rows: 2, maxlength: 300, placeholder: "Note (optional): for an amending law, the sections it changes (ss. 2, 21 and 44; inserts s. 41A)", "aria-label": "Note on this link", on: { input: () => { if (note.value) link.note = note.value; else delete link.note; noteCount.textContent = `${note.value.length} / 300`; onChange(links); } } });
+        note.value = link.note || "";
         const other = related[link.target_id];  // the other law, if the workbench holds it
         // Two lines a row: the title has a line to itself beside the kind, so no window width leaves it
         // without room. On one line it had none between about 1,200 and 2,100 px, and titles were typed
         // into the id box (owner's screenshot, 2026-11-17).
         return el("div", { class: "relation" },
           el("div", { class: "relation-line" }, kind, target),
-          el("div", { class: "relation-line" }, id, note,
+          el("div", { class: "relation-line relation-note" }, note, noteCount),
+          el("div", { class: "relation-line" }, id,
             el("span", { class: "relation-actions" },
               other ? el("a", { href: `#/doc/${encodeURIComponent(other)}/details`, text: "Open", title: "Open the other law's details" }) : null,
               el("button", { class: "small", text: "Remove", on: { click: () => { links.splice(i, 1); onChange(links); draw(); } } }))));
@@ -2439,12 +2463,15 @@ function provisionPicker(provisions, chosen, onChange) {
   const picked = new Set(chosen);
   const filter = el("input", { type: "search", placeholder: "Filter provisions" });
   const list = el("div", { class: "picker" });
+  let all = false;  // a long law's provisions beyond the first 400 are drawn on asking (owner, 2026-12-06)
   const draw = () => {
     const words = filter.value.toLowerCase();
-    list.replaceChildren(...provisions.filter((p) => !words || `${p.locator} ${p.label} ${p.heading}`.toLowerCase().includes(words)).slice(0, 400).map((p) => {
+    const shown = provisions.filter((p) => !words || `${p.locator} ${p.label} ${p.heading}`.toLowerCase().includes(words));
+    const more = !all && shown.length > 400 ? el("button", { class: "small", text: `Show all ${shown.length} provisions`, on: { click: () => { all = true; draw(); } } }) : null;
+    list.replaceChildren(...(all ? shown : shown.slice(0, 400)).map((p) => {
       const box = el("input", { type: "checkbox", checked: picked.has(p.locator), on: { change: () => { if (box.checked) picked.add(p.locator); else picked.delete(p.locator); onChange([...picked]); } } });
       return el("label", { class: "picker-row" }, box, el("code", { text: p.locator }), el("span", { class: "muted", text: ` ${p.label} ${p.heading}`.trimEnd() }));
-    }));
+    }), ...(more ? [more] : []));
   };
   filter.addEventListener("input", draw);
   draw();
@@ -2513,12 +2540,24 @@ async function eventsView(actId) {
     anchor.addEventListener("change", touched);
     const quote = el("textarea", { rows: 3, value: evidence.quote || "", placeholder: "The words that say so", on: { input: touched } });
     const url = el("input", { type: "url", value: evidence.url || "", on: { input: touched } });
+    // The law that makes the change (asserting work). Empty means this law, as before; an amendment recorded
+    // on the amended law names the amending law here, so the record no longer says the law amends itself.
+    const asserting = el("input", { type: "text", value: e.asserting_work && e.asserting_work !== data.work ? e.asserting_work : "", placeholder: "empty: this law; else the amending law's record id", on: { input: () => { touched(); drawAnchor(); } } });
+    const typedAnchor = el("input", { type: "text", value: evidence.locator || "", placeholder: "its provision, as a locator (sec_3)", on: { input: touched } });
+    const anchorBox = el("div", { class: "editor-field" });
+    const drawAnchor = () => {
+      const other = asserting.value.trim() && asserting.value.trim() !== data.work;
+      anchorBox.replaceChildren(el("span", { class: "editor-label", text: other ? "Evidence: the amending law's provision that says so" : "Evidence: the provision that says so" }),
+        ...(other ? [typedAnchor] : [anchor, showAnchor]));
+    };
+    drawAnchor();
     const supersedes = el("input", { type: "text", value: e.supersedes || "", placeholder: "evt_… (optional)", on: { input: touched } });
     const comment = el("textarea", { rows: 1, placeholder: "Note for the record (optional)" });
+    const otherLaw = () => asserting.value.trim() && asserting.value.trim() !== data.work;
     const read = () => ({
-      type: type.value, affected_work: affected.value.trim() || null, scope: scope.value, locators: scope.value === "explicit_nodes" ? locators : [],
+      type: type.value, affected_work: affected.value.trim() || null, asserting_work: asserting.value.trim() || data.work, scope: scope.value, locators: scope.value === "explicit_nodes" ? locators : [],
       date_from: optional(from.value), date_to: optional(to.value), precision: precision.value, conditions: optional(conditions.value.trim()),
-      evidence: { url: optional(url.value.trim()), locator: optional(anchor.value), quote: optional(quote.value.trim()) }, supersedes: optional(supersedes.value.trim()),
+      evidence: { url: optional(url.value.trim()), locator: optional(otherLaw() ? typedAnchor.value.trim() : anchor.value), quote: optional(quote.value.trim()) }, supersedes: optional(supersedes.value.trim()),
     });
     const send = async (status) => {
       if (status === "rejected" && !confirm("Reject this event? It stays in the record and is never exported.")) return;
@@ -2540,14 +2579,13 @@ async function eventsView(actId) {
       el("div", { class: "editor-grid" },
         field("Event", type),
         field("Affected law", affected, affected.value === data.work ? "this law" : "a record id, as published"),
+        field("Law that makes the change", asserting, "empty: this law"),
         field("Scope", scope),
         field("From", from), field("Until (optional)", to), field("Precision of the date", precision)),
       scopeBox,
       field("Condition", conditions),
-      el("div", { class: "editor-grid" },
-        el("div", { class: "editor-field" }, el("span", { class: "editor-label", text: "Evidence: the provision that says so" }), anchor, showAnchor),
-        field("Address of the text", url),
-        field("Corrects a published event", supersedes)),
+      field("Address of the text that says so", url),
+      el("div", { class: "editor-grid" }, anchorBox, field("Corrects a published event", supersedes)),
       field("Its words", quote),
       comment,
       el("p", { class: "editor-actions" },
@@ -2610,8 +2648,8 @@ async function instructionsView(actId) {
     const firstNote = (units[0] && units[0].notes && units[0].notes[0]) || "";
     const text = el("textarea", { rows: 4, value: initial, placeholder: "The new text, one paragraph per line (“5A. A loan may be deferred.”)", on: { input: touched } });
     const note = el("input", { type: "text", value: firstNote, placeholder: "Margin note of the first paragraph (optional)", on: { input: touched } });
-    const remove = el("input", { type: "text", value: i.words_delete || "", on: { input: touched } });
-    const add = el("input", { type: "text", value: i.words_insert || "", on: { input: touched } });
+    const remove = el("textarea", { rows: 3, value: i.words_delete || "", on: { input: touched } });
+    const add = el("textarea", { rows: 3, value: i.words_insert || "", on: { input: touched } });
     const times = el("input", { type: "number", min: "1", max: "100", value: String(i.occurrences || 1), on: { input: touched } });
     const labelFrom = el("input", { type: "text", value: i.label_from || "", placeholder: "5.", on: { input: touched } });
     const labelTo = el("input", { type: "text", value: i.label_to || "", placeholder: "6.", on: { input: touched } });
@@ -2621,7 +2659,7 @@ async function instructionsView(actId) {
     const citation = el("input", { type: "text", value: amending.citation || "", placeholder: "Example (Amendment) Act, 2024, s. 1", on: { input: touched } });
     const comment = el("textarea", { rows: 1, placeholder: "Note for the record (optional)" });
     const newText = el("div", { class: "editor-grid wide" }, field("New text", text), field("Margin note", note));
-    const words = el("div", { class: "editor-grid" }, field("Words to delete", remove), field("Words to insert (empty: delete only)", add), field("Times they occur", times));
+    const words = el("div", {}, el("div", { class: "editor-grid wide-pair" }, field("Words to delete", remove), field("Words to insert (empty: delete only)", add)), el("div", { class: "editor-grid" }, field("Times they occur", times)));
     const numbers = el("div", { class: "editor-grid" }, field("Number from", labelFrom), field("Number to", labelTo));
     const where = field("Insert", position);
     const show = () => {

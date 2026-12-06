@@ -144,6 +144,26 @@ def test_an_event_added_by_hand_defaults_to_this_work_and_names_only_its_provisi
     assert save_event(approver, {"type": "commenced"}, event_id="evt_not-a-uuid").status_code == 422
 
 
+def test_an_amendment_recorded_on_the_amended_law_names_the_law_that_makes_it(world):
+    """Owner, 2026-12-06: the events form gained "Law that makes the change". Recorded on the amended law,
+    the event names the amending law, and its evidence is that law's provision, not one of this law's."""
+    approver = signed_in(world, "approver@example.org")
+    made = save_event(approver, {
+        "type": "amended", "scope": "explicit_nodes", "locators": ["sec_1"], "date_from": "2024-06-12",
+        "asserting_work": "ng-finance-act-2024", "evidence": {"locator": "sec_3", "quote": "Section 1 is substituted"},
+    })  # fmt: skip
+    assert made.status_code == 200, made.text
+    [shown] = listed(approver)["events"]
+    assert (
+        shown["event"]["asserting_work"] == "ng-finance-act-2024" and shown["event"]["affected_work"] == ACT
+    )
+    assert (
+        shown["event"]["evidence"]["locator"] == "sec_3"
+    )  # the amending law's, not checked against this text
+    own = save_event(approver, {"type": "amended", "scope": "whole", "evidence": {"locator": "sec_99"}})
+    assert own.status_code == 422 and "sec_99" in own.json()["message"]  # this law's own provision still is
+
+
 # --- amendment instructions -------------------------------------------------------------------------
 
 INSTRUCTION = {
