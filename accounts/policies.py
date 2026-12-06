@@ -4,16 +4,16 @@ NOTICE_DAYS before a new version takes effect (terms of service, "Changes"), wit
 python -m accounts.operator --operator <you> terms-notice VERSION --effective DATE --reason R."""
 
 CURRENT = {
-    "terms": "2026-12-05",
-    "acceptable_use": "2026-12-05",
-    "privacy": "2026-12-05",
+    "terms": "2026-12-06",
+    "acceptable_use": "2026-12-06",
+    "privacy": "2026-12-06",
 }
 PATHS = {"terms": "/terms", "acceptable_use": "/acceptable-use", "privacy": "/privacy"}
 NOTICE_DAYS = 30
 
 # What each version changes, as the owner approved it, for the notice emailed to owners.
 CHANGES = {
-    "2026-12-05": (
+    "2026-12-06": (
         "- Privacy notice: readers of the website can report a problem with a record. We keep the reason they"
         " pick and, if they chose a part of the text, the words and where they are; the words must come from"
         " the law's text, so a report can't carry anything typed. If they choose the law that changed a record,"

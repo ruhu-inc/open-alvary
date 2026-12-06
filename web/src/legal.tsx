@@ -5,7 +5,7 @@
 import React from "react";
 import { Link, PageTitle } from "./site";
 
-export const LEGAL_VERSION = "2026-12-05";
+export const LEGAL_VERSION = "2026-12-06";
 // Approved by the owner on 2026-10-16 (terms, acceptable use, privacy, and the security page's
 // disclosure terms); version 2026-10-18 (data a day in the terms, no request logs for the API and MCP
 // in the privacy notice) approved on 2026-10-18; version 2026-10-21 (no query strings in website request
@@ -22,9 +22,9 @@ export const LEGAL_VERSION = "2026-12-05";
 // reader's computer, the searches Ask AI sends, and the call log, in the privacy notice; the tools without
 // a count in the acceptable use policy) approved on 2026-11-29; version 2026-11-30 (Law check's example
 // questions answered by Gemini in Google's cloud, with reCAPTCHA, outside the EEA, UK and Switzerland,
-// in the privacy notice) approved on 2026-11-29; version 2026-12-05 (reader reports, citation copies counted,
+// in the privacy notice) approved on 2026-11-29; version 2026-12-06 (reader reports, citation copies counted,
 // and what best describes a developer and where they work, in the privacy notice; wording approved by the
-// owner on 2026-12-05). A new version starts as a draft again: set this to false
+// owner on 2026-12-05, dated the day it took effect). A new version starts as a draft again: set this to false
 // until it is approved.
 const APPROVED = true;
 const TO_CONFIRM: string[] = [];
