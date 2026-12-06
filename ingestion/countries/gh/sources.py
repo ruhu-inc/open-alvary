@@ -2,7 +2,11 @@
 the owner approved for cataloguing on 2026-12-05 ("continue with Ghana and South Africa"): listings only.
 Fetching their files and billed reading wait for a separate approval (ingestion/registry.py enables gh
 for "catalogue" alone). Each source records where its listing is, what robots.txt and the site's terms
-say (quoted from the survey), and its cadence."""
+say (quoted from the survey), and its cadence.
+
+Wave 2 (PURC, the Energy Commission, the Petroleum Commission and NIC): the owner, 2026-12-06, "Yes,
+catalogue both": listings only. Fetching their files waits for a separate approval of its own (the wave 1
+fetch approval does not cover them)."""
 
 TYPES = (
     "act",
@@ -19,6 +23,7 @@ TYPES = (
     "circular",
     "notice",
     "code",
+    "order",  # a regulator's order (PURC's regulatory orders)
     "compilation",  # a regulator's volume of several laws (the Bank of Ghana's "Banking & Financial Laws")
 )
 
@@ -234,6 +239,110 @@ SOURCES: dict[str, dict] = {
             "regulations": "https://www.mincom.gov.gh/regulations/",
         },
     },
+    "purc": {
+        "name": "Public Utilities Regulatory Commission: regulatory framework (Acts, L.I.s, orders, guidelines)",
+        "publisher": "Public Utilities Regulatory Commission",
+        "url": "https://www.purc.com.gh/categ/regulatory-framework/subcategories/legislative-instruments",
+        "kinds": ["act", "legislative_instrument", "regulation", "rules", "order", "guideline"],
+        "listing": "The regulatory framework pages: Legislative Instruments, Regulatory Orders and Guidelines, "
+        "and a page per Act named in their menu (each a list of titled links to /attachment/ files). The "
+        "menu's bill and procurement-templates pages are left out; compliance updates on an order, a "
+        "utility's response to one, reporting formats and application forms are rejected.",
+        "robots": "Disallows /cgi-bin/, /tmp/, /junk/ only.",
+        "terms": '"© Copyright PURC (Ghana), All Rights Reserved" (footer only)',
+        "wave": 2,
+        "hosts": ["www.purc.com.gh"],
+        "file_hosts": ["www.purc.com.gh", "purc.com.gh"],
+        "cadence": "monthly",
+        "fetch": False,  # wave 2: its fetch waits for the owner's approval
+        "pages": {
+            "legislative instruments": "https://www.purc.com.gh/categ/regulatory-framework/subcategories/"
+            "legislative-instruments",
+            "regulatory orders": "https://www.purc.com.gh/categ/regulatory-framework/subcategories/regulatory-orders",
+            "guidelines": "https://www.purc.com.gh/categ/regulatory-framework/subcategories/guidelines",
+        },
+    },
+    "energycom": {
+        "name": "Energy Commission: Acts, regulatory instruments, codes and guidelines",
+        "publisher": "Energy Commission",
+        "url": "https://www.energycom.gov.gh/index.php/regulation/acts",
+        "kinds": ["act", "legislative_instrument", "regulation", "rules", "code", "guideline"],
+        "listing": "The Regulation menu's pages (Joomla Phoca Download categories): each file box's title, "
+        "file name, size and date as listed, and its ?download= link; a category's later pages through its "
+        "own page links, and the sub-categories it links. Titles that are slugs ('LIs') give way to the "
+        "file's name. Reports, brochures, licence papers and lists are rejected; a file uploaded again "
+        "under the same name (on another page) is kept and marked reupload_of the first upload.",
+        "robots": "User-agent: * / Allow: /.",
+        "terms": '"© 2026 Energy Commission." (footer; its "Terms & Condition" page was not read)',
+        "wave": 2,
+        "hosts": ["www.energycom.gov.gh"],
+        "file_hosts": ["www.energycom.gov.gh", "energycom.gov.gh"],
+        "cadence": "monthly",
+        "fetch": False,  # wave 2: its fetch waits for the owner's approval
+        "pages": {
+            name: f"https://www.energycom.gov.gh/index.php/regulation/{slug}"
+            for name, slug in (
+                ("acts", "acts"),
+                ("regulatory instruments", "regulatory-instruments"),
+                ("codes", "codes-sub-codes"),
+                ("energy efficiency instruments", "energy-efficiency-ie"),
+                ("electricity instruments", "electricity-transmission-and-distribution"),
+                ("renewable energy instruments", "renewable-energy-if"),
+                ("natural gas instruments", "natural-gas-ie"),
+                ("energy efficiency", "energy-efficiency"),
+                ("electricity", "electricity-ie"),
+                ("natural gas", "natural-gas"),
+                ("local content", "local-content-and-local-participation"),
+                ("renewable energy", "renewable-li"),
+                ("accredited laboratories", "3rd-party-accredited-laboratories"),
+            )
+        },
+    },
+    "petrocom": {
+        "name": "Petroleum Commission: Laws & Regulations (Acts, L.I.s, guidelines)",
+        "publisher": "Petroleum Commission",
+        "url": "https://petrocom.gov.gh/laws-regulations/",
+        "kinds": ["act", "decree", "legislative_instrument", "regulation", "guideline"],
+        "listing": "The Laws & Regulations page's own record in the WordPress REST interface "
+        "(wp/v2/pages?slug=laws-regulations): its Acts, Regulations and Guidelines tabs of Download Manager "
+        "packages (title, size as listed, package page, ?wpdmdl= link without its refresh token); and the "
+        "media feed (wp/v2/media, PDFs, 100 a request, paged by x-wp-totalpages), whose older uploads of "
+        "the same texts are kept and marked: reupload_of the first upload of the same file name, "
+        "also_on_laws_page when the page lists the same instrument. Newsletters, outlook reports and "
+        "other publications in the media feed are rejected.",
+        "robots": "WordPress default: only /wp-admin/ disallowed (www redirects 301 to the bare domain).",
+        "terms": '"Copyright © 2026 Petroleum Commission, All rights reserved" (footer only)',
+        "wave": 2,
+        "hosts": ["petrocom.gov.gh", "www.petrocom.gov.gh"],
+        "file_hosts": ["petrocom.gov.gh"],
+        "cadence": "monthly",
+        "fetch": False,  # wave 2: its fetch waits for the owner's approval
+    },
+    "nic": {
+        "name": "National Insurance Commission: Insurance Act 2021, directives, guidelines, circulars, frameworks",
+        "publisher": "National Insurance Commission",
+        "url": "https://nic.gov.gh/regulation/guidelines",
+        "kinds": ["act", "directive", "guideline", "circular"],
+        "listing": "The Directives & Guidelines page is built by script from the site's Strapi data interface: "
+        "api.nic.gov.gh/api/regulatory-docs (populate=file, 100 a request, paged by its pageCount), read "
+        "directly, as the page reads it. Each document's type (Act, Directive, Guideline, Circular, "
+        "Framework), title, dates and file. Licence requirements, application, consent and fit-and-proper "
+        "forms and the fee schedule are rejected. Files are served through signed links whose token "
+        "expires; the address kept is the signed link without its token (a fetch needs a fresh link from "
+        "the feed), except the Insurance Act, whose public copy the Insurance Act page links.",
+        "robots": "User-agent: * / Allow: / (nic.gov.gh). api.nic.gov.gh: robots.txt read on 2026-12-06, no "
+        "rules. nicsws.blob.core.windows.net (the Act's file): robots.txt answers HTTP 400 (no restrictions).",
+        "terms": "Disclaimer: \"Where there is any conflict, the Commission's official records and published "
+        'documents prevail." (general information only; no reuse terms); footer "© 2026 National '
+        'Insurance Commission. All rights reserved."',
+        "wave": 2,
+        "hosts": ["nic.gov.gh", "api.nic.gov.gh"],
+        "file_hosts": ["api.nic.gov.gh", "nicsws.blob.core.windows.net"],
+        "cadence": "monthly",
+        "fetch": False,  # wave 2: its fetch waits for the owner's approval
+        "pages": {"insurance act": "https://nic.gov.gh/regulation/insurance-act"},
+    },
 }
+
 
 HTML_SOURCES = frozenset({"judicial-constitution"})  # their items are web pages, not files

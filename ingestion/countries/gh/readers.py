@@ -12,6 +12,7 @@ from ingestion.catalogue_engine import (
     _json,
     _ok,
     _soup,
+    _title_key,
     clean,
     file_name,
     fragment,
@@ -1034,6 +1035,591 @@ def mincom_item(found, link, page_name: str, page_url: str) -> None:
     )
 
 
+# --- wave 2 regulators: what a regulator's listing holds that is not a law ----------------------------
+
+# a publication by its first words ("Report on ...", "Update 4 on Compliance: ...", "Annual Reports")
+PUBLICATION_START = re.compile(
+    r"^(?:(?:18|19|20)\d\d\s+)?(?:(?:final|annual)\s+)?(?:reports?|update|response|enforcement of|newsletter"
+    r"|brochure|magazine)\b",
+    re.I,
+)
+# ... or anywhere in a title that names no kind of law of its own
+PUBLICATION_ANY = re.compile(
+    r"\bnewsletter\b|\bmagazine\b|\bbrochure\b|\bbusiness outlook\b|\bsuccess story\b|\baction plan\b"
+    r"|\bbaseline\b|\bmarket (?:performance|surveillance)\b|\bpolicy measures\b|\baccredited\b.*\blaborator"
+    r"|\bresponse to\b|\bupdate (?:\d+ )?on compliance\b|\breports?\.?$",
+    re.I,
+)
+FORM = re.compile(r"\bforms?\b|\breporting format\b|\btemplates?\b", re.I)
+MODEL_AGREEMENT = re.compile(r"\bmodel\b.*\bagreement\b", re.I)
+MANUAL = re.compile(r"\bmanual\b", re.I)
+LAW_KINDS = (*INSTRUMENTS, "constitution", "regulation", "rules", "directive", "guideline", "code", "order")
+MADE_LAW = (*INSTRUMENTS, "regulation", "rules")
+PUBLICATION = "a report, newsletter or other publication, not a law"
+
+
+def regulator_kind(
+    title: str, also: str | None = None, default: str | None = None
+) -> tuple[str | None, str | None, str | None, str | None]:
+    """(kind, number, mentioned, why_not): what a regulator's listing entry is by its title (and its file's
+    name, `also`), the listing's own kind (`default`) when the title names none; `why_not` when it is not
+    a law or a regulator's instrument at all (a report, a form, a model agreement, a bill)."""
+    plain = _plain(title)
+    kind, number, mentioned = classify(title, also)
+    if kind == "code" and MANUAL.search(plain):  # a manual is guidance, not a code
+        kind = "guideline"
+    if MODEL_AGREEMENT.search(plain):
+        return None, None, None, "a model agreement, not a law"
+    if PUBLICATION_START.search(plain) or (PUBLICATION_ANY.search(plain) and kind not in LAW_KINDS):
+        return None, None, None, PUBLICATION
+    if FORM.search(plain) and kind not in MADE_LAW:
+        return None, None, None, "a form, template or reporting format, not a law"
+    if kind == "bill":
+        return None, None, None, "a bill, not a law"
+    kind = kind or default
+    if kind is None:
+        return None, None, None, "the title names no kind of law"
+    return kind, number, mentioned, None
+
+
+def page_base(soup, url: str) -> str:
+    """What a page's relative links are relative to: its <base href> (PURC's pages say "../../"), or itself."""
+    base = soup.find("base", href=True)
+    return urljoin(url, base["href"]) if base is not None else url
+
+
+def mark_reuploads(items: list[dict], key, order) -> int:
+    """Items whose file is the same file uploaded again (the same `key`, e.g. its file's name), kept but
+    marked: each after the first (by `order`, its upload) gets listed["reupload_of"], the first's address."""
+    groups: dict[str, list[dict]] = {}
+    for item in items:
+        k = key(item)
+        if k:
+            groups.setdefault(k, []).append(item)
+    marked = 0
+    for members in groups.values():
+        members.sort(key=order)
+        for item in members[1:]:
+            item["listed"]["reupload_of"] = members[0]["url"]
+            marked += 1
+    return marked
+
+
+def _name_key(name: str | None) -> str | None:
+    """A file's name as its letters and digits, case and separators aside ('LI 1935.pdf' as 'li1935pdf')."""
+    return re.sub(r"[^a-z0-9]", "", (name or "").lower()) or None
+
+
+# --- Public Utilities Regulatory Commission --------------------------------------------------------
+
+PURC_HOSTS = {"www.purc.com.gh", "purc.com.gh"}
+PURC_MENU = re.compile(r"^/categ/regulatory-framework/subcategories/[a-z0-9-]+$")
+PURC_DEFAULTS = {
+    "legislative instruments": "legislative_instrument",
+    "regulatory orders": "order",
+    "guidelines": "guideline",
+}
+PURC_REFERENCE = re.compile(r"\bPURC\s*[A-Z]{2,5}\s*\d{6}\b")
+
+
+def read_purc(client, found, state: dict, log=print, budget=None) -> None:
+    pages = SOURCES["purc"]["pages"]
+    start = pages["legislative instruments"]
+    first = _soup(client.get(start))
+    listings = [(name, url, PURC_DEFAULTS[name]) for name, url in pages.items()]
+    known = set(pages.values())
+    for link in first.find_all("a", href=True):  # the regulatory framework menu: an Act per page
+        url = address(page_base(first, start), link["href"])
+        if not PURC_MENU.search(urlsplit(url).path) or url in known:
+            continue
+        known.add(url)
+        label = clean(link.get_text(" "))
+        kind = title_kind(label)
+        if kind == "act":
+            listings.append((label, url, "act"))
+        elif kind == "bill":
+            found.reject("a bill's page: bills are not catalogued", url=url, title=label)
+        else:
+            found.notes.append(f"regulatory framework page {label!r} ({url}) not read: not a law listing")
+    for name, url, default in listings:
+        soup = first if url == start else _soup(client.get(url))
+        body = soup.select_one("div.post-body")
+        links = body.find_all("a", href=True) if body is not None else []
+        if not links:
+            if default == "act":
+                listed = {"title": name, "number": classify(name)[1], "year": title_year(name)}
+                found.no_file("act", listed, "the Act's page links no file", listing_url=url)
+                continue
+            raise SourceStopped(f"no files linked at {url}: the page changed")
+        for link in links:
+            purc_item(found, client, link, name, url, page_base(soup, url), default)
+    found.cursor = {"pages": len(listings), "items": len(found.items)}
+
+
+def purc_item(found, client, link, page_name: str, page_url: str, base: str, default: str) -> None:
+    url = address(base, link["href"])
+    title = clean(link.get_text(" "))
+    why = on_path(url, PURC_HOSTS, r"^/attachment/[^/]+$") or sane_title(title) or document_or_reason(url)
+    kind, number, mentioned, not_law = regulator_kind(title, default=default)
+    if why or not_law:
+        found.reject(why or not_law, url=url, title=title, page=page_name)
+        return
+    if default == "act" and kind != "act":
+        kind, number = "act", None
+    elif default == "order":
+        kind = "order"  # an order names no other kind ("Regulatory Order to ECG (18-3-2024)")
+    dated = re.search(r"\((\d{1,2}-\d{1,2}-(?:19|20)\d\d)\)", title)
+    reference = PURC_REFERENCE.search(title)
+    date = dmy(dated.group(1)) if dated else None
+    found.add(
+        url,
+        kind,
+        {
+            "title": title,
+            "number": number,
+            "mentions": mentioned,
+            "reference": re.sub(r"\s+", "", reference.group(0)) if reference else None,
+            "year": title_year(re.sub(r"\(\d{1,2}-\d{1,2}-\d{4}\)", " ", title)) or year_in(date or ""),
+            "date": date,
+            "listing_note": "under review" if re.search(r"\(under review\)", title, re.I) else None,
+            "page": page_name,
+            "file_name": file_name(url),
+        },
+        raw=fragment(link.find_parent("h4") or link),
+        listing_url=page_url,
+        refused=refusal(client, url, "robots.txt of www.purc.com.gh disallows this file"),
+    )
+
+
+# --- Energy Commission (Joomla, Phoca Download) ----------------------------------------------------
+
+EC = "https://www.energycom.gov.gh"
+EC_HOSTS = {"www.energycom.gov.gh", "energycom.gov.gh"}
+EC_MENU = re.compile(r"^/index\.php/regulation/[a-z0-9-]+$")
+EC_CATEGORY = re.compile(r"^/index\.php/regulation/[a-z0-9-]+/category/\d+-[a-z0-9-]+$")
+EC_DOWNLOAD = r"^/index\.php/[a-z0-9/-]+\?download=\d+:[a-z0-9-]*$"
+EC_DEFAULTS = {"acts": "act", "codes": "code"}
+EC_GENERIC = re.compile(r"l\.?\s*i\.?s?|download|file", re.I)  # a slug, not a title ("LIs")
+EC_MOST_PAGES = 20  # of one category
+
+
+def _phoca_details(box) -> tuple[str | None, str | None]:
+    """A file box's size and date as listed: in its Details pop-up, or (a box with no link) in the box."""
+    values = []
+    details = box.select_one(".pd-button-details a")
+    if details is not None:
+        values = re.findall(r"pd-fl-m\\?'>([^<]+)<", details.get("onmouseover") or "")
+    if not values:
+        values = [clean(v.get_text(" ")) for v in box.select(".pd-fl-m")]
+    values = [clean(v) for v in values] + [None, None]
+    return values[0], values[1]
+
+
+def read_energycom(client, found, state: dict, log=print, budget=None) -> None:
+    pages = SOURCES["energycom"]["pages"]
+    queue = [(name, url, True) for name, url in pages.items()]
+    seen, categories, menu_noted, read = set(), set(), False, 0
+    failures = Failures()
+    while queue:
+        name, url, own = queue.pop(0)
+        if url in seen:
+            continue
+        seen.add(url)
+        page_url, page = url, 0
+        while page_url and page < EC_MOST_PAGES:
+            answer = client.get(page_url)
+            read += 1
+            page += 1
+            if answer.status != 200 and not own:  # a sub-category the pages link: noted, not a stop
+                found.reject(f"HTTP {answer.status}", url=page_url, page=name)
+                failures.failed(f"HTTP {answer.status} at {page_url}")
+                break
+            soup = _soup(answer)
+            failures.ok()
+            if not menu_noted:  # pages of the Regulation menu this reader does not know
+                menu_noted = True
+                menu = {
+                    address(EC, a["href"]) for a in soup.find_all("a", href=True) if EC_MENU.search(a["href"])
+                }
+                for other in sorted(menu - set(pages.values())):
+                    found.notes.append(f"Regulation menu page {other} not read: not in the source's pages")
+            boxes = soup.select("div.pd-filebox")
+            if not boxes and name in ("acts", "regulatory instruments", "codes"):
+                raise SourceStopped(f"no file boxes at {page_url}: the page changed")
+            for box in boxes:
+                energycom_item(found, client, box, name, page_url)
+            for link in soup.find_all("a", href=True):  # the sub-categories a category links, once each
+                sub = urlsplit(address(page_url, link["href"]))
+                category = re.search(r"/category/(\d+)-", sub.path)
+                if EC_CATEGORY.search(sub.path) and not sub.query and category[1] not in categories:
+                    categories.add(category[1])
+                    label = clean(link.get_text(" ")) or "sub-category"
+                    queue.append((f"{name}: {label}", sub.geturl(), False))
+            following = soup.select_one("#pg-pagination a.pagenav[title=Next]")
+            page_url = address(page_url, following["href"]) if following is not None else None
+        if page_url and page >= EC_MOST_PAGES:
+            found.complete = False
+            found.notes.append(f"{name}: more than {EC_MOST_PAGES} pages; the rest not read")
+    mark_reuploads(
+        list(found.items.values()),
+        key=lambda i: _name_key(i["listed"].get("file_name")),
+        order=lambda i: (int(i["listed"].get("download_id") or 0), i["url"]),
+    )
+    found.cursor = {"pages_read": read, "items": len(found.items)}
+
+
+def energycom_item(found, client, box, page_name: str, page_url: str) -> None:
+    heading = box.select_one(".pd-title")
+    listed_title = clean(heading.get_text(" ")) if heading is not None else ""
+    link = box.select_one(".pd-filename a[href]")
+    name_box = box.select_one(".pd-filename")
+    named = clean((link or name_box).get_text(" ")) if (link or name_box) is not None else ""
+    size, date = _phoca_details(box)
+    title, title_from = listed_title, "listing"
+    if not listed_title or EC_GENERIC.fullmatch(listed_title) or sane_title(listed_title):
+        title, title_from = _plain(named), "file name"
+    kind, number, mentioned, not_law = regulator_kind(title, named, EC_DEFAULTS.get(page_name))
+    # a file's name ("LI1911.pdf") is title enough when it gives the instrument's number
+    why = None if title_from == "file name" and number else sane_title(title)
+    if why or not_law:
+        found.reject(why or not_law, title=title, file=named, page=page_name)
+        return
+    listed = {
+        "title": title,
+        "title_from": title_from,
+        "listed_title": listed_title if title_from != "listing" else None,
+        "number": number,
+        "number_from": None if not number else "title" if classify(title)[1] else "file name",
+        "mentions": mentioned,
+        "year": title_year(title) or title_year(named),
+        "size_as_listed": size,
+        "uploaded": to_date(date),
+        "date_as_listed": date,
+        "page": page_name,
+        "file_name": named or None,
+    }
+    if link is None:
+        found.no_file(kind, listed, "the file box has no download link", listing_url=page_url)
+        return
+    url = address(page_url, link["href"])
+    download = re.search(r"[?&](download=\d+:[a-z0-9-]*)", url)
+    if download:  # the file's own address: its download id, not the listing page it was on ("&start=20")
+        url = urlsplit(url)._replace(query=download.group(1)).geturl()
+    why = on_path(url, EC_HOSTS, EC_DOWNLOAD)
+    why = why or (document_or_reason(f"{EC}/{named}") if named else None)
+    if why:
+        found.reject(why, url=url, title=title, page=page_name)
+        return
+    download = re.search(r"download=(\d+):", url)
+    found.add(
+        url,
+        kind,
+        {**listed, "download_id": int(download.group(1)) if download else None},
+        raw=fragment(box),
+        listing_url=page_url,
+        refused=refusal(client, url, "robots.txt of www.energycom.gov.gh disallows this file"),
+    )
+
+
+# --- Petroleum Commission (WordPress: the laws page's record and the media feed) -------------------
+
+PETROCOM = "https://petrocom.gov.gh"
+PETROCOM_PAGE = f"{PETROCOM}/wp-json/wp/v2/pages?slug=laws-regulations&_fields=id,link,modified,content"
+PETROCOM_MEDIA_FIELDS = "id,date,modified,slug,title,source_url,mime_type,media_details,post"
+PETROCOM_TABS = {"acts": "act", "regulations": "regulation", "guidelines": "guideline"}
+WP_TITLE_COPY = re.compile(r"\s*\((?:\d{1,2}|pdf\.io)\)|-output\b", re.I)  # "(1)", "(pdf.io)", "-output"
+WP_COPY = re.compile(r"(?:-\d{1,2}|-output|-pdf\.io_?|_)$", re.I)  # what WordPress and tools append
+
+
+def read_petrocom(client, found, state: dict, log=print, budget=None) -> None:
+    records = _json(client.get(PETROCOM_PAGE))
+    if not records:
+        raise SourceStopped(f"no laws page record at {PETROCOM_PAGE}")
+    record = records[0]
+    from bs4 import BeautifulSoup
+
+    content = BeautifulSoup((record.get("content") or {}).get("rendered") or "", "html.parser")
+    tabs = content.select(".dsvy-tab-content")
+    if not tabs:
+        raise SourceStopped(f"the laws page has no tabs at {PETROCOM_PAGE}: the page changed")
+    page_link = https(record.get("link") or SOURCES["petrocom"]["url"])
+    packages = []
+    for tab in tabs:
+        heading = tab.select_one(".dsvy-tab-content-title")
+        tab_name = clean(heading.get_text(" ")) if heading is not None else ""
+        default = PETROCOM_TABS.get(tab_name.lower())
+        if default is None:
+            found.notes.append(f"laws page tab {tab_name!r} not read: unknown")
+            continue
+        for card in tab.select(".link-template-default"):
+            item = petrocom_package(found, client, card, tab_name, default, page_link)
+            if item is not None:
+                packages.append(item)
+    if not packages:
+        raise SourceStopped("the laws page lists no packages: the page changed")
+    media, page, pages = [], 1, 1
+    while page <= pages:
+        url = (
+            f"{PETROCOM}/wp-json/wp/v2/media?per_page=100&page={page}&mime_type=application/pdf"
+            f"&_fields={PETROCOM_MEDIA_FIELDS}"
+        )
+        answer = _ok(client.get(url))
+        pages = int(answer.headers.get("x-wp-totalpages") or 1)
+        total = int(answer.headers.get("x-wp-total") or 0)
+        media += [(entry, url) for entry in _json(answer)]
+        page += 1
+    if total and len(media) != total:  # every page read: WordPress counts attachments it does not serve
+        found.notes.append(
+            f"the media feed counts {total} PDFs and serves {len(media)} over its {pages} page(s); every page "
+            "was read (WordPress's count includes attachments it does not serve to the public)"
+        )
+    kept = [m for m in (petrocom_media(found, client, e, url, packages) for e, url in media) if m]
+    reuploads = mark_reuploads(
+        kept,
+        key=lambda i: _stem_key(i["listed"].get("file_name")),
+        order=lambda i: (i["listed"].get("uploaded") or "", int(i["listed"].get("media_id") or 0)),
+    )
+    found.cursor = {
+        "packages": len(packages),
+        "media": len(media),
+        "media_kept": len(kept),
+        "media_reuploads": reuploads,
+        "items": len(found.items),
+    }
+
+
+def _stem_key(name: str | None) -> str | None:
+    """A media file's name without what WordPress appends to a name uploaded again ('-1', '-output')."""
+    stem = re.sub(r"\.(pdf|docx?)$", "", name or "", flags=re.I)
+    while WP_COPY.search(stem):
+        stem = WP_COPY.sub("", stem)
+    return _name_key(stem)
+
+
+def petrocom_package(found, client, card, tab_name: str, default: str, page_link: str) -> dict | None:
+    """A Download Manager package on the laws page: its download link (without the refresh token the
+    page adds to each view) as the address, its package page as the record."""
+    title_link = card.select_one(".package-title a[href]")
+    title = clean(title_link.get_text(" ")) if title_link is not None else ""
+    record_url = https(title_link["href"]) if title_link is not None else None
+    button = card.select_one("[data-downloadurl]")
+    meta = card.select_one(".text-muted")
+    size = re.search(r"([\d.,]+\s*[KMG]?B)\b", clean(meta.get_text(" ")) if meta is not None else "", re.I)
+    kind, number, mentioned, not_law = regulator_kind(title, default=default)
+    if sane_title(title) or not_law:
+        found.reject(sane_title(title) or not_law, url=record_url, title=title, tab=tab_name)
+        return None
+    listed = {
+        "title": title,
+        "number": number,
+        "mentions": mentioned,
+        "year": title_year(title),
+        "tab": tab_name,
+        "size_as_listed": size.group(1) if size else None,
+        "size_warning": "the listing gives 0 KB: the file may be empty"
+        if size and not re.sub(r"[^1-9]", "", size.group(1))
+        else None,
+        "package_page": record_url,
+    }
+    download = re.search(r"[?&]wpdmdl=(\d+)", button["data-downloadurl"]) if button is not None else None
+    if record_url is None or download is None:
+        found.no_file(kind, listed, "the package names no download", listing_url=page_link)
+        return None
+    url = f"{record_url}?wpdmdl={download.group(1)}"
+    why = on_path(url, {"petrocom.gov.gh"}, r"^/download/[a-z0-9-]+/\?wpdmdl=\d+$")
+    if why:
+        found.reject(why, url=url, title=title, tab=tab_name)
+        return None
+    return found.add(
+        url,
+        kind,
+        {**listed, "package_id": int(download.group(1))},
+        raw=fragment(card),
+        listing_url=page_link,
+        record_url=record_url,
+        refused=refusal(client, url, "robots.txt of petrocom.gov.gh disallows this file"),
+    )
+
+
+def petrocom_media(found, client, entry: dict, listing_url: str, packages: list[dict]) -> dict | None:
+    """A PDF in the media feed: kept when it is a law or guideline, by its title or file name, or because
+    the laws page lists a package of the same title; marked also_on_laws_page when the page lists the same
+    instrument (kind and number) or title."""
+    title = clean((entry.get("title") or {}).get("rendered"))
+    url = https(entry.get("source_url") or "")
+    name = file_name(url)
+    size = (entry.get("media_details") or {}).get("filesize")
+    what = {"url": url, "title": title, "feed": "media"}
+    why = on_path(url, {"petrocom.gov.gh"}, r"^/wp-content/uploads/") or sane_title(title or name)
+    why = why or document_or_reason(url)
+    if why:
+        found.reject(why, **what)
+        return None
+    by_title = {_title_key(p["listed"]["title"]): p for p in packages}
+    same = by_title.get(_title_key(_plain(WP_TITLE_COPY.sub("", title))))
+    kind, number, mentioned, not_law = regulator_kind(title, name, same["type"] if same else None)
+    if not_law:
+        found.reject(not_law, **what)
+        return None
+    if same is None and number:
+        same = next((p for p in packages if (p["type"], p["listed"].get("number")) == (kind, number)), None)
+    return found.add(
+        url,
+        kind,
+        {
+            "title": title,
+            "title_from": "media title (the file's name)",
+            "number": number,
+            "mentions": mentioned,
+            "year": title_year(title) or title_year(name),
+            "uploaded": (entry.get("date") or "")[:10] or None,
+            "modified": entry.get("modified"),
+            "media_id": entry.get("id"),
+            "size_bytes": size,
+            "size_warning": f"the feed gives {size} bytes: the file may be empty or broken"
+            if isinstance(size, int) and size < 10000
+            else None,
+            "file_name": name,
+            "also_on_laws_page": same["url"] if same else None,
+        },
+        raw=entry,
+        listing_url=listing_url,
+        refused=refusal(client, url, "robots.txt of petrocom.gov.gh disallows this file"),
+    )
+
+
+# --- National Insurance Commission (the site's Strapi data interface) ------------------------------
+
+NIC_API = "https://api.nic.gov.gh/api"
+NIC_FEED = (
+    f"{NIC_API}/regulatory-docs?pagination%5Bpage%5D={{page}}&pagination%5BpageSize%5D=100&populate=file"
+    "&sort=publishedAt%3Adesc"
+)
+NIC_KINDS = {"Act": "act", "Directive": "directive", "Guideline": "guideline", "Circular": "circular"}
+NIC_KINDS["Framework"] = "guideline"  # "the supervisory frameworks that underpin how the Commission assesses"
+NIC_NOT_LAW = {
+    "Licence requirement",
+    "Licence application form",
+    "Fit and proper form",
+    "Consent form",
+    "Form",
+    "Fee schedule",
+}
+NIC_SIGNED = (
+    "the feed gives this file only through a signed link whose token expires; the address is that link "
+    "without its token: a fetch needs a fresh link from the feed"
+)
+
+
+def read_nic(client, found, state: dict, log=print, budget=None) -> None:
+    act_page = SOURCES["nic"]["pages"]["insurance act"]
+    soup = _soup(client.get(act_page))
+    heading = soup.find("h1")
+    act_title = clean(heading.get_text(" ")) if heading is not None else ""
+    public = {}  # the copies the site's pages link openly, by file name
+    for link in soup.find_all("a", href=True):
+        url = https(link["href"])
+        if urlsplit(url).hostname == "nicsws.blob.core.windows.net" and DOCUMENT.search(urlsplit(url).path):
+            public[file_name(url)] = url
+            label = clean(link.select_one("span span").get_text(" ") if link.select_one("span span") else "")
+            kind, number, _ = classify(act_title or label)
+            found.add(
+                url,
+                "act" if kind == "act" else kind or "act",
+                {
+                    "title": act_title or label,
+                    "link_text": label or None,
+                    "number": number,
+                    "year": title_year(act_title or label),
+                    "file_name": file_name(url),
+                    "page": "insurance act",
+                },
+                raw=fragment(link),
+                listing_url=act_page,
+                refused=refusal(
+                    client, url, "robots.txt of nicsws.blob.core.windows.net disallows this file"
+                ),
+            )
+    docs, page, pages, total = [], 1, 1, 0
+    while page <= pages:
+        url = NIC_FEED.format(page=page)
+        answer = _json(client.get(url))
+        info = (answer.get("meta") or {}).get("pagination") or {}
+        pages, total = int(info.get("pageCount") or 0), int(info.get("total") or 0)
+        docs += [(doc, url) for doc in answer.get("data") or []]
+        page += 1
+    if len({d.get("id") for d, _ in docs}) != total:
+        found.complete = False
+        found.notes.append(
+            f"the feed says {total} documents; {len({d.get('id') for d, _ in docs})} were read"
+        )
+    kept = [i for i in (nic_doc(found, client, doc, url, public) for doc, url in docs) if i]
+    mark_reuploads(
+        kept,
+        key=lambda i: _name_key(i["listed"].get("file_name")),
+        order=lambda i: (i["listed"].get("published") or "", int(i["listed"].get("doc_id") or 0)),
+    )
+    found.cursor = {"documents": total, "items": len(found.items)}
+
+
+def nic_doc(found, client, doc: dict, listing_url: str, public: dict) -> dict | None:
+    title = clean(doc.get("title"))
+    doc_type = clean(doc.get("docType"))
+    what = {"title": title, "doc_type": doc_type, "slug": doc.get("slug")}
+    if doc_type in NIC_NOT_LAW:
+        found.reject(f"a {doc_type.lower()}, not a law", **what)
+        return None
+    kind = NIC_KINDS.get(doc_type)
+    why = sane_title(title) or (None if kind else f"a document type this reader does not know ({doc_type})")
+    if why:
+        found.reject(why, **what)
+        return None
+    _, number, mentioned = classify(title)
+    file = doc.get("file") or {}
+    signed = file.get("url") or doc.get("fileUrl") or ""
+    name = file.get("name")
+    listed = {
+        "title": title,
+        "doc_type": doc_type,
+        "number": number if kind == "act" else None,
+        "mentions": mentioned or (number if kind != "act" else None),
+        "year": title_year(title),
+        "reference": clean(doc.get("reference")) or None,
+        "summary": clean(doc.get("summary")) or None,
+        "effective_date": to_date(doc.get("effectiveDate")),
+        "published": (doc.get("publishedAt") or "")[:10] or None,
+        "category": doc.get("category"),
+        "doc_id": doc.get("id"),
+        "document_id": doc.get("documentId"),
+        "slug": doc.get("slug"),
+        "file_name": name,
+        "file_hash": file.get("hash"),
+        "size_kb": file.get("size") or doc.get("fileSizeKb"),
+    }
+    if not signed:
+        found.no_file(kind, listed, "the document has no file", listing_url=listing_url)
+        return None
+    parts = urlsplit(urljoin(NIC_API, signed))
+    stable = parts._replace(query="", fragment="").geturl()
+    copy = public.get(f"{file.get('hash')}{file.get('ext') or ''}")
+    url = copy or stable
+    why = on_path(stable, {"api.nic.gov.gh"}, r"^/api/documents/[^/]+$") or document_or_reason(stable)
+    if why:
+        found.reject(why, url=stable, **what)
+        return None
+    if not copy:  # the token (in the raw record) changes daily: never in the address or what is listed
+        listed["signed_link"] = NIC_SIGNED
+    return found.add(
+        url,
+        kind,
+        listed,
+        raw=doc,
+        listing_url=listing_url,
+        alternates=[stable] if copy else None,
+        refused=refusal(client, url, f"robots.txt of {urlsplit(url).hostname} disallows this file"),
+    )
+
+
 READERS = {
     "parliament-repository": read_repository,
     "parliament-acts-list": read_parliament_acts,
@@ -1044,4 +1630,8 @@ READERS = {
     "sec": read_sec,
     "nca": read_nca,
     "mincom": read_mincom,
+    "purc": read_purc,
+    "energycom": read_energycom,
+    "petrocom": read_petrocom,
+    "nic": read_nic,
 }
