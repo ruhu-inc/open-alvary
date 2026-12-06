@@ -123,3 +123,46 @@ def test_without_a_ledger_nothing_changes_and_record_is_a_compare_and_swap():
     assert json.loads(store.objects[id_ledger.name_for("rw")])["documents"]["rw-law-1-en"]["sha"] == B
     with pytest.raises(RuntimeError, match="written by someone else"):
         id_ledger.record(Store(store.objects, refuse=True), "rw", other, by="owner")
+
+
+def test_a_ledger_text_split_in_two_renames_neither_half_and_is_reported():
+    """2026-12-06 proof run: live merged French Orders 109/01 and 110/01 into one text, 110 on pages
+    48-79. The fixed reader split it: 109 on 48-52, 110 on 75-79. The half starting on page 48 matched
+    the ledger's 110 by its first page, the other kept 110 by its pages, and 110 appeared twice."""
+    ledger = ledger_of(doc("rw-po-110-fr", A, "fr", (48, 79)))
+    final = [doc("rw-po-109-fr", A, "fr", (48, 52)), doc("rw-po-110-fr", A, "fr", (75, 79))]
+    found = id_ledger.plan(ledger, final)
+    assert found["renames"] == []
+    assert found["held"] == []
+    assert found["splits"] == [
+        {
+            "id": "rw-po-110-fr",
+            "ledger_pages": [48, 79],
+            "here": [{"id": "rw-po-109-fr", "pages": [48, 52]}, {"id": "rw-po-110-fr", "pages": [75, 79]}],
+        }
+    ]
+    assert sorted(d["id"] for d in found["documents"]) == ["rw-po-109-fr", "rw-po-110-fr"]
+
+
+def test_apply_refuses_a_plan_that_would_give_one_id_to_two_texts(monkeypatch):
+    class Store:
+        objects = {id_ledger.name_for("rw"): json.dumps(ledger_of(doc("rw-law-1-en", A))).encode()}
+
+        def exists(self, name):
+            return name in self.objects
+
+        def get(self, name):
+            return self.objects[name]
+
+        def put(self, *a, **k):
+            return True
+
+    final = [doc("rw-law-1-en", A), doc("rw-law-2-en", B)]
+    monkeypatch.setattr(
+        id_ledger, "plan", lambda ledger, docs, pool=None: {
+            "documents": docs, "replaced": [], "held": [], "span_changes": [], "splits": [],
+            "renames": [{"from": "rw-law-2-en", "to": "rw-law-1-en", "why": "test", "objects": None}],
+        }
+    )
+    with pytest.raises(RuntimeError, match="rw-law-1-en"):
+        id_ledger.apply(Store(), "rw", "collections-x/rw/", final, log=lambda m: None)

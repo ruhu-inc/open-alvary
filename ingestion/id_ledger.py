@@ -136,11 +136,19 @@ def plan(ledger: dict, final: list[dict], pool: list[dict] | None = None) -> dic
             by_id[doc_id] = kept
             replaced.append({"id": doc_id, "kept_file": bound.get("sha"), "instead_of": sha_of(chosen)})
     # 2. Each document's ledger id, by its binding; holders of an id that is not theirs.
+    # A ledger text the reader now splits in two (a merged text fixed) is claimed by two documents: one
+    # by its first page, the other holding the id over pages inside it. Neither is renamed: each keeps
+    # the id its preparation gave it, and the split is reported for the owner to look at.
+    own = {d["id"] for d in docs if d["id"] in entries and overlaps(entries[d["id"]], binding(d))}
     wanted: dict[int, str] = {}
     span_changes: list[dict] = []
+    split_ids: set[str] = set()
     for position, doc in enumerate(docs):
         bound = binding(doc)
         known = [i for i in by_key.get(key(bound), []) if i in entries]
+        if len(known) == 1 and known[0] != doc["id"] and known[0] in own:
+            split_ids.add(known[0])
+            known = []
         if len(known) == 1 and known[0] != doc["id"]:
             wanted[position] = known[0]
             continue
@@ -173,12 +181,29 @@ def plan(ledger: dict, final: list[dict], pool: list[dict] | None = None) -> dic
         renames.append({"from": doc["id"], "to": target, "why": why, "objects": doc.get("objects")})
     final_ids = ({d["id"] for i, d in enumerate(docs) if i not in wanted}) | {r["to"] for r in renames}
     held = sorted(set(entries) - final_ids)
+    splits = []
+    for doc_id in sorted(split_ids):
+        entry = entries[doc_id]
+        halves = [
+            d for d in docs if overlaps(entry, binding(d)) and (d["id"] == doc_id or key(binding(d)) == key(entry))
+        ]
+        splits.append(
+            {
+                "id": doc_id,
+                "ledger_pages": [entry.get("first_page"), entry.get("last_page")],
+                "here": sorted(
+                    ({"id": d["id"], "pages": [first_page(d), last_page(d)]} for d in halves),
+                    key=lambda h: (h["pages"][0] or 0, h["id"]),
+                ),
+            }
+        )
     return {
         "documents": docs,
         "replaced": replaced,
         "renames": renames,
         "held": held,
         "span_changes": span_changes,
+        "splits": splits,
     }
 
 
@@ -234,6 +259,15 @@ def apply(
                 if name and store.exists(name):
                     payloads[f"{prefix}{rename['objects'] or ''}{rename['to']}{suffix}"] = store.get(name)
                     break
+    # One id, one text: a plan that would give an id to two documents is a fault, never a manifest.
+    after = {r["from"]: r["to"] for r in found["renames"]}
+    seen: dict[str, int] = {}
+    for doc in docs:
+        new_id = after.get(doc["id"], doc["id"])
+        seen[new_id] = seen.get(new_id, 0) + 1
+    twice = sorted(i for i, n in seen.items() if n > 1)
+    if twice:
+        raise RuntimeError(f"id ledger {country}: the plan gives one id to two texts: {', '.join(twice[:10])}")
     for name, data in payloads.items():
         store.put(name, data, "application/json", replace=True)
     to = {r["from"]: r for r in found["renames"]}
@@ -258,13 +292,16 @@ def apply(
             doc["versions"] = {lang: renamed.get(v, v) for lang, v in doc["versions"].items()}
     log(
         f"id ledger {country}: {len(found['renames'])} renamed, {len(found['replaced'])} copies kept, "
-        f"{len(found['held'])} held, {len(found['span_changes'])} spans changed"
+        f"{len(found['held'])} held, {len(found['span_changes'])} spans changed, "
+        f"{len(found['splits'])} split"
     )
+    for split in found["splits"]:
+        log(f"id ledger {country}: split {json.dumps(split, ensure_ascii=False)}")
     return out
 
 
 def summary(found: dict) -> dict:
-    return {k: found[k] for k in ("replaced", "renames", "held", "span_changes")}
+    return {k: found[k] for k in ("replaced", "renames", "held", "span_changes", "splits")}
 
 
 # --- recording a folder that goes live -----------------------------------------------------------------
