@@ -101,6 +101,11 @@ export function navigate(to: string) {
   history.pushState(null, "", to);
   window.dispatchEvent(new PopStateEvent("popstate"));
 }
+// Shows another page in place of this one, replacing its address (a record merged into another, D2 2026-12-06).
+export function replaceAddress(to: string) {
+  history.replaceState(null, "", location.hash.startsWith("#/") ? "#" + to : to);
+  window.dispatchEvent(new PopStateEvent("popstate"));
+}
 
 // Brings the address's #section into view once the page has drawn it: a page may still be loading
 // its code or data, so it looks again on each frame for a few seconds. Whether there was a section.

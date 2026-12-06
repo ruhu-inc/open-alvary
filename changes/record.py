@@ -84,7 +84,10 @@ WITH_RIGHTS_REVISION = (
 # confidential: the withdrawal names nothing and reads answer `unavailable`. A text withdrawn because of
 # its record's privacy review is recorded with the reason `privacy` and is confidential even while the
 # record stays public (owner decision, 2026-10-22).
-DISCLOSED_REASONS = ("rights_changed", "correction")
+DISCLOSED_REASONS = ("rights_changed", "correction", "merged")
+# A projection field only records that have it carry (DAT-01's former_ids, D2 2026-12-06), so every other
+# record's projection, and its hash, stay as they were.
+PROJECTED_WHEN_SET = ("former_ids",)
 # A correction may show a field's previous value only where it can never have been withheld (SUB C1).
 SAFE_PREVIOUS = ("legal_status", "rights_status", "document_type", "year")
 # Checked links between works that change what law applies (legal_effect_recorded): the effect, and
@@ -156,7 +159,8 @@ def current(conn: Connection, work_ids: Iterable[str] | None = None) -> dict[str
         ]
         public = source.model_dump(mode="json") | {"rights_status": rights.status}
         found[source.id] = {
-            "projection": {field: public.get(field) for field in PUBLIC_FIELDS},
+            "projection": {field: public.get(field) for field in PUBLIC_FIELDS}
+            | {field: public[field] for field in PROJECTED_WHEN_SET if public.get(field)},
             "versions": _version_facts(conn, readable),
         }
     return found
@@ -209,6 +213,8 @@ class _Recorder:
         self.revised: set[str] = set()  # works whose rights record this write changed (a new revision)
         # Works that stay public with a text withdrawn in confidence by this write.
         self.hushed: set[str] = set()
+        # A work merged into another that is public after this write (DAT-01): merged ID -> kept ID.
+        self.merged: dict[str, str] = {}
 
     def next_revision(self, event_type, key):
         planned = sum(
@@ -327,6 +333,9 @@ def publish(
     }
     scope = set(now) | set(previous) if work_ids is None else set(work_ids)
     rec.hushed = _withdrawn_in_confidence(rec, now, previous)
+    rec.merged = _merges(
+        conn, now, [w for w in scope if w not in now and (previous.get(w) or {}).get("visible")]
+    )
     revisions = _rights_revisions(rec, scope)
     if state["baselined"]:
         for work_id in sorted(scope):
@@ -1339,6 +1348,21 @@ def _record_withdrawn_because(rec: _Recorder, work_id: str) -> str | None:
     return "rights_changed"
 
 
+def _merges(conn: Connection, now: dict[str, dict], gone: list[str]) -> dict[str, str]:
+    """Of the works this write takes out of public view, those merged into a work public after it
+    (DAT-01, D2 2026-12-06): a public record whose former_ids names them. Read from the catalogue, so a
+    kept work this write did not touch is found too."""
+    found = {old: kept for kept, facts in now.items() for old in facts["projection"].get("former_ids") or ()}
+    rest = [w for w in gone if w not in found]
+    if rest:
+        sources = tables["sources"]
+        for kept, former in conn.execute(select(sources.c.id, sources.c.payload)).all():
+            for old in set((former or {}).get("former_ids") or ()) & set(rest):
+                if current(conn, [kept]).get(kept) is not None:
+                    found[old] = kept
+    return {old: kept for old, kept in found.items() if old in gone}
+
+
 def _compare(rec: _Recorder, work_id: str, now: dict | None, before) -> None:
     was_visible = before is not None and before["visible"]
     if now and not was_visible:
@@ -1362,6 +1386,23 @@ def _compare(rec: _Recorder, work_id: str, now: dict | None, before) -> None:
     if before is None or not was_visible:
         return
     title = (now or {}).get("projection", {}).get("title") or before["projection"].get("title")
+    if now is None and work_id in rec.merged and work_id not in rec.confidential:
+        # Merged into a public record (DAT-01): named, with the record to use instead (D2, 2026-12-06).
+        kept = rec.merged[work_id]
+        rec.add(
+            "withdrawal",
+            f"{work_id}:w",
+            work_id,
+            {"projection": before["projection"]},
+            summary=f"This record was merged into {kept}; use that record instead.",
+            withdrawal={
+                "action": "stop_serving",
+                "reason_code": "merged",
+                "merged_into": kept,
+                "versions": sorted(before["readable_versions"]),
+            },
+        )
+        return
     if now is None:
         # Why, when it may be told, with the texts that were readable; nothing, as before G15, when not.
         reason = _record_withdrawn_because(rec, work_id)
@@ -1387,7 +1428,11 @@ def _compare(rec: _Recorder, work_id: str, now: dict | None, before) -> None:
         # revision only) would lose an earlier correction's fields and previous values, Atom and RSS
         # (entry ID and guid: the event_id) would show a later correction as an update of the earlier
         # entry, and consumers that keep only the highest revision would drop one.
-        changed = sorted(f for f in PUBLIC_FIELDS if now["projection"].get(f) != before["projection"].get(f))
+        changed = sorted(
+            f
+            for f in PUBLIC_FIELDS + PROJECTED_WHEN_SET
+            if now["projection"].get(f) != before["projection"].get(f)
+        )
         rec.add(
             "metadata_corrected",
             f"{work_id}:{digest(now['projection'])[:16]}",

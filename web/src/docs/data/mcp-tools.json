@@ -804,7 +804,7 @@
         },
         "CheckResult": {
           "additionalProperties": true,
-          "description": "What became of a cited part: ``unchanged``; ``newer_version`` (a later text of the same expression,\nwith the same locator's anchor there and whether its words are identical); ``span_mismatch`` (the\nhash sent is not this part's); ``unavailable`` (not public now, or never: not told apart); or, only\nfor a keyed caller, ``withdrawn`` (its text was public and was withdrawn for a reason that may be\ntold; owner decision, 2026-10-22). Asked with a jurisdiction, ``applicability`` says whether the\nrecord binds there on the date (api.applicable).",
+          "description": "What became of a cited part: ``unchanged``; ``newer_version`` (a later text of the same expression,\nwith the same locator's anchor there and whether its words are identical); ``span_mismatch`` (the\nhash sent is not this part's); ``unavailable`` (not public now, or never: not told apart); or, only\nfor a keyed caller, ``withdrawn`` (its text was public and was withdrawn for a reason that may be\ntold; owner decision, 2026-10-22), and for every caller ``withdrawn`` with ``reason_code`` ``merged``\nand ``merged_into`` where its record was merged into another that is public (D2, 2026-12-06). Asked with a jurisdiction, ``applicability`` says whether the\nrecord binds there on the date (api.applicable).",
           "properties": {
             "index": {
               "minimum": 0,
@@ -885,6 +885,32 @@
               ],
               "default": null,
               "title": "Newer Anchor Id"
+            },
+            "reason_code": {
+              "anyOf": [
+                {
+                  "const": "merged",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Reason Code"
+            },
+            "merged_into": {
+              "anyOf": [
+                {
+                  "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Merged Into"
             },
             "same_words": {
               "anyOf": [
@@ -3201,6 +3227,14 @@
           ],
           "default": null
         },
+        "former_ids": {
+          "items": {
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
+            "type": "string"
+          },
+          "title": "Former Ids",
+          "type": "array"
+        },
         "access_mode": {
           "enum": [
             "open_full_text",
@@ -4351,6 +4385,14 @@
                 }
               ],
               "default": null
+            },
+            "former_ids": {
+              "items": {
+                "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
+                "type": "string"
+              },
+              "title": "Former Ids",
+              "type": "array"
             },
             "access_mode": {
               "enum": [
@@ -7033,6 +7075,14 @@
               ],
               "default": null
             },
+            "former_ids": {
+              "items": {
+                "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
+                "type": "string"
+              },
+              "title": "Former Ids",
+              "type": "array"
+            },
             "access_mode": {
               "enum": [
                 "open_full_text",
@@ -8195,6 +8245,14 @@
                 }
               ],
               "default": null
+            },
+            "former_ids": {
+              "items": {
+                "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
+                "type": "string"
+              },
+              "title": "Former Ids",
+              "type": "array"
             },
             "access_mode": {
               "enum": [

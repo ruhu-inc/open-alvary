@@ -186,8 +186,27 @@ def _base(admission: AdmissionConfig | None, store: Store) -> FastAPI:
     async def invalid(request, exception):
         return problem(400, "invalid_input", "The request is not valid", request.state.request_id)
 
+    def merged_into(request) -> str | None:
+        """For a GET naming a record merged into one that is public: that record (D2, 2026-12-06)."""
+        source_id = request.path_params.get("source_id")
+        if request.method != "GET" or not source_id or store.engine.dialect.name != "postgresql":
+            return None
+        from changes.feed import Withdrawals
+
+        with store.engine.begin() as connection:
+            check_legacy_authority(connection, write=False)
+            return Withdrawals(connection).merge("source_id", source_id)
+
     @app.exception_handler(SourceUnavailable)
     async def missing(request, exception):
+        # A record merged into another that is public: 410 withdrawn, naming the record to show instead,
+        # for the website to replace the address (machine-access, site routes). Writes still answer 404.
+        kept = await run_in_threadpool(merged_into, request)
+        if kept is not None:
+            detail = f"This record was merged into {kept}; use that record instead."
+            response = problem(410, "withdrawn", detail, request.state.request_id)
+            body = json.loads(response.body) | {"reason_code": "merged", "merged_into": kept}
+            return JSONResponse(body, status_code=410, media_type="application/problem+json")
         return problem(404, "unavailable", "Source not available", request.state.request_id)
 
     @app.exception_handler(InvalidSearch)

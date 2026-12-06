@@ -93,9 +93,10 @@ def _valid(directory: Path, manifest: bytes) -> bool:
 # now is stale, and withdrawn (findings 2026-11-16, item 39: a title corrected in place was still served
 # from an old release until its rights row changed). A field the release leaves empty tells nothing, so a
 # release made before a field was filled in (summaries and years came later) is not contradicted by it.
+# former_ids (DAT-01): a release naming IDs the catalogue no longer lists (a merge undone) is withdrawn.
 RECORD_FIELDS = (
     "title", "citation", "summary", "year", "legal_status", "document_type", "jurisdiction_id",
-    "authority_id", "canonical_url", "language",
+    "authority_id", "canonical_url", "language", "former_ids",
 )  # fmt: skip
 
 

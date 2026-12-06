@@ -91,6 +91,12 @@ WITHDRAWN = {
     "version_id": "This text was public and has been withdrawn. Stop serving copies of it.",
     "anchor_id": "The text this part is in was public and has been withdrawn. Stop serving copies of it.",
 }
+# A record merged into another that is public (DAT-01, D2 2026-12-06): told to every caller.
+MERGED = {
+    "source_id": "This record was merged into {kept}; use that record instead.",
+    "version_id": "The record this text is in was merged into {kept}; use that record instead.",
+    "anchor_id": "The record this part is in was merged into {kept}; use that record instead.",
+}
 ONE_JURISDICTION = (
     "scope=applicable needs exactly one jurisdiction: the country, or the place within one, whose applicable "
     "law you ask for."
@@ -165,10 +171,12 @@ def create_v1_app(
         """Whether the credential gate admitted a key or token for this request."""
         return getattr(request.state, "access", None) is not None
 
-    def withdrawn(request: Request) -> str | None:
-        """The path parameter naming a record, text or part this keyed caller may be told was withdrawn
-        (changes.feed.Withdrawals); None when there is none, or nothing may be told."""
-        if not keyed(request) or store.engine.dialect.name != "postgresql":
+    def withdrawn(request: Request) -> tuple[str, str | None] | None:
+        """The path parameter naming a record, text or part this caller may be told was withdrawn
+        (changes.feed.Withdrawals), with the public record it was merged into, if it was: a merge is told
+        to every caller (D2, 2026-12-06), any other withdrawal only to a keyed one. None when there is
+        none, or nothing may be told."""
+        if store.engine.dialect.name != "postgresql":
             return None
         with store.engine.begin() as connection:
             check_legacy_authority(connection, write=False)
@@ -178,14 +186,27 @@ def create_v1_app(
                 ("version_id", told.version),
                 ("anchor_id", told.anchor),
             ):
-                if name in request.path_params and test(request.path_params[name]):
-                    return name
+                if name not in request.path_params:
+                    continue
+                kept = told.merge(name, request.path_params[name])
+                if kept is not None:
+                    return name, kept
+                if keyed(request) and test(request.path_params[name]):
+                    return name, None
         return None
 
     @app.exception_handler(SourceUnavailable)
     async def missing(request, exception):
-        named = await run_in_threadpool(withdrawn, request)
-        if named is not None:
+        found = await run_in_threadpool(withdrawn, request)
+        if found is not None:
+            named, kept = found
+            if kept is not None:
+                return problem(
+                    "withdrawn",
+                    request_id(request),
+                    detail=MERGED[named].format(kept=kept),
+                    extra={"reason_code": "merged", "merged_into": kept},
+                )
             return problem("withdrawn", request_id(request), detail=WITHDRAWN[named])
         return problem("unavailable", request_id(request))
 
@@ -592,8 +613,12 @@ def create_v1_app(
         request: Request, body: CheckRequest, service: LegacyCatalogue = Depends(catalogue)
     ) -> CheckPage:
         connection = service.repository.connection
-        told = Withdrawals(connection) if keyed(request) and connection.dialect.name == "postgresql" else None
-        checker = Checker(service, withdrawn=told.item if told else None)
+        told = Withdrawals(connection) if connection.dialect.name == "postgresql" else None
+        checker = Checker(
+            service,
+            withdrawn=told.item if told and keyed(request) else None,
+            merged=told.merged_item if told else None,
+        )
         page = checker.check(body.items)
         reach(request).admit(*sorted(checker.jurisdictions))
         payload = page.model_dump_json().encode()

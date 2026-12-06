@@ -1058,7 +1058,8 @@ class CheckResult(WireModel):
     with the same locator's anchor there and whether its words are identical); ``span_mismatch`` (the
     hash sent is not this part's); ``unavailable`` (not public now, or never: not told apart); or, only
     for a keyed caller, ``withdrawn`` (its text was public and was withdrawn for a reason that may be
-    told; owner decision, 2026-10-22). Asked with a jurisdiction, ``applicability`` says whether the
+    told; owner decision, 2026-10-22), and for every caller ``withdrawn`` with ``reason_code`` ``merged``
+    and ``merged_into`` where its record was merged into another that is public (D2, 2026-12-06). Asked with a jurisdiction, ``applicability`` says whether the
     record binds there on the date (api.applicable)."""
 
     index: int = Field(ge=0)
@@ -1068,6 +1069,9 @@ class CheckResult(WireModel):
     locator: str | None = Field(**OMIT)
     newer_version_id: ID | None = Field(**OMIT)
     newer_anchor_id: ID | None = Field(**OMIT)
+    # A part of a record merged into another that is public (DAT-01, D2 2026-12-06): told to every caller.
+    reason_code: Literal["merged"] | None = Field(**OMIT)
+    merged_into: ID | None = Field(**OMIT)
     same_words: bool | None = Field(**OMIT)
     currentness: Currentness | None = Field(**OMIT)
     applicability: Applicability | None = Field(**OMIT)

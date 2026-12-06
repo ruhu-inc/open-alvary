@@ -234,11 +234,17 @@ class Source(Model):
     # out of the row for every other record, so rows stored before them are unchanged (DAT-08).
     regional: RegionalEffect | None = Field(default=None, exclude_if=lambda value: value is None)
     treaty: TreatyStatus | None = Field(default=None, exclude_if=lambda value: value is None)
+    # The IDs merged into this record (DAT-01, D2 2026-12-06): records that proved to be this legal work,
+    # public when merged and never withdrawn in confidence. Sorted, and left out of the row when empty, so
+    # rows stored before it are unchanged (DAT-08).
+    former_ids: list[ID] = Field(default_factory=list, exclude_if=lambda value: not value)
 
     @model_validator(mode="after")
     def one_authority_per_edition(self):
         if len({e.language.casefold() for e in self.editions}) != len(self.editions):
             raise ValueError("one authority per language edition")
+        if self.id in self.former_ids or self.former_ids != sorted(set(self.former_ids)):
+            raise ValueError("former_ids are other records' IDs, sorted, each once")
         return self
 
 

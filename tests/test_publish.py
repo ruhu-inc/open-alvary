@@ -728,6 +728,7 @@ class Collection:
         return {
             "id": doc, "work": found["work"], "language": found["language"],
             "jurisdiction": found["jurisdiction"], "text_held": found["text_held"],
+            **({"merged_ids": found["merged_ids"]} if found.get("merged_ids") else {}),
         }  # fmt: skip
 
     def has(self, doc):
@@ -977,6 +978,50 @@ def test_a_document_that_left_the_collection_takes_its_text_and_record_down(both
     assert (gone["details"], gone["text"]) == ("taken_down", "withdrawn")
     # Said once: the next run has nothing more to do, and is not stopped by what it did.
     assert collection.run(store)["take_downs"]["rw"]["taken_down"] == 0
+
+
+def former_ids(store, work):
+    return next(s for s in store.load().sources if s.id == work).former_ids
+
+
+def test_a_document_merged_into_another_comes_down_with_the_kept_record_naming_it(
+    both_decisions, store, tmp_path
+):
+    """DAT-01, D2 2026-12-06: the court's second upload of one judgment folded into the first by the reader
+    (ingestion.nicn.fold_copies) leaves public view in the write that names it on the kept record, and is
+    no take-down resting on a missing approval, so the mass take-down check does not count it."""
+    collection = Collection(tmp_path)
+    collection.add("rw-a", "rw-a")
+    for n in range(6):
+        collection.add(f"rw-a-r{n}", f"rw-a-r{n}", words=f"Copy {n}.", raw=str(n) * 64)
+    collection.run(store)
+    assert len(public_records(store)) == 7
+    copies = [f"rw-a-r{n}" for n in range(6)]
+    for doc in copies:
+        del collection.docs[doc]
+    collection.docs["rw-a"]["merged_ids"] = copies
+    found = collection.run(store)  # six at once: more than the take-down check lets rest on no approval
+    assert public_records(store) == ["rw-a"] and former_ids(store, "rw-a") == copies
+    assert found["take_downs"]["rw"]["merged"] == 6 and found["take_downs"]["rw"]["taken_down"] == 0
+    # The next run publishes the kept record again: what was merged into it stays.
+    collection.run(store)
+    assert former_ids(store, "rw-a") == copies
+    # A merge undone: the copy is its own document again, and leaves the kept record's former_ids.
+    collection.add("rw-a-r0", "rw-a-r0", words="Copy 0.", raw="0" * 64)
+    collection.docs["rw-a"]["merged_ids"] = copies[1:]
+    collection.run(store)
+    assert "rw-a-r0" in public_records(store) and former_ids(store, "rw-a") == copies[1:]
+
+
+def test_a_merge_into_a_record_that_is_not_public_is_an_ordinary_take_down(both_decisions, store, tmp_path):
+    collection = Collection(tmp_path)
+    collection.add("rw-a", "rw-a")
+    collection.add("rw-b", "rw-b", words="Another.", raw="8" * 64)
+    collection.run(store)
+    del collection.docs["rw-b"]
+    collection.docs["rw-a"].update(merged_ids=["rw-b"], approved=False, decision="revoked")
+    found = collection.run(store)
+    assert public_records(store) == [] and found["take_downs"]["rw"]["merged"] == 0
 
 
 def public_words(store):

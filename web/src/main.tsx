@@ -46,6 +46,7 @@ import {
   type Project,
   type RightsRecord,
   type Source,
+  replaceAddress,
 } from "./site";
 import { RootBoundary } from "./safe";
 import {
@@ -86,7 +87,10 @@ function resultOpened(path: string): Record<string, string> | undefined {
   return headers;
 }
 class RequestFailed extends Error {
-  constructor(readonly status: number) {
+  constructor(
+    readonly status: number,
+    readonly mergedInto?: string,
+  ) {
     super(`Request failed (${status})`);
   }
 }
@@ -96,6 +100,7 @@ function useData<T>(path: string) {
     data?: T;
     error?: string;
     status?: number;
+    mergedInto?: string; // a record merged into another: the one to show instead (D2, 2026-12-06)
     ticket?: string | null; // a record's report ticket (api.reports), where reports are taken
   }>({
     path: "",
@@ -106,6 +111,13 @@ function useData<T>(path: string) {
     // The website's own data path (MAC-01): anonymous, bounded, never the developer API.
     fetch("/site/v1" + path, { signal: controller.signal, headers: resultOpened(path) })
       .then((r) => {
+        if (r.status === 410)
+          return r
+            .json()
+            .catch(() => ({}))
+            .then((problem: { merged_into?: string }) => {
+              throw new RequestFailed(r.status, problem.merged_into);
+            });
         if (!r.ok) throw new RequestFailed(r.status);
         return r.json().then((data) => ({ data, ticket: r.headers.get("X-Report-Ticket") }));
       })
@@ -114,13 +126,18 @@ function useData<T>(path: string) {
       })
       .catch((e) => {
         if (!controller.signal.aborted && e.name !== "AbortError")
-          set({ path, error: e.message, status: e instanceof RequestFailed ? e.status : undefined });
+          set({
+            path,
+            error: e.message,
+            status: e instanceof RequestFailed ? e.status : undefined,
+            mergedInto: e instanceof RequestFailed ? e.mergedInto : undefined,
+          });
       });
     return () => controller.abort();
   }, [path]);
   return state.path === path
     ? state
-    : { data: undefined, error: undefined, status: undefined, ticket: undefined };
+    : { data: undefined, error: undefined, status: undefined, mergedInto: undefined, ticket: undefined };
 }
 function Feedback({ error }: { error?: string }) {
   return (
@@ -800,8 +817,13 @@ function Reader({ id }: { id: string }) {
     if (!source.data && source.status !== 404)
       document.title = (source.error ? "Record unavailable" : "Loading the record") + " · Open Alvary";
   }, [source.data, source.error, source.status]);
+  // A record merged into another shows that one, at its own address (D2, 2026-12-06).
+  useEffect(() => {
+    if (source.mergedInto) replaceAddress("/sources/" + encodeURIComponent(source.mergedInto));
+  }, [source.mergedInto]);
+  if (source.mergedInto) return <Feedback />;
   // A missing record is not found, not a failure to try again (findings 2026-11-16, item 18).
-  if (source.status === 404 || text.state === "gone") return <NotFound record />;
+  if (source.status === 404 || source.status === 410 || text.state === "gone") return <NotFound record />;
   if (!source.data)
     return (
       <div className="page">

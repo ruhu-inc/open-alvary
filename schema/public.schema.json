@@ -2489,6 +2489,14 @@
           ],
           "default": null
         },
+        "former_ids": {
+          "items": {
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
+            "type": "string"
+          },
+          "title": "Former Ids",
+          "type": "array"
+        },
         "access_mode": {
           "enum": [
             "open_full_text",

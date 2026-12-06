@@ -77,6 +77,17 @@ def main(argv=None) -> int:
                 if not withhold(conn, args.work):
                     raise SystemExit("No public record, or withdrawal told to keyed callers, has that ID")
                 conn.execute(update(rights).where(rights.c.source_id == args.work).values(payload=held))
+                # A record merged into another is named by it no more (DAT-01, D2 2026-12-06).
+                sources = tables["sources"]
+                for kept, payload in conn.execute(select(sources.c.id, sources.c.payload)).all():
+                    if args.work in ((payload or {}).get("former_ids") or ()):
+                        former = [i for i in payload["former_ids"] if i != args.work]
+                        new = {k: v for k, v in payload.items() if k != "former_ids"}
+                        conn.execute(
+                            update(sources)
+                            .where(sources.c.id == kept)
+                            .values(payload=new | ({"former_ids": former} if former else {}))
+                        )
                 print("Its withdrawal is no longer told; answers already delivered cannot be recalled")
                 return 0
             conn.execute(update(rights).where(rights.c.source_id == args.work).values(payload=held))

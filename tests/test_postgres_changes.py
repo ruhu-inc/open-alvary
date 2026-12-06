@@ -1675,3 +1675,139 @@ def test_a_withdrawal_made_while_a_run_works_survives_its_save(feed, monkeypatch
             )
     assert admin.main(["lift-privacy-block", "--work", work]) == 0
     assert held().privacy_status == "pending"
+
+
+# --- merged records (DAT-01; D2, owner 2026-12-06; docs/specification/merged-records-proposal.md) -----------
+
+
+def _merge(store, work, kept):
+    """What publishing writes for a merge (operations.publish._merge_records): in one save, the kept record
+    names the merged one in former_ids, and the merged one stops being public."""
+
+    def change(corpus):
+        target = next(s for s in corpus.sources if s.id == kept)
+        target.former_ids = sorted({*target.former_ids, work})
+        rights_of(corpus, work).metadata_public = False
+
+    edit(store, change)
+
+
+def test_a_merged_record_is_named_to_every_caller_with_the_record_to_use_instead(surfaces, cleared, tmp_path):
+    from api.v1 import create_v1_app
+
+    store, client, headers = surfaces
+    store.save(cleared)
+    work, kept = cleared.sources[0].id, cleared.sources[1].id
+    elsewhere = client.get("/api/changes", params={"class": "judgment"}).json()["resume_token"]
+    _merge(store, work, kept)
+
+    stored = [
+        e for e in events(store) if e["publication_revision"] == events(store)[-1]["publication_revision"]
+    ]
+    [gone] = [e for e in stored if e["event_type"] == "withdrawal"]
+    assert gone["payload"]["withdrawal"] == {
+        "action": "stop_serving",
+        "reason_code": "merged",
+        "merged_into": kept,
+        "versions": ["test-version"],
+    }
+    [corrected] = [e for e in stored if e["event_type"] == "metadata_corrected"]
+    assert corrected["work_id"] == kept and corrected["payload"]["changed_fields"] == ["former_ids"]
+
+    named = {
+        "scope_disclosure": "named",
+        "action": "stop_serving",
+        "reason_code": "merged",
+        "merged_into": kept,
+    }
+    for path, extra in (
+        ("/api/changes", {}),
+        ("/site/v1/changes", {}),
+        ("/api/v1/changes", {"headers": headers}),
+    ):
+        [event] = [
+            e for e in feed_withdrawals(client, path, **extra) if e["work"] and e["work"]["id"] == work
+        ]
+        assert event["withdrawal"] == named, path
+        assert event["work"] == by_ids(work) | {"document_class": cleared.sources[0].document_type}
+        assert event["summary"] == f"This record was merged into {kept}; use that record instead."
+    # A merge is a named event: a watcher of another class of record is not sent it.
+    later = client.get("/api/changes", params={"class": "judgment", "resume_token": elsewhere}).json()
+    assert not [e for e in later["events"] if e["event_type"] == "withdrawal"]
+    assert client.get(f"/api/v1/sources/{kept}", headers=headers).json()["former_ids"] == [work]
+
+    # Reads, with a key or without: 410 withdrawn, naming the record to use instead.
+    bare = TestClient(create_v1_app(store, tmp_path, lambda: []))
+    for answer in (
+        client.get(f"/api/v1/sources/{work}", headers=headers),
+        bare.get(f"/sources/{work}"),
+        bare.get("/versions/test-version/text"),
+        bare.get("/anchors/test-node"),
+        client.get(f"/site/v1/sources/{work}"),
+        client.get(f"/site/v1/rights/{work}"),
+    ):
+        assert answer.status_code == 410, answer.request.url
+        body = answer.json()
+        assert (body["code"], body["reason_code"], body["merged_into"]) == ("withdrawn", "merged", kept)
+        assert answer.headers["cache-control"] == "no-store"
+    assert client.post(f"/site/v1/sources/{work}/cited").status_code == 404
+    checked = bare.post("/currentness", json={"items": [{"anchor_id": "test-node"}]}).json()["results"]
+    assert (checked[0]["result"], checked[0]["merged_into"]) == (
+        "withdrawn",
+        kept,
+    )
+    anonymous = TestClient(create_app(store=store))
+    call = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {"name": "get_source", "arguments": {"source_id": work}},
+    }
+    told = anonymous.post("/mcp", json=call).json()["result"]["structuredContent"]
+    assert told == {"code": "withdrawn", "reason_code": "merged", "merged_into": kept}
+
+
+def test_a_merge_points_nowhere_once_its_kept_record_or_itself_is_withdrawn_in_confidence(
+    surfaces, cleared, monkeypatch, tmp_path
+):
+    from api.v1 import create_v1_app
+
+    store, client, headers = surfaces
+    store.save(cleared)
+    work, kept = cleared.sources[0].id, cleared.sources[1].id
+    _merge(store, work, kept)
+    bare = TestClient(create_v1_app(store, tmp_path, lambda: []))
+    assert bare.get(f"/sources/{work}").status_code == 410
+
+    # The merged ID withdrawn in confidence later: it leaves the kept record's former_ids, and nothing
+    # tells where it went, or that it was ever public.
+    monkeypatch.setattr(admin, "engine_for", lambda: store.engine)
+    assert admin.main(["withdraw-confidentially", "--work", work]) == 0
+    assert "former_ids" not in next(s for s in store.load().sources if s.id == kept).model_dump(mode="json")
+    assert bare.get(f"/sources/{work}").status_code == 404
+    assert client.get(f"/site/v1/sources/{work}").status_code == 404
+    for event in feed_withdrawals(client, "/api/changes"):
+        assert "merged_into" not in event["withdrawal"] and event["work"] is None
+
+
+def test_a_merge_into_a_record_later_withdrawn_in_confidence_names_neither(surfaces, cleared, tmp_path):
+    from api.v1 import create_v1_app
+
+    store, client, headers = surfaces
+    store.save(cleared)
+    work, kept = cleared.sources[0].id, cleared.sources[1].id
+    _merge(store, work, kept)
+    edit(
+        store,
+        lambda c: [
+            setattr(rights_of(c, kept), "privacy_status", "blocked"),
+            setattr(rights_of(c, kept), "metadata_public", False),
+        ],
+    )
+    bare = TestClient(create_v1_app(store, tmp_path, lambda: []))
+    assert bare.get(f"/sources/{work}").status_code == 404
+    assert client.get(f"/api/v1/sources/{work}", headers=headers).status_code == 404
+    for path, extra in (("/api/changes", {}), ("/api/v1/changes", {"headers": headers})):
+        for event in feed_withdrawals(client, path, **extra):
+            assert "merged_into" not in event["withdrawal"], path
+            assert event["work"] is None or event["work"]["id"] not in (kept,), path

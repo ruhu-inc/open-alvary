@@ -175,7 +175,8 @@ class Filters:
         if dims:
             params["disclosed"] = list(DISCLOSED_REASONS)
             clauses.append(
-                "((" + " AND ".join(dims) + ") OR (e.event_type = 'withdrawal' AND (e.version_id IS NULL"
+                "((" + " AND ".join(dims) + ") OR (e.event_type = 'withdrawal' AND ((e.version_id IS NULL"
+                " AND coalesce(e.payload #>> '{withdrawal,reason_code}', '') <> 'merged')"
                 " OR coalesce(e.payload #>> '{withdrawal,reason_code}', '') <> ALL(:disclosed))))"
             )
         return (" AND ".join(clauses) or "true"), params
@@ -229,8 +230,15 @@ class Filters:
 
 def _notice(event: dict) -> bool:
     """A withdrawal of a whole record, or of a text for a reason that must not be told (_confidential):
-    every filter but the type selects it."""
-    return event["event_type"] == "withdrawal" and (event.get("version_id") is None or _confidential(event))
+    every filter but the type selects it. A merge is not one: it names its record and the one to use
+    instead, and is selected by the filters like any named event (D2, 2026-12-06)."""
+    if event["event_type"] != "withdrawal" or _merge(event):
+        return False
+    return event.get("version_id") is None or _confidential(event)
+
+
+def _merge(event: dict) -> bool:
+    return (event["payload"].get("withdrawal") or {}).get("reason_code") == "merged"
 
 
 def _confidential(event: dict) -> bool:
@@ -604,19 +612,31 @@ class Feed:
                 reasons = [r for r in rights["decision"].get("reasons", []) if r != PRIVACY_REASON]
                 rights = rights | {"decision": rights["decision"] | {"reasons": reasons}}
         withdrawal = None
+        # A record merged into one still public is named to every caller by IDs, with the kept record
+        # (D2, 2026-12-06); while the kept one is not public, the merge is told as its withdrawal is.
+        merged_into = visible.merged_into(row) if kind == "withdrawal" and not named else None
         # A withdrawal from a record no longer public, told to a keyed caller by IDs only (Withdrawals).
-        by_id = kind == "withdrawal" and not named and self.keyed and visible.told(row) is not None
+        by_id = (
+            kind == "withdrawal"
+            and not named
+            and (merged_into is not None or (self.keyed and visible.told(row) is not None))
+        )
         if kind == "withdrawal":
             # A text version withdrawn from a record still public is named, with what to do and why; so,
             # to a keyed caller, is a record or text withdrawn for a reason that may be told. Anything else
             # says only to revalidate, never that a hidden record exists.
-            told = (payload.get("withdrawal") or {}) if named or by_id else {}
+            told = ((payload.get("withdrawal") or {}) if named or by_id else {}) | (
+                visible.told(row) or {} if by_id and merged_into is None else {}
+            )
             withdrawal = {
                 "scope_disclosure": "named" if named or by_id else "revalidate_releases",
                 "action": told.get("action", "revalidate"),
                 "reason_code": told.get("reason_code"),
             }
-            if by_id:
+            if merged_into is not None:
+                withdrawal["merged_into"] = merged_into
+                summary = f"This record was merged into {merged_into}; use that record instead."
+            elif by_id:
                 summary = (
                     "A text of a record that is no longer public was withdrawn. Stop serving copies of it."
                     if row["version_id"]
@@ -653,7 +673,9 @@ class Feed:
             "publisher_published_at": row["publisher_published_at"],
             "legal_effective": row["legal_effective"],
             "jurisdiction": jurisdiction,
-            "work": self._work(row, payload, work) if named else (self._ids(row) if by_id else None),
+            "work": self._work(row, payload, work)
+            if named
+            else (self._ids(row, merged=merged_into is not None) if by_id else None),
             "version": version,
             # The rights record revision in force after the change, where it was recorded (OA-R1).
             "rights_revision": payload.get("rights_revision")
@@ -684,15 +706,16 @@ class Feed:
         }
 
     @staticmethod
-    def _ids(row):
-        """A record that is no longer public, named by its IDs only: every other field is null."""
+    def _ids(row, merged: bool = False):
+        """A record that is no longer public, named by its IDs only: every other field is null, but a
+        merged record's document class (D2, 2026-12-06)."""
         return {
             "id": row["work_id"],
             "title": None,
             "citation": None,
             "legal_status": None,
             "jurisdiction_id": row["jurisdiction_id"],
-            "document_class": None,
+            "document_class": row.get("document_class") if merged else None,
             "language": None,
             "url": None,
             "api_url": None,
@@ -765,6 +788,7 @@ class Withdrawals:
         self.t = {n: ns.qualified(conn, "changes", n) for n in ("change_event", "published_state")}
         self.records: dict[str, dict | None] = {}
         self.withheld: dict[str, int] = {}  # work -> publication revision of its last confidential withdrawal
+        self.kept: dict[str, str | None] = {}  # merged work -> the public work it went into
 
     def record(self, work_id: str | None) -> dict | None:
         """The withdrawal of a record that is no longer public, when it may be told: what its latest
@@ -782,8 +806,52 @@ class Withdrawals:
                 {"w": work_id},
             ).scalar()
             told = (latest or {}).get("withdrawal") or {}
+            if told.get("reason_code") == "merged":
+                # Told while the record it went into is public, then as nothing (DAT-01).
+                kept = self.merged_into(work_id)
+                told = {**told, "merged_into": kept} if kept else {}
             self.records[work_id] = told if told.get("reason_code") in DISCLOSED_REASONS else None
         return self.records[work_id]
+
+    def merged_into(self, work_id: str | None) -> str | None:
+        """The public record this one was merged into (DAT-01, D2 2026-12-06): a work public as last
+        recorded whose catalogue record lists it in former_ids (kept for good, unlike the change log). None
+        while the record is public itself, and when nothing public names it: a former ID withdrawn in
+        confidence leaves every former_ids (changes.admin withdraw-confidentially)."""
+        if not work_id:
+            return None
+        if work_id not in self.kept:
+            from api.store import tables
+
+            sources = tables["sources"].name
+            self.kept[work_id] = self.conn.execute(
+                text(
+                    f"SELECT s.id FROM {sources} s JOIN {self.t['published_state']} p ON p.work_id = s.id"
+                    " AND p.visible WHERE CAST(s.payload AS jsonb) -> 'former_ids'"
+                    " @> jsonb_build_array(CAST(:w AS text))"
+                    f" AND NOT EXISTS (SELECT 1 FROM {self.t['published_state']} m WHERE m.work_id = :w"
+                    " AND m.visible) ORDER BY s.id LIMIT 1"
+                ),
+                {"w": work_id},
+            ).scalar()
+        return self.kept[work_id]
+
+    def owner(self, kind: str, value: str | None) -> str | None:
+        """The record a source, version or anchor ID belongs to."""
+        from api.store import tables
+
+        if kind == "source_id" or not value:
+            return value
+        if kind == "anchor_id":
+            structure = tables["structure"]
+            value = self.conn.scalar(select(structure.c.version_id).where(structure.c.id == value))
+        versions = tables["versions"]
+        return value and self.conn.scalar(select(versions.c.source_id).where(versions.c.id == value))
+
+    def merge(self, kind: str, value: str | None) -> str | None:
+        """For a source, version or anchor ID of a merged record: the public record it went into, told to
+        every caller (D2, 2026-12-06); None otherwise."""
+        return self.merged_into(self.owner(kind, value))
 
     def told(self, row: dict) -> dict | None:
         """For a withdrawal event of a record that is no longer public: what may be told of it, when its
@@ -791,6 +859,16 @@ class Withdrawals:
         the record came after it (one withheld later stays unnamed, whatever follows)."""
         told = row["payload"].get("withdrawal") or {}
         work_id = row["work_id"]
+        if told.get("reason_code") == "merged":
+            # A merge whose kept record is no longer public is told as that record's withdrawal is: by IDs
+            # to a keyed caller when it may be told, never with where it went (DAT-01, D2 2026-12-06).
+            kept = told.get("merged_into")
+            if self.merged_into(work_id) is not None:
+                return None  # named to everyone instead (merged_into)
+            after = self.record(kept) if kept else None
+            if after is None or row["publication_revision"] <= self._withheld(work_id):
+                return None
+            return {"action": "stop_serving", "reason_code": after.get("reason_code")}
         if told.get("reason_code") not in DISCLOSED_REASONS or self.record(work_id) is None:
             return None
         return told if row["publication_revision"] > self._withheld(work_id) else None
@@ -844,6 +922,13 @@ class Withdrawals:
             return False
         return withdrawn and latest.publication_revision > self._withheld(owner)
 
+    def merged_item(self, item) -> str | None:
+        """For a cited part to check that is not public: the public record its record was merged into,
+        told to every caller (D2, 2026-12-06)."""
+        if item.anchor_id is not None:
+            return self.merge("anchor_id", item.anchor_id)
+        return self.merge("version_id", item.version_id)
+
     def item(self, item) -> bool:
         """For a cited part to check (schema.public.CheckItem) that is not public: whether its text may be
         told withdrawn."""
@@ -876,6 +961,21 @@ class _Visibility:
         if self._withdrawals is None:
             self._withdrawals = Withdrawals(self.conn)
         return self._withdrawals._withheld(work_id)
+
+    def merged_into(self, row: dict) -> str | None:
+        """For a merge's withdrawal event: the public record it went into, unless that record, or this one,
+        was withdrawn in confidence after the merge was announced (D2, 2026-12-06)."""
+        told = row["payload"].get("withdrawal") or {}
+        if told.get("reason_code") != "merged":
+            return None
+        if self._withdrawals is None:
+            self._withdrawals = Withdrawals(self.conn)
+        kept = self._withdrawals.merged_into(row["work_id"])
+        if kept is None or row["publication_revision"] <= max(
+            self.withheld(row["work_id"]), self.withheld(kept)
+        ):
+            return None
+        return kept
 
     def work(self, work_id):
         if work_id not in self.works:

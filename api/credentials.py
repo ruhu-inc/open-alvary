@@ -191,6 +191,7 @@ def problem(
     detail: str | None = None,
     challenge: str | None = None,
     retry_after: int | None = None,
+    extra: dict | None = None,
 ) -> JSONResponse:
     status = STATUS[code]
     body = {
@@ -201,6 +202,7 @@ def problem(
         "code": code,
         "retryable": status in (429, 503),
         "request_id": request_id,
+        **(extra or {}),  # extension members, such as a merged record's (interface-budgets)
     }
     headers = {"Cache-Control": "no-store", "X-Request-ID": request_id}
     if challenge:

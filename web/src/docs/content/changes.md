@@ -123,6 +123,7 @@ A later text of the same record names the one it replaces in `prior_version_id`,
 |---|---|---|
 | `named`, with `version` | `stop_serving` | Stop serving the text in `version`. `reason_code` says why: `rights_changed` (its rights record changed or lapsed) or `correction` (no current approval binds it: its approval was withdrawn or lapsed, or a corrected text replaces it). A corrected text, if there is one, arrives as a new `text_version_published`. |
 | `named`, `version` null | `stop_serving` | With a key only: the record in `work` is no longer public because its rights record changed (`reason_code` `rights_changed`). Stop serving it and every text of it. |
+| `named`, `reason_code` `merged` | `stop_serving` | To everyone: the record in `work` proved to be the same legal work as the record in `merged_into` (the same judgment published twice, say) and was merged into it. Stop serving the old ID and use `merged_into`; the kept record lists the old ID in `former_ids`. Reading the old ID answers `410` [`withdrawn`](/docs/errors#withdrawn) with `reason_code` `merged` and `merged_into`. |
 | `revalidate_releases` | `revalidate` | A record stopped being public, and which one is not said. Check each record you hold: one that answers `404` or `410` is no longer public; stop serving it. |
 
 Apply a withdrawal to the copies you keep within 7 days of its publication, as the [acceptable use policy](/acceptable-use) asks; the sooner, the better.

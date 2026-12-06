@@ -26,10 +26,13 @@ class Checker:
         *,
         today: date | None = None,
         withdrawn: Callable[[CheckItem], bool] | None = None,
+        merged: Callable[[CheckItem], str | None] | None = None,
     ):
         self.service = service
         # For a keyed caller: whether a part that is not public may be told withdrawn.
         self.withdrawn = withdrawn
+        # For every caller: the public record a part's record was merged into (D2, 2026-12-06).
+        self.merged = merged
         self.today = today or datetime.now(UTC).date()
         self._nodes: dict[str, list[NodeViewRecord]] = {}
         self._spans: dict[str, dict[str, set[tuple[int, int]]]] = {}
@@ -155,10 +158,13 @@ class Checker:
             if located is None:
                 replaced = self._replaced(item)
                 if replaced is None:
-                    told = self.withdrawn is not None and self.withdrawn(item)
+                    kept = self.merged(item) if self.merged is not None else None
+                    told = kept is not None or (self.withdrawn is not None and self.withdrawn(item))
                     results.append(CheckResult(index=index, result="withdrawn" if told else "unavailable",
                                                anchor_id=item.anchor_id, version_id=item.version_id,
-                                               locator=item.locator))  # fmt: skip
+                                               locator=item.locator,
+                                               reason_code="merged" if kept else None,
+                                               merged_into=kept))  # fmt: skip
                     continue
                 *located, newest = replaced
             version, source, node = located

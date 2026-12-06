@@ -860,9 +860,9 @@ class ToldWithdrawn(Exception):
     may be told (changes.feed.Withdrawals): answered ``withdrawn``, as REST's reads are (owner decision
     2026-10-22). ``argument`` names what was withdrawn: source_id or anchor_id."""
 
-    def __init__(self, argument: str):
+    def __init__(self, argument: str, merged_into: str | None = None):
         super().__init__(argument)
-        self.argument = argument
+        self.argument, self.merged_into = argument, merged_into
 
 
 # As REST's reads say it (api.v1.WITHDRAWN).
@@ -1061,15 +1061,20 @@ def create_router(
         try:
             return read_tool(name, arguments, plan, keyed, allowed_source_ids, anchor_text_bytes)
         except LookupError:
-            if keyed and isinstance(arguments, dict):
+            if isinstance(arguments, dict):
                 with catalogue_factory() as service:
                     connection = service.repository.connection
                     if connection.dialect.name == "postgresql":
                         told = Withdrawals(connection)
                         for argument, test in (("source_id", told.record), ("anchor_id", told.anchor)):
                             value = arguments.get(argument)
-                            if isinstance(value, str) and test(value):
-                                raise ToldWithdrawn(argument) from None
+                            if not isinstance(value, str):
+                                continue
+                            # A merge is told to every caller (D2, 2026-12-06); any other withdrawal to a
+                            # keyed one.
+                            kept = told.merge(argument, value)
+                            if kept is not None or (keyed and test(value)):
+                                raise ToldWithdrawn(argument, kept) from None
             raise
 
     def read_tool(
@@ -1409,8 +1414,12 @@ def create_router(
                 except ValueError:
                     return None
                 connection = service.repository.connection
-                told = Withdrawals(connection) if keyed and connection.dialect.name == "postgresql" else None
-                checker = Checker(service, withdrawn=told.item if told else None)
+                told = Withdrawals(connection) if connection.dialect.name == "postgresql" else None
+                checker = Checker(
+                    service,
+                    withdrawn=told.item if told and keyed else None,
+                    merged=told.merged_item if told else None,
+                )
                 page = checker.check(request.items)
                 plan.admit(*sorted(checker.jurisdictions))
                 return _bounded(page.model_dump(mode="json"))
@@ -1808,6 +1817,14 @@ def create_router(
                     ),
                 )
             except ToldWithdrawn as told:
+                if told.merged_into is not None:
+                    message = (
+                        f"withdrawn: this record was merged into {told.merged_into}; use that record instead."
+                    )
+                    extra = {"reason_code": "merged", "merged_into": told.merged_into}
+                    return _result(
+                        id_, _tool_error("withdrawn", message, extra=extra, include_result_type=is_2026)
+                    )
                 return _result(
                     id_, _tool_error("withdrawn", WITHDRAWN[told.argument], include_result_type=is_2026)
                 )

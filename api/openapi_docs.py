@@ -738,7 +738,11 @@ SCHEMAS: dict[str, dict] = {
             },
             "withdrawal": {
                 "type": ["object", "null"],
-                "description": "For a withdrawal: {scope_disclosure, action, reason_code}. A text version "
+                "description": "For a withdrawal: {scope_disclosure, action, reason_code, merged_into}. A record "
+                "merged into another that is public (the same legal work published twice) is `named` to every "
+                "caller by IDs only, with `action` `stop_serving`, `reason_code` `merged` and `merged_into`, the "
+                "record to use instead; `reason_code` is open, and a disclosed reason you do not know means stop "
+                "serving the IDs named. A text version "
                 "withdrawn from a record that stays public is `named`, with the version in `version`, `action` "
                 "`stop_serving` (stop serving copies of that text) and `reason_code` `rights_changed` (its "
                 "rights record changed or lapsed) or `correction` (its approval was withdrawn). To a keyed "
@@ -1323,6 +1327,9 @@ FIELDS: dict[str, dict[str, str]] = {
         "locator": "The part's locator.",
         "newer_version_id": "The newer text, for `newer_version`.",
         "newer_anchor_id": "The same locator's part in the newer text, when it has one.",
+        "reason_code": "`merged`, with `result` `withdrawn`, when the part's record was merged into another "
+        "record that is public; told to every caller.",
+        "merged_into": "With `reason_code` `merged`: the record to use instead.",
         "same_words": "Whether the part's words are identical in the newer text.",
         "currentness": "Whether the part (or, for `newer_version`, the newer text's part) was in force.",
         "applicability": "With a `jurisdiction`: whether the record binds there on the date, and what that rests "
@@ -1355,6 +1362,9 @@ FIELDS: dict[str, dict[str, str]] = {
         "its transposition deadline, as its record states them.",
         "treaty": "For a treaty: its status as its record states it, with each party's signature, ratification, "
         "accession and denunciation, its reservations and the acts that domesticate it.",
+        "former_ids": "The IDs of records that proved to be this same legal work (the same judgment published "
+        "twice, say) and were merged into it. Reading one answers `410` `withdrawn` with `reason_code` `merged` "
+        "and `merged_into` this record's ID. Left out when there are none.",
     },
     "SourcePage": {"total": "Records matching, across all pages.", "items": "This page's records."},
     "StructurePage": {

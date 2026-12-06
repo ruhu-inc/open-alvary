@@ -867,6 +867,10 @@ def publish_records(
             shown = by_id["sources"].get(item.work)
             if shown is not None:
                 entry["source"] = entry["source"].model_copy(update={"catalogue_note": shown.catalogue_note})
+        shown = by_id["sources"].get(item.work)
+        if shown is not None and shown.former_ids:
+            # The IDs merged into this work stay with it whatever its review changes (DAT-01).
+            entry["source"] = entry["source"].model_copy(update={"former_ids": shown.former_ids})
         _put(corpus, "sources", entry["source"])
         _put(corpus, "rights", entry["rights"])
         report["updated" if item.work in by_id["sources"] else "published"].append(item.work)
@@ -893,6 +897,19 @@ def publish_records(
     report["links_withdrawn"] = withdrawn
     report["withheld"] = withheld_relations(approved)
     report["taken_down"] = _take_down_records(corpus, waiting)
+    # A merge undone: a work published again under its own ID leaves the former_ids of the work it had
+    # gone into, in the same write (DAT-01, D2 2026-12-06).
+    back = {item.work for item in approved} - set(report["skipped"])
+    report["unmerged"] = []
+    for source in list(corpus.sources):
+        returning = set(source.former_ids) & back
+        if returning:
+            _put(
+                corpus,
+                "sources",
+                source.model_copy(update={"former_ids": sorted(set(source.former_ids) - returning)}),
+            )
+            report["unmerged"] += sorted(returning)
     if not dry_run:
         store.save(corpus, confidential=confidential)
     return report
@@ -916,6 +933,39 @@ def _owned_beyond_records(rights: RightsRecord) -> bool:
         or rights.status in (RightsStatus.OPEN, RightsStatus.OPEN_WITH_CONDITIONS)
         or rights.privacy_status == "blocked"
     )
+
+
+def _merge_records(corpus: Corpus, merges: dict[str, str], withheld) -> tuple[list[dict], set[str]]:
+    """Merge each public work into the public work it proved to be (DAT-01, D2 2026-12-06): the kept work's
+    former_ids gains it (and what was merged into it before, so a chain ends at the kept work), and it
+    stops being public. Only into a work public now and staying so, and never one whose names are
+    withheld (`withheld` holds both: works withheld or coming down): such a merge comes down as any other
+    take-down would (returned apart), so it never names a work that is not public."""
+    sources = {s.id: s for s in corpus.sources}
+    rights = {r.source_id: r for r in corpus.rights}
+    merged, apart = [], set()
+    for old, kept in sorted(merges.items()):
+        target, record = sources.get(kept), rights.get(kept)
+        gone, gone_record = sources.get(old), rights.get(old)
+        if (
+            target is None
+            or record is None
+            or not record.metadata_public
+            or gone is None
+            or gone_record is None
+            or not gone_record.metadata_public
+            or old in withheld
+            or kept in withheld
+        ):
+            apart.add(old)
+            continue
+        former = sorted((set(target.former_ids) | {old} | set(gone.former_ids)) - {kept})
+        target = target.model_copy(update={"former_ids": former})
+        _put(corpus, "sources", target)
+        sources[kept] = target
+        _put(corpus, "rights", gone_record.model_copy(update={"metadata_public": False}))
+        merged.append({"merged": old, "into": kept})
+    return merged, apart
 
 
 def _take_down_records(corpus: Corpus, waiting: set[str]) -> list[str]:
@@ -1480,7 +1530,13 @@ def _recorded_works(texts: Texts) -> set[str]:
 
 
 def take_down(
-    store, jurisdiction: str, waiting: set[str], texts: Texts, dry_run=False, recorded_only=False
+    store,
+    jurisdiction: str,
+    waiting: set[str],
+    texts: Texts,
+    dry_run=False,
+    recorded_only=False,
+    merges: dict[str, str] | None = None,
 ) -> dict:
     """Take down every work with no current approval and every reviewed text no current approval binds, or
     with `recorded_only` those someone recorded, in one write that needs no decision (the change log records
@@ -1488,13 +1544,18 @@ def take_down(
     Returns what was done, with what stays public after it."""
     corpus = store.load()
     note_absent(corpus, jurisdiction, texts)
-    down = _take_down_records(corpus, waiting & _recorded_works(texts) if recorded_only else waiting)
+    # A merge is a decision someone recorded (merges.json, or the reader's copy rule): it comes down with
+    # the work it went into naming it, in the same write, whatever the take-down gate says (D2, 2026-12-06).
+    coming_down = waiting & _recorded_works(texts) if recorded_only else waiting
+    merged, unmerged = _merge_records(corpus, merges or {}, texts.withheld | waiting)
+    down = _take_down_records(corpus, coming_down | unmerged)
     report = take_down_texts(corpus, texts, recorded_only=recorded_only)
-    if not dry_run and (down or any(report.values())):
+    if not dry_run and (down or merged or any(report.values())):
         store.save(corpus, confidential=texts.withheld)
     rights = {r.source_id: r for r in corpus.rights}
     return report | {
         "taken_down": down,
+        "merged": merged,
         "records_public": {r.source_id for r in corpus.rights if rights_decision(r).metadata},
         "texts_public": {
             (v.source_id, v.content_hash)
@@ -1504,16 +1565,19 @@ def take_down(
     }
 
 
-def planned_take_downs(corpus: Corpus, works: set[str], waiting: set[str], texts: Texts) -> tuple[int, int]:
+def planned_take_downs(
+    corpus: Corpus, works: set[str], waiting: set[str], texts: Texts, merged: frozenset[str] = frozenset()
+) -> tuple[int, int]:
     """Of the works a run looks at and those with a public reviewed text: how many it would take something
-    down from on nothing but not finding a current approval, and how many are public."""
+    down from on nothing but not finding a current approval, and how many are public. A work merged into
+    another (`merged`) is a recorded decision, never counted (D2, 2026-12-06)."""
     rights = {r.source_id: r for r in corpus.rights}
     records = {w for w in works | waiting if w in rights and rights[w].metadata_public}
     readable = {v.source_id for v in _public_reviewed_texts(corpus)}
     places = {key[0] for key in texts.binding()}
     inferred = (waiting & records) - _recorded_works(texts)
     inferred |= {item.work for item in unbound_texts(corpus, texts) if item.why in INFERRED}
-    return len(inferred), len(records | (readable & places))
+    return len(inferred - merged), len(records | (readable & places))
 
 
 # More than this share of a country's public works, or this many at least, is not a day's lapses.
@@ -1752,6 +1816,9 @@ class Reading:
     waiting: set[str]
     texts: Texts  # what each document's approvals bind
     left: dict[str, str] = field(default_factory=dict)  # a document no longer here -> its work
+    # A public work whose document was merged into another of this collection (ingestion.nicn.fold_copies;
+    # DAT-01, D2 2026-12-06) -> the work it went into: taken down with the kept work naming it.
+    merges: dict[str, str] = field(default_factory=dict)
 
     def work(self, document: str) -> str:
         return published_work_id(self.documents[document])
@@ -1774,6 +1841,11 @@ def account_for(corpus: Corpus, reading: Reading, previous: dict[str, dict], tol
     later run."""
     note_absent(corpus, reading.jurisdiction, reading.texts)
     works = {reading.work(i) for i in reading.documents}
+    into = {
+        merged: reading.work(document)
+        for document, act in reading.documents.items()
+        for merged in act.get("merged_ids") or ()
+    }
     for document, status in previous.items():
         if (
             status["jurisdiction"] == reading.jurisdiction
@@ -1782,7 +1854,10 @@ def account_for(corpus: Corpus, reading: Reading, previous: dict[str, dict], tol
         ):
             reading.left[document] = status["work"]
             if status["work"] not in works:
-                reading.waiting.add(status["work"])
+                if into.get(document) and into[document] != status["work"]:
+                    reading.merges[status["work"]] = into[document]
+                else:
+                    reading.waiting.add(status["work"])
     for work in still_naming(corpus, reading.approved, told):
         reading.waiting.add(work)
         reading.texts.withheld.add(work)
@@ -2042,7 +2117,11 @@ def run(
             readings.append(reading)
         planned = {
             reading.jurisdiction: planned_take_downs(
-                corpus, {reading.work(i) for i in reading.documents}, reading.waiting, reading.texts
+                corpus,
+                {reading.work(i) for i in reading.documents},
+                reading.waiting,
+                reading.texts,
+                frozenset(reading.merges),
             )
             for reading in readings
         }
@@ -2072,10 +2151,12 @@ def run(
                 reading.waiting,
                 reading.texts,
                 recorded_only=bool(refusals),
+                merges=reading.merges,
             )
             taken[reading.jurisdiction] = done
             summary["take_downs"][reading.jurisdiction] = {
-                key: len(done[key]) for key in ("taken_down", "withdrawn", "superseded", "unbound_hashes")
+                key: len(done[key])
+                for key in ("taken_down", "merged", "withdrawn", "superseded", "unbound_hashes")
             }
         if refusals:
             raise Refused(" ".join(refusals))
