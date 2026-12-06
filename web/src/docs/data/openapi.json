@@ -6338,6 +6338,48 @@
             "type": "string",
             "title": "Text",
             "description": "Its words, exactly: the text's bytes from `start_byte` to `end_byte`."
+          },
+          "unapplied_changes": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/UnappliedChange"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unapplied Changes",
+            "description": "Later changes to these words that this text may not include, newest first, at most five: a part a later law substituted, repealed, amended in its words or renumbered, or a part inserted next to it. The part stays in force as `currentness` says; its words may not be current. Absent when none is recorded. Every change: Get a record's changes."
+          },
+          "unapplied_changes_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unapplied Changes Total",
+            "description": "How many such changes there are in all, when there are any."
+          },
+          "warnings": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warnings",
+            "description": "What to know before relying on these words, such as a later change this text may not include."
           }
         },
         "additionalProperties": false,
@@ -6778,6 +6820,46 @@
         "title": "CatalogueMatch",
         "description": "A record that matches but has no published text: identity only, never words."
       },
+      "ChangesSummary": {
+        "properties": {
+          "total": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Total",
+            "description": "How many reviewed changes there are."
+          },
+          "affected": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Affected",
+            "description": "The parts they touch, as cited, up to 50."
+          },
+          "affected_more": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Affected More",
+            "description": "How many more parts are touched."
+          },
+          "not_in_text": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Not In Text",
+            "description": "How many changes no published text of the record is recorded as including."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "total",
+          "affected",
+          "affected_more",
+          "not_in_text"
+        ],
+        "title": "ChangesSummary",
+        "description": "What later laws did to a record's words, before any part is read (legal-status plan, Phase 2B):\nhow many reviewed changes, the parts they touch, and how many no public text includes."
+      },
       "CheckItem": {
         "properties": {
           "anchor_id": {
@@ -7061,6 +7143,33 @@
               }
             ],
             "description": "With a `jurisdiction`: whether the record binds there on the date, and what that rests on."
+          },
+          "unapplied_changes": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/UnappliedChange"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unapplied Changes",
+            "description": "Later changes to these words that this text may not include, newest first, at most five: a part a later law substituted, repealed, amended in its words or renumbered, or a part inserted next to it. The part stays in force as `currentness` says; its words may not be current. Absent when none is recorded. Every change: Get a record's changes."
+          },
+          "unapplied_changes_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unapplied Changes Total",
+            "description": "How many such changes there are in all, when there are any."
           }
         },
         "additionalProperties": false,
@@ -9866,6 +9975,33 @@
             "title": "Warnings",
             "default": [],
             "description": "Notes on the unit, such as an excerpt or a newer text."
+          },
+          "unapplied_changes": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/UnappliedChange"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unapplied Changes",
+            "description": "Later changes to these words that this text may not include, newest first, at most five: a part a later law substituted, repealed, amended in its words or renumbered, or a part inserted next to it. The part stays in force as `currentness` says; its words may not be current. Absent when none is recorded. Every change: Get a record's changes."
+          },
+          "unapplied_changes_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unapplied Changes Total",
+            "description": "How many such changes there are in all, when there are any."
           }
         },
         "additionalProperties": false,
@@ -12310,6 +12446,17 @@
             "type": "boolean",
             "title": "Has Full Text",
             "description": "Whether Get a record's texts returns a text for it."
+          },
+          "changes_summary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChangesSummary"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What later laws did to this record's words, before you read any part: how many reviewed changes, the parts they touch (`affected`, up to 50, then `affected_more`), and how many no published text of it includes (`not_in_text`). Absent when none is recorded."
           }
         },
         "additionalProperties": false,
@@ -12809,6 +12956,18 @@
               }
             ],
             "description": "With `scope=applicable`: how the record relates to the jurisdiction asked about, and what that rests on."
+          },
+          "unapplied_changes_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unapplied Changes Total",
+            "description": "How many later changes to this part's words its text may not include, when any are recorded: read the part (Get one part of a text exactly) for what they are."
           }
         },
         "additionalProperties": false,
@@ -13153,6 +13312,194 @@
         "type": "object",
         "title": "TreatyView",
         "description": "A treaty's status, as its reviewed record states it (JUR-04, DAT-03). ``parties`` is on the record\nand its anchors, never on an evidence unit; an empty list means none is recorded, never none exists.\nBeside it, the date the list is complete as of and where that is shown, when recorded: without it, a\nstate missing from the list is unknown, never not a party."
+      },
+      "UnappliedChange": {
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
+            "title": "Event Id",
+            "description": "The change's ID."
+          },
+          "effect": {
+            "type": "string",
+            "enum": [
+              "substituted",
+              "inserted",
+              "repealed",
+              "words_amended",
+              "renumbered"
+            ],
+            "title": "Effect",
+            "description": "What the later law did: `substituted`, `inserted`, `repealed`, `words_amended` or `renumbered`."
+          },
+          "affected": {
+            "type": "string",
+            "title": "Affected",
+            "description": "The parts changed, as cited (`s. 5(2)`), or `whole`."
+          },
+          "affected_locators": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Affected Locators",
+            "default": [],
+            "description": "Their locators."
+          },
+          "inserted": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inserted",
+            "description": "For an insertion: the new parts, as printed (`s. 41A`)."
+          },
+          "insert_after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Insert After",
+            "description": "For an insertion: the locator of the part they follow."
+          },
+          "amending_citation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amending Citation",
+            "description": "The law that makes the change, as cited."
+          },
+          "amending_provision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amending Provision",
+            "description": "Its provision that makes the change."
+          },
+          "amending_work_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amending Work Id",
+            "description": "The amending law's record, where it is published here."
+          },
+          "amending_anchor_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amending Anchor Id",
+            "description": "Its amending provision, where published here: read it for the new words."
+          },
+          "effective_from": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective From",
+            "description": "The day the change takes effect, when known."
+          },
+          "precision": {
+            "type": "string",
+            "enum": [
+              "day",
+              "month",
+              "year",
+              "unknown"
+            ],
+            "title": "Precision",
+            "description": "How precise `effective_from` is: `day`, `month`, `year` or `unknown`."
+          },
+          "timing": {
+            "type": "string",
+            "enum": [
+              "in_effect",
+              "prospective",
+              "uncertain"
+            ],
+            "title": "Timing",
+            "description": "Relative to the date asked (today without one): `in_effect`, `prospective` or `uncertain` (no certain date, or a condition)."
+          },
+          "in_this_text": {
+            "type": "string",
+            "enum": [
+              "no",
+              "partly",
+              "unknown",
+              "yes"
+            ],
+            "title": "In This Text",
+            "description": "Whether this text includes the change: `no`, `partly`, `unknown` (not checked for this text), or `yes` for a change this text includes that takes effect after the date asked."
+          },
+          "evidence_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Url",
+            "description": "The official source the change was checked against."
+          },
+          "statement": {
+            "type": "string",
+            "title": "Statement",
+            "description": "All of this in one plain sentence, ready to show."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "event_id",
+          "effect",
+          "affected",
+          "precision",
+          "timing",
+          "in_this_text",
+          "statement"
+        ],
+        "title": "UnappliedChange",
+        "description": "A reviewed change by a later law to the part read that the text served may not include (legal-status\nplan, Phase 2B): the part is in force as ``currentness`` says, but its words may not be current. Fetch\nthe amending words (``amending_anchor_id``) or every change (get_legal_changes) before relying on them,\nand tell the user."
       },
       "VersionPage": {
         "properties": {

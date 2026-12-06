@@ -1,0 +1,125 @@
+"""Legal-status plan, Phase 2B (sections 4.2, 4.5, 9.2–9.4): an assistant reading an amended part through
+the API or MCP is told its words may not be current, the same way on every surface, while the part stays in
+force; a text recorded as including the change is not qualified; a historical read is told of a later
+change the text includes; an insertion qualifies its neighbour; the record says what was changed before any
+part is read."""
+
+import uuid
+from datetime import UTC, date, datetime
+
+import pytest
+from fastapi.testclient import TestClient
+from test_postgres import migrate
+from test_postgres import pg_engine as pg_engine
+from test_v1_text import WORK, publish_act
+
+from api.store import Store
+from api.v1 import create_v1_app
+from operations import events, legal_changes
+
+pytestmark = pytest.mark.postgres
+WHEN = datetime(2026, 12, 7, 9, 0, tzinfo=UTC)
+UNITS = [
+    {"kind": "heading", "text": "EXAMPLE ACT, 2023"},
+    {"kind": "paragraph", "text": "1. (1) The Fund shall lend to students.", "notes": ["Loans"]},
+    {"kind": "paragraph", "text": "(2) A loan is repaid from salary."},
+    {"kind": "paragraph", "text": "2. The levy is payable monthly.", "notes": ["Levy"]},
+    {"kind": "paragraph", "text": "3. The Board meets quarterly.", "notes": ["Board"]},
+]  # fmt: skip
+SENTENCE = "S. 2 was substituted by Finance Act 2024, s. 3, from 1 March 2024; this text does not include the change."
+
+
+@pytest.fixture
+def store(pg_engine, monkeypatch):
+    monkeypatch.delenv("PUBLIC_DOMAIN", raising=False)
+    migrate(pg_engine)
+    return Store(pg_engine)
+
+
+def change(effect, locators=("sec_2",), date_from="2024-03-01", in_texts=None, **extra):
+    event = {
+        "type": "repealed" if effect == "repealed" else "amended", "affected_work": WORK, "asserting_work": None,
+        "scope": "explicit_nodes" if locators else "whole", "locators": list(locators), "date_from": date_from,
+        "precision": "day" if date_from else "unknown",
+        "evidence": {"url": "https://www.nass.gov.ng/finance-act-2024.pdf", "locator": None, "quote": None},
+        "change": {"effect": effect, "asserting_citation": "Finance Act 2024", "asserting_provision": "s. 3",
+                   "in_texts": in_texts or {}, **extra},
+    }  # fmt: skip
+    return f"evt_{uuid.uuid4()}", {"revision": 1, "status": "reviewed", "author": "a@example.org",
+                                   "created_at": WHEN, "event": event}  # fmt: skip
+
+
+def commenced(store):
+    """The Act's commencement, so its parts are in force at provision level."""
+    item = {
+        "id": f"evt_{uuid.uuid4()}", "type": "commenced", "affected_work": WORK, "scope": "whole",
+        "date_from": "2023-06-12", "evidence": {"url": "https://www.nass.gov.ng/example-act.pdf"},
+        "reviewed_by": "Editor", "reviewed_at": WHEN.isoformat(),
+    }  # fmt: skip
+    events.publish(store.engine, events.EventFile.model_validate({"events": [item]}))
+
+
+def record(store, *items):
+    report = legal_changes.publish(store.engine, dict(items), {}, {}, set())
+    assert not report["quarantined"], report
+
+
+def test_an_amended_section_is_in_force_and_qualified_alike_on_every_surface(store, tmp_path):
+    _, version, nodes = publish_act(store, UNITS, effective_from=date(2023, 6, 12))
+    commenced(store)
+    record(store, change("substituted", in_texts={version.content_hash: "no"}))
+    client = TestClient(create_v1_app(store, tmp_path, lambda: []))
+    unit = client.get("/retrieve", params={"q": "levy payable monthly"}).json()["evidence"][0]
+    assert (
+        unit["locator"] == "sec_2" and unit["currentness"]["state"] == "in_force"
+    )  # amended, still in force
+    assert unit["unapplied_changes_total"] == 1
+    [entry] = unit["unapplied_changes"]
+    assert entry["statement"] == SENTENCE and entry["timing"] == "in_effect" and entry["in_this_text"] == "no"
+    assert any(SENTENCE in w for w in unit["warnings"])
+    checked = client.post("/currentness", json={"items": [{"anchor_id": nodes["sec_2"].id}]}).json()[
+        "results"
+    ][0]
+    assert checked["unapplied_changes"][0]["statement"] == SENTENCE
+    assert (
+        checked["currentness"]["state"] == "in_force"
+        and "unapplied_changes" in checked["currentness"]["reasons"][-1]
+    )
+    anchor = client.get(f"/anchors/{nodes['sec_2'].id}").json()
+    assert anchor["unapplied_changes"][0]["statement"] == SENTENCE and anchor["warnings"]
+    other = client.get(f"/anchors/{nodes['sec_3'].id}").json()
+    assert "unapplied_changes" not in other and "warnings" not in other  # an unchanged part says nothing
+    source = client.get(f"/sources/{WORK}").json()
+    assert source["changes_summary"] == {
+        "total": 1,
+        "affected": ["s. 2"],
+        "affected_more": 0,
+        "not_in_text": 1,
+    }
+
+
+def test_a_text_that_includes_the_change_is_not_qualified_except_for_an_earlier_date(store, tmp_path):
+    _, version, nodes = publish_act(store, UNITS, effective_from=date(2023, 6, 12))
+    record(store, change("substituted", in_texts={version.content_hash: "yes"}))
+    client = TestClient(create_v1_app(store, tmp_path, lambda: []))
+    now = client.get(f"/anchors/{nodes['sec_2'].id}").json()
+    assert "unapplied_changes" not in now
+    then = client.post(
+        "/currentness", json={"items": [{"anchor_id": nodes["sec_2"].id, "as_of": "2023-12-01"}]}
+    ).json()["results"][0]
+    [entry] = then["unapplied_changes"]
+    assert entry["in_this_text"] == "yes" and entry["timing"] == "prospective"
+    assert "after the date asked" in entry["statement"]  # the words served are later than the date asked
+
+
+def test_reach_both_ways_insertions_and_uncertain_dates(store, tmp_path):
+    _, version, nodes = publish_act(store, UNITS, effective_from=date(2023, 6, 12))
+    sub = change("words_amended", locators=("sec_1__subsec_2",))  # no answer for this text: "may not include"
+    inserted = change("inserted", locators=(), inserted=["s. 2A"], insert_after="sec_2", date_from=None)
+    record(store, sub, inserted)
+    client = TestClient(create_v1_app(store, tmp_path, lambda: []))
+    one = client.get(f"/anchors/{nodes['sec_1'].id}").json()["unapplied_changes"][0]  # s. 1(2) reaches s. 1
+    assert one["in_this_text"] == "unknown" and "may not include" in one["statement"]
+    two = client.get(f"/anchors/{nodes['sec_2'].id}").json()["unapplied_changes"][0]
+    assert two["effect"] == "inserted" and two["inserted"] == ["s. 2A"] and two["timing"] == "uncertain"
+    assert two["statement"].startswith("S. 2A was inserted after s. 2")

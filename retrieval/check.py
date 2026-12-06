@@ -16,6 +16,7 @@ from api import text_index
 from api.catalogue import LegacyCatalogue, SourceUnavailable, expression_id
 from retrieval.legal_time import Events
 from retrieval.pack import dataset_revision
+from retrieval.qualifications import Qualifier
 from schema.public import CheckItem, CheckPage, CheckResult, NodeViewRecord, VersionViewRecord
 
 
@@ -39,6 +40,7 @@ class Checker:
         self.jurisdictions: set[str] = set()  # of the parts found, for the plan's admission
         self.served: set[tuple[str, str]] = set()  # (version, content hash) of every text read
         self.events = Events(service.repository.connection)
+        self.qualifier = Qualifier(service.repository.connection, service, self.today)
         self._labellers: dict[tuple[str, date], object] = {}
 
     def _structure(self, version) -> list[NodeViewRecord]:
@@ -182,6 +184,13 @@ class Checker:
             currentness = self.events.currentness(
                 source, version, node.locator, within, item.as_of, self.today, self._structure(version)
             )
+            # The words cited: later changes to them the cited text may not include (Phase 2B). The part's
+            # force stays as currentness says: an amended part is in force.
+            changed = self.qualifier.fields(
+                source, version, node.locator, within, self._structure(version), item.as_of
+            )
+            currentness = qualified(currentness, changed)
+            base = {**base, **changed}
             applicability = self._applicability(item, source)
             newest = newest or self._newest(version, source)
             if newest.id == version.id:
@@ -199,11 +208,32 @@ class Checker:
                     newer_version_id=newest.id,
                     newer_anchor_id=there.id if there else None,
                     same_words=there is not None and newer[there.start_byte : there.end_byte] == span,
-                    currentness=self.events.currentness(
-                        source, newest, node.locator, within, item.as_of, self.today, self._structure(newest)
+                    currentness=qualified(
+                        self.events.currentness(
+                            source,
+                            newest,
+                            node.locator,
+                            within,
+                            item.as_of,
+                            self.today,
+                            self._structure(newest),
+                        ),
+                        changed,
                     ),
                     applicability=applicability,
                     **base,
                 )
             )
         return CheckPage(dataset=dataset_revision(self.service.repository.connection), results=tuple(results))
+
+
+def qualified(currentness, changed: dict):
+    """A currentness with the line saying later changes to the words are recorded (Phase 2B)."""
+    total = changed.get("unapplied_changes_total")
+    if not total:
+        return currentness
+    line = (
+        f"{total} later change{'s' if total > 1 else ''} to these words "
+        f"{'are' if total > 1 else 'is'} recorded that the cited text may not include: see unapplied_changes."
+    )
+    return currentness.model_copy(update={"reasons": (*currentness.reasons, line)})

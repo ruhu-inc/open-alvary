@@ -117,6 +117,16 @@ class TreatyView(WireModel):
     parties_complete_evidence: AuthorityEvidence | None = Field(**OMIT)
 
 
+class ChangesSummary(WireModel):
+    """What later laws did to a record's words, before any part is read (legal-status plan, Phase 2B):
+    how many reviewed changes, the parts they touch, and how many no public text includes."""
+
+    total: int = Field(ge=1)
+    affected: tuple[str, ...]
+    affected_more: int = Field(ge=0)
+    not_in_text: int = Field(ge=0)
+
+
 class SourceView(Source):
     model_config = ConfigDict(extra="forbid", frozen=True)
     access_mode: Literal["open_full_text", "metadata_link_only"]
@@ -128,6 +138,7 @@ class SourceView(Source):
     # Absent from every record that is neither a regional instrument nor a treaty.
     regional: RegionalView | None = Field(**OMIT)
     treaty: TreatyView | None = Field(**OMIT)
+    changes_summary: ChangesSummary | None = Field(**OMIT)
 
 
 class RightsViewRecord(RightsRecord):
@@ -649,6 +660,32 @@ class StructurePage(WireModel):
     next_cursor: str | None = None
 
 
+class UnappliedChange(WireModel):
+    """A reviewed change by a later law to the part read that the text served may not include (legal-status
+    plan, Phase 2B): the part is in force as ``currentness`` says, but its words may not be current. Fetch
+    the amending words (``amending_anchor_id``) or every change (get_legal_changes) before relying on them,
+    and tell the user."""
+
+    event_id: ID
+    effect: Literal["substituted", "inserted", "repealed", "words_amended", "renumbered"]
+    affected: str  # the parts changed as cited ("s. 5(2)"), or "whole"
+    affected_locators: tuple[str, ...] = ()
+    inserted: tuple[str, ...] | None = Field(**OMIT)  # an insertion's new parts, "s. 41A"
+    insert_after: str | None = Field(**OMIT)  # and the locator of the part they follow
+    amending_citation: str | None = None
+    amending_provision: str | None = None
+    amending_work_id: ID | None = None  # where the amending law is public here
+    amending_anchor_id: ID | None = None  # its amending provision, where public here
+    effective_from: date | None = None
+    precision: Literal["day", "month", "year", "unknown"]
+    timing: Literal["in_effect", "prospective", "uncertain"]  # relative to the date asked (today without one)
+    in_this_text: Literal[
+        "no", "partly", "unknown", "yes"
+    ]  # "yes" only where it takes effect after the date asked
+    evidence_url: str | None = None
+    statement: str  # one plain sentence saying all of the above
+
+
 class AnchorView(WireModel):
     """One part of a text exactly (API-02 /anchors/{id}, DAT-06): its span, locator, hashes, offset unit,
     citation and attribution, and the words of the span themselves."""
@@ -677,6 +714,10 @@ class AnchorView(WireModel):
     regional: RegionalView | None = Field(**OMIT)
     treaty: TreatyView | None = Field(**OMIT)
     text: str
+    # Later changes to these words the text may not include (Phase 2B), newest first, at most five.
+    unapplied_changes: tuple[UnappliedChange, ...] | None = Field(**OMIT)
+    unapplied_changes_total: int | None = Field(**OMIT)
+    warnings: tuple[str, ...] | None = Field(**OMIT)
 
 
 class TextHit(WireModel):
@@ -715,6 +756,9 @@ class TextHit(WireModel):
     attribution_text: str | None = None
     # In an applicable-law search (scope=applicable): the record's relation to the jurisdiction asked about.
     applicability: Applicability | None = Field(**OMIT)
+    # How many later changes to this part's words its text may not include (Phase 2B); read the part
+    # (get_anchor) for what they are.
+    unapplied_changes_total: int | None = Field(**OMIT)
 
 
 class SearchCoverage(WireModel):
@@ -955,6 +999,9 @@ class EvidenceUnit(WireModel):
     ranking: RankingExplanation | None = Field(**OMIT)
     context: EvidenceContext | None = Field(**OMIT)
     warnings: tuple[str, ...] = ()
+    # Later changes to these words the text may not include (Phase 2B), newest first, at most five.
+    unapplied_changes: tuple[UnappliedChange, ...] | None = Field(**OMIT)
+    unapplied_changes_total: int | None = Field(**OMIT)
 
 
 class EvidenceQuery(WireModel):
@@ -1075,6 +1122,9 @@ class CheckResult(WireModel):
     same_words: bool | None = Field(**OMIT)
     currentness: Currentness | None = Field(**OMIT)
     applicability: Applicability | None = Field(**OMIT)
+    # Later changes to the part's words its text may not include (Phase 2B), newest first, at most five.
+    unapplied_changes: tuple[UnappliedChange, ...] | None = Field(**OMIT)
+    unapplied_changes_total: int | None = Field(**OMIT)
 
 
 class CheckPage(WireModel):

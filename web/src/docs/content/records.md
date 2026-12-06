@@ -101,6 +101,20 @@ Each link is seen from this record's side and cites the official text that makes
 
 Links come 25 to a page (`limit` up to 100); pass `next_cursor` as `cursor` for the next, or ask for one `kind` only, such as `enables` for the instruments made under a law or `transposed_by` for the national laws that transpose a directive. Only links one step away are listed (depth 1), and only between public records that a reviewer has checked against that text, so a record may be repealed before its history shows by what.
 
+## Sections a later law changed
+
+A law in force can have sections that later laws substituted, repealed, amended in their words or renumbered, and new sections inserted between its own. A published text is the law as it was published, so its words can be out of date for those parts while the law stays in force. Where reviewers have recorded such a change, every read of a part it reaches says so:
+
+- [Retrieve evidence](/docs/api/retrieve-evidence), [Check cited parts](/docs/api/check-currentness) and [Get one part of a text exactly](/docs/api/get-anchor) give `unapplied_changes`, the changes the text you read may not include, newest first and at most five, with `unapplied_changes_total`. The first is also in `warnings`, and Check cited parts adds a line to `currentness.reasons`.
+- [Search published texts](/docs/search#search-published-texts) gives each hit's `unapplied_changes_total`.
+- [Get a record](/docs/api/get-source) gives `changes_summary`: how many changes, the parts they touch and how many no published text includes, before you read any part.
+
+Each change says what was done (`effect`), to which parts (`affected`), by which law and provision (`amending_citation`, `amending_provision`, and `amending_anchor_id` where the amending law is published here), from when (`effective_from`, and `timing` relative to the date you asked about), whether this text includes it (`in_this_text`), and all of it in one `statement` ready to show, such as "S. 2 was substituted by Finance Act 2024, s. 3, from 1 March 2024; this text does not include the change."
+
+A change reaches the part it names, the parts inside it and the parts that hold it: a change to s. 5(2) is reported when you read s. 5. A section inserted after s. 41 is reported when you read s. 41. A text recorded as including a change isn't reported for it, except when you ask about a date before the change took effect.
+
+> Note: A changed part is still in force: `currentness` says whether a part applies, and changes to its words never alter it. When `unapplied_changes` is present, don't present the words as the current law: read the amending provision, and tell your users.
+
 ## Case law: citations and treatment
 
 A judgment's history also lists, paragraph by paragraph, the provisions and the judgments it cites, and how later judgments treated it. Each comes from the judgment's published text: we read the citations in each numbered paragraph, and a reviewer confirms each one against the paragraph before it is listed. Nothing is guessed: a citation we read but no one has confirmed is not listed.

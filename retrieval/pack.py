@@ -26,6 +26,7 @@ from api.catalogue import (
 )
 from retrieval import indexer, links, rerank, router
 from retrieval.legal_time import Events
+from retrieval.qualifications import Qualifier
 from retrieval.ranking import INSTRUMENT_RANK, PROFILE, Candidate, Hit, apply_signals, diversify, fuse
 from schema.public import (
     CatalogueMatch,
@@ -148,6 +149,7 @@ class Retriever:
         self._nodes: dict[str, list] = {}
         self._qualifications: dict[str, tuple] = {}
         self.events = Events(self.conn)
+        self.qualifier = Qualifier(self.conn, self.service, self.today)
         self._registers: dict[str, object] = {}
         self._shown: dict[str, str | None] = {}  # source → the text the website shows, if one
 
@@ -860,6 +862,9 @@ class Retriever:
                 used += extra_unique
                 sent += extra_sent
             authority, stated = edition_authority(source, version.language)
+            changed = self.qualifier.fields(
+                source, version, hit.locator, inner(nodes, hit), nodes, plan.as_of
+            )
             evidence.append(
                 EvidenceUnit(
                     anchor_id=hit.node_id or version.id,
@@ -912,7 +917,8 @@ class Retriever:
                     if "ranking" in request.include
                     else None,
                     context=context,
-                    warnings=self._warnings(hit, complete),
+                    warnings=self._warnings(hit, complete) + changed_warning(changed),
+                    **changed,
                 )
             )
         if skipped:
@@ -1037,6 +1043,16 @@ class Retriever:
         if hit.replaced:
             found.append("A later published text of this record replaces this one.")
         return tuple(found)
+
+
+def changed_warning(changed: dict) -> tuple[str, ...]:
+    """The warning a unit carries when later changes to its words are recorded (Phase 2B)."""
+    total = changed.get("unapplied_changes_total")
+    if not total:
+        return ()
+    first = changed["unapplied_changes"][0].statement
+    more = f" {total - 1} more in unapplied_changes." if total > 1 else ""
+    return (f"Words may not be current: {first}{more}",)
 
 
 def inner(nodes, hit: Hit) -> list[str]:

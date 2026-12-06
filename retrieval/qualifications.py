@@ -1,0 +1,329 @@
+"""What a later law did to the words being read, where the text served may not show it (legal-status plan,
+Phase 2B, 2026-12-07: sections 4.2 and 9.2–9.4).
+
+A law in force may have sections a later law substituted, repealed, amended in their words, renumbered, or
+new sections inserted between them. The published text is the law as published, so its words can be out of
+date for those parts while the law stays in force. Each read of a part (retrieve_evidence, check_currentness,
+get_anchor, search_text) is qualified with the reviewed changes (corpus.legal_change) that reach it and that
+the text served may not include, so an assistant never presents superseded words as current law. All
+surfaces call ``unapplied``, so they cannot disagree.
+
+- Which changes reach a read (9.2): a change to the whole law, to the part read, to a part holding it, or to
+  a part inside it (a change to s. 5(2) qualifies a read of s. 5 and of the Part holding it). An insertion
+  reaches the provision it follows and what holds that.
+- Whether the text includes it (9.3): the reviewer's answer for this text (its content hash): "yes" leaves
+  the read unqualified, "no" and "partly" qualify it, and no answer for this text means it may not include
+  the change. A text that includes a change dated after the date asked is told so: historical reads never
+  get later words silently.
+- When (4.2): in effect on the date asked (today without one), prospective (certainly later) or uncertain
+  (no certain date, or a condition).
+- Budget (BUD-01): at most ``MAX_ENTRIES`` per read, newest first, with the total; every change is listed by
+  get_legal_changes.
+
+Textual changes never decide whether a provision is in force (retrieval.legal_time): an amended section is in
+force; its words may not be the ones served.
+"""
+
+import calendar
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from datetime import date
+
+from sqlalchemy import text
+from sqlalchemy.engine import Connection
+
+MAX_ENTRIES = 5
+VERBS = {
+    "substituted": "was substituted",
+    "repealed": "was repealed",
+    "words_amended": "had words amended",
+    "renumbered": "was renumbered",
+}
+INCLUDED = {
+    "no": "this text does not include the change",
+    "partly": "this text includes only part of the change",
+    "unknown": "this text may not include the change",
+}
+
+
+@dataclass(frozen=True)
+class Change:
+    """A row of corpus.legal_change."""
+
+    event_id: str
+    effect: str
+    scope: str
+    locators: tuple[str, ...]
+    date_from: date | None
+    precision: str = "day"
+    conditions: str | None = None
+    inserted: tuple[str, ...] = ()
+    insert_after: str | None = None
+    amending_work: str | None = None
+    amending_citation: str | None = None
+    amending_provision: str | None = None
+    amending_locator: str | None = None
+    in_texts: dict = field(default_factory=dict)
+    evidence_url: str | None = None
+    supersedes: str | None = None
+    note: str | None = None
+    date_to: date | None = None
+
+
+def _holds(outer: str, inner: str) -> bool:
+    return inner == outer or inner.startswith(outer + "__")
+
+
+def reaches(change: Change, locator: str, inner: Iterable[str] = (), outer: Iterable[str] = ()) -> bool:
+    """Whether a change qualifies a read of ``locator``: ``inner`` are the locators of the parts inside it,
+    ``outer`` those of the parts the structure places around it. Both ways: a change to a part inside the
+    part read, or to a part holding it, reaches it (9.2)."""
+    if change.scope == "whole" and change.effect != "inserted":
+        return True
+    inner, outer = set(inner), set(outer)
+    targets = [change.insert_after] if change.effect == "inserted" else list(change.locators)
+    return any(t and (_holds(t, locator) or _holds(locator, t) or t in outer or t in inner) for t in targets)
+
+
+def _period_end(change: Change) -> date:
+    day = change.date_from
+    if change.precision == "year":
+        return date(day.year, 12, 31)
+    if change.precision == "month":
+        return date(day.year, day.month, calendar.monthrange(day.year, day.month)[1])
+    return day
+
+
+def timing(change: Change, at: date) -> str:
+    """in_effect (certainly on or before ``at``), prospective (certainly after) or uncertain."""
+    if change.date_from is None or change.precision == "unknown" or change.conditions:
+        return "uncertain"
+    if change.date_from > at:
+        return "prospective"
+    return "in_effect" if _period_end(change) <= at else "uncertain"
+
+
+def _day(value: date | None) -> str:
+    return f"{value.day} {value.strftime('%B')} {value.year}" if value else ""
+
+
+def statement(change: Change, label: Callable[[str], str], when: str, included: str) -> str:
+    """One plain sentence: "s. 5 was substituted by the Finance Act 2024, s. 3, from 1 March 2024; this
+    text does not include the change." """
+    by = ", ".join(x for x in (change.amending_citation, change.amending_provision) if x) or "a later law"
+    if not change.amending_citation:
+        by = f"a later law ({change.amending_provision})" if change.amending_provision else "a later law"
+    if change.effect == "inserted":
+        what = (
+            f"{', '.join(change.inserted) or 'A provision'} was inserted after {label(change.insert_after)}"
+        )
+    else:
+        parts = ", ".join(label(x) for x in change.locators) if change.scope != "whole" else "The law"
+        what = f"{parts} {VERBS.get(change.effect, 'was changed')}"
+    if when == "prospective":
+        dated = f"from {_day(change.date_from)}, after the date asked"
+    elif when == "uncertain":
+        dated = "on a date that is not certain" + (f" ({change.conditions})" if change.conditions else "")
+    else:
+        dated = f"from {_day(change.date_from)}"
+    sentence = f"{what} by {by}, {dated}; {included}."
+    return sentence[0].upper() + sentence[1:]
+
+
+def unapplied(
+    changes: list[Change],
+    locator: str,
+    inner: Iterable[str],
+    outer: Iterable[str],
+    as_of: date | None,
+    today: date,
+    text_sha256: str,
+    label: Callable[[str], str] = lambda locator: locator,
+    anchor_of: Callable[[str, str], str | None] = lambda work, locator: None,
+) -> tuple[list[dict], int]:
+    """The changes a read of ``locator`` in the text ``text_sha256`` is qualified with, newest first, at
+    most MAX_ENTRIES, and how many there are in all. ``label``: a locator as it is cited ("s. 5(2)");
+    ``anchor_of``: the anchor of the amending provision, where it is public."""
+    inner, outer = list(inner), list(outer)
+    superseded = {c.supersedes for c in changes if c.supersedes}
+    at = as_of or today
+    found = []
+    for change in changes:
+        if change.event_id in superseded or not reaches(change, locator, inner, outer):
+            continue
+        when = timing(change, at)
+        answer = (change.in_texts or {}).get(text_sha256, "unknown")
+        if answer == "yes":
+            if as_of is None or when != "prospective":
+                continue  # the words served include it
+            included = "this text includes the change, which takes effect after the date asked"
+        else:
+            included = INCLUDED.get(answer, INCLUDED["unknown"])
+        found.append(
+            {
+                "event_id": change.event_id,
+                "effect": change.effect,
+                "affected": ", ".join(label(x) for x in change.locators) if change.scope != "whole" else "whole",
+                "affected_locators": list(change.locators),
+                **({"inserted": list(change.inserted), "insert_after": change.insert_after}
+                   if change.effect == "inserted" else {}),
+                "amending_citation": change.amending_citation,
+                "amending_provision": change.amending_provision,
+                "amending_work_id": change.amending_work,
+                "amending_anchor_id": anchor_of(change.amending_work, change.amending_locator)
+                if change.amending_work and change.amending_locator
+                else None,
+                "effective_from": change.date_from,
+                "precision": change.precision,
+                "timing": when,
+                "in_this_text": answer if answer in ("no", "partly", "yes") else "unknown",
+                "evidence_url": change.evidence_url,
+                "statement": statement(change, label, when, included),
+            }
+        )  # fmt: skip
+    found.sort(key=lambda e: (e["effective_from"] or date.max, e["event_id"]), reverse=True)
+    return found[:MAX_ENTRIES], len(found)
+
+
+def summary(
+    changes: list[Change], text_sha256s: Iterable[str], label: Callable[[str], str], limit=50
+) -> dict | None:
+    """What a record's reader should know before reading any part (4.2, get_source): how many reviewed
+    changes there are, the parts they touch (up to ``limit``, then how many more), and how many no public
+    text of the law is recorded as including."""
+    superseded = {c.supersedes for c in changes if c.supersedes}
+    live = [c for c in changes if c.event_id not in superseded]
+    if not live:
+        return None
+    hashes = list(text_sha256s)
+    parts = list(dict.fromkeys(
+        label(c.insert_after) if c.effect == "inserted" else ("whole" if c.scope == "whole" else label(x))
+        for c in live for x in (c.locators or ("",)))
+    )  # fmt: skip
+    missing = sum(1 for c in live if not any((c.in_texts or {}).get(h) == "yes" for h in hashes))
+    return {
+        "total": len(live),
+        "affected": parts[:limit],
+        "affected_more": max(0, len(parts) - limit),
+        "not_in_text": missing,
+    }
+
+
+# --- reading the rows ----------------------------------------------------------------------------------
+
+
+class Changes:
+    """The reviewed changes of each work, read once per work for one request."""
+
+    def __init__(self, conn: Connection):
+        self.conn = conn
+        self.table = None
+        if conn.dialect.name == "postgresql":
+            from changes.record import namespace
+
+            table = namespace(conn).qualified(conn, "corpus", "legal_change")
+            if conn.scalar(text("SELECT to_regclass(:t)"), {"t": table}) is not None:
+                self.table = table
+        self._of: dict[str, list[Change]] = {}
+
+    def of(self, work_id: str) -> list[Change]:
+        if work_id not in self._of:
+            rows = []
+            if self.table is not None:
+                rows = self.conn.execute(
+                    text(
+                        "SELECT event_id, effect, scope, locators, date_from, precision, conditions, inserted,"
+                        " insert_after, amending_work, amending_citation, amending_provision, amending_locator,"
+                        f" in_texts, evidence_url, supersedes_event_id, note, date_to FROM {self.table}"
+                        " WHERE affected_work = :w ORDER BY event_id"
+                    ),
+                    {"w": work_id},
+                ).all()
+            self._of[work_id] = [
+                Change(r[0], r[1], r[2], tuple(r[3] or ()), r[4], r[5], r[6], tuple(r[7] or ()), r[8], r[9],
+                       r[10], r[11], r[12], dict(r[13] or {}), r[14], r[15], r[16], r[17])
+                for r in rows
+            ]  # fmt: skip
+        return self._of[work_id]
+
+
+# --- for the surfaces ------------------------------------------------------------------------------------
+
+
+def labeller(nodes, document_type: str | None) -> Callable[[str], str]:
+    """A locator as its text cites it ("s. 5(2)"), from the text's structure (api.pinpoint); else the
+    part's heading or label, else the locator itself."""
+    from api import pinpoint
+
+    by_id = {n.id: n for n in nodes}
+    by_locator = {n.locator: n for n in nodes}
+    cache: dict[str, str] = {}
+
+    def label(locator: str) -> str:
+        if locator in cache:
+            return cache[locator]
+        node = by_locator.get(locator)
+        if node is None:
+            cache[locator] = locator or ""
+            return cache[locator]
+        chain, at, steps = [node], node, 0
+        while getattr(at, "parent_id", None) in by_id and steps < 64:
+            at, steps = by_id[at.parent_id], steps + 1
+            chain.append(at)
+        cited = pinpoint.cite(chain[::-1], document_type)
+        cache[locator] = cited[1] if cited else (node.heading or node.label or locator)
+        return cache[locator]
+
+    return label
+
+
+class Qualifier:
+    """Qualifies reads for one request: the reviewed changes of each work, the amending provisions' anchors
+    where the amending law is public, and the fields each surface adds."""
+
+    def __init__(self, conn: Connection, service, today: date):
+        self.changes = Changes(conn)
+        self.service = service
+        self.today = today
+        self._anchors: dict[str, dict[str, str]] = {}
+
+    def anchor_of(self, work: str, locator: str) -> str | None:
+        if work not in self._anchors:
+            found: dict[str, str] = {}
+            try:
+                source, rights = self.service._require(work)
+                for version in self.service._approved(source, rights):
+                    for node in self.service._ordered_nodes(version):
+                        found.setdefault(node.locator, node.id)
+                    break  # its first public text
+            except Exception:  # noqa: BLE001 - not public here: no anchor, the citation stands
+                found = {}
+            self._anchors[work] = found
+        return self._anchors[work].get(locator)
+
+    def fields(self, source, version, locator: str, inner, nodes, as_of: date | None) -> dict:
+        """``unapplied_changes`` and ``unapplied_changes_total`` for a read of ``locator`` in ``version``,
+        or nothing when no change qualifies it."""
+        from retrieval.legal_time import containing
+        from schema.public import UnappliedChange
+
+        changes = self.changes.of(source.id)
+        if not changes:
+            return {}
+        outer = containing(nodes, [locator]).get(locator, frozenset())
+        entries, total = unapplied(
+            changes, locator, inner, outer, as_of, self.today, version.content_hash,
+            labeller(nodes, source.document_type), self.anchor_of,
+        )  # fmt: skip
+        if not total:
+            return {}
+        return {
+            "unapplied_changes": tuple(UnappliedChange(**e) for e in entries),
+            "unapplied_changes_total": total,
+        }
+
+    def summary(self, source, versions, nodes) -> dict | None:
+        changes = self.changes.of(source.id)
+        if not changes:
+            return None
+        return summary(changes, [v.content_hash for v in versions], labeller(nodes, source.document_type))

@@ -1011,6 +1011,11 @@ FIELDS: dict[str, dict[str, str]] = {
         "notices": "Plain-language notes on the answer.",
     },
     "EvidenceUnit": {
+        "unapplied_changes": "Later changes to these words that this text may not include, newest first, at most "
+        "five: a part a later law substituted, repealed, amended in its words or renumbered, or a part inserted "
+        "next to it. The part stays in force as `currentness` says; its words may not be current. Absent when "
+        "none is recorded. Every change: Get a record's changes.",
+        "unapplied_changes_total": "How many such changes there are in all, when there are any.",
         "anchor_id": "The part: `/anchors/{anchor_id}` gives it whole; quote it with this ID.",
         "source_id": "The record.",
         "version_id": "The text version.",
@@ -1319,6 +1324,11 @@ FIELDS: dict[str, dict[str, str]] = {
         "results": "One per item, in order.",
     },
     "CheckResult": {
+        "unapplied_changes": "Later changes to these words that this text may not include, newest first, at most "
+        "five: a part a later law substituted, repealed, amended in its words or renumbered, or a part inserted "
+        "next to it. The part stays in force as `currentness` says; its words may not be current. Absent when "
+        "none is recorded. Every change: Get a record's changes.",
+        "unapplied_changes_total": "How many such changes there are in all, when there are any.",
         "index": "The item's position in the request, from 0.",
         "result": "`unchanged`; `newer_version` (a later text of the same edition exists); `span_mismatch` "
         "(the hash sent is not this part's); or `unavailable` (not public now, or never).",
@@ -1335,7 +1345,36 @@ FIELDS: dict[str, dict[str, str]] = {
         "applicability": "With a `jurisdiction`: whether the record binds there on the date, and what that rests "
         "on.",
     },
+    "UnappliedChange": {
+        "event_id": "The change's ID.",
+        "effect": "What the later law did: `substituted`, `inserted`, `repealed`, `words_amended` or `renumbered`.",
+        "affected": "The parts changed, as cited (`s. 5(2)`), or `whole`.",
+        "affected_locators": "Their locators.",
+        "inserted": "For an insertion: the new parts, as printed (`s. 41A`).",
+        "insert_after": "For an insertion: the locator of the part they follow.",
+        "amending_citation": "The law that makes the change, as cited.",
+        "amending_provision": "Its provision that makes the change.",
+        "amending_work_id": "The amending law's record, where it is published here.",
+        "amending_anchor_id": "Its amending provision, where published here: read it for the new words.",
+        "effective_from": "The day the change takes effect, when known.",
+        "precision": "How precise `effective_from` is: `day`, `month`, `year` or `unknown`.",
+        "timing": "Relative to the date asked (today without one): `in_effect`, `prospective` or `uncertain` "
+        "(no certain date, or a condition).",
+        "in_this_text": "Whether this text includes the change: `no`, `partly`, `unknown` (not checked for this "
+        "text), or `yes` for a change this text includes that takes effect after the date asked.",
+        "evidence_url": "The official source the change was checked against.",
+        "statement": "All of this in one plain sentence, ready to show.",
+    },
+    "ChangesSummary": {
+        "total": "How many reviewed changes there are.",
+        "affected": "The parts they touch, as cited, up to 50.",
+        "affected_more": "How many more parts are touched.",
+        "not_in_text": "How many changes no published text of the record is recorded as including.",
+    },
     "SourceView": {
+        "changes_summary": "What later laws did to this record's words, before you read any part: how many "
+        "reviewed changes, the parts they touch (`affected`, up to 50, then `affected_more`), and how many "
+        "no published text of it includes (`not_in_text`). Absent when none is recorded.",
         "id": "The record's ID, such as `ng-foi-act-2011`. It doesn't change.",
         "jurisdiction_id": "Its jurisdiction, such as `ng` or `rw`.",
         "authority_id": "The authority that issued it, such as a legislature or ministry.",
@@ -1385,6 +1424,12 @@ FIELDS: dict[str, dict[str, str]] = {
         "next_cursor": "Pass as `cursor` for the next page; absent on the last page.",
     },
     "AnchorView": {
+        "unapplied_changes": "Later changes to these words that this text may not include, newest first, at most "
+        "five: a part a later law substituted, repealed, amended in its words or renumbered, or a part inserted "
+        "next to it. The part stays in force as `currentness` says; its words may not be current. Absent when "
+        "none is recorded. Every change: Get a record's changes.",
+        "unapplied_changes_total": "How many such changes there are in all, when there are any.",
+        "warnings": "What to know before relying on these words, such as a later change this text may not include.",
         "anchor_id": "The part's ID.",
         "source_id": "The record.",
         "version_id": "The text version it is in.",
@@ -1698,6 +1743,8 @@ FIELDS: dict[str, dict[str, str]] = {
         "applicability": "With `scope=applicable`: the widening applied, and what it rests on and left out.",
     },
     "TextHit": {
+        "unapplied_changes_total": "How many later changes to this part's words its text may not include, when "
+        "any are recorded: read the part (Get one part of a text exactly) for what they are.",
         "anchor_id": "The part the passage is in: `/anchors/{anchor_id}` gives it whole.",
         "source_id": "The record.",
         "version_id": "The text version.",

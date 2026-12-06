@@ -32,6 +32,7 @@ from schema.policy import MetadataPage, PublicMetadata
 from schema.public import (
     AnchorView,
     AuthorityEvidence,
+    ChangesSummary,
     CitationView,
     CoverageView,
     CurrentSource,
@@ -400,7 +401,30 @@ class LegacyCatalogue:
         return tuple(self._view(pair, pair[0].id in opened) for pair in pairs)
 
     def source(self, source_id):
-        return self._view(self._require(source_id))
+        pair = self._require(source_id)
+        view = self._view(pair)
+        summary = self._changes_summary(*pair)
+        return view.model_copy(update={"changes_summary": summary}) if summary else view
+
+    def _changes_reader(self):
+        """The reviewed changes (corpus.legal_change), read once per work for this request."""
+        if getattr(self, "_changes", None) is None:
+            from retrieval.qualifications import Changes
+
+            self._changes = Changes(self.repository.connection)
+        return self._changes
+
+    def _changes_summary(self, source, rights):
+        """What later laws did to the record's words, before any part is read (Phase 2B)."""
+        from retrieval.qualifications import labeller, summary
+
+        changes = self._changes_reader().of(source.id)
+        if not changes:
+            return None
+        versions = list(self._approved(source, rights))
+        nodes = self._ordered_nodes(versions[0]) if versions else []
+        found = summary(changes, [v.content_hash for v in versions], labeller(nodes, source.document_type))
+        return ChangesSummary(**found) if found else None
 
     def _access(self, access, jurisdiction):
         if access not in {"all", "open", "metadata"}:
@@ -822,6 +846,7 @@ class LegacyCatalogue:
         if len(span) > MAX_ANCHOR_BYTES:
             raise ResultTooLarge("This part is larger than one response may be; read it from the text")
         cited = self._pinpoint(node, source.document_type)
+        changed = self._changed(source, version, node)
         return AnchorView(
             anchor_id=node.id,
             source_id=node.source_id,
@@ -845,7 +870,24 @@ class LegacyCatalogue:
             regional=applicable.regional_view(source),
             treaty=applicable.treaty_view(source, self._acts),
             text=span.decode("utf-8"),
+            **changed,
         )
+
+    def _changed(self, source, version, node) -> dict:
+        """Later changes to a part's words its text may not include (legal-status plan, Phase 2B), with the
+        warning that says so; nothing when none is recorded."""
+        from retrieval.qualifications import Qualifier
+
+        nodes = self._ordered_nodes(version)
+        within = [n.locator for n in nodes if node.start_byte <= n.start_byte and n.end_byte <= node.end_byte
+                  and n.locator != node.locator]  # fmt: skip
+        changed = Qualifier(self.repository.connection, self, self.now.date()).fields(
+            source, version, node.locator, within, nodes, None
+        )
+        if not changed:
+            return {}
+        first = changed["unapplied_changes"][0].statement
+        return {**changed, "warnings": (f"Words may not be current: {first}",)}
 
     def rights(self, source_id):
         source, rights = self._require(source_id)
@@ -1277,7 +1319,17 @@ class LegacyCatalogue:
             attribution_required=rights.attribution_required,
             attribution_text=rights.attribution_text,
             applicability=scope.label(source) if scope is not None else None,
+            unapplied_changes_total=self._changed_count(source, version, unit["locator"]),
         )
+
+    def _changed_count(self, source, version, locator: str) -> int | None:
+        """How many later changes to a hit's part its text may not include (Phase 2B), or None."""
+        from retrieval.qualifications import unapplied
+
+        changes = self._changes_reader().of(source.id)
+        if not changes:
+            return None
+        return unapplied(changes, locator, (), (), None, self.now.date(), version.content_hash)[1] or None
 
     def search_text(
         self, query: str, filters: text_index.Filters, *, limit: int = 25, cursor=None, scope=None

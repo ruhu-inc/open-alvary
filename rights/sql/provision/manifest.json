@@ -337,5 +337,13 @@
       "policy.record_report",
       "policy.site_ticket_key"
     ]
+  },
+  {
+    "revision": "0061",
+    "anchor": "corpus.legal_change",
+    "file": "v0061.sql",
+    "requires": [
+      "corpus.legal_change"
+    ]
   }
 ]
