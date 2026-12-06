@@ -43,8 +43,10 @@ COUNTRIES: dict[str, frozenset[str]] = {
     # business-law organisation (its Uniform Acts, Journal officiel and court), under its own code.
     # 2026-12-06, after their fetches: pages and text layers measured (the unbilled survey), so the owner
     # sees each reading's cost against the credit before any reading is billed.
-    "ug": frozenset({"catalogue", "fetch", "survey"}),
-    "ohada": frozenset({"catalogue", "fetch", "survey"}),
+    # 2026-12-06, "Yes, read all four": the Layout Parser and OCR on every surveyed page (Uganda 19,742
+    # pages, about $227; OHADA 13,645, about $157), each work list capped at its surveyed pages.
+    "ug": frozenset({"catalogue", "fetch", "survey", "read"}),
+    "ohada": frozenset({"catalogue", "fetch", "survey", "read"}),
 }
 
 
