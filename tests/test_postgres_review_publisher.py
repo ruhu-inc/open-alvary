@@ -20,7 +20,6 @@ FORBIDDEN = (
     "SELECT * FROM session",
     "SELECT * FROM operator_passkey",
     "SELECT * FROM passkey_enrolment",
-    "SELECT * FROM legal_event_revision",
     "SELECT * FROM auth_flow",
     "SELECT * FROM audit_event",
     "UPDATE operator SET name = 'x'",

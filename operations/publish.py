@@ -2216,6 +2216,9 @@ def run(
                 cap=cap,
             )
             rows += found
+        summary["legal_changes"] = publish_legal_changes(
+            review_store, target_store, readings, dry_run=dry_run
+        )
         if not dry_run:
             log.record(number, rows, previous)
     except Exception as error:
@@ -2226,6 +2229,30 @@ def run(
         return {"run": None, "dry_run": True, **summary}
     log.finish(number, "succeeded", summary)
     return {"run": number, **summary}
+
+
+def publish_legal_changes(review_store, target_store, readings, *, dry_run: bool = False) -> dict:
+    """The reviewed legal events and changes, after the records and texts they belong to
+    (operations.legal_changes; legal-status plan, Phase 2B). It never stops the run: an events table it
+    cannot read (a missing grant) leaves what is published as it is, and any other failure is reported."""
+    from operations import legal_changes
+
+    try:
+        heads = legal_changes.reviewed(review_store.legal_event_revisions())
+    except Exception as error:  # noqa: BLE001 - the run goes on; what is published stays
+        print(
+            f"Legal events not read ({type(error).__name__}): published events and changes are left as they are"
+        )
+        return {"not_read": type(error).__name__}
+    try:
+        names = review_store.names({h["author"] for h in heads.values()}) if heads else {}
+        held = privacy_holds(target_store) | {w for r in readings for w in r.texts.withheld}
+        return legal_changes.publish(
+            target_store.engine, heads, names, PUBLISHED_WORK_ALIASES, held, dry_run=dry_run
+        )
+    except Exception as error:  # noqa: BLE001 - reported on the run; records and texts are published
+        print(f"Legal events and changes not published ({type(error).__name__}: {error})"[:500])
+        return {"failed": f"{type(error).__name__}: {error}"[:500]}
 
 
 def _canonical_nodes(text) -> list[tuple]:

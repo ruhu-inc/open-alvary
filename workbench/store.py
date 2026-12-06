@@ -388,6 +388,7 @@ PUBLISHER_READS = (
     "component_detail_revision",
     "approval",
     "work_status_revision",  # the checked legal status, published apart from the approval (Phase 2A)
+    "legal_event_revision",  # reviewed legal events and changes, published every run (Phase 2B)
 )
 PUBLISHER_WRITES = ("publication_run", "publication_status")
 

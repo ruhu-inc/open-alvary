@@ -1,0 +1,144 @@
+"""Legal-status plan, Phase 2B (sections 4.1 and 9.7): reviewed events and changes go from the workbench to
+the corpus every publishing run. A change is a row of corpus.legal_change; an event other than an insertion
+is a legal event too; one that no longer fits the text is held back and reported, never stopping the run;
+a held work publishes none and loses what it had; workbench ids are published under their aliases."""
+
+import uuid
+from datetime import UTC, date, datetime
+
+import pytest
+from sqlalchemy import text
+from test_postgres import migrate
+from test_postgres import pg_engine as pg_engine
+from test_v1_text import WORK, publish_act
+
+from api.store import Store
+from changes.record import namespace
+from operations import legal_changes
+
+pytestmark = pytest.mark.postgres
+WHEN = datetime(2026, 12, 7, 9, 0, tzinfo=UTC)
+UNITS = [
+    {"kind": "heading", "text": "EXAMPLE ACT, 2023"},
+    {"kind": "paragraph", "text": "1. (1) The Fund shall lend to students.", "notes": ["Loans"]},
+    {"kind": "paragraph", "text": "(2) A loan is repaid from salary."},
+    {"kind": "paragraph", "text": "2. The levy is payable monthly.", "notes": ["Levy"]},
+]  # fmt: skip
+SHA = "a" * 64
+
+
+@pytest.fixture
+def store(pg_engine, monkeypatch):
+    monkeypatch.delenv("PUBLIC_DOMAIN", raising=False)
+    migrate(pg_engine)
+    return Store(pg_engine)
+
+
+def head(effect, *, work=WORK, locators=("sec_2",), **change):
+    event = {
+        "type": "repealed" if effect == "repealed" else "amended",
+        "affected_work": work,
+        "asserting_work": None,
+        "scope": "explicit_nodes" if locators else "whole",
+        "locators": list(locators),
+        "date_from": "2024-03-01",
+        "precision": "day",
+        "evidence": {"url": "https://www.nass.gov.ng/finance-act-2024.pdf", "locator": None, "quote": None},
+        "change": {"effect": effect, "asserting_citation": "Finance Act 2024", "asserting_provision": "s. 3",
+                   "in_texts": {SHA: "no"}, **change},
+    }  # fmt: skip
+    return f"evt_{uuid.uuid4()}", {
+        "event_id": None, "revision": 1, "status": "reviewed", "author": "approver@example.org",
+        "created_at": WHEN, "event": event,
+    }  # fmt: skip
+
+
+def rows(store):
+    with store.engine.connect() as conn:
+        table = namespace(conn).qualified(conn, "corpus", "legal_change")
+        return {r.event_id: r for r in conn.execute(text(f"SELECT * FROM {table}"))}
+
+
+def legal_events(store):
+    with store.engine.connect() as conn:
+        table = namespace(conn).qualified(conn, "corpus", "legal_event")
+        return {r.event_id: r for r in conn.execute(text(f"SELECT * FROM {table}"))}
+
+
+def publish(store, heads, held=(), aliases=None, dry_run=False):
+    return legal_changes.publish(
+        store.engine,
+        heads,
+        {"approver@example.org": "An Approver"},
+        aliases or {},
+        set(held),
+        dry_run=dry_run,
+    )
+
+
+def test_changes_and_events_are_published_and_kept_in_step(store):
+    publish_act(store, UNITS, effective_from=date(2023, 6, 12))
+    substituted = head("substituted")
+    inserted = head("inserted", locators=(), inserted=["s. 2A"], insert_after="sec_2")
+    heads = dict([substituted, inserted])
+    assert publish(store, heads, dry_run=True)["changes"]["added"] == 2
+    assert rows(store) == {} and legal_events(store) == {}  # a dry run writes nothing
+    report = publish(store, heads)
+    assert report["changes"] == {"added": 2, "updated": 0, "unchanged": 0, "removed": 0}
+    assert (
+        report["events"]["added"] == 1
+    )  # the insertion is not a legal event: its provision is not in the text
+    row = rows(store)[substituted[0]]
+    assert row.effect == "substituted" and list(row.locators) == ["sec_2"] and row.in_texts == {SHA: "no"}
+    assert row.reviewed_by == "An Approver" and row.amending_citation == "Finance Act 2024"
+    assert row.amending_work is None  # the amending law is named by its citation only
+    assert set(legal_events(store)) == {substituted[0]}
+    again = publish(store, heads)
+    assert again["changes"]["unchanged"] == 2 and again["events"]["unchanged"] == 1
+    # Another text's answer is an update; an event no longer reviewed leaves the corpus.
+    substituted[1]["event"]["change"]["in_texts"] = {SHA: "no", "b" * 64: "yes"}
+    moved = publish(store, dict([substituted]))
+    assert moved["changes"]["updated"] == 1 and moved["changes"]["removed"] == 1
+    assert rows(store)[substituted[0]].in_texts == {SHA: "no", "b" * 64: "yes"}
+
+
+def test_a_change_that_no_longer_fits_is_held_back_and_the_run_goes_on(store):
+    publish_act(store, UNITS, effective_from=date(2023, 6, 12))
+    gone = head("substituted", locators=("sec_9",))
+    fine = head("words_amended", locators=("sec_1__subsec_1",))
+    report = publish(store, dict([gone, fine]))
+    assert [q["event_id"] for q in report["quarantined"]] == [gone[0]]
+    assert "sec_9" in report["quarantined"][0]["reason"]
+    assert set(rows(store)) == {fine[0]}
+
+
+def test_a_held_work_publishes_no_changes_and_loses_those_it_had(store):
+    publish_act(store, UNITS, effective_from=date(2023, 6, 12))
+    change = head("substituted")
+    publish(store, dict([change]))
+    assert set(rows(store)) == {change[0]}
+    report = publish(store, dict([change]), held={WORK})
+    assert report["held"] == 1 and rows(store) == {}
+
+
+def test_workbench_ids_are_published_under_their_aliases_and_unknown_works_wait(store):
+    publish_act(store, UNITS, effective_from=date(2023, 6, 12))
+    aliased = head("substituted", work="wb-example-act")
+    waiting = head("substituted", work="ng-not-public")
+    report = publish(store, dict([aliased, waiting]), aliases={"wb-example-act": WORK})
+    assert rows(store)[aliased[0]].affected_work == WORK and report["waiting"] == 1
+
+
+def test_publishing_runs_on_when_the_events_cannot_be_read(store, capsys):
+    from operations.publish import publish_legal_changes
+
+    class Store:
+        def legal_event_revisions(self):
+            raise PermissionError("permission denied for table legal_event_revision")
+
+    publish_act(store, UNITS, effective_from=date(2023, 6, 12))
+    change = head("substituted")
+    publish(store, dict([change]))
+    assert publish_legal_changes(Store(), store, []) == {"not_read": "PermissionError"}
+    assert "Legal events not read" in capsys.readouterr().out
+    assert set(rows(store)) == {change[0]}  # an error is never "no rows": what is published stays

@@ -82,7 +82,8 @@ PUBLISHED = (
 )
 # Reviewed facts about the catalogue, in tables of their own; the change log records all but the last.
 RECORDED_FACTS = ("citation", "judicial_treatment", "legal_event", "membership", "membership_suspension")
-FACTS = (*RECORDED_FACTS, "currentness_profile")
+# legal_change: what later laws do to a law's words (Phase 2B), republished whole each run, so not logged.
+FACTS = (*RECORDED_FACTS, "currentness_profile", "legal_change")
 
 # api_key without secret_hash; what is left says which keys exist, never what they are.
 KEY_COLUMNS = (
@@ -328,6 +329,9 @@ PUBLISH = Login(
             "privacy_hold": READ,
             "legal_event": "SELECT, INSERT, UPDATE (review_state)",
             "currentness_profile": "SELECT, INSERT, UPDATE",
+            # Kept equal to the reviewed changes each run (operations.legal_changes): a change no longer
+            # reviewed, or of a work now held, is deleted.
+            "legal_change": "SELECT, INSERT, UPDATE, DELETE",
             "citation": "SELECT, INSERT, UPDATE (review_state)",
             "judicial_treatment": "SELECT, INSERT, UPDATE (review_state)",
         },
