@@ -571,6 +571,19 @@ def test_record_pages_are_read_up_to_the_runs_share_newest_first():
     assert f.complete is False and any("not read this run" in n for n in f.notes)
 
 
+def test_a_run_may_read_only_the_record_pages_of_documents_before_a_year():
+    """Owner, 2026-12-06: the Acts before 1994 (wave 2) are read ahead of the newer rows."""
+    site = Site(acts_site())
+    f = found("govza-acts")
+    state: dict = {"record_pages_before": 1994}
+    govza.read_acts(site, f, state, log=lambda m: None, budget=5)
+    assert ACT_C in site.asked and FILE_A not in f.items and FILE_B not in f.items
+    later = {n["title"]: n["reason"] for n in f.without_file}
+    assert all(r == "record page not read: this run reads only documents before 1994" for r in later.values())
+    assert "Old Ferries Act 9 of 1950 [repealed]" not in later
+    assert f.complete is False
+
+
 class Failing(Site):
     """A site that stops answering (twice-failed requests) at one address."""
 

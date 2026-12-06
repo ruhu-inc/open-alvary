@@ -11,6 +11,7 @@ pages and the new or changed rows' record pages, not one request per document. W
 it began is kept with it (state "known_record_pages"), so `reparse` reads exactly what the run read.
 """
 
+import os
 import re
 from urllib.parse import urljoin, urlsplit
 
@@ -319,6 +320,11 @@ class RecordPages:
             state["known_record_pages"] = known_pages(found.source)
         self.known = state["known_record_pages"]
         self.cap = state.setdefault("record_pages_per_run", budget or RECORD_PAGES_PER_RUN)
+        # A run may read only the record pages of documents dated before a year (owner, 2026-12-06:
+        # South Africa's Acts before 1994, wave 2, ahead of the newer rows). Kept in the run's state, so
+        # `reparse` reads exactly what the run read.
+        before = os.environ.get("ALVARY_ZA_RECORD_PAGES_BEFORE")
+        self.before = state.setdefault("record_pages_before", int(before) if before else None)
         self.failures = Failures()
         self.read = self.reused = self.deferred = 0
         self.halt: str | None = None  # set when the source stopped: no more requests
@@ -344,6 +350,9 @@ class RecordPages:
         if self.halt:
             self.deferred += 1
             return self.halt
+        if self.before and not (isinstance(listed.get("year"), int) and listed["year"] < self.before):
+            self.deferred += 1
+            return f"record page not read: this run reads only documents before {self.before}"
         if self.read >= self.cap:
             self.deferred += 1
             return f"record page not yet read: {self.cap} a run, newest first; a later run reads it"

@@ -623,6 +623,9 @@ def main(country: Country, argv=None) -> int:
     cat.add_argument("source", choices=[*country.sources, "all"])
     cat.add_argument("--delay", type=float, default=polite.LEAST_DELAY)
     cat.add_argument("--force", action="store_true", help="check even if not due")
+    cat.add_argument(
+        "--budget", type=int, help="record pages a reader may read this run (its own default otherwise)"
+    )
     again = sub.add_parser("reparse", help="read a source's kept answers again (no network)")
     again.add_argument("source", choices=[*country.sources, "all"])
     sub.add_parser("status")
@@ -665,7 +668,7 @@ def main(country: Country, argv=None) -> int:
             if not args.force and not ledger.due(source_id, country.sources[source_id]["cadence"]):
                 print(f"{source_id}: not due until {ledger.source(source_id).get('next_due')}")
                 continue
-            summary = catalogue(country, source_id, args.delay, log=log)
+            summary = catalogue(country, source_id, args.delay, budget=args.budget, log=log)
             print(json.dumps(summary, ensure_ascii=False), flush=True)
             code = code or (0 if summary["outcome"] == "ok" else 2)
         print(json.dumps(flag_duplicates(country)))
