@@ -110,9 +110,11 @@ def test_the_data_move_copies_only_researched_statuses_and_no_details(tmp_path):
     details("ng-b", "unknown")  # not researched: left for research
     details("ng-c", "unknown", "Nothing found at nass.gov.ng.")  # a note says something
     details("ng-d", "repealed", state="draft")  # not confirmed
+    details("ng-e", "decided")  # a judgment's default: left
     listed = status.move_from_details(store)
     assert listed["moved"] == {"in_force": 1, "unknown": 1} and listed["not_researched"] == 1
-    assert listed["not_confirmed"] == 1 and store.latest_statuses(["ng-a"]) == {}  # nothing written
+    assert listed["not_confirmed"] == 1 and listed["judgments_left"] == 1
+    assert store.latest_statuses(["ng-a"]) == {}  # nothing written
     before = {w: store.latest_details(w) for w in ("ng-a", "ng-b", "ng-c")}
     status.move_from_details(store, apply=True)
     found = store.latest_statuses(["ng-a", "ng-b", "ng-c"])

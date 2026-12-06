@@ -199,7 +199,8 @@ def install(app: FastAPI, store, library, review) -> None:
 
 def move_from_details(store, apply: bool = False) -> dict:
     """Phase 1b's data move: each work whose latest confirmed Details say something about its status (a
-    legal status other than "Not yet checked", or a note) and that has no status record yet gets one,
+    legal status other than "Not yet checked", or a note; a judgment's default "Decided" is left) and that
+    has no status record yet gets one,
     checked, as the Details say it, by "moved-from-details". Statuses not yet researched are left for
     research. The Details are not touched, so no approval lapses. Lists by default; writes with apply."""
     from sqlalchemy import func, select
@@ -237,6 +238,10 @@ def move_from_details(store, apply: bool = False) -> dict:
         }
         if not researched(given):
             out["not_researched"] += 1
+            continue
+        if given["legal_status"] == "decided":
+            # A judgment's "Decided" is its family's default, not a check (owner, 2026-11-18): not moved.
+            out["judgments_left"] = out.get("judgments_left", 0) + 1
             continue
         status = status_values(given)
         out["moved"][status["legal_status"]] = out["moved"].get(status["legal_status"], 0) + 1
