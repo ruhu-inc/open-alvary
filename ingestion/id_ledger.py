@@ -185,7 +185,9 @@ def plan(ledger: dict, final: list[dict], pool: list[dict] | None = None) -> dic
     for doc_id in sorted(split_ids):
         entry = entries[doc_id]
         halves = [
-            d for d in docs if overlaps(entry, binding(d)) and (d["id"] == doc_id or key(binding(d)) == key(entry))
+            d
+            for d in docs
+            if overlaps(entry, binding(d)) and (d["id"] == doc_id or key(binding(d)) == key(entry))
         ]
         splits.append(
             {
@@ -267,7 +269,9 @@ def apply(
         seen[new_id] = seen.get(new_id, 0) + 1
     twice = sorted(i for i, n in seen.items() if n > 1)
     if twice:
-        raise RuntimeError(f"id ledger {country}: the plan gives one id to two texts: {', '.join(twice[:10])}")
+        raise RuntimeError(
+            f"id ledger {country}: the plan gives one id to two texts: {', '.join(twice[:10])}"
+        )
     for name, data in payloads.items():
         store.put(name, data, "application/json", replace=True)
     to = {r["from"]: r for r in found["renames"]}

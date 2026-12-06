@@ -159,10 +159,16 @@ def test_apply_refuses_a_plan_that_would_give_one_id_to_two_texts(monkeypatch):
 
     final = [doc("rw-law-1-en", A), doc("rw-law-2-en", B)]
     monkeypatch.setattr(
-        id_ledger, "plan", lambda ledger, docs, pool=None: {
-            "documents": docs, "replaced": [], "held": [], "span_changes": [], "splits": [],
+        id_ledger,
+        "plan",
+        lambda ledger, docs, pool=None: {
+            "documents": docs,
+            "replaced": [],
+            "held": [],
+            "span_changes": [],
+            "splits": [],
             "renames": [{"from": "rw-law-2-en", "to": "rw-law-1-en", "why": "test", "objects": None}],
-        }
+        },
     )
     with pytest.raises(RuntimeError, match="rw-law-1-en"):
         id_ledger.apply(Store(), "rw", "collections-x/rw/", final, log=lambda m: None)
