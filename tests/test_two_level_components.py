@@ -503,7 +503,9 @@ def test_rwanda_annex_trailing_signature_page_and_nicn_duplicates():
 # ---------------------------------------------------------------------------
 
 
-def test_migrate_components_dry_run_and_apply_restoration(tmp_path: Path):
+def test_migrate_components_dry_run_and_apply_restoration(tmp_path: Path, monkeypatch):
+    # The restore itself, on a work the owner has not left for reviewers (rw-law-031-2024 is, since 2026-12-06).
+    monkeypatch.setattr(migrate_components, "LEFT_FOR_REVIEWERS", ())
     store = Store(connect(f"sqlite:///{tmp_path / 'mig.db'}"))
     # Rev 1: clean Main Law title
     store.save_details(
