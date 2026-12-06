@@ -2346,8 +2346,9 @@ class BucketCollection:
         copy), the first, the others named on it (other_sources). Different texts that came to one id
         are kept apart (_keep_apart). Each law is then given its links to the laws it repeals, amends or
         is made under and to those that repeal or amend it, and whether a later text of the collection
-        repeals it, read from its stored reading (linked_laws); a judgment has none. Only the manifest is
-        written: no reading, provenance or details of a document prepared before is touched."""
+        repeals it, read from its stored reading (linked_laws); a judgment has none. The court's second
+        uploads of one judgment fold into one document (fold_copies, the manifest's "merges"). Only the
+        manifest is written: no reading, provenance or details of a document prepared before is touched."""
         documents: dict[str, dict] = {}
         partial: dict[str, dict] = {}
         shared: dict[str, list[dict]] = {}
@@ -2373,6 +2374,14 @@ class BucketCollection:
         # The id ledger keeps each recorded id on its text (ingestion.id_ledger; read only here).
         from ingestion import id_ledger
 
+        # One record per judgment: the court's second uploads of one text fold into one document.
+        ledger, _ = id_ledger.load(self.store, COUNTRY)
+        merges = fold_copies(
+            documents,
+            self._listed_merges(),
+            set(ledger.get("documents") or {}) if ledger else None,
+            self._reading_words,
+        )
         chosen = id_ledger.apply(
             self.store, "ng", self.prefix, sorted(documents.values(), key=lambda d: d["id"]), pool
         )
@@ -2383,8 +2392,22 @@ class BucketCollection:
             # Never listed for review: the workbench and publishing read "documents" only.
             "held": sorted((e for i, e in partial.items() if i not in documents), key=lambda d: d["id"]),
             "held_note": HELD_NOTE,
+            "merges": merges,
         }
         self._put(f"{self.prefix}manifest.json", manifest)
+
+    def _listed_merges(self) -> list[dict]:
+        name = MERGES.format(country=COUNTRY)
+        if not self.store.exists(name):
+            return []
+        return list(json.loads(self.store.get(name)).get("merge") or [])
+
+    def _reading_words(self, document: dict) -> Counter:
+        from ingestion.layout_parser import page_text
+        from ingestion.native import words
+
+        found = self._stored_reading(document) or {"pages": []}
+        return Counter(words(" ".join(page_text(page["nodes"], page["page"]) for page in found["pages"])))
 
     def _stored_reading(self, document: dict) -> dict | None:
         """A document's reading as stored, under its id (a document renamed by _keep_apart: under the id
@@ -2475,6 +2498,54 @@ def same_text(one: Counter, other: Counter) -> bool:
     counts as different: a copy too many in the queue can be seen, a text filed as a copy cannot."""
     shared = sum((one & other).values())
     return _numbers(one) == _numbers(other) and shared >= COPY_WORDS * max(one.total(), other.total())
+
+
+# One record per judgment (owner, 2026-12-06; docs/architecture/nicn-duplicate-merge-plan.md): the pairs
+# to merge, kept id and merged id, chosen from the review database (D1) and by reviewers (D3).
+MERGES = "state/{country}/merges.json"
+_COPY_ID = re.compile(r"^(ng-nicn-.+-\d{4}-\d\d-\d\d)-r(\d+)$")
+
+
+def fold_copies(documents: dict[str, dict], listed: list[dict], ledger_ids: set[str] | None, words) -> dict:
+    """Merge the court's second uploads of one judgment into one document, in `documents` (id -> entry).
+    A listed pair (merges.json) folds its merged id into its kept id; one without a person's decision
+    ("decided_by") only while both readings are still one text (same_text), so a later reader can never
+    merge two texts. An unlisted `-r<record>` copy whose text is its base's folds too (D4), but only when
+    the id ledger has never seen it: an id that was never live has no review work. With no ledger,
+    nothing unlisted folds. The kept document names each merged upload under other_sources and its id
+    under merged_ids, for the id ledger and the public side. `words(document)` is its reading's words."""
+    pairs: dict[str, tuple[str, str]] = {}
+    for entry in listed:
+        pairs[entry["merged"]] = (entry["kept"], entry.get("decided_by") or "")
+    if ledger_ids is not None:
+        for doc_id in sorted(documents):
+            match = _COPY_ID.match(doc_id)
+            if match and doc_id not in pairs and doc_id not in ledger_ids and match.group(1) in documents:
+                pairs[doc_id] = (match.group(1), "")
+    listed_ids = {entry["merged"] for entry in listed}
+    folded, kept_apart = [], []
+    for merged, (kept, decided_by) in sorted(pairs.items()):
+        into, copy = documents.get(kept), documents.get(merged)
+        if into is None or copy is None:
+            kept_apart.append({"kept": kept, "merged": merged, "why": "not both in this preparation"})
+            continue
+        if not decided_by and not same_text(words(into), words(copy)):
+            kept_apart.append({"kept": kept, "merged": merged, "why": "the two texts are no longer one text"})
+            continue
+        into.setdefault("other_sources", []).append(
+            {
+                "id": merged,
+                "record_id": copy.get("record_id"),
+                **{k: copy.get(k) for k in ("url", "source_object", "objects")},
+            }
+        )
+        into["merged_ids"] = sorted({*into.get("merged_ids", []), merged, *copy.get("merged_ids", [])})
+        del documents[merged]
+        why = decided_by or (
+            "listed, the same text" if merged in listed_ids else "a new upload of the same text"
+        )
+        folded.append({"kept": kept, "merged": merged, "why": why})
+    return {"folded": folded, "kept_apart": kept_apart}
 
 
 def find_duplicate_record_ids(items: dict) -> dict[str, str]:

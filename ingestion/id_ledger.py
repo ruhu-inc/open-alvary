@@ -180,7 +180,12 @@ def plan(ledger: dict, final: list[dict], pool: list[dict] | None = None) -> dic
         taken.add(target)
         renames.append({"from": doc["id"], "to": target, "why": why, "objects": doc.get("objects")})
     final_ids = ({d["id"] for i, d in enumerate(docs) if i not in wanted}) | {r["to"] for r in renames}
-    held = sorted(set(entries) - final_ids)
+    # An id folded into another (the court's second upload of one judgment, ingestion.nicn.fold_copies) is
+    # merged, not held: its text is public under the id that kept it.
+    moved = {r["from"]: r["to"] for r in renames}
+    into = {m: moved.get(d["id"], d["id"]) for d in docs for m in d.get("merged_ids") or ()}
+    merged = [{"id": i, "into": into[i]} for i in sorted(set(entries) - final_ids) if i in into]
+    held = sorted(set(entries) - final_ids - set(into))
     splits = []
     for doc_id in sorted(split_ids):
         entry = entries[doc_id]
@@ -204,6 +209,7 @@ def plan(ledger: dict, final: list[dict], pool: list[dict] | None = None) -> dic
         "replaced": replaced,
         "renames": renames,
         "held": held,
+        "merged": merged,
         "span_changes": span_changes,
         "splits": splits,
     }
@@ -296,7 +302,7 @@ def apply(
             doc["versions"] = {lang: renamed.get(v, v) for lang, v in doc["versions"].items()}
     log(
         f"id ledger {country}: {len(found['renames'])} renamed, {len(found['replaced'])} copies kept, "
-        f"{len(found['held'])} held, {len(found['span_changes'])} spans changed, "
+        f"{len(found['held'])} held, {len(found.get('merged', []))} merged, {len(found['span_changes'])} spans changed, "
         f"{len(found['splits'])} split"
     )
     for split in found["splits"]:
@@ -305,7 +311,7 @@ def apply(
 
 
 def summary(found: dict) -> dict:
-    return {k: found[k] for k in ("replaced", "renames", "held", "span_changes", "splits")}
+    return {k: found[k] for k in ("replaced", "renames", "held", "merged", "span_changes", "splits")}
 
 
 # --- recording a folder that goes live -----------------------------------------------------------------
@@ -346,8 +352,25 @@ def record(
             updated += 1
         else:
             conflicts.append({"id": doc["id"], "ledger": held, "here": bound})
+    merged = 0
+    for doc in (manifest or {}).get("documents", []):
+        for merged_id in doc.get("merged_ids") or ():
+            # A merged id keeps its binding, so its text can never go to another id; it now points to the
+            # id that kept it. An id never recorded (never live) has nothing to point.
+            entry = entries.get(merged_id)
+            if entry is not None and entry.get("merged_into") != doc["id"]:
+                entries[merged_id] = {**entry, "merged_into": doc["id"], "merged_at": at}
+                merged += 1
     ledger["recorded"].append(
-        {"at": at, "by": by, "place": place, "added": added, "updated": updated, "conflicts": len(conflicts)}
+        {
+            "at": at,
+            "by": by,
+            "place": place,
+            "added": added,
+            "updated": updated,
+            "merged": merged,
+            "conflicts": len(conflicts),
+        }
     )
     body = json.dumps(ledger, ensure_ascii=False, sort_keys=True).encode()
     writer = getattr(store, "put_if", None)
@@ -360,6 +383,7 @@ def record(
         "ids": len(entries),
         "added": added,
         "updated": updated,
+        "merged": merged,
         "conflicts": conflicts,
     }
 

@@ -970,3 +970,110 @@ def test_a_judges_name_is_read_without_the_honorific_or_the_office():
         ("BEFORE HIS LORDSHIP HON. JUSTICE O. Y. ANUWE", "O. Y. ANUWE"),
     ):
         assert nicn.judges([nicn.Unit(kind="paragraph", text=printed)])[0] == [name]
+
+
+# --- one record per judgment (owner, 2026-12-06: docs/architecture/nicn-duplicate-merge-plan.md) -------------
+
+SUIT = {"suit_no": "NICN/LA/123/2020", "judgment_date": "2026-01-08"}
+KEPT, COPY = "ng-nicn-la-123-2020-2026-01-08", "ng-nicn-la-123-2020-2026-01-08-r9002"
+
+
+def _two_uploads(store, second=None):
+    """The court's two uploads of one judgment: the same page, or `second`, under two record numbers."""
+    items = {
+        "nicn-judgments:9001": stored(store, page("word"), 9001, **SUIT),
+        "nicn-judgments:9002": stored(
+            store, second or page("word") + b"\n<!-- uploaded again -->\n", 9002, **SUIT
+        ),
+    }
+    collection = nicn.BucketCollection(store)
+    nicn.prepare_items(items, sorted(items), nicn.bucket_fetch(store), collection, log=lambda m: None)
+    return collection, items
+
+
+def _manifest(store, collection):
+    collection.save_manifest()
+    return json.loads(store.objects["collections/ng/manifest.json"])
+
+
+def _ledger(store, collection, ids):
+    """A ledger that has seen `ids` live, bound to their real texts (as `record` would write them)."""
+    from ingestion import id_ledger
+
+    store.objects.pop("state/ng/ids.json", None)
+    store.objects.pop("state/ng/merges.json", None)
+    docs = {d["id"]: d for d in _manifest(store, collection)["documents"]}
+    entries = {i: id_ledger.binding(docs[i]) for i in ids}
+    store.objects["state/ng/ids.json"] = json.dumps(
+        {"version": "id-ledger-1", "country": "ng", "documents": entries, "recorded": []}
+    ).encode()
+
+
+def _merges(store, *pairs):
+    store.objects["state/ng/merges.json"] = json.dumps({"merge": list(pairs)}).encode()
+
+
+def test_without_a_merge_list_or_a_ledger_both_uploads_stay_records():
+    store = MemoryStore()
+    collection, _ = _two_uploads(store)
+    manifest = _manifest(store, collection)
+    assert {d["id"] for d in manifest["documents"]} == {KEPT, COPY}
+    assert manifest["merges"] == {"folded": [], "kept_apart": []}
+
+
+def test_a_listed_pair_of_one_text_becomes_one_record_naming_the_other_upload():
+    store = MemoryStore()
+    collection, items = _two_uploads(store)
+    _merges(store, {"kept": KEPT, "merged": COPY})
+    manifest = _manifest(store, collection)
+    (entry,) = manifest["documents"]
+    assert entry["id"] == KEPT and entry["merged_ids"] == [COPY]
+    (other,) = entry["other_sources"]
+    assert other["id"] == COPY and other["record_id"] == 9002 and other["url"].endswith("id=9002")
+    assert other["objects"] == f"files/{items['nicn-judgments:9002']['sha256']}/"
+    assert manifest["merges"]["folded"] == [{"kept": KEPT, "merged": COPY, "why": "listed, the same text"}]
+
+
+def test_a_listed_pair_whose_texts_differ_stays_apart_unless_a_person_decided():
+    store = MemoryStore()
+    collection, _ = _two_uploads(store, second=page("one-block"))
+    _merges(store, {"kept": KEPT, "merged": COPY})
+    manifest = _manifest(store, collection)
+    assert {d["id"] for d in manifest["documents"]} == {KEPT, COPY}
+    assert manifest["merges"]["kept_apart"][0]["why"] == "the two texts are no longer one text"
+    _merges(store, {"kept": KEPT, "merged": COPY, "decided_by": "reviewer@example.org, 2026-12-07"})
+    manifest = _manifest(store, collection)
+    assert [d["id"] for d in manifest["documents"]] == [KEPT]
+    assert manifest["merges"]["folded"][0]["why"] == "reviewer@example.org, 2026-12-07"
+
+
+def test_a_new_upload_of_the_same_text_folds_only_when_it_was_never_live():
+    store = MemoryStore()
+    collection, _ = _two_uploads(store)
+    _ledger(store, collection, [KEPT])  # the copy was never in a live collection: nobody can have reviewed it
+    manifest = _manifest(store, collection)
+    assert [d["id"] for d in manifest["documents"]] == [KEPT]
+    assert manifest["merges"]["folded"][0]["why"] == "a new upload of the same text"
+    _ledger(
+        store, collection, [KEPT, COPY]
+    )  # live before: it may carry review work, so only a listed decision folds it
+    manifest = _manifest(store, collection)
+    assert {d["id"] for d in manifest["documents"]} == {KEPT, COPY}
+
+
+def test_the_id_ledger_calls_a_folded_id_merged_not_held_and_records_where_it_went():
+    from ingestion import id_ledger
+
+    ledger = {
+        "documents": {KEPT: {"sha": "a" * 64, "language": "en"}, COPY: {"sha": "b" * 64, "language": "en"}}
+    }
+    kept = {"id": KEPT, "objects": f"files/{'a' * 64}/", "language": "en", "merged_ids": [COPY]}
+    found = id_ledger.plan(ledger, [kept])
+    assert found["held"] == [] and found["merged"] == [{"id": COPY, "into": KEPT}]
+    store = MemoryStore()
+    store.objects["state/ng/ids.json"] = json.dumps(
+        {**ledger, "version": "id-ledger-1", "recorded": []}
+    ).encode()
+    done = id_ledger.record(store, "ng", {"documents": [kept]}, by="owner@example.org")
+    entries = json.loads(store.objects["state/ng/ids.json"])["documents"]
+    assert done["merged"] == 1 and entries[COPY]["merged_into"] == KEPT and entries[COPY]["sha"] == "b" * 64
