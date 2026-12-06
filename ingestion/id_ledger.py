@@ -347,6 +347,11 @@ def record(
             if any(held.get(k) != bound[k] for k in ("first_page", "last_page", "part", "work")):
                 entries[doc["id"]] = {**held, **bound}
                 updated += 1
+            if "merged_into" in entries[doc["id"]]:  # a merge undone: the id is its own work again
+                entries[doc["id"]] = {
+                    k: v for k, v in entries[doc["id"]].items() if k not in ("merged_into", "merged_at")
+                }
+                updated += 1
         elif doc["id"] in accept:
             entries[doc["id"]] = {**bound, "first_recorded": held.get("first_recorded"), "rebound": at}
             updated += 1

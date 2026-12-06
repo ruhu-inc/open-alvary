@@ -8,6 +8,7 @@ a placeholder with no judgment), their markup kept and every name and word of su
 import hashlib
 import json
 import re
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -1077,3 +1078,41 @@ def test_the_id_ledger_calls_a_folded_id_merged_not_held_and_records_where_it_we
     done = id_ledger.record(store, "ng", {"documents": [kept]}, by="owner@example.org")
     entries = json.loads(store.objects["state/ng/ids.json"])["documents"]
     assert done["merged"] == 1 and entries[COPY]["merged_into"] == KEPT and entries[COPY]["sha"] == "b" * 64
+
+
+def test_a_chain_of_merges_folds_into_the_work_it_ends_at_whatever_order_the_ids_sort_in():
+    docs = {i: {"id": i} for i in ("a", "b", "c")}
+    found = nicn.fold_copies(
+        docs,
+        [{"kept": "b", "merged": "a"}, {"kept": "c", "merged": "b"}],
+        None,
+        lambda d: Counter({"same": 100}),
+    )
+    assert list(docs) == ["c"] and docs["c"]["merged_ids"] == ["a", "b"]
+    assert {(r["merged"], r["kept"]) for r in found["folded"]} == {("a", "c"), ("b", "c")}
+    cycle = {i: {"id": i} for i in ("a", "b")}
+    found = nicn.fold_copies(
+        cycle,
+        [{"kept": "b", "merged": "a"}, {"kept": "a", "merged": "b"}],
+        None,
+        lambda d: Counter({"x": 1}),
+    )
+    assert set(cycle) == {"a", "b"} and {r["why"] for r in found["kept_apart"]} == {"the merges make a cycle"}
+
+
+def test_an_undone_merge_gives_the_id_back_its_own_work_in_the_ledger():
+    from ingestion import id_ledger
+
+    copy = {"id": COPY, "objects": f"files/{'b' * 64}/", "language": "en"}
+    bound = id_ledger.binding(copy)
+    store = MemoryStore()
+    store.objects["state/ng/ids.json"] = json.dumps(
+        {
+            "version": "id-ledger-1",
+            "documents": {COPY: {**bound, "merged_into": KEPT, "merged_at": "2026-12-07T00:00:00Z"}},
+            "recorded": [],
+        }
+    ).encode()
+    id_ledger.record(store, "ng", {"documents": [copy]}, by="owner@example.org")
+    entry = json.loads(store.objects["state/ng/ids.json"])["documents"][COPY]
+    assert "merged_into" not in entry and entry["sha"] == bound["sha"]

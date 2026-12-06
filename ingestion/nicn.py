@@ -2523,15 +2523,39 @@ def fold_copies(documents: dict[str, dict], listed: list[dict], ledger_ids: set[
             if match and doc_id not in pairs and doc_id not in ledger_ids and match.group(1) in documents:
                 pairs[doc_id] = (match.group(1), "")
     listed_ids = {entry["merged"] for entry in listed}
-    folded, kept_apart = [], []
+
+    def last(doc_id: str) -> str | None:
+        """The work a chain of merges ends at (A into B, B into C: C), or None for a cycle."""
+        seen = {doc_id}
+        while doc_id in pairs:
+            doc_id = pairs[doc_id][0]
+            if doc_id in seen:
+                return None
+            seen.add(doc_id)
+        return doc_id
+
+    # Decide every pair on the documents as prepared, then fold: a chain then folds whatever order its
+    # ids sort in, each copy into the work its chain ends at.
+    folding, folded, kept_apart = [], [], []
     for merged, (kept, decided_by) in sorted(pairs.items()):
+        target = last(merged)
         into, copy = documents.get(kept), documents.get(merged)
-        if into is None or copy is None:
+        if target is None:
+            kept_apart.append({"kept": kept, "merged": merged, "why": "the merges make a cycle"})
+        elif into is None or copy is None or target not in documents:
             kept_apart.append({"kept": kept, "merged": merged, "why": "not both in this preparation"})
-            continue
-        if not decided_by and not same_text(words(into), words(copy)):
+        elif not decided_by and not same_text(words(into), words(copy)):
             kept_apart.append({"kept": kept, "merged": merged, "why": "the two texts are no longer one text"})
+        else:
+            folding.append((merged, target, decided_by))
+    apart = {row["merged"] for row in kept_apart}
+    for merged, target, decided_by in folding:
+        if target in apart or last(target) != target:
+            kept_apart.append(
+                {"kept": target, "merged": merged, "why": "the work it merges into stays apart"}
+            )
             continue
+        into, copy = documents[target], documents.pop(merged)
         into.setdefault("other_sources", []).append(
             {
                 "id": merged,
@@ -2539,12 +2563,11 @@ def fold_copies(documents: dict[str, dict], listed: list[dict], ledger_ids: set[
                 **{k: copy.get(k) for k in ("url", "source_object", "objects")},
             }
         )
-        into["merged_ids"] = sorted({*into.get("merged_ids", []), merged, *copy.get("merged_ids", [])})
-        del documents[merged]
+        into["merged_ids"] = sorted({*into.get("merged_ids", []), merged})
         why = decided_by or (
             "listed, the same text" if merged in listed_ids else "a new upload of the same text"
         )
-        folded.append({"kept": kept, "merged": merged, "why": why})
+        folded.append({"kept": target, "merged": merged, "why": why})
     return {"folded": folded, "kept_apart": kept_apart}
 
 
