@@ -37,7 +37,7 @@ def main() -> int:
     kind = os.environ["SCAN_READER"]
     task = int(os.environ.get("CLOUD_RUN_TASK_INDEX", "0"))
     tasks = int(os.environ.get("CLOUD_RUN_TASK_COUNT", "1"))
-    country = registry.require(os.environ.get("SCAN_COUNTRY"), "read")
+    country = registry.require(os.environ.get("SCAN_COUNTRY"), registry.reader_stage(kind))
     if country != "rw":  # every other collection: cloud_read (survey, layout, ocr)
         return cloud_read.run(kind, country, task, tasks, log=lambda message: print(message, flush=True))
     if kind not in ("ocr", "layout", "check"):

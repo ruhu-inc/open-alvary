@@ -167,7 +167,8 @@ allowed() {  # allowed <country> <stage>: the registry's word, before any job ru
 run() {
   local reader="${1:?ocr, layout, check or survey}" tasks="${2:-1}" files="${3:-}"
   local country="${4:?name the country: run <reader> <tasks> <files-at-once|-> <country>}"
-  allowed "$country" read
+  # The survey (page counts, text layers) bills nothing and has its own stage; every reader needs "read".
+  if [[ "$reader" == "survey" ]]; then allowed "$country" survey; else allowed "$country" read; fi
   [[ "$files" == "-" ]] && files=""
   # The Layout Parser's quota is per minute for the whole project: one file at a time is enough.
   [[ -n "$files" ]] || { [[ "$reader" == "layout" ]] && files=1 || files=4; }

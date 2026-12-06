@@ -12,25 +12,35 @@ owner has approved it.
 Stages:
     catalogue  read the sources' listings into the ledger (local, polite)
     fetch      the corpus-fetcher job: fetch an approved work list into sources/<country>/
-    read       the scan-reader job: survey, Layout Parser, OCR (and Rwanda's text-layer check)
+    survey     the scan-reader job's survey: page counts and text layers, nothing billed (and the
+               survey summary)
+    read       the scan-reader job's billed readers: Layout Parser, OCR (and Rwanda's text-layer check),
+               and writing their reading work list
     prepare    the corpus-preparer job: prepare, audit and details modes
 """
 
 import sys
 
-STAGES = ("catalogue", "fetch", "read", "prepare")
+STAGES = ("catalogue", "fetch", "survey", "read", "prepare")
 
 # Rwanda fetched from the operator's machine (ingestion.rwanda fetch); the cloud fetch job was built
 # for Nigeria and has no Rwandan work list, so "fetch" is not enabled for rw.
 COUNTRIES: dict[str, frozenset[str]] = {
     "rw": frozenset({"catalogue", "read", "prepare"}),
-    "ng": frozenset({"catalogue", "fetch", "read", "prepare"}),
+    # Rwanda's scan-reader path has no survey (its text-layer check is "check", under read).
+    "ng": frozenset({"catalogue", "fetch", "survey", "read", "prepare"}),
     # Owner, 2026-12-05: "continue with Ghana and South Africa": their wave 1 listings are catalogued
     # (ingestion.countries.gh, .za); 2026-12-06, "Yes, do both": their wave 1 files are fetched into the
-    # private bucket. Billed reading waits for the owner's approval of its budget.
-    "gh": frozenset({"catalogue", "fetch"}),
-    "za": frozenset({"catalogue", "fetch"}),
+    # private bucket; 2026-12-06, "Yes, run the survey": pages and text layers measured, nothing
+    # billed. Billed reading ("read") waits for the owner's approval of its budget.
+    "gh": frozenset({"catalogue", "fetch", "survey"}),
+    "za": frozenset({"catalogue", "fetch", "survey"}),
 }
+
+
+def reader_stage(reader: str) -> str:
+    """The stage a scan-reader run needs: "survey" for the unbilled survey, "read" for every reader."""
+    return "survey" if reader == "survey" else "read"
 
 
 class NotEnabled(SystemExit):
