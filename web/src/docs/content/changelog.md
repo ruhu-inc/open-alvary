@@ -7,6 +7,9 @@ Changes that affect how you use the API and the MCP server, newest first. New fi
 
 ## 6 December 2026
 
+- A record gives its legal status as a reviewer checked it, in the reviewers' own terms: `legal_status_detail` (`in_force`, `partly_in_force`, `not_yet_in_force`, `repealed`, `expired`, `superseded`, `suspended`, `struck_down`, `lapsed`, `withdrawn`, `pending`, `historical`, `decided` or `unknown`), `status_as_of`, the day it was checked, and `status_note`, what the check found. Each is left out when not recorded. `legal_status` keeps its five values and their meaning, so it says less: a law partly in force is `current` in `legal_status` and `partly_in_force` in `legal_status_detail`. See [Get a record](/docs/records).
+- A record struck down by a court or withdrawn now has `legal_status` `historical`, where it was `unknown`.
+- [Check cited parts](/docs/api/check-currentness) answers `partly_in_force` for a part of a law recorded as partly in force, where it answered `in_force`, and `not_in_force` for a suspended law. Where a law's reviewed events are recorded, they decide part by part, as before.
 - A record merged into another, such as one judgment published twice under two IDs, is withdrawn with `reason_code` `merged`, and `merged_into` names the record to use instead. Unlike other withdrawals, a merge is named to every caller, with a key or without, for as long as the record it was merged into is public: in the change feed, and in the `410` [`withdrawn`](/docs/errors#withdrawn) that reading the old ID answers in the API, the MCP server and the site. [Check cited parts](/docs/api/check-currentness) answers `withdrawn` with the same two fields. The kept record lists the old IDs it had published in `former_ids`. See [When a text is published or withdrawn](/docs/changes#when-a-text-is-published-or-withdrawn).
 
 ## 6 November 2026

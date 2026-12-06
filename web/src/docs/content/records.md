@@ -43,6 +43,7 @@ What to look at:
 | `id` | The record's ID. It never changes, so store it. The record's page on the website is `https://open.alvary.ai/sources/<id>`. |
 | `canonical_url`, `url_kind` | The official source, and whether it is the `document` itself, the official `landing_page` for it, or an official listing (`discovery`). |
 | `legal_status` | `current`, `historical`, `repealed`, `superseded` or `unknown`, as far as the catalogue has checked; `status_evidence` links the official proof when there is one. |
+| `legal_status_detail`, `status_as_of`, `status_note` | The status in the reviewers' own terms, such as `partly_in_force` or `suspended`, the day a reviewer checked it, and what the check found. Left out when not recorded. |
 | `catalogue_note` | A public caveat about the record, when there is one. Show it to your readers. |
 | `has_full_text` | Whether a cleared text can be read (below). |
 | `rights_status` | What may be done with the text. See [Rights and reuse](/docs/rights). |
