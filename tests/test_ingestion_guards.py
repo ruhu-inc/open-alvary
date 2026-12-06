@@ -51,15 +51,17 @@ def test_only_enabled_countries_and_stages_pass():
         registry.require("ng", "publish")
 
 
-def test_a_survey_is_its_own_stage_and_billed_reading_stays_closed():
-    # Ghana and South Africa may be surveyed (nothing billed) before the owner approves a reading budget.
+def test_a_survey_is_its_own_stage():
+    # The survey bills nothing: a country may be surveyed before the owner approves a reading budget.
     assert registry.reader_stage("survey") == "survey"
     assert {registry.reader_stage(r) for r in ("ocr", "layout", "check")} == {"read"}
+    assert registry.require("gh", "survey") == "gh"
+    with pytest.raises(registry.NotEnabled, match="survey is not enabled for rw"):
+        registry.require("rw", "survey")
+    # Read, not prepared: Ghana and South Africa have no preparation built yet.
     for country in ("gh", "za"):
-        assert registry.require(country, "survey") == country
-        for reader in ("ocr", "layout"):
-            with pytest.raises(registry.NotEnabled, match=f"read is not enabled for {country}"):
-                registry.require(country, registry.reader_stage(reader))
+        with pytest.raises(registry.NotEnabled, match=f"prepare is not enabled for {country}"):
+            registry.require(country, "prepare")
 
 
 def test_the_registry_check_command_answers_by_exit_status(capsys):

@@ -32,9 +32,10 @@ COUNTRIES: dict[str, frozenset[str]] = {
     # Owner, 2026-12-05: "continue with Ghana and South Africa": their wave 1 listings are catalogued
     # (ingestion.countries.gh, .za); 2026-12-06, "Yes, do both": their wave 1 files are fetched into the
     # private bucket; 2026-12-06, "Yes, run the survey": pages and text layers measured, nothing
-    # billed. Billed reading ("read") waits for the owner's approval of its budget.
-    "gh": frozenset({"catalogue", "fetch", "survey"}),
-    "za": frozenset({"catalogue", "fetch", "survey"}),
+    # billed; 2026-12-06, "Yes, approve the $819 budget": the Layout Parser and OCR on every page of
+    # their wave 1 files (gh 17,342 pages, za 53,915). Preparation is not built for them.
+    "gh": frozenset({"catalogue", "fetch", "survey", "read"}),
+    "za": frozenset({"catalogue", "fetch", "survey", "read"}),
 }
 
 
