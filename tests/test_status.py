@@ -120,3 +120,60 @@ def test_the_data_move_copies_only_researched_statuses_and_no_details(tmp_path):
     assert found["ng-a"]["checked"]["author"] == status.MOVED_BY
     assert {w: store.latest_details(w) for w in before} == before  # no Details touched
     assert status.move_from_details(store)["already"] == 2  # run again: nothing moves twice
+
+
+# --- Phase 2A: what publishing makes of the status ------------------------------------------------------
+
+
+def test_publishing_takes_the_checked_status_and_keeps_five_values_for_legal_status():
+    from datetime import date
+    from types import SimpleNamespace
+
+    from operations.publish import published_status
+
+    details = SimpleNamespace(
+        status=SimpleNamespace(legal="in_force", as_of=date(2026, 1, 5), note="Old note.")
+    )
+    checked = {"legal_status": "partly_in_force", "as_of": "2026-12-06", "note": "Part II not commenced.",
+               "evidence_url": "https://nass.gov.ng/x"}  # fmt: skip
+    out = published_status(details, checked, withheld=False)
+    assert out == {"legal_status": "current", "legal_status_detail": "partly_in_force", "status_as_of": "2026-12-06",
+                   "status_note": "Part II not commenced.", "status_evidence": "https://nass.gov.ng/x"}  # fmt: skip
+    # No checked status: the approved Details' copy, as before; a withheld-name case never shows its note.
+    assert published_status(details, None, withheld=True) == {
+        "legal_status": "current", "legal_status_detail": "in_force", "status_as_of": date(2026, 1, 5),
+    }  # fmt: skip
+    struck = published_status(details, {**checked, "legal_status": "struck_down"}, withheld=False)
+    assert struck["legal_status"] == "historical"  # no longer law: never "unknown"
+    blank = published_status(
+        SimpleNamespace(status=SimpleNamespace(legal="unknown", as_of=None, note=None)), None, False
+    )
+    assert blank == {"legal_status": "unknown"}
+
+
+def test_a_law_partly_in_force_is_never_answered_in_force_for_its_whole_text():
+    from datetime import date
+    from types import SimpleNamespace
+
+    from retrieval.legal_time import record_currentness
+
+    version = SimpleNamespace(effective_from=None, effective_until=None)
+    today = date(2026, 12, 6)
+    assert record_currentness("partly_in_force", version, None, today).state == "partly_in_force"
+    assert record_currentness("suspended", version, None, today).state == "not_in_force"
+    assert record_currentness("current", version, None, today).state == "in_force"
+
+
+def test_publishing_goes_on_with_the_details_copy_when_statuses_cannot_be_read(capsys):
+    from operations.publish import from_workbench
+
+    class Library:
+        def documents(self):
+            return []
+
+    class Store:
+        def latest_statuses(self, works):
+            raise PermissionError("permission denied for table work_status_revision")
+
+    assert from_workbench(None, Library(), Store(), "ng") == ([], set())
+    assert "Legal statuses not read" in capsys.readouterr().out

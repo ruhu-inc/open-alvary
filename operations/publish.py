@@ -125,6 +125,9 @@ LEGAL_STATUS = {
     "historical": "historical",
     "expired": "historical",
     "lapsed": "historical",
+    # No longer law: shown and ranked as not in force (before Phase 2A they read "unknown").
+    "struck_down": "historical",
+    "withdrawn": "historical",
 }
 AUTHORITY_KIND = {
     "legislature": "legislature",
@@ -265,6 +268,10 @@ class Approved:
     confirmed: frozenset = frozenset()
     # Whether saved Details held a publication.url (even if dropped when publication.name was empty).
     has_publication_url: bool = False
+    # The work's latest checked legal status (workbench.status, Phase 1b), kept outside the approval: what
+    # the record publishes as its status (Phase 2A). None where there is none, or the record could not be
+    # read: then the approved Details' copy, as before.
+    status: dict | None = None
 
 
 def from_workbench(
@@ -289,6 +296,13 @@ def from_workbench(
             raise Refused(f"Distinct workbench works ({clash}) share published work id {pub!r}")
         works.setdefault(pub, []).append(listed)
     approved, waiting = [], set()
+    # The checked statuses, read once. A failure (the table or its grant missing) publishes the approved
+    # Details' copy, as before Phase 2A, and never an empty status: it is said, and the run goes on.
+    try:
+        statuses = store.latest_statuses({raw for raws in raw_by_published.values() for raw in raws})
+    except Exception as error:  # noqa: BLE001 - publishing goes on with the Details' copies
+        print(f"Legal statuses not read ({type(error).__name__}): the approved Details' copies are published")
+        statuses = {}
     for work, documents in sorted(works.items()):
         found = None
         for listed in documents:
@@ -337,9 +351,38 @@ def from_workbench(
                 when if isinstance(when, datetime) else datetime.fromisoformat(str(when)),
                 frozenset(found["confirmed"]),
                 found["has_publication_url"],
+                next(
+                    (
+                        (statuses.get(raw) or {}).get("checked")
+                        for raw in sorted(raw_by_published.get(work, ()))
+                        if (statuses.get(raw) or {}).get("checked")
+                    ),
+                    None,
+                ),
             )
         )
     return approved, waiting
+
+
+def published_status(record, checked: dict | None, withheld: bool) -> dict:
+    """The record's legal status as published (Phase 2A): from the work's latest checked status where it
+    has one, else from the approved Details. legal_status keeps its five values; legal_status_detail says
+    what the reviewers said; the note is left out where names are withheld (it may name a party)."""
+    if checked:
+        detail, as_of = checked["legal_status"], checked.get("as_of")
+        note, evidence = checked.get("note"), checked.get("evidence_url")
+    else:
+        detail, as_of, note, evidence = record.status.legal, record.status.as_of, record.status.note, None
+    out = {"legal_status": LEGAL_STATUS.get(detail, "unknown")}
+    if detail and detail != "unknown":
+        out["legal_status_detail"] = detail
+    if as_of:
+        out["status_as_of"] = as_of
+    if note and not withheld:
+        out["status_note"] = note[:4000]
+    if evidence:
+        out["status_evidence"] = evidence
+    return out
 
 
 # ---------- into the public catalogue ----------
@@ -573,7 +616,7 @@ def catalogue_entries(item: Approved, decision: dict) -> dict:
         url_kind="document",
         citation=citation,
         language="en" if "en" in languages else languages[0],
-        legal_status=LEGAL_STATUS.get(record.status.legal, "unknown"),
+        **published_status(record, item.status, withheld),
         catalogue_note=f"Official texts: {names}. " + decision["legal_note"],
         summary=summary,
         year=record.identity.year,

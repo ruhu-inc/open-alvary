@@ -1350,6 +1350,16 @@ FIELDS: dict[str, dict[str, str]] = {
         "legal_status": "Whether it is in force, as far as the catalogue has checked: `current`, "
         "`historical`, `repealed`, `superseded` or `unknown`.",
         "status_evidence": "An official link supporting the legal status, when there is one.",
+        "legal_status_detail": "The legal status as reviewers recorded it, when it says more than "
+        "`legal_status`: `in_force`, `partly_in_force` (some parts not yet in force), `not_yet_in_force`, "
+        "`repealed`, `expired`, `superseded`, `suspended`, `struck_down`, `lapsed`, `withdrawn`, `pending` "
+        "(a bill), `historical` or `decided` (a judgment). Absent when not recorded; `legal_status` keeps "
+        "its five values. A law in force may still have sections later laws changed: this says nothing about "
+        "particular sections.",
+        "status_as_of": "The day the legal status was last checked against its sources, when recorded.",
+        "status_note": "What the reviewer found when checking the status (the sources read, the laws that "
+        "amend or repeal it, whether this text includes those changes), when recorded. Left out where names "
+        "in the case are withheld.",
         "catalogue_note": "A public caveat about this record, when there is one.",
         "summary": "One sentence on what it is.",
         "year": "The year it was made, when known.",

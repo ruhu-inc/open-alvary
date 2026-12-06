@@ -30,7 +30,12 @@ from schema.public import Currentness
 RECORD_ALGORITHM = "record-status-1"
 ALGORITHM = "currentness-v1"
 _BY_STATUS = {"current": "in_force", "repealed": "not_in_force", "superseded": "not_in_force",
-              "historical": "not_in_force"}  # fmt: skip
+              "historical": "not_in_force",
+              # The reviewed status (Source.legal_status_detail, Phase 2A), where a record has one: a law
+              # partly in force is never answered "in force" for the whole text.
+              "in_force": "in_force", "partly_in_force": "partly_in_force", "not_yet_in_force": "not_in_force",
+              "expired": "not_in_force", "suspended": "not_in_force", "struck_down": "not_in_force",
+              "lapsed": "not_in_force", "withdrawn": "not_in_force", "pending": "not_in_force"}  # fmt: skip
 STARTS = frozenset({"commenced", "entered_into_force", "revived"})
 STOPS = frozenset({"repealed", "expired", "declared_invalid", "disapplied"})
 
@@ -304,7 +309,8 @@ class Events:
         version's structure, so an event on a part reaches every part the structure places inside it."""
         events = self.of(source.id)
         if not events:
-            return record_currentness(source.legal_status, version, as_of, today)
+            status = getattr(source, "legal_status_detail", None) or source.legal_status
+            return record_currentness(status, version, as_of, today)
         profile = self.profile(source.jurisdiction_id, source.document_type)
         return provision_currentness(
             events, profile, locator, inner, as_of, today, outer=containing(nodes, [locator, *inner])

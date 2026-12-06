@@ -3166,6 +3166,60 @@
           "default": null,
           "title": "Status Evidence"
         },
+        "legal_status_detail": {
+          "anyOf": [
+            {
+              "enum": [
+                "in_force",
+                "partly_in_force",
+                "not_yet_in_force",
+                "repealed",
+                "expired",
+                "superseded",
+                "suspended",
+                "struck_down",
+                "lapsed",
+                "withdrawn",
+                "pending",
+                "historical",
+                "decided",
+                "unknown"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Legal Status Detail"
+        },
+        "status_as_of": {
+          "anyOf": [
+            {
+              "format": "date",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Status As Of"
+        },
+        "status_note": {
+          "anyOf": [
+            {
+              "maxLength": 4000,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Status Note"
+        },
         "catalogue_note": {
           "anyOf": [
             {
@@ -4324,6 +4378,60 @@
               ],
               "default": null,
               "title": "Status Evidence"
+            },
+            "legal_status_detail": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "in_force",
+                    "partly_in_force",
+                    "not_yet_in_force",
+                    "repealed",
+                    "expired",
+                    "superseded",
+                    "suspended",
+                    "struck_down",
+                    "lapsed",
+                    "withdrawn",
+                    "pending",
+                    "historical",
+                    "decided",
+                    "unknown"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Legal Status Detail"
+            },
+            "status_as_of": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Status As Of"
+            },
+            "status_note": {
+              "anyOf": [
+                {
+                  "maxLength": 4000,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Status Note"
             },
             "catalogue_note": {
               "anyOf": [
@@ -7014,6 +7122,60 @@
               "default": null,
               "title": "Status Evidence"
             },
+            "legal_status_detail": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "in_force",
+                    "partly_in_force",
+                    "not_yet_in_force",
+                    "repealed",
+                    "expired",
+                    "superseded",
+                    "suspended",
+                    "struck_down",
+                    "lapsed",
+                    "withdrawn",
+                    "pending",
+                    "historical",
+                    "decided",
+                    "unknown"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Legal Status Detail"
+            },
+            "status_as_of": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Status As Of"
+            },
+            "status_note": {
+              "anyOf": [
+                {
+                  "maxLength": 4000,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Status Note"
+            },
             "catalogue_note": {
               "anyOf": [
                 {
@@ -8184,6 +8346,60 @@
               ],
               "default": null,
               "title": "Status Evidence"
+            },
+            "legal_status_detail": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "in_force",
+                    "partly_in_force",
+                    "not_yet_in_force",
+                    "repealed",
+                    "expired",
+                    "superseded",
+                    "suspended",
+                    "struck_down",
+                    "lapsed",
+                    "withdrawn",
+                    "pending",
+                    "historical",
+                    "decided",
+                    "unknown"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Legal Status Detail"
+            },
+            "status_as_of": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Status As Of"
+            },
+            "status_note": {
+              "anyOf": [
+                {
+                  "maxLength": 4000,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Status Note"
             },
             "catalogue_note": {
               "anyOf": [

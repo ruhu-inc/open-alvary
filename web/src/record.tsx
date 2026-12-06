@@ -46,7 +46,13 @@ export function RecordCards({
   history?: History;
 }) {
   const effect = history?.items.find((r) => EFFECT_KINDS.includes(r.kind));
-  const known = s.legal_status !== "unknown";
+  const known =
+    s.legal_status !== "unknown" ||
+    Boolean(s.legal_status_detail && s.legal_status_detail !== "decided");
+  // Checked against its sources on a day (Phase 2A): said, with what the check found.
+  const checked = s.status_as_of
+    ? `Checked on ${new Date(s.status_as_of + "T00:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })}`
+    : null;
   return (
     <div className="record-cards">
       <a
@@ -76,12 +82,18 @@ export function RecordCards({
           </span>
         </span>
         <span className="record-card-d">
-          {known && s.status_evidence ? (
+          {known && (checked || s.status_evidence) ? (
             <>
-              Evidence:{" "}
-              <a href={s.status_evidence} target="_blank" rel="noreferrer">
-                {officialHost(s.status_evidence)}
-              </a>
+              {checked}
+              {checked && s.status_evidence ? " · " : null}
+              {s.status_evidence ? (
+                <>
+                  Evidence:{" "}
+                  <a href={s.status_evidence} target="_blank" rel="noreferrer">
+                    {officialHost(s.status_evidence)}
+                  </a>
+                </>
+              ) : null}
             </>
           ) : s.document_type === "judgment" ? (
             "Published as delivered"
@@ -89,6 +101,12 @@ export function RecordCards({
             "Not yet confirmed against an official source"
           )}
         </span>
+        {s.status_note ? (
+          <details className="record-card-note">
+            <summary>What the check found</summary>
+            <p>{s.status_note}</p>
+          </details>
+        ) : null}
       </div>
       {effect ? (
         <div className="record-card">

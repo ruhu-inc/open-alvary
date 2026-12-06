@@ -33,6 +33,11 @@ export type Source = {
   url_kind?: string; // "document" when the link is the official file itself
   status_evidence?: string | null; // where the legal status was confirmed
   legal_status: string;
+  // The status as reviewers recorded it, when it says more than legal_status; when it was last checked;
+  // and what the check found (legal-status plan, Phase 2A).
+  legal_status_detail?: string | null;
+  status_as_of?: string | null;
+  status_note?: string | null;
   rights_status: string;
   catalogue_note: string | null;
   has_full_text: boolean;
@@ -103,7 +108,11 @@ export function navigate(to: string) {
 }
 // Shows another page in place of this one, replacing its address (a record merged into another, D2 2026-12-06).
 export function replaceAddress(to: string) {
-  history.replaceState(null, "", location.hash.startsWith("#/") ? "#" + to : to);
+  history.replaceState(
+    null,
+    "",
+    location.hash.startsWith("#/") ? "#" + to : to,
+  );
   window.dispatchEvent(new PopStateEvent("popstate"));
 }
 
@@ -146,10 +155,32 @@ export const LEGAL_STATUS: Record<string, string> = {
 // it: its status says the one and its note the other (owner, 2026-11-18).
 export const JUDGMENT_NOTE =
   "Published as delivered. Later appeals or overruling are not tracked here.";
-export const statusLabel = (s: { document_type: string; legal_status: string }) =>
-  s.document_type === "judgment" && s.legal_status === "unknown"
-    ? "Decided"
-    : (LEGAL_STATUS[s.legal_status] ?? s.legal_status);
+// The reviewers' own terms, where a record has them (Source.legal_status_detail).
+export const LEGAL_STATUS_DETAIL: Record<string, string> = {
+  in_force: "In force",
+  partly_in_force: "Partly in force",
+  not_yet_in_force: "Not yet in force",
+  repealed: "Repealed",
+  expired: "Expired",
+  superseded: "Replaced by a later law",
+  suspended: "Suspended",
+  struck_down: "Struck down by a court",
+  lapsed: "Lapsed",
+  withdrawn: "Withdrawn",
+  pending: "Bill, not yet passed",
+  historical: "Historical",
+  decided: "Decided",
+};
+export const statusLabel = (s: {
+  document_type: string;
+  legal_status: string;
+  legal_status_detail?: string | null;
+}) =>
+  s.legal_status_detail && LEGAL_STATUS_DETAIL[s.legal_status_detail]
+    ? LEGAL_STATUS_DETAIL[s.legal_status_detail]
+    : s.document_type === "judgment" && s.legal_status === "unknown"
+      ? "Decided"
+      : (LEGAL_STATUS[s.legal_status] ?? s.legal_status);
 export const RIGHTS_STATUS: Record<string, string> = {
   OPEN: "Open to reuse",
   OPEN_WITH_CONDITIONS: "Open to reuse, with conditions",
@@ -170,9 +201,7 @@ export function Highlight({ text, query }: { text: string; query?: string }) {
   if (!words.length) return <>{text}</>;
   const parts = text.split(new RegExp(`(${words.join("|")})`, "gi"));
   return (
-    <>
-      {parts.map((part, i) => (i % 2 ? <mark key={i}>{part}</mark> : part))}
-    </>
+    <>{parts.map((part, i) => (i % 2 ? <mark key={i}>{part}</mark> : part))}</>
   );
 }
 
@@ -245,7 +274,11 @@ export function SiteHeader({
             to={url}
             // The documentation belongs to Developers.
             aria-current={
-              pathname === url ? "page" : url === "/developers" && pathname.startsWith("/docs") ? "true" : undefined
+              pathname === url
+                ? "page"
+                : url === "/developers" && pathname.startsWith("/docs")
+                  ? "true"
+                  : undefined
             }
           >
             {label}
@@ -335,7 +368,10 @@ export function SourceRow({
   compact?: boolean;
   query?: string; // words to mark in the title
 }) {
-  const summary = s.summary && s.summary !== s.title && s.summary !== s.citation ? s.summary : null;
+  const summary =
+    s.summary && s.summary !== s.title && s.summary !== s.citation
+      ? s.summary
+      : null;
   const status = s.legal_status !== "unknown" ? statusLabel(s) : null;
   return (
     <article className="source-row" data-result={query ? number : undefined}>
@@ -365,10 +401,21 @@ export function SourceRow({
         </span>
       </span>
       <span className="source-side">
-        {status ? <span className={"status-chip " + s.legal_status}>{status}</span> : null}
-        <a className="source-host" href={s.canonical_url} target="_blank" rel="noreferrer">
-          {officialHost(s.canonical_url)} <ArrowUpRight size={14} aria-hidden="true" />
-          <span className="visually-hidden"> (official source of {s.title}, opens in a new tab)</span>
+        {status ? (
+          <span className={"status-chip " + s.legal_status}>{status}</span>
+        ) : null}
+        <a
+          className="source-host"
+          href={s.canonical_url}
+          target="_blank"
+          rel="noreferrer"
+        >
+          {officialHost(s.canonical_url)}{" "}
+          <ArrowUpRight size={14} aria-hidden="true" />
+          <span className="visually-hidden">
+            {" "}
+            (official source of {s.title}, opens in a new tab)
+          </span>
         </a>
       </span>
     </article>
@@ -384,7 +431,9 @@ export function officialHost(url: string): string {
   } catch {
     return "Official source";
   }
-  return /amazonaws\.com$|storage\.googleapis\.com$|blob\.core\.windows\.net$/.test(host)
+  return /amazonaws\.com$|storage\.googleapis\.com$|blob\.core\.windows\.net$/.test(
+    host,
+  )
     ? "Official document"
     : host;
 }
@@ -437,7 +486,9 @@ export function SourceRecord({
               <dd>{statusLabel(s)}</dd>
               <dt>Text on this site</dt>
               <dd>
-                {cleared ? "Full text available" : "Not yet: use the official source"}
+                {cleared
+                  ? "Full text available"
+                  : "Not yet: use the official source"}
               </dd>
             </>
           )}
@@ -462,19 +513,25 @@ export function SourceRecord({
             </>
           ) : null}
         </dl>
-        {s.catalogue_note ? <p className="record-note">{s.catalogue_note}</p> : null}
-        {alone && s.document_type === "judgment" && s.legal_status === "unknown" ? (
+        {s.catalogue_note ? (
+          <p className="record-note">{s.catalogue_note}</p>
+        ) : null}
+        {alone &&
+        s.document_type === "judgment" &&
+        s.legal_status === "unknown" ? (
           <p className="record-note">{JUDGMENT_NOTE}</p>
         ) : null}
       </div>
-      {brief ? null : <div className="notice">
-        {cleared
-          ? "This text may be reused on the terms above. Always cite the official source."
-          : "This text has not been cleared for republishing yet. Being published officially does not, by itself, give permission to copy it."}
-        <Link to="/governance">
-          How we decide <ArrowRight size={15} aria-hidden="true" />
-        </Link>
-      </div>}
+      {brief ? null : (
+        <div className="notice">
+          {cleared
+            ? "This text may be reused on the terms above. Always cite the official source."
+            : "This text has not been cleared for republishing yet. Being published officially does not, by itself, give permission to copy it."}
+          <Link to="/governance">
+            How we decide <ArrowRight size={15} aria-hidden="true" />
+          </Link>
+        </div>
+      )}
     </>
   );
 }

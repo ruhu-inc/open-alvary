@@ -381,7 +381,14 @@ publication_status = Table(
     Column("updated_at", DateTime(timezone=True), nullable=False),
 )
 PUBLISHER = "review_publisher"
-PUBLISHER_READS = ("operator", "page_revision", "detail_revision", "component_detail_revision", "approval")
+PUBLISHER_READS = (
+    "operator",
+    "page_revision",
+    "detail_revision",
+    "component_detail_revision",
+    "approval",
+    "work_status_revision",  # the checked legal status, published apart from the approval (Phase 2A)
+)
 PUBLISHER_WRITES = ("publication_run", "publication_status")
 
 

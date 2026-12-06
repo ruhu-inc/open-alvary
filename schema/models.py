@@ -17,6 +17,7 @@ from pydantic import (
 )
 
 from schema.record import EXPRESSION_AUTHORITY, LEGAL_EFFECTS
+from schema.record import LEGAL_STATUS as REVIEWED_STATUS
 
 ID = Annotated[str, Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$")]
 Hash = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
@@ -220,6 +221,16 @@ class Source(Model):
     language: ID = "en"
     legal_status: Literal["unknown", "current", "historical", "repealed", "superseded"] = "unknown"
     status_evidence: HttpUrl | None = None
+    # The legal status as reviewed, in the reviewers' own terms (schema.record.LEGAL_STATUS: "partly in
+    # force", "not yet in force", "suspended", …), where legal_status's five values say less; the day it was
+    # checked; and the reviewer's note on what the sources said (legal-status plan, Phase 2A, 2026-12-06).
+    # legal_status keeps its five values and their meaning. Left out of the row when not recorded, so rows
+    # stored before them are unchanged (DAT-08).
+    legal_status_detail: Literal[*REVIEWED_STATUS] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    status_as_of: date | None = Field(default=None, exclude_if=lambda value: value is None)
+    status_note: str | None = Field(default=None, max_length=4000, exclude_if=lambda value: value is None)
     catalogue_note: str | None = None
     # Public reading aids: what the instrument is, in a sentence, and the year it was made. The
     # catalogue note above is a public caveat about the record, never an internal instruction.
