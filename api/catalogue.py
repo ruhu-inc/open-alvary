@@ -32,6 +32,7 @@ from schema.policy import MetadataPage, PublicMetadata
 from schema.public import (
     AnchorView,
     AuthorityEvidence,
+    ChangeInText,
     ChangesSummary,
     CitationView,
     CoverageView,
@@ -42,6 +43,8 @@ from schema.public import (
     JurisdictionDetail,
     JurisdictionView,
     LanguageRuleView,
+    LegalChangePage,
+    LegalChangeView,
     LinkedAct,
     MembershipBasis,
     MembershipList,
@@ -413,6 +416,56 @@ class LegacyCatalogue:
 
             self._changes = Changes(self.repository.connection)
         return self._changes
+
+    def legal_changes(self, source_id: str, *, locator: str | None = None, limit: int = 50,
+                      cursor: str | None = None) -> LegalChangePage:  # fmt: skip
+        """Every reviewed change by a later law to a record's words, newest first, a page at a time; with
+        ``locator``, those that reach that part (as a read of it is qualified). Each says whether each
+        published text of the record includes it (legal-status plan, Phase 2B)."""
+        from retrieval.qualifications import Qualifier, labeller, reaches
+
+        source, rights = self._require(source_id)
+        changes = self._changes_reader().of(source.id)
+        versions = list(self._approved(source, rights))
+        nodes = self._ordered_nodes(versions[0]) if versions else []
+        label = labeller(nodes, source.document_type)
+        later = {c.supersedes: c.event_id for c in changes if c.supersedes}
+        found = [c for c in changes if locator is None or reaches(c, locator)]
+        found.sort(key=lambda c: (c.date_from or date.max, c.event_id), reverse=True)
+        if not 1 <= limit <= 100:
+            raise InvalidSearch("Invalid page size")
+        start = _offset(cursor, "changes")
+        anchors = Qualifier(self.repository.connection, self, self.now.date())
+        items = []
+        for c in found[start : start + limit]:
+            items.append(
+                LegalChangeView(
+                    event_id=c.event_id, effect=c.effect,
+                    affected="whole" if c.scope == "whole" and c.effect != "inserted"
+                    else ", ".join(label(x) for x in c.locators),
+                    affected_locators=c.locators,
+                    inserted=c.inserted if c.effect == "inserted" else None,
+                    insert_after=c.insert_after if c.effect == "inserted" else None,
+                    amending_citation=c.amending_citation, amending_provision=c.amending_provision,
+                    amending_work_id=c.amending_work,
+                    amending_anchor_id=anchors.anchor_of(c.amending_work, c.amending_locator)
+                    if c.amending_work and c.amending_locator else None,
+                    effective_from=c.date_from, effective_until=c.date_to, precision=c.precision,
+                    conditions=c.conditions,
+                    texts=tuple(
+                        ChangeInText(version_id=v.id, language=v.language, content_hash=v.content_hash,
+                                     in_this_text=(c.in_texts or {}).get(v.content_hash, "unknown"))
+                        for v in versions
+                    ),
+                    evidence_url=c.evidence_url, note=c.note, supersedes=c.supersedes,
+                    superseded_by=later.get(c.event_id),
+                )
+            )  # fmt: skip
+        more = start + limit < len(found)
+        return LegalChangePage(
+            source_id=source.id, total=len(found), items=tuple(items),
+            next_cursor=_cursor(start + limit, "changes") if more else None,
+        )  # fmt: skip
 
     def _changes_summary(self, source, rights):
         """What later laws did to the record's words, before any part is read (Phase 2B)."""

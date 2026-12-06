@@ -78,6 +78,8 @@ INSTRUCTIONS = (
     "Read-only public legal catalogue for African jurisdictions. "
     "The official gazetted or court copy always prevails over any reproduced text. "
     "Check get_relationships and check_currentness before relying on a provision. "
+    "When a part carries unapplied_changes, a later law changed its words: do not present them as current "
+    "law; read the amending provision (amending_anchor_id) or get_legal_changes, and tell the user. "
     "Distinguish records without a published text from cleared full text: a catalogue record does not "
     "grant reuse rights; check each source's rights status. "
     "Zero results or unavailable means Open Alvary does not hold or publish the text within your plan's "
@@ -258,6 +260,49 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
         "annotations": _annotations("Catalogue coverage"),
         "outputSchema": OUTPUT_SCHEMAS["get_coverage"],
+    },
+    {
+        "name": "get_legal_changes",
+        "title": "Get a source's changes",
+        "description": "What later laws did to a source's words, newest first: the parts they substituted, "
+        "repealed, amended in their words or renumbered, and parts they inserted, with the amending law and "
+        "provision, the date, and whether each published text of the source includes the change. A changed "
+        "part stays in force (check_currentness); its published words may not be current. With locator, "
+        "only the changes that reach that part. Only changes a reviewer has checked; none listed does not "
+        "prove a law was never amended. A page at a time.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "source_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 160,
+                    "description": "The source's ID, such as ng-isa-2007, from a search.",
+                },
+                "locator": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 300,
+                    "description": "Only the changes reaching this part, such as sec_5: to it, to a part "
+                    "inside it or holding it, or inserted after it.",
+                },
+                "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 100,
+                    "description": "Changes per page, 1 to 100. The default is 50.",
+                },
+                "cursor": {
+                    "type": "string",
+                    "maxLength": 200,
+                    "description": "The next_cursor of the previous page, to continue it.",
+                },
+            },
+            "required": ["source_id"],
+            "additionalProperties": False,
+        },
+        "annotations": _annotations("Get a source's changes"),
+        "outputSchema": OUTPUT_SCHEMAS["get_legal_changes"],
     },
     {
         "name": "get_relationships",
@@ -731,6 +776,10 @@ def _summary_text(name: str, payload: dict) -> str:
             f"{payload.get('source_id', '')}: {payload.get('total', 0)} reviewed relationship(s), "
             f"legal_status={payload.get('legal_status', 'unknown')}."
         )
+    if name == "get_legal_changes":
+        return _truncate_utf8(
+            f"{payload.get('source_id', '')}: {payload.get('total', 0)} reviewed change(s) to its words."
+        )
     if name == "list_expressions":
         items = payload.get("items") or []
         return _truncate_utf8(f"{payload.get('source_id', '')}: {len(items)} language edition(s).")
@@ -1172,6 +1221,29 @@ def create_router(
                         source_id, kinds=[kind] if kind else None, limit=limit, cursor=cursor, locator=locator
                     ).model_dump(mode="json"),
                     "links (a smaller limit)",
+                )
+            if name == "get_legal_changes" and {"source_id"} <= set(arguments) <= {
+                "source_id",
+                "locator",
+                "limit",
+                "cursor",
+            }:
+                source_id, locator = arguments["source_id"], arguments.get("locator")
+                limit, cursor = arguments.get("limit", 50), arguments.get("cursor")
+                if not isinstance(source_id, str) or not 1 <= len(source_id) <= 160:
+                    return None
+                if locator is not None and (not isinstance(locator, str) or not 1 <= len(locator) <= 300):
+                    return None
+                if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 100:
+                    return None
+                if cursor is not None and (not isinstance(cursor, str) or len(cursor) > 200):
+                    return None
+                plan.admit(service.source(source_id).jurisdiction_id)
+                return _bounded(
+                    service.legal_changes(source_id, locator=locator, limit=limit, cursor=cursor).model_dump(
+                        mode="json"
+                    ),
+                    "changes (a smaller limit)",
                 )
             if name == "list_expressions" and set(arguments) == {"source_id"}:
                 source_id = arguments["source_id"]

@@ -686,6 +686,47 @@ class UnappliedChange(WireModel):
     statement: str  # one plain sentence saying all of the above
 
 
+class ChangeInText(WireModel):
+    """Whether one published text of a record includes a change."""
+
+    version_id: ID
+    language: ID
+    content_hash: Hash
+    in_this_text: Literal["yes", "no", "partly", "unknown"]
+
+
+class LegalChangeView(WireModel):
+    """One reviewed change by a later law to a record's words (legal-status plan, Phase 2B), with whether
+    each of its published texts includes it."""
+
+    event_id: ID
+    effect: Literal["substituted", "inserted", "repealed", "words_amended", "renumbered"]
+    affected: str
+    affected_locators: tuple[str, ...] = ()
+    inserted: tuple[str, ...] | None = Field(**OMIT)
+    insert_after: str | None = Field(**OMIT)
+    amending_citation: str | None = None
+    amending_provision: str | None = None
+    amending_work_id: ID | None = None
+    amending_anchor_id: ID | None = None
+    effective_from: date | None = None
+    effective_until: date | None = None
+    precision: Literal["day", "month", "year", "unknown"]
+    conditions: str | None = None
+    texts: tuple[ChangeInText, ...] = ()
+    evidence_url: str | None = None
+    note: str | None = None
+    supersedes: ID | None = None
+    superseded_by: ID | None = None
+
+
+class LegalChangePage(WireModel):
+    source_id: ID
+    total: int = Field(ge=0)
+    items: tuple[LegalChangeView, ...]
+    next_cursor: str | None = None
+
+
 class AnchorView(WireModel):
     """One part of a text exactly (API-02 /anchors/{id}, DAT-06): its span, locator, hashes, offset unit,
     citation and attribution, and the words of the span themselves."""

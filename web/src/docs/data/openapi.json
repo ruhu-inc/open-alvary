@@ -2568,6 +2568,247 @@
         ]
       }
     },
+    "/sources/{source_id}/legal-changes": {
+      "get": {
+        "summary": "Get a record's changes",
+        "operationId": "get_legal_changes",
+        "parameters": [
+          {
+            "name": "source_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Source Id"
+            },
+            "description": "The record's ID."
+          },
+          {
+            "name": "locator",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 300
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Locator"
+            },
+            "description": "Only the changes that reach this part, such as `sec_5`: to it, to a part inside it or holding it, or inserted after it. These are the changes a read of the part is told of."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            },
+            "description": "Changes per page, 1 to 100. The default is 50."
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            },
+            "description": "The `next_cursor` of the previous page, to continue it."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LegalChangePage"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              }
+            }
+          },
+          "400": {
+            "description": "A parameter is unknown, malformed or out of range (`invalid_input`).",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No key or token, or one that is unknown, revoked, expired or for another resource (`credential_required`, `invalid_credentials`). WWW-Authenticate says where to get one.",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The organisation has no access, or its access does not include this (`entitlement_required`, `entitlement_lapsed`, `insufficient_scope`, `account_inactive`, `organisation_suspended`). On Starter, the request is about a jurisdiction other than the plan's one (`jurisdiction_not_included`).",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such record, or it is not public (`unavailable`).",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "The record or text was public and was withdrawn for a reason that may be told: its rights record changed or lapsed, or its approval was withdrawn (`withdrawn`). Stop serving it. Only a keyed caller is told this; a record or text withdrawn for a confidential reason, or never public, answers 404 `unavailable`, as one that never existed does.",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "An allowance is used up for now (`rate_limited`). Retry-After says when to try again.",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Access or the corpus cannot be checked right now (`temporarily_unavailable`, `capacity_exhausted`). Try again shortly, or after Retry-After when it is sent.",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfterWhenKnown"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "description": "What later laws did to the record's words, newest first, a page at a time: the parts they substituted, repealed, amended in their words or renumbered, and the parts they inserted, each with the amending law and provision, the dates, and whether each published text of the record includes it. A changed part stays in force (Check cited parts says whether it applies); its published words may not be current. Only changes a reviewer has checked against the official text: none listed does not prove the law was never amended.",
+        "tags": [
+          "Catalogue"
+        ]
+      }
+    },
     "/sources/{source_id}/expressions": {
       "get": {
         "summary": "Get a record's editions",
@@ -6820,6 +7061,49 @@
         "title": "CatalogueMatch",
         "description": "A record that matches but has no published text: identity only, never words."
       },
+      "ChangeInText": {
+        "properties": {
+          "version_id": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
+            "title": "Version Id",
+            "description": "The text."
+          },
+          "language": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
+            "title": "Language",
+            "description": "Its language."
+          },
+          "content_hash": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Content Hash",
+            "description": "Its content hash."
+          },
+          "in_this_text": {
+            "type": "string",
+            "enum": [
+              "yes",
+              "no",
+              "partly",
+              "unknown"
+            ],
+            "title": "In This Text",
+            "description": "`yes`, `no`, `partly`, or `unknown` (not checked for this text)."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "version_id",
+          "language",
+          "content_hash",
+          "in_this_text"
+        ],
+        "title": "ChangeInText",
+        "description": "Whether one published text of a record includes a change."
+      },
       "ChangesSummary": {
         "properties": {
           "total": {
@@ -10494,6 +10778,281 @@
         ],
         "title": "LanguageRuleView",
         "description": "The instrument's own rule for divergence between its language versions (LNG-03, DAT-07), as its\nrecord states it: ``stated``, with the rule, the language whose version prevails when it names one,\nwhere it is stated and the evidence; ``not_stated``, the reviewed copy states none;\n``not_applicable``; or ``unknown``, nothing is recorded."
+      },
+      "LegalChangePage": {
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
+            "title": "Source Id",
+            "description": "The record's ID."
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total",
+            "description": "How many changes match, on every page."
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/LegalChangeView"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "This page's changes, newest first."
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor",
+            "description": "Pass it as `cursor` for the next page; absent on the last."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "source_id",
+          "total",
+          "items"
+        ],
+        "title": "LegalChangePage"
+      },
+      "LegalChangeView": {
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
+            "title": "Event Id",
+            "description": "The change's ID."
+          },
+          "effect": {
+            "type": "string",
+            "enum": [
+              "substituted",
+              "inserted",
+              "repealed",
+              "words_amended",
+              "renumbered"
+            ],
+            "title": "Effect",
+            "description": "What the later law did: `substituted`, `inserted`, `repealed`, `words_amended` or `renumbered`."
+          },
+          "affected": {
+            "type": "string",
+            "title": "Affected",
+            "description": "The parts changed, as cited (`s. 5(2)`), or `whole`."
+          },
+          "affected_locators": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Affected Locators",
+            "default": [],
+            "description": "Their locators."
+          },
+          "inserted": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inserted",
+            "description": "For an insertion: the new parts, as printed (`s. 41A`)."
+          },
+          "insert_after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Insert After",
+            "description": "For an insertion: the locator of the part they follow."
+          },
+          "amending_citation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amending Citation",
+            "description": "The law that makes the change, as cited."
+          },
+          "amending_provision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amending Provision",
+            "description": "Its provision that makes the change."
+          },
+          "amending_work_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amending Work Id",
+            "description": "The amending law's record, where it is published here."
+          },
+          "amending_anchor_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amending Anchor Id",
+            "description": "Its amending provision, where published here: read it for the new words."
+          },
+          "effective_from": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective From",
+            "description": "The day the change takes effect, when known."
+          },
+          "effective_until": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Until",
+            "description": "The day it stops having effect, when it is temporary."
+          },
+          "precision": {
+            "type": "string",
+            "enum": [
+              "day",
+              "month",
+              "year",
+              "unknown"
+            ],
+            "title": "Precision",
+            "description": "How precise `effective_from` is: `day`, `month`, `year` or `unknown`."
+          },
+          "conditions": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conditions",
+            "description": "A condition the change waits on, such as a date a minister appoints."
+          },
+          "texts": {
+            "items": {
+              "$ref": "#/components/schemas/ChangeInText"
+            },
+            "type": "array",
+            "title": "Texts",
+            "default": [],
+            "description": "Each published text of the record, and whether it includes the change."
+          },
+          "evidence_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Url",
+            "description": "The official source the change was checked against."
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note",
+            "description": "The reviewer's note."
+          },
+          "supersedes": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supersedes",
+            "description": "The change this one corrects."
+          },
+          "superseded_by": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Superseded By",
+            "description": "The change that corrects this one: use that one."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "event_id",
+          "effect",
+          "affected",
+          "precision"
+        ],
+        "title": "LegalChangeView",
+        "description": "One reviewed change by a later law to a record's words (legal-status plan, Phase 2B), with whether\neach of its published texts includes it."
       },
       "LinkedAct": {
         "properties": {

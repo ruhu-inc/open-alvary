@@ -197,6 +197,25 @@ OPERATIONS: dict[str, dict] = {
         "path": {"anchor_id": "The part's ID, from a text's structure."},
         "errors": MISSING | WITHDRAWN | TOO_LARGE,
     },
+    "/sources/{source_id}/legal-changes": {
+        "operationId": "get_legal_changes",
+        "tag": "Catalogue",
+        "summary": "Get a record's changes",
+        "description": "What later laws did to the record's words, newest first, a page at a time: the "
+        "parts they substituted, repealed, amended in their words or renumbered, and the parts they "
+        "inserted, each with the amending law and provision, the dates, and whether each published text of "
+        "the record includes it. A changed part stays in force (Check cited parts says whether it applies); "
+        "its published words may not be current. Only changes a reviewer has checked against the official "
+        "text: none listed does not prove the law was never amended.",
+        "parameters": {
+            "source_id": "The record's ID.",
+            "locator": "Only the changes that reach this part, such as `sec_5`: to it, to a part inside it "
+            "or holding it, or inserted after it. These are the changes a read of the part is told of.",
+            "limit": "Changes per page, 1 to 100. The default is 50.",
+            "cursor": "The `next_cursor` of the previous page, to continue it.",
+        },
+        "errors": MISSING | WITHDRAWN | BAD,
+    },
     "/sources/{source_id}/relationships": {
         "operationId": "get_relationships",
         "tag": "Catalogue",
@@ -1370,6 +1389,39 @@ FIELDS: dict[str, dict[str, str]] = {
         "affected": "The parts they touch, as cited, up to 50.",
         "affected_more": "How many more parts are touched.",
         "not_in_text": "How many changes no published text of the record is recorded as including.",
+    },
+    "LegalChangePage": {
+        "source_id": "The record's ID.",
+        "total": "How many changes match, on every page.",
+        "items": "This page's changes, newest first.",
+        "next_cursor": "Pass it as `cursor` for the next page; absent on the last.",
+    },
+    "LegalChangeView": {
+        "event_id": "The change's ID.",
+        "effect": "What the later law did: `substituted`, `inserted`, `repealed`, `words_amended` or `renumbered`.",
+        "affected": "The parts changed, as cited (`s. 5(2)`), or `whole`.",
+        "affected_locators": "Their locators.",
+        "inserted": "For an insertion: the new parts, as printed (`s. 41A`).",
+        "insert_after": "For an insertion: the locator of the part they follow.",
+        "amending_citation": "The law that makes the change, as cited.",
+        "amending_provision": "Its provision that makes the change.",
+        "amending_work_id": "The amending law's record, where it is published here.",
+        "amending_anchor_id": "Its amending provision, where published here: read it for the new words.",
+        "effective_from": "The day the change takes effect, when known.",
+        "effective_until": "The day it stops having effect, when it is temporary.",
+        "precision": "How precise `effective_from` is: `day`, `month`, `year` or `unknown`.",
+        "conditions": "A condition the change waits on, such as a date a minister appoints.",
+        "texts": "Each published text of the record, and whether it includes the change.",
+        "evidence_url": "The official source the change was checked against.",
+        "note": "The reviewer's note.",
+        "supersedes": "The change this one corrects.",
+        "superseded_by": "The change that corrects this one: use that one.",
+    },
+    "ChangeInText": {
+        "version_id": "The text.",
+        "language": "Its language.",
+        "content_hash": "Its content hash.",
+        "in_this_text": "`yes`, `no`, `partly`, or `unknown` (not checked for this text).",
     },
     "SourceView": {
         "changes_summary": "What later laws did to this record's words, before you read any part: how many "

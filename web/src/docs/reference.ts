@@ -453,6 +453,7 @@ const READING_ORDER = [
   "list-sources",
   "get-source",
   "get-relationships",
+  "get-legal-changes",
   "get-expressions",
   "get-versions",
   "get-version-text",

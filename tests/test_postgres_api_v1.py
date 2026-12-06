@@ -325,6 +325,7 @@ def test_mcp_needs_a_credential_and_answers_tools_within_the_access(api):
         "search_catalogue",
         "get_source",
         "get_relationships",
+        "get_legal_changes",
         "list_expressions",
         "get_anchor",
         "search_text",

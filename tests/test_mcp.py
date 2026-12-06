@@ -37,6 +37,7 @@ def test_initialize_negotiates_protocol_and_declares_read_only_tools(client):
         "search_catalogue",
         "get_source",
         "get_relationships",
+        "get_legal_changes",
         "list_expressions",
         "get_anchor",
         "search_text",
@@ -234,7 +235,7 @@ def test_2026_discover_ping_wire_errors_2025_03_26_and_paginated_tools_list(stor
         if cursor is None:
             assert "nextCursor" not in res
             break
-    assert pages == 3 and len(collected_26) == 13
+    assert pages == 3 and len(collected_26) == 14
     names = [t["name"] for t in collected_26]
     assert names == sorted(names)
     expected_flags = {

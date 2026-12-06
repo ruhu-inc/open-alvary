@@ -123,3 +123,27 @@ def test_reach_both_ways_insertions_and_uncertain_dates(store, tmp_path):
     two = client.get(f"/anchors/{nodes['sec_2'].id}").json()["unapplied_changes"][0]
     assert two["effect"] == "inserted" and two["inserted"] == ["s. 2A"] and two["timing"] == "uncertain"
     assert two["statement"].startswith("S. 2A was inserted after s. 2")
+
+
+def test_every_change_is_listed_newest_first_with_each_text(store, tmp_path):
+    _, version, nodes = publish_act(store, UNITS, effective_from=date(2023, 6, 12))
+    first = change("substituted", in_texts={version.content_hash: "no"})
+    second = change("repealed", locators=("sec_3",), date_from="2025-01-01")
+    record(store, first, second)
+    client = TestClient(create_v1_app(store, tmp_path, lambda: []))
+    page = client.get(f"/sources/{WORK}/legal-changes").json()
+    assert page["total"] == 2 and [c["event_id"] for c in page["items"]] == [
+        second[0],
+        first[0],
+    ]  # newest first
+    [text] = page["items"][1]["texts"]
+    assert text["version_id"] == version.id and text["in_this_text"] == "no"
+    assert page["items"][0]["texts"][0]["in_this_text"] == "unknown"
+    only = client.get(f"/sources/{WORK}/legal-changes", params={"locator": "sec_2", "limit": 1}).json()
+    assert only["total"] == 1 and only["items"][0]["affected"] == "s. 2" and only["next_cursor"] is None
+    paged = client.get(f"/sources/{WORK}/legal-changes", params={"limit": 1}).json()
+    rest = client.get(
+        f"/sources/{WORK}/legal-changes", params={"limit": 1, "cursor": paged["next_cursor"]}
+    ).json()
+    assert rest["items"][0]["event_id"] == first[0]
+    assert client.get(f"/sources/{WORK}/legal-changes", params={"cursor": "nonsense"}).status_code == 400

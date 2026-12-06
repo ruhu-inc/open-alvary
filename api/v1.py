@@ -64,6 +64,7 @@ from schema.public import (
     JurisdictionDetail,
     JurisdictionView,
     KeyView,
+    LegalChangePage,
     RelationKind,
     RightsHistory,
     RightsView,
@@ -369,6 +370,18 @@ def create_v1_app(
         return service.relationships(
             source_id, kinds=[kind] if kind else None, limit=limit, cursor=cursor, locator=locator
         )
+
+    @app.get("/sources/{source_id}/legal-changes")
+    def legal_changes(
+        request: Request,
+        source_id: str,
+        locator: str | None = Query(None, max_length=300),
+        limit: int = Query(50, ge=1, le=100),
+        cursor: str | None = Query(None, max_length=200),
+        service: LegacyCatalogue = Depends(catalogue),
+    ) -> LegalChangePage:
+        check_source(request, service, source_id)
+        return service.legal_changes(source_id, locator=locator, limit=limit, cursor=cursor)
 
     @app.get("/sources/{source_id}/expressions")
     def expressions(

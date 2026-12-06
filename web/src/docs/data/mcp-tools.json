@@ -2632,6 +2632,358 @@
     }
   },
   {
+    "name": "get_legal_changes",
+    "title": "Get a source's changes",
+    "description": "What later laws did to a source's words, newest first: the parts they substituted, repealed, amended in their words or renumbered, and parts they inserted, with the amending law and provision, the date, and whether each published text of the source includes the change. A changed part stays in force (check_currentness); its published words may not be current. With locator, only the changes that reach that part. Only changes a reviewer has checked; none listed does not prove a law was never amended. A page at a time.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "source_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "The source's ID, such as ng-isa-2007, from a search."
+        },
+        "locator": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300,
+          "description": "Only the changes reaching this part, such as sec_5: to it, to a part inside it or holding it, or inserted after it."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "description": "Changes per page, 1 to 100. The default is 50."
+        },
+        "cursor": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "The next_cursor of the previous page, to continue it."
+        }
+      },
+      "required": [
+        "source_id"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Get a source's changes",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$defs": {
+        "ChangeInText": {
+          "additionalProperties": true,
+          "description": "Whether one published text of a record includes a change.",
+          "properties": {
+            "version_id": {
+              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
+              "title": "Version Id",
+              "type": "string"
+            },
+            "language": {
+              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
+              "title": "Language",
+              "type": "string"
+            },
+            "content_hash": {
+              "pattern": "^[a-f0-9]{64}$",
+              "title": "Content Hash",
+              "type": "string"
+            },
+            "in_this_text": {
+              "enum": [
+                "yes",
+                "no",
+                "partly",
+                "unknown"
+              ],
+              "title": "In This Text",
+              "type": "string"
+            }
+          },
+          "required": [
+            "version_id",
+            "language",
+            "content_hash",
+            "in_this_text"
+          ],
+          "title": "ChangeInText",
+          "type": "object"
+        },
+        "LegalChangeView": {
+          "additionalProperties": true,
+          "description": "One reviewed change by a later law to a record's words (legal-status plan, Phase 2B), with whether\neach of its published texts includes it.",
+          "properties": {
+            "event_id": {
+              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
+              "title": "Event Id",
+              "type": "string"
+            },
+            "effect": {
+              "enum": [
+                "substituted",
+                "inserted",
+                "repealed",
+                "words_amended",
+                "renumbered"
+              ],
+              "title": "Effect",
+              "type": "string"
+            },
+            "affected": {
+              "title": "Affected",
+              "type": "string"
+            },
+            "affected_locators": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Affected Locators",
+              "type": "array"
+            },
+            "inserted": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Inserted"
+            },
+            "insert_after": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Insert After"
+            },
+            "amending_citation": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Amending Citation"
+            },
+            "amending_provision": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Amending Provision"
+            },
+            "amending_work_id": {
+              "anyOf": [
+                {
+                  "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Amending Work Id"
+            },
+            "amending_anchor_id": {
+              "anyOf": [
+                {
+                  "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Amending Anchor Id"
+            },
+            "effective_from": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Effective From"
+            },
+            "effective_until": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Effective Until"
+            },
+            "precision": {
+              "enum": [
+                "day",
+                "month",
+                "year",
+                "unknown"
+              ],
+              "title": "Precision",
+              "type": "string"
+            },
+            "conditions": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Conditions"
+            },
+            "texts": {
+              "default": [],
+              "items": {
+                "$ref": "#/$defs/ChangeInText"
+              },
+              "title": "Texts",
+              "type": "array"
+            },
+            "evidence_url": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Evidence Url"
+            },
+            "note": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Note"
+            },
+            "supersedes": {
+              "anyOf": [
+                {
+                  "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Supersedes"
+            },
+            "superseded_by": {
+              "anyOf": [
+                {
+                  "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Superseded By"
+            }
+          },
+          "required": [
+            "event_id",
+            "effect",
+            "affected",
+            "precision"
+          ],
+          "title": "LegalChangeView",
+          "type": "object"
+        }
+      },
+      "additionalProperties": true,
+      "properties": {
+        "source_id": {
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
+          "title": "Source Id",
+          "type": "string"
+        },
+        "total": {
+          "minimum": 0,
+          "title": "Total",
+          "type": "integer"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/LegalChangeView"
+          },
+          "title": "Items",
+          "type": "array"
+        },
+        "next_cursor": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Next Cursor"
+        }
+      },
+      "required": [
+        "source_id",
+        "total",
+        "items"
+      ],
+      "title": "LegalChangePage",
+      "type": "object"
+    }
+  },
+  {
     "name": "get_relationships",
     "title": "Get a source's history",
     "description": "Whether a source is current and how it relates to other public sources, one step away: what it repeals, amends or commences and the law it is made under, what repealed, amended or commenced it, the treaty or directive it transposes, domesticates, implements or ratifies and the laws that do so for it, what it cites and is cited by, the instruments made under it, and the source in force in its place now when it has been repealed. For case law: each judgment paragraph that cites a provision or another judgment, with the paragraph's words, and how a judgment follows, applies, distinguishes, doubts or overrules another, or was so treated, where a legally qualified reviewer recorded it. Only links a reviewer has checked against the official text; absence of a recorded link or treatment does not prove none exists. A page at a time.",

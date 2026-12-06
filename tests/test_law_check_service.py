@@ -515,19 +515,19 @@ def test_source_ids_scoping_and_keyed_mcp_thirteenth_tool(cleared, store):
     off_list_id = cleared.sources[1].id
     assert covered_id != off_list_id
 
-    # Keyed /mcp lists 13 tools including check_claim and still refuses cross-origin Origin.
+    # Keyed /mcp lists 14 tools including check_claim and still refuses cross-origin Origin.
     keyed_client, _, _ = _build_mcp_stack(
         store,
         lambda _: _law_check_access(None, tier_id="developer", withdrawals="told"),
         signer=signer,
         key_provider=lambda: secret,
     )
-    assert len(KEYED_TOOLS) == 13
+    assert len(KEYED_TOOLS) == 14
     keyed_list = keyed_client.post(
         "/mcp", json=_rpc("tools/list"), headers={"Authorization": f"Bearer {secret}"}
     )
     assert keyed_list.status_code == 200
-    assert len(keyed_list.json()["result"]["tools"]) == 13
+    assert len(keyed_list.json()["result"]["tools"]) == 14
     assert any(t["name"] == "check_claim" for t in keyed_list.json()["result"]["tools"])
 
     cross_origin = keyed_client.post(

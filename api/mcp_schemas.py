@@ -1,4 +1,4 @@
-"""JSON Schema 2020-12 outputSchema definitions for all 13 MCP tools."""
+"""JSON Schema 2020-12 outputSchema definitions for all 14 MCP tools."""
 
 from typing import Any
 
@@ -12,6 +12,7 @@ from schema.public import (
     CoverageView,
     EvidencePack,
     ExpressionPage,
+    LegalChangePage,
     SearchPage,
     SourceRelationships,
     SourceView,
@@ -121,6 +122,7 @@ OUTPUT_SCHEMAS: dict[str, dict[str, Any]] = {
     "get_change": CHANGE_EVENT_SCHEMA,
     "get_coverage": _pydantic_output_schema(CoverageView),
     "get_relationships": _pydantic_output_schema(SourceRelationships),
+    "get_legal_changes": _pydantic_output_schema(LegalChangePage),
     "get_source": _pydantic_output_schema(SourceView),
     "list_changes": LIST_CHANGES_SCHEMA,
     "list_expressions": _pydantic_output_schema(ExpressionPage),

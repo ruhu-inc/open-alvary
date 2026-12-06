@@ -108,6 +108,7 @@ A law in force can have sections that later laws substituted, repealed, amended 
 - [Retrieve evidence](/docs/api/retrieve-evidence), [Check cited parts](/docs/api/check-currentness) and [Get one part of a text exactly](/docs/api/get-anchor) give `unapplied_changes`, the changes the text you read may not include, newest first and at most five, with `unapplied_changes_total`. The first is also in `warnings`, and Check cited parts adds a line to `currentness.reasons`.
 - [Search published texts](/docs/search#search-published-texts) gives each hit's `unapplied_changes_total`.
 - [Get a record](/docs/api/get-source) gives `changes_summary`: how many changes, the parts they touch and how many no published text includes, before you read any part.
+- [Get a record's changes](/docs/api/get-legal-changes) lists every change, newest first, with whether each published text includes it; `locator` gives only those that reach one part. MCP: `get_legal_changes`.
 
 Each change says what was done (`effect`), to which parts (`affected`), by which law and provision (`amending_citation`, `amending_provision`, and `amending_anchor_id` where the amending law is published here), from when (`effective_from`, and `timing` relative to the date you asked about), whether this text includes it (`in_this_text`), and all of it in one `statement` ready to show, such as "S. 2 was substituted by Finance Act 2024, s. 3, from 1 March 2024; this text does not include the change."
 
