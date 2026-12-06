@@ -308,3 +308,85 @@ def test_a_page_already_stale_in_the_current_copy_is_listed_not_blocking(tmp_pat
     )  # fmt: skip  (checked on a reading no copy shows now)
     found = impact.gate(store, content.Library(old), content.Library(old), registry())
     assert found["passes"] and [(r["kind"], r["pages"]) for r in found["already"]] == [("page_stale", [1])]
+
+
+class _Copy:
+    """A collection copy as carry_moved reads it: documents with their source file, language and span."""
+
+    def __init__(self, documents: dict[str, tuple[dict, list[dict]]]):
+        self._docs = documents
+
+    def documents(self):
+        return [listed for listed, _ in self._docs.values()]
+
+    def has(self, act_id):
+        return act_id in self._docs
+
+    def listed(self, act_id):
+        return self._docs[act_id][0]
+
+    def reading(self, act_id):
+        return {"pages": self._docs[act_id][1]}
+
+
+def _page(number, text):
+    return {"page": number, "nodes": [{"kind": "paragraph", "level": "paragraph", "text": text, "page": number}],
+            "text": text, "tables": [], "furniture": [], "flags": []}  # fmt: skip
+
+
+def test_a_checked_page_that_moved_into_another_document_keeps_its_check_there(tmp_path):
+    """Owner, 2026-12-06: the Rwanda switch moved each annex's own signature page from its law into the
+    annex; the checks made on those pages in the law carry to the annex where the page reads the same."""
+    url = "https://example.org/gazette.pdf"
+
+    def doc(act_id, span, language="fr"):
+        return {"id": act_id, "url": url, "language": language, "pages": span}
+
+    law, annex, other = "rw-law-2-2021-fr", "rw-law-2-2021-annex-4-fr", "rw-law-3-2021-en"
+    pages = {n: _page(n, f"words {n}") for n in range(1, 8)}
+    previous = _Copy({
+        law: (doc(law, [1, 5]), [pages[n] for n in range(1, 6)]),  # pages 4 and 5 were the annex's
+        annex: (doc(annex, [6, 7]), [pages[6], pages[7]]),
+        other: (doc(other, [1, 7], "en"), []),
+    })  # fmt: skip
+    changed_five = _page(5, "words 5, read otherwise")
+    new = _Copy({
+        law: (doc(law, [1, 3]), [pages[n] for n in range(1, 4)]),
+        annex: (doc(annex, [4, 7]), [pages[4], changed_five, pages[6], pages[7]]),
+        other: (doc(other, [1, 7], "en"), [pages[4]]),  # another language holds page 4 too: not a home
+    })  # fmt: skip
+    store = Store(connect(f"sqlite:///{tmp_path / 'workbench.db'}"))
+    for number in range(1, 6):
+        store.save_page(law, number, 0, "rev@example.org", reading_sha256=content.reading_sha256(pages[number]),
+                        units=[], status="checked", resolutions={}, comment="")  # fmt: skip
+    listed = impact.carry_moved(store, previous, new)
+    assert listed["carried"] == [{"from": law, "page": 4, "to": annex}]
+    assert listed["changed"] == [{"from": law, "page": 5, "to": annex}]
+    assert store.latest_pages(annex) == {}  # nothing written without --apply
+    impact.carry_moved(store, previous, new, apply=True)
+    (carried,) = store.latest_pages(annex).values()
+    assert carried["page"] == 4 and carried["author"] == "rev@example.org" and law in carried["comment"]
+    assert impact.carry_moved(store, previous, new)["already_checked"] == [
+        {"from": law, "page": 4, "to": annex}
+    ]
+
+
+def test_a_moved_page_with_no_single_home_is_listed_never_carried(tmp_path):
+    url = "https://example.org/gazette.pdf"
+    page = _page(3, "words 3")
+
+    def doc(act_id, span):
+        return {"id": act_id, "url": url, "language": "fr", "pages": span}
+
+    previous = _Copy(
+        {"a": (doc("a", [1, 3]), [page]), "b": (doc("b", [4, 5]), []), "c": (doc("c", [6, 6]), [])}
+    )
+    new = _Copy(
+        {"a": (doc("a", [1, 2]), []), "b": (doc("b", [3, 5]), [page]), "c": (doc("c", [3, 6]), [page])}
+    )
+    store = Store(connect(f"sqlite:///{tmp_path / 'workbench.db'}"))
+    store.save_page("a", 3, 0, "rev@example.org", reading_sha256=content.reading_sha256(page), units=[],
+                    status="checked", resolutions={}, comment="")  # fmt: skip
+    found = impact.carry_moved(store, previous, new, apply=True)
+    assert found["ambiguous"] == [{"from": "a", "page": 3, "to": ["b", "c"]}] and found["carried"] == []
+    assert store.latest_pages("b") == {} and store.latest_pages("c") == {}

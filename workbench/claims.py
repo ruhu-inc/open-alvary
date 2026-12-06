@@ -10,6 +10,7 @@ import random
 import re
 import secrets
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
@@ -849,9 +850,16 @@ def list_claims(store: Store, *, include_expired: bool = False) -> list[dict]:
 # --- save guards (sections 4.7 & 5) --------------------------------------------------------------
 
 
-def check_approved_guard(db: Connection, act_ids: list[str] | set[str], who: dict) -> None:
+def check_approved_guard(
+    db: Connection, act_ids: list[str] | set[str], who: dict, covering: Callable[[str], bool] | None = None
+) -> None:
     """Refuse saves on approved documents (or shared Details of a work with an approved sibling)
-    for agent accounts without may_change_approved, when ALVARY_REVIEW_APPROVED_GUARD=enforce."""
+    for agent accounts without may_change_approved, when ALVARY_REVIEW_APPROVED_GUARD=enforce.
+
+    With `covering` (the workbench's Review.approved, by id), a document counts as approved only while its
+    latest approval still covers its text and Details: an approval that lapsed (a switch moved a page, a
+    person changed its text) shows "Approval out of date" and is work again, which the guard must not
+    stand in the way of (owner, 2026-12-06). Without it, the latest decision alone decides."""
     if approved_guard_mode() != "enforce":
         return
     person = who["operator"]
@@ -866,7 +874,7 @@ def check_approved_guard(db: Connection, act_ids: list[str] | set[str], who: dic
             .order_by(approval.c.revision.desc())
             .limit(1)
         ).scalar()
-        if decision == "approved":
+        if decision == "approved" and (covering is None or covering(act_id)):
             raise ClaimError(403, MSG_APPROVED, "approved_guard")
 
 
@@ -879,6 +887,7 @@ def guard(
     *,
     act_id: str | None = None,
     approved_act_ids: list[str] | set[str] | None = None,
+    covering: Callable[[str], bool] | None = None,
 ) -> dict | None:
     """Run inside the save transaction (after payload validation).
 
@@ -894,9 +903,9 @@ def guard(
     effective_act_id = act_id or doc_act_id
 
     if approved_act_ids is not None:
-        check_approved_guard(db, approved_act_ids, who)
+        check_approved_guard(db, approved_act_ids, who, covering)
     elif effective_act_id:
-        check_approved_guard(db, [effective_act_id], who)
+        check_approved_guard(db, [effective_act_id], who, covering)
 
     mode = claims_mode()
     if mode == "off":

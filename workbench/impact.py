@@ -240,6 +240,11 @@ def gate(store, current: content.Library, new: content.Library, profiles, allow=
         for key in sorted(keys & before - after):
             block("key_lost", key, f"held in {column}, in the current copy, not in the new one")
     carried = carry_unchanged(store, current, new)
+    moving = carry_moved(store, current, new)
+    moving_from: dict[str, list[dict]] = {}
+    for kind, rows in moving.items():
+        for row in rows:
+            moving_from.setdefault(row["from"], []).append({**row, "carry": kind})
     for kind, why in (
         ("text_changed", "a checked page's text changed"),
         ("new_flags", "a checked page gained a medium or high flag"),
@@ -272,6 +277,7 @@ def gate(store, current: content.Library, new: content.Library, profiles, allow=
                 act_id,
                 "checked pages would no longer be in the document",
                 pages=sorted(missing & there),
+                moves_to={row["page"]: row.get("to") for row in moving_from.get(act_id, [])},
             )
         if missing - there:
             note(
@@ -286,11 +292,18 @@ def gate(store, current: content.Library, new: content.Library, profiles, allow=
         "blocking": blocking,
         "already": already,
         "carried_after_switch": {k: v for k, v in carried["carried"].items()},
+        "moved_after_switch": moving,
         "summary": {
             "blocking": len(refused),
             "allowed by id": len(blocking) - len(refused),
             "already so in the current copy (not blocking)": len(already),
             "pages carried after the switch (flags only)": sum(map(len, carried["carried"].values())),
+            "checked pages moving to another document, carried after the switch (they read the same)": len(
+                moving["carried"]
+            ),
+            "checked pages moving to another document, to check again there": sum(
+                len(rows) for kind, rows in moving.items() if kind != "carried"
+            ),
         },
     }
 
@@ -371,6 +384,71 @@ def carry_unchanged(store, previous: content.Library, library: content.Library, 
                     resolutions={k: v for k, v in revision["resolutions"].items() if k in kept},
                     comment=" ".join(filter(None, [note, revision.get("comment")])),
                 )
+    return out
+
+
+def carry_moved(store, previous: content.Library, library: content.Library, apply: bool = False) -> dict:
+    """Page checks carried to the document a page moved into (owner, 2026-12-06: the Rwanda switch moved
+    each annex's own signature page from its law into the annex, and 136 annexes, their pages checked in
+    the law, could not be approved again). A checked page that the previous copy has in a document and
+    the new copy does not is looked for in the new copy's other documents of the same source file and
+    language whose page span holds it. Its check is carried only where exactly one such document holds the
+    page, it is not already checked there, and the page reads exactly as it did when it was checked; the
+    check keeps its reviewer and says where it came from. Anything else is listed, never carried: a page
+    that reads otherwise ("changed"), one found in no document or in more than one, one already checked.
+    Nothing is written unless `apply`. Every switch runs it: what it would carry is in the gate's report."""
+    out: dict = {"carried": [], "changed": [], "already_checked": [], "no_home": [], "ambiguous": []}
+    homes: dict[tuple, list[dict]] = {}
+    for document in library.documents():
+        homes.setdefault((document.get("url"), document.get("language")), []).append(document)
+    for act_id in sorted(reviewed(store)["pages"]):
+        if not (library.has(act_id) and previous.has(act_id)):
+            continue  # a document gone or renamed: impact names it, carry moves its checks
+        latest = store.latest_pages(act_id)
+        then = {page["page"] for page in previous.reading(act_id)["pages"]}
+        now = {page["page"] for page in library.reading(act_id)["pages"]}
+        moved = sorted((set(latest) & then) - now)
+        if not moved:
+            continue
+        old = previous.listed(act_id)
+        for number in moved:
+            revision, row = latest[number], {"from": act_id, "page": number}
+            found = []
+            for document in homes.get((old.get("url"), old.get("language")), []):
+                span = document.get("pages") or []
+                if document["id"] == act_id or len(span) != 2 or not span[0] <= number <= span[1]:
+                    continue
+                page = next(
+                    (p for p in library.reading(document["id"])["pages"] if p["page"] == number), None
+                )
+                if page is not None:
+                    found.append((document["id"], page))
+            if len(found) != 1:
+                out["no_home" if not found else "ambiguous"].append(
+                    {**row, "to": [f[0] for f in found] or None}
+                )
+                continue
+            (target, page), row = found[0], {**row, "to": found[0][0]}
+            if number in store.latest_pages(target):
+                out["already_checked"].append(row)
+            elif content.reading_sha256(page) != revision["reading_sha256"]:
+                out["changed"].append(row)
+            else:
+                out["carried"].append(row)
+                if apply:
+                    kept = {flag["id"] for flag in content.page_flags(page)}
+                    note = f"Carried over from {act_id}, page {number}, which reads the same here."
+                    store.save_page(
+                        target,
+                        number,
+                        0,
+                        revision["author"],
+                        reading_sha256=revision["reading_sha256"],
+                        units=revision["units"],
+                        status=revision["status"],
+                        resolutions={k: v for k, v in revision["resolutions"].items() if k in kept},
+                        comment=" ".join(filter(None, [note, revision.get("comment")])),
+                    )
     return out
 
 

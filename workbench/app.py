@@ -392,6 +392,12 @@ def create_app(
                 return True
         return False
 
+    def still_approved(act_id: str) -> bool:
+        """Whether a document's latest approval still covers its text and Details (the approval panel's
+        own test): the approved-document guard holds only while it does. A document the collections no
+        longer hold counts as approved, so the guard errs on the side of refusing."""
+        return not library.has(act_id) or review.approved(library.act(act_id))
+
     def sibling_act_ids(act: dict) -> set[str]:
         work_id = details_key(act)
         ids = {act["id"]} | {d["id"] for d in work_documents(work_id)}
@@ -556,25 +562,30 @@ def create_app(
             return snapshot, set()
 
     def _work_standing(work_id: str) -> tuple[bool, bool]:
-        """Whether any document of the work is approved, and whether the work was last left for the owner:
-        as the database has it now, not as the ten-second list "Claim next" works from had it."""
+        """Whether every document of the work is approved, its approval still covering its text and
+        Details, and whether the work was last left for the owner: as the database has it now, not as the
+        ten-second list "Claim next" works from had it. A work with any document left to work on (never
+        approved, or its approval lapsed, as after a switch) may be claimed by name; each save is still
+        refused on a document that stands approved, and shared Details while any sibling does (guard)."""
         with store.engine.connect() as db:
-            approved = any(
-                db.execute(
+            heads = {
+                doc["id"]: db.execute(
                     select(approval.c.decision)
                     .where(approval.c.act_id == doc["id"])
                     .order_by(approval.c.revision.desc())
                     .limit(1)
                 ).scalar()
-                == "approved"
                 for doc in work_documents(work_id)
-            )
+            }
             last = db.execute(
                 select(work_release.c.outcome)
                 .where(work_release.c.work_id == work_id)
                 .order_by(work_release.c.id.desc())
                 .limit(1)
             ).scalar()
+        approved = bool(heads) and all(
+            decision == "approved" and still_approved(act_id) for act_id, decision in heads.items()
+        )
         return approved, last == "parked"
 
     def _claims_open(task: str = "review") -> None:
@@ -1176,6 +1187,7 @@ def create_app(
                 write=True,
                 act_id=act_id,
                 approved_act_ids=[act_id],
+                covering=still_approved,
             )
             if claim_info and claim_info.get("task") == "audit":
                 open_audit = db.execute(
@@ -1420,6 +1432,7 @@ def create_app(
                 write=True,
                 act_id=act_id,
                 approved_act_ids=[act_id],
+                covering=still_approved,
             )
             if claim_info and claim_info.get("task") == "audit":
                 raise HTTPException(403, "Find-and-replace is not available during an audit.")
@@ -1839,6 +1852,7 @@ def create_app(
                 write=True,
                 act_id=act_id,
                 approved_act_ids=sibling_act_ids(act),
+                covering=still_approved,
             )
             if claim_info and claim_info.get("task") == "audit":
                 raise HTTPException(
@@ -1917,6 +1931,7 @@ def create_app(
                 write=True,
                 act_id=act_id,
                 approved_act_ids={act_id},
+                covering=still_approved,
             )
             if claim_info and claim_info.get("task") == "audit":
                 raise HTTPException(

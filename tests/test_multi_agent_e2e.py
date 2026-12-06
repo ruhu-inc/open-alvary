@@ -424,12 +424,11 @@ def test_shared_details_approved_sibling_guard(env):
     assert owner.post(f"/api/documents/{DOC_EN}/details", json=det_payload).status_code == 200
     assert _approve_doc(owner, DOC_EN).status_code == 200
 
-    # By name, an agent account is refused a work with an approved document, as "Claim next" would not
-    # hand it one: at once, not ten seconds later.
+    # By name, another agent is refused the work while Claude holds it (DOC_FR is still work, so the work
+    # is not refused as approved: owner, 2026-12-06).
     codex = _browser(app, "codex@example.org")
     named = codex.post(f"/api/claims/{WORK_LAW}", json={"label": "codex-m1-09", "task": "review"})
-    assert named.status_code == 403
-    assert named.json() == {"code": "approved_guard", "message": claims.MSG_APPROVED}
+    assert named.status_code == 409
 
     # Agent tries to edit shared Details through UNAPPROVED sibling DOC_FR -> 403!
     det_update = _confirm_details_payload(claude, DOC_FR)
@@ -461,6 +460,77 @@ def test_shared_details_approved_sibling_guard(env):
         headers={"X-Claim-Token": token},
     )
     assert ok.status_code == 200, ok.text
+
+
+def _page_save(client: TestClient, act_id: str, token: str):
+    page = client.get(f"/api/documents/{act_id}/pages/1").json()
+    return client.post(
+        f"/api/documents/{act_id}/pages/1",
+        json={
+            "expected_revision": (page["latest"] or {}).get("revision", 0),
+            "units": (page["latest"] or {}).get("units") or page["machine_units"],
+            "status": "checked",
+            "resolutions": {},
+        },
+        headers={"X-Claim-Token": token},
+    )
+
+
+def test_an_approval_that_no_longer_covers_its_document_is_work_again_for_an_agent(env):
+    """Owner, 2026-12-06: after the Rwanda switch moved each annex's signature page, agents were refused
+    the lapsed documents ("This document is approved") although the workbench showed "Approval out of
+    date". A document counts as approved for the guard only while its approval covers it."""
+    store, _, app = env
+    owner = _browser(app, "owner@example.org")
+    _save_all_pages(owner, DOC_LAW2)
+    assert (
+        owner.post(
+            f"/api/documents/{DOC_LAW2}/details", json=_confirm_details_payload(owner, DOC_LAW2)
+        ).status_code
+        == 200
+    )
+    assert _approve_doc(owner, DOC_LAW2).status_code == 200
+    owner.post(f"/api/claims/{WORK_LAW2}/release", json={"outcome": "done"})
+    codex = _browser(app, "codex@example.org")
+    refused = codex.post(f"/api/claims/{WORK_LAW2}", json={"label": "codex-m1-10", "task": "review"})
+    assert refused.status_code == 403 and refused.json()["code"] == "approved_guard"
+    # The approval lapses: its latest record no longer covers the text (as a page moving would leave it).
+    store.record_approval(
+        DOC_LAW2, 1, "owner@example.org", decision="approved", content_sha256="0" * 64,
+        rights_basis="Official Gazette public domain", materials={},
+    )  # fmt: skip
+    claimed = codex.post(f"/api/claims/{WORK_LAW2}", json={"label": "codex-m1-10", "task": "review"})
+    assert claimed.status_code == 200, claimed.text
+    saved = _page_save(codex, DOC_LAW2, claimed.json()["token"])
+    assert saved.status_code == 200, saved.text
+
+
+def test_an_agent_may_claim_a_work_by_name_while_one_version_is_left_to_work_on(env):
+    """Owner, 2026-12-06: a work whose English version stands approved and French version does not may be
+    claimed by name; the guard still refuses each save on the approved version and on shared Details."""
+    store, _, app = env
+    owner = _browser(app, "owner@example.org")
+    _save_all_pages(owner, DOC_EN)
+    assert (
+        owner.post(
+            f"/api/documents/{DOC_EN}/details", json=_confirm_details_payload(owner, DOC_EN)
+        ).status_code
+        == 200
+    )
+    assert _approve_doc(owner, DOC_EN).status_code == 200
+    owner.post(f"/api/claims/{WORK_LAW}/release", json={"outcome": "done"})
+    codex = _browser(app, "codex@example.org")
+    claimed = codex.post(f"/api/claims/{WORK_LAW}", json={"label": "codex-m1-11", "task": "review"})
+    assert claimed.status_code == 200, claimed.text
+    token = claimed.json()["token"]
+    assert _page_save(codex, DOC_FR, token).status_code == 200
+    assert _page_save(codex, DOC_EN, token).status_code == 403
+    details = codex.post(
+        f"/api/documents/{DOC_FR}/details",
+        json=_confirm_details_payload(codex, DOC_FR),
+        headers={"X-Claim-Token": token},
+    )
+    assert details.status_code == 403
 
 
 def test_audit_draw_submission_isolation_and_owner_resolve(env):

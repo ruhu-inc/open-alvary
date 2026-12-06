@@ -75,6 +75,14 @@ def main(argv=None) -> int:
     unchanged.add_argument(
         "--apply", action="store_true", help="write them; without it, only list what would carry"
     )
+    moved = sub.add_parser(
+        "carry-moved",
+        help="page checks carried to the document a checked page moved into, where it reads the same",
+    )
+    moved.add_argument("previous", help="the copy the checks were made in: <place>[:<place>…]")
+    moved.add_argument(
+        "--apply", action="store_true", help="write them; without it, only list what would carry"
+    )
     args = parser.parse_args(argv)
     settings.load()
     store = Store(engine_from_environment())
@@ -128,6 +136,18 @@ def main(argv=None) -> int:
         found = impact.carry_unchanged(store, previous, library, apply=args.apply)
         counts = {kind: sum(map(len, pages.values())) for kind, pages in found.items()}
         print(json.dumps({"previous": args.previous, "applied": args.apply, "pages": counts, **found}))
+    elif args.action == "carry-moved":
+        import json
+
+        from workbench import impact
+
+        library, previous = impact.libraries(args.previous)
+        found = impact.carry_moved(store, previous, library, apply=args.apply)
+        counts = {kind: len(rows) for kind, rows in found.items()}
+        print(json.dumps({"previous": args.previous, "applied": args.apply, "pages": counts}))
+        for kind, rows in found.items():
+            for row in rows:
+                print(json.dumps({kind: row}, ensure_ascii=False))
     elif args.action == "enrol":
         if args.replace:
             for key in store.passkeys(args.email.strip().lower()):
