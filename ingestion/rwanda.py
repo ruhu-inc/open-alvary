@@ -1119,7 +1119,11 @@ class BucketCollection:
                 target = f"{self.prefix}{document['objects']}{document['id']}{suffix}"
                 if self.store.exists(source) and not self.store.exists(target):
                     self.store.put(target, self.store.get(source), "application/json", replace=True)
-        manifest["documents"] = link_works(one_per_id(documents))
+        # The id ledger keeps each recorded id on its text (ingestion.id_ledger; read only here).
+        from ingestion import id_ledger
+
+        chosen = id_ledger.apply(self.store, COUNTRY, self.prefix, one_per_id(documents), documents)
+        manifest["documents"] = link_works(chosen)
         manifest["notices"] = notices
         self.store.put(
             f"{self.prefix}manifest.json",

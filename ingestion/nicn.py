@@ -2351,6 +2351,7 @@ class BucketCollection:
         documents: dict[str, dict] = {}
         partial: dict[str, dict] = {}
         shared: dict[str, list[dict]] = {}
+        pool: list[dict] = []  # every candidate, before one is chosen per id (the id ledger's)
         skipped = 0
         for name in self.store.list(f"{self.prefix}issues/"):
             index = json.loads(self.store.get(name))
@@ -2358,6 +2359,7 @@ class BucketCollection:
             for entry in index.get("held", []):
                 partial[entry["id"]] = entry
             for document in index.get("documents", []):
+                pool.append(document)
                 held = documents.get(document["id"])
                 if held is None:
                     documents[document["id"]] = document
@@ -2368,9 +2370,15 @@ class BucketCollection:
                     shared.setdefault(document["id"], [held]).append(document)
         for group in shared.values():
             documents.update((document["id"], document) for document in self._keep_apart(group))
+        # The id ledger keeps each recorded id on its text (ingestion.id_ledger; read only here).
+        from ingestion import id_ledger
+
+        chosen = id_ledger.apply(
+            self.store, "ng", self.prefix, sorted(documents.values(), key=lambda d: d["id"]), pool
+        )
         manifest = {
             **new_manifest(),
-            "documents": linked_laws(sorted(documents.values(), key=lambda d: d["id"]), self._stored_reading),
+            "documents": linked_laws(sorted(chosen, key=lambda d: d["id"]), self._stored_reading),
             "skipped_files": skipped,
             # Never listed for review: the workbench and publishing read "documents" only.
             "held": sorted((e for i, e in partial.items() if i not in documents), key=lambda d: d["id"]),

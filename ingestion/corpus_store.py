@@ -220,6 +220,45 @@ class CorpusStore:
         response.raise_for_status()
         return response.content
 
+    def get_versioned(self, name: str) -> tuple[bytes | None, str | None]:
+        """An object and its generation (None, None when absent), for a compare-and-swap (put_if)."""
+        response = self._request(
+            "GET",
+            f"{API}/storage/v1/b/{self.bucket}/o/{quote(name, safe='')}",
+            params={"alt": "media"},
+            timeout=600,
+        )
+        if response.status_code == 404:
+            return None, None
+        response.raise_for_status()
+        return response.content, response.headers.get("x-goog-generation")
+
+    def put_if(self, name: str, data: bytes, content_type: str, version: str | None) -> bool:
+        """Write an object only if it is still the generation read (`version`), or absent when `version`
+        is None: a compare-and-swap. False when someone wrote it since; nothing is written then."""
+        boundary = f"oa-{secrets.token_hex(16)}"
+        head = json.dumps({"name": name, "contentType": content_type})
+        body = (
+            (
+                f"--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{head}\r\n"
+                f"--{boundary}\r\nContent-Type: {content_type}\r\n\r\n"
+            ).encode()
+            + data
+            + f"\r\n--{boundary}--\r\n".encode()
+        )
+        response = self._request(
+            "POST",
+            f"{API}/upload/storage/v1/b/{self.bucket}/o",
+            params={"uploadType": "multipart", "ifGenerationMatch": version or "0"},
+            data=body,
+            headers={"Content-Type": f"multipart/related; boundary={boundary}"},
+            timeout=600,
+        )
+        if response.status_code == 412:
+            return False
+        response.raise_for_status()
+        return True
+
     def get_optional(self, name: str) -> bytes | None:
         """Fetch an object in one request, returning None if it does not exist (404)."""
         response = self._request(
@@ -368,6 +407,30 @@ class AzureBlobStore:
         if held and held != _md5(response.content):
             raise OSError(f"{name} arrived damaged: its bytes do not match the MD5 the container holds")
         return response.content
+
+    def get_versioned(self, name: str) -> tuple[bytes | None, str | None]:
+        """A blob and its ETag (None, None when absent), for a compare-and-swap (put_if)."""
+        response = self._request("GET", name, timeout=600)
+        if response.status_code == 404:
+            return None, None
+        response.raise_for_status()
+        return response.content, response.headers.get("ETag")
+
+    def put_if(self, name: str, data: bytes, content_type: str, version: str | None) -> bool:
+        """Write a blob only if it still has the ETag read (`version`), or is absent when `version` is
+        None: a compare-and-swap. False when someone wrote it since; nothing is written then."""
+        headers = {
+            "x-ms-blob-type": "BlockBlob",
+            "Content-Type": content_type,
+            "x-ms-blob-content-type": content_type,
+            "Content-MD5": _md5(data),
+            **({"If-Match": version} if version else {"If-None-Match": "*"}),
+        }
+        response = self._request("PUT", name, headers=headers, content=data, timeout=600)
+        if response.status_code in (409, 412):
+            return False
+        response.raise_for_status()
+        return True
 
     def get_optional(self, name: str) -> bytes | None:
         """Fetch an object in one request, returning None if it does not exist (404)."""
