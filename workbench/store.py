@@ -208,6 +208,29 @@ legal_event_revision = Table(
     UniqueConstraint("event_id", "revision"),
 )
 
+# A work's legal status as it stands now (legal-status plan, Phase 1b, 2026-12-06): kept outside the text's
+# approval, so a status checked again never takes an approved text down. Each save is a revision; a proposal
+# is checked by another account (an approver for a status that says the law has ceased). The work's Details
+# keep a copy of the status they were confirmed with, for the approval they belong to.
+work_status_revision = Table(
+    "work_status_revision",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("work", String(160), nullable=False),
+    Column("revision", Integer, nullable=False),
+    Column("act_id", String(140), nullable=False),  # the document (language version) it was saved on
+    Column("legal_status", String(40), nullable=False),
+    Column("as_of", String(10)),  # the day it was checked, YYYY-MM-DD
+    Column("note", Text),
+    Column("evidence_url", String(1000)),
+    Column("no_changes_found_as_of", String(10)),  # "no later law changes it", as of that day
+    Column("status", String(20), nullable=False),  # proposed | checked | rejected
+    Column("comment", Text, nullable=False, default=""),
+    Column("author", String(320), nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    UniqueConstraint("work", "revision"),
+)
+
 # Consolidation instructions read from an amending work (CPR-03), reviewed by two editors (EDT-04).
 instruction_revision = Table(
     "instruction_revision",
@@ -1540,6 +1563,49 @@ class Store:
 
     def legal_event_revisions(self, work: str | None = None) -> list[dict]:
         return self._revisions(legal_event_revision, work)
+
+    def status_revisions(self, work: str) -> list[dict]:
+        """A work's status revisions, newest first."""
+        t = work_status_revision
+        query = select(t).where(t.c.work == work).order_by(t.c.revision.desc())
+        with self.engine.connect() as db:
+            return [{**row._mapping, "created_at": _aware(row.created_at)} for row in db.execute(query)]
+
+    def latest_statuses(self, works) -> dict[str, dict]:
+        """Each work's latest status revision and its latest checked one: {work: {"latest": …, "checked": …}}."""
+        t = work_status_revision
+        ids = list(dict.fromkeys(works))
+        out: dict[str, dict] = {}
+        with self.engine.connect() as db:
+            for i in range(0, len(ids), 500):
+                chunk = ids[i : i + 500]
+                for row in db.execute(select(t).where(t.c.work.in_(chunk)).order_by(t.c.work, t.c.revision)):
+                    entry = out.setdefault(row.work, {"latest": None, "checked": None})
+                    item = {**row._mapping, "created_at": _aware(row.created_at)}
+                    entry["latest"] = item
+                    if row.status == "checked":
+                        entry["checked"] = item
+        return out
+
+    def save_status(self, work: str, expected: int, author: str, **values) -> int:
+        """Write the work's status revision expected+1; Conflict if someone saved since."""
+        t = work_status_revision
+        with self.engine.begin() as db:
+            current = db.execute(select(func.max(t.c.revision)).where(t.c.work == work)).scalar() or 0
+            if current != expected:
+                raise Conflict(f"the status of {work} is at revision {current}, not {expected}")
+            try:
+                db.execute(
+                    insert(t).values(
+                        work=work, revision=expected + 1, author=author, created_at=now(), **values
+                    )
+                )
+            except IntegrityError as error:
+                raise Conflict(str(error)) from error
+            self._audit(db, author, "status_saved", values["act_id"], None,
+                        {"work": work, "revision": expected + 1, "status": values["status"],
+                         "legal_status": values["legal_status"]})  # fmt: skip
+        return expected + 1
 
     def save_new_legal_events(self, items: list[dict], author: str) -> None:
         """New events (revision 1 each), all in one transaction: all are saved, or none."""

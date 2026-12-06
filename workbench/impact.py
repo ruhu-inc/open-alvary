@@ -49,6 +49,7 @@ from workbench.store import (
     review_audit,
     work_claim,
     work_release,
+    work_status_revision,
 )
 
 
@@ -155,6 +156,7 @@ KEY_COLUMNS = {
     "work_release": (work_release, ("work_id",)),
     "review_audit": (review_audit, ("work_id", "act_id")),
     "publication_status": (publication_status, ("document_id", "work")),
+    "work_status_revision": (work_status_revision, ("work", "act_id")),
 }
 KEYS_IN_JSON = {
     "legal_event_revision": (legal_event_revision, "event", ("affected_work", "asserting_work")),

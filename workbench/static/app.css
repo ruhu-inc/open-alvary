@@ -300,7 +300,9 @@ ul.plain li:first-child { border-top: 0; }
 .details-group .detail-row.stacked > .detail-input { grid-column: 1 / -1; grid-row: 2; }
 .detail-input textarea { resize: vertical; line-height: 1.45; }
 .detail-row.stacked textarea { min-height: 6rem; max-height: 36rem; overflow-y: auto; }
-.long-input .counter { text-align: right; margin-top: .15rem; }
+.long-input .counter, .status-panel .counter { text-align: right; margin-top: .15rem; }
+.status-panel textarea { min-height: 6rem; max-height: 36rem; overflow-y: auto; width: 100%; box-sizing: border-box; }
+.status-panel .inline { display: flex; gap: .3rem; align-items: center; }
 .detail-row > label { font-weight: 600; padding-top: .35rem; }
 .detail-input input[type=text], .detail-input input[type=url], .detail-input input[type=date], .detail-input select, .detail-input textarea { width: 100%; box-sizing: border-box; }
 .detail-input input[type=url], .detail-input input[type=date] { background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: .35rem .5rem; }

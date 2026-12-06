@@ -56,8 +56,9 @@ from workbench import audit as audit_mod
 from workbench import operators as operators_section
 from workbench import publishing as publishing_section
 from workbench import reader_reports as reader_reports_section
+from workbench import status as legal_status
 from workbench import traffic as traffic_section
-from workbench.review import Review, blind, status_research_pending, to_do
+from workbench.review import Review, blind, research_pending, to_do
 from workbench.store import (
     Conflict,
     Store,
@@ -734,14 +735,17 @@ def create_app(
             pages = store.latest_pages_for(ids)
             records = store.latest_details_for([details_key(document) for document in chunk])
             approvals = store.latest_approvals_for(ids)
+            statuses = store.latest_statuses([details_key(document) for document in chunk])
             last_events = store.latest_events_for(ids) if events else {}
 
-            def one(document: dict, pages=pages, records=records, approvals=approvals, last=last_events):
+            def one(document: dict, pages=pages, records=records, approvals=approvals, last=last_events,
+                    statuses=statuses):  # fmt: skip
                 prefetched = {
                     "latest": pages.get(document["id"], {}),
                     "record": records.get(details_key(document)),
                     "component_record": components.get(document["id"]),
                     "approvals": approvals.get(document["id"], []),
+                    "status_row": (statuses.get(details_key(document)) or {}).get("latest"),
                 }
                 return build(document, prefetched, last.get(document["id"]))
 
@@ -1774,6 +1778,14 @@ def create_app(
             given, absent = record_view.validate(submitted, body.get("absent") or {}, specs)
         except ValueError as error:
             raise HTTPException(422, str(error)) from error
+        # The legal status has its own record (Phase 1b): once the work has a checked status, the Details
+        # keep a copy of it, whatever the form sends, so the approval binds the status checked with it.
+        copy = legal_status.details_copy(store, review.details_key(act))
+        if copy is not None:
+            for key in legal_status.STATUS_KEYS:
+                given.pop(key, None)
+                absent.pop(key, None)
+            given.update(copy)
         # Guard against overwriting the shared Work identity with an Annex title/number when a Main Law exists.
         if work_has_main(act):
             bad_fields = []
@@ -2265,11 +2277,13 @@ def create_app(
                     .where(detail_revision.c.status == "confirmed")
                 ).all()
             eligible = []
+            statuses = store.latest_statuses([row.act_id for row in rows])
             for row in rows:
                 wid = row.act_id
                 if wid not in works_by_id or wid in excluded or not matches(works_by_id[wid]):
                     continue
-                if status_research_pending(dict(row._mapping), works_by_id[wid]["docs"][0]):
+                own = (statuses.get(wid) or {}).get("latest")
+                if research_pending(dict(row._mapping), works_by_id[wid]["docs"][0], own):
                     eligible.append(wid)
             eligible.sort(key=lambda wid: works_by_id[wid]["importance"])
             candidates = eligible
@@ -2654,6 +2668,7 @@ def create_app(
         }
 
     editorial.install(app, store, library, review)
+    legal_status.install(app, store, library, review)
     citations.install(app, store, library, review)
     privileged.install(app, store, relying)
     access_section.install(app, store, access, relying)

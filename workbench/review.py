@@ -28,6 +28,22 @@ def status_gate_enabled() -> bool:
     return os.environ.get("ALVARY_REVIEW_STATUS_GATE", "off").strip().lower() == "on"
 
 
+def research_pending(record: dict | None, act: dict | None, status_row: dict | None) -> bool:
+    """status_research_pending, with the work's status record (Phase 1b) in place of the Details' status
+    where it has one that is not rejected."""
+    from workbench.status import pending_for
+
+    by_record = pending_for(status_row)
+    if by_record is None:
+        return status_research_pending(record, act)
+    if not record or record.get("status") != "confirmed":
+        return False
+    raw = record.get("details") or {}
+    values = raw if record_view.is_view(raw) else record_view.from_legacy(raw, record.get("absent") or {})[0]
+    family = values.get("identity.family") or record_view.family_for((act or {}).get("type"))
+    return family in STATUS_RESEARCH_FAMILIES and by_record
+
+
 def status_research_pending(record: dict | None, act: dict | None = None) -> bool:
     """Whether a work's confirmed Details are still waiting for online legal-status research.
 
@@ -355,7 +371,13 @@ class Review:
             problem = self.record_and_problem(document, view)[1]
             readiness["details"] = {**readiness["details"], "record_problem": problem}
             readiness["ready"] = readiness["ready"] and problem is None
-        pending = status_research_pending(record, document)
+        # The status record decides where the work has one (Phase 1b); the Details otherwise, as before.
+        if prefetched is not None and "status_row" in prefetched:
+            own = prefetched["status_row"]
+        else:
+            key = self.details_key(document)
+            own = (self.store.latest_statuses([key]).get(key) or {}).get("latest")
+        pending = research_pending(record, document, own)
         if pending and status_gate_enabled():
             readiness["status_pending"] = True
             readiness["status_pending_message"] = STATUS_RESEARCH_PENDING_MESSAGE

@@ -75,6 +75,11 @@ def main(argv=None) -> int:
     unchanged.add_argument(
         "--apply", action="store_true", help="write them; without it, only list what would carry"
     )
+    statuses = sub.add_parser(
+        "move-status",
+        help="each work's researched legal status, copied from its confirmed Details into its status record",
+    )
+    statuses.add_argument("--apply", action="store_true", help="write them; without it, only count them")
     moved = sub.add_parser(
         "carry-moved",
         help="page checks carried to the document a checked page moved into, where it reads the same",
@@ -136,6 +141,12 @@ def main(argv=None) -> int:
         found = impact.carry_unchanged(store, previous, library, apply=args.apply)
         counts = {kind: sum(map(len, pages.values())) for kind, pages in found.items()}
         print(json.dumps({"previous": args.previous, "applied": args.apply, "pages": counts, **found}))
+    elif args.action == "move-status":
+        import json
+
+        from workbench import status as legal_status
+
+        print(json.dumps({"applied": args.apply, **legal_status.move_from_details(store, apply=args.apply)}))
     elif args.action == "carry-moved":
         import json
 

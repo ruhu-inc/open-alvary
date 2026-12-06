@@ -1700,7 +1700,9 @@ async function detailsView(actId) {
     const fields = currentFields();
     const cards = standard.groups.map((group) => {
       const groupFields = fields.filter((f) => f.group === group.key);
-      return groupFields.length ? el("div", { class: "card details-group" }, el("h3", { text: group.label }), groupFields.map(row)) : null;
+      // The legal status has a record of its own (Phase 1b): one panel in place of its three fields.
+      const drawn = groupFields.map((f) => !STATUS_FIELDS.has(f.key) ? row(f) : f.key === "status.legal" ? statusPanel(actId, suggestions["status.legal"], canEdit) : null);
+      return groupFields.length ? el("div", { class: "card details-group" }, el("h3", { text: group.label }), drawn) : null;
     });
     groupsSlot.replaceChildren(...cards.filter(Boolean));
   };
@@ -2106,6 +2108,73 @@ function subjectsEditor(choices, list, onChange, canEdit) {
           canEdit ? el("button", { class: "small", text: "×", "aria-label": `Remove ${v}`, on: { click: () => { list.splice(i, 1); onChange(list); draw(); } } }) : null))
           : el("span", { class: "muted small", text: "No subject yet" })),
       canEdit ? pick : null);
+  };
+  draw();
+  return box;
+}
+
+const STATUS_FIELDS = new Set(["status.legal", "status.as_of", "status.note"]);
+
+// A work's legal status (legal-status plan, Phase 1b, 2026-12-06): its own record, outside the text's
+// approval. One account proposes it, another checks it unchanged (an approver when it says the law has
+// ceased). The Details keep the status they were confirmed with; saving here never takes a text down.
+function statusPanel(actId, lead, canEdit) {
+  const id = encodeURIComponent(actId);
+  const box = el("div", { class: "detail-row stacked status-panel", "data-key": "status.legal" }, el("p", { class: "muted", text: "Loading the status…" }));
+  const draw = async () => {
+    const result = await api(`/api/documents/${id}/status`);
+    if (!result.ok) return box.replaceChildren(el("p", { class: "muted", text: message(result) }));
+    const data = result.data;
+    app.names = { ...(app.names || {}), ...data.names };
+    const label = (v) => (data.choices.find((c) => c.value === v) || { label: v || "—" }).label;
+    const latest = data.latest, checked = data.checked;
+    const start = latest && latest.status !== "rejected" ? latest : checked || { legal_status: data.details_copy["status.legal"] || "unknown", as_of: data.details_copy["status.as_of"], note: data.details_copy["status.note"] };
+    const legal = el("select", { disabled: !canEdit }, data.choices.map((c) => el("option", { value: c.value, text: c.label })));
+    legal.value = start.legal_status || "unknown";
+    const asOf = el("input", { type: "date", value: start.as_of || "", disabled: !canEdit });
+    const today = el("button", { class: "small", text: "Today", disabled: !canEdit, on: { click: () => { asOf.value = new Date().toISOString().slice(0, 10); } } });
+    const note = el("textarea", { rows: 8, maxlength: data.note_limit, placeholder: STATUS_NOTE_PLACEHOLDER, disabled: !canEdit });
+    note.value = start.note || "";
+    const count = el("div", { class: "muted small counter" });
+    const sized = () => { count.textContent = `${note.value.length.toLocaleString()} / ${data.note_limit.toLocaleString()} characters`; if (note.style && note.scrollHeight) { note.style.height = "auto"; note.style.height = `${note.scrollHeight + 2}px`; } };
+    note.addEventListener("input", sized);
+    const url = el("input", { type: "url", value: start.evidence_url || "", placeholder: "https://… the source that says so", disabled: !canEdit });
+    const none = el("input", { type: "date", value: start.no_changes_found_as_of || "", disabled: !canEdit });
+    const form = () => ({ legal_status: legal.value, as_of: optional(asOf.value), note: optional(note.value.trim()), evidence_url: optional(url.value.trim()), no_changes_found_as_of: optional(none.value) });
+    const unchanged = () => latest && ["legal_status", "as_of", "note", "evidence_url", "no_changes_found_as_of"].every((k) => (latest[k] || null) === (form()[k] || null));
+    const send = async (state) => {
+      const body = { ...form(), status: state, expected_revision: latest ? latest.revision : 0 };
+      const saved = await api(`/api/documents/${id}/status`, { method: "POST", body });
+      if (!saved.ok) return toast(message(saved));
+      toast(state === "checked" ? "Status checked, in your name" : state === "rejected" ? "Proposal rejected" : "Status proposed: another account checks it");
+      draw();
+    };
+    const mine = latest && app.me && latest.author === app.me.email;
+    const canCheck = canEdit && latest && latest.status === "proposed" && !mine;
+    const ceased = data.ceased.includes(legal.value);
+    const lines = [];
+    lines.push(el("p", {}, el("strong", { text: "Checked: " }), checked
+      ? `${label(checked.legal_status)}${checked.as_of ? `, checked on ${checked.as_of}` : ""} (by ${checked.author === "moved-from-details" ? "the move from Details" : operatorName(checked.author)})`
+      : "no checked status yet."));
+    if (latest && latest.status === "proposed") lines.push(el("p", { class: "warn" }, `Proposed by ${operatorName(latest.author)}, ${ago(latest.created_at)}: ${label(latest.legal_status)}. ${mine ? "Another account checks it." : "Check it against its sources, then confirm it unchanged."}`));
+    if (lead && lead.evidence) lines.push(el("div", { class: "hint" }, el("span", { text: "Read by machine: " }), el("span", { class: "evidence", text: `“${lead.evidence}”` })));
+    sized();
+    box.replaceChildren(
+      el("label", {}, "Legal status"),
+      el("div", { class: "detail-input" },
+        ...lines,
+        el("div", { class: "editor-grid" },
+          el("label", { class: "editor-field" }, el("span", { class: "editor-label", text: "Legal status" }), legal),
+          el("label", { class: "editor-field" }, el("span", { class: "editor-label", text: "Checked on" }), el("span", { class: "inline" }, asOf, " ", today)),
+          el("label", { class: "editor-field" }, el("span", { class: "editor-label", text: "No later law changes it, as of (optional)" }), none)),
+        el("label", { class: "editor-field" }, el("span", { class: "editor-label", text: "Status note" }), note, count),
+        el("label", { class: "editor-field" }, el("span", { class: "editor-label", text: "Evidence: the address that says so (optional)" }), url),
+        canEdit ? el("p", { class: "editor-actions" },
+          el("button", { text: latest && latest.status === "proposed" && mine ? "Save the proposal again" : "Propose this status", on: { click: () => send("proposed") } }),
+          canCheck ? el("button", { class: "primary", text: "Confirm as checked", title: ceased ? "A status saying the law has ceased is checked by an approver" : "Confirms the proposal exactly as it stands, in your name", on: { click: () => (unchanged() ? send("checked") : toast("You changed it: propose it again, and another account checks it")) } }) : null,
+          canCheck && app.me.roles.includes("approver") ? el("button", { class: "danger", text: "Reject the proposal", on: { click: () => send("rejected") } }) : null) : null,
+        el("p", { class: "muted small", text: `Kept apart from the Details: saving the status never takes an approved text down. ${data.details_copy["status.legal"] ? `The Details keep the status they were confirmed with (${label(data.details_copy["status.legal"])}), for their approval.` : "Once checked, it is copied into the Details when they are next confirmed."}` })),
+      el("span"));
   };
   draw();
   return box;
