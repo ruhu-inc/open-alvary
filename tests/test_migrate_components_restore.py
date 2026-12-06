@@ -125,3 +125,58 @@ def test_pages_a_main_text_shares_with_an_annex_are_no_sign_of_an_overwrite(tmp_
     one_page = [{**MAIN, "pages": [22, 22]}, {**ANNEX, "pages": [22, 22]}]
     store = _store(tmp_path, CLEAN, {**CLEAN, "publication.pages": "22"})
     assert mig.analyze_migration(store.engine, one_page)["overwritten_works"] == []
+
+
+def test_a_later_save_of_another_annexs_title_is_no_correction(tmp_path):
+    # rw-law-031-2024 on staging: overwritten by one annex, then by another. Its title still reads as
+    # an annex's, so it goes back to the main law's, not into "corrected since".
+    first = {
+        **CLEAN,
+        "identity.title": "Annex to Law n° 016/2024",
+        "identity.full_title": "Annex to Law n° 016/2024 approving the Grant Agreement",
+        "publication.pages": "59–97",
+    }
+    second = {
+        **first,
+        "identity.title": "Annex to Law n° 016/2024 of 26/01/2024 (Grant Agreement)",
+        "identity.full_title": "Annex to Law n° 016/2024 of 26/01/2024 approving the Grant Agreement",
+        "status.legal": "repealed",
+    }
+    store = _store(tmp_path, CLEAN, first, second)
+    [item] = _report(store)["overwritten_works"]
+    assert item["corrected_since"] == []
+    assert item["restore"]["identity.title"]["back_to"] == CLEAN["identity.title"]
+    assert set(item["restore"]) == {"identity.title", "identity.full_title", "publication.pages"}
+
+    mig.apply_migration(store, _report(store), actor="owner@example.org", docs=DOCS)
+    details = store.latest_details(WORK)["details"]
+    assert details["identity.title"] == CLEAN["identity.title"]
+    assert details["identity.full_title"] == CLEAN["identity.full_title"]
+    assert details["publication.pages"] == "54–58"
+    assert details["status.legal"] == "repealed"  # later research stays
+
+
+def test_pages_changed_while_a_title_still_reads_as_an_annexs_are_left_for_a_person(tmp_path):
+    overwritten = {**CLEAN, "identity.title": "Annex to Law n° 016/2024", "publication.pages": "59–97"}
+    later = {**overwritten, "publication.pages": "60–61"}  # no annex's own pages, but no correction either
+    store = _store(tmp_path, CLEAN, overwritten, later)
+    [item] = _report(store)["overwritten_works"]
+    assert item["corrected_since"] == []
+    assert item["left_for_a_person"] == ["publication.pages"]
+    assert set(item["restore"]) == {"identity.title"}
+
+
+def test_the_printed_report_hides_the_database_password(tmp_path, capsys, monkeypatch):
+    seen = []
+    monkeypatch.setattr(
+        mig,
+        "create_engine",
+        lambda url, **kw: seen.append(url) or Store(connect(f"sqlite:///{tmp_path / 'review.db'}")).engine,
+    )
+    mig.main(
+        ["--db-url", "postgresql://publisher:s3cret@10.0.0.5/review", "--collections-root", str(tmp_path)]
+    )
+    out = capsys.readouterr().out
+    assert "s3cret" not in out
+    assert "publisher:***@10.0.0.5/review" in out
+    assert seen == ["postgresql://publisher:s3cret@10.0.0.5/review"]

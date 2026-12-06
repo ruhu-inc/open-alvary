@@ -21,7 +21,7 @@ import re
 from itertools import pairwise
 from pathlib import Path
 
-from sqlalchemy import create_engine, func, inspect, select
+from sqlalchemy import create_engine, func, inspect, make_url, select
 from sqlalchemy.engine import Engine
 
 from workbench import content
@@ -159,16 +159,27 @@ def find_overwrites(history: list[dict], annex_pages: set[str]) -> dict[str, dic
 
 def plan_restore(history: list[dict], annex_pages: set[str]) -> dict:
     """What restoring a work would change, newest save first in `history`: a field goes back to its
-    value before the overwrite only while it still holds the overwritten value. A field someone has
-    corrected since is left alone, and one with no earlier value is left for a person."""
+    value before the overwrite only while it still holds an annex's value, either the one that
+    overwrote it or another annex's put there by a later save. A field someone has corrected since (it
+    no longer holds an annex's value) is left alone, and one with no clean earlier value, or whose
+    pages cannot be told apart from a correction, is left for a person."""
     latest = history[0]
     now = _identity_values(latest["details"] or {})
     found = find_overwrites(list(reversed(history)), annex_pages)
+    titles_still_bad = any(
+        _is_bad(field, value, annex_pages) for field, value in now.items() if field != _PAGES
+    )
     restore, corrected, manual = {}, [], []
     for field, hit in sorted(found.items()):
-        if now.get(field) != hit["bad"]:
-            corrected.append(field)
-        elif hit["before"] in (None, ""):
+        value = now.get(field)
+        if value != hit["bad"] and not _is_bad(field, value, annex_pages):
+            if field == _PAGES and titles_still_bad:
+                # Pages that are no annex's own, while a title still reads as an annex's: perhaps a
+                # correction, perhaps another overwrite. Neither kept as corrected nor set back.
+                manual.append(field)
+            else:
+                corrected.append(field)
+        elif hit["before"] in (None, "") or _is_bad(field, hit["before"], annex_pages):
             manual.append(field)
         else:
             restore[field] = hit["before"]
@@ -425,7 +436,9 @@ def main(argv: list[str] | None = None) -> int:
     engine = create_engine(args.db_url, future=True)
     docs = _load_manifest_docs(Path(args.collections_root))
     report = analyze_migration(engine, docs)
-    output: dict = {"mode": "apply" if args.apply else "dry-run", "db_url": args.db_url, **report}
+    # The URL is printed without its password: the output goes to logs (Cloud Logging, for a job).
+    shown_url = make_url(args.db_url).render_as_string(hide_password=True)
+    output: dict = {"mode": "apply" if args.apply else "dry-run", "db_url": shown_url, **report}
     if args.apply:
         store = Store(connect(args.db_url))
         output["applied"] = apply_migration(store, report, actor=args.actor, docs=docs)
