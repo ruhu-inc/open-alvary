@@ -913,12 +913,20 @@ function claimBanner(actId, serverClaim, redraw, options = {}) {
           expires_at: claimed.expires_at,
           documents: claimed.documents,
         });
+        const heldFor = claimed.task || taskSelect.value || "review";
+        // A status task is done on Status and changes: go there (the claim and its Release stay on the
+        // document page).
+        if (heldFor === "status" && !location.hash.endsWith("/changes")) {
+          toast("You hold this work: its status and changes are on this page.");
+          location.hash = `#/doc/${encodeURIComponent(actId)}/changes`;
+          return;
+        }
         toast("You hold this work.");
         banner.replaceWith(claimBanner(actId, {
           work_id: claimedWorkId,
           account: app.me && app.me.email,
           label: claimedLabel,
-          task: claimed.task || taskSelect.value || "review",
+          task: heldFor,
           expires_at: claimed.expires_at,
         }, redraw, { workId: claimedWorkId, approved }));
       } finally {
@@ -2156,7 +2164,7 @@ function statusPanel(actId, lead, canEdit, hasChanges = false) {
     const start = latest && latest.status !== "rejected" ? latest : checked || { legal_status: data.details_copy["status.legal"] || "unknown", as_of: data.details_copy["status.as_of"], note: data.details_copy["status.note"] };
     const legal = el("select", { disabled: !canEdit }, data.choices.map((c) => el("option", { value: c.value, text: c.label })));
     legal.value = start.legal_status || "unknown";
-    const asOf = el("input", { type: "date", value: start.as_of || "", disabled: !canEdit });
+    const asOf = el("input", { type: "date", value: start.as_of || "", disabled: !canEdit, "aria-label": "Checked on" });
     const today = el("button", { class: "small", text: "Today", disabled: !canEdit, on: { click: () => { asOf.value = new Date().toISOString().slice(0, 10); } } });
     const note = el("textarea", { rows: 8, maxlength: data.note_limit, placeholder: STATUS_NOTE_PLACEHOLDER, disabled: !canEdit });
     note.value = start.note || "";
@@ -2164,7 +2172,7 @@ function statusPanel(actId, lead, canEdit, hasChanges = false) {
     const sized = () => { count.textContent = `${note.value.length.toLocaleString()} / ${data.note_limit.toLocaleString()} characters`; if (note.style && note.scrollHeight) { note.style.height = "auto"; note.style.height = `${note.scrollHeight + 2}px`; } };
     note.addEventListener("input", sized);
     const url = el("input", { type: "url", value: start.evidence_url || "", placeholder: "https://… the source that says so", disabled: !canEdit });
-    const none = el("input", { type: "date", value: start.no_changes_found_as_of || "", disabled: !canEdit });
+    const none = el("input", { type: "date", value: start.no_changes_found_as_of || "", disabled: !canEdit, "aria-label": hasChanges ? "No further changes found, as of" : "No later law changes it, as of" });
     const form = () => ({ legal_status: legal.value, as_of: optional(asOf.value), note: optional(note.value.trim()), evidence_url: optional(url.value.trim()), no_changes_found_as_of: optional(none.value) });
     const unchanged = () => latest && ["legal_status", "as_of", "note", "evidence_url", "no_changes_found_as_of"].every((k) => (latest[k] || null) === (form()[k] || null));
     const send = async (state) => {
@@ -2837,6 +2845,8 @@ async function lawChangesView(actId) {
     const open = el("a", { href: `#/doc/${id}/events`, text: "Open", title: "Edit it on the Legal events page" });
     const mine = app.me && e.author === app.me.email;
     if (!isApprover || e.status !== "proposed" || mine || e.recorded_on !== data.work) return [open];
+    // A change with no address can't be reviewed until one is given (on Legal events).
+    if (!(e.event.evidence || {}).url) return [el("span", { class: "muted small", text: "No address yet: add it on Legal events " }), open];
     return [el("button", { class: "small primary", text: "Review", title: "Records you as its reviewer, now, exactly as proposed", on: { click: () => decide(e, "reviewed") } }), " ",
       el("button", { class: "small danger", text: "Reject", on: { click: () => decide(e, "rejected") } }), " ", open];
   };
@@ -2913,16 +2923,15 @@ function batchForm(data, id, done) {
     amendingFor = wanted;
     amendingList.replaceChildren();
     if (!wanted) return;
-    let found = await api(`/api/documents/${encodeURIComponent(wanted)}/events`);
-    if (!found.ok && found.status === 404) {
-      // A work's id names no document of its own when it has several language versions
-      // (rw-law-001-2024 → rw-law-001-2024-en): one of its documents, in this text's language if it has one.
-      const listing = await api(`/api/documents?q=${encodeURIComponent(wanted)}&limit=20`);
-      const docs = listing.ok ? listing.data.documents.filter((d) => d.id.startsWith(`${wanted}-`)) : [];
-      const here = (data.text_language || "").toLowerCase();
-      const pick = docs.find((d) => (d.language || "") === here) || docs[0];
-      if (pick) found = await api(`/api/documents/${encodeURIComponent(pick.id)}/events`);
-    }
+    // A work's id names no document of its own when it has several language versions
+    // (rw-law-001-2024 → rw-law-001-2024-en): one of its documents, in this text's language if it has one;
+    // else the id is a document's own.
+    const listing = await api(`/api/documents?q=${encodeURIComponent(wanted)}&limit=20`);
+    const docs = listing.ok ? listing.data.documents.filter((d) => d.id === wanted || d.id.startsWith(`${wanted}-`)) : [];
+    const here = (data.text_language || "").toLowerCase();
+    const pick = docs.find((d) => d.id === wanted) || docs.find((d) => (d.language || "") === here) || docs[0];
+    if (!pick) return;
+    const found = await api(`/api/documents/${encodeURIComponent(pick.id)}/events`);
     if (!found.ok || lawId.value.trim() !== wanted) return;
     amendingList.replaceChildren(...found.data.provisions.map((p) => el("option", { value: p.locator, text: [p.label, p.heading].filter(Boolean).join(" ") })));
   });
@@ -2952,6 +2961,7 @@ function batchForm(data, id, done) {
   const count = () => { send.textContent = `Propose ${rows.length} change${rows.length === 1 ? "" : "s"}`; };
   send.addEventListener("click", async () => {
     if (!citation.value.trim() && !lawId.value.trim()) return toast("Name the amending law");
+    if (!url.value.trim()) return toast("Give the address of the amending law's text: each change is checked against it");
     const body = {
       amending: { work: optional(lawId.value.trim()), citation: optional(citation.value.trim()) },
       date_from: optional(from.value), precision: from.value ? precision.value : "unknown", conditions: optional(conditions.value.trim()),
@@ -2980,7 +2990,7 @@ function batchForm(data, id, done) {
       field("Amending law, as cited", citation), field("Its record id (optional)", lawId),
       field("In force from", from), field("Precision of the date", precision)),
     field("Condition", conditions),
-    el("div", { class: "editor-grid" }, field("Address of the amending law's text", url), field("In this text?", inText, "does the text shown include these changes")),
+    el("div", { class: "editor-grid" }, field("Address of the amending law's text (needed)", url), field("In this text?", inText, "does the text shown include these changes")),
     el("div", { class: "batch-row batch-head" }, ["Change", "Provisions of this law", "Its section", "Its words", "Note", ""].map((h) => el("span", { class: "editor-label", text: h }))),
     rowsBox,
     el("p", { class: "editor-actions" }, el("button", { text: "+ Another change", on: { click: addRow } }), " ", send));

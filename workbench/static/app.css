@@ -479,10 +479,11 @@ table.changes td:nth-child(1) { width: 34%; }
 table.changes td:nth-child(4), table.changes td:nth-child(6), table.changes td:nth-child(7) { white-space: nowrap; }
 .toolbar-line { display: flex; gap: .4rem; flex-wrap: wrap; align-items: center; }
 .toolbar-line input[type=search] { flex: 1 1 14rem; }
-.batch-row { display: grid; grid-template-columns: 8.5rem minmax(9rem, 1.4fr) 5rem minmax(7rem, 1fr) minmax(6rem, 1fr) auto; gap: .35rem; align-items: center; margin-bottom: .35rem; }
+.batch-row { display: grid; grid-template-columns: 8.5rem minmax(9rem, 1.4fr) minmax(10rem, 1fr) minmax(7rem, 1fr) minmax(6rem, 1fr) auto; gap: .35rem; align-items: center; margin-bottom: .35rem; }
 .batch-row input, .batch-row select { width: 100%; box-sizing: border-box; min-width: 0; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: .3rem .4rem; }
 .batch-target { display: flex; gap: .3rem; align-items: center; min-width: 0; }
 .batch-target select { flex: 1 1 8rem; }
+.batch-target input { flex: 1 1 4.5rem; }
 @media (max-width: 900px) { .batch-row { grid-template-columns: 1fr 1fr; } .batch-head { display: none; } }
 .editor-history summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 @media (max-width: 900px) { .editor-grid.wide { grid-template-columns: 1fr; } }

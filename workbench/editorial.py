@@ -520,6 +520,11 @@ def install(app: FastAPI, store, library, review) -> None:
         evidence = body.get("evidence") or {}
         if not isinstance(amending, dict) or not isinstance(evidence, dict):
             raise HTTPException(422, "amending and evidence must be objects")
+        if not _clean(evidence.get("url")):
+            # Without it no one can check the changes against their source, and none can be reviewed.
+            raise HTTPException(
+                422, "Give the address of the amending law's text: each change is checked against it"
+            )
         text = text_of(act)
         known = {p["locator"] for p in provisions(text)}
         url = source_url(act)

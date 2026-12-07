@@ -388,14 +388,15 @@ def test_an_event_recorded_on_the_amending_law_is_listed_on_the_law_it_changes(t
 
 def test_an_unheld_amending_law_is_named_by_citation_and_never_borrows_this_laws_address(world):
     reviewer = signed_in(world, "reviewer@example.org")
-    made = batch(reviewer, [{"effect": "substituted", "provisions": ["sec_1"]}], evidence={})
+    # A batch names the amending law's text (status and changes, 2026-12-07: without it no change could be
+    # reviewed), and never falls back to the amended law's own address.
+    addressless = batch(reviewer, [{"effect": "substituted", "provisions": ["sec_1"]}], evidence={})
+    assert addressless.status_code == 422 and "address of the amending law" in addressless.json()["message"]
+    made = batch(reviewer, [{"effect": "substituted", "provisions": ["sec_1"]}])
     assert made.status_code == 200, made.text
     [shown] = listed(reviewer)["events"]
     assert shown["event"]["asserting_work"] is None  # not this law amending itself
-    assert shown["event"]["evidence"]["url"] is None  # not the amended law's own address
-    approver = signed_in(world, "approver@example.org")
-    unready = save_event(approver, shown["event"], "reviewed", 1, shown["event_id"])
-    assert unready.status_code == 422 and "url" in unready.json()["message"]  # evidence first
+    assert shown["event"]["evidence"]["url"] == "https://example.org/finance-act-2024.pdf"  # as given
     nameless = batch(reviewer, [{"effect": "substituted", "provisions": ["sec_1"]}], amending={})
     assert nameless.status_code == 422 and "amending law" in nameless.json()["message"]
 
