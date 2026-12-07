@@ -2830,6 +2830,20 @@ function batchForm(data, id, done) {
   const url = el("input", { type: "url", placeholder: "https://… the amending law's text" });
   const inText = el("select", {}, data.in_this_text.map((x) => el("option", { value: x, text: IN_TEXT_LABEL[x] || x })));
   inText.value = "no";
+  // The amending law's own sections, when the workbench holds it: each row may name the one that makes
+  // its change, so assistants can be sent to the new words (legal-status plan, Phase 2B).
+  const amendingList = el("datalist", { id: "amending-provisions" });
+  let amendingFor = "";
+  lawId.addEventListener("change", async () => {
+    const wanted = lawId.value.trim();
+    if (wanted === amendingFor) return;
+    amendingFor = wanted;
+    amendingList.replaceChildren();
+    if (!wanted) return;
+    const found = await api(`/api/documents/${encodeURIComponent(wanted)}/events`);
+    if (!found.ok || lawId.value.trim() !== wanted) return;
+    amendingList.replaceChildren(...found.data.provisions.map((p) => el("option", { value: p.locator, text: [p.label, p.heading].filter(Boolean).join(" ") })));
+  });
   const rowsBox = el("div", { class: "batch-rows" });
   const rows = [];
   const addRow = () => {
@@ -2838,14 +2852,15 @@ function batchForm(data, id, done) {
     const names = el("input", { type: "text", placeholder: "s. 41A" });
     const after = provisionSelect(data.provisions, "");
     const section = el("input", { type: "text", placeholder: "s. 3" });
+    const sectionAt = el("input", { type: "text", placeholder: "its locator (sec_3), if held", list: "amending-provisions" });
     const quote = el("input", { type: "text", placeholder: "its words (optional)" });
     const note = el("input", { type: "text", placeholder: "note (optional)" });
     const target = el("div", { class: "batch-target" });
     const drawTarget = () => target.replaceChildren(...(effect.value === "inserted" ? [names, el("span", { class: "muted small", text: "after" }), after] : [where]));
     effect.addEventListener("change", drawTarget);
     drawTarget();
-    const row = { effect, where, names, after, section, quote, note };
-    const line = el("div", { class: "batch-row" }, effect, target, section, quote, note,
+    const row = { effect, where, names, after, section, sectionAt, quote, note };
+    const line = el("div", { class: "batch-row" }, effect, target, el("div", { class: "batch-target" }, section, sectionAt), quote, note,
       el("button", { class: "small", text: "Remove", on: { click: () => { rows.splice(rows.indexOf(row), 1); line.remove(); count(); } } }));
     rows.push(row);
     rowsBox.append(line);
@@ -2865,7 +2880,8 @@ function batchForm(data, id, done) {
         provisions: r.effect.value === "inserted" || r.where.value.trim().toLowerCase() === "whole" ? [] : r.where.value.split(",").map((x) => x.trim()).filter(Boolean),
         inserted: r.effect.value === "inserted" ? r.names.value.split(",").map((x) => x.trim()).filter(Boolean) : [],
         insert_after: r.effect.value === "inserted" ? optional(r.after.value) : null,
-        asserting_provision: optional(r.section.value.trim()), quote: optional(r.quote.value.trim()), note: optional(r.note.value.trim()),
+        asserting_provision: optional(r.section.value.trim()), evidence_locator: optional(r.sectionAt.value.trim()),
+        quote: optional(r.quote.value.trim()), note: optional(r.note.value.trim()),
       })),
     };
     const result = await api(`/api/documents/${id}/changes/batch`, { method: "POST", body });
@@ -2877,6 +2893,7 @@ function batchForm(data, id, done) {
   return el("div", { class: "card" },
     el("h3", { text: "Add the changes one amending law makes" }),
     el("datalist", { id: "changes-provisions" }, data.provisions.map((p) => el("option", { value: p.locator, text: [p.label, p.heading].filter(Boolean).join(" ") }))),
+    amendingList,
     el("div", { class: "editor-grid" },
       field("Amending law, as cited", citation), field("Its record id (optional)", lawId),
       field("In force from", from), field("Precision of the date", precision)),
