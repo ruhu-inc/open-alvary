@@ -263,6 +263,19 @@ chain_status() {
 }
 
 status() {
+  # Runs still going first, however long ago they started (a reading can run for days and drop out of
+  # the five most recent); then each job's five most recent.
+  # (gcloud's filter can't test a missing completion time, so the names are picked out here.)
+  local job names
+  for job in "$SCAN_JOB" "$PREPARE_JOB" "$FETCH_JOB"; do
+    names="$("${GC[@]}" run jobs executions list --job="$job" --region="$REGION" \
+      --format="value(metadata.name,status.completionTime)" 2>/dev/null | awk -F'\t' '$2 == "" {print $1}' | xargs)"
+    [[ -z "$names" ]] || {
+      echo "Still running:"
+      "${GC[@]}" run jobs executions list --job="$job" --region="$REGION" --filter="metadata.name:($names)" 2>/dev/null
+      echo
+    }
+  done
   for job in "$SCAN_JOB" "$PREPARE_JOB" "$FETCH_JOB"; do
     "${GC[@]}" run jobs executions list --job="$job" --region="$REGION" --limit=5 2>/dev/null || true
   done
