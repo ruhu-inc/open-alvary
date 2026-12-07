@@ -780,3 +780,27 @@ def test_scoped_plan_unnamed_search_notices_and_record_list_suppression(store, c
         ).json()["result"]["content"][0]["text"]
     )
     assert not any("Search limited" in n for n in ev_listed["coverage"].get("notices", []))
+
+
+def test_later_changes_name_no_off_list_record_and_shrink_near_the_cap():
+    """Legal-status plan 9.4 and 9.9: on a plan with a record list a change by a law off the list keeps
+    its sentence but not the law's ids; a pack near the cap keeps three changes a unit, and the total."""
+    from api.mcp import CHANGES_NEAR_CAP, MAX_TOOL_BYTES, _fewer_changes, _listed_pack
+
+    change = {
+        "amending_work_id": "ng-off-list",
+        "amending_anchor_id": "a1",
+        "statement": "S. 2 was substituted.",
+    }
+    pack = {"evidence": [{"unapplied_changes": [dict(change)], "unapplied_changes_total": 1}], "coverage": {}}
+    unit = _listed_pack(pack, frozenset({"ng-listed"}))["evidence"][0]
+    assert unit["unapplied_changes"][0]["amending_work_id"] is None
+    assert unit["unapplied_changes"][0]["statement"] == change["statement"]
+    many = [dict(change, statement="x" * 1000) for _ in range(5)]
+    big = {
+        "evidence": [{"unapplied_changes": many, "unapplied_changes_total": 5, "text": "y" * MAX_TOOL_BYTES}]
+    }
+    trimmed = _fewer_changes(big)["evidence"][0]
+    assert len(trimmed["unapplied_changes"]) == CHANGES_NEAR_CAP and trimmed["unapplied_changes_total"] == 5
+    small = {"evidence": [{"unapplied_changes": many[:5], "unapplied_changes_total": 5}]}
+    assert len(_fewer_changes(small)["evidence"][0]["unapplied_changes"]) == 5

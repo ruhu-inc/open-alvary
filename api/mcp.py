@@ -972,12 +972,41 @@ def _listed_statement(statement, admitted: int):
     return statement.model_copy(update={"admitted": admitted, "left_out": {}, "notices": (NOT_COUNTED,)})
 
 
+CHANGES_NEAR_CAP = 3
+
+
+def _fewer_changes(payload: dict) -> dict:
+    """An evidence pack near the tool answer's cap keeps at most CHANGES_NEAR_CAP later changes per unit
+    (legal-status plan 9.9): each unit's warning and unapplied_changes_total stay, so the reader is still
+    told, and get_legal_changes lists them all."""
+    if len(json.dumps(payload, ensure_ascii=False).encode()) <= MAX_TOOL_BYTES * 9 // 10:
+        return payload
+    for unit in payload.get("evidence") or ():
+        if isinstance(unit, dict) and len(unit.get("unapplied_changes") or ()) > CHANGES_NEAR_CAP:
+            unit["unapplied_changes"] = unit["unapplied_changes"][:CHANGES_NEAR_CAP]
+    return payload
+
+
+def _listed_changes(changes, allowed_source_ids: frozenset[str] | None) -> None:
+    """On a plan with a record list, a later change by a law off the list keeps its warning and its
+    sentence (the reader must still be told the words may not be current) but names no record off the
+    list: its amending_work_id and amending_anchor_id are removed (legal-status plan 9.4)."""
+    if allowed_source_ids is None:
+        return
+    for change in changes or ():
+        if isinstance(change, dict) and change.get("amending_work_id") not in (None, *allowed_source_ids):
+            change["amending_work_id"] = None
+            change["amending_anchor_id"] = None
+
+
 def _listed_pack(payload: dict, allowed_source_ids: frozenset[str]) -> dict:
     """An evidence pack on a plan with a record list names no record off the list: a unit's qualifying
     links (amended_by, repealed_by, superseded_by) to other records are dropped, with one notice saying
     that there are such links, so the reader is still told to check."""
     unnamed = False
     for unit in payload.get("evidence") or ():
+        if isinstance(unit, dict):
+            _listed_changes(unit.get("unapplied_changes"), allowed_source_ids)
         context = unit.get("context") if isinstance(unit, dict) else None
         links = context.get("qualifications") if isinstance(context, dict) else None
         if links:
@@ -1239,13 +1268,14 @@ def create_router(
                     return None
                 if cursor is not None and (not isinstance(cursor, str) or len(cursor) > 200):
                     return None
+                if allowed_source_ids is not None and source_id not in allowed_source_ids:
+                    raise LookupError("Source not available")
                 plan.admit(service.source(source_id).jurisdiction_id)
-                return _bounded(
-                    service.legal_changes(source_id, locator=locator, limit=limit, cursor=cursor).model_dump(
-                        mode="json"
-                    ),
-                    "changes (a smaller limit)",
-                )
+                payload = service.legal_changes(
+                    source_id, locator=locator, limit=limit, cursor=cursor
+                ).model_dump(mode="json")
+                _listed_changes(payload.get("items"), allowed_source_ids)
+                return _bounded(payload, "changes (a smaller limit)")
             if name == "list_expressions" and set(arguments) == {"source_id"}:
                 source_id = arguments["source_id"]
                 if not isinstance(source_id, str) or not 1 <= len(source_id) <= 160:
@@ -1266,6 +1296,7 @@ def create_router(
                         "name a smaller part."
                     )
                 payload = view.model_dump(mode="json")
+                _listed_changes(payload.get("unapplied_changes"), allowed_source_ids)
                 if len(json.dumps(payload, ensure_ascii=False).encode()) > MAX_TOOL_BYTES:
                     raise TooLarge(
                         "result_too_large: this part is larger than one answer may be; read bytes "
@@ -1443,7 +1474,7 @@ def create_router(
                     notice = _scoped_search_notice(plan, allowed_source_ids)
                     if notice is not None and isinstance(payload.get("coverage"), dict):
                         payload["coverage"]["notices"] = [*(payload["coverage"].get("notices") or ()), notice]
-                return _bounded(payload)
+                return _bounded(_fewer_changes(payload))
             if name == "check_claim" and set(arguments) <= {
                 "citation",
                 "anchor_id",
@@ -1495,7 +1526,10 @@ def create_router(
                 )
                 page = checker.check(request.items)
                 plan.admit(*sorted(checker.jurisdictions))
-                return _bounded(page.model_dump(mode="json"))
+                payload = page.model_dump(mode="json")
+                for result in payload.get("results") or ():
+                    _listed_changes(result.get("unapplied_changes"), allowed_source_ids)
+                return _bounded(payload)
             if name in ("list_changes", "get_change"):
                 return changes_tool(service.repository.connection, name, arguments, keyed)
             if name == "get_coverage" and not arguments:
