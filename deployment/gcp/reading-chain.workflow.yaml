@@ -1,0 +1,99 @@
+# Readings run one after another in the cloud (deployment/gcp/ingestion_jobs.sh chain): the Layout
+# Parser's allowance is per minute for the whole project, so two layout runs at once would share it and
+# be refused for the rate. For each country in turn this starts the scan-reader job, as
+# "ingestion_jobs.sh run <reader> <tasks> - <country>" does, and waits for it to finish; a run with a
+# failed or cancelled task stops the chain there, so nothing starts after a failure unseen. "after"
+# names an execution already running that must finish first. The job itself refuses a country whose
+# registry stage isn't enabled (ingestion.registry), as it does when started by hand.
+#
+# Arguments: {"countries": ["gh", "za"], "reader": "layout", "tasks": 8, "after": "scan-reader-t8hgn"}
+main:
+  params: [args]
+  steps:
+    - init:
+        assign:
+          - project: ${sys.get_env("GOOGLE_CLOUD_PROJECT_ID")}
+          - region: ${sys.get_env("GOOGLE_CLOUD_LOCATION")}
+          - job: ${"projects/" + project + "/locations/" + region + "/jobs/scan-reader"}
+          - reader: ${default(map.get(args, "reader"), "layout")}
+          - tasks: ${default(map.get(args, "tasks"), 8)}
+          - after: ${map.get(args, "after")}
+          - finished: []
+    - wait_for_earlier:
+        switch:
+          - condition: ${after != null}
+            steps:
+              - wait_earlier:
+                  call: wait_for
+                  args:
+                    name: ${job + "/executions/" + after}
+    - each_country:
+        for:
+          value: country
+          in: ${args.countries}
+          steps:
+            - start:
+                call: googleapis.run.v2.projects.locations.jobs.run
+                args:
+                  name: ${job}
+                  body:
+                    overrides:
+                      taskCount: ${tasks}
+                      containerOverrides:
+                        - env:
+                            - name: SCAN_READER
+                              value: ${reader}
+                            - name: SCAN_FILES_AT_ONCE
+                              value: "1"
+                            - name: SCAN_COUNTRY
+                              value: ${country}
+                  connector_params:
+                    skip_polling: true
+                result: operation
+            - started:
+                assign:
+                  - execution: ${operation.metadata.name}
+            - say_started:
+                call: sys.log
+                args:
+                  severity: NOTICE
+                  text: '${reader + " " + country + " started, " + string(tasks) + " tasks: " + execution}'
+            - wait_run:
+                call: wait_for
+                args:
+                  name: ${execution}
+            - note_finished:
+                assign:
+                  - finished: ${list.concat(finished, country + " " + text.split(execution, "/")[7])}
+    - done:
+        return: ${finished}
+
+# Every five minutes until the execution has finished; raises if any of its tasks failed or was cancelled.
+wait_for:
+  params: [name]
+  steps:
+    - look:
+        call: googleapis.run.v2.projects.locations.jobs.executions.get
+        args:
+          name: ${name}
+        result: execution
+    - over_yet:
+        switch:
+          - condition: ${map.get(execution, "completionTime") != null}
+            next: judge
+    - pause:
+        call: sys.sleep
+        args:
+          seconds: 300
+        next: look
+    - judge:
+        switch:
+          - condition: ${default(map.get(execution, "failedCount"), 0) > 0 or default(map.get(execution, "cancelledCount"), 0) > 0}
+            raise: '${"stopped: " + name + " finished with failed or cancelled tasks"}'
+    - say_finished:
+        call: sys.log
+        args:
+          severity: NOTICE
+          text: '${name + " finished: " + string(default(map.get(execution, "succeededCount"), 0)) + " tasks succeeded"}'
+    - ok:
+        return: ${execution}

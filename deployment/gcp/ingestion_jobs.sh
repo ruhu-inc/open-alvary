@@ -33,6 +33,12 @@
 #   deployment/gcp/ingestion_jobs.sh fetch 4 ng      # fetch the approved Nigerian work list, in 4 tasks
 #                                                    # (the list: python -m ingestion.nigeria fetch-worklist)
 #   deployment/gcp/ingestion_jobs.sh status
+#   deployment/gcp/ingestion_jobs.sh chain-setup     # the account and the workflow that run readings in turn
+#   deployment/gcp/ingestion_jobs.sh chain layout 8 scan-reader-t8hgn gh za ug ohada
+#                                                    # read gh, then za, ug and ohada, one at a time, 8 tasks
+#                                                    # each, once scan-reader-t8hgn has finished ("-" when
+#                                                    # nothing must finish first); stops at a failed run
+#   deployment/gcp/ingestion_jobs.sh chain-status
 #
 # scan-reader reads the work list in the corpus bucket, which the operator writes with the approved
 # budget (python -m ingestion.rwanda scan-worklist ...); each reading lands in
@@ -62,6 +68,10 @@ RUNNER_EMAIL="${RUNNER}@${PROJECT}.iam.gserviceaccount.com"
 BUILDER="image-builder"
 BUILDER_EMAIL="${BUILDER}@${PROJECT}.iam.gserviceaccount.com"
 BUILD_SOURCES="${PROJECT}_cloudbuild"
+# The workflow that starts readings one after another, and the account it runs as: it may start and
+# look at the scan-reader job and write its own log lines, nothing else (no data, no Document AI).
+CHAIN="reading-chain"
+CHAIN_EMAIL="${CHAIN}@${PROJECT}.iam.gserviceaccount.com"
 CORPUS_BUCKET="${ALVARY_CORPUS_BUCKET:-open-alvary-corpus}"
 IMAGE="${REGION}-docker.pkg.dev/${PROJECT}/${REPOSITORY}/ingestion-jobs:$(git rev-parse --short HEAD)"
 GC=(gcloud --project "$PROJECT" --quiet)
@@ -92,8 +102,11 @@ Project $PROJECT, region $REGION. Would create (if absent):
     gs://$BUILD_SOURCES, push to the $REPOSITORY registry, write build logs
   - Cloud Run jobs $SCAN_JOB (per reader: ocr, layout) and $PREPARE_JOB, 2 vCPU and 4 GiB per task;
     $FETCH_JOB (fetches an approved work list from official sites), 1 vCPU and 2 GiB per task
+  - chain-setup: the Workflows API; service account $CHAIN_EMAIL, which may start and look at the
+    $SCAN_JOB job only (and write log lines); workflow $CHAIN (deployment/gcp/reading-chain.workflow.yaml)
 Billed: Document AI per page read (Enterprise OCR \$1.50, Layout Parser \$10 per 1,000 pages);
-Cloud Run a few cents per hour of a task; the registry a few cents a month.
+Cloud Run a few cents per hour of a task; the registry a few cents a month; the workflow a fraction
+of a cent per run (a step every five minutes while it waits).
 PLAN
 }
 
@@ -211,6 +224,44 @@ fetch() {  # more tasks than the work list has hosts only leaves some idle: each
     --update-env-vars="FETCH_COUNTRY=$country"
 }
 
+chain_setup() {
+  "${GC[@]}" services enable workflows.googleapis.com
+  "${GC[@]}" iam service-accounts describe "$CHAIN_EMAIL" >/dev/null 2>&1 ||
+    "${GC[@]}" iam service-accounts create "$CHAIN" --display-name="Readings one after another (Workflows)"
+  # Start the job with this run's country and tasks, and read how its executions went: on the job only.
+  grant "${GC[@]}" run jobs add-iam-policy-binding "$SCAN_JOB" --region="$REGION" \
+    --member="serviceAccount:$CHAIN_EMAIL" --role=roles/run.jobsExecutorWithOverrides
+  grant "${GC[@]}" run jobs add-iam-policy-binding "$SCAN_JOB" --region="$REGION" \
+    --member="serviceAccount:$CHAIN_EMAIL" --role=roles/run.viewer
+  grant "${GC[@]}" projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:$CHAIN_EMAIL" \
+    --role=roles/logging.logWriter --condition=None
+  "${GC[@]}" workflows deploy "$CHAIN" --location="$REGION" --service-account="$CHAIN_EMAIL" \
+    --source=deployment/gcp/reading-chain.workflow.yaml --call-log-level=log-errors-only \
+    --description="Readings one after another (ingestion_jobs.sh chain)"
+  echo "Set up: workflow $CHAIN, running as $CHAIN_EMAIL."
+}
+
+# chain <reader> <tasks> <after|-> <country>...: one workflow run reads each country in turn. Each
+# country is checked against the registry here first, as run does; the job checks again in the cloud.
+chain() {
+  local reader="${1:?ocr or layout}" tasks="${2:?tasks per run}" after="${3:?an execution to wait for, or -}"
+  shift 3
+  (($#)) || { echo "name the countries, in the order to read them" >&2; exit 2; }
+  [[ "$tasks" =~ ^[0-9]+$ ]] || { echo "tasks is a number" >&2; exit 2; }
+  local country countries=""
+  for country in "$@"; do
+    allowed "$country" read
+    countries+="${countries:+, }\"$country\""
+  done
+  local data="{\"reader\": \"$reader\", \"tasks\": $tasks, \"countries\": [$countries]"
+  [[ "$after" == "-" ]] || data+=", \"after\": \"$after\""
+  "${GC[@]}" workflows execute "$CHAIN" --location="$REGION" --data="$data}"
+}
+
+chain_status() {
+  "${GC[@]}" workflows executions list "$CHAIN" --location="$REGION" --limit=5 2>/dev/null || true
+}
+
 status() {
   for job in "$SCAN_JOB" "$PREPARE_JOB" "$FETCH_JOB"; do
     "${GC[@]}" run jobs executions list --job="$job" --region="$REGION" --limit=5 2>/dev/null || true
@@ -234,5 +285,8 @@ case "${1:-plan}" in
   audit) shift; audit "$@" ;;
   fetch) shift; fetch "$@" ;;
   status) status ;;
-  *) echo "usage: $0 plan|setup|deploy|run <ocr|layout|check|survey> <tasks> <files-at-once|-> <country>|prepare <tasks> <country> [sources]|audit <tasks> <country> [sources]|fetch <tasks> <country>|status" >&2; exit 2 ;;
+  chain-setup) chain_setup ;;
+  chain) shift; chain "$@" ;;
+  chain-status) chain_status ;;
+  *) echo "usage: $0 plan|setup|deploy|chain-setup|chain <reader> <tasks> <after|-> <country>...|chain-status|run <ocr|layout|check|survey> <tasks> <files-at-once|-> <country>|prepare <tasks> <country> [sources]|audit <tasks> <country> [sources]|fetch <tasks> <country>|status" >&2; exit 2 ;;
 esac
