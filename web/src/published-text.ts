@@ -222,6 +222,11 @@ function headingOf(
   return null;
 }
 
+/** The id a part's block takes on the page, from its locator: also what a link to it names. */
+export function anchorForLocator(locator: string): string {
+  return anchorFor({ locator } as TextNode);
+}
+
 function anchorFor(node: TextNode): string {
   const id = (node.locator ?? node.kind)
     .toLowerCase()

@@ -4,6 +4,7 @@
 // published, so a reader is told which parts may not read as the law now does. The same rows the API and
 // MCP serve (GET /site/v1/sources/{id}/legal-changes).
 import { useMemo, useState } from "react";
+import { anchorForLocator } from "./published-text";
 import type { Source } from "./site";
 
 export type ChangeInText = {
@@ -16,6 +17,7 @@ export type LegalChange = {
   event_id: string;
   effect: "substituted" | "inserted" | "repealed" | "words_amended" | "renumbered";
   affected: string;
+  affected_locators?: string[];
   inserted?: string[] | null;
   insert_after?: string | null;
   amending_citation?: string | null;
@@ -178,4 +180,24 @@ export function LawChanges({ changes, contentHash }: { changes: LegalChangePage;
       ) : null}
     </section>
   );
+}
+
+/** For the reader's markers: each changed provision's block id (its section or article: the first part of
+ * its locator), with the sentences to show, for the changes this text does not include or may not. An
+ * insertion marks the provision it follows. */
+export function changeMarks(changes: LegalChangePage | undefined, contentHash: string | undefined): Map<string, string[]> {
+  const marks = new Map<string, string[]>();
+  for (const c of live(changes)) {
+    if (answer(c, contentHash) === "yes") continue;
+    const targets = c.effect === "inserted" ? [c.insert_after ?? ""] : c.affected_locators ?? [];
+    const said =
+      c.effect === "inserted"
+        ? `${(c.inserted ?? []).join(", ")} inserted after it by ${c.amending_citation ?? "a later law"}`
+        : `${EFFECT[c.effect]} by ${c.amending_citation ?? "a later law"}`;
+    for (const locator of new Set(targets.filter(Boolean).map((l) => l.split("__")[0]))) {
+      const id = anchorForLocator(locator);
+      marks.set(id, [...(marks.get(id) ?? []), said]);
+    }
+  }
+  return marks;
 }

@@ -2,7 +2,7 @@ import React, { useContext, useEffect, useRef, useState } from "react";
 import { ChangesPage } from "./changes";
 import { CurrentLaw, type History } from "./history";
 import { RecordActions, RecordCards, RecordTimeline, TextStatus } from "./record";
-import { ChangesBanner, LawChanges, type LegalChangePage } from "./lawchanges";
+import { ChangesBanner, LawChanges, changeMarks, type LegalChangePage } from "./lawchanges";
 import { RecordReport, ReportProvider, SelectionReport, TextReportHint } from "./report";
 import { createRoot } from "react-dom/client";
 import {
@@ -51,6 +51,7 @@ import {
 } from "./site";
 import { RootBoundary } from "./safe";
 import {
+  ChangeMarks,
   PublishedText,
   TextContents,
   TextLanguages,
@@ -892,7 +893,9 @@ function Reader({ id }: { id: string }) {
                 />
                 <TextLanguages reading={reading} />
                 <TextLanguageStatement reading={reading} />
-                <PublishedText reading={reading} />
+                <ChangeMarks.Provider value={changeMarks(changes.data, reading.version.content_hash)}>
+                  <PublishedText reading={reading} />
+                </ChangeMarks.Provider>
                 <SelectionReport />
                 <p className="hash">SHA-256 {reading.version.content_hash}</p>
               </article>

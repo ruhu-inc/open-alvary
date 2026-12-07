@@ -12,6 +12,8 @@
 // comes with every text and is the same for each: the text opened is only what is shown first.
 
 import {
+  createContext,
+  useContext,
   useEffect,
   useId,
   useMemo,
@@ -552,6 +554,26 @@ const CELL_STATES: Record<string, string> = {
   unsupported: "Not text: not transcribed",
 };
 
+// The provisions a later law changed whose change this text may not include (legal-status plan, Phase 2B):
+// block id -> the sentences saying so. The record page provides it; a block it names carries a marker
+// linking to "Changes to this law".
+export const ChangeMarks = createContext<Map<string, string[]>>(new Map());
+
+function ChangeMark({ id }: { id: string | null }) {
+  const marks = useContext(ChangeMarks);
+  const said = id ? marks.get(id) : undefined;
+  if (!said?.length) return null;
+  // No text of its own: the page's text stays exactly the law's (its label is drawn by the stylesheet).
+  return (
+    <a
+      className="change-mark"
+      href="#law-changes"
+      title={said.join("\n")}
+      aria-label={"Changed by a later law: " + said.join("; ")}
+    />
+  );
+}
+
 function Block({ piece }: { piece: Exclude<Piece, { type: "gap" }> }) {
   // What a link lands on takes focus, so a keyboard or screen reader carries on reading from it.
   const target = piece.id ? { id: piece.id, tabIndex: -1 } : {};
@@ -565,6 +587,7 @@ function Block({ piece }: { piece: Exclude<Piece, { type: "gap" }> }) {
     return (
       <Tag {...target} className={look}>
         {piece.text}
+        <ChangeMark id={piece.id} />
       </Tag>
     );
   }
@@ -611,6 +634,7 @@ function Block({ piece }: { piece: Exclude<Piece, { type: "gap" }> }) {
         <span className="doc-num">{piece.text.slice(0, piece.lead)}</span>
       ) : null}
       {piece.lead ? piece.text.slice(piece.lead) : piece.text}
+      <ChangeMark id={piece.id} />
     </p>
   );
 }
