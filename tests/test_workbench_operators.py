@@ -163,6 +163,29 @@ def test_editing_a_deactivated_operator_leaves_them_deactivated_until_reactivate
     assert active()
 
 
+def test_the_admin_command_adds_an_agent_account(tmp_path, monkeypatch):
+    """A practice copy needs an agent account as staging has them: reviewer only, ticked as an agent."""
+    from workbench import admin
+
+    store = workbench_store.Store(workbench_store.connect(f"sqlite:///{tmp_path / 'w.db'}"))
+    monkeypatch.setattr(admin, "Store", lambda engine: store)
+    monkeypatch.setattr(admin, "engine_from_environment", lambda: None)
+    monkeypatch.setattr(admin.settings, "load", lambda: None)
+    admin.main(["add", "agent@example.org", "--name", "Agent", "--roles", "reviewer", "--agent"])
+    admin.main(["add", "ada@example.org", "--name", "Ada", "--roles", "reviewer,approver"])
+    agent, person = store.operator("agent@example.org"), store.operator("ada@example.org")
+    assert (bool(agent["agent"]), bool(agent["may_change_approved"])) == (True, False)
+    assert (bool(person["agent"]), bool(person["may_change_approved"])) == (False, False)
+    # Added again without the flags, an account keeps what it had; with one, it gains it.
+    admin.main(
+        ["add", "agent@example.org", "--name", "Agent", "--roles", "reviewer", "--may-change-approved"]
+    )
+    agent = store.operator("agent@example.org")
+    assert (bool(agent["agent"]), bool(agent["may_change_approved"])) == (True, True)
+    with pytest.raises(ValueError, match="only the reviewer role"):
+        admin.main(["add", "bot@example.org", "--name", "Bot", "--roles", "reviewer,approver", "--agent"])
+
+
 def racing(store, table, competitor):
     """Run `competitor` (SQL) just before this store's next write to `table`, inside its transaction: as
     another request that read the same row and wrote first would, under READ COMMITTED."""

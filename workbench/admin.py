@@ -1,6 +1,7 @@
 """Manage workbench operators (run on the server; there is no web route that adds operators).
 
 python -m workbench.admin add reviewer@example.org --name "Ada Reviewer" --roles reviewer,approver
+python -m workbench.admin add agent@example.org --name "Review agent" --roles reviewer --agent
 python -m workbench.admin deactivate someone@example.org
 python -m workbench.admin reactivate someone@example.org
 python -m workbench.admin list
@@ -27,6 +28,19 @@ def main(argv=None) -> int:
     add.add_argument("--name", required=True)
     add.add_argument(
         "--roles", required=True, help="comma-separated: reviewer, approver, admin, access_admin"
+    )
+    # Left out, an existing operator keeps what it had (Store.add_operator); a new one is a person.
+    add.add_argument(
+        "--agent",
+        action="store_true",
+        default=None,
+        help="an agent account (reviewer role only), as the Operators page's 'Agent account'",
+    )
+    add.add_argument(
+        "--may-change-approved",
+        action="store_true",
+        default=None,
+        help="the account may change approved documents (with the guard on approved documents)",
     )
     off = sub.add_parser("deactivate")
     off.add_argument("email")
@@ -92,7 +106,13 @@ def main(argv=None) -> int:
     settings.load()
     store = Store(engine_from_environment())
     if args.action == "add":
-        store.add_operator(args.email, args.name, {r.strip() for r in args.roles.split(",") if r.strip()})
+        store.add_operator(
+            args.email,
+            args.name,
+            {r.strip() for r in args.roles.split(",") if r.strip()},
+            agent=args.agent,
+            may_change_approved=args.may_change_approved,
+        )
     elif args.action == "deactivate":
         store.deactivate(args.email)
     elif args.action == "reactivate":
