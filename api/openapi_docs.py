@@ -168,6 +168,7 @@ OPERATIONS: dict[str, dict] = {
         "path": {"version_id": "The version's ID, from a record's texts."},
         "answer": ("text/plain", {"type": "string"}),
         "errors": MISSING | WITHDRAWN | TOO_LARGE,
+        "headers": {"X-Unapplied-Changes": "UnappliedChanges"},
     },
     "/versions/{version_id}/structure": {
         "conditional": True,
@@ -183,6 +184,7 @@ OPERATIONS: dict[str, dict] = {
             "cursor": "The `next_cursor` of the previous page, to continue it.",
         },
         "errors": MISSING | WITHDRAWN | BAD,
+        "headers": {"X-Unapplied-Changes": "UnappliedChanges"},
     },
     "/anchors/{anchor_id}": {
         "conditional": True,
@@ -2083,6 +2085,13 @@ HEADERS = {
         "earlier download; this route does not answer `If-None-Match`.",
         "required": True,
         "schema": {"type": "string"},
+    },
+    "UnappliedChanges": {
+        "description": "How many reviewed later changes to this law's words this text does not include, or may "
+        "not: parts a later law substituted, repealed, amended or inserted. Absent when there are none. The "
+        "words of those parts may not be the law's words now: see Get a record's changes "
+        "(`/sources/{source_id}/legal-changes`).",
+        "schema": {"type": "integer", "minimum": 1},
     },
     "RetryAfter": {
         "description": "How many seconds to wait before trying again.",

@@ -3308,6 +3308,9 @@
               },
               "ETag": {
                 "$ref": "#/components/headers/ETag"
+              },
+              "X-Unapplied-Changes": {
+                "$ref": "#/components/headers/UnappliedChanges"
               }
             }
           },
@@ -3551,6 +3554,9 @@
               },
               "ETag": {
                 "$ref": "#/components/headers/ETag"
+              },
+              "X-Unapplied-Changes": {
+                "$ref": "#/components/headers/UnappliedChanges"
               }
             }
           },
@@ -15056,6 +15062,13 @@
         "required": true,
         "schema": {
           "type": "string"
+        }
+      },
+      "UnappliedChanges": {
+        "description": "How many reviewed later changes to this law's words this text does not include, or may not: parts a later law substituted, repealed, amended or inserted. Absent when there are none. The words of those parts may not be the law's words now: see Get a record's changes (`/sources/{source_id}/legal-changes`).",
+        "schema": {
+          "type": "integer",
+          "minimum": 1
         }
       },
       "RetryAfter": {

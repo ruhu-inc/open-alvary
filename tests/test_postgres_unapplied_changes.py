@@ -189,3 +189,13 @@ def test_a_claim_quoting_substituted_words_gets_an_oa_receipt_2(store):
     )
     assert "qualifications" not in unchanged["receipt"]["findings"]
     assert verify_receipt(receipt, signer.jwks())["ok"] is True
+
+
+def test_the_raw_text_and_structure_say_how_many_changes_they_do_not_include(store, tmp_path):
+    _, version, _ = publish_act(store, UNITS, effective_from=date(2023, 6, 12))
+    client = TestClient(create_v1_app(store, tmp_path, lambda: []))
+    assert "X-Unapplied-Changes" not in client.get(f"/versions/{version.id}/text").headers
+    record(store, change("substituted", in_texts={version.content_hash: "no"}),
+           change("repealed", locators=("sec_3",), in_texts={version.content_hash: "yes"}))  # fmt: skip
+    assert client.get(f"/versions/{version.id}/text").headers["X-Unapplied-Changes"] == "1"
+    assert client.get(f"/versions/{version.id}/structure").headers["X-Unapplied-Changes"] == "1"

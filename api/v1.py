@@ -443,6 +443,13 @@ def create_v1_app(
         response.headers["ETag"] = tag
         return response
 
+    def unapplied_header(response: Response, service: LegacyCatalogue, source, version) -> Response:
+        """X-Unapplied-Changes: how many reviewed later changes this text does not include (Phase 2B)."""
+        count = service.changes_not_in(source.id, version.content_hash)
+        if count:
+            response.headers["X-Unapplied-Changes"] = str(count)
+        return response
+
     def still_public(version_id: str, content_hash: str):
         def recheck() -> bool:
             try:
@@ -462,7 +469,12 @@ def create_v1_app(
         if len(payload) > MAX_SINGLE_RESPONSE_BYTES:
             raise ResultTooLarge("This text is larger than one response may be")
         recheck = still_public(version.id, version.content_hash)
-        return checked(request, payload, recheck, f'"{version.content_hash}"', kind=CheckedText)
+        return unapplied_header(
+            checked(request, payload, recheck, f'"{version.content_hash}"', kind=CheckedText),
+            service,
+            source,
+            version,
+        )
 
     @app.get("/versions/{version_id}/structure")
     def version_structure(
@@ -477,7 +489,13 @@ def create_v1_app(
         reach(request).admit(source.jurisdiction_id)
         payload = page.model_dump_json().encode()
         tag = f'"{hashlib.sha256(payload).hexdigest()}"'
-        return checked(request, payload, still_public(page.version_id, page.content_hash), tag)
+        version, _, _ = service.version(version_id)
+        return unapplied_header(
+            checked(request, payload, still_public(page.version_id, page.content_hash), tag),
+            service,
+            source,
+            version,
+        )
 
     @app.get("/anchors/{anchor_id}")
     def anchor(request: Request, anchor_id: str, service: LegacyCatalogue = Depends(catalogue)) -> AnchorView:

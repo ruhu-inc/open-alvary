@@ -468,6 +468,14 @@ class LegacyCatalogue:
             next_cursor=_cursor(start + limit, "changes") if more else None,
         )  # fmt: skip
 
+    def changes_not_in(self, source_id: str, content_hash: str) -> int:
+        """How many reviewed later changes (not corrected since) a text is not recorded as including."""
+        changes = self._changes_reader().of(source_id)
+        later = {c.supersedes for c in changes if c.supersedes}
+        return sum(
+            1 for c in changes if c.event_id not in later and (c.in_texts or {}).get(content_hash) != "yes"
+        )
+
     def _changes_summary(self, source, rights):
         """What later laws did to the record's words, before any part is read (Phase 2B)."""
         from retrieval.qualifications import labeller, summary
