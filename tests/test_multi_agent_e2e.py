@@ -927,3 +927,37 @@ def test_agent_can_claim_from_doc_view_save_details_and_release_e2e(env):
     assert latest_details["revision"] >= 1
     assert latest_details["author"] == "claude@example.org"
     assert [c for c in claims.list_claims(store) if c["work_id"] == WORK_LAW] == []
+
+
+def test_an_agent_researches_an_approved_law_s_status_without_touching_its_details(env, monkeypatch):
+    """Status-and-changes plan, part 2 (2026-12-07): a status and its changes are outside the approval, so an
+    agent may claim an approved law for a status task without may_change_approved; under that claim its
+    Details and pages stay closed, even with the approved guard off."""
+    store, _, app = env
+    owner = _browser(app, "owner@example.org")
+    for doc in (DOC_EN, DOC_FR):
+        _save_all_pages(owner, doc)
+    # The two texts share the work's Details: confirmed once, then both approved.
+    assert (
+        owner.post(
+            f"/api/documents/{DOC_EN}/details", json=_confirm_details_payload(owner, DOC_EN)
+        ).status_code
+        == 200
+    )
+    for doc in (DOC_EN, DOC_FR):
+        assert _approve_doc(owner, doc).status_code == 200
+    owner.post(f"/api/claims/{WORK_LAW}/release", json={})  # the owner's own saves held it implicitly
+    claude = _browser(app, "claude@example.org")
+    refused = claude.post(f"/api/claims/{WORK_LAW}", json={"label": "claude-st-1", "task": "review"})
+    assert refused.status_code == 403  # an approved law is still closed to review claims
+    claimed = claude.post(f"/api/claims/{WORK_LAW}", json={"label": "claude-st-1", "task": "status"})
+    assert claimed.status_code == 200, claimed.text
+    token = {"X-Claim-Token": claimed.json()["token"]}
+    status = claude.post(f"/api/documents/{DOC_EN}/status", headers=token,
+                         json={"status": "proposed", "expected_revision": 0, "legal_status": "in_force",
+                               "as_of": "2026-12-07", "note": "In force; no repealing law found."})  # fmt: skip
+    assert status.status_code == 200, status.text
+    monkeypatch.setenv("ALVARY_REVIEW_APPROVED_GUARD", "off")
+    details = claude.post(f"/api/documents/{DOC_EN}/details", json=_confirm_details_payload(claude, DOC_EN),
+                          headers=token)  # fmt: skip
+    assert details.status_code == 403 and "status claim" in details.json()["message"]

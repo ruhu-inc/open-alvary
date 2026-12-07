@@ -1193,6 +1193,7 @@ def create_app(
                 approved_act_ids=[act_id],
                 covering=still_approved,
             )
+            status_claim_on_approved(claim_info, who, act)
             if claim_info and claim_info.get("task") == "audit":
                 open_audit = db.execute(
                     select(review_audit)
@@ -1655,14 +1656,25 @@ def create_app(
             "differences": [row["article"] for row in rows if not row["complete"]],
         }
 
-    @app.get("/api/documents/{act_id}/details")
-    def document_details(request: Request, act_id: str):
-        auth.current(request, store)
-        act = act_or_404(act_id)
-        reading, record = library.reading(act_id), store.latest_details(details_key(act))
-        component_record = store.latest_component_details(act_id)
-        component = review.component_info(act, component_record)
-        view = described(act, record, reading, component_record)
+    LATER_KINDS = frozenset({"amended_by", "repealed_by", "superseded_by", "commenced_by"})
+
+    def status_claim_on_approved(claim_info: dict | None, who: dict, act: dict) -> None:
+        """An agent holding an approved work for a status task records its status and changes, never its
+        Details or pages, even with the approved guard off (status-and-changes plan, part 2)."""
+        person = who["operator"]
+        if not claim_info or claim_info.get("task") != "status" or not person.get("agent"):
+            return
+        if person.get("may_change_approved"):
+            return
+        if _work_standing(details_key(act))[0]:
+            raise HTTPException(
+                403,
+                "A status claim on an approved law records its status and changes, not its Details or pages.",
+            )
+
+    def suggested(act: dict, act_id: str, reading, view) -> dict:
+        """Each detail as read from the text and the collection, beside its field (Details), and the leads
+        for a law's status and the later laws that changed it (Status and changes)."""
         # Each detail as read, with its page and words, beside its field; the legal facts are only ever
         # here, never in the first draft, until the reviewer chooses them.
         suggestions = (
@@ -1697,6 +1709,27 @@ def create_app(
                 }
             else:
                 suggestions["relations"] = {"value": links, "evidence": said}
+        return suggestions
+
+    @app.get("/api/documents/{act_id}/details")
+    def document_details(request: Request, act_id: str):
+        auth.current(request, store)
+        act = act_or_404(act_id)
+        reading, record = library.reading(act_id), store.latest_details(details_key(act))
+        component_record = store.latest_component_details(act_id)
+        component = review.component_info(act, component_record)
+        view = described(act, record, reading, component_record)
+        suggestions = suggested(act, act_id, reading, view)
+        links = act.get("relations") or []
+        # The later laws that changed it are leads on Status and changes, not Details suggestions (status-and-
+        # changes plan, part 2): an approved law's Details never take them.
+        later = suggestions.get("relations")
+        if later and isinstance(later.get("value"), list):
+            kept = [link for link in later["value"] if link.get("kind") not in LATER_KINDS]
+            if kept:
+                suggestions["relations"] = {**later, "value": kept}
+            else:
+                suggestions.pop("relations")
         # The related documents the workbench holds, each opened in this document's language if it can.
         related = {}
         for link in [*(view["values"].get("relations") or []), *links]:
@@ -1870,6 +1903,7 @@ def create_app(
                 raise HTTPException(
                     403, "Audit claims may only submit page audits, not change document details."
                 )
+            status_claim_on_approved(claim_info, who, act)
             label = claim_info.get("label") if claim_info else None
             task = claim_info.get("task") if claim_info else None
             try:
@@ -2257,10 +2291,9 @@ def create_app(
                 candidates.extend(others_lapsed)
 
         elif task == "status":
-            may_change_approved = bool(who["operator"].get("may_change_approved"))
-            excluded = (
-                live_claims | evicted | parked_works | (set() if may_change_approved else approved_works)
-            )
+            # A status and its changes are outside the approval: approved laws are open to status research
+            # (status-and-changes plan, part 2); their Details and pages stay closed to the claim.
+            excluded = live_claims | evicted | parked_works
             with store.engine.connect() as db:
                 latest_det = (
                     select(detail_revision.c.act_id, func.max(detail_revision.c.revision).label("rev"))
@@ -2332,10 +2365,10 @@ def create_app(
         person = who["operator"]
         if person.get("agent"):
             # By name an agent account may claim any work that is neither approved (unless it researches
-            # status with may_change_approved) nor parked: unlike "Claim next", no queue order, filters or
+            # status: a status and its changes are outside the approval) nor parked: unlike "Claim next", no queue order, filters or
             # task-specific choice apply. It is for resuming a work and for a list the owner assigns.
             approved, parked = _work_standing(work_id)
-            if approved and not (task == "status" and person.get("may_change_approved")):
+            if approved and task != "status":
                 raise claims.ClaimError(403, claims.MSG_APPROVED, "approved_guard")
             if parked:
                 raise claims.ClaimError(409, claims.MSG_LEFT_FOR_OWNER, "claim_none")
@@ -2668,7 +2701,24 @@ def create_app(
         }
 
     editorial.install(app, store, library, review)
-    legal_status.install(app, store, library, review)
+
+    def status_leads(act_id: str) -> dict:
+        """What the text and the collection suggest about a law's status and the later laws that changed it:
+        leads for Status and changes, never filled in (status-and-changes plan, part 2)."""
+        act = act_or_404(act_id)
+        reading = library.reading(act_id)
+        view = described(
+            act, store.latest_details(details_key(act)), reading, store.latest_component_details(act_id)
+        )
+        found = suggested(act, act_id, reading, view)
+        later = found.get("relations") or {}
+        links = [link for link in later.get("value") or [] if link.get("kind") in LATER_KINDS]
+        return {
+            "status": found.get("status.legal"),
+            "relations": {**later, "value": links} if links else None,
+        }
+
+    legal_status.install(app, store, library, review, leads=status_leads)
     citations.install(app, store, library, review)
     privileged.install(app, store, relying)
     access_section.install(app, store, access, relying)

@@ -2098,7 +2098,11 @@ def test_a_document_says_where_it_stands_and_opens_the_laws_that_repealed_or_wer
     assert details["suggestions"]["status.legal"]["value"] == "repealed"
     assert details["suggestions"]["status.legal"]["evidence"].startswith(f"Repealed by {later['title']}")
     assert details["related"] == {later["work"]: "rw-law-010-2027-en"}
-    assert details["suggestions"]["relations"]["value"][0]["kind"] == "repealed_by"
+    # The later law that repealed it is a lead on Status and changes, not a Details suggestion.
+    assert "relations" not in details["suggestions"]
+    leads = reviewer.get("/api/documents/rw-law-009-2026-en/status").json()["leads"]
+    assert leads["relations"]["value"][0]["kind"] == "repealed_by"
+    assert leads["status"]["value"] == "repealed"
     assert reviewer.get("/api/documents/rw-law-010-2027-en").json()["standing"] is None  # not linked yet
     assert standing["listing"] == "RLRC's listing"  # the listing Rwanda's collection is prepared with, named
     # The last law of its line is "the law in force now" only where the listing files it in force: here it
@@ -2206,8 +2210,13 @@ def test_a_nigerian_law_says_where_it_stands_and_names_no_listing_for_it_has_non
     assert details["suggestions"]["status.note"]["value"] == (
         "Repealed by Example Markets Act, 2011, as its text says (p. 2)."
     )
+    # What the law itself says stays a Details suggestion; the later law that repealed it is a lead on
+    # Status and changes (status-and-changes plan, part 2).
     assert details["suggestions"]["relations"]["value"] == [
         {"kind": "repeals", "target": "Example Markets Act, 1999", "target_id": "ng-act-1-1999"},
+    ]
+    leads = reviewer.get("/api/documents/ng-act-4-2004/status").json()["leads"]
+    assert leads["relations"]["value"] == [
         {"kind": "repealed_by", "target": "Example Markets Act, 2011", "target_id": "ng-act-9-2011"},
     ]
     # What its long title names is kept, with its page, and what the collection's texts say is added to

@@ -115,7 +115,7 @@ def shown(row: dict) -> dict:
     return {**{k: v for k, v in row.items() if k != "id"}, "created_at": row["created_at"].isoformat()}
 
 
-def install(app: FastAPI, store, library, review) -> None:
+def install(app: FastAPI, store, library, review, leads=None) -> None:
     def document(act_id: str) -> dict:
         try:
             return library.act(act_id)
@@ -139,6 +139,8 @@ def install(app: FastAPI, store, library, review) -> None:
             "history": [shown(r) for r in history],
             "details_copy": {k: copy.get(k) for k in STATUS_KEYS},
             "names": store.names({r["author"] for r in history}),
+            # What the text and the collection suggest: the status, and the later laws that changed it.
+            "leads": leads(act_id) if leads else {"status": None, "relations": None},
         }
 
     @app.post("/api/documents/{act_id}/status")
