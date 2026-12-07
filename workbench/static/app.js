@@ -1201,7 +1201,7 @@ function approvalChecklist(actId, data, current, head) {
   const toReview = ready.unchecked_pages, toResolve = ready.unresolved_flag_pages;
   // With the status gate on, a document may wait only for its legal status research.
   const statusStep = () => (ready.status_pending
-    ? step(false, ready.status_pending_message || "Legal status: research pending.", el("a", { href: `#/doc/${encodeURIComponent(actId)}/details`, text: "the details" }), "warn")
+    ? step(false, ready.status_pending_message || "Legal status: research pending.", el("a", { href: `#/doc/${encodeURIComponent(actId)}/changes`, text: "Status and changes" }), "warn")
     : null);
   if (ready.text_held) { // approved on its details alone: no page waits for review
     return el("ol", { class: "checklist", "aria-label": "Steps to approval" },
@@ -1519,7 +1519,7 @@ function approvalPanel(actId, data, current) {
   if (!ready.details.confirmed) blockers.append(el("li", {}, "Document details ", el("a", { href: `#/doc/${encodeURIComponent(actId)}/details`, text: ready.details.status ? "not yet confirmed" : "not yet reviewed" })));
   if (ready.details.confirmed && ready.details.record_problem) blockers.append(el("li", {}, `Document details do not make a valid record (${ready.details.record_problem}): `, el("a", { href: `#/doc/${encodeURIComponent(actId)}/details`, text: "review the details" })));
   if (ready.text && ready.text.errors) blockers.append(el("li", { text: `${ready.text.errors} problem${ready.text.errors === 1 ? "" : "s"} in the text's structure: see Text and structure above` }));
-  if (ready.status_pending) blockers.append(el("li", { text: ready.status_pending_message || "Legal status: research pending." }));
+  if (ready.status_pending) blockers.append(el("li", {}, `${ready.status_pending_message || "Legal status: research pending."} `, el("a", { href: `#/doc/${encodeURIComponent(actId)}/changes`, text: "Status and changes" })));
   panel.append(ready.ready ? el("p", {}, pill("ok", "Ready for approval")) : el("div", {}, el("p", { text: "Before approval:" }), blockers));
   if (data.publication_url_missing) {
     panel.append(el("p", {
@@ -1701,7 +1701,7 @@ async function detailsView(actId) {
     const cards = standard.groups.map((group) => {
       const groupFields = fields.filter((f) => f.group === group.key);
       // The legal status has a record of its own (Phase 1b): one panel in place of its three fields.
-      const drawn = groupFields.map((f) => !STATUS_FIELDS.has(f.key) ? row(f) : f.key === "status.legal" ? statusPanel(actId, suggestions["status.legal"], canEdit) : null);
+      const drawn = groupFields.map((f) => !STATUS_FIELDS.has(f.key) ? row(f) : f.key === "status.legal" ? statusSummary(actId) : null);
       return groupFields.length ? el("div", { class: "card details-group" }, el("h3", { text: group.label }), drawn) : null;
     });
     groupsSlot.replaceChildren(...cards.filter(Boolean));
@@ -2118,7 +2118,30 @@ const STATUS_FIELDS = new Set(["status.legal", "status.as_of", "status.note"]);
 // A work's legal status (legal-status plan, Phase 1b, 2026-12-06): its own record, outside the text's
 // approval. One account proposes it, another checks it unchanged (an approver when it says the law has
 // ceased). The Details keep the status they were confirmed with; saving here never takes a text down.
-function statusPanel(actId, lead, canEdit) {
+// On Details: the law's status in one line and a link to Status and changes, where it is researched and
+// recorded (status-and-changes plan, part 2). The Details keep only their copy of it, for their approval.
+function statusSummary(actId) {
+  const id = encodeURIComponent(actId);
+  const box = el("div", { class: "detail-row stacked status-summary", "data-key": "status.legal" }, el("p", { class: "muted", text: "Loading the status…" }));
+  api(`/api/documents/${id}/status`).then((result) => {
+    if (!result.ok) return box.replaceChildren(el("p", { class: "muted", text: message(result) }));
+    const data = result.data;
+    const label = (v) => (data.choices.find((c) => c.value === v) || { label: v || "—" }).label;
+    const checked = data.checked, latest = data.latest;
+    const said = checked ? `${label(checked.legal_status)}${checked.as_of ? `, checked on ${checked.as_of}` : ""}` : "no checked status yet";
+    const waiting = latest && latest.status === "proposed" ? ` · ${label(latest.legal_status)} proposed, waiting for a check` : "";
+    box.replaceChildren(
+      el("label", {}, "Legal status"),
+      el("div", { class: "detail-input" },
+        el("p", {}, el("strong", { text: said }), waiting),
+        el("p", {}, el("a", { href: `#/doc/${id}/changes` }, el("button", { text: "Status and changes" })), " ",
+          el("span", { class: "muted small", text: "The status and the changes later laws make are researched and recorded there, apart from the Details: saving them never takes an approved text down." }))),
+      el("span"));
+  });
+  return box;
+}
+
+function statusPanel(actId, lead, canEdit, hasChanges = false) {
   const id = encodeURIComponent(actId);
   const box = el("div", { class: "detail-row stacked status-panel", "data-key": "status.legal" }, el("p", { class: "muted", text: "Loading the status…" }));
   const draw = async () => {
@@ -2126,6 +2149,8 @@ function statusPanel(actId, lead, canEdit) {
     if (!result.ok) return box.replaceChildren(el("p", { class: "muted", text: message(result) }));
     const data = result.data;
     app.names = { ...(app.names || {}), ...data.names };
+    lead = lead || (data.leads || {}).status;
+    const later = ((data.leads || {}).relations || {}).value || [];
     const label = (v) => (data.choices.find((c) => c.value === v) || { label: v || "—" }).label;
     const latest = data.latest, checked = data.checked;
     const start = latest && latest.status !== "rejected" ? latest : checked || { legal_status: data.details_copy["status.legal"] || "unknown", as_of: data.details_copy["status.as_of"], note: data.details_copy["status.note"] };
@@ -2158,6 +2183,9 @@ function statusPanel(actId, lead, canEdit) {
       : "no checked status yet."));
     if (latest && latest.status === "proposed") lines.push(el("p", { class: "warn" }, `Proposed by ${operatorName(latest.author)}, ${ago(latest.created_at)}: ${label(latest.legal_status)}. ${mine ? "Another account checks it." : "Check it against its sources, then confirm it unchanged."}`));
     if (lead && lead.evidence) lines.push(el("div", { class: "hint" }, el("span", { text: "Read by machine: " }), el("span", { class: "evidence", text: `“${lead.evidence}”` })));
+    // Later laws the text and the collection name: leads to check, recorded below as changes, never filled in.
+    if (later.length) lines.push(el("div", { class: "hint" }, el("span", { text: "Later laws named by machine: " }),
+      el("span", { text: later.map((l) => `${spaced(l.kind)} ${l.target || l.target_id}`).join("; ") })));
     sized();
     box.replaceChildren(
       el("label", {}, "Legal status"),
@@ -2166,14 +2194,14 @@ function statusPanel(actId, lead, canEdit) {
         el("div", { class: "editor-grid" },
           el("label", { class: "editor-field" }, el("span", { class: "editor-label", text: "Legal status" }), legal),
           el("label", { class: "editor-field" }, el("span", { class: "editor-label", text: "Checked on" }), el("span", { class: "inline" }, asOf, " ", today)),
-          el("label", { class: "editor-field" }, el("span", { class: "editor-label", text: "No later law changes it, as of (optional)" }), none)),
+          el("label", { class: "editor-field" }, el("span", { class: "editor-label", text: hasChanges ? "No further changes found, as of (optional)" : "No later law changes it, as of (optional)" }), none)),
         el("label", { class: "editor-field" }, el("span", { class: "editor-label", text: "Status note" }), note, count),
         el("label", { class: "editor-field" }, el("span", { class: "editor-label", text: "Evidence: the address that says so (optional)" }), url),
         canEdit ? el("p", { class: "editor-actions" },
           el("button", { text: latest && latest.status === "proposed" && mine ? "Save the proposal again" : "Propose this status", on: { click: () => send("proposed") } }),
           canCheck ? el("button", { class: "primary", text: "Confirm as checked", title: ceased ? "A status saying the law has ceased is checked by an approver" : "Confirms the proposal exactly as it stands, in your name", on: { click: () => (unchanged() ? send("checked") : toast("You changed it: propose it again, and another account checks it")) } }) : null,
           canCheck && app.me.roles.includes("approver") ? el("button", { class: "danger", text: "Reject the proposal", on: { click: () => send("rejected") } }) : null) : null,
-        el("p", { class: "muted small", text: `Kept apart from the Details: saving the status never takes an approved text down. ${data.details_copy["status.legal"] ? `The Details keep the status they were confirmed with (${label(data.details_copy["status.legal"])}), for their approval.` : "Once checked, it is copied into the Details when they are next confirmed."}` })),
+        el("p", { class: "muted small", text: `Kept apart from the Details: saving the status never takes an approved text down. ${data.details_copy["status.legal"] ? `The Details keep the status they were confirmed with (${label(data.details_copy["status.legal"])}), for their approval.` : "Once checked, it is copied into the Details when they are next confirmed."} Publishing takes the checked status.` })),
       el("span"));
   };
   draw();
@@ -2407,7 +2435,9 @@ function claimNextPanel({ standalone = false } = {}) {
             documents: claimed.documents,
           });
           const first = (claimed.documents || [])[0];
-          const target = first ? (first.address || `#/doc/${encodeURIComponent(first.id)}`) : `#/doc/${encodeURIComponent(claimed.work_id)}`;
+          // A status task is done on Status and changes; any other starts at the document.
+          const base = first ? (first.address || `#/doc/${encodeURIComponent(first.id)}`) : `#/doc/${encodeURIComponent(claimed.work_id)}`;
+          const target = claimed.task === "status" && first ? `#/doc/${encodeURIComponent(first.id)}/changes` : base;
           toast(`Claimed ${claimed.work_id}`);
           location.hash = target;
         } finally {
@@ -2515,7 +2545,7 @@ function editorialSummary(actId) {
     el("p", { class: "muted", text: "When this law and its provisions came into force, were repealed or suspended (proposed from its text, checked by you), and, for an amending law, the instructions that consolidate the law it amends." }),
     line,
     el("p", {},
-      el("a", { href: `#/doc/${id}/changes` }, el("button", { text: "Changes to this law" })), " ",
+      el("a", { href: `#/doc/${id}/changes` }, el("button", { text: "Status and changes" })), " ",
       el("a", { href: `#/doc/${id}/events` }, el("button", { text: "Legal events" })), " ",
       el("a", { href: `#/doc/${id}/instructions` }, el("button", { text: "Amendment instructions" }))));
 }
@@ -2728,7 +2758,7 @@ async function eventsView(actId) {
         el("p", {},
           canPropose ? el("button", { class: "primary", text: "Propose from the text", on: { click: propose } }) : null, " ",
           canPropose ? el("button", { text: "+ Add an event", on: { click: () => cards.prepend(card(null)) } }) : null, " ",
-          el("a", { href: `#/doc/${id}/changes` }, el("button", { text: "Changes to this law" })), " ",
+          el("a", { href: `#/doc/${id}/changes` }, el("button", { text: "Status and changes" })), " ",
           el("a", { href: `/api/documents/${id}/events/export`, text: `Export the ${reviewed} reviewed event${reviewed === 1 ? "" : "s"} (JSON, for operations.events publish)` }))),
       cards,
       data.events.length ? null : el("p", { class: "muted", text: "No events recorded for this law yet." })),
@@ -2750,9 +2780,18 @@ async function lawChangesView(actId) {
   if (!listing.ok) return main(el("p", { text: message(listing) }));
   const data = listing.data;
   app.names = { ...(app.names || {}), ...data.names };
-  setCrumbs(el("a", { href: "#/", text: "Documents" }), el("a", { href: `#/doc/${id}`, text: doc.data.act.title }), "Changes to this law");
+  setCrumbs(el("a", { href: "#/", text: "Documents" }), el("a", { href: `#/doc/${id}`, text: doc.data.act.title }), "Status and changes");
   const original = sourcePanel(actId, doc.data.pages.map((p) => p.page), doc.data.source || {}, 1);
   const canPropose = app.me.roles.includes("reviewer");
+  const isApprover = app.me.roles.includes("approver");
+  const act = doc.data.act;
+  const judgment = act.type === "judgment" || act.type === "ruling";
+  // Each language version is its own text: "In this text?" is answered for the one open here.
+  const versions = Object.entries(act.versions || {});
+  const switcher = versions.length > 1 ? el("p", { class: "toolbar-line" }, el("span", { class: "muted", text: "Text: " }),
+    ...versions.map(([language, other]) => other === actId
+      ? el("strong", { text: ` ${language} ` })
+      : el("a", { href: `#/doc/${encodeURIComponent(other)}/changes`, text: ` ${language} ` }))) : null;
   const own = Object.fromEntries(data.provisions.map((p) => [p.locator, p]));
   // A provision as a reader cites it: "1. Objectives of the Act", or a part of one as "s. 1(a)".
   const label = new Proxy({}, { get: (_, locator) => {
@@ -2778,6 +2817,21 @@ async function lawChangesView(actId) {
     if (!e.event.change) return "—";
     return IN_TEXT_LABEL[(c.in_texts || {})[data.text_sha256] || "unknown"];
   };
+  // An approver reviews or rejects a proposal here, unchanged, as on Legal events; editing stays there.
+  const decide = async (e, status) => {
+    if (status === "rejected" && !confirm("Reject this change? It stays in the record and is never published.")) return;
+    const result = await api(`/api/documents/${id}/events`, { method: "POST", body: { event_id: e.event_id, expected_revision: e.revision, status, event: e.event, comment: "" } });
+    if (!result.ok) return toast(message(result));
+    toast(status === "reviewed" ? "Reviewed and recorded in your name" : "Rejected");
+    if (location.hash === address) lawChangesView(actId);
+  };
+  const rowActions = (e) => {
+    const open = el("a", { href: `#/doc/${id}/events`, text: "Open", title: "Edit it on the Legal events page" });
+    const mine = app.me && e.author === app.me.email;
+    if (!isApprover || e.status !== "proposed" || mine || e.recorded_on !== data.work) return [open];
+    return [el("button", { class: "small primary", text: "Review", title: "Records you as its reviewer, now, exactly as proposed", on: { click: () => decide(e, "reviewed") } }), " ",
+      el("button", { class: "small danger", text: "Reject", on: { click: () => decide(e, "rejected") } }), " ", open];
+  };
   const filter = el("input", { type: "search", placeholder: "Filter by section, law or change" });
   const stateFilter = el("select", {}, el("option", { value: "", text: "Every state" }), Object.keys(EVENT_STATUS).map((s) => el("option", { value: s, text: s })));
   const table = el("div");
@@ -2801,20 +2855,31 @@ async function lawChangesView(actId) {
             el("td", { text: e.event.date_from || (e.event.conditions ? "on a condition" : "—") }),
             el("td", { text: inTextOf(e) }),
             el("td", {}, pill(tone, word)),
-            el("td", {}, el("a", { href: `#/doc/${id}/events`, text: "Open", title: "Edit or review it on the Legal events page" })));
+            el("td", {}, ...rowActions(e)));
         }))))) : [el("p", { class: "muted", text: changes.length ? "No change matches." : "No changes are recorded for this law yet." })]));
   };
   filter.addEventListener("input", draw);
   stateFilter.addEventListener("change", draw);
   draw();
+  const hasChanges = changes.some((e) => e.status === "reviewed");
   main(el("div", { class: "details-layout" },
     el("div", {},
       el("div", { class: "card" },
-        el("h2", { text: "Changes to this law" }),
-        el("p", { class: "muted", text: "Every change later laws make to this one: which provisions, what kind of change, by which law and section, from when, and whether the text shown already includes it. Enter the changes one amending law makes together below. Agents propose; an approver reviews each on the Legal events page. Reviewed changes are published every night: readers and AI assistants are told of each one beside the words it changes." }),
+        el("h2", { text: "Status and changes" }),
+        switcher,
+        el("p", { class: "toolbar-line" }, el("a", { href: `#/doc/${id}/details` }, el("button", { text: "Details" })), " ",
+          el("a", { href: `#/doc/${id}` }, el("button", { text: "Document" })))),
+      el("div", { class: "card" },
+        el("h3", { text: judgment ? "Status" : "Is it in force?" }),
+        judgment
+          ? el("p", { class: "muted", text: "A judgment is published as decided: its status is not researched and later laws make no changes to it." })
+          : statusPanel(actId, null, canPropose, hasChanges)),
+      judgment ? null : el("div", { class: "card" },
+        el("h3", { text: "Changes to this law" }),
+        el("p", { class: "muted", text: "Every change later laws make to this one: which provisions, what kind of change, by which law and section, from when, and whether the text shown already includes it. Enter the changes one amending law makes together below. Agents propose; an approver reviews each, here or on the Legal events page, where changes are edited. Reviewed changes are published every night: readers and AI assistants are told of each one beside the words it changes." }),
         el("p", { class: "toolbar-line" }, filter, " ", stateFilter, " ", el("a", { href: `#/doc/${id}/events` }, el("button", { text: "Legal events" })))),
-      el("div", { class: "card" }, table),
-      canPropose ? batchForm(data, id, () => { if (location.hash === address) lawChangesView(actId); }) : null),
+      judgment ? null : el("div", { class: "card" }, table),
+      canPropose && !judgment ? batchForm(data, id, () => { if (location.hash === address) lawChangesView(actId); }) : null),
     original.panel));
 }
 
@@ -2840,7 +2905,16 @@ function batchForm(data, id, done) {
     amendingFor = wanted;
     amendingList.replaceChildren();
     if (!wanted) return;
-    const found = await api(`/api/documents/${encodeURIComponent(wanted)}/events`);
+    let found = await api(`/api/documents/${encodeURIComponent(wanted)}/events`);
+    if (!found.ok && found.status === 404) {
+      // A work's id names no document of its own when it has several language versions
+      // (rw-law-001-2024 → rw-law-001-2024-en): one of its documents, in this text's language if it has one.
+      const listing = await api(`/api/documents?q=${encodeURIComponent(wanted)}&limit=20`);
+      const docs = listing.ok ? listing.data.documents.filter((d) => d.id.startsWith(`${wanted}-`)) : [];
+      const here = (data.text_language || "").toLowerCase();
+      const pick = docs.find((d) => (d.language || "") === here) || docs[0];
+      if (pick) found = await api(`/api/documents/${encodeURIComponent(pick.id)}/events`);
+    }
     if (!found.ok || lawId.value.trim() !== wanted) return;
     amendingList.replaceChildren(...found.data.provisions.map((p) => el("option", { value: p.locator, text: [p.label, p.heading].filter(Boolean).join(" ") })));
   });

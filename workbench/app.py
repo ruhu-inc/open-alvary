@@ -2046,7 +2046,9 @@ def create_app(
                     {k: spec[k] for k in ("key", "label", "group", "kind", "choices", "columns")}
                     for spec in (s.as_dict() for s in view["specs"])
                 ],
-                "values": view["values"],
+                # The checked status as publishing takes it, over the Details' copy: on this answer only,
+                # never on the view an approval is bound to (status-and-changes plan, part 2).
+                "values": {**view["values"], **(legal_status.details_copy(store, details_key(act)) or {})},
                 "absent": view["absent"],
             },
             "provenance": {

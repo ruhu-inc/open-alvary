@@ -179,3 +179,17 @@ def test_publishing_goes_on_with_the_details_copy_when_statuses_cannot_be_read(c
 
     assert from_workbench(None, Library(), Store(), "ng") == ([], set())
     assert "Legal statuses not read" in capsys.readouterr().out
+
+
+def test_the_preview_shows_the_checked_status_without_touching_what_an_approval_binds(world):
+    """Status-and-changes plan, part 2: the workbench preview shows the status publishing takes, while the
+    Details (and so any approval's details hash) keep their own copy."""
+    store, _ = world
+    reviewer, approver = signed_in(world, "reviewer@example.org"), signed_in(world, "approver@example.org")
+    before = store.latest_details(ACT)
+    save(reviewer, "proposed", 0, **IN_FORCE)
+    save(approver, "checked", 1, **IN_FORCE)
+    preview = reviewer.get(f"/api/documents/{ACT}/public-preview").json()
+    assert preview["view"]["values"]["status.legal"] == "in_force"
+    assert preview["view"]["values"]["status.note"] == IN_FORCE["note"]
+    assert store.latest_details(ACT) == before  # nothing written to the Details

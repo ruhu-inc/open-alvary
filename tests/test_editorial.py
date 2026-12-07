@@ -508,3 +508,22 @@ def test_an_agent_records_events_and_changes_only_under_the_work_s_claim(world, 
     agent.headers["X-Claim-Token"] = claim.json()["token"]
     assert batch(agent, row).status_code == 200
     assert save_event(agent, {"type": "commenced", "date_from": "2024-06-12"}).status_code == 200
+
+
+def test_an_approver_reviews_a_proposed_change_as_listed(world):
+    """Status and changes (2026-12-07): the page's Review button sends the change exactly as the listing
+    gives it; it is recorded unchanged, its answers for the texts kept."""
+    store, _ = world
+    reviewer = signed_in(world, "reviewer@example.org")
+    assert batch(reviewer, [{"effect": "substituted", "provisions": ["sec_1"]}]).status_code == 200
+    item = next(e for e in listed(reviewer)["events"] if (e["event"].get("change") or {}).get("effect"))
+    approver = signed_in(world, "approver@example.org")
+    body = {"event_id": item["event_id"], "expected_revision": item["revision"], "status": "reviewed",
+            "event": item["event"], "comment": ""}  # fmt: skip
+    done = approver.post(f"/api/documents/{ACT}/events", json=body)
+    assert done.status_code == 200, done.text
+    after = next(e for e in listed(approver)["events"] if e["event_id"] == item["event_id"])
+    assert (
+        after["status"] == "reviewed"
+        and after["event"]["change"]["in_texts"] == item["event"]["change"]["in_texts"]
+    )

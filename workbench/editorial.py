@@ -399,6 +399,7 @@ def install(app: FastAPI, store, library, review) -> None:
             "effects": list(TEXTUAL_EFFECTS),
             "in_this_text": list(IN_THIS_TEXT),
             "text_sha256": text.text_sha256,  # the text "in this text?" was answered against
+            "text_language": act.get("language"),
             "provisions": provisions(text),
             "events": [
                 {**_shown(revisions, "event_id", "event"), "recorded_on": revisions[0]["work"]}
