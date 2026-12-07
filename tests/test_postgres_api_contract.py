@@ -102,6 +102,7 @@ def calls(version, nodes, event_id) -> list[tuple[str, str, str, dict, dict | No
         ("get", "/sources", "/sources", {}, None),
         ("get", "/sources/{source_id}", f"/sources/{WORK}", {}, None),
         ("get", "/sources/{source_id}/relationships", f"/sources/{WORK}/relationships", {}, None),
+        ("get", "/sources/{source_id}/legal-changes", f"/sources/{WORK}/legal-changes", {}, None),
         ("get", "/sources/{source_id}/expressions", f"/sources/{WORK}/expressions", {}, None),
         ("get", "/sources/{source_id}/versions", f"/sources/{WORK}/versions", {}, None),
         ("get", "/versions/{version_id}/text", f"/versions/{text_id}/text", {}, None),
