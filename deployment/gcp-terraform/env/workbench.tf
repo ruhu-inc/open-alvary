@@ -137,6 +137,12 @@ resource "google_sql_database_instance" "review" {
         retained_backups = 7
       }
     }
+
+    # Owner, 2026-12-07: without a window Google restarted it at any hour (19:51 UTC on 7 December, mid-review).
+    maintenance_window {
+      day  = 7 # Sunday, 04:00 UTC, as the main database: after the 01:30 publish run, the 02:00 backup
+      hour = 4 # and the 03:15 daily run
+    }
   }
 
   depends_on = [google_service_networking_connection.services]
