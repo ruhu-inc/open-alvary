@@ -1,0 +1,181 @@
+// "Changes to this law" on the record page (legal-status plan, Phase 2B, 2026-12-07): what later laws did
+// to the words of this law, as reviewers recorded them, and whether the text shown includes each. A law in
+// force may have sections a later law substituted, repealed or amended: the text here is the law as
+// published, so a reader is told which parts may not read as the law now does. The same rows the API and
+// MCP serve (GET /site/v1/sources/{id}/legal-changes).
+import { useMemo, useState } from "react";
+import type { Source } from "./site";
+
+export type ChangeInText = {
+  version_id: string;
+  language: string;
+  content_hash: string;
+  in_this_text: "yes" | "no" | "partly" | "unknown";
+};
+export type LegalChange = {
+  event_id: string;
+  effect: "substituted" | "inserted" | "repealed" | "words_amended" | "renumbered";
+  affected: string;
+  inserted?: string[] | null;
+  insert_after?: string | null;
+  amending_citation?: string | null;
+  amending_provision?: string | null;
+  effective_from?: string | null;
+  precision: "day" | "month" | "year" | "unknown";
+  conditions?: string | null;
+  texts: ChangeInText[];
+  evidence_url?: string | null;
+  note?: string | null;
+  superseded_by?: string | null;
+};
+export type LegalChangePage = { source_id: string; total: number; items: LegalChange[] };
+
+const EFFECT: Record<LegalChange["effect"], string> = {
+  substituted: "Substituted",
+  inserted: "Inserted",
+  repealed: "Repealed",
+  words_amended: "Words amended",
+  renumbered: "Renumbered",
+};
+const IN_TEXT: Record<ChangeInText["in_this_text"], string> = {
+  yes: "Included",
+  no: "Not included",
+  partly: "Partly included",
+  unknown: "Not checked",
+};
+const SHOWN = 10;
+
+function when(c: LegalChange): string {
+  if (!c.effective_from || c.precision === "unknown") return c.conditions ? `When: ${c.conditions}` : "Date not certain";
+  const d = new Date(c.effective_from + "T00:00:00Z");
+  const opts: Intl.DateTimeFormatOptions =
+    c.precision === "year"
+      ? { year: "numeric", timeZone: "UTC" }
+      : c.precision === "month"
+        ? { month: "long", year: "numeric", timeZone: "UTC" }
+        : { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" };
+  return "From " + d.toLocaleDateString("en-GB", opts);
+}
+
+function answer(c: LegalChange, contentHash?: string): ChangeInText["in_this_text"] {
+  return c.texts.find((t) => t.content_hash === contentHash)?.in_this_text ?? "unknown";
+}
+
+const live = (page?: LegalChangePage) => (page?.items ?? []).filter((c) => !c.superseded_by);
+
+/** Above the text: how many later changes it does not include, or may not. */
+export function ChangesBanner({
+  source,
+  changes,
+  contentHash,
+}: {
+  source: Source;
+  changes?: LegalChangePage;
+  contentHash: string;
+}) {
+  const summary = source.changes_summary;
+  if (!summary) return null;
+  const items = live(changes);
+  const missing = changes ? items.filter((c) => answer(c, contentHash) !== "yes").length : summary.not_in_text;
+  if (!missing) return null;
+  return (
+    <p className="changes-banner" role="note">
+      <strong>As published.</strong> {missing} later change{missing === 1 ? "" : "s"} to this law{" "}
+      {missing === 1 ? "is" : "are"} not shown in this text, or may not be. The parts concerned may not read as
+      the law now does: see <a href="#law-changes">Changes to this law</a>.
+    </p>
+  );
+}
+
+/** The table: grouped by the law that makes each change, filtered by part, folded past ten rows. */
+export function LawChanges({ changes, contentHash }: { changes: LegalChangePage; contentHash?: string }) {
+  const [filter, setFilter] = useState("");
+  const [all, setAll] = useState(false);
+  const items = live(changes);
+  const shown = useMemo(() => {
+    const q = filter.trim().toLowerCase();
+    return q ? items.filter((c) => [c.affected, ...(c.inserted ?? [])].join(" ").toLowerCase().includes(q)) : items;
+  }, [items, filter]);
+  const visible = all ? shown : shown.slice(0, SHOWN);
+  const groups: [string, LegalChange[]][] = [];
+  for (const c of visible) {
+    const by = c.amending_citation || "Law not named";
+    const group = groups.find(([name]) => name === by);
+    if (group) group[1].push(c);
+    else groups.push([by, [c]]);
+  }
+  return (
+    <section className="law-changes" id="law-changes" aria-labelledby="law-changes-h">
+      <h2 id="law-changes-h">Changes to this law</h2>
+      <p className="law-changes-intro">
+        What later laws did to its words, as reviewers recorded them. A changed part stays in force; its words
+        here may not be current. None listed for a part doesn't mean it was never amended.
+      </p>
+      {items.length > SHOWN ? (
+        <label className="law-changes-filter">
+          Section{" "}
+          <input
+            type="search"
+            value={filter}
+            placeholder="s. 5"
+            onChange={(e) => setFilter(e.target.value)}
+          />
+        </label>
+      ) : null}
+      <table className="law-changes-table">
+        <thead>
+          <tr>
+            <th scope="col">Part</th>
+            <th scope="col">Change</th>
+            <th scope="col">When</th>
+            <th scope="col">In this text</th>
+          </tr>
+        </thead>
+        {groups.map(([by, rows]) => (
+          <tbody key={by}>
+            <tr className="law-changes-group">
+              <th scope="rowgroup" colSpan={4}>
+                {by}
+              </th>
+            </tr>
+            {rows.map((c) => (
+              <tr key={c.event_id}>
+                <td>
+                  {c.effect === "inserted"
+                    ? `${(c.inserted ?? []).join(", ")} (after ${c.affected})`
+                    : c.affected === "whole"
+                      ? "The whole law"
+                      : c.affected}
+                </td>
+                <td>
+                  {EFFECT[c.effect]}
+                  {c.amending_provision ? ` by ${c.amending_provision}` : ""}
+                  {c.evidence_url ? (
+                    <>
+                      {" · "}
+                      <a href={c.evidence_url} target="_blank" rel="noreferrer">
+                        source
+                      </a>
+                    </>
+                  ) : null}
+                </td>
+                <td>{when(c)}</td>
+                <td>{IN_TEXT[answer(c, contentHash)]}</td>
+              </tr>
+            ))}
+          </tbody>
+        ))}
+      </table>
+      {shown.length > SHOWN && !all ? (
+        <button type="button" className="link-button" onClick={() => setAll(true)}>
+          Show all {shown.length}
+        </button>
+      ) : null}
+      {changes.total > changes.items.length ? (
+        <p className="law-changes-more">
+          {changes.total - changes.items.length} more are listed by the API (Get a record's changes).
+        </p>
+      ) : null}
+    </section>
+  );
+}

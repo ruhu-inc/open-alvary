@@ -780,6 +780,22 @@ def _provision_events(rec: _Recorder, scope, *, announce: bool) -> list[tuple]:
     return states
 
 
+def _cited(conn: Connection, work: str, locators) -> str:
+    """Provisions as their published text cites them ("s. 2", "s. 1(2)"), else their locators."""
+    try:
+        from api.catalogue import LegacyCatalogue
+        from api.repositories import LegacyRepository
+        from retrieval.qualifications import labeller
+
+        service = LegacyCatalogue(LegacyRepository(conn))
+        source, rights = service._require(work)
+        version = next(service._approved(source, rights), None)
+        label = labeller(service._ordered_nodes(version) if version else [], source.document_type)
+        return ", ".join(label(x) for x in locators)
+    except Exception:  # noqa: BLE001 - a summary never fails a publication: the locators stand
+        return ", ".join(locators)
+
+
 def _provision_event(rec: _Recorder, known: dict, event_id: str, event: dict, was) -> dict:
     """Plan the event for a provision event that is new, changed or withdrawn: the next revision of the
     one announced before, when there is one."""
@@ -788,7 +804,9 @@ def _provision_event(rec: _Recorder, known: dict, event_id: str, event: dict, wa
     corrects = (
         (was.change_event_id, was.change_event_revision) if was is not None and was.change_event_id else None
     )
-    what = "the whole work" if event["scope"] == "whole" else ", ".join(event["locators"])
+    what = (
+        "the whole work" if event["scope"] == "whole" else _cited(rec.conn, event["work"], event["locators"])
+    )
     if event["review_state"] == "withdrawn":
         summary = f"The recorded {event['event_type']} of {title} ({what}) was withdrawn."
     elif corrects:

@@ -3992,3 +3992,28 @@ header nav a {
 .report-send:disabled {
   opacity: 0.55;
 }
+
+/* Changes to this law (legal-status plan, Phase 2B): the banner over the text and the table. */
+.changes-banner {
+  margin: 0;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--line);
+  border-left: 3px solid var(--accent);
+  font-size: 14px;
+  color: var(--primary);
+}
+.law-changes { margin-top: 52px; }
+.law-changes h2 { font: 400 26px/1.2 var(--serif); margin: 0 0 8px; }
+.law-changes-intro, .law-changes-more { font-size: 0.9rem; color: var(--muted); margin: 0 0 0.75rem; }
+.law-changes-filter { display: inline-flex; gap: 0.5rem; align-items: center; font-size: 0.9rem; margin-bottom: 0.75rem; }
+.law-changes-filter input { padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; font: inherit; width: 8rem; }
+.law-changes-table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+.law-changes-table th, .law-changes-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.law-changes-table thead th { font-weight: 600; color: var(--muted); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.03em; }
+.law-changes-group th { padding-top: 14px; font-weight: 600; color: var(--primary); }
+.law-changes .link-button { background: none; border: 0; padding: 0; margin-top: 0.5rem; color: var(--accent); cursor: pointer; font: inherit; text-decoration: underline; }
+@media (max-width: 640px) {
+  .law-changes-table thead { display: none; }
+  .law-changes-table tr:not(.law-changes-group) { display: grid; grid-template-columns: 1fr 1fr; padding: 6px 0; border-bottom: 1px solid var(--line); }
+  .law-changes-table tr:not(.law-changes-group) td { border: 0; padding: 2px 8px; }
+}

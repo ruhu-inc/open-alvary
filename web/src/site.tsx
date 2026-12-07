@@ -38,6 +38,8 @@ export type Source = {
   legal_status_detail?: string | null;
   status_as_of?: string | null;
   status_note?: string | null;
+  // What later laws did to its words (Phase 2B): how many changes, the parts they touch, how many no text has.
+  changes_summary?: { total: number; affected: string[]; affected_more: number; not_in_text: number } | null;
   rights_status: string;
   catalogue_note: string | null;
   has_full_text: boolean;

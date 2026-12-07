@@ -441,7 +441,8 @@ class LegacyCatalogue:
             items.append(
                 LegalChangeView(
                     event_id=c.event_id, effect=c.effect,
-                    affected="whole" if c.scope == "whole" and c.effect != "inserted"
+                    affected=label(c.insert_after) if c.effect == "inserted"
+                    else "whole" if c.scope == "whole"
                     else ", ".join(label(x) for x in c.locators),
                     affected_locators=c.locators,
                     inserted=c.inserted if c.effect == "inserted" else None,

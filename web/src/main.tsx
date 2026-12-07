@@ -2,6 +2,7 @@ import React, { useContext, useEffect, useRef, useState } from "react";
 import { ChangesPage } from "./changes";
 import { CurrentLaw, type History } from "./history";
 import { RecordActions, RecordCards, RecordTimeline, TextStatus } from "./record";
+import { ChangesBanner, LawChanges, type LegalChangePage } from "./lawchanges";
 import { RecordReport, ReportProvider, SelectionReport, TextReportHint } from "./report";
 import { createRoot } from "react-dom/client";
 import {
@@ -106,6 +107,7 @@ function useData<T>(path: string) {
     path: "",
   });
   useEffect(() => {
+    if (!path) return; // nothing to read (a part of the page that only some records have)
     const controller = new AbortController();
     set({ path });
     // The website's own data path (MAC-01): anonymous, bounded, never the developer API.
@@ -809,6 +811,10 @@ function Reader({ id }: { id: string }) {
     decision: { reasons: string[] };
   }>("/rights/" + encodeURIComponent(id));
   const history = useData<History>("/sources/" + encodeURIComponent(id) + "/relationships");
+  // What later laws did to its words (Phase 2B): read only for a record that has any.
+  const changes = useData<LegalChangePage>(
+    source.data?.changes_summary ? "/sources/" + encodeURIComponent(id) + "/legal-changes" : "",
+  );
   // The text being read: one language at a time, fetched one at a time, laid out from its structure.
   const text = useReading(id);
   const reading = text.reading;
@@ -879,6 +885,11 @@ function Reader({ id }: { id: string }) {
                     {reading.line}
                   </p>
                 ) : null}
+                <ChangesBanner
+                  source={s}
+                  changes={changes.data}
+                  contentHash={reading.version.content_hash}
+                />
                 <TextLanguages reading={reading} />
                 <TextLanguageStatement reading={reading} />
                 <PublishedText reading={reading} />
@@ -890,6 +901,9 @@ function Reader({ id }: { id: string }) {
             ) : (
               <TextProblem state={text.state} official={s.canonical_url} retry={text.retry} />
             )}
+            {changes.data?.items.length ? (
+              <LawChanges changes={changes.data} contentHash={reading?.version.content_hash} />
+            ) : null}
             <RecordTimeline source={s} history={history.data} />
           </div>
           <aside>

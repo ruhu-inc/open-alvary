@@ -517,6 +517,16 @@ def create_site_app(
             "enables_total": enabled.total,
         }
 
+    @app.get("/sources/{source_id}/legal-changes")
+    def legal_changes(source_id: str, request: Request):
+        """The record page's "Changes to this law": what later laws did to its words (Phase 2B), the
+        first hundred, newest first."""
+        _only(request)
+        with catalogue() as service:
+            return service.legal_changes(source_id, limit=100).model_dump(
+                mode="json", exclude={"next_cursor"}
+            )
+
     @app.get("/rights/{source_id}")
     def rights(source_id: str, request: Request):
         _only(request)

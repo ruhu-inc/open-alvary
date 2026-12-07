@@ -163,7 +163,8 @@ def unapplied(
             {
                 "event_id": change.event_id,
                 "effect": change.effect,
-                "affected": ", ".join(label(x) for x in change.locators) if change.scope != "whole" else "whole",
+                "affected": label(change.insert_after) if change.effect == "inserted"
+                else ", ".join(label(x) for x in change.locators) if change.scope != "whole" else "whole",
                 "affected_locators": list(change.locators),
                 **({"inserted": list(change.inserted), "insert_after": change.insert_after}
                    if change.effect == "inserted" else {}),
