@@ -1050,6 +1050,10 @@ def create_app(
                 "rights_basis": manifest.get("rights_basis", ""),
             },
             "component": {**now["component"], "display_label": own_label},
+            # The record's family as the Details have it (a gazette, a judgment, a law): what Status and
+            # changes shows follows it, not the catalogue's type.
+            "family": (now.get("view") or {}).get("family"),
+            "document_type": (now.get("view") or {}).get("kind"),
             "work_components": siblings,
             "standing": standing(act, now["record"]),
             "readers": {"primary": reading["primary"], "checks": reading["checks"]},

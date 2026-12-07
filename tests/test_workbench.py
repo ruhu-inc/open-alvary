@@ -535,6 +535,24 @@ def test_a_judgment_gets_the_case_fields_and_a_record_that_validates(world):
     assert "step:passed:senate.date" not in fields  # Nigeria's law-making steps are for Acts
 
 
+def test_a_document_says_its_family_and_kind_as_its_details_have_them(world):
+    """Status and changes follows the record's family and kind (a judgment, a gazette issue, a compilation or a
+    press release has no status of its own to record), not the catalogue's type."""
+    reviewer = signed_in(world, "reviewer@example.org")
+    before = reviewer.get(f"/api/documents/{ACT}").json()
+    assert before["family"] == "legislation"
+    reviewer.post(
+        f"/api/documents/{ACT}/details",
+        json={
+            "expected_revision": 0,
+            "status": "draft",
+            "details": {"identity.family": "official_document", "identity.type": "press_release"},
+        },
+    )
+    after = reviewer.get(f"/api/documents/{ACT}").json()
+    assert (after["family"], after["document_type"]) == ("official_document", "press_release")
+
+
 def test_details_are_suggested_from_the_gazette_the_certificate_and_the_assent():
     page = {
         "page": 1,

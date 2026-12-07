@@ -866,7 +866,10 @@ function claimBanner(actId, serverClaim, redraw, options = {}) {
   const roles = (app.me && app.me.roles) || [];
   const state = resolveClaimState(actId, serverClaim);
   if (!state) {
-    if (claimsMode() !== "enforce" || approved || !roles.includes("reviewer")) return null;
+    // An approved work is offered to agent accounts only, for its status (people take a claim on their
+    // first save, and an approved document's own banner stayed empty for them before).
+    const agent = Boolean(app.me && app.me.agent);
+    if (claimsMode() !== "enforce" || (approved && !agent) || !roles.includes("reviewer")) return null;
     const targetWorkId = workId || actId;
     const banner = el("div", { class: "claim-banner unclaimed" });
     const existingLabel = getTabLabel();
@@ -882,8 +885,10 @@ function claimBanner(actId, serverClaim, redraw, options = {}) {
     });
     // "status" for legal status research or a Details-only fix: releasing a "review" claim as done draws
     // audit pages in the claimant's name, so claim for review only when the pages are being reviewed.
+    // An approved work is claimed for its status only: a status and its changes are outside the approval,
+    // and the server refuses any other task on it (claim_named_work).
     const taskSelect = el("select", { name: "task", class: "claim-task-select", "aria-label": "Task" },
-      el("option", { value: "review", text: "review — pages and printed details" }),
+      approved ? null : el("option", { value: "review", text: "review — pages and printed details" }),
       el("option", { value: "status", text: "status — legal status research" }));
     const claimBtn = el("button", { class: "small primary", text: "Claim this work", on: { click: async () => {
       const label = labelInput ? setTabLabel(labelInput.value) : getTabLabel();
@@ -934,7 +939,7 @@ function claimBanner(actId, serverClaim, redraw, options = {}) {
       }
     } } });
     banner.append(el("div", { class: "claim-line" },
-      el("span", { text: "This work is unclaimed." }),
+      el("span", { text: approved ? "This work is approved and unclaimed: it may be claimed for its legal status and changes only." : "This work is unclaimed." }),
       el("span", { class: "claim-controls" },
         labelInput || el("span", { class: "muted claim-label-shown", text: `Label: ${existingLabel}` }),
         taskSelect, claimBtn),
@@ -2801,7 +2806,15 @@ async function lawChangesView(actId) {
   const canPropose = app.me.roles.includes("reviewer");
   const isApprover = app.me.roles.includes("approver");
   const act = doc.data.act;
-  const judgment = act.type === "judgment" || act.type === "ruling";
+  // What the record is, as its Details have it: a judgment is published as decided, and a gazette issue, a
+  // compilation (laws taken from their own copies) or a press release (evidence, never law) has no status or
+  // changes of its own; guidance or a policy can still be withdrawn. The catalogue's type is the fallback
+  // for a document whose family is not known.
+  const family = doc.data.family || (["judgment", "ruling"].includes(act.type) ? "judgment" : null);
+  const kind = doc.data.document_type || act.type;
+  const judgment = family === "judgment";
+  const notLaw = family === "gazette" || (family === "official_document" && ["compilation", "press_release"].includes(kind));
+  const noStatus = judgment || notLaw;
   // Each language version is its own text: "In this text?" is answered for the one open here.
   const versions = Object.entries(act.versions || {});
   const switcher = versions.length > 1 ? el("p", { class: "toolbar-line" }, el("span", { class: "muted", text: "Text: " }),
@@ -2888,16 +2901,22 @@ async function lawChangesView(actId) {
         el("p", { class: "toolbar-line" }, el("a", { href: `#/doc/${id}/details` }, el("button", { text: "Details" })), " ",
           el("a", { href: `#/doc/${id}` }, el("button", { text: "Document" })))),
       el("div", { class: "card" },
-        el("h3", { text: judgment ? "Status" : "Is it in force?" }),
+        el("h3", { text: noStatus ? "Status" : "Is it in force?" }),
         judgment
           ? el("p", { class: "muted", text: "A judgment is published as decided: its status is not researched and later laws make no changes to it." })
-          : statusPanel(actId, null, canPropose, hasChanges)),
-      judgment ? null : el("div", { class: "card" },
+          : notLaw
+            ? el("p", { class: "muted", text: family === "gazette"
+              ? "A gazette issue is not a law: its status is not researched. The laws it prints have their own status, on their own records."
+              : kind === "compilation"
+                ? "A compilation is not published as one text: the laws it binds together have their own status, on their own records."
+                : "A press release is evidence, not law: its status is not researched. Cite it on the status of the law it announces." })
+            : statusPanel(actId, null, canPropose, hasChanges)),
+      noStatus ? null : el("div", { class: "card" },
         el("h3", { text: "Changes to this law" }),
         el("p", { class: "muted", text: "Every change later laws make to this one: which provisions, what kind of change, by which law and section, from when, and whether the text shown already includes it. Enter the changes one amending law makes together below. Agents propose; an approver reviews each, here or on the Legal events page, where changes are edited. Reviewed changes are published every night: readers and AI assistants are told of each one beside the words it changes." }),
         el("p", { class: "toolbar-line" }, filter, " ", stateFilter, " ", el("a", { href: `#/doc/${id}/events` }, el("button", { text: "Legal events" })))),
-      judgment ? null : el("div", { class: "card" }, table),
-      canPropose && !judgment ? batchForm(data, id, () => { if (location.hash === address) lawChangesView(actId); }) : null),
+      noStatus ? null : el("div", { class: "card" }, table),
+      canPropose && !noStatus ? batchForm(data, id, () => { if (location.hash === address) lawChangesView(actId); }) : null),
     original.panel));
 }
 

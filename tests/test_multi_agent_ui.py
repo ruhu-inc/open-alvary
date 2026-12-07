@@ -910,12 +910,34 @@ def test_unclaimed_work_claim_this_work_button_and_guards():
 (async () => {
   sandbox.app.csrf = "c";
 
-  // Hidden when claims is "warn", when approved, or when user is not a reviewer.
+  // Hidden when claims is "warn", when a person opens an approved work, or when user is not a reviewer.
   sandbox.app.me = { email: "claude@example.org", roles: ["reviewer"], claims: "warn", agent: true };
   const warnBanner = sandbox.claimBanner("rw-1-en", null, null, { workId: "rw-1", approved: false });
 
-  sandbox.app.me = { email: "claude@example.org", roles: ["reviewer"], claims: "enforce", agent: true };
+  sandbox.app.me = { email: "ada@example.org", roles: ["reviewer", "approver"], claims: "enforce", agent: false };
   const approvedBanner = sandbox.claimBanner("rw-1-en", null, null, { workId: "rw-1", approved: true });
+
+  // An agent account on an approved work: offered for its status only (a status and its changes are
+  // outside the approval; the server refuses any other task on it).
+  sandbox.app.me = { email: "claude@example.org", roles: ["reviewer"], claims: "enforce", agent: true };
+  sandbox.sessionStorage.clear();
+  sandbox.setTabLabel("claude-m1-09");
+  const approvedAgentBanner = sandbox.claimBanner("rw-1-en", null, null, { workId: "rw-1", approved: true });
+  const approvedTask = approvedAgentBanner.findInputs().find((i) => i.attrs.name === "task");
+  const approvedTaskOptions = approvedTask.children.map((o) => o.value || o.attrs.value);
+  const approvedText = approvedAgentBanner.allText();
+  fetchCalls.length = 0;
+  fetchHandler = async () => ({ ok: true, status: 200, json: async () => ({
+    work_id: "rw-1", task: "status", label: "claude-m1-09", token: "tok-status-1",
+    expires_at: "2026-11-20T16:00:00Z", documents: [{ id: "rw-1-en" }],
+  }) });
+  approvedTask.value = approvedTaskOptions[0];
+  await approvedAgentBanner.findButtons().find((b) => b.textContent === "Claim this work").listeners.click[0]();
+  const approvedCall = { path: fetchCalls[0].path, body: JSON.parse(fetchCalls[0].options.body) };
+  const approvedWent = sandbox.location.hash;
+  sandbox.removeClaimTokensForWork("rw-1");
+  sandbox.sessionStorage.clear();
+  sandbox.location.hash = "";
 
   sandbox.app.me = { email: "boss@example.org", roles: ["approver"], claims: "enforce", agent: false };
   const nonReviewerBanner = sandbox.claimBanner("rw-1-en", null, null, { workId: "rw-1", approved: false });
@@ -971,6 +993,10 @@ def test_unclaimed_work_claim_this_work_button_and_guards():
   console.log(JSON.stringify({
     warnBanner: warnBanner === null,
     approvedBanner: approvedBanner === null,
+    approvedTaskOptions,
+    approvedText,
+    approvedCall,
+    approvedWent,
     nonReviewerBanner: nonReviewerBanner === null,
     hasLabelInput1: Boolean(labelInput1),
     blankClickText,
@@ -992,6 +1018,13 @@ def test_unclaimed_work_claim_this_work_button_and_guards():
     )
     assert result["warnBanner"] is True
     assert result["approvedBanner"] is True
+    assert result["approvedTaskOptions"] == ["status"]
+    assert "approved and unclaimed" in result["approvedText"]
+    assert result["approvedCall"] == {
+        "path": "/api/claims/rw-1",
+        "body": {"label": "claude-m1-09", "task": "status"},
+    }
+    assert result["approvedWent"] == "#/doc/rw-1-en/changes"
     assert result["nonReviewerBanner"] is True
     assert result["hasLabelInput1"] is True
     assert "Enter your label" in result["blankClickText"]
