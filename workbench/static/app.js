@@ -2213,13 +2213,20 @@ const LONG_ROWS = { "status.note": 8, "text.summary.text": 4 };
 const LONG_LIMIT = { "status.note": 4000 };
 const STATUS_NOTE_PLACEHOLDER = "What you checked and what each source said, with dates (the official list, the Gazette, later laws), and how far the search reached. Published as written. The sections later laws change go on Status and changes, one row each, not here; if a law amends it and you don't know which sections yet, say so.";
 
+const LATER_KINDS = new Set(["amended_by", "repealed_by", "superseded_by", "commenced_by"]);
+
 function relationsEditor(standard, links, onChange, related = {}) {
   const box = el("div", { class: "relations" });
   const draw = () => {
     box.replaceChildren(
       ...links.map((link, i) => {
-        const kind = el("select", { "aria-label": "How the two documents are related", on: { change: () => { link.kind = kind.value; onChange(links); } } }, standard.relations.map((r) => el("option", { value: r.value, text: r.label })));
+        // A later law that changed this one is recorded on Status and changes, outside the approval: in the
+        // Details it would put an approved law's approval out of date (status-and-changes plan, part 2).
+        const later = el("p", { class: "warn small" });
+        const warnLater = () => { later.textContent = LATER_KINDS.has(kind.value) ? "A later law that amends, repeals, replaces or commences this one: record its changes on Status and changes instead. In the Details of an approved law it puts the approval out of date." : ""; };
+        const kind = el("select", { "aria-label": "How the two documents are related", on: { change: () => { link.kind = kind.value; warnLater(); onChange(links); } } }, standard.relations.map((r) => el("option", { value: r.value, text: r.label })));
         kind.value = link.kind;
+        warnLater();
         const target = el("input", { type: "text", class: "target", placeholder: "Title or citation of the other law", "aria-label": "Title or citation of the other law", value: link.target || "", on: { input: () => { link.target = target.value; onChange(links); } } });
         const id = el("input", { type: "text", class: "id", placeholder: "Catalogue id, if known", "aria-label": "Catalogue id of the other law, if known", title: "The other document's id in the catalogue. Leave it empty if you do not have it: a title does not go here.", value: link.target_id || "", on: { input: () => { if (id.value) link.target_id = id.value; else delete link.target_id; onChange(links); } } });
         const noteCount = el("span", { class: "muted small", text: `${(link.note || "").length} / 300` });
@@ -2234,6 +2241,7 @@ function relationsEditor(standard, links, onChange, related = {}) {
         return el("div", { class: "relation" },
           el("div", { class: "relation-line" }, kind, target),
           el("div", { class: "relation-line relation-note" }, note, noteCount),
+          later,
           el("div", { class: "relation-line" }, id,
             el("span", { class: "relation-actions" },
               other ? el("a", { href: `#/doc/${encodeURIComponent(other)}/details`, text: "Open", title: "Open the other law's details" }) : null,
