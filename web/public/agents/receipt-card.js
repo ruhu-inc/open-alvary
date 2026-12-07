@@ -45,7 +45,9 @@ const GREY_STATUSES = new Set([
 
 export function lookForStatus(status) {
   if (status === "matches") return "green";
-  if (status === "words_found" || status === "words_found_with_omissions") return "amber";
+  // Found as published, but a later law changed these words (oa-receipt-2): never green.
+  if (status === "words_found" || status === "words_found_with_omissions" || status === "matches_as_published")
+    return "amber";
   if (status === "wording_differs" || status === "not_in_force" || status === "does_not_bind") return "red";
   if (status === "located") return "neutral";
   return "grey";
@@ -80,6 +82,8 @@ export function bandHeadlineForReceipt(receipt) {
   switch (status) {
     case "matches":
       return "Quoted words found";
+    case "matches_as_published":
+      return "Quoted words found as published · a later law changed them";
     case "words_found":
       return "Quoted words found · status not confirmed";
     case "words_found_with_omissions":

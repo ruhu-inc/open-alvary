@@ -2,7 +2,7 @@
   {
     "name": "check_claim",
     "title": "Check a legal claim and issue a signed receipt",
-    "description": "Preview (may change): deterministically checks exact quoted words only against a named part of a text Open Alvary publishes and what Open Alvary's record lists about its status on a date (and whether it is recorded as binding in a jurisdiction), returning a publisher-signed oa-receipt-1 receipt beside the claim. Does not judge paraphrases and gives no legal advice.",
+    "description": "Preview (may change): deterministically checks exact quoted words only against a named part of a text Open Alvary publishes and what Open Alvary's record lists about its status on a date (and whether it is recorded as binding in a jurisdiction), returning a publisher-signed oa-receipt-1 receipt (oa-receipt-2, status matches_as_published, where a later law changed the words checked) beside the claim. Does not judge paraphrases and gives no legal advice.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -61,11 +61,14 @@
       "$defs": {
         "Receipt": {
           "additionalProperties": true,
-          "description": "Signed deterministic verification receipt (oa-receipt-1).",
+          "description": "Signed deterministic verification receipt: oa-receipt-1, or oa-receipt-2 when the part checked\ncarries later changes its text may not include (legal-status plan, Phase 2B; DAT-08: a new major\nversion, so a verifier of oa-receipt-1 never reads such a receipt as current wording).",
           "properties": {
             "schema_version": {
-              "const": "oa-receipt-1",
               "default": "oa-receipt-1",
+              "enum": [
+                "oa-receipt-1",
+                "oa-receipt-2"
+              ],
               "title": "Schema Version",
               "type": "string"
             },
@@ -139,6 +142,7 @@
                 "located",
                 "words_found_with_omissions",
                 "matches",
+                "matches_as_published",
                 "words_found"
               ],
               "title": "Status",
@@ -471,6 +475,33 @@
               ],
               "default": null,
               "title": "Newer Text"
+            },
+            "qualifications": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/ReceiptQualification"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Qualifications"
+            },
+            "qualifications_total": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Qualifications Total"
             }
           },
           "title": "ReceiptFindings",
@@ -612,6 +643,103 @@
             "official_url"
           ],
           "title": "ReceiptPart",
+          "type": "object"
+        },
+        "ReceiptQualification": {
+          "additionalProperties": true,
+          "description": "A reviewed later change to the checked part's words that the text checked may not include\n(oa-receipt-2): the words found are the words as published, not necessarily the law's words now.",
+          "properties": {
+            "event_id": {
+              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
+              "title": "Event Id",
+              "type": "string"
+            },
+            "effect": {
+              "enum": [
+                "substituted",
+                "inserted",
+                "repealed",
+                "words_amended",
+                "renumbered"
+              ],
+              "title": "Effect",
+              "type": "string"
+            },
+            "affected": {
+              "title": "Affected",
+              "type": "string"
+            },
+            "amending_citation": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Amending Citation"
+            },
+            "amending_provision": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Amending Provision"
+            },
+            "effective_from": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Effective From"
+            },
+            "timing": {
+              "enum": [
+                "in_effect",
+                "prospective",
+                "uncertain"
+              ],
+              "title": "Timing",
+              "type": "string"
+            },
+            "in_this_text": {
+              "enum": [
+                "no",
+                "partly",
+                "unknown",
+                "yes"
+              ],
+              "title": "In This Text",
+              "type": "string"
+            },
+            "statement": {
+              "minLength": 1,
+              "title": "Statement",
+              "type": "string"
+            }
+          },
+          "required": [
+            "event_id",
+            "effect",
+            "affected",
+            "timing",
+            "in_this_text",
+            "statement"
+          ],
+          "title": "ReceiptQualification",
           "type": "object"
         }
       },

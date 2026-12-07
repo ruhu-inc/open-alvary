@@ -148,7 +148,10 @@ def verify_receipt(
     claim: dict | None = None,
     now: datetime | None = None,
 ) -> dict:
-    """Verify an oa-receipt-1 receipt against a JWKS document and optional claim.
+    """Verify an oa-receipt-1 or oa-receipt-2 receipt against a JWKS document and optional claim. An
+    oa-receipt-2 names the later changes to the checked words it is about (findings.qualifications) and is
+    never "matches"; an oa-receipt-1 names none (legal-status plan, Phase 2B), as the browser verifier
+    (clients/receipt/receipt.js) checks.
 
     Always returns ``{"ok": bool, "status": str | None, "reason": str | None, "age_days": int | None}``.
     """
@@ -156,6 +159,16 @@ def verify_receipt(
         return {"ok": False, "status": None, "reason": "invalid_receipt", "age_days": None}
 
     status = receipt.get("status") if isinstance(receipt.get("status"), str) else None
+    if receipt.get("schema_version") not in ("oa-receipt-1", "oa-receipt-2"):
+        return {"ok": False, "status": status, "reason": "unsupported_version", "age_days": None}
+    findings = receipt.get("findings") if isinstance(receipt.get("findings"), dict) else {}
+    qualified = isinstance(findings.get("qualifications"), list) and bool(findings["qualifications"])
+    if (
+        (receipt.get("schema_version") == "oa-receipt-2") != qualified
+        or (status == "matches_as_published" and not qualified)
+        or (status == "matches" and qualified)
+    ):
+        return {"ok": False, "status": status, "reason": "malformed_receipt", "age_days": None}
     issued_at = _parse_iso_dt(receipt.get("issued_at"))
     if issued_at is None:
         return {"ok": False, "status": status, "reason": "invalid_issued_at", "age_days": None}

@@ -1362,6 +1362,9 @@ RECEIPT_STATUS = Literal[
     "located",
     "words_found_with_omissions",
     "matches",
+    # oa-receipt-2 (legal-status plan, Phase 2B): the quoted words are in the part as published and the
+    # part is in force, but a reviewed later change to its words may not be in this text.
+    "matches_as_published",
     "words_found",
 ]
 
@@ -1439,6 +1442,21 @@ class ReceiptApplicability(WireModel):
     relation: APPLICABILITY
 
 
+class ReceiptQualification(WireModel):
+    """A reviewed later change to the checked part's words that the text checked may not include
+    (oa-receipt-2): the words found are the words as published, not necessarily the law's words now."""
+
+    event_id: ID
+    effect: Literal["substituted", "inserted", "repealed", "words_amended", "renumbered"]
+    affected: str
+    amending_citation: str | None = None
+    amending_provision: str | None = None
+    effective_from: date | None = None
+    timing: Literal["in_effect", "prospective", "uncertain"]
+    in_this_text: Literal["no", "partly", "unknown", "yes"]
+    statement: Nonempty
+
+
 class ReceiptFindings(WireModel):
     """Deterministic findings of a Law check: quote match, published words, currentness, applicability."""
 
@@ -1451,12 +1469,18 @@ class ReceiptFindings(WireModel):
     currentness: ReceiptCurrentness | None = None
     applicability: ReceiptApplicability | None = None
     newer_text: dict[str, str | bool | None] | None = None
+    # oa-receipt-2 only: later changes to the part's words the text may not include, newest first (at most
+    # five), and how many there are.
+    qualifications: tuple[ReceiptQualification, ...] | None = Field(**OMIT)
+    qualifications_total: int | None = Field(**OMIT)
 
 
 class Receipt(WireModel):
-    """Signed deterministic verification receipt (oa-receipt-1)."""
+    """Signed deterministic verification receipt: oa-receipt-1, or oa-receipt-2 when the part checked
+    carries later changes its text may not include (legal-status plan, Phase 2B; DAT-08: a new major
+    version, so a verifier of oa-receipt-1 never reads such a receipt as current wording)."""
 
-    schema_version: Literal["oa-receipt-1"] = "oa-receipt-1"
+    schema_version: Literal["oa-receipt-1", "oa-receipt-2"] = "oa-receipt-1"
     receipt_id: Nonempty
     issued_at: Nonempty
     key: ReceiptKey

@@ -280,7 +280,12 @@ class TurnStopped extends Error {}
 class TurnTimedOut extends Error {}
 
 function isFoundStatus(status) {
-  return status === "matches" || status === "words_found" || status === "words_found_with_omissions";
+  return (
+    status === "matches" ||
+    status === "matches_as_published" ||
+    status === "words_found" ||
+    status === "words_found_with_omissions"
+  );
 }
 
 function shortenWords(text, max) {

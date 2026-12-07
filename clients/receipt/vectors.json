@@ -38,6 +38,18 @@
         "valid_from": "2026-09-01T00:00:00Z",
         "valid_to": null,
         "revoked_at": "2026-12-15T00:00:00Z"
+      },
+      {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "NUfL5QxXzJFpRd6hm6K0Pk9Yh0WTF7HDZWdnqUvZJVQ",
+        "y": "eDEPKa2WN6LEQDUyR8stzJUo1MOU8iJl_GbXeBJEte8",
+        "use": "sig",
+        "alg": "ES256",
+        "kid": "oa-receipt-vectors-v2",
+        "valid_from": "2026-12-01T00:00:00Z",
+        "valid_to": null,
+        "revoked_at": null
       }
     ]
   },
@@ -457,6 +469,173 @@
         "ok": false,
         "status": null,
         "reason": "claim_digest_mismatch"
+      }
+    },
+    {
+      "name": "valid_matches_as_published",
+      "description": "oa-receipt-2: the words are in the part as published; a later change to them may not be in this text",
+      "claim": {
+        "citation": "Freedom of Information Act 2011, s. 1(1)",
+        "quote": "Notwithstanding anything contained in any other Act, law or regulation, the right of any person to access or request information",
+        "jurisdiction": "ng",
+        "language": "en"
+      },
+      "receipt": {
+        "schema_version": "oa-receipt-2",
+        "receipt_id": "rcp_01JDVECTOR0000000000000201",
+        "issued_at": "2027-01-05T10:22:31Z",
+        "key": {
+          "alg": "ES256",
+          "kid": "oa-receipt-vectors-v2"
+        },
+        "mechanism": {
+          "name": "oa-verify",
+          "version": "1.0"
+        },
+        "dataset": "ep1-rev42",
+        "claim": {
+          "digest": "420ef9293638725bb5906c7ceb3117004bcae5fae9d4d9d019c0e263a05997a5",
+          "assessed_at": "2027-01-05",
+          "date_sent": false,
+          "jurisdiction": "ng"
+        },
+        "part": {
+          "source_id": "ng-foi-act-2011",
+          "title": "Freedom of Information Act 2011",
+          "version_id": "ver_foi_2011_en_1",
+          "anchor_id": "ng-foi-act-2011:s1-1",
+          "pinpoint": "s. 1(1)",
+          "language": "en",
+          "span_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "record_url": "https://open.alvary.ai/sources/ng-foi-act-2011",
+          "official_url": "https://placng.org/i/documents/freedom-of-information-act-2011/"
+        },
+        "nearest": null,
+        "alternatives": [],
+        "findings": {
+          "quote": "exact",
+          "matched_text": "Notwithstanding anything contained in any other Act, law or regulation, the right of any person to access or request information",
+          "opening_text": null,
+          "context_before": "1. (1) ",
+          "context_after": ", whether or not contained in any written form, which is in the custody or possession of any public official, agency or institution howsoever described, is established.",
+          "omitted": [],
+          "currentness": {
+            "state": "in_force",
+            "basis": "provision",
+            "assessed_at": "2027-01-05"
+          },
+          "applicability": {
+            "binds": "bound",
+            "relation": "national"
+          },
+          "newer_text": null,
+          "qualifications": [
+            {
+              "event_id": "evt_6f1d2c3a-1b2c-4d3e-8f40-5a6b7c8d9e0f",
+              "effect": "substituted",
+              "affected": "s. 1(1)",
+              "amending_citation": "Freedom of Information (Amendment) Act 2026",
+              "amending_provision": "s. 2",
+              "effective_from": "2026-09-01",
+              "timing": "in_effect",
+              "in_this_text": "no",
+              "statement": "S. 1(1) was substituted by Freedom of Information (Amendment) Act 2026, s. 2, from 1 September 2026; this text does not include the change."
+            }
+          ],
+          "qualifications_total": 1
+        },
+        "status": "matches_as_published",
+        "statement": "The quoted words are in s. 1(1) of Freedom of Information Act 2011 as published, in the text Open Alvary publishes from the official source linked here. Open Alvary's record lists this provision as in force on 2027-01-05, from reviewed legal events. These words may not be the law's words now: S. 1(1) was substituted by Freedom of Information (Amendment) Act 2026, s. 2, from 1 September 2026; this text does not include the change. This describes a published text; it is not legal advice.",
+        "signature": "ekO7IO66fuY4P4n_hRGDF-aXJZS6zux8H6Vh7Qv7vFC-YhxlzI5S9sfEaC13DCTrMBzut1Z_g5dh45CmRHAC-Q"
+      },
+      "expected": {
+        "ok": true,
+        "status": "matches_as_published",
+        "reason": null,
+        "ageDays": 5
+      }
+    },
+    {
+      "name": "v2_claiming_matches_fails",
+      "description": "A signed oa-receipt-2 naming later changes may never say the words match the law now",
+      "claim": {
+        "citation": "Freedom of Information Act 2011, s. 1(1)",
+        "quote": "Notwithstanding anything contained in any other Act, law or regulation, the right of any person to access or request information",
+        "jurisdiction": "ng",
+        "language": "en"
+      },
+      "receipt": {
+        "schema_version": "oa-receipt-2",
+        "receipt_id": "rcp_01JDVECTOR0000000000000202",
+        "issued_at": "2027-01-05T10:22:31Z",
+        "key": {
+          "alg": "ES256",
+          "kid": "oa-receipt-vectors-v2"
+        },
+        "mechanism": {
+          "name": "oa-verify",
+          "version": "1.0"
+        },
+        "dataset": "ep1-rev42",
+        "claim": {
+          "digest": "420ef9293638725bb5906c7ceb3117004bcae5fae9d4d9d019c0e263a05997a5",
+          "assessed_at": "2027-01-05",
+          "date_sent": false,
+          "jurisdiction": "ng"
+        },
+        "part": {
+          "source_id": "ng-foi-act-2011",
+          "title": "Freedom of Information Act 2011",
+          "version_id": "ver_foi_2011_en_1",
+          "anchor_id": "ng-foi-act-2011:s1-1",
+          "pinpoint": "s. 1(1)",
+          "language": "en",
+          "span_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "record_url": "https://open.alvary.ai/sources/ng-foi-act-2011",
+          "official_url": "https://placng.org/i/documents/freedom-of-information-act-2011/"
+        },
+        "nearest": null,
+        "alternatives": [],
+        "findings": {
+          "quote": "exact",
+          "matched_text": "Notwithstanding anything contained in any other Act, law or regulation, the right of any person to access or request information",
+          "opening_text": null,
+          "context_before": "1. (1) ",
+          "context_after": ", whether or not contained in any written form, which is in the custody or possession of any public official, agency or institution howsoever described, is established.",
+          "omitted": [],
+          "currentness": {
+            "state": "in_force",
+            "basis": "provision",
+            "assessed_at": "2027-01-05"
+          },
+          "applicability": {
+            "binds": "bound",
+            "relation": "national"
+          },
+          "newer_text": null,
+          "qualifications": [
+            {
+              "event_id": "evt_6f1d2c3a-1b2c-4d3e-8f40-5a6b7c8d9e0f",
+              "effect": "substituted",
+              "affected": "s. 1(1)",
+              "amending_citation": "Freedom of Information (Amendment) Act 2026",
+              "amending_provision": "s. 2",
+              "effective_from": "2026-09-01",
+              "timing": "in_effect",
+              "in_this_text": "no",
+              "statement": "S. 1(1) was substituted by Freedom of Information (Amendment) Act 2026, s. 2, from 1 September 2026; this text does not include the change."
+            }
+          ],
+          "qualifications_total": 1
+        },
+        "status": "matches",
+        "statement": "The quoted words are in s. 1(1) of Freedom of Information Act 2011 as published, in the text Open Alvary publishes from the official source linked here. Open Alvary's record lists this provision as in force on 2027-01-05, from reviewed legal events. These words may not be the law's words now: S. 1(1) was substituted by Freedom of Information (Amendment) Act 2026, s. 2, from 1 September 2026; this text does not include the change. This describes a published text; it is not legal advice.",
+        "signature": "-n05_3sVDJq_zaDvNtYS_MHJknWr2PGEDtq9bA6aOfyZmx72U7r7srp_QUq-H2tNbvJE6lummjiTjjNb19HaAg"
+      },
+      "expected": {
+        "ok": false,
+        "status": null,
+        "reason": "malformed_receipt"
       }
     }
   ]

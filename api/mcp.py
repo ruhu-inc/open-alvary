@@ -105,8 +105,9 @@ TOOLS = [
         "title": "Check a legal claim and issue a signed receipt",
         "description": "Preview (may change): deterministically checks exact quoted words only against a named "
         "part of a text Open Alvary publishes and what Open Alvary's record lists about its status on a date "
-        "(and whether it is recorded as binding in a jurisdiction), returning a publisher-signed oa-receipt-1 "
-        "receipt beside the claim. Does not judge paraphrases and gives no legal advice.",
+        "(and whether it is recorded as binding in a jurisdiction), returning a publisher-signed oa-receipt-1 receipt (oa-receipt-2, status matches_as_published, where a "
+        "later law changed the words checked) beside the claim. Does not judge paraphrases and gives no legal "
+        "advice.",
         "inputSchema": {
             "type": "object",
             "properties": {

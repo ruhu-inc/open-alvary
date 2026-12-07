@@ -1,11 +1,14 @@
 /**
- * Open Alvary Law check receipt verifier (oa-receipt-1).
+ * Open Alvary Law check receipt verifier (oa-receipt-1 and oa-receipt-2).
  *
  * Zero-dependency ES module for browsers and Node 20+ (Web Crypto).
  * License: MIT — Copyright (c) 2026 Ruhu, Inc.
  */
 
 export const RECEIPT_SCHEMA_VERSION = "oa-receipt-1";
+// oa-receipt-2: the part checked carries reviewed later changes to its words that the text checked may
+// not include; such a receipt never says the words are the law's words now (status matches_as_published).
+export const RECEIPT_SCHEMA_VERSIONS = Object.freeze(["oa-receipt-1", "oa-receipt-2"]);
 export const RECEIPT_KEYS_URL =
   "https://open.alvary.ai/.well-known/open-alvary-receipt-keys.json";
 export const CHECKED_CLAIM_FIELDS = Object.freeze([
@@ -20,6 +23,8 @@ export const CHECKED_CLAIM_FIELDS = Object.freeze([
 const STATUS_SUMMARIES = Object.freeze({
   matches:
     "Quoted words found; recorded as in force from reviewed legal events.",
+  matches_as_published:
+    "Quoted words found as published; a later law changed these words, and this text may not include the change.",
   words_found:
     "Quoted words found; in-force status is not confirmed from reviewed legal events.",
   words_found_with_omissions:
@@ -198,11 +203,21 @@ export async function verifyReceipt(receipt, jwks, options = {}) {
   if (typeof receipt.schema_version !== "string") {
     return fail("malformed_receipt", "Receipt is missing schema_version.");
   }
-  if (receipt.schema_version !== RECEIPT_SCHEMA_VERSION) {
+  if (!RECEIPT_SCHEMA_VERSIONS.includes(receipt.schema_version)) {
     return fail(
       "unsupported_version",
       `Unsupported receipt schema version: ${receipt.schema_version}.`,
     );
+  }
+  // An oa-receipt-2 names the later changes it is about; an oa-receipt-1 names none.
+  const qualifications = receipt.findings?.qualifications;
+  const qualified = Array.isArray(qualifications) && qualifications.length > 0;
+  if (
+    (receipt.schema_version === "oa-receipt-2") !== qualified ||
+    (receipt.status === "matches_as_published" && !qualified) ||
+    (receipt.status === "matches" && qualified)
+  ) {
+    return fail("malformed_receipt", "Receipt version and its later-change findings disagree.");
   }
 
   if (typeof receipt.signature !== "string" || !receipt.signature) {

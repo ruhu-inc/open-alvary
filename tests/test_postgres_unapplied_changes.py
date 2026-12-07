@@ -147,3 +147,45 @@ def test_every_change_is_listed_newest_first_with_each_text(store, tmp_path):
     ).json()
     assert rest["items"][0]["event_id"] == first[0]
     assert client.get(f"/sources/{WORK}/legal-changes", params={"cursor": "nonsense"}).status_code == 400
+
+
+def test_a_claim_quoting_substituted_words_gets_an_oa_receipt_2(store):
+    """9.5: Law check never certifies words a later law substituted as the law's words now."""
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    from api.catalogue import LegacyCatalogue
+    from api.receipts import ReceiptSigner, verify_receipt
+    from api.repositories import LegacyRepository
+    from retrieval.verify import verify_claim
+
+    _, version, nodes = publish_act(store, UNITS, effective_from=date(2023, 6, 12))
+    commenced(store)
+    record(store, change("substituted", in_texts={version.content_hash: "no"}))
+    pem = ec.generate_private_key(ec.SECP256R1()).private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+    )
+    signer = ReceiptSigner(pem, "oa-receipt-test", "2026-01-01T00:00:00Z")
+    raw = version.canonical_text.encode()
+
+    def whole(locator):
+        return raw[nodes[locator].start_byte : nodes[locator].end_byte].decode()
+
+    with store.engine.connect() as conn:
+        catalogue = LegacyCatalogue(LegacyRepository(conn))
+        changed = verify_claim(
+            catalogue, {"anchor_id": nodes["sec_2"].id, "quote": whole("sec_2")}, signer=signer
+        )
+        unchanged = verify_claim(
+            catalogue, {"anchor_id": nodes["sec_3"].id, "quote": whole("sec_3")}, signer=signer
+        )
+    receipt = changed["receipt"]
+    assert receipt["schema_version"] == "oa-receipt-2" and receipt["status"] == "matches_as_published"
+    assert receipt["findings"]["qualifications"][0]["statement"] == SENTENCE
+    assert SENTENCE in receipt["statement"] and "as published" in receipt["statement"]
+    assert (
+        unchanged["receipt"]["schema_version"] == "oa-receipt-1"
+        and unchanged["receipt"]["status"] == "matches"
+    )
+    assert "qualifications" not in unchanged["receipt"]["findings"]
+    assert verify_receipt(receipt, signer.jwks())["ok"] is True

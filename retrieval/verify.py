@@ -455,6 +455,20 @@ def _currentness_clause(currentness: dict, date_sent: bool) -> str:
     return f"Open Alvary's record lists the status on {assessed_at} as unknown."
 
 
+def _changed_clause(qualifications: list[dict] | None) -> str:
+    """What a receipt says of later changes to the words (oa-receipt-2): the first, and how many more."""
+    if not qualifications:
+        return ""
+    first = qualifications[0]["statement"]
+    more = len(qualifications) - 1
+    tail = (
+        f" {more} more later change{'s' if more > 1 else ''} to these words {'are' if more > 1 else 'is'} recorded."
+        if more
+        else ""
+    )
+    return f"These words may not be the law's words now: {first}{tail}"
+
+
 def _build_statement(
     status: str,
     *,
@@ -464,6 +478,7 @@ def _build_statement(
     assessed_at: str,
     date_sent: bool,
     resolved_title: str | None = None,
+    qualifications: list[dict] | None = None,
 ) -> str:
     if status == "not_in_catalogue":
         return (
@@ -533,6 +548,9 @@ def _build_statement(
             "This describes a published text; it is not legal advice."
         )
     curr_clause = _currentness_clause(currentness, date_sent) if currentness else ""
+    changed_clause = _changed_clause(qualifications)
+    if changed_clause and status != "matches_as_published":
+        curr_clause = f"{curr_clause} {changed_clause}".strip()
     if status == "located":
         return (
             f"No words were checked. {loc} was located in the text Open Alvary publishes "
@@ -549,6 +567,12 @@ def _build_statement(
         return (
             f"The quoted words are in {loc}, in the text Open Alvary publishes "
             f"from the official source linked here. {curr_clause} "
+            "This describes a published text; it is not legal advice."
+        )
+    if status == "matches_as_published":
+        return (
+            f"The quoted words are in {loc} as published, in the text Open Alvary publishes "
+            f"from the official source linked here. {curr_clause} {changed_clause} "
             "This describes a published text; it is not legal advice."
         )
     # words_found
@@ -583,9 +607,11 @@ def _finalize_receipt(
         assessed_at=assessed_at.isoformat(),
         date_sent=date_sent,
         resolved_title=resolved_title,
+        qualifications=findings.get("qualifications"),
     )
     receipt_body = {
-        "schema_version": "oa-receipt-1",
+        # oa-receipt-2 only where the part carries later changes its text may not include (Phase 2B).
+        "schema_version": "oa-receipt-2" if findings.get("qualifications") else "oa-receipt-1",
         "receipt_id": f"rcp_{_ulid()}",
         "issued_at": issued_at,
         "key": {"alg": "ES256", "kid": signer.kid},
@@ -1106,6 +1132,20 @@ def verify_claim(
         "applicability": applicability,
         "newer_text": newer_text,
     }
+    # Later changes to the part's words its text may not include (Phase 2B): the receipt is oa-receipt-2
+    # and says so; its force is unchanged (an amended part is in force).
+    changed = getattr(chk, "unapplied_changes", None) or ()
+    if changed:
+        findings["qualifications"] = [
+            {
+                "event_id": c.event_id, "effect": c.effect, "affected": c.affected,
+                "amending_citation": c.amending_citation, "amending_provision": c.amending_provision,
+                "effective_from": c.effective_from.isoformat() if c.effective_from else None,
+                "timing": c.timing, "in_this_text": c.in_this_text, "statement": c.statement,
+            }
+            for c in changed
+        ]  # fmt: skip
+        findings["qualifications_total"] = chk.unapplied_changes_total or len(changed)
 
     # --- Step 6: Decide status (Rows 7-13 in exact order) ------------------------------------------
     if currentness is not None and currentness["state"] == "not_in_force":
@@ -1125,7 +1165,7 @@ def verify_claim(
         and currentness["basis"] == "provision"
         and (applicability is None or applicability["binds"] == "bound")
     ):
-        status = "matches"
+        status = "matches_as_published" if findings.get("qualifications") else "matches"
     else:
         status = "words_found"
 

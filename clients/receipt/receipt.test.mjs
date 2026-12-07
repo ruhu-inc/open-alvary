@@ -175,6 +175,14 @@ describe("verifyReceipt edge cases", () => {
     assert.ok(schema.$defs.ReceiptFindings.properties.opening_text);
   });
 
+  it("oa-receipt-2's schema adds matches_as_published and the later-change findings", () => {
+    const v2 = JSON.parse(fs.readFileSync(path.join(__dirname, "oa-receipt-2.schema.json"), "utf8"));
+    assert.equal(v2.$defs.Receipt.properties.schema_version.const, "oa-receipt-2");
+    assert.ok(v2.$defs.Receipt.properties.status.enum.includes("matches_as_published"));
+    assert.ok(v2.$defs.ReceiptFindings.required.includes("qualifications"));
+    assert.ok(!schema.$defs.Receipt.properties.status.enum.includes("matches_as_published"));
+  });
+
   it("web/public/agents/receipt.js is an exact copy of clients/receipt/receipt.js", () => {
     const src = fs.readFileSync(path.join(__dirname, "receipt.js"));
     const copy = fs.readFileSync(
