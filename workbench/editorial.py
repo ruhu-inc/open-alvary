@@ -27,7 +27,7 @@ from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
 from operations.events import EVENT_ID, EVENT_TYPES, EventFile, EventIn, propose_from
-from workbench import auth, content, publication, record_view
+from workbench import auth, claims, content, publication, record_view
 from workbench.consolidation import Instruction
 from workbench.store import Conflict
 
@@ -336,6 +336,14 @@ def install(app: FastAPI, store, library, review) -> None:
         except KeyError as error:
             raise HTTPException(404, "No such document") from error
 
+    def claimed(request: Request, act: dict, act_id: str, who: dict) -> None:
+        """One agent per work at a time, as for the rest of its review: an agent needs the work's claim to
+        propose or record its events and changes; a person takes it implicitly. Events and changes are not
+        part of the approval, so an approved document does not refuse them (as for a status)."""
+        with store.engine.begin() as db:
+            claims.guard(db, act, who, token=request.headers.get("X-Claim-Token"), write=True,
+                         act_id=act_id, approved_act_ids=[])  # fmt: skip
+
     def text_of(act: dict) -> publication.Text:
         """The work's text as it now stands: what proposals are read from and provisions picked in."""
         return publication.build(
@@ -406,6 +414,7 @@ def install(app: FastAPI, store, library, review) -> None:
         act = document(act_id)
         work = review.details_key(act)
         recorded = {r["proposed_from"] for r in store.legal_event_revisions(work) if r["proposed_from"]}
+        claimed(request, act, act_id, who)
         added = []
         for found in proposed(text_of(act), work, source_url(act), recorded):
             event_id = f"evt_{uuid.uuid4()}"
@@ -474,6 +483,7 @@ def install(app: FastAPI, store, library, review) -> None:
             raise HTTPException(422, problems(error)) from error
         except ValueError as error:
             raise HTTPException(422, str(error)) from error
+        claimed(request, act, act_id, who)
         try:
             revision = store.save_legal_event(
                 event_id,
@@ -565,6 +575,7 @@ def install(app: FastAPI, store, library, review) -> None:
                 raise HTTPException(422, f"change {n}: {error}") from error
             made.append((event_id, fields))
         comment = str(body.get("comment", ""))[:2000] or "Proposed with the other changes this law makes"
+        claimed(request, act, act_id, who)
         # All or none: one transaction for every row.
         store.save_new_legal_events(
             [

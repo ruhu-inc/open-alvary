@@ -489,3 +489,22 @@ def test_a_batch_is_saved_whole_or_not_at_all_and_old_rows_learn_their_affected_
             status="proposed", comment="", author="a", created_at=datetime.now(UTC)))  # fmt: skip
     _backfill_affected_work(store.engine)
     assert [r["event_id"] for r in store.legal_events_touching("ng-old-act")] == ["evt_old"]
+
+
+def test_an_agent_records_events_and_changes_only_under_the_work_s_claim(world, monkeypatch):
+    """Status and changes plan, step 0 (2026-12-07): one agent per work at a time, as for its pages, Details
+    and status: without the work's claim an agent's events and changes are refused, with it they are saved."""
+    monkeypatch.setenv("ALVARY_REVIEW_CLAIMS", "enforce")
+    store, _ = world
+    store.add_operator("agent@example.org", "Agent", {"reviewer"}, agent=True)
+    agent = signed_in(world, "agent@example.org")
+    row = [{"effect": "substituted", "provisions": ["sec_1"]}]
+    assert batch(agent, row).status_code == 409
+    assert save_event(agent, {"type": "commenced", "date_from": "2024-06-12"}).status_code == 409
+    assert agent.post(f"/api/documents/{ACT}/events/proposals").status_code == 409
+    work = listed(signed_in(world, "reviewer@example.org"))["work"]
+    claim = agent.post(f"/api/claims/{work}", json={"task": "status", "label": "status-1"})
+    assert claim.status_code == 200, claim.text
+    agent.headers["X-Claim-Token"] = claim.json()["token"]
+    assert batch(agent, row).status_code == 200
+    assert save_event(agent, {"type": "commenced", "date_from": "2024-06-12"}).status_code == 200
