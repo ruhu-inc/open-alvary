@@ -780,6 +780,24 @@ def _provision_events(rec: _Recorder, scope, *, announce: bool) -> list[tuple]:
     return states
 
 
+def _amending(conn: Connection, event_id: str) -> str | None:
+    """The law that makes a reviewed change, as cited (corpus.legal_change, legal-status plan Phase 2B), so
+    a change by a law the catalogue does not hold is announced with its citation; None when not recorded."""
+    try:
+        table = namespace(conn).qualified(conn, "corpus", "legal_change")
+        if conn.scalar(text("SELECT to_regclass(:t)"), {"t": table}) is None:
+            return None
+        row = conn.execute(
+            text(f"SELECT amending_citation, amending_provision FROM {table} WHERE event_id = :e"),
+            {"e": event_id},
+        ).first()
+    except Exception:  # noqa: BLE001 - a summary never fails a publication
+        return None
+    if row is None or not row[0]:
+        return None
+    return ", ".join(x for x in row if x)
+
+
 def _cited(conn: Connection, work: str, locators) -> str:
     """Provisions as their published text cites them ("s. 2", "s. 1(2)"), else their locators."""
     try:
@@ -812,7 +830,8 @@ def _provision_event(rec: _Recorder, known: dict, event_id: str, event: dict, wa
     elif corrects:
         summary = f"The record of when {title} ({what}) was {event['event_type']} was corrected."
     else:
-        summary = f"{title} ({what}): {event['event_type']}."
+        by = _amending(rec.conn, event_id)
+        summary = f"{title} ({what}): {event['event_type']}{f' by {by}' if by else ''}."
     return rec.add(
         "legal_effect_recorded",
         event_id,

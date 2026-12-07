@@ -586,8 +586,12 @@ class Feed:
                 other_id = (told.get(role) or {}).get("id")
                 other = visible.work(other_id)
                 # The other record is not public, or this was announced before it was withdrawn in
-                # confidence: say nothing of it.
+                # confidence: say nothing of it. A change to a provision (CPR-02) is still told, without the
+                # law that made it, which its summary names by citation where one is recorded (Phase 2B).
                 if other is None or row["publication_revision"] <= visible.withheld(other_id):
+                    if kind == "legal_effect_recorded" and role == "by" and "provisions" in told:
+                        shown.pop("by", None)
+                        continue
                     return None
                 shown[role] = {
                     "id": told[role]["id"],

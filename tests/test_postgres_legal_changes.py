@@ -142,3 +142,27 @@ def test_publishing_runs_on_when_the_events_cannot_be_read(store, capsys):
     assert publish_legal_changes(Store(), store, []) == {"not_read": "PermissionError"}
     assert "Legal events not read" in capsys.readouterr().out
     assert set(rows(store)) == {change[0]}  # an error is never "no rows": what is published stays
+
+
+def test_a_change_is_announced_with_its_amending_law_even_one_not_public(store, tmp_path):
+    """4.4: the change log names the amending law by its citation, and a change by a law the catalogue
+    does not hold publicly is announced (without a link to it), never dropped."""
+    from fastapi.testclient import TestClient
+
+    from api.v1 import create_v1_app
+
+    publish_act(store, UNITS, effective_from=date(2023, 6, 12))
+    cited = head("substituted")
+    unheld = head("words_amended", locators=("sec_1__subsec_1",))
+    unheld[1]["event"]["asserting_work"] = "ng-finance-act-2024-not-public"
+    publish(store, dict([cited, unheld]))
+    with store.engine.connect() as conn:
+        log = namespace(conn).qualified(conn, "changes", "change_event")
+        summaries = list(conn.scalars(text(
+            f"SELECT payload->>'summary' FROM {log} WHERE event_type = 'legal_effect_recorded' ORDER BY event_id"
+        )))  # fmt: skip
+    assert len(summaries) == 2 and all("by Finance Act 2024, s. 3" in s for s in summaries)
+    assert any("(s. 2): amended by Finance Act 2024, s. 3." in s for s in summaries)
+    feed = TestClient(create_v1_app(store, tmp_path, lambda: [])).get("/changes")
+    told = [e for e in feed.json()["events"] if e["event_type"] == "legal_effect_recorded"]
+    assert len(told) == 2 and all("by" not in (e.get("legal_effect") or {}) for e in told)

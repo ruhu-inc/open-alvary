@@ -147,6 +147,7 @@ def publish(
         [_Ordered(i, ev.get("supersedes")) for i, _, ev in items])}  # fmt: skip
     by_id = {i: (h, e) for i, h, e in items}
     published_rows: dict[str, dict] = {}
+    eligible: list[tuple] = []
     refused: set[str] = set()
     for event_id in order:
         head, event = by_id[event_id]
@@ -172,26 +173,31 @@ def publish(
                                           "reason": f"no public text of it has {', '.join(missing)}"})  # fmt: skip
             refused.add(event_id)
             continue
-        if effect not in FORCE_FREE:
-            published = {k: v for k, v in event.items() if k != "change"}
-            file = {"events": [{**published, "id": event_id, "review_state": "reviewed", "reviewed_by": reviewer,
-                                "reviewed_at": head["created_at"].isoformat()}]}  # fmt: skip
-            try:
-                done = legal_events.publish(
-                    engine, legal_events.EventFile.model_validate(file), dry_run=dry_run
-                )
-            except (legal_events.Refused, ValueError) as error:
-                report["quarantined"].append({"event_id": event_id, "work": work, "reason": str(error)[:300]})
-                refused.add(event_id)
-                continue
-            report["events"]["added"] += done["events_added"]
-            report["events"]["unchanged"] += done["unchanged"]
         if effect:
             published_rows[event_id] = change_row(
                 event_id, head, event, reviewer, event.get("asserting_work") in public
             )
+        eligible.append((event_id, head, event, reviewer, effect, work))
+    # The changes first, so the change log's announcement of each event can name the amending law by its
+    # citation (changes.record); then the events, one by one: a change whose event is refused is taken down.
     if table is not None:
-        _write_changes(engine, table, published_rows, held, report, dry_run)
+        _write_changes(engine, table, published_rows, report, dry_run, remove_others=False)
+    for event_id, head, event, reviewer, effect, work in eligible:
+        if effect in FORCE_FREE:
+            continue
+        published = {k: v for k, v in event.items() if k != "change"}
+        file = {"events": [{**published, "id": event_id, "review_state": "reviewed", "reviewed_by": reviewer,
+                            "reviewed_at": head["created_at"].isoformat()}]}  # fmt: skip
+        try:
+            done = legal_events.publish(engine, legal_events.EventFile.model_validate(file), dry_run=dry_run)
+        except (legal_events.Refused, ValueError) as error:
+            report["quarantined"].append({"event_id": event_id, "work": work, "reason": str(error)[:300]})
+            published_rows.pop(event_id, None)
+            continue
+        report["events"]["added"] += done["events_added"]
+        report["events"]["unchanged"] += done["unchanged"]
+    if table is not None:
+        _write_changes(engine, table, published_rows, report, dry_run, remove_others=True, write=False)
     return report
 
 
@@ -202,15 +208,23 @@ class _Ordered:
         self.id, self.supersedes = id_, supersedes
 
 
-def _write_changes(engine, table, rows: dict[str, dict], held: set[str], report: dict, dry_run: bool) -> None:
-    """Make corpus.legal_change hold exactly the changes published now: new rows added, edited ones (an
-    answer for another text) updated, and rows no longer published (held back, a work now held) removed,
-    each counted."""
+def _write_changes(
+    engine,
+    table,
+    rows: dict[str, dict],
+    report: dict,
+    dry_run: bool,
+    *,
+    remove_others: bool,
+    write: bool = True,
+) -> None:
+    """Write corpus.legal_change: new rows added and edited ones (an answer for another text) updated; with
+    ``remove_others``, rows no longer published (held back, a work now held) removed. Each counted."""
     import json
 
     with engine.connect() as conn, conn.begin() as transaction:
         held_rows = {r.event_id: r for r in conn.execute(text(f"SELECT * FROM {table}"))}
-        for event_id, row in rows.items():
+        for event_id, row in rows.items() if write else ():
             values = {**row, "in_texts": json.dumps(row["in_texts"], sort_keys=True)}
             old = held_rows.get(event_id)
             if old is not None and _same(old, row):
@@ -225,7 +239,7 @@ def _write_changes(engine, table, rows: dict[str, dict], held: set[str], report:
                 values,
             )  # fmt: skip
             report["changes"]["updated" if old is not None else "added"] += 1
-        gone = [i for i in held_rows if i not in rows]
+        gone = [i for i in held_rows if i not in rows] if remove_others else []
         if gone:
             conn.execute(text(f"DELETE FROM {table} WHERE event_id = ANY(:ids)"), {"ids": gone})
             report["changes"]["removed"] += len(gone)
