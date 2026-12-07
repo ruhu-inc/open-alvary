@@ -220,6 +220,59 @@ def _approval_problems(store, current, new, review: Review, act_id: str) -> list
     return problems
 
 
+def events_losing_provisions(store, current: content.Library, new: content.Library) -> list[tuple]:
+    """Reviewed legal events and changes (Phase 2B) whose provisions are in the affected law's text in the
+    current copy and not in the new one: publishing would hold them back after the switch (EDT-04), so the
+    switch is stopped first. (event id, document, the provisions gone) for each."""
+    from workbench import publication
+    from workbench.editorial import NOT_PROVISIONS
+
+    heads: dict[str, dict] = {}
+    for row in store.legal_event_revisions():
+        if row["event_id"] not in heads or row["revision"] > heads[row["event_id"]]["revision"]:
+            heads[row["event_id"]] = row
+    by_work: dict[str, list[str]] = {}
+    for listed in new.documents():
+        by_work.setdefault(listed.get("work") or listed["id"], []).append(listed["id"])
+    texts: dict[tuple[int, str], set[str]] = {}
+
+    def provisions(library, act_id) -> set[str]:
+        key = (id(library), act_id)
+        if key not in texts:
+            try:
+                act = library.act(act_id)
+                text = publication.build(
+                    publication.as_confirmed(act, store),
+                    content.final_pages(library.reading(act_id), store.latest_pages(act_id)),
+                )
+                texts[key] = {n.locator for n in text.structure.nodes if n.kind not in NOT_PROVISIONS}
+            except Exception:  # noqa: BLE001 - a text that cannot be built here is the approvals' check
+                texts[key] = set()
+        return texts[key]
+
+    found = []
+    for event_id, head in sorted(heads.items()):
+        if head["status"] != "reviewed":
+            continue
+        event = head["event"]
+        named = list(event.get("locators") or [])
+        if ((event.get("change") or {}).get("effect")) == "inserted":
+            named.append(event["change"].get("insert_after"))
+        named = [x for x in named if x]
+        if not named:
+            continue
+        documents = by_work.get(event.get("affected_work") or head["work"], [])
+        for act_id in documents:
+            if not current.has(act_id):
+                continue
+            before, after = provisions(current, act_id), provisions(new, act_id)
+            gone = [x for x in named if x in before and x not in after]
+            if gone:
+                found.append((event_id, act_id, gone))
+                break
+    return found
+
+
 def gate(store, current: content.Library, new: content.Library, profiles, allow=()) -> dict:
     """The check before a switch (design 4.4): what the new copy would harm, by id, and whether that
     blocks. Only harm this switch would do blocks: a key, a page check or an approval that stands in the
@@ -289,6 +342,9 @@ def gate(store, current: content.Library, new: content.Library, profiles, allow=
                 "checked pages already not in the current copy",
                 pages=sorted(missing - there),
             )
+    for event_id, act_id, gone in events_losing_provisions(store, current, new):
+        block("event_provision_gone", event_id, "a reviewed legal event or change names provisions the new "
+              "copy's text would no longer have", act_id=act_id, provisions=gone)  # fmt: skip
     refused = [row for row in blocking if not row["allowed"]]
     return {
         "passes": not refused,

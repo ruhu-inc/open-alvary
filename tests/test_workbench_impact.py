@@ -411,3 +411,31 @@ def test_a_moved_page_is_never_carried_into_a_document_that_stands_approved(tmp_
     )
     assert found["approved_there"] == [{"from": "law", "page": 3, "to": "annex"}] and found["carried"] == []
     assert store.latest_pages("annex") == {}
+
+
+def test_a_switch_that_would_drop_a_reviewed_change_s_provision_is_stopped(tmp_path):
+    """Phase 2B: a reviewed event names sec_2; a new copy whose text no longer has it would leave the
+    change held back at every publishing run, so the gate blocks the switch until allowed by id."""
+    old, new = tmp_path / "old", tmp_path / "new"
+    old.mkdir()
+    new.mkdir()
+    before = reading()
+    (old / f"{ACT}.reading.json").write_text(json.dumps(before))
+    after = json.loads(json.dumps(before))
+    after["pages"] = after["pages"][:1]  # section 2 is gone from the new copy
+    after["summary"]["pages"] = 1
+    (new / f"{ACT}.reading.json").write_text(json.dumps(after))
+    store = Store(connect(f"sqlite:///{tmp_path / 'workbench.db'}"))
+    event_id = "evt_00000000-0000-4000-8000-000000000001"
+    store.save_legal_event(
+        event_id, 0, "approver@example.org", work=ACT, act_id=ACT, status="reviewed", comment="",
+        event={"type": "amended", "affected_work": ACT, "scope": "explicit_nodes", "locators": ["sec_2"],
+               "change": {"effect": "substituted"}},
+    )  # fmt: skip
+    found = impact.events_losing_provisions(store, content.Library(old), content.Library(new))
+    assert found == [(event_id, ACT, ["sec_2"])]
+    assert impact.events_losing_provisions(store, content.Library(old), content.Library(old)) == []
+    gate = impact.gate(store, content.Library(old), content.Library(new), registry())
+    assert any(r["kind"] == "event_provision_gone" and r["id"] == event_id for r in gate["blocking"])
+    allowed = impact.gate(store, content.Library(old), content.Library(new), registry(), allow=[event_id])
+    assert all(r["allowed"] for r in allowed["blocking"] if r["kind"] == "event_provision_gone")
