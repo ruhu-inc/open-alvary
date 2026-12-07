@@ -2183,7 +2183,7 @@ function statusPanel(actId, lead, canEdit) {
 // Long Details fields drawn across the whole pane, with their rows and limits (record_view: status.note 4,000).
 const LONG_ROWS = { "status.note": 8, "text.summary.text": 4 };
 const LONG_LIMIT = { "status.note": 4000 };
-const STATUS_NOTE_PLACEHOLDER = "What each source said (the official list, the Gazette, the amending laws), with dates; the laws that amend it and the sections they change; whether the text here includes those changes; and how far the search reached.";
+const STATUS_NOTE_PLACEHOLDER = "What you checked and what each source said, with dates (the official list, the Gazette, later laws), and how far the search reached. Published as written. The sections later laws change go on Status and changes, one row each, not here; if a law amends it and you don't know which sections yet, say so.";
 
 function relationsEditor(standard, links, onChange, related = {}) {
   const box = el("div", { class: "relations" });
@@ -2197,7 +2197,7 @@ function relationsEditor(standard, links, onChange, related = {}) {
         const noteCount = el("span", { class: "muted small", text: `${(link.note || "").length} / 300` });
         // Where the sections an amending law changes are written ("ss. 2, 21 and 44; inserts s. 41A"):
         // a box of its own line, as wide as the row (owner, 2026-12-06).
-        const note = el("textarea", { class: "note", rows: 2, maxlength: 300, placeholder: "Note (optional): for an amending law, the sections it changes (ss. 2, 21 and 44; inserts s. 41A)", "aria-label": "Note on this link", on: { input: () => { if (note.value) link.note = note.value; else delete link.note; noteCount.textContent = `${note.value.length} / 300`; onChange(links); } } });
+        const note = el("textarea", { class: "note", rows: 2, maxlength: 300, placeholder: "Note (optional). The sections a later law changes go on Status and changes, one row each", "aria-label": "Note on this link", on: { input: () => { if (note.value) link.note = note.value; else delete link.note; noteCount.textContent = `${note.value.length} / 300`; onChange(links); } } });
         note.value = link.note || "";
         const other = related[link.target_id];  // the other law, if the workbench holds it
         // Two lines a row: the title has a line to itself beside the kind, so no window width leaves it
