@@ -116,7 +116,21 @@ def test_files_are_prepared_once_read_and_again_when_the_ocr_arrives():
     )
 
 
-def test_a_file_read_in_part_and_a_compilation_are_held():
+def word(text, x0, y0, x1, y1):
+    return {"text": text, "x0": x0, "y0": y0, "x1": x1, "y1": y1, "confidence": 0.9}
+
+
+def ocr_words(number, lines):
+    """An OCR page as the scan reader stores it: words with boxes, one line per (y, texts)."""
+    words = []
+    for y, texts in lines:
+        for k, text in enumerate(texts):
+            words.append(word(text, 0.1 + 0.1 * k, y, 0.18 + 0.1 * k, y + 0.02))
+    return {"page": number, "width": 595, "height": 842, "words": words}
+
+
+def test_a_compilation_is_held_and_a_file_read_in_part_takes_its_other_pages_from_the_ocr_read_once():
+    # Owner 2026-12-07, "Yes, fill from OCR": the Layout Parser failed on some pages of four files.
     store = MemoryStore()
     part, volume = "b" * 64, "c" * 64
     items = {
@@ -124,16 +138,52 @@ def test_a_file_read_in_part_and_a_compilation_are_held():
         "bog:1": record(volume, {"title": "Banking Laws"}, "bog", "compilation"),
     }
     store.objects[f"readings/gh/docai/{part}.json"] = json.dumps(docai(part, [1])).encode()
-    store.objects[f"readings/gh/ocr/{part}.json"] = json.dumps(ocr([1, 2, 3])).encode()
+    checked = {"page": 1, "text": "words 1"}
+    lines = [(0.10, ["alpha", "beta"]), (0.125, ["gamma"]), (0.20, ["(1)", "delta"]), (0.225, ["(2)", "eps"])]
+    store.objects[f"readings/gh/ocr/{part}.json"] = json.dumps(
+        {
+            "version": {},
+            "pages": [checked, ocr_words(2, lines), {"page": 3, "width": 595, "height": 842, "words": []}],
+        }
+    ).encode()
     store.objects[f"readings/gh/docai/{volume}.json"] = json.dumps(docai(volume, [1])).encode()
     collection = gh.BucketCollection(store, "collections-x/gh/")
-    assert gh.prepare_pdfs(store, items, list(items), collection)["held"] == 2
+    counts = gh.prepare_pdfs(store, items, list(items), collection)
+    assert (counts["held"], counts["prepared"]) == (1, 1)
     collection.save_manifest(log=lambda m: None)
     manifest = json.loads(store.objects["collections-x/gh/manifest.json"])
-    assert manifest["documents"] == []
     reasons = {h["id"]: h["reason"] for h in manifest["held"]}
-    assert reasons["gh-act-5-1960"] == "the Layout Parser read only 1 of its 3 pages"
-    assert "compilation" in reasons["gh-compilation-banking-laws"]
+    assert (
+        list(reasons) == ["gh-compilation-banking-laws"]
+        and "compilation" in reasons["gh-compilation-banking-laws"]
+    )
+    (entry,) = manifest["documents"]
+    assert entry["id"] == "gh-act-5-1960"
+    reading = json.loads(store.objects[f"collections-x/gh/files/{part}/gh-act-5-1960.reading.json"])
+    pages = {p["page"]: p for p in reading["pages"]}
+    assert sorted(pages) == [1, 2, 3] and reading["summary"]["ocr_only_pages"] == [2, 3]
+    # The page the Layout Parser read keeps its check; the OCR's pages are read once and say so.
+    assert pages[1].get("read_by") is None and all(f["kind"] != "one_reading" for f in pages[1]["flags"])
+    for number in (2, 3):
+        assert [f["kind"] for f in pages[number]["flags"]] == ["one_reading"] and pages[number][
+            "checks"
+        ] == {}
+    # Lines run together into paragraphs; a gap, or a line opening with a number, starts the next one.
+    assert [n["text"] for n in pages[2]["nodes"]] == ["alpha beta gamma", "(1) delta", "(2) eps"]
+    assert pages[3]["nodes"] == []
+    index = json.loads(store.objects[f"collections-x/gh/issues/{part}.json"])
+    assert index["readings"]["ocr_only_pages"] == [2, 3]
+
+
+def test_only_pages_the_layout_parser_lacks_are_filled_and_without_an_ocr_nothing_is():
+    part = "d" * 64
+    assert gh.fill_from_ocr(docai(part, [1, 2]), None) == (docai(part, [1, 2]), [])
+    assert gh.fill_from_ocr(docai(part, [1, 2]), ocr([1, 2])) == (docai(part, [1, 2]), [])
+    filled, pages = gh.fill_from_ocr(docai(part, [1, 3]), ocr([1, 2, 3]))
+    assert pages == [2] and [p["page"] for p in filled["pages"]] == [1, 2, 3]
+    assert filled["pages"][1]["nodes"] == [
+        {"kind": "paragraph", "level": "paragraph", "text": "words 2", "page": 2}
+    ]
 
 
 def test_two_different_files_that_come_to_one_id_are_both_kept():
