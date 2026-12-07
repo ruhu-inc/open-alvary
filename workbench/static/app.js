@@ -2811,7 +2811,7 @@ async function lawChangesView(actId) {
     el("div", {},
       el("div", { class: "card" },
         el("h2", { text: "Changes to this law" }),
-        el("p", { class: "muted", text: "Every change later laws make to this one: which provisions, what kind of change, by which law and section, from when, and whether the text shown already includes it. Enter the changes one amending law makes together below. Agents propose; an approver reviews each on the Legal events page. Not published yet." }),
+        el("p", { class: "muted", text: "Every change later laws make to this one: which provisions, what kind of change, by which law and section, from when, and whether the text shown already includes it. Enter the changes one amending law makes together below. Agents propose; an approver reviews each on the Legal events page. Reviewed changes are published every night: readers and AI assistants are told of each one beside the words it changes." }),
         el("p", { class: "toolbar-line" }, filter, " ", stateFilter, " ", el("a", { href: `#/doc/${id}/events` }, el("button", { text: "Legal events" })))),
       el("div", { class: "card" }, table),
       canPropose ? batchForm(data, id, () => { if (location.hash === address) lawChangesView(actId); }) : null),
