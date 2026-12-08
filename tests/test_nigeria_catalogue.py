@@ -1128,13 +1128,14 @@ def test_a_new_work_list_keeps_the_one_it_replaces():
     assert nigeria.keep_previous_worklist(Store()) is None
 
 
-def test_the_financial_regulators_are_sources_of_their_surveyed_files_with_fetch_off():
-    """Owner, 2026-12-08: NDIC, FCCPC, AMCON, PenCom and the NFIU as sources; fetch waits for approval."""
+def test_the_financial_regulators_are_sources_of_their_surveyed_files():
+    """Owner, 2026-12-08: NDIC, FCCPC, AMCON, PenCom and the NFIU as sources, their seeds the catalogue;
+    fetch approved the same day."""
     from urllib.parse import urlsplit
 
     for source_id in ("ndic", "fccpc", "amcon", "pencom", "nfiu"):
         source = nigeria.SOURCES[source_id]
-        assert source["fetch"] is False and source["seeds"] and source["listing_details"], source_id
+        assert source["fetch"] is True and source["seeds"] and source["listing_details"], source_id
         found = nigeria.Found(source_id)
         nigeria.READERS[source_id](Site({}), found, {})  # no request: the seeds are the catalogue
         assert set(found.items) == {s["url"] for s in source["seeds"]}, source_id

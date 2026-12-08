@@ -427,7 +427,7 @@ SOURCES: dict[str, dict] = {
         "hosts": ["ndic.gov.ng"],
         "file_hosts": ["ndic.gov.ng"],
         "cadence": "monthly",
-        "fetch": False,  # until the owner approves this source's fetch
+        "fetch": True,  # owner, 2026-12-08: catalogue and fetch, 15 s apart
         "listing_details": True,
         "seeds": [
             {
@@ -478,7 +478,7 @@ SOURCES: dict[str, dict] = {
         "hosts": ["fccpc.gov.ng"],
         "file_hosts": ["fccpc.gov.ng"],
         "cadence": "monthly",
-        "fetch": False,  # until the owner approves this source's fetch
+        "fetch": True,  # owner, 2026-12-08: catalogue and fetch, 15 s apart
         "listing_details": True,
         "seeds": [
             {
@@ -538,7 +538,7 @@ SOURCES: dict[str, dict] = {
         "hosts": ["amcon.com.ng"],
         "file_hosts": ["amcon.com.ng"],
         "cadence": "monthly",
-        "fetch": False,  # until the owner approves this source's fetch
+        "fetch": True,  # owner, 2026-12-08: catalogue and fetch, 15 s apart
         "listing_details": True,
         "seeds": [
             {
@@ -601,7 +601,7 @@ SOURCES: dict[str, dict] = {
         "file_hosts": ["www.pencom.gov.ng"],
         "cadence": "monthly",
         "windows": {"www.pencom.gov.ng": (1, 30.0)},  # robots.txt: Crawl-delay: 30
-        "fetch": False,  # until the owner approves this source's fetch
+        "fetch": True,  # owner, 2026-12-08: catalogue and fetch, 15 s apart
         "listing_details": True,
         "seeds": [
             {
@@ -629,7 +629,7 @@ SOURCES: dict[str, dict] = {
         "hosts": ["www.nfiu.gov.ng"],
         "file_hosts": ["www.nfiu.gov.ng"],
         "cadence": "monthly",
-        "fetch": False,  # until the owner approves this source's fetch
+        "fetch": True,  # owner, 2026-12-08: catalogue and fetch, 15 s apart
         "listing_details": True,
         "seeds": [
             {
@@ -3812,6 +3812,9 @@ def main(argv=None) -> int:
     work.add_argument("--basis", required=True, help="where and when the fetch was approved")
     work.add_argument("--source", action="append", choices=list(SOURCES), help="these sources only")
     work.add_argument("--recheck", action="store_true", help="also every stored item (conditional requests)")
+    work.add_argument(
+        "--delay", type=float, help=f"seconds between requests to a host (at least {polite.LEAST_DELAY})"
+    )
     work.add_argument("--local-only", action="store_true", help="write the list here only, not to the bucket")
     work.add_argument(
         "--nicn-max",
@@ -3865,7 +3868,8 @@ def main(argv=None) -> int:
             ) as error:
                 print(f"nicn-judgments: the front page could not be read ({error}); no ids added", flush=True)
         worklist = fetch_worklist(
-            {"approved_by": args.approved_by, "basis": args.basis},
+            {"approved_by": args.approved_by, "basis": args.basis}
+            | ({"delay": args.delay} if args.delay else {}),
             args.source,
             recheck=args.recheck,
             nicn_front=front,
