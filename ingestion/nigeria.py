@@ -3427,13 +3427,15 @@ def fetch_worklist(
     nicn_front: dict | None = None,
     nicn_limit: int | None = None,
     leave_out: dict[str, str] | None = None,
+    size_limits: dict[str, int] | None = None,
 ) -> dict:
     """The items the cloud job fetches, of the chosen sources (by default those marked for fetching):
     every item not yet stored, and every stored item whose listing has changed since (or, with
     `recheck`, every stored item), sent with its validators (ETag, Last-Modified) so that an
     unchanged file is not taken again. Refused and no-longer-listed items are left out, and so is an
     item the site said was gone at its last fetch (404 or 410; asked again only with `recheck`) and
-    each item named in `leave_out` (its address, with the operator's reason). With the
+    each item named in `leave_out` (its address, with the operator's reason). An item named in
+    `size_limits` (its address) may be as large as the operator allows, past the usual ceiling. With the
     National Industrial Court's front page (`nicn_front`), its record ids not yet catalogued are
     added (nicn_pending; at most `nicn_limit`): the job catalogues them from the page it fetches.
     Each item carries what the job needs to fetch and describe it: no ledger is needed in the cloud."""
@@ -3489,7 +3491,7 @@ def fetch_worklist(
                 "type": record.get("type"),
                 "expect": expects(record),
                 "stated_bytes": stated,
-                "size_limit": size_limit(stated),
+                "size_limit": (size_limits or {}).get(record["url"]) or size_limit(stated),
                 "listed": record.get("listed"),
                 "record_url": record.get("record_url"),
                 "listing_url": record.get("listing_url"),
@@ -3497,6 +3499,9 @@ def fetch_worklist(
                 "known": known,
             }
         )
+    unknown = set(size_limits or {}) - {i["url"] for i in items}
+    if unknown:
+        raise ValueError(f"a size limit for an address not in the work list: {sorted(unknown)}")
     nicn = None
     if nicn_front and "nicn-judgments" in chosen:
         pending = nicn_pending(ledger, nicn_front, nicn_limit)
@@ -3828,6 +3833,13 @@ def main(argv=None) -> int:
         help="leave this item out of the list, with the reason (an address the site refuses)",
     )
     work.add_argument(
+        "--size-limit",
+        nargs=2,
+        action="append",
+        metavar=("URL", "BYTES"),
+        help="let this item be as large as BYTES (a file past the usual ceiling)",
+    )
+    work.add_argument(
         "--delay", type=float, help=f"seconds between requests to a host (at least {polite.LEAST_DELAY})"
     )
     work.add_argument("--local-only", action="store_true", help="write the list here only, not to the bucket")
@@ -3890,6 +3902,7 @@ def main(argv=None) -> int:
             nicn_front=front,
             nicn_limit=args.nicn_max,
             leave_out=dict(args.leave_out or []),
+            size_limits={url: int(size) for url, size in args.size_limit or []},
         )
         local = STAGING / "work" / "fetch.json"
         local.parent.mkdir(parents=True, exist_ok=True)

@@ -741,6 +741,30 @@ def test_the_fetch_work_list_leaves_out_gone_files_and_the_addresses_the_operato
     assert len(again["items"]) == 4  # a recheck asks for every file again, the refused one included
 
 
+def test_the_operator_can_raise_one_files_size_limit(tmp_path, monkeypatch):
+    """The Central Bank's Banknote Fitness Guidelines (2019) is 164 MB, over the largest file taken: the
+    operator names its address and the size to allow, and every other file keeps its usual limit."""
+    monkeypatch.setattr(nigeria, "STAGING", tmp_path)
+    big = "https://www.cbn.gov.ng/Out/2019/COD/banknote%20fitness%20guidelines.pdf"
+    ledger_with(
+        tmp_path,
+        {
+            f"cbn:{big}": {
+                "type": "circular",
+                "listed": {},
+                "fetch_failed": f"{big} is larger than 26214400 bytes",
+            },
+            "cbn:https://www.cbn.gov.ng/Out/small.pdf": {"type": "circular", "listed": {}},
+        },
+    )
+    approval = {"approved_by": "owner", "basis": "chat, 2026-12-08"}
+    work = nigeria.fetch_worklist(approval, ["cbn"], size_limits={big: 200 * 1024**2})
+    limits = {i["url"].rsplit("/", 1)[1]: i["size_limit"] for i in work["items"]}
+    assert limits == {"banknote%20fitness%20guidelines.pdf": 200 * 1024**2, "small.pdf": nigeria.LARGEST}
+    with pytest.raises(ValueError, match="not in the work list"):
+        nigeria.fetch_worklist(approval, ["cbn"], size_limits={"https://example.org/x.pdf": 1})
+
+
 class Store:
     def __init__(self, objects=None):
         self.objects = dict(objects or {})
