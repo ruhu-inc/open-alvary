@@ -192,12 +192,14 @@ def test_cloud_read_refuses_a_country_not_enabled(monkeypatch):
 # --- held sources -------------------------------------------------------------------------------
 
 
-def test_the_central_bank_is_held_and_never_catalogued_or_fetched_by_default(tmp_path, monkeypatch):
-    """Owner, 2026-10-22: the Central Bank waits for its permission; its entry said fetch: True."""
+def test_a_held_source_is_never_catalogued_or_fetched_by_default(tmp_path, monkeypatch):
+    """Owner, 2026-10-22: the Central Bank was held for its permission (its entry said fetch: True); owner,
+    2026-12-08: "Hold lifted". The hold itself still guards any source that carries one."""
     from ingestion import nigeria
 
     cbn = nigeria.SOURCES["cbn"]
-    assert cbn["fetch"] is False and "permission" in cbn["held"]
+    assert cbn["fetch"] is True and "held" not in cbn
+    monkeypatch.setitem(nigeria.SOURCES, "cbn", {**cbn, "held": "a stand-in hold for this test"})
     monkeypatch.setattr(nigeria, "STAGING", tmp_path)
     with pytest.raises(ValueError, match="cbn is held"):
         nigeria.fetch_worklist({"approved_by": "x", "basis": "y"}, ["cbn"])

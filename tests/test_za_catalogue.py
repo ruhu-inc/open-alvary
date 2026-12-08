@@ -11,7 +11,7 @@ import pytest
 from ingestion import catalogue_engine as engine
 from ingestion import polite
 from ingestion.countries import za
-from ingestion.countries.za import govza, justice, languages, parliament
+from ingestion.countries.za import govza, justice, languages, parliament, sarb
 
 GOV = "https://www.gov.za"
 
@@ -552,6 +552,12 @@ def test_parliaments_feed_in_one_request_with_its_faults_recorded():
 def test_every_source_has_its_reader_and_the_survey_details():
     assert set(za.SOURCES) == set(za.READERS)
     for source_id, source in za.SOURCES.items():
+        assert set(source["kinds"]) <= set(za.TYPES), source_id
+        if (
+            source_id == "sarb"
+        ):  # wave 2 (owner, 2026-12-08): catalogued; fetching waits for the rights review
+            assert source["wave"] == 2 and source["fetch"] is False and "written consent" in source["terms"]
+            continue
         assert source["wave"] == 1 and source["fetch"] is True, source_id
         assert source["robots"] and "non-commercial" in source["terms"], source_id
         assert source["cadence"] == ("monthly" if "constitution" in source_id else "weekly"), source_id
@@ -631,3 +637,91 @@ def test_record_pages_may_sit_at_the_root_of_the_site_but_not_on_its_files_or_se
     assert on_path(f"{GOV}/lamp-amendment-act-38of2014", govza.HOSTS, govza.RECORD_PATH) is None
     assert on_path(f"{GOV}/search/lamps", govza.HOSTS, govza.RECORD_PATH)
     assert on_path(f"{GOV}/sites/default/files/x.pdf", govza.HOSTS, govza.RECORD_PATH)
+
+
+# --- the Reserve Bank and its Prudential Authority ----------------------------------------------------
+
+
+def sarb_site(lists: dict, pages: dict) -> Site:
+    """Each of sarb.LISTS answers its records (none unless given); detail pages answer their HTML."""
+    answers = {}
+    for tag, _, _ in sarb.LISTS:
+        docs = lists.get(tag, [])
+        answers[sarb.search_url(tag, 0)] = {"solrDocumentList": docs, "total": len(docs)}
+    return Site({**answers, **pages})
+
+
+def sarb_doc(title: str, path: str, date: str = "Oct 12, 2030, 1:15:00 PM") -> dict:
+    return {
+        "title": title,
+        "url": f"/en/home/publications/publication-detail-pages/{path}",
+        "publishDate": date,
+    }
+
+
+def test_the_reserve_bank_s_lists_give_each_record_s_own_files_and_leave_out_data_and_drafts():
+    detail = "https://www.resbank.co.za/en/home/publications/publication-detail-pages/"
+    directive = sarb_doc("Directive 5 of 2030 - Imaginary withdrawals", "pa/banks-directives/2030/D5")
+    circular = sarb_doc(
+        "Exchange Control Circular No. 3-2030", "circulars/exchange-control-circulars/2030/c3"
+    )
+    standard = sarb_doc("Joint Standard on Imaginary Margins", "pa/fsr/margins")
+    lists = {
+        "prudential-authority/pa-deposit-takers/banks-directives": [
+            directive,
+            sarb_doc("Draft Directive on Imaginary Things", "pa/banks-directives/2030/draft"),
+        ],
+        "circulars/exchange-control-circulars": [circular],
+        "prudential-authority/pa-financial-sector-regulation": [
+            standard,
+            sarb_doc("Imaginary Memorandum of Understanding", "pa/fsr/mou"),
+            sarb_doc("A paper with no instrument named", "pa/fsr/paper"),
+        ],
+        "prudential-authority/pa-insurers": [sarb_doc("Risk Free Rates - December 2030", "pa/ins/rfr")],
+    }
+    pdf = "/content/dam/sarb/publications/pa/banks-directives/2030/Directive%205%20of%202030.pdf"
+    pages = {
+        detail + "pa/banks-directives/2030/D5": f'<a href="{pdf}">Download</a><a href="/en/home/other">x</a>',
+        detail
+        + "circulars/exchange-control-circulars/2030/c3": '<a href="/content/dam/sarb/ec/c3.pdf">c</a>',
+        detail + "pa/fsr/margins": "<p>no file here</p>",
+    }
+    f = found("sarb")
+    sarb.read_sarb(sarb_site(lists, pages), f, {})
+    items = {i["url"]: i for i in f.items.values()}
+    assert set(items) == {
+        "https://www.resbank.co.za" + pdf,
+        "https://www.resbank.co.za/content/dam/sarb/ec/c3.pdf",
+    }
+    first = items["https://www.resbank.co.za" + pdf]
+    assert (first["type"], first["listed"]["instrument"], first["listed"]["posted"]) == (
+        "directive",
+        "directive",
+        "2030-10-12",
+    )
+    assert first["record_url"] == detail + "pa/banks-directives/2030/D5"
+    assert items["https://www.resbank.co.za/content/dam/sarb/ec/c3.pdf"]["type"] == "circular"
+    assert [(w["type"], w["reason"]) for w in f.without_file] == [
+        ("regulation", "the detail page links no PDF or Word file")
+    ]
+    reasons = sorted(r["reason"].split(" (")[0].split(":")[0] for r in f.rejected)
+    assert reasons == [
+        "a draft or consultation, not an instrument in force",
+        "a list of mixed publications",
+        "not a legal instrument",
+        "not a legal instrument",
+    ]
+
+
+def test_a_tag_the_reserve_bank_s_search_does_not_know_stops_the_source():
+    site = sarb_site({}, {})
+    first = sarb.LISTS[0][0]
+    site.pages[sarb.search_url(first, 0)] = {"solrDocumentList": [], "total": 6789}
+    with pytest.raises(engine.SourceStopped):
+        sarb.read_sarb(site, found("sarb"), {})
+
+
+def test_every_sarb_kind_maps_to_a_record_type():
+    from schema import kinds
+
+    assert [k for k in za.TYPES if kinds.record_kind("za", k) is None] == []

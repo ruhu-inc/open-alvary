@@ -342,23 +342,72 @@ SOURCES: dict[str, dict] = {
         "fetch": True,
         "categories": {"158": "Laws", "109": "Guidelines", "157": "Circulars", "161": "Directives"},
     },
+    # Owner, 2026-10-22: held for the Central Bank's permission (its files then sat behind a bot check).
+    # Owner, 2026-12-08: "Hold lifted". On 2026-12-08 its files answered HEAD requests with no challenge and
+    # its robots.txt allows them (docs/research/ng-financial-laws-survey-2026-12-08.md).
     "cbn": {
         "name": "Central Bank of Nigeria: circulars, guidelines, regulations",
         "publisher": "Central Bank of Nigeria",
         "url": "https://www.cbn.gov.ng/Documents/circulars.html",
-        "kinds": ["circular", "regulation", "guideline"],
-        "listing": "The CBN circulars API (www.cbn.gov.ng/api/GetAllCirculars?format=json): reference number, "
-        "title, description, document date, file size and PDF path under /Out/.",
+        "kinds": ["act", "circular", "regulation", "guideline"],
+        "listing": "Five open JSON feeds, all ?format=json: api/GetAllCirculars, GetPSMDGuidelines, GetAMLCFT, "
+        "GetBSDGuidelines and GetAllConsumerProtection (reference number, title, description, document date, "
+        "file size, path under /Out/). The feeds overlap: a file listed in several is one item. Seeds for "
+        "files no feed lists. Lists of licensed institutions, FAQs, newsletters, press releases and the "
+        "Monetary Policy Committee's communiqués are left out.",
         "robots": "User-agent: * / Allow: / (disallows /footer.html, /header.html, /museum/, /*.asp$, "
         "/appsettings.json). API and /Out/ PDFs allowed.",
-        "terms": "Central Bank of Nigeria official publications.",
+        "terms": "Copying allowed provided that CBN is stated expressly as the source; no alteration.",
         "wave": 2,
         "hosts": ["www.cbn.gov.ng"],
         "file_hosts": ["www.cbn.gov.ng", "cbn.gov.ng"],
         "cadence": "weekly",
-        "fetch": False,
-        # Owner, 2026-10-22: the Central Bank waits for its permission (its files sit behind a bot check).
-        "held": "owner 2026-10-22: needs the Central Bank's permission first (files behind a bot check)",
+        "fetch": True,
+        "feeds": [
+            "GetAllCirculars",
+            "GetPSMDGuidelines",
+            "GetAMLCFT",
+            "GetBSDGuidelines",
+            "GetAllConsumerProtection",
+        ],
+        "seeds": [
+            {
+                "url": "https://www.cbn.gov.ng/Out/2022/FPRD/AML%20CIRCULAR%20AND%20REGULATIONS%20MERGED.pdf",
+                "type": "regulation",
+                "listed": {
+                    "title": "Central Bank of Nigeria (Anti-Money Laundering, Combating the Financing of "
+                    "Terrorism and Countering Proliferation Financing of Weapons of Mass Destruction in "
+                    "Financial Institutions) Regulations, 2022",
+                    "year": 2022,
+                    "file_name": "AML CIRCULAR AND REGULATIONS MERGED.pdf",
+                    "found_by": "survey of 2026-12-08: HEAD 200, 1,490,871 bytes; in no CBN feed",
+                    "survey_note": "a circular and the Regulations in one file",
+                    "size_bytes": 1490871,
+                },
+            },
+            {
+                "url": "https://www.cbn.gov.ng/Out/2023/CCD/CBN%20Customer%20Due%20diligence%20Reg.%202023-combined.pdf",
+                "type": "regulation",
+                "listed": {
+                    "title": "Central Bank of Nigeria (Customer Due Diligence) Regulations, 2023",
+                    "year": 2023,
+                    "file_name": "CBN Customer Due diligence Reg. 2023-combined.pdf",
+                    "found_by": "survey of 2026-12-08: HEAD 200, 584,086 bytes; in no CBN feed",
+                    "size_bytes": 584086,
+                },
+            },
+            {
+                "url": "https://www.cbn.gov.ng/Out/2026/CCD/The%20new%20Forex%20Manual%20-%204th%20Edition.PDF",
+                "type": "guideline",
+                "listed": {
+                    "title": "Foreign Exchange Manual, 4th edition",
+                    "year": 2026,
+                    "file_name": "The new Forex Manual - 4th Edition.PDF",
+                    "found_by": "survey of 2026-12-08: HEAD 200, 5,594,217 bytes; in no CBN feed",
+                    "size_bytes": 5594217,
+                },
+            },
+        ],
     },
     "court-of-appeal": {
         "name": "Court of Appeal: judgments",
@@ -2355,17 +2404,41 @@ def naicom_post(found: Found, post: dict, categories: dict, listing_url: str) ->
     found.add(url, kind, {**listed, "file_name": file_name(url)}, raw=post, listing_url=listing_url)
 
 
+CBN_NOT_LAW = re.compile(
+    r"^\W*list\s+of\b|\bfaqs?\b|frequently asked|\bnewsletter\b|\bpress release\b|\bcommuniqu",
+    re.I,
+)
+
+
+# An Act's own title ("The CBN Act 2007"), not a circular that ends by naming one ("Circular to Banks on
+# Non-Compliance ... With The Stamp Duties Act 2004").
+CBN_NAMES_AN_ACT = re.compile(
+    r"^\W*(?:circular|letter|re\b|notice)|\b(?:with|under|pursuant to|of)\s+the\b", re.I
+)
+
+
 def read_cbn(client, found: Found, state: dict, log=print, budget=None) -> None:
-    url = "https://www.cbn.gov.ng/api/GetAllCirculars?format=json"
-    body = _json(client.get(url))
-    records = body if isinstance(body, list) else (body.get("data") or [])
-    for record in records:
-        if isinstance(record, dict):
-            cbn_circular(found, record, url)
+    """The Central Bank's five feeds (before 2026-12-08 only its circulars), then its seeds."""
+    for feed in SOURCES["cbn"]["feeds"]:
+        url = f"https://www.cbn.gov.ng/api/{feed}?format=json"
+        body = _json(client.get(url))
+        records = body if isinstance(body, list) else (body.get("data") or [])
+        for record in records:
+            if isinstance(record, dict):
+                cbn_circular(found, record, url, feed)
+    for seed in SOURCES["cbn"].get("seeds", []):
+        found.add(seed["url"], seed["type"], dict(seed["listed"]), listing_url="the survey of 2026-12-08")
 
 
-def cbn_circular(found: Found, record: dict, listing_url: str) -> None:
+def cbn_circular(found: Found, record: dict, listing_url: str, feed: str = "GetAllCirculars") -> None:
     title = clean(record.get("title"))
+    if CBN_NOT_LAW.search(title):
+        found.reject(
+            "not a legal instrument by its title (lists, FAQs, newsletters, press releases, communiqués)",
+            url=listing_url,
+            title=title,
+        )
+        return
     link = (record.get("link") or "").strip()
     if not link:
         found.reject("no file link", url=listing_url, title=title)
@@ -2396,8 +2469,12 @@ def cbn_circular(found: Found, record: dict, listing_url: str) -> None:
         "record_id": record.get("id"),
         "size_bytes": int(size_raw) if size_raw.isdigit() else None,
         "link_as_listed": link,
+        "feed": feed,
+        "status": "exposure draft" if re.search(r"exposure draft", title, re.I) else None,
     }
-    if re.search(r"\bregulations?\b", title, re.I):
+    if re.search(r"\bAct\b,?\s*(?:19|20)\d\d$", title) and not CBN_NAMES_AN_ACT.search(title):
+        kind = "act"
+    elif re.search(r"\bregulations?\b", title, re.I):
         kind = "regulation"
     elif re.search(r"\b(?:guidelines?|framework)\b", title, re.I):
         kind = "guideline"

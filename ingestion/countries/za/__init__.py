@@ -22,7 +22,7 @@ from pathlib import Path
 
 from ingestion import catalogue_engine
 
-from . import govza, justice, parliament
+from . import govza, justice, parliament, sarb
 
 TYPES = (
     "constitution",
@@ -32,6 +32,9 @@ TYPES = (
     "rules",
     "proclamation",
     "notice",
+    "directive",  # the Prudential Authority's directives (sarb)
+    "guideline",  # its guidance notes and notices, and communications
+    "circular",  # its circulars and the Reserve Bank's exchange control circulars
 )
 
 GOVZA_ROBOTS = (
@@ -149,6 +152,34 @@ SOURCES: dict[str, dict] = {
         "cadence": "weekly",
         "fetch": True,
     },
+    # Owner, 2026-12-08: "add CBN to the list of sources and including Central Banks from other countries".
+    # Catalogued (listings only). Fetching waits for the owner: the Reserve Bank's disclaimer forbids
+    # copying without its written consent, while s.12(8)(a) of the Copyright Act 98 of 1978 excludes
+    # official texts of an administrative nature from copyright (the rights review decides).
+    "sarb": {
+        "name": "South African Reserve Bank and Prudential Authority: directives, guidance notes, circulars, "
+        "standards, exchange control circulars",
+        "publisher": "South African Reserve Bank (Prudential Authority)",
+        "url": "https://www.resbank.co.za/en/home/publications/directives/banks-directives",
+        "kinds": ["act", "regulation", "directive", "guideline", "circular"],
+        "listing": "The site's publication search (/bin/sarb/solr/searchForPublication, 100 a request), one "
+        "tag a list (sarb.LISTS: the Prudential Authority's directives, guidance notes, circulars, "
+        "regulations and standards, and the exchange control circulars); each kept record's detail page is "
+        "read for its files under /content/dam/sarb/. Market data, reports, presentations, MOUs, "
+        "consultations and drafts are left out.",
+        "robots": "User-agent: * / Disallow: /content/dam/ / Allow: /content/dam/sarb/*.pdf, *.doc*, *.xls*, "
+        "*.csv, *.txt, *.zip. Pages and /bin/ allowed.",
+        "terms": '"All intellectual property rights, including but not limited to copyright and trademarks in '
+        "the material contained on this website is held by the South African Reserve Bank and may not be "
+        "copied, reproduced, adapted, published or distributed in any form whatsoever without the prior "
+        'written consent of the South African Reserve Bank." (/en/home/quick-links/disclaimer, read '
+        "2026-12-08)",
+        "wave": 2,
+        "hosts": ["www.resbank.co.za"],
+        "file_hosts": ["www.resbank.co.za"],
+        "cadence": "weekly",
+        "fetch": False,
+    },
 }
 
 READERS = {
@@ -157,6 +188,7 @@ READERS = {
     "govza-acts": govza.read_acts,
     "govza-notices": govza.read_notices,
     "parliament-acts": parliament.read_acts,
+    "sarb": sarb.read_sarb,
 }
 
 COUNTRY = catalogue_engine.Country(

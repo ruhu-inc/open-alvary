@@ -977,11 +977,15 @@ def test_cbn_circulars_catalogue():
             "filesize": "100",
         },
     ]
-    client = Site({"https://www.cbn.gov.ng/api/GetAllCirculars?format=json": json.dumps(payload)})
+    api = "https://www.cbn.gov.ng/api/{}?format=json"
+    pages = {api.format(feed): "[]" for feed in nigeria.SOURCES["cbn"]["feeds"]}
+    pages[api.format("GetAllCirculars")] = json.dumps(payload)
+    client = Site(pages)
     found = nigeria.Found("cbn")
     nigeria.read_cbn(client, found, {})
+    seeds = len(nigeria.SOURCES["cbn"]["seeds"])
     items = list(found.items.values())
-    assert len(items) == 2
+    assert len(items) == 2 + seeds
     assert len(found.rejected) == 1
     first = items[0]
     assert first["type"] == "regulation"
@@ -997,3 +1001,48 @@ def test_cbn_circulars_catalogue():
     assert second["type"] == "guideline"
     assert second["listed"]["posted"] == "2026-10-29"
     assert second["url"] == "https://www.cbn.gov.ng/Out/2026/FMD/Review%20&%20Framework.pdf"
+
+
+def test_cbn_reads_its_five_feeds_once_each_file_and_leaves_out_lists_and_faqs():
+    """Before 2026-12-08 the Central Bank was held and only its circulars feed was read."""
+    assert nigeria.SOURCES["cbn"]["fetch"] and not nigeria.SOURCES["cbn"].get("held")
+
+    def record(id_, title, link):
+        return {"id": id_, "refNo": f"R/{id_}", "title": title, "link": link, "documentDate": "01/10/2026"}
+
+    shared = record(1, "Guidelines on Example Payments", "/Out/2026/CCD/EXAMPLE.pdf")
+    api = "https://www.cbn.gov.ng/api/{}?format=json"
+    pages = {api.format(feed): "[]" for feed in nigeria.SOURCES["cbn"]["feeds"]}
+    pages[api.format("GetAllCirculars")] = json.dumps(
+        [
+            shared,
+            record(2, "The CBN Act 2007", "/Out/2007/CBN ACT.pdf"),
+            record(3, "List of Microfinance Banks as at December 31, 2021", "/Out/2021/MFB.pdf"),
+            record(4, "Frequently Asked Questions on Direct Debit Scheme", "/Out/2020/FAQ.pdf"),
+            record(
+                5, "Central Bank of Nigeria Communique No. 99 of the Monetary Policy Committee", "/Out/x.pdf"
+            ),
+            record(6, "Exposure Draft of the Example Regulations", "/Out/2026/ED.pdf"),
+        ]
+    )
+    pages[api.format("GetPSMDGuidelines")] = json.dumps([shared])
+    found = nigeria.Found("cbn")
+    nigeria.read_cbn(Site(pages), found, {})
+    assert {
+        u.rsplit("/", 1)[1]
+        for u in found.items
+        if u not in {s["url"] for s in nigeria.SOURCES["cbn"]["seeds"]}
+    } == {
+        "EXAMPLE.pdf",
+        "CBN%20ACT.pdf",
+        "ED.pdf",
+    }
+    by_title = {i["listed"].get("title"): i for i in found.items.values()}
+    assert by_title["The CBN Act 2007"]["type"] == "act"
+    assert by_title["Exposure Draft of the Example Regulations"]["listed"]["status"] == "exposure draft"
+    example = by_title["Guidelines on Example Payments"]
+    assert example["listed"]["feed"] == "GetAllCirculars"
+    assert example["also_listed_as"][0]["listed"]["feed"] == "GetPSMDGuidelines"  # one item, both feeds
+    assert len(found.rejected) == 3
+    assert all("not a legal instrument" in r["reason"] for r in found.rejected)
+    assert {s["url"] for s in nigeria.SOURCES["cbn"]["seeds"]} <= set(found.items)
