@@ -3,10 +3,13 @@
 # be refused for the rate. For each country in turn this starts the scan-reader job, as
 # "ingestion_jobs.sh run <reader> <tasks> - <country>" does, and waits for it to finish; a run with a
 # failed or cancelled task stops the chain there, so nothing starts after a failure unseen. "after"
-# names an execution already running that must finish first. The job itself refuses a country whose
-# registry stage isn't enabled (ingestion.registry), as it does when started by hand.
+# names an execution already running that must finish first; "after_chain" names an earlier run of this
+# workflow that must finish first, and have succeeded (a chain queued behind a chain). The job itself
+# refuses a country whose registry stage isn't enabled (ingestion.registry), as it does when started by
+# hand.
 #
 # Arguments: {"countries": ["gh", "za"], "reader": "layout", "tasks": 8, "after": "scan-reader-t8hgn"}
+#            {"countries": ["ng"], "reader": "layout", "tasks": 8, "after_chain": "e626b4a8-9797-..."}
 main:
   params: [args]
   steps:
@@ -18,7 +21,16 @@ main:
           - reader: ${default(map.get(args, "reader"), "layout")}
           - tasks: ${default(map.get(args, "tasks"), 8)}
           - after: ${map.get(args, "after")}
+          - after_chain: ${map.get(args, "after_chain")}
           - finished: []
+    - wait_for_earlier_chain:
+        switch:
+          - condition: ${after_chain != null}
+            steps:
+              - wait_chain:
+                  call: wait_for_chain
+                  args:
+                    name: ${"projects/" + project + "/locations/" + region + "/workflows/reading-chain/executions/" + after_chain}
     - wait_for_earlier:
         switch:
           - condition: ${after != null}
@@ -97,3 +109,33 @@ wait_for:
           text: '${name + " finished: " + string(default(map.get(execution, "succeededCount"), 0)) + " tasks succeeded"}'
     - ok:
         return: ${execution}
+
+# Every five minutes until the earlier chain has ended; raises unless it succeeded (a chain that failed or
+# was cancelled stops this one too, so nothing starts after a failure unseen).
+wait_for_chain:
+  params: [name]
+  steps:
+    - look:
+        call: googleapis.workflowexecutions.v1.projects.locations.workflows.executions.get
+        args:
+          name: ${name}
+        result: chain
+    - over_yet:
+        switch:
+          - condition: ${chain.state == "ACTIVE" or chain.state == "QUEUED"}
+            next: pause
+          - condition: ${chain.state != "SUCCEEDED"}
+            raise: '${"stopped: " + name + " ended " + chain.state}'
+        next: say_finished
+    - pause:
+        call: sys.sleep
+        args:
+          seconds: 300
+        next: look
+    - say_finished:
+        call: sys.log
+        args:
+          severity: NOTICE
+          text: '${name + " succeeded"}'
+    - ok:
+        return: ${chain.state}

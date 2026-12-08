@@ -38,6 +38,8 @@
 #                                                    # read gh, then za, ug and ohada, one at a time, 8 tasks
 #                                                    # each, once scan-reader-t8hgn has finished ("-" when
 #                                                    # nothing must finish first); stops at a failed run
+#   deployment/gcp/ingestion_jobs.sh chain layout 8 chain:e626b4a8-9797-4759-ab6a-cdfa44c39f66 ng
+#                                                    # read ng once that chain has ended, and succeeded
 #   deployment/gcp/ingestion_jobs.sh chain-status
 #
 # scan-reader reads the work list in the corpus bucket, which the operator writes with the approved
@@ -235,6 +237,9 @@ chain_setup() {
     --member="serviceAccount:$CHAIN_EMAIL" --role=roles/run.viewer
   grant "${GC[@]}" projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:$CHAIN_EMAIL" \
     --role=roles/logging.logWriter --condition=None
+  # Read how an earlier chain went (a chain queued behind a chain: after_chain).
+  grant "${GC[@]}" projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:$CHAIN_EMAIL" \
+    --role=roles/workflows.viewer --condition=None
   "${GC[@]}" workflows deploy "$CHAIN" --location="$REGION" --service-account="$CHAIN_EMAIL" \
     --source=deployment/gcp/reading-chain.workflow.yaml --call-log-level=log-errors-only \
     --description="Readings one after another (ingestion_jobs.sh chain)"
@@ -254,7 +259,12 @@ chain() {
     countries+="${countries:+, }\"$country\""
   done
   local data="{\"reader\": \"$reader\", \"tasks\": $tasks, \"countries\": [$countries]"
-  [[ "$after" == "-" ]] || data+=", \"after\": \"$after\""
+  # "chain:<execution id>": an earlier chain (chain-status lists them) must end, and have succeeded, first.
+  case "$after" in
+    -) ;;
+    chain:*) data+=", \"after_chain\": \"${after#chain:}\"" ;;
+    *) data+=", \"after\": \"$after\"" ;;
+  esac
   "${GC[@]}" workflows execute "$CHAIN" --location="$REGION" --data="$data}"
 }
 
