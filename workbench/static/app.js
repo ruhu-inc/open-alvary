@@ -1265,6 +1265,7 @@ const ISSUES = { // most consequential first
   section_order: "Sections out of order",
   doubled_word: "Words doubled in editing",
   covered_cell_text: "Words in a merged cell's covered position",
+  no_provisions: "No provisions found",
   outside_section: "Numbered outside any section",
   outside_schedule: "Text before the first schedule",
   contents_unclosed: "Contents without enacting words after them",

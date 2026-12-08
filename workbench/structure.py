@@ -242,6 +242,13 @@ SECTION = re.compile(r"^(\d{1,3}[A-Z]{0,2})\.(?=\s|$)\s*(?:[—–-]\s*)?(?:(\((
 SUBSECTION = re.compile(r"^\((\d{1,3}[A-Z]?)\)(?=\s|$)")
 LETTER = re.compile(r"^\(([a-z]{1,2})\)(?=\s|$)")
 ROMAN = re.compile(r"^\((x{0,3}(?:ix|iv|v?i{0,3}))\)(?=\s|$)")
+# "ii. its affiliates" (Drafting.dotted_romans) and "B. Application for Licence" (Drafting.lettered_parts).
+DOTTED_ROMAN = re.compile(r"^(x{0,3}(?:ix|iv|v?i{0,3}))\.(?=\s|$)")
+LETTERED_PART = re.compile(r"^([A-Z])\.\s+(\S.*)$", re.S)
+# "1) A person who …": a provision under a lettered heading (Drafting.lettered_parts), never elsewhere.
+PAREN_SECTION = re.compile(r"^(\d{1,3}[A-Z]{0,2})\)(?=\s)\s*(?:(\((\d{1,3}[A-Z]?)\))(?=\s|$))?")
+# A line that opens with a printed number of any common style: "1.", "1)", "(1)", "(a)", "1.1", "A.", "i.".
+PRINTED_NUMBER = re.compile(r"^(?:\d{1,3}(?:\.\d{1,3})*[.)]?|\(\w{1,4}\)|[A-Z]\.|[ivx]{1,4}\.)(?=\s)")
 PART = re.compile(r"^PART\s+([IVXLC]+|\d+)\b\s*[—–:.-]?\s*(.*)$", re.S)
 CHAPTER = re.compile(r"^CHAPTER\s+([IVXLC]+|\d+)\b\s*[—–:.-]?\s*(.*)$", re.S)
 SCHEDULES = re.compile(r"^SCHEDULES\s*$", re.I)
@@ -330,6 +337,11 @@ class Drafting:
     # contents printed as a table end at the first numbered line after it: such contents list nothing the
     # body can repeat (Ghana's guidelines).
     long_decimal_ends_contents: bool = False
+    # A heading lettered "A. Eligibility" opens a part, and the provisions under it restart their numbering, so
+    # the part qualifies them: part_B__sec_2 (a Bank of Ghana directive's "B. Application for Licence", then "1)").
+    lettered_parts: bool = False
+    # Items numbered "i.", "ii." as well as "(i)", "(ii)" (the same directive's lists under "(d)").
+    dotted_romans: bool = False
 
 
 # An Act's title as printed above its long title or on the gazette's cover: "THE DATA PROTECTION ACT",
@@ -549,7 +561,15 @@ GH_INSTRUMENT_DRAFTING = replace(
     running_heads=True,
     restarting=re.compile(r"^(?:ORDER|Order)\s"),
 )
-GH_GUIDANCE_DRAFTING = replace(GH_INSTRUMENT_DRAFTING, decimal=True, long_decimal_ends_contents=True)
+# Regulators' guidance numbers as instruments do, by decimals ("3.1.1."), or as a Bank of Ghana directive
+# does: lettered headings, "1)" provisions that restart under each, "(a)" and "i." items.
+GH_GUIDANCE_DRAFTING = replace(
+    GH_INSTRUMENT_DRAFTING,
+    decimal=True,
+    long_decimal_ends_contents=True,
+    lettered_parts=True,
+    dotted_romans=True,
+)
 DRAFTING = {
     NG_FEDERAL_ACT: NG,
     EAC_ACT: EAC,
@@ -838,6 +858,7 @@ class ActBuilder(Builder):
         self.listed_chapter: str | None = None  # the chapter the contents list parts under
         self.listed_part: str | None = None  # the Order the contents list rules under (Drafting.restarting)
         self.restart: Node | None = None  # the open Order whose rules restart their numbering
+        self.lettered_restarts: bool | None = None  # see lettered_restart
         self.decimals: set[int] = set()  # the decimal provisions (Drafting.decimal), by id
         self.last_decimal: tuple[int, ...] | None = None
         self.titles: set[int] = set()  # leaves that print the Act's title (Drafting.title)
@@ -996,9 +1017,47 @@ class ActBuilder(Builder):
         return bool(
             drafting.section.match(text)
             or self.decimal(text)
-            or drafting.part.match(text)
+            or self.part_match(text, heading_unit)
             or CHAPTER.match(text)
         )
+
+    def roman(self, text: str) -> re.Match | None:
+        """An item's roman number, "(ii)", or where the family prints them so, "ii." (Drafting.dotted_romans)."""
+        found = ROMAN.match(text)
+        if found is None and self.drafting.dotted_romans:
+            dotted = DOTTED_ROMAN.match(text)
+            found = dotted if dotted and dotted.group(1) else None
+        return found
+
+    def lettered_restart(self) -> bool:
+        """Whether the text is divided by lettered headings whose provisions restart their numbering ("A." 1)
+        2), "B." 1) …), so that each letter is a part and qualifies them. A text with parts or chapters of its
+        own ("PART I"), or whose numbers run on through the letters, keeps lettered headings as cross-headings."""
+        if self.lettered_restarts is None:
+            texts = [leaf.text for leaf in self.leaves if leaf.role == "text"]
+            first = next((i for i, text in enumerate(texts) if LETTERED_PART.match(text)), len(texts))
+            ones, after_letter = 0, False  # headings whose first provision is numbered 1 again
+            for text in texts[first:]:
+                if LETTERED_PART.match(text):
+                    after_letter = True
+                    continue
+                found = self.drafting.section.match(text) or PAREN_SECTION.match(text)
+                if found and after_letter:
+                    ones += found.group(1) == "1"
+                    after_letter = False
+            parts = any(self.drafting.part.match(text) or CHAPTER.match(text) for text in texts)
+            letters = [found.group(1) for text in texts if (found := LETTERED_PART.match(text))]
+            distinct = len(letters) == len(set(letters))  # "A." printed twice is a list, not the divisions
+            self.lettered_restarts = ones >= 2 and not parts and distinct
+        return self.lettered_restarts
+
+    def part_match(self, text: str, heading_unit: bool) -> re.Match | None:
+        """A part's heading; where the family letters them, a heading "B. Application for Licence" too."""
+        found = self.drafting.part.match(text)
+        lettered = self.drafting.lettered_parts and heading_unit and self.region != "schedules"
+        if found is None and lettered and self.lettered_restart():
+            found = LETTERED_PART.match(text)
+        return found
 
     def decimal(self, text: str) -> re.Match | None:
         """A decimal provision's number ("19.6.1."), where the family numbers so."""
@@ -1006,7 +1065,7 @@ class ActBuilder(Builder):
 
     def numbered_heading(self, text: str) -> bool:
         """Whether a heading prints the number of a provision or of an item within one ("(d)")."""
-        roman = ROMAN.match(text)
+        roman = self.roman(text)
         return bool(
             self.drafting.section.match(text)
             or self.decimal(text)
@@ -1160,7 +1219,7 @@ class ActBuilder(Builder):
             self.notes_to(self.root, False)
             self.hold(self.root, index)
             return
-        part, chapter = self.drafting.part.match(text), CHAPTER.match(text)
+        part, chapter = self.part_match(text, heading_unit), CHAPTER.match(text)
         if chapter and self.region == "body":
             self.stack, self.restart = [], None
             self.chapter = self.container = self.add(self.root, "chapter", f"chap_{chapter.group(1)}", leaf)
@@ -1171,7 +1230,8 @@ class ActBuilder(Builder):
             return
         if part:
             self.stack = []
-            word = text.split()[0].upper()  # PART, or a rules of court's ORDER
+            lettered = not self.drafting.part.match(text)  # "B. Application for Licence"
+            word = "PART" if lettered else text.split()[0].upper()  # PART, or a rules of court's ORDER
             owner = self.schedule if self.region == "schedules" else self.chapter or self.root
             if self.region == "schedules":
                 locator = f"{self.schedule.locator}__{PART_TOKENS.get(word, 'part')}_{part.group(1)}"
@@ -1180,10 +1240,12 @@ class ActBuilder(Builder):
                     part.group(1), self.chapter.locator if self.chapter else None, word
                 )
             self.container = self.add(owner, "part", locator, leaf)
-            self.container.label, self.container.heading = f"{word} {part.group(1)}", part.group(2).strip()
+            label = f"{part.group(1)}." if lettered else f"{word} {part.group(1)}"
+            self.container.label, self.container.heading = label, part.group(2).strip()
             restarting = self.drafting.restarting
-            if restarting and self.region != "schedules":
-                self.restart = self.container if restarting.match(text) else None
+            restarts = lettered or bool(restarting and restarting.match(text))
+            if (restarting or lettered) and self.region != "schedules":
+                self.restart = self.container if restarts else None
                 if self.restart is not None:
                     self.last_section = None  # its rules are numbered from 1
             self.notes_to(self.container, False)
@@ -1247,7 +1309,7 @@ class ActBuilder(Builder):
         level = self.unit(leaf).get("level")
         if self.drafting.section.match(leaf.text) or self.decimal(leaf.text):
             return SECTION_DEPTH if level is None else level
-        if SUBSECTION.match(leaf.text) or LETTER.match(leaf.text) or ROMAN.match(leaf.text):
+        if SUBSECTION.match(leaf.text) or LETTER.match(leaf.text) or self.roman(leaf.text):
             return (
                 (SUBSECTION_DEPTH if SUBSECTION.match(leaf.text) else PARAGRAPH_DEPTH)
                 if level is None
@@ -1257,6 +1319,7 @@ class ActBuilder(Builder):
 
     def build(self) -> None:
         super().build()
+        self.check_provisions()
         for node in self.root.walk():
             if node.kind == "contents_entry" and node.target not in self.locators:
                 self.issue(
@@ -1265,6 +1328,22 @@ class ActBuilder(Builder):
                     self.leaves[node.leaves[0]],
                     f"The contents list has {node.label}, but the text has no {node.target}",
                 )
+
+    def check_provisions(self) -> None:
+        """A text that prints numbered lines but in which no provision was found: its numbering is one these
+        rules do not read (or a label is missing), and it would publish without provision addresses. A letter
+        that numbers nothing raises nothing."""
+        if any(node.kind == "section" for node in self.root.walk()):
+            return
+        numbered = [leaf for leaf in self.leaves if leaf.role == "text" and PRINTED_NUMBER.match(leaf.text)]
+        if len(numbered) >= 2:
+            self.issue(
+                "warning",
+                "no_provisions",
+                numbered[0],
+                f"No provisions found, though {len(numbered)} lines start with a number (“{numbered[0].text[:24]}…”): "
+                "these rules may not read its numbering, or a number is missing (a letter with a list needs none)",
+            )
 
     def provision(self, index: int, leaf: Leaf, unit: dict, heading: bool = False) -> None:
         """A numbered unit opens the provision its number names; with ``heading``, a heading printing
@@ -1279,6 +1358,8 @@ class ActBuilder(Builder):
                 f"“{text[:24]}…” has two numbers in a row: the restored number may be in the wrong place",
             )
         section = self.drafting.section.match(text)
+        if section is None and self.drafting.lettered_parts and self.lettered_restart():
+            section = PAREN_SECTION.match(text)  # "1)" under "B. Application for Licence"
         decimal = None if section or level not in (None, 0) else self.decimal(text)
         words, at = None, 0  # a margin note the reading kept before the number, and where the number is
         if (
@@ -1291,13 +1372,15 @@ class ActBuilder(Builder):
             words, at = (words, words.end()) if section or decimal else (None, 0)
         definition = self.drafting.definition.match(text) if not in_schedule else None
         if section:
-            depth, label, printed = SECTION_DEPTH, f"{section.group(1)}.", at + section.end(1)
+            after = at + section.end(1)
+            closer = ")" if text[after : after + 1] == ")" else "."  # "1)" as printed
+            depth, label, printed = SECTION_DEPTH, f"{section.group(1)}{closer}", at + section.end(1)
         elif decimal:
             depth, label, printed = SECTION_DEPTH, decimal.group(0), at + decimal.end(1)
         elif SUBSECTION.match(text):
             depth, label = SUBSECTION_DEPTH, SUBSECTION.match(text).group(0)
             printed = len(label)
-        elif LETTER.match(text) or (ROMAN.match(text) and ROMAN.match(text).group(1)):
+        elif LETTER.match(text) or (self.roman(text) and self.roman(text).group(1)):
             depth, label = self.letter_or_roman(text)
             printed = len(label)
         else:
@@ -1418,7 +1501,7 @@ class ActBuilder(Builder):
             return "number" if node.kind == "subsection" else "letter"
         if SUBSECTION.match(label):
             return "number"
-        letter, roman = LETTER.match(label), ROMAN.match(label)
+        letter, roman = LETTER.match(label), self.roman(label)
         if letter and not (roman and roman.group(1)):
             return "letter"
         if node is not None:  # an open item in a schedule: by its printed number alone
@@ -1441,7 +1524,7 @@ class ActBuilder(Builder):
 
     def letter_or_roman(self, text: str) -> tuple[int, str]:
         """(i), (v) and (x) are letters only when they continue a run of letters: (h) then (i)."""
-        letter, roman = LETTER.match(text), ROMAN.match(text)
+        letter, roman = LETTER.match(text), self.roman(text)
         if not (roman and roman.group(1)):
             return PARAGRAPH_DEPTH, letter.group(0)
         if letter:

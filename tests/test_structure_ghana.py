@@ -245,6 +245,9 @@ def test_the_same_guideline_by_the_instruments_rules_loses_its_body_to_the_conte
 
 # The Bank of Ghana's Directive on Licence and Capital Requirements for Development Finance Institutions
 # (2021): lettered section headings and paragraphs whose numbers the reading kept as list markers.
+# A Bank of Ghana directive (Notice No. BG/GOV/SEC/2021/04, on development finance institutions), as reviewed: its
+# divisions lettered "A. Eligibility", "B. Application for Licence", provisions "1)" numbered again under each,
+# "(a)" items and, under "(d)", items "i.", "ii." (the machine reading drops the "1)"; the reviewer types it back).
 GH_DIRECTIVE = [
     [
         head("BANK OF GHANA"),
@@ -254,8 +257,17 @@ GH_DIRECTIVE = [
         head("A. Eligibility"),
         item("1) A person who seeks to carry on a uqomejz business shall be a body corporate."),
         head("B. Application for Licence"),
-        item("2) A person shall apply in writing to the Bank of Ghana for a licence."),
-        item("(a) the official name of the institution;"),
+        item("1) A person shall apply in writing to the Bank of Ghana for a licence."),
+        item("2) An application shall be accompanied with the following:"),
+        item("the official name of the institution;", marker="(a)"),
+        item("where the applicant is a member of a group", marker="(d)"),
+        item("i. a complete organisational structure;", level=3),
+        item("ii. its affiliates and associates;", level=3),
+        item("the particulars of its directors.", marker="(e)"),
+    ],
+    [
+        head("C. Minimum Paid-Up Capital"),
+        item("1) A Class 1 licence will require an initial minimum paid-up capital."),
         para("(SGD.)", align="center"),
     ],
 ]  # fmt: skip
@@ -265,6 +277,80 @@ def test_a_directive_is_read_without_error():
     text, result = build(GH_DIRECTIVE, rules=structure.GH_GUIDANCE)
     assert result.errors == []
     spans_nest(text, result)
+
+
+def test_a_directives_lettered_divisions_qualify_the_provisions_numbered_again_under_each():
+    text, result = build(GH_DIRECTIVE, rules=structure.GH_GUIDANCE)
+    nodes = by_locator(result)
+    assert (nodes["part_B"].label, nodes["part_B"].heading) == ("B.", "Application for Licence")
+    assert {"part_A__sec_1", "part_B__sec_1", "part_B__sec_2", "part_C__sec_1"} <= set(nodes)
+    assert nodes["part_B__sec_2"].label == "2)"
+    assert "the official name" in span(text, nodes["part_B__sec_2__para_a"])
+    assert "its affiliates" in span(text, nodes["part_B__sec_2__para_d__subpara_ii"])
+    assert codes(result) == []
+
+
+# The same directive as the machine reads it: the "1)" before each provision dropped. Nothing is found to be a
+# provision, and the reviewer is told so.
+GH_DIRECTIVE_UNNUMBERED = [
+    [
+        head("BANK OF GHANA"),
+        head("DIRECTIVE ON LICENCE AND CAPITAL REQUIREMENTS FOR UQOMEJZ INSTITUTIONS"),
+        para("This Directive is issued under section 6 of the Uqomejz Institutions Act, 2020 (Act 1032)."),
+        head("A. Eligibility"),
+        item("A person who seeks to carry on a uqomejz business shall be a body corporate."),
+        head("B. Application for Licence"),
+        item("An application shall be accompanied with the following:"),
+        item("the official name of the institution;", marker="(a)"),
+        item("its business as registered.", marker="(b)"),
+    ],
+]  # fmt: skip
+
+
+def test_a_text_that_numbers_lines_but_yields_no_provision_is_flagged():
+    _, result = build(GH_DIRECTIVE_UNNUMBERED, rules=structure.GH_GUIDANCE)
+    assert codes(result) == ["no_provisions"]
+    assert result.errors == []  # a warning to look at, never a bar to approval
+
+
+# A Securities and Exchange Commission circular written as a letter: nothing numbered, nothing to flag.
+GH_CIRCULAR_LETTER = [
+    [
+        head("SECURITIES AND EXCHANGE COMMISSION"),
+        head("CIRCULAR ON THE FILING OF RETURNS"),
+        para("The Commission wishes to remind all market operators that returns are due within thirty days."),
+        para("Operators who fail to file will be sanctioned under the Act."),
+    ],
+]  # fmt: skip
+
+
+def test_a_letter_that_numbers_nothing_raises_nothing():
+    _, result = build(GH_CIRCULAR_LETTER, rules=structure.GH_GUIDANCE)
+    assert codes(result) == []
+
+
+# A guideline numbered by decimals whose lettered headings do not restart its numbers, with a list "1)", "2)"
+# inside a provision: the letters stay cross-headings and the list stays in its provision.
+GH_GUIDELINE_LETTERED = [
+    [
+        head("GUIDELINES ON OPHEBLAZ"),
+        head("A. Introduction"),
+        item("1. These Guidelines apply to every ophebla."),
+        head("B. Requirements"),
+        item("2. An ophebla shall keep records of"),
+        item("1) its customers; and"),
+        item("2) its transactions."),
+        item("3. Records shall be kept for six years."),
+    ],
+]  # fmt: skip
+
+
+def test_lettered_headings_over_numbers_that_run_on_stay_cross_headings():
+    text, result = build(GH_GUIDELINE_LETTERED, rules=structure.GH_GUIDANCE)
+    nodes = by_locator(result)
+    assert {"sec_1", "sec_2", "sec_3"} <= set(nodes)
+    assert not any(locator.startswith("part_") for locator in nodes)
+    assert "its transactions" in span(text, nodes["sec_2"])
 
 
 # --- the table of rules -------------------------------------------------------------------------------
