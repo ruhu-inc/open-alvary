@@ -2772,6 +2772,19 @@ CBN_RULE_WORDS = re.compile(r"\b(?:guidelines?|guidance|framework|regulations?|p
 CBN_HELD_ACTS = {"the cbn act 2007": "ng-cbn-act-2007"}
 
 
+# Owner, 2026-12-08: after every kept title was read, 161 files are left out by name: 121 with no rule in
+# them, 8 drafts whose final text is listed, 32 texts of other bodies the Bank reposted. Keyed by file URL.
+CBN_LEFT_OUT_FILE = Path(__file__).parent / "catalogue" / "cbn-left-out-2026-12-08.csv"
+
+
+def cbn_left_out() -> dict[str, str]:
+    """File URL -> why the title review of 2026-12-08 left it out."""
+    import csv
+
+    with CBN_LEFT_OUT_FILE.open(newline="", encoding="utf-8") as f:
+        return {row["url"]: row["left_out_as"] for row in csv.DictReader(f)}
+
+
 def cbn_routine(title: str) -> str | None:
     """Why a listed title is not one of the Central Bank's rules, or None. An exposure draft is left out
     even when its title names a guideline."""
@@ -2792,18 +2805,21 @@ CBN_NAMES_AN_ACT = re.compile(
 
 def read_cbn(client, found: Found, state: dict, log=print, budget=None) -> None:
     """The Central Bank's five feeds (before 2026-12-08 only its circulars), then its seeds."""
+    left_out = cbn_left_out()
     for feed in SOURCES["cbn"]["feeds"]:
         url = f"https://www.cbn.gov.ng/api/{feed}?format=json"
         body = _json(client.get(url))
         records = body if isinstance(body, list) else (body.get("data") or [])
         for record in records:
             if isinstance(record, dict):
-                cbn_circular(found, record, url, feed)
+                cbn_circular(found, record, url, feed, left_out)
     for seed in SOURCES["cbn"].get("seeds", []):
         found.add(seed["url"], seed["type"], dict(seed["listed"]), listing_url="the survey of 2026-12-08")
 
 
-def cbn_circular(found: Found, record: dict, listing_url: str, feed: str = "GetAllCirculars") -> None:
+def cbn_circular(
+    found: Found, record: dict, listing_url: str, feed: str = "GetAllCirculars", left_out: dict | None = None
+) -> None:
     title = clean(record.get("title"))
     if CBN_NOT_LAW.search(title):
         found.reject(
@@ -2831,6 +2847,9 @@ def cbn_circular(found: Found, record: dict, listing_url: str, feed: str = "GetA
     ) or sane_title(title)
     if why:
         found.reject(why, url=url, title=title)
+        return
+    if left_out and url in left_out:
+        found.reject(f"left out by the title review of 2026-12-08: {left_out[url]}", url=url, title=title)
         return
     posted = to_date(record.get("documentDate"))
     size_raw = str(record.get("filesize") or "").strip()

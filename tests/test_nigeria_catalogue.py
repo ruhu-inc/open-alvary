@@ -1142,3 +1142,36 @@ def test_the_financial_regulators_are_sources_of_their_surveyed_files_with_fetch
             assert urlsplit(seed["url"]).hostname in source["file_hosts"], seed["url"]
             assert seed["type"] in source["kinds"] and seed["listed"]["title"], seed["url"]
     assert nigeria.SOURCES["pencom"]["windows"] == {"www.pencom.gov.ng": (1, 30.0)}  # Crawl-delay: 30
+
+
+def test_cbn_leaves_out_the_files_its_title_review_dropped():
+    """Owner, 2026-12-08: 161 kept titles were read one by one; drafts, texts with no rule and other
+    bodies' texts are left out by file URL, and the rest of the feed is untouched."""
+    left_out = nigeria.cbn_left_out()
+    assert len(left_out) == 161
+    assert set(left_out.values()) == {
+        "not a rule",
+        "a draft or call for comments; the final text is listed",
+        "another body's text the Bank reposted",
+    }
+    dropped = next(u for u, why in left_out.items() if why.startswith("a draft"))
+    path = nigeria.urlsplit(dropped).path
+
+    def record(id_, title, link):
+        return {"id": id_, "refNo": f"R/{id_}", "title": title, "link": link, "documentDate": "01/10/2026"}
+
+    api = "https://www.cbn.gov.ng/api/{}?format=json"
+    pages = {api.format(feed): "[]" for feed in nigeria.SOURCES["cbn"]["feeds"]}
+    pages[api.format("GetAllCirculars")] = json.dumps(
+        [
+            record(1, "Guidelines on Example Payments", "/Out/2026/CCD/EXAMPLE.pdf"),
+            record(2, "Guidelines X", path),
+        ]
+    )
+    found = nigeria.Found("cbn")
+    nigeria.read_cbn(Site(pages), found, {})
+    assert dropped not in found.items
+    assert "https://www.cbn.gov.ng/Out/2026/CCD/EXAMPLE.pdf" in found.items
+    assert [r["reason"] for r in found.rejected] == [
+        "left out by the title review of 2026-12-08: a draft or call for comments; the final text is listed"
+    ]
