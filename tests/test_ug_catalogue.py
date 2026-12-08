@@ -726,21 +726,25 @@ PDPO_FEED = {
 }
 
 
-def test_pdpo_s_laws_are_recorded_without_files_its_wrapped_storage_cannot_be_fetched_and_decisions_wait():
+def test_pdpo_s_laws_are_listed_as_wrapped_files_for_the_fetch_to_unwrap_and_decisions_wait():
+    """Owner, 2026-12-08: the office serves its files base64-encoded inside JSON; before that day they were
+    noted without a file and never stored (the Data Protection and Privacy Regulations 2021 among them)."""
     site = Site({r.PDPO_CATEGORIES: PDPO_CATEGORIES, r.PDPO_FEED.format(page=1): PDPO_FEED})
     found = read("pdpo", site)
-    assert not found.items
+    assert not found.without_file
     got = {
-        w["title"]: (w["type"], w.get("number"), w["reason"] == r.PDPO_WRAPPED) for w in found.without_file
+        i["listed"]["title"]: (i["type"], i["listed"].get("number"), i["url"]) for i in found.items.values()
     }
     assert got == {
-        "Imaginary Kiosk Act No.9 of 2030": ("act", "Act No. 9 of 2030", True),
-        "Circular to All Kiosks": ("circular", None, True),
+        "Imaginary Kiosk Act No.9 of 2030": ("act", "Act No. 9 of 2030", r.PDPO_STORAGE + "file_a1.pdf"),
+        "Circular to All Kiosks": ("circular", None, r.PDPO_STORAGE + "file_a4.pdf"),
     }
+    assert all(i["listed"]["wrapped"] == "base64-json" for i in found.items.values())
     reasons = sorted(x["reason"] for x in found.rejected)
     assert any(x.startswith("a decision on a complaint") for x in reasons) and "not a PDF (VIDEO)" in reasons
     assert "a commentary on a law or a form, not a law" in reasons  # Form 3
-    assert all(u.startswith(r.PDPO_API) for u in site.asked)
+    assert all(u.startswith(r.PDPO_API) for u in site.asked)  # the files are listed, never asked for
+    assert "docfy.pdpo.labs.govnet.ug" in ug.SOURCES["pdpo"]["file_hosts"]
 
 
 # --- held sources, wiring and the engine ---------------------------------------------------------

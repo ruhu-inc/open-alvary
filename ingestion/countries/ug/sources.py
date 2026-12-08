@@ -278,7 +278,8 @@ SOURCES: dict[str, dict] = {
         "terms": "None seen (only the page shell and sitemap were read by the survey).",
         "wave": 1,
         "hosts": ["pdpo.go.ug", "api.pdpo.go.ug"],
-        "file_hosts": ["pdpo.go.ug", "api.pdpo.go.ug"],
+        # the files' own host: each answers JSON wrapping the PDF in base64, which the fetch job unwraps
+        "file_hosts": ["pdpo.go.ug", "api.pdpo.go.ug", "docfy.pdpo.labs.govnet.ug"],
         "cadence": "monthly",
         "fetch": True,
     },

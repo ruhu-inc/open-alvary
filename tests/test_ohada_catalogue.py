@@ -542,7 +542,58 @@ def test_bceao_pages_its_listing_reads_each_record_and_completes_cut_titles():
         ("regulatory_notice", "the record page links no file"),
         ("instructions", "the listing entry links nothing"),
     ]
-    assert found.cursor == {"entries": 5, "listing_pages": 2, "record_pages_read": 3}
+    assert found.cursor == {
+        "entries": 5,
+        "listing_pages": 2,
+        "record_pages_read": 3,
+        "institutional_texts": 1,  # the seed; the institutional page is not answered here
+    }
+    assert f"the institutional page ({INSTITUTIONAL}) answered HTTP 404" in found.notes
+
+
+INSTITUTIONAL = SOURCES["bceao"]["institutional"]["url"]
+
+
+def test_bceao_takes_the_union_s_founding_texts_from_its_institutional_page_and_leaves_its_reports():
+    """Owner, 2026-12-08: the Treaty, the Bank's statutes and the Banking Commission's convention are not in
+    the Réglementations listing; the page that links them also links reports, bulletins and a staff code."""
+    files = "https://www.bceao.int/sites/default/files"
+    page = (
+        "<html>"
+        f'<a href="{files}/2031-07/Rapport%20sur%20la%20politique%20monetaire.pdf">Rapport sur la politique '
+        "monétaire - Juin 2031</a>"
+        f'<a href="{files}/2017-11/TraiteUMOA2010.pdf">Traité de l’Union Monétaire Ouest Africaine (UMOA)</a>'
+        f'<a href="{files}/2017-11/TraiteUMOA2010.pdf">Télécharger</a>'
+        '<a href="/sites/default/files/inline-files/TraiteUMOA2010.pdf">Consulter le Traité de l\'UMOA</a>'
+        f'<a href="{files}/2017-11/StatutsBCEAO2010.pdf">Statuts de la Banque Centrale des Etats de l’Afrique '
+        "de l’Ouest (BCEAO)</a>"
+        f'<a href="{files}/2017-11/ConventionCB2010.pdf">Convention régissant la Commission Bancaire de '
+        "l’UMOA</a>"
+        f'<a href="{files}/2017-12/annexe_convention.pdf">Annexe à la Convention régissant la Commission '
+        "Bancaire de l’UMOA</a>"
+        f'<a href="{files}/2017-11/code_d_ethique.pdf">Code d’éthique et de déontologie de la BCEAO</a>'
+        "</html>"
+    )
+    site = Site(
+        {
+            BCEAO: "<html>"
+            + bceao_row("avis-1", "Avis", "Avis N° 1 relatif aux kiosques", "2030-10-02")
+            + "</html>",
+            f"{BCEAO}/avis-1": bceao_record("Avis N° 1 relatif aux kiosques", "Avis.", []),
+            INSTITUTIONAL: page,
+        }
+    )
+    found = read("bceao", site)
+    got = {i["listed"]["title"]: i["type"] for i in found.items.values()}
+    assert got == {
+        "Traité de l’Union Monétaire Ouest Africaine (UMOA)": "treaty",
+        "Statuts de la Banque Centrale des Etats de l’Afrique de l’Ouest (BCEAO)": "charter",
+        "Convention régissant la Commission Bancaire de l’UMOA": "agreement",
+        "Annexe à la Convention régissant la Commission Bancaire de l’UMOA": "agreement",
+        SOURCES["bceao"]["seeds"][0]["listed"]["title"]: "compilation",
+    }
+    treaty = found.items[f"{files}/2017-11/TraiteUMOA2010.pdf"]
+    assert treaty["listed"]["year"] == 2010 and treaty["listed"]["linked_from"] == "the institutional page"
 
 
 def test_an_empty_bceao_listing_stops_the_source():

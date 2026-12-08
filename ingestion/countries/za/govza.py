@@ -41,6 +41,39 @@ NOTICES = f"{BASE}/documents/notices"
 CONSTITUTION = f"{BASE}/documents/constitution/constitution-republic-south-africa-04-feb-1997"
 AMENDMENTS = f"{BASE}/documents/constitution-amendments"
 WAVE1_FROM = "2020-01-01"  # notices: wave 1 is national regulations 2020-2026
+
+# Base texts made before 2020 whose later amendments the notices list holds, seeded by their gov.za files
+# (owner, 2026-12-08, banking and fintech survey: the window starts in 2020 by design, so the regulations
+# they amend were missing). Each answered HEAD 200 application/pdf that day.
+NOTICE_SEEDS = (
+    {
+        "url": f"{BASE}/sites/default/files/gcis_document/201409/28864.pdf",
+        "type": "regulation",
+        "listed": {
+            "title": "National Credit Regulations, 2006",
+            "number": "GN R489",
+            "gazette": "Government Gazette 28864",
+            "parent_act": "National Credit Act 34 of 2005",
+            "year": 2006,
+            "size_bytes": 5276329,
+        },
+    },
+    {
+        "url": f"{BASE}/sites/default/files/gcis_document/202210/47334gen1350.pdf",
+        "type": "notice",
+        "listed": {
+            "title": "Declaration of a crypto asset as a financial product under the Financial Advisory and "
+            "Intermediary Services Act, 2002",
+            "number": "General Notice 1350 of 2022",
+            "gazette": "Government Gazette 47334",
+            "parent_act": "Financial Advisory and Intermediary Services Act 37 of 2002",
+            "year": 2022,
+            "size_bytes": 103937,
+            "seed_note": "in the notices list as a notice recorded without its file (wave 1 reads record "
+            "pages for regulations and rules only)",
+        },
+    },
+)
 # Record pages read in one run (the rest in later runs, newest first): gov.za answered about one request
 # every 20 seconds on 2026-12-05, with 502s, so a run that read all of them would take a day.
 RECORD_PAGES_PER_RUN = 300
@@ -644,7 +677,20 @@ def read_notices(client, found, state: dict, log=print, budget=None) -> None:
         "(record pages not read; wave 1 takes regulations and rules); the owner's scope decision on "
         "notices is pending"
     )
-    found.cursor = {"pages_read": page, "last_page": last, **counts, "stopped_by_date": stopped_by_date}
+    for seed in NOTICE_SEEDS:
+        found.add(
+            seed["url"],
+            seed["type"],
+            {**seed["listed"], "typed_by": "seed", "file_name": seed["url"].rsplit("/", 1)[-1]},
+            listing_url="the banking and fintech survey of 2026-12-08",
+        )
+    found.cursor = {
+        "pages_read": page,
+        "last_page": last,
+        **counts,
+        "stopped_by_date": stopped_by_date,
+        "seeds": len(NOTICE_SEEDS),
+    }
     if stop:
         raise stop
 

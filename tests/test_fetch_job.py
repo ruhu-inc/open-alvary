@@ -318,3 +318,33 @@ def test_a_signed_link_is_renewed_from_its_feed_and_its_token_is_never_kept():
     )
     failed = json.loads(store.get("work/ng/fetch-failed/k2.json"))
     assert "another file" in json.dumps(failed)
+
+
+def test_a_file_served_base64_inside_json_is_unwrapped_and_stored_as_the_document():
+    """Owner, 2026-12-08: Uganda's Personal Data Protection Office serves its files only this way. The JSON's
+    shape is not assumed: the first string that decodes to a PDF is the document."""
+    import base64
+
+    store = Store()
+    wrapped = item(1, "nass.gov.ng")
+    wrapped["listed"] = {"title": "Act 1", "wrapped": "base64-json"}
+    plain = item(2, "nass.gov.ng")
+    plain["listed"] = {"title": "Act 2", "wrapped": "base64-json"}
+    work = worklist([wrapped, plain])
+    body = {
+        "status": "ok",
+        "data": {"name": "a.pdf", "file": "data:application/pdf;base64," + base64.b64encode(PDF).decode()},
+    }
+    answers = {
+        "https://nass.gov.ng/file/1": (200, {"content-type": "application/json"}, json.dumps(body).encode()),
+        "https://nass.gov.ng/file/2": (200, {}, json.dumps({"data": "x" * 100}).encode()),  # no file inside
+    }
+    totals = fetcher(store, work, answers, []).run(work["items"])
+    assert totals["stored"] == 1
+    files = [n for n in store.list("sources/ng/") if n.endswith(".pdf")]
+    assert len(files) == 1 and store.get(files[0]) == PDF
+    record = json.loads(store.get("work/ng/fetched/k1.json"))
+    assert record["unwrapped"] == "base64 inside a JSON answer" and record["bytes"] == len(PDF)
+    assert fetch_job.unwrapped(json.dumps([{"b": base64.b64encode(PDF).decode()}]).encode()) == PDF
+    failed = [n for n in store.list("work/ng/") if "fetch-failed" in n or "failed" in n]
+    assert failed, "the answer with no file inside is recorded as a failure"

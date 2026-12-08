@@ -166,6 +166,35 @@ SOURCES: dict[str, dict] = {
         "file_hosts": ["www.bceao.int", "bceao.int"],
         "cadence": "weekly",
         "fetch": True,
+        # The Union's founding texts are not in the Réglementations listing (owner, 2026-12-08, banking and
+        # fintech survey): the institutional page links them among reports and bulletins, so only titles
+        # naming one are kept. robots.txt allows /fr/content/ and /sites/default/files/.
+        "institutional": {
+            "url": "https://www.bceao.int/fr/content/cadre-institutionnel",
+            "titles": (
+                (r"^trait[ée] de l.union mon[ée]taire", "treaty"),
+                (r"^statuts de la banque centrale", "charter"),
+                (r"^(?:annexe [àa] la )?convention r[ée]gissant la commission bancaire", "agreement"),
+            ),
+        },
+        "seeds": [
+            {
+                "url": "https://www.bceao.int/sites/default/files/2017-11/ch3chapitre_3_-_reglementation_relative"
+                "_au_systeme_de_partage_d_information_sur_le_credit.pdf",
+                "type": "compilation",
+                "found_by": "the banking and fintech survey of 2026-12-08",
+                "listed": {
+                    "title": "Recueil des textes légaux et réglementaires, chapitre 3 : réglementation relative "
+                    "au système de partage d'information sur le crédit",
+                    "year": 2017,
+                    "language": "fr",
+                    "holds": "the uniform law on credit information bureaux (adopted 28 June 2013), found in no "
+                    "other file",
+                    "size_bytes": 1263645,
+                    "survey_note": "HEAD 200 application/pdf on 2026-12-08; in no listing",
+                },
+            }
+        ],
     },
     "cima": {
         "name": "CIMA: Code des assurances, regulations of the Council of Ministers, CRCA and Secretariat "

@@ -1001,7 +1001,7 @@ PDPO_STORAGE = "https://docfy.pdpo.labs.govnet.ug/api/storage/"
 PDPO_KEPT = {"regulatory information": None, "circulars & public notices": "circular"}
 PDPO_WRAPPED = (
     "the site serves its files only base64-encoded inside a JSON answer (docfy.pdpo.labs.govnet.ug/api/"
-    "storage/{filename}); the fetch job takes files, so the entry waits for a fetch that can unwrap it"
+    "storage/{filename}): the fetch job unwraps it (listed as wrapped: base64-json) and stores the PDF"
 )
 
 
@@ -1023,14 +1023,12 @@ def read_pdpo(client, found, state: dict, log=print, budget=None) -> None:
         found.complete = False
         found.notes.append(f"the interface counts {total} resources; {len(rows)} were read")
     for row, url in rows:
-        pdpo_resource(found, row, categories.get(row.get("categoryId")) or "", url)
-    found.notes.append(
-        "no item has a file to fetch: " + PDPO_WRAPPED.replace("the entry waits", "the entries wait")
-    )
+        pdpo_resource(found, client, row, categories.get(row.get("categoryId")) or "", url)
+    found.notes.append(PDPO_WRAPPED)
     found.cursor = {"resources": total, "categories": categories, "items": len(found.items)}
 
 
-def pdpo_resource(found, row: dict, category: str, listing_url: str) -> None:
+def pdpo_resource(found, client, row: dict, category: str, listing_url: str) -> None:
     title = clean(row.get("title"))
     what = {"title": title, "category": category, "resource_id": row.get("id")}
     if category.lower() not in PDPO_KEPT:
@@ -1049,7 +1047,11 @@ def pdpo_resource(found, row: dict, category: str, listing_url: str) -> None:
     if why:
         found.reject(why, **what)
         return
-    found.no_file(
+    # Before 2026-12-08 these were noted without a file, as the fetch took files only; the fetch job now
+    # unwraps them (owner, 2026-12-08: the Data Protection and Privacy Regulations 2021 were never stored).
+    url = PDPO_STORAGE + quote(row["filename"])
+    found.add(
+        url,
         kind,
         {
             "title": title,
@@ -1061,10 +1063,11 @@ def pdpo_resource(found, row: dict, category: str, listing_url: str) -> None:
             "created": row.get("createdAt"),
             "resource_id": row.get("id"),
             "file_name": row.get("filename"),
-            "file_url": PDPO_STORAGE + quote(row["filename"]),
+            "wrapped": "base64-json",
         },
-        PDPO_WRAPPED,
+        raw=row,
         listing_url=listing_url,
+        refused=refusal(client, url),
     )
 
 

@@ -717,6 +717,12 @@ def page_items(
             if words_kind(GN.sub(" ", _plain(title))) not in MADE_LAW or kind_of(title)[1]:
                 counts["outside the listing, naming no law"] += 1
                 continue
+        elif page.get("keep") and not re.search(page["keep"], title, re.I):
+            # a page that mixes the regulator's rules with its policies, plans and teaching material
+            if url not in seen_rejects:
+                seen_rejects.add(url)
+                found.reject(page["keep_why"], **what)
+            continue
         why = on_path(url, hosts, r".") or sane_title(title)
         if not why and not title:
             why = "no title"

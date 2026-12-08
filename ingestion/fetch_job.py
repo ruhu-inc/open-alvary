@@ -94,6 +94,35 @@ def sniff(data: bytes, expect: str) -> tuple[str, str]:
     raise NotTaken("not a PDF or a Word document")
 
 
+def unwrapped(data: bytes) -> bytes:
+    """The document a JSON answer carries base64-encoded (a site that serves its files only that way, such
+    as Uganda's Personal Data Protection Office): the first string anywhere in the JSON that decodes to a
+    PDF or Word file, a "data:...;base64," prefix allowed. The shape of the JSON is not assumed."""
+    import base64
+    import binascii
+
+    try:
+        value = json.loads(data)
+    except ValueError:
+        raise NotTaken("not the JSON answer that wraps the file") from None
+    stack = [value]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            stack.extend(node.values())
+        elif isinstance(node, list):
+            stack.extend(node)
+        elif isinstance(node, str) and len(node) >= 64:
+            text = node.split("base64,", 1)[1] if node.startswith("data:") and "base64," in node else node
+            try:
+                raw = base64.b64decode(text, validate=True)
+            except (binascii.Error, ValueError):
+                continue
+            if rwanda.file_kind(raw) or raw.startswith(OLE):
+                return raw
+    raise NotTaken("the JSON answer carries no base64-encoded PDF or Word file")
+
+
 class Fetcher:
     """One task's share of a work list, fetched host by host."""
 
@@ -234,9 +263,13 @@ class Fetcher:
             )
         if answer.status != 200:
             raise HttpFailure(f"HTTP {answer.status}")
-        suffix, media_type = sniff(answer.content, item["expect"])
-        sha = hashlib.sha256(answer.content).hexdigest()
-        base |= {"sha256": sha, "bytes": len(answer.content), "suffix": suffix}
+        content = answer.content
+        if (item.get("listed") or {}).get("wrapped") == "base64-json":
+            content = unwrapped(answer.content)
+            base |= {"unwrapped": "base64 inside a JSON answer", "wrapped_bytes": len(answer.content)}
+        suffix, media_type = sniff(content, item["expect"])
+        sha = hashlib.sha256(content).hexdigest()
+        base |= {"sha256": sha, "bytes": len(content), "suffix": suffix}
         catalogue = (
             self.catalogue(item, answer) if (item.get("listed") or {}).get("catalogue_from_page") else None
         )
@@ -257,7 +290,7 @@ class Fetcher:
             "content_length": validators.get("content_length"),
             "etag": validators.get("etag"),
             "last_modified": validators.get("last_modified"),
-            "bytes": len(answer.content),
+            "bytes": len(content),
             "sha256": sha,
             "type": (catalogue or {}).get("type") or item.get("type"),
             "listed": (catalogue or {}).get("listed") or item.get("listed"),
@@ -282,14 +315,14 @@ class Fetcher:
         if held:  # the same bytes already stored from another listing: one file, another occurrence
             return self.occurrence(held, sidecar, base)
         name = corpus_store.source_name(self.country, item["source"], sha, suffix)
-        self.store.put(name, answer.content, media_type, {"sha256": sha, "url": item["url"]})
+        self.store.put(name, content, media_type, {"sha256": sha, "url": item["url"]})
         self.store.put(
             name[: -len(suffix)] + ".json",
             (json.dumps(sidecar, ensure_ascii=False, indent=1) + "\n").encode(),
             "application/json",
         )
         self.held[sha] = name
-        self.log(f"stored {item['item'][:90]} ({len(answer.content) // 1024} KB)")
+        self.log(f"stored {item['item'][:90]} ({len(content) // 1024} KB)")
         return self.record(base | {"outcome": "stored", "stored": self.store.uri(name)})
 
     def catalogue(self, item: dict, answer) -> dict:

@@ -244,8 +244,9 @@ SOURCES: dict[str, dict] = {
         "kinds": ["act", "regulation", "rules", "order", "notice", "guideline", "circular", "directive"],
         "listing": "The Bank Supervision page's tabs (Acts, Regulations, Circulars, Guidelines, Procedures, "
         "Codes of conduct; the annual reports tab is left out) and the publication filters 37 (Acts), 38 "
-        "(regulations), 44 (rules) and 40 (guidelines): each table row's file link and title, with the "
-        "posting date where the table gives one. Swahili and English pages name different files.",
+        "(regulations), 44 (rules) and 40 (guidelines), in Swahili and in English (?lang=en: the two name different files), and "
+        "the English frameworks page (/DFDI/Frameworks, its rules only): each table row's file link and "
+        "title, with the posting date where the table gives one.",
         "robots": "None: /robots.txt answers 404. Nothing disallowed.",
         "terms": '"Hatimiliki ya Benki Kuu ya Tanzania © 2026" (footer only)',
         "wave": 1,
@@ -259,6 +260,31 @@ SOURCES: dict[str, dict] = {
             "regulations": {"url": "https://www.bot.go.tz/Publications/Filter/38", "kind": "regulation"},
             "rules": {"url": "https://www.bot.go.tz/Publications/Filter/44", "kind": "rules"},
             "guidelines": {"url": "https://www.bot.go.tz/Publications/Filter/40", "kind": "guideline"},
+            # The same lists in English name other files (owner, 2026-12-08, banking and fintech survey:
+            # the English regulations list held 11 files the Swahili one does not, among them the Fintech
+            # Regulatory Sandbox Regulations 2024 and the Electronic Money Regulations 2015).
+            "acts (English)": {"url": "https://www.bot.go.tz/Publications/Filter/37?lang=en", "kind": "act"},
+            "regulations (English)": {
+                "url": "https://www.bot.go.tz/Publications/Filter/38?lang=en",
+                "kind": "regulation",
+            },
+            "rules (English)": {
+                "url": "https://www.bot.go.tz/Publications/Filter/44?lang=en",
+                "kind": "rules",
+            },
+            "guidelines (English)": {
+                "url": "https://www.bot.go.tz/Publications/Filter/40?lang=en",
+                "kind": "guideline",
+            },
+            # Financial inclusion and consumer protection: rules on fees, complaints and the sandbox, among
+            # policy frameworks, project plans and teaching guides, which are left out by title.
+            "frameworks (English)": {
+                "url": "https://www.bot.go.tz/DFDI/Frameworks?lang=en",
+                "kind": "guideline",
+                "keep": r"\bregulations?\b|\brules\b|\bguidelines?\s+(?:on|for\s+handling)\b|\bregulatory\s+sandbox\b",
+                "keep_why": "on the frameworks page but not a rule (a policy framework, project plan or "
+                "teaching guide)",
+            },
         },
         "within": "table",
         # the Bank Supervision page's tabs, by the id of their pane

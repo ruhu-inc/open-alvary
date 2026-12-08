@@ -968,7 +968,68 @@ def read_bceao(client, found, state: dict, log=print, budget=None) -> None:
             continue
         failures.ok()
         bceao_record(found, client, _soup(answer), entry)
-    found.cursor = {"entries": len(entries), "listing_pages": last + 1, "record_pages_read": read}
+    kept = bceao_institutional(found, client)
+    found.cursor = {
+        "entries": len(entries),
+        "listing_pages": last + 1,
+        "record_pages_read": read,
+        "institutional_texts": kept,
+    }
+
+
+def bceao_institutional(found, client) -> int:
+    """The Union's founding texts, which the Réglementations listing leaves out: the institutional page's
+    files whose titles name one (its reports, bulletins and the staff ethics code are not law), then the
+    seeded files no page lists (owner, 2026-12-08, banking and fintech survey)."""
+    source = SOURCES["bceao"]
+    page = source["institutional"]
+    answer = client.get(page["url"])
+    kept, seen = 0, set()
+    links = _soup(answer).find_all("a", href=True) if answer.status == 200 else []
+    if answer.status != 200:
+        found.notes.append(f"the institutional page ({page['url']}) answered HTTP {answer.status}")
+    for a in links:
+        url = address(page["url"], a["href"].strip())
+        title = clean(a.get_text(" "))
+        if (
+            url in seen
+            or "/sites/default/files/" not in url
+            or re.match(r"(?i)t[ée]l[ée]charger|consulter", title)
+        ):
+            continue
+        kind = next((k for pattern, k in page["titles"] if re.search(pattern, title, re.I)), None)
+        if kind is None:
+            continue
+        seen.add(url)
+        why = (
+            on_path(url, BCEAO_HOSTS, r"^/sites/default/files/")
+            or document_or_reason(url)
+            or sane_title(title)
+        )
+        if why:
+            found.reject(why, url=url, title=title)
+            continue
+        found.add(
+            url,
+            kind,
+            {
+                "title": title,
+                "year": year_in(file_name(url)) or year_in(title),
+                "language": "fr",
+                "language_from": FRENCH_SITE,
+                "file_name": file_name(url),
+                "linked_from": "the institutional page",
+            },
+            listing_url=page["url"],
+            refused=refusal(client, url, "robots.txt of www.bceao.int disallows this file"),
+        )
+        kept += 1
+    if links and not kept:
+        found.notes.append(f"the institutional page ({page['url']}) lists none of the Union's founding texts")
+    for seed in source.get("seeds", []):
+        found.add(seed["url"], seed["type"], dict(seed["listed"]), listing_url=seed["found_by"])
+        kept += 1
+    return kept
 
 
 def bceao_listed(entry: dict) -> dict:

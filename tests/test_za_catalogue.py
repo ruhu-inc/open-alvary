@@ -357,7 +357,10 @@ def test_notices_are_typed_and_read_from_the_newest_until_a_page_wholly_before_2
     site = Site(notices_site())
     f = found("govza-notices")
     govza.read_notices(site, f, {}, log=lambda m: None)
-    by_title = {i["listed"]["title"]: i for i in f.items.values()}
+    by_title = {i["listed"]["title"]: i for i in f.items.values() if i["listed"]["typed_by"] != "seed"}
+    seeds = {i["url"]: i["type"] for i in f.items.values() if i["listed"]["typed_by"] == "seed"}
+    assert seeds == {s["url"]: s["type"] for s in govza.NOTICE_SEEDS}  # base texts before 2020 (2026-12-08)
+    assert f.cursor["seeds"] == 2 and not any(u in site.asked for u in seeds)  # listed, never asked for
     assert sorted((i["type"], i["listed"]["typed_by"]) for i in by_title.values()) == [
         ("regulation", "Regulation Gazette number"),
         ("regulation", "title"),

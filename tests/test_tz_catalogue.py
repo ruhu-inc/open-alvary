@@ -726,3 +726,33 @@ def test_a_catalogue_run_is_kept_and_read_again_without_the_site(tmp_path):
     assert again["items"] == 1 and again["outcome"].startswith("ok (read again")
     kept = json.loads((tmp_path / "catalogue" / "fcc.json").read_text())
     assert kept["source"] == "fcc" and len(kept["items"]) == 1
+
+
+def test_the_bank_s_english_lists_are_read_and_its_frameworks_page_keeps_only_its_rules():
+    """Owner, 2026-12-08: the English lists name files the Swahili ones do not (the Fintech Regulatory
+    Sandbox Regulations 2024 among them); the frameworks page mixes rules with policy frameworks, project
+    plans and teaching guides, which are left out by title."""
+    pages = {
+        p["url"]: "<html><body><table></table></body></html>" for p in tz.SOURCES["bot"]["pages"].values()
+    }
+    pages["https://www.bot.go.tz/Publications/Filter/38?lang=en"] = """<html><body><table><tr><td>
+    <a href="/Publications/Acts, Regulations, Circulars, Guidelines/Regulations/en/1.pdf">FINTECH REGULATORY SANDBOX REGULATIONS 2030</a>
+    </td></tr></table></body></html>"""
+    pages["https://www.bot.go.tz/DFDI/Frameworks?lang=en"] = """<html><body><table>
+    <tr><td><a href="/Publications/Acts, Regulations, Circulars, Guidelines/Guidelines/en/2.pdf">Guidelines on Fees and Charges for Kiosks 2030</a></td></tr>
+    <tr><td><a href="/Publications/Acts, Regulations, Circulars, Guidelines/Guidelines/en/3.pdf">Guidelines for Handling Financial Consumer Complaints, 2030</a></td></tr>
+    <tr><td><a href="/Publications/Acts, Regulations, Circulars, Guidelines/Framework/en/4.pdf">NATIONAL FINANCIAL INCLUSION FRAMEWORK (2030-2035)</a></td></tr>
+    <tr><td><a href="/Publications/Acts, Regulations, Circulars, Guidelines/Guidelines/en/5.pdf">GUIDE FOR FINANCIAL EDUCATORS (2030)</a></td></tr>
+    </table></body></html>"""
+    found = read("bot", Site(pages))
+    got = by_title(found)
+    assert set(got) == {
+        "FINTECH REGULATORY SANDBOX REGULATIONS 2030",
+        "Guidelines on Fees and Charges for Kiosks 2030",
+        "Guidelines for Handling Financial Consumer Complaints, 2030",
+    }
+    assert got["FINTECH REGULATORY SANDBOX REGULATIONS 2030"]["type"] == "regulation"
+    assert sorted(x["title"] for x in found.rejected) == [
+        "GUIDE FOR FINANCIAL EDUCATORS (2030)",
+        "NATIONAL FINANCIAL INCLUSION FRAMEWORK (2030-2035)",
+    ]

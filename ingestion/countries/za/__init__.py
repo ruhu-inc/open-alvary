@@ -142,7 +142,8 @@ SOURCES: dict[str, dict] = {
         "with its parent Act where the title names it. Regulations and rules (wave 1) have their record "
         "pages read for the file (at most govza.RECORD_PAGES_PER_RUN a run, newest first); proclamations and "
         "other notices are recorded without files; drafts and calls for comment are rejected (the owner's "
-        "scope decision is pending).",
+        "scope decision is pending). Seeds (govza.NOTICE_SEEDS): base texts before 2020 whose amendments "
+        "the list holds, and notices a bank or fintech needs.",
         "robots": GOVZA_ROBOTS,
         "terms": GOVZA_TERMS + ' The notices page adds: "The Government Gazette is published on the '
         "Government Printing Works' website.\"",
