@@ -18,6 +18,20 @@ structure rules for the document's jurisdiction and type (RULES):
                      inside them; a section's heading printed above it; definitions in ‘‘ ’’
   gh-act-1           Ghanaian Acts: unnumbered group headings, a section's heading printed above it,
                      and the first group heading after "PASSED by Parliament …" opening the body
+  gh-instrument-1    Ghana's legislative, constitutional and executive instruments, regulations, rules
+                     and a regulator's orders: gh-act-1's headings above their provisions, with the
+                     arrangement of regulations or rules (on several pages, its title printed at each
+                     page's head), "IN exercise of the powers …" opening the body, the newer print's
+                     "Regulation 1—Purpose" as a provision's heading, parts numbered in words ("PART
+                     ONE"), a rules of court's Orders qualifying their rules, schedules, and the
+                     instrument's title at the head of each page a running head
+  gh-decree-1        Ghana's decrees and Laws of the military governments (N.R.C.D., P.N.D.C.L. …),
+                     revised editions among them: read as gh-instrument-1, versioned apart because they
+                     are primary legislation
+  gh-guidance-1      Ghanaian regulators' directives, guidelines, circulars, codes and notices: read as
+                     gh-instrument-1, with decimal numbering ("3.1.1.") and a contents printed as a
+                     table ended by the first long numbered paragraph; versioned apart because guidance
+                     is not legislation
   ng-subsidiary-1    Nigeria's regulations, orders, rules and practice directions, as the Official
                      Gazette and the regulators print them: Nigeria's rules, with the Gazette's cover a
                      notice, the instrument's title, the arrangement of regulations or rules, the
@@ -124,6 +138,9 @@ EAC_ACT = "eac-act-1"
 KE_ACT = "ke-act-1"
 ZA_ACT = "za-act-1"
 GH_ACT = "gh-act-1"
+GH_INSTRUMENT = "gh-instrument-1"
+GH_DECREE = "gh-decree-1"
+GH_GUIDANCE = "gh-guidance-1"
 OHADA_UNIFORM_ACT = "ohada-uniform-act-1"
 RW_LAW = "rw-law-1"
 RW_TREATY = "rw-treaty-1"
@@ -147,6 +164,18 @@ JUDGMENT_TYPES = {"judgment", "ruling"}
 # way: calibrated on the documents of each kind the collection held on 2026-11-05 (TXP-03).
 NG_SUBSIDIARY_TYPES = ("regulation", "order", "rules", "practice_direction")
 NG_GUIDANCE_TYPES = ("guideline", "circular")
+# Ghana's kinds besides Acts (ingestion.countries.gh.sources.KINDS), calibrated on the 782 texts of these
+# kinds in collections-2026-12-07-gh-b on 2026-12-08: no kind without texts there (a practice direction) and
+# no compilation (a volume of several laws, parked for the owner) has rules.
+GH_INSTRUMENT_TYPES = (
+    "legislative_instrument",
+    "constitutional_instrument",
+    "executive_instrument",
+    "regulation",
+    "rules",
+    "order",
+)
+GH_GUIDANCE_TYPES = ("directive", "guideline", "circular", "code", "notice")
 # The kinds the bound volumes of 1908–1964 hold besides Acts and those above (ingestion.ng_volumes.KINDS): a
 # Region's Laws, Ordinances, Proclamations, and the notices, bye-laws, instruments and declarations made under
 # them (ng-colonial-1, 2026-11-06).
@@ -180,6 +209,9 @@ RULES = {
     ("ke", "act"): KE_ACT,
     ("za", "act"): ZA_ACT,
     ("gh", "act"): GH_ACT,
+    ("gh", "decree"): GH_DECREE,
+    **{("gh", kind): GH_INSTRUMENT for kind in GH_INSTRUMENT_TYPES},
+    **{("gh", kind): GH_GUIDANCE for kind in GH_GUIDANCE_TYPES},
     ("aa-ohada", "uniform_act"): OHADA_UNIFORM_ACT,
     ("aa-au", "charter"): AU_TREATY,
     ("aa-au", "protocol"): AU_TREATY,
@@ -294,6 +326,10 @@ class Drafting:
     margin_words: bool = False
     # A schedule's title may follow its name on the same line ("Appendix 1: Vasket Tariffs").
     schedule_titles_inline: bool = False
+    # A long paragraph opening with a decimal number ends the contents, as a long numbered section does, and
+    # contents printed as a table end at the first numbered line after it: such contents list nothing the
+    # body can repeat (Ghana's guidelines).
+    long_decimal_ends_contents: bool = False
 
 
 # An Act's title as printed above its long title or on the gazette's cover: "THE DATA PROTECTION ACT",
@@ -484,12 +520,45 @@ NG_COLONIAL_DRAFTING = replace(
     certificate=COLONIAL_CLOSING,
     part=COLONIAL_PART,
 )
+# Ghana's instruments, decrees and regulators' guidance (gh-instrument-1, gh-decree-1, gh-guidance-1). A
+# provision's number as Ghana prints it ("3. (1) A data provider …", "4.—(1) …"), and the newer print's
+# heading "Regulation 1—Purpose of Regulations", whose words after the dash are the heading; never a sentence
+# ("Section 5 of the Act applies").
+GH_INSTRUMENT_SECTION = re.compile(
+    r"^(?:(?:Regulation|Rule|Paragraph|Section|Article)\s+(?=\d{1,3}[A-Z]{0,2}\s*[—–]))?"
+    r"(\d{1,3}[A-Z]{0,2})(?:\.(?=\s|$|[—–-])|\s*(?=[—–]))\s*(?:[—–-]\s*)?(?:(\((\d{1,3}[A-Z]?)\))(?=\s|$))?"
+)
+# "PART I—PRELIMINARY", "PART 2", a revised decree's "PART ONE" (its heading on the next line), and a rules of
+# court's "ORDER 5"; never a sentence that begins with one.
+GH_PART_NUMBERS = "ONE|TWO|THREE|FOUR|FIVE|SIX|SEVEN|EIGHT|NINE|TEN|ELEVEN|TWELVE|THIRTEEN|FOURTEEN|FIFTEEN"
+GH_PART = re.compile(
+    rf"^(?:PART|Part|ORDER|Order)\s+([IVXLC]+|\d+|{GH_PART_NUMBERS})\b(?!\s+[a-z(])\s*[—–:.-]?\s*(.*)$", re.S
+)
+GH_INSTRUMENT_DRAFTING = replace(
+    GH,
+    preamble=INSTRUMENT_PREAMBLE,
+    enacting=INSTRUMENT_PREAMBLE,  # its one paragraph "IN exercise of the powers …", then the first group heading
+    contents=INSTRUMENT_CONTENTS,
+    part=GH_PART,
+    reference=INSTRUMENT_REFERENCE,
+    reference_any_unit=True,
+    schedule=INSTRUMENT_SCHEDULE,
+    section=GH_INSTRUMENT_SECTION,
+    numbered_headings=True,
+    contents_end_on_repeat=True,
+    running_heads=True,
+    restarting=re.compile(r"^(?:ORDER|Order)\s"),
+)
+GH_GUIDANCE_DRAFTING = replace(GH_INSTRUMENT_DRAFTING, decimal=True, long_decimal_ends_contents=True)
 DRAFTING = {
     NG_FEDERAL_ACT: NG,
     EAC_ACT: EAC,
     KE_ACT: KE,
     ZA_ACT: ZA,
     GH_ACT: GH,
+    GH_INSTRUMENT: GH_INSTRUMENT_DRAFTING,
+    GH_DECREE: GH_INSTRUMENT_DRAFTING,
+    GH_GUIDANCE: GH_GUIDANCE_DRAFTING,
     NG_SUBSIDIARY: NG_INSTRUMENT,
     NG_GUIDANCE: NG_INSTRUMENT,
     NG_COLONIAL: NG_COLONIAL_DRAFTING,
@@ -849,6 +918,8 @@ class ActBuilder(Builder):
             node = self.open_region("preamble", "preamble", "preamble", leaf)
             self.notes_to(node, False)
             self.hold(node, index)
+            if drafting.enacting and drafting.enacting.match(text):  # "IN exercise of the powers …" alone
+                self.enacted = True
             return
         opening = ("front", "preamble") if drafting.contents_after_preamble else ("front",)
         if self.region in opening and drafting.contents.match(text):
@@ -894,8 +965,16 @@ class ActBuilder(Builder):
         """A long numbered paragraph with a margin note is the body, not a contents entry; so is a
         chapter or part the contents already list, where they follow the enacting words, and, where a
         family's contents end so, any provision, part or chapter they already list."""
-        if self.drafting.section.match(leaf.text) and (unit.get("notes") or len(leaf.text) > 150):
+        numbered = self.drafting.section.match(leaf.text) or (
+            self.drafting.long_decimal_ends_contents and self.decimal(leaf.text)
+        )
+        if numbered and (unit.get("notes") or len(leaf.text) > 150):
             return True
+        if self.drafting.long_decimal_ends_contents and self.entry_of(leaf.text) is not None:
+            # Contents printed as a table list no entry of their own: the first numbered line after it is the body.
+            listed = [child.kind for child in self.region_node.children]
+            if "table" in listed and "contents_entry" not in listed:
+                return True
         if self.drafting.contents_end_on_repeat:
             entry = self.entry_of(leaf.text)
             return entry is not None and any(e.target == entry[1] for e in self.region_node.children)
