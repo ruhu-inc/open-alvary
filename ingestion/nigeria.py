@@ -2729,12 +2729,19 @@ CBN_ROUTINE: tuple[tuple[str, re.Pattern], ...] = tuple(
         (
             "an activity, performance or survey report",
             r"\b(?:performance|activity|economic)\s+report\b|\breport\s+of\s+activities\b"
-            r"|^\W*report\s+on\s+the\s+activities\b|\bsurvey\s+report\b",
+            r"|^\W*report\s+on\s+the\s+activities\b|\bsurvey\s+report\b"
+            r"|\bfunds\s+disbursed\b|^\W*disbursement\s+under\b.*\bas\s+at\b",
+        ),
+        (
+            "a seminar, launch, award or announcement",
+            r"^\W*(?:re\W+)?(?:sensiti[sz]ation\s+)?seminar\b|^\W*launching\s+of\b|\bawards?\W*\(?\w*\)?\s*$"
+            r"|\bcbn\s+launches\b|\bun(?:claimed|collected)\s+risk\s+assessment\s+reports?\b",
         ),
         ("a market closure notice", r"^\W*closure\s+o[fd]\s+(?:the\s+)?foreign\s*ex\w*\s+market\b"),
         (
             "a list of institutions",
-            r"^\W*(?:updated|revised|current)\s+list\s+of\b|^\W*licensed\s+[\w\s()]{0,40}?\bas\s+at\b",
+            r"^\W*(?:updated|revised|current)\s+list\s+of\b|^\W*licensed\s+[\w\s()]{0,40}?\bas\s+at\b"
+            r"|^\W*confirmed\s+bureaux?\s+de\s+change\b.*\bas\s+at\b",
         ),
         (
             "a revocation of named institutions' licences",

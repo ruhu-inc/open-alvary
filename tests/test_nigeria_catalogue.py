@@ -1071,6 +1071,10 @@ def test_cbn_leaves_out_the_records_of_its_daily_work_and_keeps_its_rules():
         "Appointment and Announcement of Successors to Managing Director": "appointment",
         "Request for Information on Wheat Importation for the Period 2010 to Date": "request",
         "Economic Report For The Month Of January 2004": "report",
+        "DISBURSEMENT UNDER POWER & AIRLINES INTERVENTION FUND (PAIF) AS AT 30 TH JUNE, 2011": "report",
+        "Sensitization Seminar for exporters & Other Stakeholders": "seminar",
+        "GLOBAL MICROENTERPRENEURSHIP AWARDs (GMA)": "award",
+        "Unclaimed Risk Assessment Report": "announcement",
         "Exposure Draft of the Guidelines for Handling Authorised Push Payment (APP) Fraud": "exposure draft",
         "Nigeria Foreign Exchange (FX) Code Book - EXPOSURE DRAFT -": "exposure draft",
     }
@@ -1088,6 +1092,9 @@ def test_cbn_leaves_out_the_records_of_its_daily_work_and_keeps_its_rules():
         "Implementation of the Treasury Single Account for FGN/MDAs Deposit Balances",
         "Regulations for the Operations of Non-Security Virtual Assets in Nigeria",
         "Developments in the Foreign Exchange Market",
+        "Circular on the Guidelines for the Disbursement of Lower Denomination Banknotes for Microfinance Banks",
+        "Revised Guidance Notes on Basel II Implementation and the Reporting Template for Capital Adequacy Ratio",
+        "Automation of Form 'NCX' on the Trade Monitoring System",
     ]
     for title, why in left_out.items():
         assert why.lower() in (nigeria.cbn_routine(title) or "").lower(), title
