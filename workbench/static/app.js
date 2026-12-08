@@ -2920,6 +2920,44 @@ async function lawChangesView(actId) {
     original.panel));
 }
 
+// Pasted change rows, one per line, columns split by tabs (from a spreadsheet) or by " | ": change,
+// provisions of this law, its section, its locator, its words, note. An inserted provision's column
+// reads "s. 41A after sec_41". A first line naming the columns is skipped. Nothing is added unless
+// every line reads: the errors name each line that doesn't.
+function readPastedRows(text, effects, locators) {
+  const known = new Set(locators);
+  const effectOf = (cell) => {
+    const wanted = cell.trim().toLowerCase().replace(/\s+/g, "_");
+    return effects.find((x) => x === wanted) || null;
+  };
+  const rows = [], errors = [];
+  text.split(/\r?\n/).forEach((raw, index) => {
+    if (!raw.trim()) return;
+    const cells = (raw.includes("\t") ? raw.split("\t") : raw.split(" | ")).map((c) => c.trim());
+    if (index === 0 && cells[0].toLowerCase() === "change") return;
+    const line = `Line ${index + 1}`;
+    const effect = effectOf(cells[0] || "");
+    if (!effect) return errors.push(`${line}: "${cells[0]}" is not a change (${effects.map(spaced).join(", ")})`);
+    const [, place = "", section = "", sectionAt = "", quote = "", note = ""] = cells;
+    if (!place) return errors.push(`${line}: no provision of this law`);
+    if (cells.length > 6) return errors.push(`${line}: ${cells.length} columns, at most 6`);
+    const row = { effect, section, sectionAt, quote, note };
+    if (effect === "inserted") {
+      const split = place.match(/^(.*?)\s+after\s+(\S+)$/i);
+      if (!split) return errors.push(`${line}: an inserted provision reads "s. 41A after sec_41"`);
+      if (!known.has(split[2])) return errors.push(`${line}: "${split[2]}" is not a provision of this law`);
+      row.names = split[1];
+      row.after = split[2];
+    } else {
+      const unknown = place.toLowerCase() === "whole" ? [] : place.split(",").map((x) => x.trim()).filter((x) => x && !known.has(x));
+      if (unknown.length) return errors.push(`${line}: ${unknown.map((x) => `"${x}"`).join(", ")} not a provision of this law`);
+      row.where = place;
+    }
+    rows.push(row);
+  });
+  return { rows, errors };
+}
+
 // The changes one amending law makes, entered together: the law, date, evidence and "in this text?" once,
 // then a row per change. Every row is checked by the server before any is saved.
 function batchForm(data, id, done) {
@@ -2956,7 +2994,7 @@ function batchForm(data, id, done) {
   });
   const rowsBox = el("div", { class: "batch-rows" });
   const rows = [];
-  const addRow = () => {
+  const addRow = (given = {}) => {
     const effect = el("select", {}, data.effects.map((x) => el("option", { value: x, text: spaced(x) })));
     const where = el("input", { type: "text", placeholder: "sec_5, sec_6__subsec_2, or: whole", list: "changes-provisions" });
     const names = el("input", { type: "text", placeholder: "s. 41A" });
@@ -2966,6 +3004,10 @@ function batchForm(data, id, done) {
     const quote = el("input", { type: "text", placeholder: "its words (optional)" });
     const note = el("input", { type: "text", placeholder: "note (optional)" });
     const target = el("div", { class: "batch-target" });
+    if (given.effect) effect.value = given.effect;
+    for (const [box, value] of [[where, given.where], [names, given.names], [after, given.after], [section, given.section], [sectionAt, given.sectionAt], [quote, given.quote], [note, given.note]]) {
+      if (value) box.value = value;
+    }
     const drawTarget = () => target.replaceChildren(...(effect.value === "inserted" ? [names, el("span", { class: "muted small", text: "after" }), after] : [where]));
     effect.addEventListener("change", drawTarget);
     drawTarget();
@@ -3001,6 +3043,22 @@ function batchForm(data, id, done) {
     done();
   });
   addRow();
+  // Many rows at once: pasted, read, and added as ordinary rows to check on screen before proposing.
+  const pasted = el("textarea", { rows: 4, placeholder: "words amended\tsec_5__subsec_2\ts. 3\tsec_3\t\"bank\" for \"institution\"\nrepealed\tsec_9\ts. 4\ninserted\ts. 41A after sec_41\ts. 6" });
+  const paste = el("details", { class: "batch-paste" },
+    el("summary", { text: "Paste rows" }),
+    el("p", { class: "muted small", text: "One change per line; columns separated by tabs (from a spreadsheet) or \" | \": change, provisions of this law, its section, its locator, its words, note. An inserted provision: \"s. 41A after sec_41\". The rows are added below: check each one there before proposing." }),
+    pasted,
+    el("p", { class: "editor-actions" }, el("button", { text: "Add these rows", on: { click: () => {
+      const { rows: read, errors } = readPastedRows(pasted.value, data.effects, data.provisions.map((p) => p.locator));
+      if (errors.length) return toast(errors.slice(0, 3).join("; ") + (errors.length > 3 ? `; and ${errors.length - 3} more` : ""));
+      if (!read.length) return toast("Nothing to add");
+      const blank = rows.length === 1 && !["where", "names", "section", "sectionAt", "quote", "note"].some((k) => rows[0][k].value.trim());
+      if (blank) { rows.length = 0; rowsBox.replaceChildren(); }
+      read.forEach((r) => addRow(r));
+      pasted.value = "";
+      toast(`${read.length} row${read.length === 1 ? "" : "s"} added: check them before proposing`);
+    } } })));
   return el("div", { class: "card" },
     el("h3", { text: "Add the changes one amending law makes" }),
     el("datalist", { id: "changes-provisions" }, data.provisions.map((p) => el("option", { value: p.locator, text: [p.label, p.heading].filter(Boolean).join(" ") }))),
@@ -3012,7 +3070,8 @@ function batchForm(data, id, done) {
     el("div", { class: "editor-grid" }, field("Address of the amending law's text (needed)", url), field("In this text?", inText, "does the text shown include these changes")),
     el("div", { class: "batch-row batch-head" }, ["Change", "Provisions of this law", "Its section", "Its words", "Note", ""].map((h) => el("span", { class: "editor-label", text: h }))),
     rowsBox,
-    el("p", { class: "editor-actions" }, el("button", { text: "+ Another change", on: { click: addRow } }), " ", send));
+    paste,
+    el("p", { class: "editor-actions" }, el("button", { text: "+ Another change", on: { click: () => addRow() } }), " ", send));
 }
 
 async function instructionsView(actId) {
