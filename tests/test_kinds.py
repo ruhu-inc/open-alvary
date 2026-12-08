@@ -25,6 +25,7 @@ def test_every_entry_of_the_crosswalk_is_a_record_type():
         ("za", "ingestion.countries.za:TYPES"),
         ("ng", "ingestion.nigeria:TYPES"),
         ("tz", "ingestion.countries.tz:TYPES"),
+        ("ohada", "ingestion.countries.ohada:TYPES"),
     ],
 )
 def test_every_kind_a_catalogue_gives_maps(country, types):
@@ -62,3 +63,18 @@ def test_the_same_word_means_what_each_country_means_by_it():
     assert kinds.record_kind("gh", "executive_instrument")[2] == "ei"
     assert kinds.record_kind("gh", "compilation") == ("official_document", "compilation", None)
     assert kinds.record_kind("gh", "something new") is None
+
+
+def test_an_ohada_act_is_a_uniform_act_that_its_structure_rules_read():
+    # The catalogue's "act" must reach the workbench as the type its rules are keyed on, never as a
+    # national Act (which would be read by a country's Act rules or by none).
+    from workbench import structure
+
+    assert kinds.record_kind("ohada", "act") == ("regional_instrument", "uniform_act", None)
+    assert ("aa-ohada", "uniform_act") in structure.RULES
+    assert kinds.record_kind("ohada", "regulation")[:2] == ("regional_instrument", "regulation")
+    assert kinds.record_kind("ohada", "directive")[:2] == ("regional_instrument", "directive")
+    assert kinds.record_kind("ohada", "order")[:2] == ("regional_instrument", "decision")
+    # Elsewhere the same words keep their national meaning.
+    assert kinds.record_kind("gh", "act") == ("legislation", "act", None)
+    assert kinds.record_kind("gh", "directive")[0] == "subsidiary_legislation"

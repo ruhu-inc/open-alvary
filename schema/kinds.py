@@ -89,6 +89,16 @@ BY_COUNTRY: dict[str, dict[str, Kind]] = {
     "ke": {"notice": ("subsidiary_legislation", "legal_notice", "ln")},
     # Tanzania: Government Notices (GN), the Gazette's numbered subsidiary legislation (Tangazo la Serikali).
     "tz": {"notice": ("subsidiary_legislation", "government_notice", "gn")},
+    # OHADA and the regional bodies its catalogue shares (BCEAO, CIMA, OAPI, UEMOA): an "act" is a Uniform
+    # Act, and a regulation, directive or Council of Ministers' decision is the regional body's own
+    # instrument, never a national Act or a national regulator's (the structure rules read Uniform Acts
+    # under aa-ohada/uniform_act).
+    "ohada": {
+        "act": ("regional_instrument", "uniform_act", None),
+        "regulation": ("regional_instrument", "regulation", None),
+        "directive": ("regional_instrument", "directive", None),
+        "order": ("regional_instrument", "decision", None),
+    },
 }
 
 

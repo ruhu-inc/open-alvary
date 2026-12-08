@@ -14,12 +14,12 @@ server leaves out the intermediate certificate): its source is run, recorded as 
 TYPES = (
     "treaty",  # the OHADA Treaty (1993) and its revision (2008)
     "agreement",  # OAPI's Bangui Agreement
-    "act",  # an OHADA Uniform Act (regional legislation binding the member states; "uniform_act" proposed)
+    "act",  # an OHADA Uniform Act (regional legislation binding the member states; record type uniform_act)
     "rules",  # the CCJA Arbitration Rules
     "code",  # the CIMA insurance code
-    "regulation",  # a UEMOA or CIMA regulation, or one of the UEMOA organs ("règlement")
-    "directive",  # a UEMOA directive
-    "order",  # a decision of the UMOA Council of Ministers ("décision"; "decision" proposed)
+    "regulation",  # a UEMOA or CIMA regulation, or one of the UEMOA organs ("règlement"; regional regulation)
+    "directive",  # a UEMOA directive (regional directive)
+    "order",  # a decision of the UMOA Council of Ministers ("décision"; record type decision)
     "instructions",  # a BCEAO instruction
     "circular",  # a CIMA (CRCA or Secretariat) circular
     "regulatory_notice",  # a BCEAO "avis"
