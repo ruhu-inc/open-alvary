@@ -1145,14 +1145,16 @@ def test_the_financial_regulators_are_sources_of_their_surveyed_files_with_fetch
 
 
 def test_cbn_leaves_out_the_files_its_title_review_dropped():
-    """Owner, 2026-12-08: 161 kept titles were read one by one; drafts, texts with no rule and other
-    bodies' texts are left out by file URL, and the rest of the feed is untouched."""
+    """Owner, 2026-12-08: the 1,203 kept titles were read one by one; drafts, texts with no rule, other
+    bodies' texts and one broken second copy are left out by file URL, and the rest of the feed is
+    untouched."""
     left_out = nigeria.cbn_left_out()
-    assert len(left_out) == 161
+    assert len(left_out) == 162
     assert set(left_out.values()) == {
         "not a rule",
         "a draft or call for comments; the final text is listed",
         "another body's text the Bank reposted",
+        "a broken second copy of a listed file",
     }
     dropped = next(u for u, why in left_out.items() if why.startswith("a draft"))
     path = nigeria.urlsplit(dropped).path

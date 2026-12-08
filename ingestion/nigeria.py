@@ -2772,8 +2772,9 @@ CBN_RULE_WORDS = re.compile(r"\b(?:guidelines?|guidance|framework|regulations?|p
 CBN_HELD_ACTS = {"the cbn act 2007": "ng-cbn-act-2007"}
 
 
-# Owner, 2026-12-08: after every kept title was read, 161 files are left out by name: 121 with no rule in
-# them, 8 drafts whose final text is listed, 32 texts of other bodies the Bank reposted. Keyed by file URL.
+# Owner, 2026-12-08: after every kept title was read, 162 files are left out by name: 121 with no rule in
+# them, 8 drafts whose final text is listed, 32 texts of other bodies the Bank reposted, and one broken
+# second copy (its file answers 404; the working copy is kept). Keyed by file URL.
 CBN_LEFT_OUT_FILE = Path(__file__).parent / "catalogue" / "cbn-left-out-2026-12-08.csv"
 
 
