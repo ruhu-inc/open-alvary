@@ -689,6 +689,34 @@ def test_a_guideline_under_an_act_takes_its_listings_title_and_id():
     )
 
 
+def test_a_regulation_under_an_act_cited_with_its_number_takes_its_listings_title():
+    """Before 2026-12-08 an Act heading with its number ("ACT, NO, 3, 2020") was not an Act's title, so a
+    regulation printed under it took the Act's name as its own (CAC's Persons with Significant Control
+    Regulations, 2022)."""
+    for heading in (
+        "EXAMPLE COMPANIES ACT, NO, 3, 2020",
+        "EXAMPLE COMPANIES ACT, NO. 3, 2020",
+        "Example Companies Act No. 3 of 2020",
+    ):
+        assert ng_documents.own_kind(heading) == "act"
+        reading = ng_documents.cloud_reading(one_text(heading, "1. Citation."), None)
+        record = {
+            "source": "cac",
+            "type": "regulation",
+            "url": "u",
+            "listed": {"title": "Example PSC Regulations 2022"},
+        }
+        ((document, _),) = ng_documents.documents(reading, record)
+        assert (document["type"], document["title"]) == ("regulation", "Example PSC Regulations 2022")
+    # The Act's own copy, listed as an Act, keeps its heading.
+    reading = ng_documents.cloud_reading(one_text("EXAMPLE COMPANIES ACT, NO. 3, 2020", "1. Citation."), None)
+    ((document, _),) = ng_documents.documents(
+        reading,
+        {"source": "cac", "type": "act", "url": "u", "listed": {"title": "Example Companies Act 2020"}},
+    )
+    assert (document["type"], document["title"]) == ("act", "EXAMPLE COMPANIES ACT, NO. 3, 2020")
+
+
 def contents_rows(docai, rows):
     """The Gazette's front page with its contents table replaced by these rows."""
     front = docai["pages"][0]

@@ -84,8 +84,11 @@ PRINTED_PAGES = re.compile(
 )
 PRINTED_PAGE = re.compile(r"(?:^(?P<a>[A-D])\s?(?P<na>\d{1,4})\b)|(?:\b(?P<b>[A-D])\s?(?P<nb>\d{1,4})$)")
 LEADERS = re.compile(r"(?:\s*\.){2,}\s*$|\s*(?:\.\s){2,}.*$")
+# An Act's title may carry its number before the year ("… ACT, NO. 3, 2020", "… Act No. 3 of 2020"). Before
+# 2026-12-08 only "… ACT, 2020" was an Act's: CAC's Persons with Significant Control Regulations, 2022,
+# printing "COMPANIES AND ALLIED MATTERS ACT, NO, 3, 2020" at its head, took that heading as its title.
 TITLE_KIND = (
-    (re.compile(r"\bACT\b,?\s*(?:19|20)\d\d\.?$", re.I), "act"),
+    (re.compile(r"\bACT\b,?\s*(?:NO[.,]?\s*\d+\s*(?:,|\bOF\b)?\s*)?(?:19|20)\d\d\.?$", re.I), "act"),
     (re.compile(r"\bREGULATIONS?\b,?\s*(?:19|20)\d\d\.?$", re.I), "regulation"),
     (re.compile(r"\bORDER\b,?\s*(?:19|20)\d\d\.?$", re.I), "order"),
     (re.compile(r"\bRULES\b,?\s*(?:19|20)\d\d\.?$", re.I), "rules"),
