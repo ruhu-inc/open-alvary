@@ -728,6 +728,9 @@ class Store:
     def exists(self, name):
         return name in self.objects
 
+    def get_optional(self, name):
+        return self.objects.get(name)
+
     def uri(self, name):
         return f"gs://test/{name}"
 
@@ -1032,17 +1035,103 @@ def test_cbn_reads_its_five_feeds_once_each_file_and_leaves_out_lists_and_faqs()
         u.rsplit("/", 1)[1]
         for u in found.items
         if u not in {s["url"] for s in nigeria.SOURCES["cbn"]["seeds"]}
-    } == {
-        "EXAMPLE.pdf",
-        "CBN%20ACT.pdf",
-        "ED.pdf",
-    }
+    } == {"EXAMPLE.pdf"}
     by_title = {i["listed"].get("title"): i for i in found.items.values()}
-    assert by_title["The CBN Act 2007"]["type"] == "act"
-    assert by_title["Exposure Draft of the Example Regulations"]["listed"]["status"] == "exposure draft"
     example = by_title["Guidelines on Example Payments"]
     assert example["listed"]["feed"] == "GetAllCirculars"
     assert example["also_listed_as"][0]["listed"]["feed"] == "GetPSMDGuidelines"  # one item, both feeds
-    assert len(found.rejected) == 3
-    assert all("not a legal instrument" in r["reason"] for r in found.rejected)
+    reasons = {r["title"]: r["reason"] for r in found.rejected}
+    assert len(reasons) == 5
+    assert reasons["The CBN Act 2007"] == "an Act already held as ng-cbn-act-2007"  # owner, 2026-12-08
+    assert "exposure draft" in reasons["Exposure Draft of the Example Regulations"]
+    assert sum("not a legal instrument" in r for r in reasons.values()) == 3
     assert {s["url"] for s in nigeria.SOURCES["cbn"]["seeds"]} <= set(found.items)
+
+
+def test_cbn_leaves_out_the_records_of_its_daily_work_and_keeps_its_rules():
+    """Owner, 2026-12-08: the Central Bank's rules, not its auction results, timetables or notices.
+    The titles are the feed's own, misspellings included."""
+    left_out = {
+        "FOREIGN EXCHANGE MARKET (WDAS) AUCTION NO. 12/2011": "foreign exchange auction",
+        "Foreign Exchange Market Auction- RDAS No.09/2014": "foreign exchange auction",
+        "Foreign Exchange Market (WDAS) No. 06.2010": "foreign exchange auction",
+        "Foerign Exchange Market Auction WDAS No. 38/2008": "foreign exchange auction",
+        "FX SPOT Sales of US$100.5 Million to Authorized Dealers": "foreign exchange auction",
+        "Sales of Foreign Exchange to BDCs to meet Retail Market Demand for Eligible Invisible "
+        "Transactions": "foreign exchange auction",
+        "Nigerian Treasury Bills Issue Programme Second Quarter 2021": "Treasury Bills",
+        "Re: 2008 Chritian Pilgrimage: Purchase of Pilgrims Traveling Allowance": "pilgrims",
+        "2013 Hajj Operations - Purchase Of Pilgrims Travelling Allowance (PTA)": "pilgrims",
+        "Notice of Meeting on Import Duty Collection Scheme (IDCS)": "meeting",
+        "CBN Reschedules September 2014 MPC Meeting": "meeting",
+        "Closure of Foreign Excchange Market for Easter Holidays": "closure",
+        "Updated List of Confirmed Bureaux De Change in Compliance with New Requirement": "list",
+        "Licensed Microfinance Banks (MFBs) in Nigeria as at June 30, 2019": "list",
+        "Revocation of Operating Licenses": "revocation",
+        "Appointment and Announcement of Successors to Managing Director": "appointment",
+        "Request for Information on Wheat Importation for the Period 2010 to Date": "request",
+        "Economic Report For The Month Of January 2004": "report",
+        "Exposure Draft of the Guidelines for Handling Authorised Push Payment (APP) Fraud": "exposure draft",
+        "Nigeria Foreign Exchange (FX) Code Book - EXPOSURE DRAFT -": "exposure draft",
+    }
+    kept = [
+        # "Disclosure" is not a closure; "auction" in a rule's title does not make it an auction notice.
+        "Introduction of Market Structure Requirements, Data Localisation, Ultimate Beneficial Ownership "
+        "Disclosure, and Reporting Obligations",
+        "Guidelines for the Operation of the Foreign Exchange Market: Retail Dutch Auction System (RDAS)",
+        "Access to the CBN Discount Window on Auction Days",
+        "CIRCULAR TO AUTHORISED DEALERS: The Standing Lending Facility to be at 31.75 Percent as Approved "
+        "at the 296th Meeting of the Monetary Policy Committee (MPC)",
+        "Guidelines for the Appointment of Independent Directors",
+        "Daily Rendition of Net Open Position",
+        "Report on Foreign Exchange Exposure At Close of Business on",
+        "Implementation of the Treasury Single Account for FGN/MDAs Deposit Balances",
+        "Regulations for the Operations of Non-Security Virtual Assets in Nigeria",
+        "Developments in the Foreign Exchange Market",
+    ]
+    for title, why in left_out.items():
+        assert why.lower() in (nigeria.cbn_routine(title) or "").lower(), title
+    for title in kept:
+        assert nigeria.cbn_routine(title) is None, title
+
+
+def test_a_push_is_refused_when_the_buckets_ledger_has_what_this_one_lacks(tmp_path, monkeypatch):
+    """2026-12-08: the mirror wrote the ledger over the bucket's copy unchecked."""
+    monkeypatch.setattr(nigeria, "STAGING", tmp_path)
+    mine = "nass-acts:https://nass.gov.ng/documents/download/1"
+    theirs = "nass-acts:https://nass.gov.ng/documents/download/2"
+    ledger_with(tmp_path, {mine: {"type": "act", "listed": {}}})
+    newer = json.dumps({"items": {mine: {"history": []}, theirs: {"history": []}}, "sources": {}}).encode()
+    with pytest.raises(SystemExit, match="1 item"):
+        nigeria.push_held(Store({"state/ng/sync-ledger.json": newer}))
+    stored = json.dumps({"items": {mine: {"history": [], "stored": "gs://x"}}, "sources": {}}).encode()
+    with pytest.raises(SystemExit, match="stored there"):
+        nigeria.push_held(Store({"state/ng/sync-ledger.json": stored}))
+    same = json.dumps({"items": {mine: {"history": []}}, "sources": {}}).encode()
+    store = Store({"state/ng/sync-ledger.json": same})
+    nigeria.push_held(store)  # nothing there that is not here: pushed
+    assert store.objects["state/ng/sync-ledger.json"] != same
+
+
+def test_a_new_work_list_keeps_the_one_it_replaces():
+    old = json.dumps({"id": "20261023T001352Z", "approval": {"approved_by": "Owner"}}).encode()
+    store = Store({"work/ng/fetch.json": old})
+    assert nigeria.keep_previous_worklist(store) == "work/ng/fetch-lists/20261023T001352Z.json"
+    assert store.objects["work/ng/fetch-lists/20261023T001352Z.json"] == old
+    assert nigeria.keep_previous_worklist(Store()) is None
+
+
+def test_the_financial_regulators_are_sources_of_their_surveyed_files_with_fetch_off():
+    """Owner, 2026-12-08: NDIC, FCCPC, AMCON, PenCom and the NFIU as sources; fetch waits for approval."""
+    from urllib.parse import urlsplit
+
+    for source_id in ("ndic", "fccpc", "amcon", "pencom", "nfiu"):
+        source = nigeria.SOURCES[source_id]
+        assert source["fetch"] is False and source["seeds"] and source["listing_details"], source_id
+        found = nigeria.Found(source_id)
+        nigeria.READERS[source_id](Site({}), found, {})  # no request: the seeds are the catalogue
+        assert set(found.items) == {s["url"] for s in source["seeds"]}, source_id
+        for seed in source["seeds"]:
+            assert urlsplit(seed["url"]).hostname in source["file_hosts"], seed["url"]
+            assert seed["type"] in source["kinds"] and seed["listed"]["title"], seed["url"]
+    assert nigeria.SOURCES["pencom"]["windows"] == {"www.pencom.gov.ng": (1, 30.0)}  # Crawl-delay: 30

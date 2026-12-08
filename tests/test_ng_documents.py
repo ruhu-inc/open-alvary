@@ -689,6 +689,39 @@ def test_a_guideline_under_an_act_takes_its_listings_title_and_id():
     )
 
 
+def test_the_central_banks_listing_suggests_its_number_date_and_publisher_and_other_sources_do_not():
+    """Owner, 2026-12-08: the reference number and date the Central Bank lists are suggested in Details
+    (the reviewer confirms them on the page); a source whose listing dates the web post suggests nothing."""
+    reading = ng_documents.cloud_reading(
+        one_text("CIRCULAR TO ALL BANKS", "1. Banks shall report daily."), None
+    )
+    listed = {
+        "title": "Circular on Example Reporting",
+        "ref_no": "BSD/DIR/PUB/LAB/001/001",
+        "posted": "2026-12-02",
+    }
+    record = {
+        "source": "cbn",
+        "type": "circular",
+        "url": "https://www.cbn.gov.ng/Out/x.pdf",
+        "listed": listed,
+    }
+    ((document, _),) = ng_documents.documents(reading, record)
+    assert document["suggested"] == {
+        "identity.number.value": "BSD/DIR/PUB/LAB/001/001",
+        "event:published.date": "2026-12-02",
+        "identity.year": "2026",
+        "issued_by": "Central Bank of Nigeria",
+        "publication.kind": "official_website",
+        "publication.publisher": "Central Bank of Nigeria",
+        "publication.name": "Central Bank of Nigeria",
+        "publication.url": "https://www.cbn.gov.ng/Out/x.pdf",
+    }
+    assert set(document["suggested_evidence"]) == set(document["suggested"])
+    ((other, _),) = ng_documents.documents(reading, {**record, "source": "nerc"})
+    assert "suggested" not in other
+
+
 def test_a_regulation_under_an_act_cited_with_its_number_takes_its_listings_title():
     """Before 2026-12-08 an Act heading with its number ("ACT, NO, 3, 2020") was not an Act's title, so a
     regulation printed under it took the Act's name as its own (CAC's Persons with Significant Control

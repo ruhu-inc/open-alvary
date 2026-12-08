@@ -363,6 +363,9 @@ SOURCES: dict[str, dict] = {
         "file_hosts": ["www.cbn.gov.ng", "cbn.gov.ng"],
         "cadence": "weekly",
         "fetch": True,
+        # Its feeds give each document's own reference number and date: suggested in Details at preparation
+        # (ingestion.ng_documents.listing_details), for the reviewer to confirm against the page.
+        "listing_details": True,
         "feeds": [
             "GetAllCirculars",
             "GetPSMDGuidelines",
@@ -405,6 +408,296 @@ SOURCES: dict[str, dict] = {
                     "file_name": "The new Forex Manual - 4th Edition.PDF",
                     "found_by": "survey of 2026-12-08: HEAD 200, 5,594,217 bytes; in no CBN feed",
                     "size_bytes": 5594217,
+                },
+            },
+        ],
+    },
+    # Owner, 2026-12-08: the financial regulators the survey of that day found (docs/research/
+    # ng-financial-laws-survey-2026-12-08.md, groups A and B). No listing is read: each file is a seed the
+    # survey found and checked with one HEAD request. Fetch stays off until the owner approves it.
+    "ndic": {
+        "name": "Nigeria Deposit Insurance Corporation: its Act and frameworks",
+        "publisher": "Nigeria Deposit Insurance Corporation",
+        "url": "https://ndic.gov.ng/",
+        "kinds": ["act", "guideline"],
+        "listing": "None read: the files the survey of 2026-12-08 found are seeds.",
+        "robots": "'Disallow:' (everything allowed).",
+        "terms": "Footer only (©). Its publications page shows a CC BY-NC 4.0 notice for its journal, the NDIC Quarterly, which is not a source here.",
+        "wave": 2,
+        "hosts": ["ndic.gov.ng"],
+        "file_hosts": ["ndic.gov.ng"],
+        "cadence": "monthly",
+        "fetch": False,  # until the owner approves this source's fetch
+        "listing_details": True,
+        "seeds": [
+            {
+                "url": "https://ndic.gov.ng/storage/cms/media/ndic-act-2023-latest-14ab1a0a-82c7-4e05-9419-4b6e0afbfbc8.pdf",
+                "type": "act",
+                "listed": {
+                    "title": "Nigeria Deposit Insurance Corporation Act, 2023",
+                    "year": 2023,
+                    "file_name": "ndic-act-2023-latest-14ab1a0a-82c7-4e05-9419-4b6e0afbfbc8.pdf",
+                    "found_by": "survey of 2026-12-08: HEAD 200, 688,977 bytes",
+                    "size_bytes": 688977,
+                    "survey_note": "the file is named latest: confirm it is the Act as passed",
+                },
+            },
+            {
+                "url": "https://ndic.gov.ng/storage/cms/media/framework-for-the-establishment-of-pass-through-deposit-insurance-for-subscribers-of-mobile-money-operators-in-nigeria-8d36309b-b48e-4f52-b320-1f602bfbf9b9.pdf",
+                "type": "guideline",
+                "listed": {
+                    "title": "Framework for the Establishment of Pass-Through Deposit Insurance for Subscribers of Mobile Money Operators in Nigeria",
+                    "year": None,
+                    "file_name": "framework-for-the-establishment-of-pass-through-deposit-insurance-for-subscribers-of-mobile-money-operators-in-nigeria-8d36309b-b48e-4f52-b320-1f602bfbf9b9.pdf",
+                    "found_by": "survey of 2026-12-08: HEAD 200, 3,815,275 bytes",
+                    "size_bytes": 3815275,
+                },
+            },
+            {
+                "url": "https://ndic.gov.ng/storage/cms/media/approved-revised-framework-for-dpas-of-ndic-b2e16da5-12f0-4bff-a9d4-fed8abf0e0c9.pdf",
+                "type": "guideline",
+                "listed": {
+                    "title": "Approved Revised Framework for the Differential Premium Assessment System",
+                    "year": None,
+                    "file_name": "approved-revised-framework-for-dpas-of-ndic-b2e16da5-12f0-4bff-a9d4-fed8abf0e0c9.pdf",
+                    "found_by": "survey of 2026-12-08: HEAD 200, 7,796,192 bytes",
+                    "size_bytes": 7796192,
+                },
+            },
+        ],
+    },
+    "fccpc": {
+        "name": "Federal Competition and Consumer Protection Commission: its Act and regulations",
+        "publisher": "Federal Competition and Consumer Protection Commission",
+        "url": "https://fccpc.gov.ng/resources-library/",
+        "kinds": ["act", "regulation", "guideline"],
+        "listing": "None read: the files the survey of 2026-12-08 found are seeds.",
+        "robots": "Only /*blackhole disallowed.",
+        "terms": "Footer only (All Rights Reserved).",
+        "wave": 2,
+        "hosts": ["fccpc.gov.ng"],
+        "file_hosts": ["fccpc.gov.ng"],
+        "cadence": "monthly",
+        "fetch": False,  # until the owner approves this source's fetch
+        "listing_details": True,
+        "seeds": [
+            {
+                "url": "https://fccpc.gov.ng/wp-content/uploads/2022/07/FCCPA-2018.pdf",
+                "type": "act",
+                "listed": {
+                    "title": "Federal Competition and Consumer Protection Act, 2018",
+                    "year": 2018,
+                    "file_name": "FCCPA-2018.pdf",
+                    "found_by": "survey of 2026-12-08: HEAD 200, 7,842,477 bytes",
+                    "size_bytes": 7842477,
+                },
+            },
+            {
+                "url": "https://fccpc.gov.ng/wp-content/uploads/2025/11/Digital-Electronic-Online-or-Non-Traditional-Consumer-Lending-Regulations-2025.pdf",
+                "type": "regulation",
+                "listed": {
+                    "title": "Digital, Electronic, Online, or Non-Traditional Consumer Lending Regulations, 2025",
+                    "year": 2025,
+                    "file_name": "Digital-Electronic-Online-or-Non-Traditional-Consumer-Lending-Regulations-2025.pdf",
+                    "found_by": "survey of 2026-12-08: HEAD 200, 214,592 bytes",
+                    "size_bytes": 214592,
+                },
+            },
+            {
+                "url": "https://fccpc.gov.ng/wp-content/uploads/2025/11/DEON-Consumer-Lending-Guidelines-2025.pdf",
+                "type": "guideline",
+                "listed": {
+                    "title": "Digital, Electronic, Online, or Non-Traditional Consumer Lending Guidelines, 2025",
+                    "year": 2025,
+                    "file_name": "DEON-Consumer-Lending-Guidelines-2025.pdf",
+                    "found_by": "survey of 2026-12-08: HEAD 200",
+                },
+            },
+            {
+                "url": "https://fccpc.gov.ng/wp-content/uploads/2022/07/The-FCCPC-Administrative-Penalties-Regulations-2020.pdf",
+                "type": "regulation",
+                "listed": {
+                    "title": "Federal Competition and Consumer Protection Commission Administrative Penalties Regulations, 2020",
+                    "year": 2020,
+                    "file_name": "The-FCCPC-Administrative-Penalties-Regulations-2020.pdf",
+                    "found_by": "survey of 2026-12-08: HEAD 200, 41,108 bytes",
+                    "size_bytes": 41108,
+                },
+            },
+        ],
+    },
+    "amcon": {
+        "name": "Asset Management Corporation of Nigeria: its Act and amending Acts",
+        "publisher": "Asset Management Corporation of Nigeria",
+        "url": "https://amcon.com.ng/",
+        "kinds": ["act"],
+        "listing": "None read: the files the survey of 2026-12-08 found are seeds.",
+        "robots": "No rules.",
+        "terms": "Footer only (©).",
+        "wave": 2,
+        "hosts": ["amcon.com.ng"],
+        "file_hosts": ["amcon.com.ng"],
+        "cadence": "monthly",
+        "fetch": False,  # until the owner approves this source's fetch
+        "listing_details": True,
+        "seeds": [
+            {
+                "url": "https://amcon.com.ng/downloads/AMCON_ACT_2010.pdf",
+                "type": "act",
+                "listed": {
+                    "title": "Asset Management Corporation of Nigeria Act, 2010",
+                    "year": 2010,
+                    "file_name": "AMCON_ACT_2010.pdf",
+                    "found_by": "survey of 2026-12-08: HEAD 200, 83,006 bytes",
+                    "size_bytes": 83006,
+                    "survey_note": "83 KB: probably a retyped text, not the Gazette print; review against the print",
+                },
+            },
+            {
+                "url": "https://amcon.com.ng/downloads/AMCON_AMENDMENT_ACT_2015.pdf",
+                "type": "act",
+                "listed": {
+                    "title": "Asset Management Corporation of Nigeria (Amendment) Act, 2015",
+                    "year": 2015,
+                    "file_name": "AMCON_AMENDMENT_ACT_2015.pdf",
+                    "found_by": "survey of 2026-12-08: HEAD 200, 3,730,750 bytes",
+                    "size_bytes": 3730750,
+                },
+            },
+            {
+                "url": "https://amcon.com.ng/downloads/AMCON_AMENDMENT_ACT_2019.pdf",
+                "type": "act",
+                "listed": {
+                    "title": "Asset Management Corporation of Nigeria (Amendment) Act, 2019",
+                    "year": 2019,
+                    "file_name": "AMCON_AMENDMENT_ACT_2019.pdf",
+                    "found_by": "survey of 2026-12-08: HEAD 200, 849,413 bytes",
+                    "size_bytes": 849413,
+                },
+            },
+            {
+                "url": "https://amcon.com.ng/downloads/AMCON_AMENDMENT_ACT_2021.pdf",
+                "type": "act",
+                "listed": {
+                    "title": "Asset Management Corporation of Nigeria (Amendment) Act, 2021",
+                    "year": 2021,
+                    "file_name": "AMCON_AMENDMENT_ACT_2021.pdf",
+                    "found_by": "survey of 2026-12-08: HEAD 200, 158,605 bytes",
+                    "size_bytes": 158605,
+                },
+            },
+        ],
+    },
+    "pencom": {
+        "name": "National Pension Commission: the Pension Reform Act",
+        "publisher": "National Pension Commission",
+        "url": "https://www.pencom.gov.ng/",
+        "kinds": ["act"],
+        "listing": "None read: the files the survey of 2026-12-08 found are seeds.",
+        "robots": "Everything allowed; Crawl-delay: 30.",
+        "terms": "Footer only (©).",
+        "wave": 2,
+        "hosts": ["www.pencom.gov.ng"],
+        "file_hosts": ["www.pencom.gov.ng"],
+        "cadence": "monthly",
+        "windows": {"www.pencom.gov.ng": (1, 30.0)},  # robots.txt: Crawl-delay: 30
+        "fetch": False,  # until the owner approves this source's fetch
+        "listing_details": True,
+        "seeds": [
+            {
+                "url": "https://www.pencom.gov.ng/wp-content/uploads/2018/01/PRA_2014.pdf",
+                "type": "act",
+                "listed": {
+                    "title": "Pension Reform Act, 2014",
+                    "year": 2014,
+                    "file_name": "PRA_2014.pdf",
+                    "found_by": "survey of 2026-12-08: HEAD 200, 1,246,811 bytes",
+                    "size_bytes": 1246811,
+                },
+            },
+        ],
+    },
+    "nfiu": {
+        "name": "Nigerian Financial Intelligence Unit: the Acts and regulations it publishes",
+        "publisher": "Nigerian Financial Intelligence Unit",
+        "url": "https://www.nfiu.gov.ng/LawsAndRegulations",
+        "kinds": ["act", "regulation"],
+        "listing": "None read: the files the survey of 2026-12-08 found are seeds.",
+        "robots": "No robots.txt (404).",
+        "terms": "Footer only (©).",
+        "wave": 2,
+        "hosts": ["www.nfiu.gov.ng"],
+        "file_hosts": ["www.nfiu.gov.ng"],
+        "cadence": "monthly",
+        "fetch": False,  # until the owner approves this source's fetch
+        "listing_details": True,
+        "seeds": [
+            {
+                "url": "https://www.nfiu.gov.ng/LawsAndRegulations?filePath=C%3A%5CNFIU%5Cwwwroot%5Cdocuments%5CMLp_9GKCQR&fileName=Money%20Laundering%20(Prevention%20and%20Prohibition)%20Act,%202022&handler=PreviewFile",
+                "type": "act",
+                "listed": {
+                    "title": "Money Laundering (Prevention and Prohibition) Act, 2022",
+                    "year": 2022,
+                    "file_name": "Money Laundering (Prevention and Prohibition) Act, 2022",
+                    "found_by": "survey of 2026-12-08: HEAD 200, 583,529 bytes",
+                    "size_bytes": 583529,
+                },
+            },
+            {
+                "url": "https://www.nfiu.gov.ng/LawsAndRegulations?filePath=C%3A%5CNFIU%5Cwwwroot%5Cdocuments%5CTPp_DFV8G6&fileName=Terrorism%20(Prevention%20and%20Prohibition)%20Act,%202022&handler=PreviewFile",
+                "type": "act",
+                "listed": {
+                    "title": "Terrorism (Prevention and Prohibition) Act, 2022",
+                    "year": 2022,
+                    "file_name": "Terrorism (Prevention and Prohibition) Act, 2022",
+                    "found_by": "survey of 2026-12-08: HEAD 200, 960,394 bytes",
+                    "size_bytes": 960394,
+                },
+            },
+            {
+                "url": "https://www.nfiu.gov.ng/LawsAndRegulations?filePath=C%3A%5CNFIU%5Cwwwroot%5Cdocuments%5CPOCp_SIP93U&fileName=Proceeds%20of%20Crime%20(Recovery%20and%20Management)%20Act,%202022&handler=PreviewFile",
+                "type": "act",
+                "listed": {
+                    "title": "Proceeds of Crime (Recovery and Management) Act, 2022",
+                    "year": 2022,
+                    "file_name": "Proceeds of Crime (Recovery and Management) Act, 2022",
+                    "found_by": "survey of 2026-12-08: HEAD 200, 670,122 bytes",
+                    "size_bytes": 670122,
+                },
+            },
+            {
+                "url": "https://www.nfiu.gov.ng/LawsAndRegulations?filePath=C%3A%5Cinetpub%5Cwwwroot%5CNFIU%5Cwwwroot%5Cdocuments%5CN_B41JG7&fileName=Nigerian%20Financial%20Intelligence%20Unit%20Act,%202018&handler=PreviewFile",
+                "type": "act",
+                "listed": {
+                    "title": "Nigerian Financial Intelligence Unit Act, 2018",
+                    "year": 2018,
+                    "file_name": "Nigerian Financial Intelligence Unit Act, 2018",
+                    "found_by": "survey of 2026-12-08: HEAD 200, 6,263,738 bytes",
+                    "size_bytes": 6263738,
+                },
+            },
+            {
+                "url": "https://www.nfiu.gov.ng/LawsAndRegulations?filePath=C%3A%5CNFIU%5Cwwwroot%5Cdocuments%5CCASR2_8E6ABG&fileName=CBN%20(Administrative%20Sanctions)%20Regulations,%202018&handler=PreviewFile",
+                "type": "regulation",
+                "listed": {
+                    "title": "Central Bank of Nigeria (Administrative Sanctions) Regulations, 2018",
+                    "year": 2018,
+                    "file_name": "CBN (Administrative Sanctions) Regulations, 2018",
+                    "found_by": "survey of 2026-12-08: HEAD 200, 722,916 bytes",
+                    "size_bytes": 722916,
+                    "survey_note": "a Central Bank instrument the Unit publishes",
+                },
+            },
+            {
+                "url": "https://www.nfiu.gov.ng/LawsAndRegulations?filePath=C%3A%5CNFIU%5Cwwwroot%5Cdocuments%5CCAC(R2_JTS8XU&fileName=CBN%20(AML%20CFT)%20(Amendment)%20Regulation,%202019&handler=PreviewFile",
+                "type": "regulation",
+                "listed": {
+                    "title": "Central Bank of Nigeria (Anti-Money Laundering and Combating the Financing of Terrorism) (Amendment) Regulations, 2019",
+                    "year": 2019,
+                    "file_name": "CBN (AML CFT) (Amendment) Regulation, 2019",
+                    "found_by": "survey of 2026-12-08: HEAD 200, 3,731,013 bytes",
+                    "size_bytes": 3731013,
+                    "survey_note": "a Central Bank instrument the Unit publishes",
                 },
             },
         ],
@@ -2409,6 +2702,79 @@ CBN_NOT_LAW = re.compile(
     re.I,
 )
 
+# Owner, 2026-12-08: fetch the Central Bank's rules, not the records of its daily work. Each pattern was
+# drawn from the 2,633 titles of the circulars feed on that day and checked against all of them; every
+# one is anchored or bounded by whole words ("Disclosure" is not a closure), and a rule-making word in
+# the title keeps it (CBN_RULE_WORDS).
+CBN_ROUTINE: tuple[tuple[str, re.Pattern], ...] = tuple(
+    (reason, re.compile(pattern, re.I))
+    for reason, pattern in (
+        (
+            "a foreign exchange auction or sale notice",
+            r"^\W*for\w*\s*exch\w*\s+markets?\b(?!.*\b(?:guidelines?|framework|policy|operations?|regulations?)\b)"
+            r"|^\W*for\w*\s*exch\w*\s+market\s+auction\b"
+            r"|^\W*f\w*\s+e\w*(?:\s+m\w*)?\s*(?:\(\s*\w+\s*\)\s*)?(?:special\s+)?auction\b"  # misspelt titles
+            r"|^\W*fx\s+spot\s+sales?\b"
+            r"|^\W*sales?\s+of\s+foreign\s+exchange\s+to\s+bdcs?\s+to\s+meet\b",
+        ),
+        ("a Treasury Bills issue timetable", r"\b(?:treasury\s+bills?|ntbs?)\s+issue\s+programme\b"),
+        ("a pilgrims' travel allowance notice", r"\bpil\w*(?:age|ims?)\b|\bhajj\b"),
+        (
+            "a notice of a meeting or workshop",
+            r"^\W*(?:re\W+)?(?:notice\s+of\s+(?:the\s+)?(?:annual\s+)?(?:meeting|workshop)\b|workshop\b"
+            r"|invitation\s+to\s+attend\b|invitation\s+to\s+(?:a\s+)?seminar\b|(?:\d{4}\s+)?annual\s+workshop\b)"
+            r"|\bcapacity\s+building\s+workshops?\b|\bmpc\s+meeting\b"
+            r"|\bmeeting\s+of\s+the\s+monetary\s+policy\s+committee\b.*\bholds\b",
+        ),
+        (
+            "an activity, performance or survey report",
+            r"\b(?:performance|activity|economic)\s+report\b|\breport\s+of\s+activities\b"
+            r"|^\W*report\s+on\s+the\s+activities\b|\bsurvey\s+report\b",
+        ),
+        ("a market closure notice", r"^\W*closure\s+o[fd]\s+(?:the\s+)?foreign\s*ex\w*\s+market\b"),
+        (
+            "a list of institutions",
+            r"^\W*(?:updated|revised|current)\s+list\s+of\b|^\W*licensed\s+[\w\s()]{0,40}?\bas\s+at\b",
+        ),
+        (
+            "a revocation of named institutions' licences",
+            r"^\W*revocation\s+of\s+(?:the\s+)?operating\s+licen",
+        ),
+        (
+            "an appointment of named persons or agents",
+            r"^\W*appointment\s+(?:and\s+announcement\s+)?of\s+(?:successors\b|a\s+new\s+director\b)"
+            r"|^\W*appointment\s+od\s+a\s+new\s+director\b"
+            r"|\bappointment\s+of\s+an\s+acting\s+director\b"
+            r"|^\W*appointment\s+of\s+(?:new\s+|additional\s+)?pre-?\s*shipment\b"
+            r"|^\W*allocation\s+of\b.*\bto\s+messrs\b",
+        ),
+        ("a request for information", r"^\W*(?:re\W+)?request\s+for\s+information\b"),
+        (
+            "an exposure draft, not operative law (rights check 3)",
+            r"\bexposure\s+(?:of\s+(?:the\s+)?)?draft\b|\bexposure\s+draft\b|\binvitation\s+for\s+inputs\b",
+        ),
+    )
+)
+
+# Kept whatever else the title says: a title that names a rule ("Guidelines for the Operation of the
+# Foreign Exchange Market: Retail Dutch Auction System") is the rule, not an auction notice.
+CBN_RULE_WORDS = re.compile(r"\b(?:guidelines?|guidance|framework|regulations?|policy|manual|code)\b", re.I)
+
+# Acts the Central Bank posts that Open Alvary already holds from another copy: left out, so the
+# Bank's copy does not become a second work.
+CBN_HELD_ACTS = {"the cbn act 2007": "ng-cbn-act-2007"}
+
+
+def cbn_routine(title: str) -> str | None:
+    """Why a listed title is not one of the Central Bank's rules, or None. An exposure draft is left out
+    even when its title names a guideline."""
+    for reason, pattern in CBN_ROUTINE:
+        if pattern.search(title) and (
+            reason.startswith("an exposure draft") or not CBN_RULE_WORDS.search(title)
+        ):
+            return reason
+    return None
+
 
 # An Act's own title ("The CBN Act 2007"), not a circular that ends by naming one ("Circular to Banks on
 # Non-Compliance ... With The Stamp Duties Act 2004").
@@ -2438,6 +2804,10 @@ def cbn_circular(found: Found, record: dict, listing_url: str, feed: str = "GetA
             url=listing_url,
             title=title,
         )
+        return
+    routine = cbn_routine(title)
+    if routine:
+        found.reject(f"not one of the Bank's rules by its title: {routine}", url=listing_url, title=title)
         return
     link = (record.get("link") or "").strip()
     if not link:
@@ -2470,9 +2840,12 @@ def cbn_circular(found: Found, record: dict, listing_url: str, feed: str = "GetA
         "size_bytes": int(size_raw) if size_raw.isdigit() else None,
         "link_as_listed": link,
         "feed": feed,
-        "status": "exposure draft" if re.search(r"exposure draft", title, re.I) else None,
     }
     if re.search(r"\bAct\b,?\s*(?:19|20)\d\d$", title) and not CBN_NAMES_AN_ACT.search(title):
+        held = CBN_HELD_ACTS.get(re.sub(r"\s+", " ", title.lower()).strip())
+        if held:
+            found.reject(f"an Act already held as {held}", url=url, title=title)
+            return
         kind = "act"
     elif re.search(r"\bregulations?\b", title, re.I):
         kind = "regulation"
@@ -2481,6 +2854,16 @@ def cbn_circular(found: Found, record: dict, listing_url: str, feed: str = "GetA
     else:
         kind = "circular"
     found.add(url, kind, {**listed, "file_name": file_name(url)}, raw=record, listing_url=listing_url)
+
+
+def seeds_reader(source_id: str):
+    """A source with no listing read: its seeds, the files a survey found, are its catalogue."""
+
+    def read(client, found: Found, state: dict, log=print, budget=None) -> None:
+        for seed in SOURCES[source_id].get("seeds", []):
+            found.add(seed["url"], seed["type"], dict(seed["listed"]), listing_url=SOURCES[source_id]["url"])
+
+    return read
 
 
 def read_court_of_appeal(client, found: Found, state: dict, log=print, budget=None) -> None:
@@ -2595,6 +2978,7 @@ READERS = {
     "cac": read_cac,
     "naicom": read_naicom,
     "cbn": read_cbn,
+    **{source_id: seeds_reader(source_id) for source_id in ("ndic", "fccpc", "amcon", "pencom", "nfiu")},
     "court-of-appeal": read_court_of_appeal,
     "fhc-rules": read_fhc,
 }
@@ -2900,6 +3284,21 @@ def flag_duplicates(ledger: Ledger | None = None) -> dict:
 # --- the fetch work list ---------------------------------------------------------------------------
 
 WORKLIST = f"work/{COUNTRY}/fetch.json"
+
+
+def keep_previous_worklist(store) -> str | None:
+    """The work list a new one replaces, kept under its own id (work/ng/fetch-lists/<id>.json) with the
+    approval it records; never written over. Returns where it was kept, or None if there was none."""
+    old = store.get_optional(WORKLIST) if hasattr(store, "get_optional") else None
+    if old is None:
+        return None
+    previous = json.loads(old)
+    name = f"work/{COUNTRY}/fetch-lists/{previous.get('id') or 'unnamed'}.json"
+    if not store.exists(name):
+        store.put(name, old, "application/json")
+    return name
+
+
 LARGEST = 128 * 1024**2  # the largest file taken (a 72 MB Gazette copy of the Companies Regulations)
 HTML_SOURCES = {"nicn-judgments", "statehouse", "nass-bills"}
 
@@ -3282,11 +3681,39 @@ def pull_fetched(store, log=print) -> dict:
 # --- the bucket ------------------------------------------------------------------------------------
 
 
+def ledger_behind(store) -> list[str]:
+    """What the bucket's ledger holds that this one lacks: items it lists that are not here, and items
+    with a longer history or stored there and not here. A push from this copy would lose them, so
+    push_held refuses (2026-12-08: the mirror wrote over the bucket's copy unchecked)."""
+    raw = store.get_optional(f"state/{COUNTRY}/sync-ledger.json") if hasattr(store, "get_optional") else None
+    if raw is None:
+        return []
+    there = json.loads(raw).get("items") or {}
+    here = Ledger(STAGING / "sync-ledger.json").data["items"]
+    behind = []
+    for item_id, record in there.items():
+        mine = here.get(item_id)
+        if mine is None:
+            behind.append(f"{item_id}: not here")
+        elif len(record.get("history") or []) > len(mine.get("history") or []):
+            behind.append(f"{item_id}: a longer history there")
+        elif record.get("stored") and not mine.get("stored"):
+            behind.append(f"{item_id}: stored there")
+    return behind
+
+
 def push_held(store, log=print) -> int:
     """Files held here uploaded (none, ordinarily: the cloud job fetches), the ledger and catalogues
-    mirrored, and every kept listing run not yet in the bucket copied to state/ng/catalogue/."""
+    mirrored, and every kept listing run not yet in the bucket copied to state/ng/catalogue/. Refused
+    when the bucket's ledger has what this one lacks (ledger_behind): pull it first."""
     from ingestion import rwanda
 
+    behind = ledger_behind(store)
+    if behind:
+        raise SystemExit(
+            f"the bucket's ledger (state/{COUNTRY}/sync-ledger.json) has {len(behind)} item(s) this copy "
+            f"lacks, e.g. {behind[:3]}: copy it here (or run pull-fetched) before pushing"
+        )
     pushed = rwanda.push_held(store, log=log, staging=STAGING, country=COUNTRY)
     rwanda.mirror_state(store, staging=STAGING, country=COUNTRY)
     there = set(store.list(f"state/{COUNTRY}/catalogue/"))
@@ -3431,6 +3858,7 @@ def main(argv=None) -> int:
                 ledger.data["sources"]["nicn-judgments"]["nicn_worklist_pending"] = worklist["id"]
                 ledger.save_source("nicn-judgments")
             push_held(store)
+            keep_previous_worklist(store)
             store.put(WORKLIST, body.encode(), "application/json", replace=True)
         summary = {k: v for k, v in worklist.items() if k not in ("items", "sources")}
         print(json.dumps(summary | {"object": WORKLIST, "local": str(local)}, ensure_ascii=False))

@@ -538,8 +538,46 @@ def documents(reading: dict, record: dict) -> list[tuple[dict, dict]]:
             ]
             portion["summary"]["flags"]["medium"] += 1
             document["pages_beyond_listed"] = beyond
+        if len(found) == 1:
+            values, evidence = listing_details(record)
+            if values:
+                document["suggested"], document["suggested_evidence"] = values, evidence
         out.append((document, portion))
     return out
+
+
+def listing_details(record: dict) -> tuple[dict, dict]:
+    """A regulator's own document as its listing describes it, for a source that marks its listing's
+    date as the document's own ("listing_details" in ingestion.nigeria.SOURCES; the Central Bank since
+    2026-12-08): its reference number, its date (as published), its publisher and where it is
+    published, each with the listing as its evidence, for the reviewer to confirm against the page.
+    Other sources' listings date the web post, not the document, so they suggest nothing here."""
+    from ingestion import nigeria  # the sources' own descriptions; nigeria never imports this module
+
+    source = nigeria.SOURCES.get(record.get("source") or "") or {}
+    if not source.get("listing_details"):
+        return {}, {}
+    listed = record.get("listed") or {}
+    publisher = source.get("publisher") or ""
+    values: dict = {}
+    if listed.get("ref_no"):
+        values["identity.number.value"] = listed["ref_no"]
+    if listed.get("posted"):
+        values["event:published.date"] = listed["posted"]
+        values["identity.year"] = listed["posted"][:4]
+    if publisher:
+        values["issued_by"] = publisher
+        values["publication.kind"] = "official_website"
+        values["publication.publisher"] = publisher
+        values["publication.name"] = publisher
+    if record.get("url"):
+        values["publication.url"] = record["url"]
+    where = record.get("listing_url") or source.get("url") or record.get("source")
+    evidence = {
+        key: {"value": value, "page": None, "evidence": f"The publisher's listing ({where})"}
+        for key, value in values.items()
+    }
+    return values, evidence
 
 
 # --- the Supreme Court: its catalogue gives the details --------------------------------------------
