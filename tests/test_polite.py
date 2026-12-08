@@ -207,6 +207,18 @@ def test_a_window_of_requests_is_never_exceeded():
     assert starts[3] - starts[0] >= 60.0  # the fourth waits until the first has left the window
 
 
+def test_a_window_of_one_request_paces_a_host_that_states_no_limit():
+    """PenCom, 2026-12-08: a window of one request in 30 s, on a host that never sends
+    x-ratelimit-remaining, raised KeyError at the first request instead of pacing it."""
+    routes = {ROBOTS: (404, {}, b""), "https://example.gov.ng/a.pdf": (200, {}, b"%PDF")}
+    clock = Clock()
+    made, seen = client(routes, clock=clock, windows={"example.gov.ng": (1, 30.0)})
+    for _ in range(3):
+        made.get("https://example.gov.ng/a.pdf")
+    starts = [t for t, url, _ in seen if url.endswith("/a.pdf")]
+    assert len(starts) == 3 and all(b - a >= 30.0 for a, b in zip(starts, starts[1:], strict=False))
+
+
 def test_head_reads_only_the_first_bytes_and_limit_refuses_a_larger_file():
     routes = {ROBOTS: (404, {}, b""), "https://example.gov.ng/page": (200, {}, b"x" * 100_000)}
     made, _ = client(routes)

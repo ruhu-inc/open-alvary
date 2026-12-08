@@ -309,7 +309,10 @@ class PoliteClient:
             if len(recent) >= count:
                 self.sleep(seconds - (self.clock() - recent[0]))
                 recent.popleft()
-            if self.remaining.get(host, count) <= 1:  # nearly used up: let the host's window pass
+            # Nearly used up, by the host's own count (x-ratelimit-remaining): let its window pass. A
+            # host that never said is paced by the window above alone (a window of one request is not
+            # "nearly used" before its first).
+            if self.remaining.get(host, 2) <= 1:
                 self.log(f"{host}: its rate limit is nearly used; waiting {seconds:.0f} s")
                 self.sleep(seconds)
                 self.remaining.pop(host)
