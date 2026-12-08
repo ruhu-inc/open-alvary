@@ -1032,6 +1032,29 @@ def test_overview_summarises_documents_and_where_to_continue(world):
     assert row["checked"] == 1 and row["status"] == "In review"
 
 
+def test_a_new_copy_builds_its_summaries_before_taking_visitors(world, monkeypatch, capsys):
+    # Off unless set: a copy starts as before.
+    with client(world):
+        pass
+    assert "Summaries" not in capsys.readouterr().out
+    monkeypatch.setenv("ALVARY_REVIEW_WARM_SECONDS", "30")
+    with client(world) as browser:
+        assert "Summaries ready: 1 documents" in capsys.readouterr().out
+        assert browser.post("/auth/dev", json={"email": "reviewer@example.org"}).status_code == 200
+        assert browser.get("/api/overview").json()["totals"]["documents"] == 1
+
+
+def test_a_failed_warm_up_never_stops_a_copy_from_starting(world, monkeypatch, capsys):
+    store, library = world
+    monkeypatch.setenv("ALVARY_REVIEW_WARM_SECONDS", "30")
+    monkeypatch.setattr(
+        store, "activity_stamps", lambda: (_ for _ in ()).throw(RuntimeError("database away"))
+    )
+    with client(world) as browser:
+        assert "Summaries not built at start (RuntimeError: database away)" in capsys.readouterr().out
+        assert browser.get("/api/me").status_code in (200, 401)
+
+
 def test_unit_alignment_is_kept_and_validated(world):
     browser = signed_in(world, "reviewer@example.org")
     heading = [{"kind": "heading", "text": "PART I — PRELIMINARY PROVISIONS", "align": "left"}]

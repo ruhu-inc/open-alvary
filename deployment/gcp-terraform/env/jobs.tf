@@ -84,7 +84,8 @@ locals {
         reads   = ["RESEND_API_KEY"]
       }
       # The workbench's database role and its grants (runbook, "Website traffic counts"), run by hand
-      # after a migration that adds something the Access or Traffic section reads. Grants only: it has
+      # after a migration that adds something the Access, Traffic or Reader reports section reads
+      # (migration 0060's reader_report went unread until it ran on 2026-12-08). Grants only: it has
       # no password to set, and the command is fixed.
       access-role = {
         command = ["python", "-m", "accounts.access_admin", "provision-role", "open_alvary_access"]

@@ -74,6 +74,10 @@ locals {
       ALVARY_REVIEW_COLLECTIONS   = "gs://${local.corpus_bucket}/collections/rw/:gs://${local.corpus_bucket}/collections/ng/"
       ALVARY_REVIEW_CACHE         = "/tmp/review-cache"
       ALVARY_REVIEW_CACHE_MB      = tostring(var.workbench_cache_mb) # /tmp is memory on Cloud Run
+      # A new copy builds the home page's document summaries before it takes visitors, for at most this
+      # long (under the default startup probe's 240 s); before, the first visit after a release waited
+      # 1-3 minutes (2026-12-08).
+      ALVARY_REVIEW_WARM_SECONDS = "150"
     },
     # The Publishing page: the job it starts, and when the nightly run is (publish.tf).
     local.publish_enabled ? {

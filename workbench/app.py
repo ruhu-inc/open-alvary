@@ -15,6 +15,7 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlsplit
@@ -112,7 +113,22 @@ def create_app(
 ) -> FastAPI:
     """`access` is the Access section's accounts connection (accounts.access_admin.AccessAdmin);
     `relying` binds passkeys to the workbench's address (workbench.passkeys.RelyingParty)."""
-    app = FastAPI(title="Open Alvary review workbench", docs_url=None, redoc_url=None, openapi_url=None)
+    # Work done before a new copy takes visitors (filled in below; see warm_summaries).
+    at_start: list = []
+
+    @asynccontextmanager
+    async def lifespan(_app):
+        for job in at_start:
+            await job()
+        yield
+
+    app = FastAPI(
+        title="Open Alvary review workbench",
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+        lifespan=lifespan,
+    )
     hosts = [h.strip() for h in os.environ.get("ALVARY_REVIEW_ALLOWED_HOSTS", "").split(",") if h.strip()]
     if hosts:
         app.add_middleware(TrustedHostMiddleware, allowed_hosts=hosts)
@@ -789,6 +805,34 @@ def create_app(
                 summary_cache[document["id"]] = (stamp, clean)
                 rows[idx] = clean
             return rows  # type: ignore[return-value]
+
+    async def warm_summaries():
+        """Build every worked-on document's summary before this copy takes visitors: the home page and
+        the list wait for them, and on a fresh copy (after a release, or a second copy under load) the
+        first visitor otherwise waited 1 to 3 minutes. Waits at most ALVARY_REVIEW_WARM_SECONDS (0, the
+        default, is off), so a slow build never stops a copy from starting; the build then finishes in
+        the background, and a visitor waits only for what is left."""
+        seconds = float(os.environ.get("ALVARY_REVIEW_WARM_SECONDS", "0") or 0)
+        if seconds <= 0:
+            return
+        began = time.monotonic()
+
+        def build():
+            try:
+                rows = summaries()
+                print(
+                    f"Summaries ready: {len(rows)} documents in {time.monotonic() - began:.0f} s", flush=True
+                )
+            except Exception as error:  # never stops the copy: the first visitor builds them instead
+                print(f"Summaries not built at start ({type(error).__name__}: {error})", flush=True)
+
+        worker = threading.Thread(target=build, name="warm-summaries", daemon=True)
+        worker.start()
+        await run_in_threadpool(worker.join, seconds)
+        if worker.is_alive():
+            print(f"Summaries still building after {seconds:.0f} s: taking visitors meanwhile", flush=True)
+
+    at_start.append(warm_summaries)
 
     SORTS = {
         "recent": lambda r: r["last"]["at"] if r["last"] else "",
