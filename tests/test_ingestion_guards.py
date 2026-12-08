@@ -236,3 +236,40 @@ def test_ghana_is_prepared_by_its_own_module_never_by_rwandas(job, monkeypatch):
     assert prepare_job.main() == 0
     manifest = json.loads(store.objects["collections-x/gh/manifest.json"])
     assert [d["id"] for d in manifest["documents"]] == ["gh-act-1038-2020"]
+
+
+# --- each country's files and state in its own folders ----------------------------------------------
+
+
+def test_a_work_list_is_fetched_only_for_the_country_it_names(monkeypatch):
+    """Before 2026-12-08 the job took the work list's own country for where files go: a list in work/ng/
+    naming another country would have stored its files under that country's sources/."""
+    from ingestion import corpus_store, fetch_job
+
+    store = Store(
+        {"work/ng/fetch.json": json.dumps({"country": "gh", "approval": {"approved_by": "x", "basis": "y"}})}
+    )
+    monkeypatch.setattr(corpus_store, "open_store", lambda *a, **k: store)
+    monkeypatch.setenv("FETCH_COUNTRY", "ng")
+    with pytest.raises(SystemExit, match="'gh'"):
+        fetch_job.main()
+
+
+def test_rwanda_s_regulators_never_write_over_rwanda_s_own_state(tmp_path):
+    """ingestion.rwanda keeps its ledger at state/rw/sync-ledger.json; the regulators on the shared engine
+    (ingestion.countries.rw) keep theirs at state/rw-regulators/, their files under sources/rw/."""
+    from dataclasses import replace
+
+    from ingestion import catalogue_engine as engine
+    from ingestion.countries import rw
+
+    assert rw.COUNTRY.code == "rw" and rw.COUNTRY.folder == "rw-regulators"
+    assert rw.COUNTRY.worklist == "work/rw-regulators/fetch.json"
+    country = replace(rw.COUNTRY, staging=tmp_path)
+    (tmp_path / "sync-ledger.json").write_text(json.dumps({"items": {}, "sources": {}}))
+    store = Store({"state/rw/sync-ledger.json": b"rwanda's own"})
+    engine.push_held(country, store, log=lambda m: None)
+    assert store.objects["state/rw/sync-ledger.json"] == b"rwanda's own"
+    assert "state/rw-regulators/sync-ledger.json" in store.objects
+    with pytest.raises((ValueError, registry.NotEnabled)):
+        engine.fetch_worklist(country, {"approved_by": "x", "basis": "y"})

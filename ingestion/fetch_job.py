@@ -396,6 +396,11 @@ def main() -> int:
     tasks = int(os.environ.get("CLOUD_RUN_TASK_COUNT", "1"))
     store = corpus_store.open_store()
     worklist = json.loads(store.get(f"work/{country}/fetch.json"))
+    if worklist.get("country") != country:
+        # Its files would be stored under sources/<its country>/: a work list is fetched only for its own.
+        raise SystemExit(
+            f"the work list in work/{country}/ is {worklist.get('country')!r}'s, not {country!r}'s"
+        )
     approval = worklist.get("approval") or {}
     if not (approval.get("approved_by") and approval.get("basis")):
         raise SystemExit("the work list has no recorded approval")

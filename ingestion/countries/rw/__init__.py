@@ -1,7 +1,8 @@
 """Rwanda's regulators on the shared catalogue engine (ingestion.catalogue_engine), beside the Official
 Gazette and the Law Reform Commission's laws, which ingestion.rwanda catalogues with its own directory
 crawler and ledger. The two are kept apart: these sources have their own staging folder
-(private-staging/rw-regulators) and ledger, so neither reads entries it does not know.
+(private-staging/rw-regulators) and ledger, mirrored to state/rw-regulators/ in the bucket, so neither
+reads or overwrites entries it does not know. Their files go under sources/rw/<source>/ with Rwanda's.
 
     python -m ingestion.countries.rw catalogue all --force   # every source's listing (no downloads)
     python -m ingestion.countries.rw reparse all             # the kept answers read again, no network
@@ -25,6 +26,7 @@ COUNTRY = catalogue_engine.Country(
     sources=SOURCES,
     readers=READERS,
     types=TYPES,
+    state="rw-regulators",  # state/rw/ is ingestion.rwanda's: its ledger must never be overwritten
 )
 
 __all__ = ["COUNTRY", "READERS", "SOURCES", "TYPES"]

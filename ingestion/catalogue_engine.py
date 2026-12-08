@@ -65,10 +65,18 @@ class Country:
     readers: dict[str, Callable]
     types: tuple[str, ...]
     html_sources: frozenset[str] = field(default_factory=frozenset)
+    # The bucket folder for its state (state/<folder>/) and work lists (work/<folder>/): the code, unless
+    # another module already keeps that country's ledger there (Rwanda's regulators beside ingestion.rwanda,
+    # whose ledger is state/rw/sync-ledger.json). Its files still go under sources/<code>/<source>/.
+    state: str | None = None
+
+    @property
+    def folder(self) -> str:
+        return self.state or self.code
 
     @property
     def worklist(self) -> str:
-        return f"work/{self.code}/fetch.json"
+        return f"work/{self.folder}/fetch.json"
 
     def ledger(self) -> Ledger:
         return Ledger(self.staging / "sync-ledger.json")
@@ -426,6 +434,12 @@ def fetch_worklist(
     it reads Nigeria's): every item not yet stored, every stored item whose listing changed since (or
     all, with `recheck`), of the chosen sources (by default those marked for fetching and not held)."""
     registry.require(country.code, "fetch")
+    if country.folder != country.code:
+        # The fetch job reads work/<country>/fetch.json: a work list kept elsewhere would never be fetched,
+        # and one kept there would be another module's.
+        raise ValueError(
+            f"{country.code}'s sources keep their state in {country.folder}/: the fetch job cannot"
+        )
     for key in ("approved_by", "basis"):
         if not (approval.get(key) or "").strip():
             raise ValueError(f"a fetch work list needs {key}")
@@ -507,7 +521,7 @@ def pull_fetched(country: Country, store, log=print) -> dict:
     """What the cloud fetch of the current work list did, into the ledger (from the job's records only)."""
     from concurrent.futures import ThreadPoolExecutor
 
-    prefix = f"work/{country.code}/"
+    prefix = f"work/{country.folder}/"
     worklist = json.loads(store.get(country.worklist))
     ledger = country.ledger()
     by_key = {item_key(item_id): item_id for item_id in ledger.data["items"]}
@@ -579,12 +593,12 @@ def push_held(country: Country, store, log=print) -> int:
     from ingestion import rwanda
 
     pushed = rwanda.push_held(store, log=log, staging=country.staging, country=country.code)
-    rwanda.mirror_state(store, staging=country.staging, country=country.code)
-    there = set(store.list(f"state/{country.code}/catalogue/"))
+    rwanda.mirror_state(store, staging=country.staging, country=country.folder)
+    there = set(store.list(f"state/{country.folder}/catalogue/"))
     for source_id in country.sources:
         for run in runs_of(country, source_id):
             for path in sorted(run.iterdir()):
-                name = f"state/{country.code}/{path.relative_to(country.staging)}"
+                name = f"state/{country.folder}/{path.relative_to(country.staging)}"
                 if name not in there:
                     kind = "application/gzip" if path.suffix == ".gz" else "application/json"
                     store.put(name, path.read_bytes(), kind)
