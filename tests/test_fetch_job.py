@@ -348,3 +348,24 @@ def test_a_file_served_base64_inside_json_is_unwrapped_and_stored_as_the_documen
     assert fetch_job.unwrapped(json.dumps([{"b": base64.b64encode(PDF).decode()}]).encode()) == PDF
     failed = [n for n in store.list("work/ng/") if "fetch-failed" in n or "failed" in n]
     assert failed, "the answer with no file inside is recorded as a failure"
+
+
+def test_files_the_site_says_are_gone_do_not_stop_the_host_until_a_whole_archive_seems_moved(monkeypatch):
+    """The Central Bank, 2026-12-08: ten 404s in a row among its oldest files stopped its host with 918
+    files left. A 404 or 410 is the site answering about one file; only a long run of them stops it."""
+    store = Store()
+    items = [item(n, "nass.gov.ng") for n in range(1, 14)]
+    work = worklist(items)
+    answers = {f"https://nass.gov.ng/file/{n}": (404, {}, b"gone") for n in range(1, 12)}
+    answers["https://nass.gov.ng/file/12"] = (410, {}, b"gone")
+    answers["https://nass.gov.ng/file/13"] = (200, {}, PDF)
+    totals = fetcher(store, work, answers, []).run(items)
+    assert totals["stored"] == 1 and totals["failed"] == 12 and not totals["hosts_stopped"]
+    assert json.loads(store.get("work/ng/fetch-failed/k12.json"))["reason"] == "HTTP 410"
+
+    monkeypatch.setattr(fetch_job, "GONE_IN_A_ROW", 5)
+    store, seen = Store(), []
+    totals = fetcher(store, work, answers, seen).run(items)
+    (stop,) = totals["hosts_stopped"]
+    assert stop["reason"].startswith("5 files gone in a row")
+    assert "https://nass.gov.ng/file/6" not in [url for url, _ in seen]

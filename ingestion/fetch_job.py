@@ -160,7 +160,7 @@ class Fetcher:
             by_host.setdefault(item["host"], []).append(item)
         for host, queue in by_host.items():
             self.log(f"task {self.task + 1}: {host}: {len(queue)} items")
-            failures = misses = 0
+            failures = misses = gone = 0
             for n, item in enumerate(queue):
                 if item["key"] in self.done:
                     totals["skipped"] += 1
@@ -168,7 +168,7 @@ class Fetcher:
                 try:
                     outcome = self.fetch(item)
                     totals[outcome] += 1
-                    failures = misses = 0
+                    failures = misses = gone = 0
                 except polite.Refused as error:  # a refusal or a bot check: this host is left alone
                     self.failed(item, f"refused: {error}")
                     totals["failed"] += 1
@@ -181,6 +181,15 @@ class Fetcher:
                     if failures >= 3:
                         stopped.append(
                             self.stop(host, f"no answer {failures} times in a row: {error}", queue[n:])
+                        )
+                        break
+                except Gone as error:  # the Central Bank, 2026-12-08: a third of its 2004-2006 files are gone
+                    self.failed(item, str(error))
+                    totals["failed"] += 1
+                    gone += 1
+                    if gone >= GONE_IN_A_ROW:  # a whole archive moved, not a few files missing
+                        stopped.append(
+                            self.stop(host, f"{gone} files gone in a row; the last: {error}", queue[n:])
                         )
                         break
                 except Exception as error:  # noqa: BLE001 - this item's failure, recorded; the task goes on
@@ -261,6 +270,8 @@ class Fetcher:
                     "validators": kept | validators,
                 }
             )
+        if answer.status in (404, 410):
+            raise Gone(f"HTTP {answer.status}")
         if answer.status != 200:
             raise HttpFailure(f"HTTP {answer.status}")
         content = answer.content
@@ -418,8 +429,16 @@ def without_query(url: str) -> str:
     return urlsplit(url)._replace(query="", fragment="").geturl()
 
 
+GONE_IN_A_ROW = 100
+
+
 class HttpFailure(Exception):
     """The site answered, but not with the file (a 404, a 500 after a second try)."""
+
+
+class Gone(HttpFailure):
+    """The site answered that the file is not there (404 or 410): a healthy answer about one file, not a
+    sign the site is in trouble, so it does not count toward the run of failures that stops a host."""
 
 
 def main() -> int:
