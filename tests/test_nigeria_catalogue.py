@@ -709,6 +709,38 @@ def test_the_fetch_work_list_takes_new_and_changed_items_with_their_validators(t
     assert work["items"][0]["key"] == nigeria.item_key(f"{base}1")
 
 
+def test_the_fetch_work_list_leaves_out_gone_files_and_the_addresses_the_operator_names(
+    tmp_path, monkeypatch
+):
+    """The Central Bank, 2026-12-08: files that answered 404 are not asked for again unless rechecked,
+    and one address its firewall refuses (a quoted 'M' in the name) is left out by the operator."""
+    monkeypatch.setattr(nigeria, "STAGING", tmp_path)
+    base = "cbn:https://www.cbn.gov.ng/Out/"
+    refused = "https://www.cbn.gov.ng/Out/e-Form%20'M'.pdf"
+    ledger_with(
+        tmp_path,
+        {
+            f"{base}new.pdf": {"type": "circular", "listed": {}},
+            f"{base}gone.pdf": {"type": "circular", "listed": {}, "fetch_failed": "HTTP 404"},
+            f"{base}busy.pdf": {"type": "circular", "listed": {}, "fetch_failed": "no answer: timed out"},
+            f"cbn:{refused}": {
+                "type": "circular",
+                "listed": {},
+                "fetch_failed": f"refused: HTTP 403 at {refused}",
+            },
+        },
+    )
+    approval = {"approved_by": "owner", "basis": "chat, 2026-12-08"}
+    work = nigeria.fetch_worklist(approval, ["cbn"], leave_out={refused: "its firewall refuses the address"})
+    assert sorted(i["url"].rsplit("/", 1)[1] for i in work["items"]) == ["busy.pdf", "new.pdf"]
+    assert work["left_out"] == {
+        "gone at its last fetch (HTTP 404 or 410)": 1,
+        "left out by the operator: its firewall refuses the address": 1,
+    }
+    again = nigeria.fetch_worklist(approval, ["cbn"], recheck=True)
+    assert len(again["items"]) == 4  # a recheck asks for every file again, the refused one included
+
+
 class Store:
     def __init__(self, objects=None):
         self.objects = dict(objects or {})

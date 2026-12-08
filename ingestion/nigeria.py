@@ -3426,11 +3426,14 @@ def fetch_worklist(
     recheck: bool = False,
     nicn_front: dict | None = None,
     nicn_limit: int | None = None,
+    leave_out: dict[str, str] | None = None,
 ) -> dict:
     """The items the cloud job fetches, of the chosen sources (by default those marked for fetching):
     every item not yet stored, and every stored item whose listing has changed since (or, with
     `recheck`, every stored item), sent with its validators (ETag, Last-Modified) so that an
-    unchanged file is not taken again. Refused and no-longer-listed items are left out. With the
+    unchanged file is not taken again. Refused and no-longer-listed items are left out, and so is an
+    item the site said was gone at its last fetch (404 or 410; asked again only with `recheck`) and
+    each item named in `leave_out` (its address, with the operator's reason). With the
     National Industrial Court's front page (`nicn_front`), its record ids not yet catalogued are
     added (nicn_pending; at most `nicn_limit`): the job catalogues them from the page it fetches.
     Each item carries what the job needs to fetch and describe it: no ledger is needed in the cloud."""
@@ -3447,11 +3450,16 @@ def fetch_worklist(
         if record.get("source") not in chosen:
             continue
         stored = bool(record.get("stored"))
+        failure = "" if stored else (record.get("fetch_failed") or "")
         reason = (
             "refused"
             if record.get("refused")
             else "no longer listed"
             if record.get("gone")
+            else f"left out by the operator: {leave_out[record['url']]}"
+            if record.get("url") in (leave_out or {})
+            else "gone at its last fetch (HTTP 404 or 410)"
+            if failure in ("HTTP 404", "HTTP 410") and not recheck
             else "stored, unchanged"
             if stored and not recheck and not _changed_since_fetch(record)
             else None
@@ -3813,6 +3821,13 @@ def main(argv=None) -> int:
     work.add_argument("--source", action="append", choices=list(SOURCES), help="these sources only")
     work.add_argument("--recheck", action="store_true", help="also every stored item (conditional requests)")
     work.add_argument(
+        "--leave-out",
+        nargs=2,
+        action="append",
+        metavar=("URL", "REASON"),
+        help="leave this item out of the list, with the reason (an address the site refuses)",
+    )
+    work.add_argument(
         "--delay", type=float, help=f"seconds between requests to a host (at least {polite.LEAST_DELAY})"
     )
     work.add_argument("--local-only", action="store_true", help="write the list here only, not to the bucket")
@@ -3874,6 +3889,7 @@ def main(argv=None) -> int:
             recheck=args.recheck,
             nicn_front=front,
             nicn_limit=args.nicn_max,
+            leave_out=dict(args.leave_out or []),
         )
         local = STAGING / "work" / "fetch.json"
         local.parent.mkdir(parents=True, exist_ok=True)
