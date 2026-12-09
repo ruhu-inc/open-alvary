@@ -606,7 +606,10 @@ def test_a_key_restricted_to_classes_and_networks_keeps_them_on_rotation_and_the
     assert check_key(accounts, rotated["secret"])["key"] == returned
 
     plain = accounts.create_key(owner, organisation, kind="service", name="plain", classes=["rest", "mcp"])
-    assert check_key(accounts, plain["secret"])["key"] == {"classes": None, "networks": None}  # both: none
+    # Both kept as given, so a plan with bulk reading refuses this key bulk (review 2026-12-09).
+    assert check_key(accounts, plain["secret"])["key"] == {"classes": ["rest", "mcp"], "networks": None}
+    unrestricted = accounts.create_key(owner, organisation, kind="service", name="unrestricted")
+    assert check_key(accounts, unrestricted["secret"])["key"] == {"classes": None, "networks": None}
     for classes, networks, message in (
         ([], None, "at least one kind"),
         (["bulk"], None, "Unknown kind"),

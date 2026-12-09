@@ -55,7 +55,7 @@ A new key's secret is in the answer to the request that made it, and nowhere els
 
 ## Errors
 
-Errors have the same shape as the rest of the API: `{"error": {"code", "message", "request_id"}}`.
+Errors are JSON in the console's shape, `{"error": {"code", "message", "request_id"}}`, not the problem details of the REST API.
 
 | Status | Code | Meaning |
 | --- | --- | --- |

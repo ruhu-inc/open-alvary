@@ -20,7 +20,7 @@ Create keys in the console under **API keys** ([pictures](/docs/console#keys)). 
 | | Personal | Shared, for servers |
 |---|---|---|
 | For | Your own scripts and experiments | Production servers and scheduled jobs |
-| Who can create one | Owners, admins and members | Owners and admins |
+| Who can create one | Owners, admins and members | Owners, admins, and a project's admins in that project |
 | When the person leaves | Stops working | Keeps working; it belongs to the organisation |
 | How many | 10 per person per organisation | 20 per organisation |
 
@@ -100,7 +100,7 @@ Invite people under **Members** ([pictures](/docs/console#members)).
 
 ## Second factor
 
-Owners and admins of an organisation with a paid or approved plan confirm a second factor (Touch ID, a security key or an authenticator app) before creating keys, connecting apps and other sensitive changes. On the free Starter plan it's recommended.
+Owners and admins of an organisation with a paid or approved plan, and a project's admins there for the project's shared keys, confirm a second factor (Touch ID, a security key or an authenticator app) before creating keys, connecting apps and other sensitive changes. On the free Starter plan it's recommended.
 
 - **Creating or rotating a key** never asks you to sign in again. Where a second factor is needed, it is asked once in your session.
 - **Changing a member's role, removing a member, transferring ownership, ending access, archiving a project, exporting or deleting the organisation**, and adding a webhook endpoint or rotating its secret, ask for a sign-in within the last 10 minutes, and, where a second factor is needed, one within the same 10 minutes. Downloading or deleting your own data, and removing a sign-in method, ask for a recent sign-in too. Set one up under **Security and profile** in the console ([pictures](/docs/console#security)); keep the recovery code it shows.

@@ -10,6 +10,7 @@ from test_postgres_accounts import CLAUDE, grant, person
 from test_postgres_projects import accounts as accounts  # noqa: F401  (the fixture)
 from test_postgres_projects import join, run
 
+from accounts import privacy
 from accounts.store import AccountError
 from api.admin import create_admin_app
 from api.credentials import FailedKeys
@@ -94,16 +95,29 @@ def test_an_admin_key_manages_projects_keys_members_and_apps_and_is_named_in_the
     )
     in_project = api.get(f"/{organisation}/projects/{project}/members", headers=auth).json()["members"]
     assert dana in {m["membership_id"] for m in in_project}
+    # No one's email reaches an admin key, here or in the default project (review 2026-12-09).
+    assert all("email" not in m for m in in_project)
+    default = next(p["id"] for p in accounts.list_projects(owner, organisation) if p["is_default"])
+    assert all(m["email"] is None for m in accounts.project_members(admin_key["id"], organisation, default))
+    assert all(m["email"] for m in accounts.project_members(owner, organisation, default))
 
     key = api.post(f"/{organisation}/keys", json={"name": "server", "project_id": project}, headers=auth)
     assert key.status_code == 201 and key.json()["kind"] == "service"
     assert key.json()["secret"].startswith("oa_live_")
     personal = api.post(f"/{organisation}/keys", json={"name": "mine", "kind": "personal"}, headers=auth)
     assert personal.status_code == 403 and personal.json()["error"]["code"] == "role_forbidden"
+    for wrong in ({"name": 12345}, {"name": "x", "days": True}, {"name": "x", "days": "30"}):
+        refused = api.post(f"/{organisation}/keys", json={**wrong, "project_id": project}, headers=auth)
+        assert refused.status_code == 400 and refused.json()["error"]["code"] == "invalid_input", wrong
     with pytest.raises(AccountError):  # nor through the store
         accounts.create_key(admin_key["id"], organisation, kind="personal", name="mine")
     listed = api.get(f"/{organisation}/keys", params={"project": project}, headers=auth).json()["keys"]
     assert [(k["name"], k["created_by"]) for k in listed] == [("server", "Admin key: provisioning")]
+    for wrong in (False, True, "1"):
+        refused = api.post(
+            f"/{organisation}/keys/{key.json()['id']}/rotate", json={"overlap_hours": wrong}, headers=auth
+        )
+        assert refused.status_code == 400 and refused.json()["error"]["code"] == "invalid_input", wrong
     rotated = api.post(
         f"/{organisation}/keys/{key.json()['id']}/rotate", json={"overlap_hours": 0}, headers=auth
     )
@@ -114,6 +128,7 @@ def test_an_admin_key_manages_projects_keys_members_and_apps_and_is_named_in_the
     app = accounts.create_grant(owner, organisation, resource="mcp", **CLAUDE)
     clients = api.get(f"/{organisation}/clients", headers=auth).json()["clients"]
     assert [c["id"] for c in clients] == [app]
+    assert clients[0]["mine"] is False
     assert api.post(f"/{organisation}/clients/{app}/revoke", headers=auth).status_code == 204
     assert api.get(f"/{organisation}/usage", headers=auth).status_code == 200
 
@@ -135,6 +150,11 @@ def test_an_admin_key_manages_projects_keys_members_and_apps_and_is_named_in_the
         o=organisation,
     ).scalars()
     assert set(actors) == {"admin_key"}
+    # Named by the key in the console's audit log, the organisation's export and the workbench.
+    logged = accounts.audit_log(owner, organisation)
+    assert {e["actor"] for e in logged if e["actor_type"] == "admin_key"} == {"Admin key: provisioning"}
+    exported = privacy.export_organisation(accounts, owner, organisation)["audit_log"]
+    assert {e["actor"] for e in exported if e["actor_type"] == "admin_key"} == {"Admin key: provisioning"}
 
 
 def test_the_management_api_refuses_other_credentials_and_organisations(accounts):

@@ -43,11 +43,11 @@ def _classes(value, allowed, what) -> list[str]:
 
 
 def key_classes(value) -> list[str] | None:
-    """None: every class the project and plan allow."""
+    """None: every class the project and plan allow. A list is kept as given, both included: on a plan
+    with bulk reading, a key limited to REST and MCP is refused bulk (review 2026-12-09)."""
     if value is None:
         return None
-    found = _classes(value, KEY_CLASSES, "the key")
-    return None if len(found) == len(KEY_CLASSES) else found
+    return _classes(value, KEY_CLASSES, "the key")
 
 
 def key_networks(value) -> list[str] | None:

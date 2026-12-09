@@ -1578,6 +1578,7 @@ type NewKey ={ id: string; name: string; secret: string; expires_at: string };
 function keyRestrictions(key: Pick<Key, "classes" | "networks">): string {
   const parts = [];
   if (key.classes?.length === 1) parts.push(key.classes[0] === "mcp" ? "MCP only" : "REST API only");
+  else if (key.classes?.length) parts.push("REST API and MCP only");
   if (key.networks?.length)
     parts.push(key.networks.length === 1 ? `From ${key.networks[0]}` : `From ${key.networks.length} networks`);
   return parts.join(" · ");
@@ -2884,6 +2885,16 @@ const ACTIONS: Record<string, string> = {
   "seats.grace_started": "More members than seats: grace period started",
   "seats.grace_ended": "Back within the plan's seats",
   "seats.notice_sent": "Emailed the owners about seats",
+  "project.created": "Created a project",
+  "project.renamed": "Renamed a project",
+  "project.archived": "Archived a project",
+  "project.limits_changed": "Changed a project's limits",
+  "project.restrictions_changed": "Changed a project's restrictions",
+  "project.member_added": "Added someone to a project",
+  "project.member_removed": "Removed someone from a project",
+  "project.member_role_changed": "Changed a project role",
+  "admin_key.created": "Created an admin key",
+  "admin_key.revoked": "Revoked an admin key",
 };
 
 export function Settings({ org, refresh }: PageProps) {

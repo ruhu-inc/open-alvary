@@ -200,11 +200,11 @@ Each endpoint has **Verify**, **Send test**, **Deliveries** (what was sent and h
 
 **Usage** counts the requests of all your organisation's keys and apps, per day (UTC): requests and data sent today, requests refused in the last 30 days, a daily chart, and today's requests by key or app. Limits are shared by every key and app in the organisation. Choose a project in the switcher under your organisation to see only its usage, and **Download CSV** for the last 30 days, one row per day, key or app and kind of request.
 
+![The Usage page: requests today, data sent, refused requests, a daily chart and requests by key](/guide/usage.webp)
+
 ## Projects {#projects}
 
 Projects divide your keys, connected apps and usage, for example one for production and one for testing. Every organisation has a **Default** project. Owners and admins create and archive projects under **Projects**; the switcher under your organisation chooses the project the other pages show, or **All projects**. A new key goes into the project you choose when you create it. You see the projects you're in, with your role in each. **Members** on a project shows who is in it; its admins add people from the organisation there, change their project role, or remove them. **Admin keys** (owners and admins) lists the organisation's keys for the [management API](/docs/management-api), with which your own tools manage projects, keys and connected apps. Owners make them, confirming with their second factor; the secret is shown once. **Restrictions** narrows the kinds of request, jurisdictions and AI-tool settings of a project's keys and apps. **Limits** shows what applies to a project now; its admins can set lower limits of its own, and **Plan and limits** lists the projects that have them. See [Projects](/docs/authentication#projects) for the roles, the limits and what archiving does.
-
-![The Usage page: requests today, data sent, refused requests, a daily chart and requests by key](/guide/usage.webp)
 
 ## Members {#members}
 

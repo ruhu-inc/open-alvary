@@ -1083,7 +1083,14 @@ def create_console_app(
     def rotate_key(request: Request, organisation_id: str, key_id: str, sent: object = Depends(json_sent)):
         session = guard(request, write=True)
         data = body(sent)
-        fresh(session, second_factor=needs_second_factor(session["person_id"], organisation_id), recent=False)
+        # The key's project decides, as for a new shared key: its admins there confirm a second factor
+        # on a paid or approved plan (review 2026-12-09).
+        project_id = accounts.key_project(organisation_id, key_id)
+        fresh(
+            session,
+            second_factor=needs_second_factor(session["person_id"], organisation_id, project_id),
+            recent=False,
+        )
         created = accounts.rotate_key(
             session["person_id"],
             organisation_id,
@@ -1344,7 +1351,12 @@ def create_console_app(
                 409,
                 "Choose an organisation with access where you may connect apps.",
             )
-        if allow and project is not None and not any(p["id"] == project for p in found["projects"]):
+        if allow and project is None:
+            # No project named: the default one, and only if the app may be connected there.
+            project = next((p["id"] for p in found["projects"] if p["is_default"]), None)
+            if project is None:
+                raise AccountError("project_not_eligible", 409, "Choose a project for this app.")
+        if allow and not any(p["id"] == project for p in found["projects"]):
             raise AccountError("project_not_eligible", 409, "Choose an active project of that organisation.")
         # Each hand-off decides once: a second use of the same link is refused, as an expired one is.
         if not accounts.use_handoff(str(payload["hid"])):

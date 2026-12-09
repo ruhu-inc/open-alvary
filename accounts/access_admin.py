@@ -288,10 +288,11 @@ class AccessAdmin:
             return self._rows(
                 conn,
                 f"SELECT e.seq, e.id, e.at, e.actor_type, CASE e.actor_type WHEN 'person' THEN"
-                " coalesce(a.display_name, 'Former member') ELSE e.actor_ref END AS actor, e.organisation_id,"
+                " coalesce(a.display_name, 'Former member') WHEN 'admin_key' THEN coalesce(a.display_name,"
+                " e.actor_ref) ELSE e.actor_ref END AS actor, e.organisation_id,"
                 " e.action, e.target_type, e.target_id, e.summary, e.network_prefix, e.client_family,"
                 f" e.request_id FROM {self._t(conn, 'audit_event')} e LEFT JOIN {self._t(conn, 'actor')} a"
-                " ON a.id = e.actor_ref AND e.actor_type = 'person'"
+                " ON a.id = e.actor_ref AND e.actor_type IN ('person', 'admin_key')"
                 + (" WHERE " + " AND ".join(where) if where else "")
                 + " ORDER BY e.seq DESC LIMIT :n",
                 **params,

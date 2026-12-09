@@ -766,6 +766,15 @@ td.actions {
 td.actions .link + .link {
   margin-left: 14px;
 }
+/* A project has five actions: they wrap in their cell rather than push the table wider than the page. */
+.projects-table td.actions {
+  white-space: normal;
+  min-width: 11rem;
+}
+.projects-table td.actions .link {
+  white-space: nowrap;
+  margin: 2px 0 2px 14px;
+}
 tr.dim td {
   color: var(--muted);
 }
@@ -860,6 +869,12 @@ td select {
   display: block;
   color: var(--muted);
   font-size: 12.5px;
+}
+/* Long identifiers and commands wrap rather than widen the page on a phone. */
+code.wrap,
+.code.wrap {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .code {
   display: block;

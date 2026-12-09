@@ -1610,3 +1610,63 @@ def test_project_members_through_the_console_and_the_approval_page_offers_only_p
         "/oauth/api/session", params={"session_token": hand_off(sub="google-oauth2|vera")}
     )
     assert session.json()["organisations"][0]["eligible"] is False
+
+
+def test_a_project_admin_confirms_a_second_factor_to_rotate_a_shared_key_as_to_create_one(console):
+    """Review 2026-12-09: rotating gives a new secret, so it asks what creating does, by the key's project."""
+    accounts, fake, app = console
+    owner_browser = client(app)
+    organisation, _, _ = onboard(owner_browser, fake)
+    accounts.grant_access(
+        "op", organisation, tier="pilot", scope={"all": True}, source="manual", ends_at=None, reason="Pilot"
+    )
+    owner = accounts.person_for_identity(ISSUER, "google-oauth2|amina")
+    production = accounts.create_project(owner, organisation, "Production")
+    dev_browser = client(app)
+    sign_in(dev_browser, fake, sub="google-oauth2|dede", email="dede@example.org", code="d")
+    dev = accounts.person_for_identity(ISSUER, "google-oauth2|dede")
+    accounts.accept_policies(dev, dict(policies.CURRENT))
+    accounts.accept_invitation(dev, accounts.invite(owner, organisation, "dede@example.org", "developer"))
+    member = next(m for m in accounts.members(owner, organisation)["members"] if m["role"] == "developer")
+    accounts.set_project_member(owner, organisation, production, member["id"], "project_admin")
+    key = accounts.create_key(owner, organisation, kind="service", name="server", project_id=production)
+    headers = {"X-CSRF-Token": dev_browser.get("/api/v1/me").json()["csrf"]}
+    org = f"/api/v1/organisations/{organisation}"
+
+    made = dev_browser.post(
+        f"{org}/keys", json={"name": "s", "kind": "service", "project_id": production}, headers=headers
+    )
+    assert made.status_code == 403 and made.json()["error"]["code"] == "second_factor_required"
+    rotated = dev_browser.post(f"{org}/keys/{key['id']}/rotate", json={"overlap_hours": 1}, headers=headers)
+    assert rotated.status_code == 403 and rotated.json()["error"]["code"] == "second_factor_required"
+    # Their personal key in the default project, where they are a developer, rotates without one.
+    own = accounts.create_key(dev, organisation, kind="personal", name="mine")
+    assert dev_browser.post(f"{org}/keys/{own['id']}/rotate", json={}, headers=headers).status_code == 201
+    # A key the organisation doesn't have is not found, as before.
+    missing = dev_browser.post(f"{org}/keys/key_{'0' * 32}/rotate", json={}, headers=headers)
+    assert missing.status_code == 404
+
+
+def test_approving_an_app_without_a_project_uses_the_default_only_where_the_app_may_go(console):
+    accounts, fake, app = console
+    consent_app = create_console_app(accounts, app_provider(fake), consent_secret=CONSENT_SECRET)
+    browser = client(consent_app)
+    organisation, _, _ = onboard(browser, fake)
+    accounts.grant_access(
+        "op", organisation, tier="pilot", scope={"all": True}, source="manual", ends_at=None, reason="Pilot"
+    )
+    owner = accounts.person_for_identity(ISSUER, "google-oauth2|amina")
+    production = accounts.create_project(owner, organisation, "Production")
+    default = next(p for p in accounts.list_projects(owner, organisation) if p["is_default"])
+    accounts.set_project_restrictions(
+        owner, organisation, default["id"], default["revision"], {"classes": ["rest"]}
+    )
+    token = hand_off()
+    decide = {"session_token": token, "state": "s1", "decision": "allow", "organisation": organisation}
+    refused = browser.post("/oauth/api/decision", json=decide)
+    assert refused.status_code == 409 and refused.json()["error"]["code"] == "project_not_eligible"
+    assert accounts.list_grants(owner, organisation) == []
+    allowed = browser.post("/oauth/api/decision", json={**decide, "project": production})
+    assert allowed.status_code == 200
+    [connected] = accounts.list_grants(owner, organisation)
+    assert connected["project_id"] == production

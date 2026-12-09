@@ -51,6 +51,12 @@ def downgrade():
     project = ns.qualified(conn, "accounts", "project")
     if conn.scalar(text(f"SELECT EXISTS(SELECT 1 FROM {project} WHERE NOT is_default)")):
         raise RuntimeError("Projects other than the defaults exist; a downgrade would lose them")
+    if conn.scalar(
+        text(
+            f"SELECT EXISTS(SELECT 1 FROM {project} WHERE caps <> '{{}}'::jsonb OR restrictions <> '{{}}'::jsonb)"
+        )
+    ):
+        raise RuntimeError("Projects carry limits or restrictions; a downgrade would lose them")
     for table in ("api_key", "client_grant"):
         qualified = ns.qualified(conn, "accounts", table)
         if conn.scalar(

@@ -192,7 +192,9 @@ def create_admin_app(accounts: Accounts, *, trusted_proxies: int = 0, failed_key
     @app.get(member_path)
     def project_members(request: Request, organisation_id: str, project_id: str):
         who = caller(request, organisation_id)
-        return plain({"members": accounts.project_members(who, organisation_id, project_id)})
+        found = accounts.project_members(who, organisation_id, project_id)
+        # No emails here either (the store gives an admin key none; this keeps it so).
+        return plain({"members": [{k: v for k, v in m.items() if k != "email"} for m in found]})
 
     @app.put(member_path + "/{membership_id}")
     def set_project_member(

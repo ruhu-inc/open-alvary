@@ -287,7 +287,7 @@ def export_organisation(accounts: Accounts, person_id: str, organisation_id: str
             f"SELECT e.id, e.at, e.actor_type, coalesce(a.display_name, CASE WHEN e.actor_type = 'person'"
             f" THEN 'Deleted account' ELSE e.actor_ref END) AS actor, e.action, e.target_type, e.target_id,"
             f" e.summary, e.network_prefix, e.client_family FROM {t(conn, 'audit_event')} e"
-            f" LEFT JOIN {t(conn, 'actor')} a ON e.actor_type = 'person' AND a.id = e.actor_ref"
+            f" LEFT JOIN {t(conn, 'actor')} a ON e.actor_type IN ('person', 'admin_key') AND a.id = e.actor_ref"
             " WHERE e.organisation_id = :o ORDER BY e.seq",
             o=organisation_id,
         )

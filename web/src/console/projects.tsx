@@ -261,7 +261,7 @@ export function ProjectsPage({
       {loading && !projects.length ? <Loading /> : null}
       <Problem error={loadError} />
       {shown.length ? (
-        <div className="table-wrap">
+        <div className="table-wrap projects-table">
           <table>
             <thead>
               <tr>
@@ -727,11 +727,18 @@ function LimitsDialog({
     setBusy(true);
     setError(null);
     const caps: Partial<Record<Limit, number>> = {};
-    for (const { name, unit } of LIMITS) {
+    for (const { name, label, unit } of LIMITS) {
       const typed = values[name].trim().replace(/,/g, "");
       if (!typed) continue;
       const own = project.caps?.[name];
-      const sent = unit === "MB" ? Math.round(Number(typed) * MB) : Number(typed);
+      const amount = Number(typed);
+      // Something that isn't a number is said so, never sent: it would arrive as no limit at all.
+      if (!Number.isFinite(amount) || (unit !== "MB" && !Number.isInteger(amount))) {
+        setError(new ApiError(400, "invalid_input", `${label}: enter a whole number${unit ? ` of ${unit}` : ""}.`));
+        setBusy(false);
+        return;
+      }
+      const sent = unit === "MB" ? Math.round(amount * MB) : amount;
       // A value left as it was is sent exactly as stored, even one above a lowered plan.
       caps[name] = own != null && unit === "MB" && String(own / MB) === typed ? own : sent;
     }
@@ -872,7 +879,16 @@ function RestrictionsDialog({
     if (classes.length !== includes.length || includes.some((c) => !classes.includes(c))) restrictions.classes = classes;
     if (narrowed) restrictions.jurisdictions = jurisdictions;
     if (hide) restrictions.withdrawals = "not_told";
-    if (part.trim()) restrictions.anchor_text_bytes = Number(part.replace(/,/g, ""));
+    if (part.trim()) {
+      const bytes = Number(part.trim().replace(/,/g, ""));
+      // Something that isn't a whole number is said so, never sent: it would arrive as no ceiling at all.
+      if (!Number.isInteger(bytes)) {
+        setError(new ApiError(400, "invalid_input", "Largest part returned: enter a whole number of bytes."));
+        setBusy(false);
+        return;
+      }
+      restrictions.anchor_text_bytes = bytes;
+    }
     try {
       await api(`/organisations/${org.id}/projects/${project.id}/restrictions`, {
         method: "PUT",

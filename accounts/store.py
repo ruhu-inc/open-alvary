@@ -1734,10 +1734,10 @@ class Accounts:
         """``replacing``: a rotation's new key, which takes the old key's place and so is never refused
         by the cap (owner, 2026-10-21). ``project_id``: None puts it in the organisation's default
         project (the database's trigger)."""
-        name = " ".join((name or "").split())
+        name = " ".join(name.split()) if isinstance(name, str) else ""
         if kind not in ("personal", "service") or not 1 <= len(name) <= 80:
             raise AccountError("invalid_input", 400, "Give the key a name of 1 to 80 characters.")
-        if not isinstance(days, int) or not 1 <= days <= keys.MAX_DAYS:
+        if not isinstance(days, int) or isinstance(days, bool) or not 1 <= days <= keys.MAX_DAYS:
             raise AccountError("invalid_input", 400, "Keys last between 1 and 365 days.")
         # The project's role decides (projects plan, phase 5): a project the member has no role in is not
         # found, and an archived one is refused.
@@ -2018,6 +2018,17 @@ class Accounts:
                 context=context,
             )
 
+    def key_project(self, organisation_id: str, public_id: str) -> str | None:
+        """The project of an organisation's key, or None for a key it doesn't have. Says nothing more:
+        whether the caller may act on the key is decided by the action itself."""
+        with self.engine.connect() as conn:
+            return conn.execute(
+                text(
+                    f"SELECT project_id FROM {self._t(conn, 'api_key')} WHERE key_id = :k AND organisation_id = :o"
+                ),
+                {"k": public_id.removeprefix("key_"), "o": organisation_id},
+            ).scalar()
+
     def rotate_key(
         self, person_id: str, organisation_id: str, public_id: str, overlap_hours: int = 24, context=None
     ) -> dict:
@@ -2025,7 +2036,11 @@ class Accounts:
         2026-10-21). The old key keeps working for at most 24 hours outside the cap, or stops at once with
         no overlap (after a leak). A key has at most one predecessor still working: rotating it again
         during that overlap ends the predecessor now, and a key already replaced is not rotated again."""
-        if not isinstance(overlap_hours, int) or not 0 <= overlap_hours <= 24:
+        if (
+            not isinstance(overlap_hours, int)
+            or isinstance(overlap_hours, bool)
+            or not 0 <= overlap_hours <= 24
+        ):
             raise AccountError("invalid_input", 400, "The old key may keep working for 0 to 24 hours.")
         key_id = public_id.removeprefix("key_")
         with self.engine.begin() as conn:
@@ -2486,7 +2501,8 @@ class Accounts:
     def project_members(self, person_id: str, organisation_id: str, project_id: str) -> list[dict]:
         """Who has a role in the project, and which: owners and admins of the organisation (its admins,
         without being added), then those added (or, in the default project, every member). Emails are
-        shown to the project's admins only, as Members shows them to the organisation's managers."""
+        shown to the project's admins only, as Members shows them to the organisation's managers; never to an
+        admin key, which sees no one's email (projects plan, phase 8)."""
         with self.engine.connect() as conn:
             membership = self._membership(conn, person_id, organisation_id)
             role = self._project_require(conn, membership, organisation_id, project_id, "project.read")
@@ -2504,7 +2520,7 @@ class Accounts:
                     "o": organisation_id,
                     "project": project_id,
                     "p": person_id,
-                    "admin": role == "project_admin",
+                    "admin": role == "project_admin" and membership["role"] != roles.ADMIN_KEY,
                 },
             ).mappings()
             found = []
@@ -2796,7 +2812,7 @@ class Accounts:
             rows = conn.execute(
                 text(
                     f"SELECT g.id, g.client_name, g.client_label, g.client_host, g.resource, g.project_id, g.created_at,"
-                    " g.last_used_at, g.revoked_at, g.membership_id = :m AS mine, a.display_name AS person"
+                    " g.last_used_at, g.revoked_at, coalesce(g.membership_id = :m, false) AS mine, a.display_name AS person"
                     f" FROM {self._t(conn, 'client_grant')} g LEFT JOIN {self._t(conn, 'actor')} a"
                     " ON a.person_id = g.person_id WHERE g.organisation_id = :o AND g.project_id = ANY(:visible)"
                     " AND (g.membership_id = :m OR g.project_id = ANY(:admin))"
@@ -3370,10 +3386,10 @@ class Accounts:
                 text(
                     f"SELECT e.seq, e.id, e.at, e.actor_type, coalesce(a.display_name, CASE e.actor_type WHEN"
                     " 'operator' THEN 'Open Alvary' WHEN 'system' THEN CASE WHEN e.actor_ref LIKE 'stripe:%'"
-                    " THEN 'Stripe billing' ELSE 'System' END ELSE 'Former member' END)"
+                    " THEN 'Stripe billing' ELSE 'System' END WHEN 'admin_key' THEN 'Admin key' ELSE 'Former member' END)"
                     " AS actor, e.action, e.target_type, e.target_id, e.summary, e.network_prefix,"
                     f" e.client_family FROM {self._t(conn, 'audit_event')} e LEFT JOIN {self._t(conn, 'actor')} a"
-                    " ON a.id = e.actor_ref AND e.actor_type = 'person' WHERE e.organisation_id = :o"
+                    " ON a.id = e.actor_ref AND e.actor_type IN ('person', 'admin_key') WHERE e.organisation_id = :o"
                     + (" AND e.seq < :before" if before else "")
                     + " ORDER BY e.seq DESC LIMIT :n"
                 ),

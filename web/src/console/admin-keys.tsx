@@ -58,7 +58,7 @@ export function AdminKeysPage({ org }: { org: Organisation }) {
       {list.loading && !list.data ? <Loading /> : null}
       <Problem error={list.error} />
       {keys.length ? (
-        <div className="table-wrap">
+        <div className="table-wrap keys-table">
           <table>
             <thead>
               <tr>
@@ -76,13 +76,13 @@ export function AdminKeysPage({ org }: { org: Organisation }) {
             <tbody>
               {keys.map((k) => (
                 <tr key={k.id} className={k.state === "active" ? "" : "dim"}>
-                  <td>{k.name}</td>
-                  <td>
+                  <td className="key-name">{k.name}</td>
+                  <td data-label="Key">
                     <code>oa_admin_…{k.last_four}</code>
                   </td>
-                  <td>{k.created_by ?? "—"}</td>
-                  <td>{when(k.created_at)}</td>
-                  <td>
+                  <td data-label="Created by">{k.created_by ?? "—"}</td>
+                  <td data-label="Created">{when(k.created_at)}</td>
+                  <td data-label="Expires">
                     {k.state === "revoked" ? (
                       <Pill tone="bad">Revoked</Pill>
                     ) : k.state === "expired" ? (
@@ -91,7 +91,7 @@ export function AdminKeysPage({ org }: { org: Organisation }) {
                       when(k.expires_at)
                     )}
                   </td>
-                  <td>{k.last_used_at ? when(k.last_used_at, true) : "Never"}</td>
+                  <td data-label="Last used">{k.last_used_at ? when(k.last_used_at, true) : "Never"}</td>
                   <td className="actions">
                     {k.state === "active" ? (
                       <button className="link danger" type="button" onClick={() => setRevoking(k)}>
@@ -115,10 +115,11 @@ export function AdminKeysPage({ org }: { org: Organisation }) {
       <div className="card">
         <h3>Using an admin key</h3>
         <p className="fine">
-          Send it as a bearer token to <code>/api/v1/organisations/{org.id}/…</code>. What it does is recorded in the
-          organisation's audit log under the key's name.
+          Send it as a bearer token to <code className="wrap">/api/v1/organisations/&lt;organisation ID&gt;/…</code>.
+          What it does is recorded in the organisation's audit log under the key's name.
         </p>
-        <div className="code" dir="ltr">
+        <CopyField value={org.id} label="organisation ID" />
+        <div className="code wrap" dir="ltr">
           {`curl ${API_ORIGIN}/api/v1/organisations/${org.id}/projects \\\n  -H "Authorization: Bearer $OPEN_ALVARY_ADMIN_KEY"`}
         </div>
         <p className="fine">

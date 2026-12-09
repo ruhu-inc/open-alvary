@@ -23,6 +23,7 @@ from api.credentials import (
     FailedKeys,
     GateConfig,
     TokenVerifier,
+    class_refusal,
     jsonrpc_problem,
     problem,
 )
@@ -934,6 +935,12 @@ def test_the_plan_then_the_project_then_the_key_decide_which_kinds_of_request_ar
         code(restricted(project={"classes": ["rest", "mcp"]}, key={"classes": ["rest"], "networks": None}))
         is None
     )
+    # A key limited to REST and MCP is refused bulk on a plan that has it (review 2026-12-09).
+    with_bulk = ("rest", "mcp", "bulk")
+    both = restricted(key={"classes": ["rest", "mcp"], "networks": None}, includes=with_bulk)
+    assert class_refusal(both, "bulk")[0] == "key_class_excluded"
+    assert class_refusal(both, "rest") is None
+    assert class_refusal(restricted(key=None, includes=with_bulk), "bulk") is None
 
 
 def test_a_restriction_added_during_a_request_stops_it_before_the_first_byte():

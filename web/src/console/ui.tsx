@@ -72,7 +72,7 @@ export function Problem({ error, onDismiss }: { error: unknown; onDismiss?: () =
       <div className="callout" role="alert">
         <p>
           {second
-            ? "Owners and admins confirm sensitive changes with a second factor. Set one up or use it now; you'll come straight back here."
+            ? "Sensitive changes are confirmed with a second factor. Set one up or use it now; you'll come straight back here."
             : "For your security, sign in again to confirm it's you. You'll come straight back here."}
         </p>
         <a className="btn" href={stepUpUrl(e.code)}>
@@ -114,6 +114,24 @@ export function Dialog({
     ref.current?.querySelector<HTMLElement>("input, select, textarea, button")?.focus();
     const key = (event: KeyboardEvent) => {
       if (event.key === "Escape" && closable) onClose();
+      // Tab and Shift+Tab go round the dialog's own controls, never to the page behind it.
+      if (event.key !== "Tab" || !ref.current) return;
+      const controls = Array.from(
+        ref.current.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      ).filter((el) => el.offsetParent !== null || el === document.activeElement);
+      if (!controls.length) return;
+      const first = controls[0];
+      const last = controls[controls.length - 1];
+      const inside = ref.current.contains(document.activeElement);
+      if (event.shiftKey && (document.activeElement === first || !inside)) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && (document.activeElement === last || !inside)) {
+        event.preventDefault();
+        first.focus();
+      }
     };
     document.addEventListener("keydown", key);
     return () => {

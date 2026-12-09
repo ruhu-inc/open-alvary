@@ -89,7 +89,6 @@ INSTRUCTIONS = (
 )
 
 
-
 # Law check, the public page's service, answers anyone: its key must never name withdrawn records and must
 # return small parts. Once that took the law-check plan; since projects (plan 6.13) it may be any plan whose
 # key's project sets both (withdrawals not told, parts of at most 8 KB), as the "Law check" project does.
@@ -107,6 +106,7 @@ def law_check_protected(access: dict | None) -> bool:
         and not isinstance(part, bool)
         and 0 < part <= LAW_CHECK_LARGEST_PART
     )
+
 
 def _annotations(title: str) -> dict[str, bool | str]:
     return {
