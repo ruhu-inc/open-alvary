@@ -2971,6 +2971,12 @@ function batchForm(data, id, done) {
   const url = el("input", { type: "url", placeholder: "https://… the amending law's text" });
   const inText = el("select", {}, data.in_this_text.map((x) => el("option", { value: x, text: IN_TEXT_LABEL[x] || x })));
   inText.value = "no";
+  // The same answer for the law's other language versions (pilot, 2026-12-09): off unless asked for, since
+  // one version may show a change another does not. Each answer is still kept against its own text.
+  const others = data.other_versions || [];
+  const allVersions = el("input", { type: "checkbox" });
+  const allVersionsBox = others.length ? el("label", { class: "muted small" }, allVersions,
+    ` Give this answer for the other language version${others.length === 1 ? "" : "s"} too (${others.join(", ")})`) : null;
   // The amending law's own sections, when the workbench holds it: each row may name the one that makes
   // its change, so assistants can be sent to the new words (legal-status plan, Phase 2B).
   const amendingList = el("datalist", { id: "amending-provisions" });
@@ -3028,6 +3034,7 @@ function batchForm(data, id, done) {
       amending: { work: optional(lawId.value.trim()), citation: optional(citation.value.trim()) },
       date_from: optional(from.value), precision: from.value ? precision.value : "unknown", conditions: optional(conditions.value.trim()),
       evidence: { url: optional(url.value.trim()) }, in_this_text: inText.value,
+      in_this_text_all_versions: allVersions.checked,
       rows: rows.map((r) => ({
         effect: r.effect.value,
         whole: r.effect.value !== "inserted" && r.where.value.trim().toLowerCase() === "whole",
@@ -3069,7 +3076,12 @@ function batchForm(data, id, done) {
       field("In force from", from), field("Precision of the date", precision)),
     field("Condition", conditions),
     el("div", { class: "editor-grid" }, field("Address of the amending law's text (needed)", url), field("In this text?", inText, "does the text shown include these changes")),
+    allVersionsBox,
     el("div", { class: "batch-row batch-head" }, ["Change", "Provisions of this law", "Its section", "Its words", "Note", ""].map((h) => el("span", { class: "editor-label", text: h }))),
+    // A change is what the later law does to this law's words; there is no "superseded" change (owner
+    // pilot, 2026-12-09): whatever ends the whole law is one "repealed" row on "whole", and the status
+    // panel above says whether the law is Repealed or Superseded.
+    el("p", { class: "muted small", text: "A later law that ends this whole law (repeals it, replaces it, or says it ceases to have effect): one row, “repealed” on “whole”. Whether the law is Repealed or Superseded is said in “Is it in force?” above." }),
     rowsBox,
     paste,
     el("p", { class: "editor-actions" }, el("button", { text: "+ Another change", on: { click: () => addRow() } }), " ", send));

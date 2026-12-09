@@ -400,6 +400,12 @@ def install(app: FastAPI, store, library, review) -> None:
             "in_this_text": list(IN_THIS_TEXT),
             "text_sha256": text.text_sha256,  # the text "in this text?" was answered against
             "text_language": act.get("language"),
+            # The law's other language versions the workbench holds: a batch may answer for them too.
+            "other_versions": [
+                other
+                for other in (act.get("versions") or {}).values()
+                if other != act["id"] and library.has(other)
+            ],
             "provisions": provisions(text),
             "events": [
                 {**_shown(revisions, "event_id", "event"), "recorded_on": revisions[0]["work"]}
@@ -528,6 +534,13 @@ def install(app: FastAPI, store, library, review) -> None:
         text = text_of(act)
         known = {p["locator"] for p in provisions(text)}
         url = source_url(act)
+        # "In this text?" for every language version of the law at once (pilot, 2026-12-09): each answer is
+        # still kept against its own text's hash, which the server builds for each version it holds.
+        texts = [text.text_sha256]
+        if body.get("in_this_text_all_versions"):
+            for other in (act.get("versions") or {}).values():
+                if other != act["id"] and library.has(other):
+                    texts.append(text_of(document(other)).text_sha256)
         made = []
         for n, row in enumerate(rows, 1):
             if not isinstance(row, dict):
@@ -573,6 +586,9 @@ def install(app: FastAPI, store, library, review) -> None:
                 if not given["asserting_work"] and not _clean(amending.get("citation")):
                     raise ValueError("name the amending law: its record id or its citation")
                 fields = event_fields(given, work, url, text.text_sha256)
+                answers = (fields.get("change") or {}).get("in_texts") or {}
+                if text.text_sha256 in answers:
+                    answers.update(dict.fromkeys(texts, answers[text.text_sha256]))
                 merged_answers(None, fields)
                 check_event(event_id, fields, complete=False, work=work, provisions=known)
             except ValidationError as error:

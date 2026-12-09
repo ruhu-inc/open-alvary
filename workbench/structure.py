@@ -796,11 +796,32 @@ class Builder:
 
     def check_running_heads(self) -> None:
         listed = self.repeatable()
+        headings = [
+            leaf
+            for index, leaf in enumerate(self.leaves)
+            if leaf.role == "text" and self.unit(leaf).get("kind") == "heading" and index not in listed
+        ]
+        pages: dict[str, set[int]] = {}
+        for leaf in headings:
+            pages.setdefault(leaf.text.casefold(), set()).add(leaf.page)
+        # A cover page's title, printed again once as the heading the next page opens with, is the
+        # document's own title, not a running head (an NCC determination, pilot 2026-12-09). A cover holds
+        # headings and short lines, no sentence; a title that comes back on a third page is still flagged.
+        cover = min((leaf.page for leaf in self.leaves), default=0)
+        on_cover = [leaf for leaf in self.leaves if leaf.page == cover]
+        is_cover = bool(on_cover) and all(
+            leaf.role == "text"
+            and (
+                self.unit(leaf).get("kind") == "heading"
+                or (len(leaf.text.split()) <= 8 and not leaf.text.rstrip().endswith((".", ":", ";")))
+            )
+            for leaf in on_cover
+        )
         seen: dict[str, Leaf] = {}
-        for index, leaf in enumerate(self.leaves):
-            if leaf.role != "text" or self.unit(leaf).get("kind") != "heading" or index in listed:
-                continue
+        for leaf in headings:
             first = seen.setdefault(leaf.text.casefold(), leaf)
+            if is_cover and first.page == cover and pages[leaf.text.casefold()] == {cover, cover + 1}:
+                continue
             if first is not leaf and first.page != leaf.page:
                 self.issue(
                     "warning",

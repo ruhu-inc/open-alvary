@@ -412,6 +412,38 @@ def test_a_batch_row_without_provisions_is_refused_unless_it_says_whole_law(worl
     assert shown["event"]["scope"] == "whole" and shown["event"]["locators"] == []
 
 
+def test_a_batch_may_give_its_answer_for_every_language_version_of_the_law(world, monkeypatch):
+    """Pilot, 2026-12-09: a three-language law took a trip per version to say a whole-law repeal is not in
+    its texts. Asked for, the batch answers for each version the workbench holds, each against its own
+    text's hash; not asked for, only the text shown is answered."""
+    store, library = world
+    french = f"{ACT}-fr"
+    act, reading_of, has = library.act, library.reading, library.has
+    other_reading = reading()
+    other_reading["pages"][0]["nodes"][0]["text"] = "1. L'article 3 de la loi principale est modifié."
+
+    def versioned(act_id):
+        found = act(ACT)
+        if act_id == french:
+            found = {**found, "id": french, "language": "fr"}
+        return {**found, "versions": {"en": ACT, "fr": french}}
+
+    monkeypatch.setattr(library, "act", versioned)
+    monkeypatch.setattr(library, "has", lambda act_id: act_id == french or has(act_id))
+    monkeypatch.setattr(
+        library, "reading", lambda act_id: other_reading if act_id == french else reading_of(ACT)
+    )
+    reviewer = signed_in(world, "reviewer@example.org")
+    listing = listed(reviewer)
+    assert listing["other_versions"] == [french]
+    batch(reviewer, [{"effect": "repealed", "whole": True}], in_this_text_all_versions=True)
+    batch(reviewer, [{"effect": "substituted", "provisions": ["sec_1"]}])
+    events_by_effect = {e["event"]["change"]["effect"]: e["event"] for e in listed(reviewer)["events"]}
+    both = events_by_effect["repealed"]["change"]["in_texts"]
+    assert len(both) == 2 and set(both.values()) == {"no"} and listing["text_sha256"] in both
+    assert events_by_effect["substituted"]["change"]["in_texts"] == {listing["text_sha256"]: "no"}
+
+
 def test_in_this_text_is_answered_per_text_and_kept_until_restated(world):
     reviewer = signed_in(world, "reviewer@example.org")
     batch(reviewer, [{"effect": "substituted", "provisions": ["sec_1"]}])

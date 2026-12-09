@@ -13,7 +13,7 @@ Each field's key is its place in the record ("identity.title", "publication.numb
 """
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from schema import record as R
 from schema import subjects
@@ -52,6 +52,13 @@ class FieldSpec:
     help: str = ""
     columns: tuple[dict, ...] = ()  # for rows: {key, label, kind, choices}
     accountable: bool = False  # optional, yet a reviewer may say why it is not given
+    may_be_absent: bool = (
+        False  # essential elsewhere, yet for this kind a reviewer may say why it is not given
+    )
+
+    @property
+    def essential(self) -> bool:
+        return self.key in ESSENTIAL and not self.may_be_absent
 
     def as_dict(self) -> dict:
         return {
@@ -64,7 +71,7 @@ class FieldSpec:
             else [{"value": c, "label": label_of(c)} for c in self.choices],
             "required": self.required,
             "accountable": self.accountable,
-            "essential": self.key in ESSENTIAL,
+            "essential": self.essential,
             "help": self.help,
             "columns": [
                 {**c, "choices": [{"value": v, "label": label_of(v)} for v in c.get("choices", ())]}
@@ -596,7 +603,20 @@ def fields(family: str, kind: str, profile: JurisdictionProfile | None) -> list[
         ),
         FieldSpec("classification.keywords", "Keywords", "classification", "list"),
     ]
-    return out + _profile_fields(family)
+    profile_fields = _profile_fields(family)
+    if family == "subsidiary_legislation" and kind in R.MADE_UNDER_MAY_BE_ABSENT:
+        # A regulator's directive or notice may cite no enabling law: "Made under" is then accounted for.
+        profile_fields = [
+            replace(
+                spec,
+                may_be_absent=True,
+                help="The enabling law and section; if this copy names none, say why it is not given",
+            )
+            if spec.key == "profile.made_under"
+            else spec
+            for spec in profile_fields
+        ]
+    return out + profile_fields
 
 
 def groups(family: str) -> list[dict]:
@@ -1421,7 +1441,7 @@ def validate(values: dict, absent: dict, specs: list[FieldSpec]) -> tuple[dict, 
             raise ValueError(f"{key}: absence must be one of {', '.join(R.ABSENT)}")
         if key in clean:
             raise ValueError(f"{key}: given and marked absent")
-        if key in ESSENTIAL:
+        if by_key[key].essential:
             raise ValueError(f"{by_key[key].label}: must be given; it cannot be marked absent")
     if clean.get("publication.url") and "publication.name" in absent:
         raise ValueError(

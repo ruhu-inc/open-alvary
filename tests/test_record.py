@@ -332,8 +332,29 @@ def test_records_refuse_inconsistent_identity():
         core(profile=R.BillProfile(family="bill", stage="introduced"))
     with pytest.raises(ValidationError):  # the URI must be in the record's place
         core(place=R.Place(code="gh", name="Ghana", level="national"))
-    with pytest.raises(ValidationError):  # subsidiary legislation names the law it is made under
-        R.SubsidiaryProfile(family="subsidiary_legislation", made_under=())
+
+
+def subsidiary(kind: str, made_under=(), absent=None):
+    return core(
+        identity=R.Identity(
+            family="subsidiary_legislation", type=kind, work_uri="/akn/ng/act/2022/9", title="Example, 2022"
+        ),
+        profile=R.SubsidiaryProfile(family="subsidiary_legislation", made_under=made_under),
+        absent=absent or {},
+    )
+
+
+def test_subsidiary_legislation_names_the_law_it_is_made_under_unless_a_regulator_cites_none():
+    gone = {"profile.made_under": R.Absent(reason="not_in_source")}
+    with pytest.raises(ValidationError, match="names the law it is made under"):
+        subsidiary("regulations", absent=gone)  # regulations always name their parent law
+    with pytest.raises(ValidationError, match="say why it is not given"):
+        subsidiary("regulatory_notice")  # nothing given and no reason
+    # A regulator's notice or directive whose copy cites no enabling law (Bank of Ghana, 2026-12-09).
+    assert subsidiary("regulatory_notice", absent=gone).profile.made_under == ()
+    assert subsidiary("directive", absent=gone).profile.made_under == ()
+    named = (R.Reference(citation="Bank of Ghana Act, 2002 (Act 612), s. 92"),)
+    assert subsidiary("regulations", made_under=named).profile.made_under == named
 
 
 def test_the_registry_covers_the_african_union_and_its_regional_communities():
@@ -688,3 +709,22 @@ def test_subjects_are_saved_on_the_shared_list_with_free_text_kept_and_at_most_t
     four = ["tax.vat", "tax.customs", "tax.excise", "tax.levies"]
     with pytest.raises(ValueError, match="at most 3"):
         V.validate({"classification.subjects": four}, {}, [spec])
+
+
+def test_the_details_let_a_regulators_notice_say_why_it_names_no_enabling_law():
+    from workbench import record_view as V
+
+    def made_under(kind):
+        specs = V.fields("subsidiary_legislation", kind, None)
+        return specs, next(s for s in specs if s.key == "profile.made_under")
+
+    specs, spec = made_under("regulatory_notice")
+    assert spec.required and not spec.as_dict()["essential"]  # the form offers "Why this detail is not given"
+    assert V.validate({}, {"profile.made_under": "not_in_source"}, specs)[1] == {
+        "profile.made_under": "not_in_source"
+    }
+    assert not made_under("directive")[1].as_dict()["essential"]
+    specs, spec = made_under("regulations")
+    assert spec.as_dict()["essential"]
+    with pytest.raises(ValueError, match="cannot be marked absent"):
+        V.validate({}, {"profile.made_under": "not_in_source"}, specs)

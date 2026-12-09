@@ -593,11 +593,19 @@ class BillProfile(Profile):
     enacted_as: Reference | None = None
 
 
+# Kinds whose copy may name no enabling law: a regulator's directive or notice often cites none (a Bank
+# of Ghana notice, 2026-12-09 pilot). Their "Made under" may be accounted for as absent, with its reason;
+# every other subsidiary instrument names the law it is made under.
+MADE_UNDER_MAY_BE_ABSENT = ("directive", "regulatory_notice")
+
+
 class SubsidiaryProfile(Profile):
     """Instruments made under the authority of another law."""
 
     family: Literal["subsidiary_legislation"]
-    made_under: tuple[Reference, ...] = Field(min_length=1)  # the enabling law and section
+    # The enabling law and section; empty only for a kind in MADE_UNDER_MAY_BE_ABSENT, with its absence
+    # recorded (DocumentRecord.consistent).
+    made_under: tuple[Reference, ...] = ()
     maker: Body | None = None
     signed_by: Person | None = None
     parliamentary_control: Literal["laid", "affirmative", "negative", "none"] | None = None
@@ -807,6 +815,11 @@ class DocumentRecord(RecordModel):
         for path in self.absent:
             if not ABSENT_PATH.match(path):
                 raise ValueError(f"not a detail path: {path}")
+        if self.profile.family == "subsidiary_legislation" and not self.profile.made_under:
+            if self.identity.type not in MADE_UNDER_MAY_BE_ABSENT:
+                raise ValueError(f"a {self.identity.type} names the law it is made under")
+            if "profile.made_under" not in self.absent:
+                raise ValueError("name the law it is made under, or say why it is not given")
         return self
 
 

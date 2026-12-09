@@ -422,6 +422,31 @@ def test_every_leaf_held_once_and_spans_nest():
     assert codes(text, result) == ["running_head"]
 
 
+COVER = [
+    para("NCC NIGERIAN COMMUNICATIONS COMMISSION"),
+    head("DETERMINATION OF USSD PRICING"),
+    head("(AMENDED)"),
+    head("Issued by"),
+    head("On this 24th Day of July, 2020"),
+]
+OPENING = [
+    head("DETERMINATION OF USSD PRICING"),
+    para("1. A USSD session is 20 seconds.", "list_item"),
+]
+
+
+def test_a_cover_title_the_next_page_opens_with_is_not_a_running_head():
+    """Pilot, 2026-12-09: an NCC determination's cover prints its title, and page 2 opens with it."""
+    _, result = build([COVER, OPENING])
+    assert "running_head" not in codes(result)
+    # Back on a third page, the title is a running head again, on page 2 as on page 3.
+    _, result = build([COVER, OPENING, [head("DETERMINATION OF USSD PRICING"), para("2. It costs N6.63.")]])
+    assert [i.page for i in result.issues if i.code == "running_head"] == [2, 3]
+    # A first page with a sentence on it is not a cover: its title on page 2 is still flagged.
+    _, result = build([[*COVER, para("This determination sets the price.")], OPENING])
+    assert [i.page for i in result.issues if i.code == "running_head"] == [2]
+
+
 def test_a_part_heading_listed_in_the_contents_is_not_a_running_head():
     # The NDPA's PART headings repeat their contents lines; only a later copy at a page's top is one.
     pages = [

@@ -1887,10 +1887,10 @@
           "type": "string"
         },
         "made_under": {
+          "default": [],
           "items": {
             "$ref": "#/$defs/Reference"
           },
-          "minItems": 1,
           "title": "Made Under",
           "type": "array"
         },
@@ -1936,8 +1936,7 @@
         }
       },
       "required": [
-        "family",
-        "made_under"
+        "family"
       ],
       "title": "SubsidiaryProfile",
       "type": "object"
