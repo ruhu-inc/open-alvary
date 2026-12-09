@@ -201,7 +201,7 @@ class AccessAdmin:
             # Projects (projects plan, phase 4), the default first, with their working keys and apps.
             projects = self._rows(
                 conn,
-                "SELECT p.id, p.name, p.is_default, p.state, p.created_at, p.archived_at, p.caps,"
+                "SELECT p.id, p.name, p.is_default, p.state, p.created_at, p.archived_at, p.caps, p.restrictions,"
                 f" (SELECT count(*) FROM {self._t(conn, 'api_key')} k WHERE k.project_id = p.id"
                 " AND k.revoked_at IS NULL AND k.expires_at > statement_timestamp()) AS keys,"
                 f" (SELECT count(*) FROM {self._t(conn, 'client_grant')} g WHERE g.project_id = p.id"
@@ -218,7 +218,8 @@ class AccessAdmin:
             api_keys = self._rows(
                 conn,
                 f"SELECT key_id, kind, name, last_four, holder_person, project_id, created_at, expires_at,"
-                f" last_used_at, revoked_at, revoked_reason FROM {self._t(conn, 'api_key')} WHERE organisation_id = :o"
+                f" last_used_at, revoked_at, revoked_reason, classes, networks::text[] AS networks"
+                f" FROM {self._t(conn, 'api_key')} WHERE organisation_id = :o"
                 " ORDER BY created_at DESC LIMIT 100",
                 o=organisation_id,
             )
@@ -683,7 +684,7 @@ READ = {
     "entitlement_event": None,
     "access_request": None,
     "api_key": "key_id, kind, organisation_id, holder_membership, holder_person, created_by, name, last_four,"
-    " created_at, expires_at, last_used_at, revoked_at, revoked_reason, rotated_from, project_id",
+    " created_at, expires_at, last_used_at, revoked_at, revoked_reason, rotated_from, project_id, classes, networks",
     "client_grant": "id, organisation_id, person_id, membership_id, client_id, client_name, client_label,"
     " client_host, resource, created_at, last_used_at, revoked_at, revoked_reason, project_id",
     # Projects (migration 0063): the organisation page lists them. Applied by provision-role, which the

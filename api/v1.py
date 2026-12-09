@@ -147,10 +147,9 @@ def create_v1_app(
 
     @app.exception_handler(OutsidePlan)
     async def not_in_plan(request, exception):
-        request.state.refusal = (
-            "jurisdiction_not_included"  # counted as a refusal in the organisation's usage
-        )
-        return problem("jurisdiction_not_included", request_id(request), detail=str(exception))
+        # Outside the plan, or (phase 7) outside the key's project; counted as a refusal in usage.
+        request.state.refusal = exception.code
+        return problem(exception.code, request_id(request), detail=str(exception))
 
     # Every refusal is a problem document with a code from the errors page. An address that is no route
     # answers not_found_route, so a consumer can tell a missing route from a missing record (unavailable).

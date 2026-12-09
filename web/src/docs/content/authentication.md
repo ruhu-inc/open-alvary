@@ -45,7 +45,12 @@ Projects divide an organisation's keys, connected apps and usage, for example on
 
   Someone who isn't in a project doesn't see it, and their keys and apps there stop working. Removing someone from a project, or making them its viewer, revokes their own keys and apps in it; its shared keys stay. If an admin of the organisation becomes a developer, their keys in projects they weren't added to pause, and work again if they're added.
 - **Limits.** A project's admins can give it limits of its own under **Limits**: requests a minute, burst, requests at once and data a day. Each is at most the plan's, and they apply as well as the organisation's, never instead: every project's limits may add up to more than the plan. The default project can have them too. A refusal by a project's own limit says so ([`rate_limited`](/docs/errors#rate_limited) with `"limit": "project"`), and the [rate-limit headers](/docs/plans#pace-yourself) show it. If the plan is lowered below a project's limit, the plan's applies.
+- **Restrictions.** A project's admins can also narrow what its keys and apps may do, under **Restrictions**: the kinds of request (REST API, MCP, bulk releases), the jurisdictions (requests about others are refused with [`outside_project`](/docs/errors#outside_project), not answered at the Starter rate), not naming withdrawn records to AI tools, and a smaller largest part returned. None can give more than the plan. A refused kind of request is [`project_class_excluded`](/docs/errors#project_class_excluded), and AI tools can only be connected to projects that allow MCP.
 - **Archiving** a project stops all its keys and connected apps at their next request. Their usage stays in your reports. An archived project can't be used again, and the default project can't be archived (rename it instead). Archiving asks for a sign-in within the last 10 minutes, and a second factor where one is needed.
+
+### Restricting a key
+
+When you create a key you can restrict it to **REST API only** or **MCP only**, and to up to 10 networks it may be used from (addresses or ranges such as `203.0.113.0/24`). A request of the other kind is refused with [`key_class_excluded`](/docs/errors#key_class_excluded), and one from elsewhere with [`network_not_allowed`](/docs/errors#network_not_allowed). A key's restrictions are kept when it is rotated and can't be widened: create a new key instead. [Get the calling key](/docs/api/get-key) shows them (`classes`, `networks`).
 
 ### Keeping keys safe
 

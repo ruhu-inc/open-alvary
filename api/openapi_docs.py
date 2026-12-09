@@ -2033,6 +2033,10 @@ FIELDS: dict[str, dict[str, str]] = {
         "project_id": "The ID of the project the key or connected app belongs to (`prj_…`). Every "
         "organisation has a default project, which holds its keys and apps until others are made.",
         "project_name": "The project's name, as the console shows it: `Default` for the default project.",
+        "classes": "The kinds of request the key is restricted to (`rest`, `mcp`), or null for every kind its "
+        "project and plan allow. Always null for a connected app.",
+        "networks": "The client address ranges the key may be used from, or null for anywhere. Always null for "
+        "a connected app.",
         "entitlement": "Your organisation's access, as this request was admitted under it.",
     },
     "EntitlementView": {

@@ -51,6 +51,26 @@ export const CODES: [number, string, string][] = [
     "jurisdiction_not_included",
     "On Starter, the request is about a jurisdiction other than your plan's one: an owner changes it in the console, under Plan and limits. On a paid plan, a bulk release file's jurisdiction is outside the plan; any other request outside a paid plan's jurisdictions is answered at the Starter rate.",
   ],
+  [
+    403,
+    "outside_project",
+    "The request is about a jurisdiction the key's project leaves out. A project admin changes the project's jurisdictions in the console, under Projects. It is refused, not answered at the Starter rate.",
+  ],
+  [
+    403,
+    "project_class_excluded",
+    "The key's project doesn't allow this kind of request (REST, MCP or bulk releases). A project admin changes it under Projects.",
+  ],
+  [
+    403,
+    "key_class_excluded",
+    "The key was created for another kind of request (REST only or MCP only). Use a key that allows this one; a key's restrictions can't be widened.",
+  ],
+  [
+    403,
+    "network_not_allowed",
+    "The key can only be used from the networks it was created for, and this request came from elsewhere. Use it from one of them, or create a key for this network.",
+  ],
   [403, "account_inactive", "The person's account is suspended or closed."],
   [403, "organisation_suspended", "The organisation is suspended."],
   [403, "wrong_address", "The request did not come through open.alvary.ai or api.open.alvary.ai. Use those addresses."],

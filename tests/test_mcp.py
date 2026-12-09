@@ -623,6 +623,23 @@ def test_check_claim_starter_refusal_paid_single_debit_and_request_state_refusal
         assert "currently Rwanda, rw" in res["content"][0]["text"]
     assert refusals[-5:] == ["jurisdiction_not_included"] * 5
 
+    # A key's project narrowed to Rwanda (projects plan, phase 7): the rest is refused as outside the
+    # project, under its own code, never drawn at the Starter rate.
+    from api.reach import project_reach
+
+    narrowed = project_reach({"scope": {"all": True}, "project": {"restrictions": {"jurisdictions": ["rw"]}}})
+    project_app = FastAPI()
+    project_app.include_router(
+        create_router(session, (PublicUnavailable,), lambda req: narrowed, signer=lambda: signer)
+    )
+    outside = rpc(
+        TestClient(project_app),
+        "tools/call",
+        {"name": "check_claim", "arguments": {"citation": "Some Unknown Law, s. 1", "jurisdiction": "ng"}},
+    ).json()["result"]
+    assert outside["isError"] is True and outside["structuredContent"]["code"] == "outside_project"
+    assert "project covers Rwanda, rw" in outside["content"][0]["text"]
+
     # Single-source part_not_found (part is None) under Starter
     store_single = store
     store_single.save(cleared)

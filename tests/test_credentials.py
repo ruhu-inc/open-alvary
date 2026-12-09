@@ -865,3 +865,88 @@ def test_a_projects_data_a_day_is_a_second_scope_and_its_refusal_names_the_proje
     assert answer.status_code == 429 and body["limit"] == "project" and body["project_id"] == PROJECT
     assert "project" in body["detail"] and "data a day" in body["detail"]
     assert ledger.spent["prj:" + "1" * 26] <= 150 and not ledger.open
+
+
+# ---------- a project's and a key's own restrictions (projects plan, phase 7) ----------
+def restricted(project=None, key=None, includes=("rest", "mcp")):
+    return {
+        **OK,
+        "tier": {**OK["tier"], "includes": list(includes)},
+        "project": {"id": PROJECT, "caps": {}, "restrictions": project or {}},
+        "key": key,
+    }
+
+
+def test_a_key_limited_to_networks_works_only_from_them_and_its_refusals_are_counted():
+    usage = []
+    parent = FastAPI()
+    parent.mount(
+        "/api/v1",
+        CredentialGate(
+            app(),
+            config=GateConfig(RESOURCE, "rest", "api", METADATA, trusted_proxies=2),
+            check=lambda r: restricted(
+                key={"classes": None, "networks": ["203.0.113.0/24", "2001:db8::/32"]}
+            ),
+            record_usage=usage.append,
+            admission=None,
+            verifier=None,
+            key_pepper=PEPPER,
+        ),
+    )
+    client = TestClient(parent)
+    secret = keys.generate().secret
+
+    def asks(address):
+        return client.get(
+            "/api/v1/sources",
+            headers={"Authorization": f"Bearer {secret}", "X-Forwarded-For": f"{address},{PROXY}"},
+        )
+
+    assert asks("203.0.113.9").status_code == 200
+    assert asks("2001:db8::7").status_code == 200
+    refused = asks("198.51.100.7")
+    assert refused.status_code == 403 and refused.json()["code"] == "network_not_allowed"
+    assert "org_" not in refused.text and usage[-1]["refusal"] == "network_not_allowed"
+
+
+def test_the_plan_then_the_project_then_the_key_decide_which_kinds_of_request_are_allowed():
+    headers = {"Authorization": f"Bearer {keys.generate().secret}"}
+    usage = []
+
+    def code(result):
+        return gate(lambda r: result, usage=usage).get("/api/v1/sources", headers=headers).json().get("code")
+
+    assert code(restricted(includes=("mcp",))) == "entitlement_required"
+    assert code(restricted(project={"classes": ["mcp"]})) == "project_class_excluded"
+    assert usage[-1]["refusal"] == "project_class_excluded"
+    assert code(restricted(key={"classes": ["mcp"], "networks": None})) == "key_class_excluded"
+    assert (
+        code(restricted(project={"classes": ["rest", "mcp"]}, key={"classes": ["rest"], "networks": None}))
+        is None
+    )
+
+
+def test_a_restriction_added_during_a_request_stops_it_before_the_first_byte():
+    headers = {"Authorization": f"Bearer {keys.generate().secret}"}
+    answers = iter([restricted(), restricted(project={"classes": ["mcp"]})])
+    refused = gate(lambda r: next(answers)).get("/api/v1/sources", headers=headers)
+    assert refused.status_code == 403 and refused.json()["code"] == "project_class_excluded"
+    assert "org_" not in refused.text
+
+
+def test_the_projects_settings_narrow_the_plans_and_reach_its_routes():
+    from api.credentials import settings
+
+    plan = {**OK, "tier": {**OK["tier"], "allowance": {"anchor_text_bytes": 8000}}}
+    assert settings(plan) == {"withdrawals": None, "anchor_text_bytes": 8000}
+    narrowed = {**plan, "project": {"restrictions": {"withdrawals": "not_told", "anchor_text_bytes": 2000}}}
+    assert settings(narrowed) == {"withdrawals": "not_told", "anchor_text_bytes": 2000}
+    wider = {**plan, "project": {"restrictions": {"anchor_text_bytes": 50000}}}
+    assert settings(wider)["anchor_text_bytes"] == 8000  # never widened
+    told = {
+        **OK,
+        "tier": {**OK["tier"], "allowance": {"withdrawals": "not_told"}},
+        "project": {"restrictions": {}},
+    }
+    assert settings(told)["withdrawals"] == "not_told"

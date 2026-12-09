@@ -1,0 +1,20 @@
+{
+  "vocabulary": "policy-vocabulary-1",
+  "literals": {},
+  "vocabulary_file": "vocabularies/v1.json",
+  "vocabulary_hash": "cac594e752fdb6c2cb6adfc63930ceea8a8fe8be3afe9570552d5c2f486d8c80",
+  "revision": "0065",
+  "functions": [
+    {
+      "signature": "check_credential(jsonb)",
+      "file": "check_credential.sql",
+      "prior_file": "prior_check_credential.sql",
+      "prior_body_hash": "9ae022ea07bcfe2f2a7ff1ac59e9f4574703dbcd5d5a8d2d6b6ea1f4623fb59b",
+      "current_body_hash": "7e3582063323ffc6dc8f82a05507617fef4d375b0aa452c545d56cfb66cdaf23",
+      "prior_definition_hash": "082be3b8262a91378f55be0f0b0ee3771ae21203a1994f8774bb9f42f9abf6b6",
+      "current_definition_hash": "fd042def2a268b04ee69f302c0e844f59b3b60752b5b244d3d40a3f362eb9900"
+    }
+  ],
+  "ddl": "key_restrictions.sql",
+  "new_functions": []
+}

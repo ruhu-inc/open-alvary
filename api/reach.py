@@ -61,6 +61,49 @@ class OutsidePlanLimited(Exception):
 class OutsidePlan(Exception):
     """A Starter key asked about a jurisdiction that is not its own, or before one was chosen."""
 
+    code = "jurisdiction_not_included"
+
+
+OUTSIDE_PROJECT = (
+    "This key's project covers {jurisdictions} (plus continental and regional instruments, aa-*), and this "
+    "request is about another jurisdiction. A project admin can change the project's jurisdictions under "
+    "Projects at https://open.alvary.ai/console/projects."
+)
+NO_PROJECT_JURISDICTION = (
+    "None of this key's project's jurisdictions is in the organisation's plan now, so it reads no "
+    "jurisdiction's law. A project admin can change them under Projects at "
+    "https://open.alvary.ai/console/projects."
+)
+
+
+class OutsideProject(OutsidePlan):
+    """A key asked about a jurisdiction its project leaves out (projects plan, phase 7): refused, never
+    drawn from the Starter-rate allowance outside a paid plan."""
+
+    code = "outside_project"
+
+
+def project_reach(result: dict) -> "Reach | None":
+    """The reach of a credential whose project names jurisdictions of its own: those within the plan's, and
+    the rest refused as outside the project. None when the project names none (the plan's reach applies)."""
+    named = ((result.get("project") or {}).get("restrictions") or {}).get("jurisdictions")
+    if not isinstance(named, list) or not named:
+        return None
+    scope = result.get("scope") or {}
+    countries = {str(c).lower() for c in named}
+    if not scope.get("all"):
+        countries &= {str(c).lower() for c in scope.get("jurisdictions") or ()}
+    message = (
+        OUTSIDE_PROJECT.format(jurisdictions=format_jurisdictions(countries))
+        if countries
+        else NO_PROJECT_JURISDICTION
+    )
+
+    def refuse() -> None:
+        raise OutsideProject(message)
+
+    return Reach(frozenset(countries), refuse)
+
 
 def starter_only(scope: dict | None) -> Callable[[], None]:
     """What a Starter key's reach does with a request outside its jurisdiction: refuse, saying which case."""

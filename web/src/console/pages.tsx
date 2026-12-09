@@ -1569,8 +1569,19 @@ type Key = {
   replaced: boolean;
   state: "active" | "expired" | "revoked";
   project_id: string;
+  // Its own restrictions (projects plan, phase 7); null for none.
+  classes: string[] | null;
+  networks: string[] | null;
 };
 type NewKey ={ id: string; name: string; secret: string; expires_at: string };
+
+function keyRestrictions(key: Pick<Key, "classes" | "networks">): string {
+  const parts = [];
+  if (key.classes?.length === 1) parts.push(key.classes[0] === "mcp" ? "MCP only" : "REST API only");
+  if (key.networks?.length)
+    parts.push(key.networks.length === 1 ? `From ${key.networks[0]}` : `From ${key.networks.length} networks`);
+  return parts.join(" · ");
+}
 
 export function Keys({ org, project, projects, reloadProjects }: PageProps) {
   const list = useAsync(
@@ -1654,7 +1665,10 @@ export function Keys({ org, project, projects, reloadProjects }: PageProps) {
                 const canRotate = manage && active && !key.replaced && (key.mine || key.kind === "service");
                 return (
                   <tr key={key.id} className={key.state !== "active" ? "dim" : ""}>
-                    <td className="key-name">{key.name}</td>
+                    <td className="key-name">
+                      {key.name}
+                      {key.classes || key.networks ? <small>{keyRestrictions(key)}</small> : null}
+                    </td>
                     <td data-label="Key">
                       <span className="token mono" dir="ltr">
                         {maskedKey(key.id, key.last_four)}
@@ -1891,7 +1905,14 @@ function CreateKey({
   onClose: () => void;
   onCreated: (key: NewKey) => void;
 }) {
-  type Draft = { name: string; kind: "personal" | "service"; days: number; project_id?: string };
+  type Draft = {
+    name: string;
+    kind: "personal" | "service";
+    days: number;
+    project_id?: string;
+    only?: string;
+    networks?: string;
+  };
   // The project chosen in the switcher; with all of them shown, the default.
   // The projects where this person may make keys: the chosen one first, else the default, else the first.
   const usable = buildable(projects);
@@ -1905,6 +1926,9 @@ function CreateKey({
   const [name, setName] = useState(() => peekDraft<Draft>("key")?.name ?? "");
   const [kind, setKind] = useState<"personal" | "service">(() => peekDraft<Draft>("key")?.kind ?? "personal");
   const [days, setDays] = useState(() => peekDraft<Draft>("key")?.days ?? 90);
+  // Restrictions on the key itself (phase 7): set now, never widened later.
+  const [only, setOnly] = useState(() => peekDraft<Draft>("key")?.only ?? "");
+  const [networks, setNetworks] = useState(() => peekDraft<Draft>("key")?.networks ?? "");
   useEffect(() => clearDraft("key"), []);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
@@ -1917,12 +1941,19 @@ function CreateKey({
       onCreated(
         await api<NewKey>(`/organisations/${org.id}/keys`, {
           method: "POST",
-          body: { name, kind: shared ? kind : "personal", days, ...(projectId ? { project_id: projectId } : {}) },
+          body: {
+            name,
+            kind: shared ? kind : "personal",
+            days,
+            ...(projectId ? { project_id: projectId } : {}),
+            ...(only ? { classes: [only] } : {}),
+            ...(networks.trim() ? { networks } : {}),
+          },
         }),
       );
     } catch (e) {
       // Keep the choices for the trip to the sign-in service and back.
-      if (e instanceof ApiError) saveDraft("key", { name, kind, days, project_id: projectId });
+      if (e instanceof ApiError) saveDraft("key", { name, kind, days, project_id: projectId, only, networks });
       setError(e);
     } finally {
       setBusy(false);
@@ -1970,6 +2001,29 @@ function CreateKey({
             <option value={365}>In 1 year ({expiry(365)})</option>
           </select>
         </div>
+        <details className="key-restrictions" open={Boolean(only || networks)}>
+          <summary>Restrict this key (optional)</summary>
+          <div className="field">
+            <label htmlFor="key-only">Kinds of request</label>
+            <select id="key-only" value={only} onChange={(e) => setOnly(e.target.value)}>
+              <option value="">Any its project allows</option>
+              <option value="rest">REST API only</option>
+              <option value="mcp">MCP only</option>
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="key-networks">Use only from these networks</label>
+            <textarea
+              id="key-networks"
+              rows={2}
+              value={networks}
+              onChange={(e) => setNetworks(e.target.value)}
+              placeholder="203.0.113.0/24, 198.51.100.7"
+            />
+            <small>Up to 10 addresses or ranges, separated by commas or new lines. Empty: from anywhere.</small>
+          </div>
+          <small className="fine">A key's restrictions can't be widened later: create a new key instead.</small>
+        </details>
         <p className="fine">Can read the published corpus within this organisation's access. Nothing else.</p>
         <Problem error={error} />
         <div className="dialog-actions">
@@ -2246,6 +2300,10 @@ type UsageDay = {
 const REFUSALS: Record<string, [string, string]> = {
   rate_limited: ["More requests than your limit allows", "Wait the seconds in Retry-After"],
   jurisdiction_not_included: ["A jurisdiction outside your plan", "Choose or change it under Plan and limits"],
+  outside_project: ["A jurisdiction outside the key's project", "Change the project's restrictions under Projects"],
+  project_class_excluded: ["A kind of request the project doesn't allow", "Change the project's restrictions"],
+  key_class_excluded: ["A kind of request the key is restricted from", "Use or create a key that allows it"],
+  network_not_allowed: ["A key used from outside its networks", "Use it from its networks, or create a new key"],
   entitlement_lapsed: ["Access had ended", "Renew access"],
   entitlement_required: ["No access yet", "Request access"],
 };

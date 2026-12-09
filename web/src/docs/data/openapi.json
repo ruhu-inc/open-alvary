@@ -10705,6 +10705,40 @@
             "title": "Project Name",
             "description": "The project's name, as the console shows it: `Default` for the default project."
           },
+          "classes": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "rest",
+                    "mcp"
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Classes",
+            "description": "The kinds of request the key is restricted to (`rest`, `mcp`), or null for every kind its project and plan allow. Always null for a connected app."
+          },
+          "networks": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Networks",
+            "description": "The client address ranges the key may be used from, or null for anywhere. Always null for a connected app."
+          },
           "entitlement": {
             "$ref": "#/components/schemas/EntitlementView",
             "description": "Your organisation's access, as this request was admitted under it."

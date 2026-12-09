@@ -88,7 +88,7 @@ FACTS = (*RECORDED_FACTS, "currentness_profile", "legal_change")
 # api_key without secret_hash; what is left says which keys exist, never what they are.
 KEY_COLUMNS = (
     "key_id, kind, organisation_id, holder_membership, holder_person, created_by, name, last_four,"
-    " created_at, expires_at, last_used_at, revoked_at, revoked_reason, rotated_from, project_id"
+    " created_at, expires_at, last_used_at, revoked_at, revoked_reason, rotated_from, project_id, classes, networks"
 )
 # The section index, kept in step by whoever changes what is public, with the generations told what is new.
 INDEX_WRITES = {

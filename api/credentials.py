@@ -43,7 +43,7 @@ from api.admission import AdmissionStore, AdmissionUnavailable, client_address, 
 from api.bodylimit import TooLarge as BodyTooLarge
 from api.bodylimit import mcp_too_large_response
 from api.emission import MAX_SINGLE_RESPONSE_BYTES
-from api.reach import OutsidePlanLimited, Reach, starter_only
+from api.reach import OutsidePlanLimited, Reach, project_reach, starter_only
 from rights.bytes import ByteLedger, LedgerConflict, LedgerUnavailable, Scope
 
 MAX_FAILED_KEYS = 120  # wrong keys an address may try in a minute on one instance
@@ -69,6 +69,11 @@ STATUS = {
     "entitlement_lapsed": 403,
     "seat_limit_exceeded": 403,
     "jurisdiction_not_included": 403,
+    # A project's and a key's own restrictions (projects plan, phase 7).
+    "project_class_excluded": 403,
+    "key_class_excluded": 403,
+    "network_not_allowed": 403,
+    "outside_project": 403,
     "account_inactive": 403,
     "organisation_suspended": 403,
     "rate_limited": 429,
@@ -85,6 +90,14 @@ DETAIL = {
     "seat_limit_exceeded": "Your organisation has more members than its plan allows. An owner can change the plan or remove members in the console.",
     "jurisdiction_not_included": "That jurisdiction is outside your plan. An owner can change the plan or its "
     "jurisdictions in the console.",
+    "project_class_excluded": "This key's project doesn't allow this kind of request. A project admin can change "
+    "its restrictions under Projects in the console.",
+    "key_class_excluded": "This key is restricted to another kind of request (REST or MCP). Create a key "
+    "without that restriction in the console.",
+    "network_not_allowed": "This key may only be used from the networks it was created for. Use it from one of "
+    "them, or create a key for this one in the console.",
+    "outside_project": "That jurisdiction is outside this key's project. A project admin can change the "
+    "project's jurisdictions under Projects in the console.",
     "account_inactive": "This account is suspended or closed.",
     "organisation_suspended": "This organisation is suspended.",
     "rate_limited": "Too many requests. Wait for the time in Retry-After.",
@@ -109,6 +122,38 @@ NOT_INCLUDED = {
     "by agreement: write to the address on https://open.alvary.ai/docs/plans.",
 }
 NOT_INCLUDED_DEFAULT = "Your organisation's plan does not include this. See the console."
+
+
+def class_refusal(result: dict, resource_class: str) -> tuple[str, str] | None:
+    """Whether the plan, the credential's project and the key itself allow this class of request, in that
+    order (projects plan, 6.7 step 2); the code and detail of the first that does not. Run on entry and
+    again before the first byte (F10)."""
+    if resource_class not in (result.get("tier") or {}).get("includes", []):
+        return "entitlement_required", NOT_INCLUDED.get(resource_class, NOT_INCLUDED_DEFAULT)
+    allowed = ((result.get("project") or {}).get("restrictions") or {}).get("classes")
+    if isinstance(allowed, list) and resource_class not in allowed:
+        return "project_class_excluded", DETAIL["project_class_excluded"]
+    own = (result.get("key") or {}).get("classes")
+    if isinstance(own, list) and resource_class not in own:
+        return "key_class_excluded", DETAIL["key_class_excluded"]
+    return None
+
+
+def settings(result: dict) -> dict:
+    """What a credential's MCP reads are told: the plan's settings, narrowed by its project's (phase 7). A
+    project can hide withdrawn records' names and lower the largest part returned, never the reverse."""
+    allowance = (result.get("tier") or {}).get("allowance") or {}
+    restrictions = (result.get("project") or {}).get("restrictions") or {}
+    not_told = "not_told" in (allowance.get("withdrawals"), restrictions.get("withdrawals"))
+    sizes = [
+        v
+        for v in (allowance.get("anchor_text_bytes"), restrictions.get("anchor_text_bytes"))
+        if isinstance(v, int) and not isinstance(v, bool) and v > 0
+    ]
+    return {
+        "withdrawals": "not_told" if not_told else None,
+        "anchor_text_bytes": min(sizes) if sizes else None,
+    }
 
 
 # MCP carries the same codes as a JSON-RPC error (agent-access application numbers), at the same
@@ -428,6 +473,24 @@ class CredentialGate:
             "subject": str(claims.get("sub", "")),
         }
 
+    def _from_networks(self, scope, networks) -> bool:
+        """Whether the client address the edge reports lies in one of a key's networks."""
+        peer = scope["client"][0] if scope.get("client") else None
+        address = client_address(scope.get("headers", []), peer, self.config.trusted_proxies)
+        try:
+            found = ipaddress.ip_address(address) if address else None
+        except ValueError:
+            return False
+        if found is None:
+            return False
+        for network in networks:
+            try:
+                if found in ipaddress.ip_network(network, strict=False):
+                    return True
+            except ValueError:
+                continue
+        return False
+
     def _caller_group(self, scope) -> str | None:
         """The network group wrong keys are counted against; None for an address never held back."""
         peer = scope["client"][0] if scope.get("client") else None
@@ -599,12 +662,17 @@ class CredentialGate:
             self.config.resource_class,
         )
         usage = {"organisation": organisation, "credential": credential, "class": resource_class}
-        if resource_class not in (result.get("tier") or {}).get("includes", []):
-            return await self._refuse(
-                "entitlement_required",
-                request_id,
-                detail=NOT_INCLUDED.get(resource_class, NOT_INCLUDED_DEFAULT),
-            )(scope, receive, send)
+        # Where a key may be used from (projects plan, 6.5): the client address the edge reports, as
+        # failed keys are counted against.
+        networks = (result.get("key") or {}).get("networks")
+        if networks and not self._from_networks(scope, networks):
+            await self._count({**usage, "refusal": "network_not_allowed"})
+            return await self._refuse("network_not_allowed", request_id)(scope, receive, send)
+        if (refused := class_refusal(result, resource_class)) is not None:
+            code, detail = refused
+            if code != "entitlement_required":
+                await self._count({**usage, "refusal": code})
+            return await self._refuse(code, request_id, detail=detail)(scope, receive, send)
         lease = None
         stamped = [(b"x-request-id", request_id.encode())]
         plan = limits.Plan.of((result.get("tier") or {}).get("allowance"))
@@ -689,12 +757,16 @@ class CredentialGate:
             # The credential's project (projects plan): its id, caps and restrictions, for later phases.
             "project": result.get("project"),
             # Outside its countries a paid plan draws on the Starter rate; Starter is refused (api.reach).
-            "reach": Reach.of(
+            # A project with jurisdictions of its own narrows them, and refuses the rest (phase 7).
+            "reach": project_reach(result)
+            or Reach.of(
                 result.get("scope"),
                 starter_only(result.get("scope"))
                 if (result.get("tier") or {}).get("id") == "starter"
                 else lambda: self._outside(organisation),
             ),
+            # The plan's MCP settings narrowed by the project's (phase 7).
+            "settings": settings(result),
         }
         sent = {"bytes": 0, "refused": None, "status": 0, "reservation": None, "reserved": 0}
         daily = plan.bytes_per_day
@@ -764,9 +836,8 @@ class CredentialGate:
                 if not again.get("ok"):
                     await refuse_inside(again.get("code", "invalid_credentials"))
                     return
-                if resource_class not in (again.get("tier") or {}).get("includes", []):
-                    detail = NOT_INCLUDED.get(resource_class, NOT_INCLUDED_DEFAULT)
-                    await refuse_inside("entitlement_required", detail=detail)
+                if (refused := class_refusal(again, resource_class)) is not None:
+                    await refuse_inside(refused[0], detail=refused[1])
                     return
                 if not await reserve(message):
                     return

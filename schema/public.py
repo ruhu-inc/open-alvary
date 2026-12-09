@@ -1329,6 +1329,9 @@ class KeyView(WireModel):
     organisation_id: str
     project_id: str
     project_name: str
+    # A key's own restrictions (projects plan, phase 7); null for none, and for a connected app.
+    classes: tuple[Literal["rest", "mcp"], ...] | None = None
+    networks: tuple[str, ...] | None = None
     entitlement: EntitlementView
 
 

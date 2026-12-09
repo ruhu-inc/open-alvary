@@ -1592,6 +1592,19 @@ def test_project_members_through_the_console_and_the_approval_page_offers_only_p
     )
     [offered] = session.json()["organisations"]
     assert offered["eligible"] and [p["name"] for p in offered["projects"]] == ["Production"]
+    # A project restricted to REST is not offered to an MCP app (phase 7).
+    revision = next(p for p in accounts.list_projects(owner, organisation) if p["id"] == production)[
+        "revision"
+    ]
+    accounts.set_project_restrictions(owner, organisation, production, revision, {"classes": ["rest"]})
+    session = viewer_browser.get(
+        "/oauth/api/session", params={"session_token": hand_off(sub="google-oauth2|vera")}
+    )
+    [offered] = session.json()["organisations"]
+    assert (
+        not offered["eligible"] and offered["reason"] == "None of your projects here allows this kind of app"
+    )
+    accounts.set_project_restrictions(owner, organisation, production, revision + 1, {})
     assert owner_browser.delete(path, headers=headers).status_code == 204
     session = viewer_browser.get(
         "/oauth/api/session", params={"session_token": hand_off(sub="google-oauth2|vera")}

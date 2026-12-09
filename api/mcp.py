@@ -1821,14 +1821,16 @@ def create_router(
                     headers={"Cache-Control": "no-store"},
                 )
             allowance = tier.get("allowance") or {}
-            keyed = access is not None and allowance.get("withdrawals") != "not_told"
+            # The plan's settings narrowed by the key's project (projects plan, phase 7).
+            told = (access or {}).get("settings") or {"withdrawals": allowance.get("withdrawals")}
+            keyed = access is not None and told.get("withdrawals") != "not_told"
             raw_source_ids = allowance.get("source_ids")
             allowed_source_ids = (
                 frozenset(raw_source_ids)
                 if "source_ids" in allowance and raw_source_ids is not None
                 else None
             )
-            raw_anchor_bytes = allowance.get("anchor_text_bytes")
+            raw_anchor_bytes = ((access or {}).get("settings") or allowance).get("anchor_text_bytes")
             anchor_text_bytes = (
                 raw_anchor_bytes
                 if isinstance(raw_anchor_bytes, int)
@@ -1913,11 +1915,12 @@ def create_router(
                     ),
                 )
             except OutsidePlan as outside:
-                request.state.refusal = "jurisdiction_not_included"
+                # Outside the plan, or (phase 7) outside the key's project.
+                request.state.refusal = outside.code
                 return _result(
                     id_,
                     _tool_error(
-                        "jurisdiction_not_included",
+                        outside.code,
                         str(outside),
                         extra={"retryable": False, "manage_url": MANAGE_URL},
                         include_result_type=is_2026,

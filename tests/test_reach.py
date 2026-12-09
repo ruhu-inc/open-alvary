@@ -6,9 +6,11 @@ from api.reach import (
     EVERYWHERE,
     OutsidePlan,
     OutsidePlanLimited,
+    OutsideProject,
     Reach,
     country,
     format_jurisdictions,
+    project_reach,
     starter_only,
 )
 
@@ -103,3 +105,28 @@ def test_format_jurisdictions_and_dynamic_starter_messages_and_active_jurisdicti
     assert rest_refused.status_code == 403
     assert rest_refused.json()["code"] == "jurisdiction_not_included"
     assert rest_refused.json()["detail"] == msg
+
+
+def test_a_project_with_jurisdictions_reads_those_within_the_plan_and_refuses_the_rest():
+    assert project_reach({"scope": {"all": True}, "project": {"restrictions": {}}}) is None
+    everywhere = project_reach(
+        {"scope": {"all": True}, "project": {"restrictions": {"jurisdictions": ["NG", "rw"]}}}
+    )
+    assert everywhere.covers("ng-la") and everywhere.covers("aa-ecowas") and not everywhere.covers("ke")
+    with pytest.raises(OutsideProject) as outside:
+        everywhere.admit("ke")
+    assert outside.value.code == "outside_project" and "Nigeria, ng; Rwanda, rw" in str(outside.value)
+    narrowed = project_reach(
+        {
+            "scope": {"jurisdictions": ["ng", "gh"]},
+            "project": {"restrictions": {"jurisdictions": ["ng", "rw"]}},
+        }
+    )
+    assert narrowed.active_jurisdictions() == ("ng",)
+    gone = project_reach(
+        {"scope": {"jurisdictions": ["gh"]}, "project": {"restrictions": {"jurisdictions": ["ng"]}}}
+    )
+    with pytest.raises(OutsideProject) as none_left:
+        gone.within(["gh", "ng"])
+    assert "None of this key's project's jurisdictions" in str(none_left.value)
+    assert issubclass(OutsideProject, OutsidePlan)

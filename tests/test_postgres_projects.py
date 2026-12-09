@@ -581,3 +581,111 @@ def test_a_cap_left_above_a_lowered_plan_stays_stored_and_the_plan_applies(accou
         "concurrency": 900,
         "burst": 10,
     }
+
+
+# ---------- phase 7: a project's and a key's own restrictions ----------
+def test_a_key_restricted_to_classes_and_networks_keeps_them_on_rotation_and_the_check_returns_them(accounts):
+    owner, organisation = person(accounts)
+    grant(accounts, organisation)
+    made = accounts.create_key(
+        owner,
+        organisation,
+        kind="service",
+        name="server",
+        classes=["mcp"],
+        networks="203.0.113.7, 2001:db8::/32",
+    )
+    returned = check_key(accounts, made["secret"])["key"]
+    assert returned == {"classes": ["mcp"], "networks": ["203.0.113.7/32", "2001:db8::/32"]}
+    [listed] = accounts.list_keys(owner, organisation)
+    assert listed["classes"] == ["mcp"] and listed["networks"] == ["203.0.113.7/32", "2001:db8::/32"]
+    described = accounts.credential(organisation, made["id"])
+    assert described["classes"] == ["mcp"] and described["networks"] == ["203.0.113.7/32", "2001:db8::/32"]
+    rotated = accounts.rotate_key(owner, organisation, made["id"])
+    assert check_key(accounts, rotated["secret"])["key"] == returned
+
+    plain = accounts.create_key(owner, organisation, kind="service", name="plain", classes=["rest", "mcp"])
+    assert check_key(accounts, plain["secret"])["key"] == {"classes": None, "networks": None}  # both: none
+    for classes, networks, message in (
+        ([], None, "at least one kind"),
+        (["bulk"], None, "Unknown kind"),
+        (None, "not-an-address", "not an address"),
+        (None, "0.0.0.0/0", "every address"),
+        (None, [f"10.0.{i}.0/24" for i in range(11)], "at most 10"),
+    ):
+        with pytest.raises(AccountError) as wrong:
+            accounts.create_key(
+                owner, organisation, kind="service", name="x", classes=classes, networks=networks
+            )
+        assert wrong.value.code == "invalid_input" and message in wrong.value.message
+    app = accounts.create_grant(owner, organisation, resource="mcp", **CLAUDE)
+    assert check(accounts, grant_token(app))["key"] is None  # a connected app has neither
+
+
+def test_a_projects_admins_restrict_it_within_the_plan(accounts):
+    owner, organisation = person(accounts)
+    accounts.grant_access(
+        "op-test",
+        organisation,
+        tier="pilot",
+        scope={"jurisdictions": ["ng", "gh"]},
+        source="manual",
+        ends_at=None,
+        reason="Pilot",
+    )
+    production = accounts.create_project(owner, organisation, "Production")
+
+    def revision():
+        return next(p for p in accounts.list_projects(owner, organisation) if p["id"] == production)[
+            "revision"
+        ]
+
+    kept = accounts.set_project_restrictions(
+        owner,
+        organisation,
+        production,
+        revision(),
+        {"classes": ["rest"], "jurisdictions": ["NG"], "withdrawals": "not_told", "anchor_text_bytes": 4096},
+    )
+    assert kept == {
+        "classes": ["rest"],
+        "jurisdictions": ["ng"],
+        "withdrawals": "not_told",
+        "anchor_text_bytes": 4096,
+    }
+    listed = next(p for p in accounts.list_projects(owner, organisation) if p["id"] == production)
+    assert listed["restrictions"] == kept
+    key = accounts.create_key(owner, organisation, kind="service", name="s", project_id=production)
+    assert check_key(accounts, key["secret"])["project"]["restrictions"] == kept
+
+    for sent, message in (
+        ({"jurisdictions": ["ke"]}, "Outside the plan's jurisdictions: ke"),
+        ({"jurisdictions": ["xx"]}, "Unknown jurisdiction"),
+        ({"jurisdictions": []}, "at least one jurisdiction"),
+        ({"classes": ["bulk"]}, "doesn't include bulk"),
+        ({"withdrawals": "told"}, "not_told"),
+        ({"anchor_text_bytes": 10}, "at least 1,024"),
+        ({"speed": 1}, "Unknown restriction"),
+    ):
+        with pytest.raises(AccountError) as wrong:
+            accounts.set_project_restrictions(owner, organisation, production, revision(), sent)
+        assert wrong.value.code == "invalid_input" and message in wrong.value.message, sent
+    # Every class the plan includes is no restriction at all.
+    plan_classes = list(accounts.access(organisation)["tier"]["includes"])
+    assert (
+        accounts.set_project_restrictions(
+            owner, organisation, production, revision(), {"classes": plan_classes}
+        )
+        == {}
+    )
+    accounts.set_project_restrictions(owner, organisation, production, revision(), {"classes": ["rest"]})
+    dev, dev_member = join(accounts, owner, organisation, "dev", "developer")
+    accounts.set_project_member(owner, organisation, production, dev_member, "project_admin")
+    # A project admin who is a developer of the organisation sets them too.
+    accounts.set_project_restrictions(
+        dev, organisation, production, revision(), {"classes": ["rest"], "withdrawals": "not_told"}
+    )
+    actions = run(
+        accounts, "SELECT count(*) FROM {audit_event} WHERE action = 'project.restrictions_changed'"
+    ).scalar_one()
+    assert actions == 4

@@ -954,6 +954,29 @@ def create_console_app(
         )
         return Response(status_code=204)
 
+    @app.put("/api/v1/organisations/{organisation_id}/projects/{project_id}/restrictions")
+    def set_project_restrictions(
+        request: Request, organisation_id: str, project_id: str, sent: object = Depends(json_sent)
+    ):
+        # As limits: a recent sign-in, and the second factor where it is needed.
+        session = guard(request, write=True)
+        data = body(sent)
+        if set(data) - {"restrictions", "revision"} or "restrictions" not in data:
+            raise AccountError(
+                "invalid_input", 400, "Send the project's restrictions as restrictions, with its revision."
+            )
+        fresh(session, second_factor=needs_second_factor(session["person_id"], organisation_id, project_id))
+        return {
+            "restrictions": accounts.set_project_restrictions(
+                session["person_id"],
+                organisation_id,
+                project_id,
+                revision_of(data),
+                data["restrictions"],
+                context(request),
+            )
+        }
+
     @app.put("/api/v1/organisations/{organisation_id}/projects/{project_id}/limits")
     def set_project_limits(
         request: Request, organisation_id: str, project_id: str, sent: object = Depends(json_sent)
@@ -1050,6 +1073,8 @@ def create_console_app(
             name=data.get("name", ""),
             days=data.get("days", 90),
             project_id=data.get("project_id") or None,
+            classes=data.get("classes"),
+            networks=data.get("networks"),
             context=context(request),
         )
         return JSONResponse(json.loads(json.dumps(created, default=str)), status_code=201)
@@ -1209,14 +1234,22 @@ def create_console_app(
         for organisation in accounts.organisations(person_id):
             access = organisation["access"]
             reason = None
-            # The active projects where this person may connect apps (projects plan, phase 5).
-            projects = [
-                {"id": p["id"], "name": p["name"], "is_default": p["is_default"]}
+            # The active projects where this person may connect apps (projects plan, phase 5), and whose
+            # own classes, if any, include what the app asks for (phase 7).
+            usable = [
+                p
                 for p in accounts.list_projects(person_id, organisation["id"])
                 if p["state"] == "active" and roles.project_can(p["role"], "client.connect")
             ]
-            if not projects:
+            projects = [
+                {"id": p["id"], "name": p["name"], "is_default": p["is_default"]}
+                for p in usable
+                if wanted in (p["restrictions"].get("classes") or [wanted])
+            ]
+            if not usable:
                 reason = "Your role here doesn't allow connecting apps"
+            elif not projects:
+                reason = "None of your projects here allows this kind of app"
             elif access["state"] != "active":
                 reason = "No access yet"
             elif wanted not in (access.get("tier") or {}).get("includes", []):

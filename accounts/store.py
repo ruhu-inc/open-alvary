@@ -17,7 +17,7 @@ from sqlalchemy import text
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import DBAPIError
 
-from accounts import keys, limits, policies, roles
+from accounts import keys, limits, policies, restrictions, roles
 from accounts.ids import new_id, valid
 from rights.database import PolicyNamespace
 
@@ -327,7 +327,8 @@ class Accounts:
                     text(
                         f"SELECT 'key_' || k.key_id AS id, k.kind, k.name, k.created_at, k.expires_at,"
                         f" EXISTS (SELECT 1 FROM {keys_table} n WHERE n.organisation_id = k.organisation_id"
-                        f" AND n.rotated_from = k.key_id) AS replaced, k.project_id, p.name AS project_name"
+                        f" AND n.rotated_from = k.key_id) AS replaced, k.project_id, p.name AS project_name,"
+                        " k.classes, k.networks::text[] AS networks"
                         f" FROM {keys_table} k JOIN {self._t(conn, 'project')} p ON p.id = k.project_id"
                         " AND p.organisation_id = k.organisation_id"
                         " WHERE k.key_id = :k AND k.organisation_id = :o"
@@ -338,7 +339,8 @@ class Accounts:
                 row = conn.execute(
                     text(
                         "SELECT g.id, 'app' AS kind, g.client_name AS name, g.created_at,"
-                        " NULL::timestamptz AS expires_at, false AS replaced, g.project_id, p.name AS project_name"
+                        " NULL::timestamptz AS expires_at, false AS replaced, g.project_id, p.name AS project_name,"
+                        " NULL::text[] AS classes, NULL::text[] AS networks"
                         f" FROM {self._t(conn, 'client_grant')} g JOIN {self._t(conn, 'project')} p"
                         " ON p.id = g.project_id AND p.organisation_id = g.organisation_id"
                         " WHERE g.id = :g AND g.organisation_id = :o"
@@ -1634,14 +1636,31 @@ class Accounts:
         name: str,
         days: int = keys.DEFAULT_DAYS,
         project_id: str | None = None,
+        classes: list[str] | None = None,
+        networks: list[str] | str | None = None,
         context=None,
     ) -> dict:
         """A new key, its secret returned once. Needs active access and a role that may hold it. It
-        belongs to ``project_id``, an active project of the organisation, or else to its default."""
+        belongs to ``project_id``, an active project of the organisation, or else to its default. It may be
+        restricted to ``classes`` (rest, mcp) and client ``networks``; neither is widened later."""
+        try:
+            classes, networks = restrictions.key_classes(classes), restrictions.key_networks(networks)
+        except ValueError as error:
+            raise AccountError("invalid_input", 400, str(error)) from None
         with self.engine.begin() as conn:
             membership = self._membership(conn, person_id, organisation_id, lock=True)
             return self._create_key(
-                conn, person_id, organisation_id, membership, kind, name, days, context, project_id=project_id
+                conn,
+                person_id,
+                organisation_id,
+                membership,
+                kind,
+                name,
+                days,
+                context,
+                project_id=project_id,
+                classes=classes,
+                networks=networks,
             )
 
     def _active_project(self, conn, organisation_id: str, project_id: str) -> None:
@@ -1673,6 +1692,8 @@ class Accounts:
         *,
         replacing=False,
         project_id=None,
+        classes=None,
+        networks=None,
     ) -> dict:
         """``replacing``: a rotation's new key, which takes the old key's place and so is never refused
         by the cap (owner, 2026-10-21). ``project_id``: None puts it in the organisation's default
@@ -1717,9 +1738,10 @@ class Accounts:
             conn.execute(
                 text(
                     f"INSERT INTO {self._t(conn, 'api_key')} (key_id, kind, organisation_id, holder_membership,"
-                    " holder_person, created_by, name, secret_hash, last_four, expires_at, project_id) VALUES (:id,"
-                    " :kind, :o, :m, :p, :by, :name, :hash, :four,"
-                    " statement_timestamp() + make_interval(days => :days), :project)"
+                    " holder_person, created_by, name, secret_hash, last_four, expires_at, project_id, classes,"
+                    " networks) VALUES (:id, :kind, :o, :m, :p, :by, :name, :hash, :four,"
+                    " statement_timestamp() + make_interval(days => :days), :project, CAST(:classes AS text[]),"
+                    " CAST(:networks AS cidr[]))"
                     " RETURNING created_at, expires_at, project_id"
                 ),
                 {
@@ -1734,6 +1756,8 @@ class Accounts:
                     "four": new.last_four,
                     "days": days,
                     "project": project_id,
+                    "classes": classes,
+                    "networks": networks,
                 },
             )
             .mappings()
@@ -1745,7 +1769,9 @@ class Accounts:
             "key.created",
             organisation=organisation_id,
             target=("key", new.public_id),
-            summary={"kind": kind, "days": days, "project": row["project_id"]},
+            summary={"kind": kind, "days": days, "project": row["project_id"]}
+            | ({"classes": classes} if classes else {})
+            | ({"networks": len(networks)} if networks else {}),
             context=context,
         )
         return {"id": new.public_id, "kind": kind, "name": name, "secret": new.secret, **dict(row)}
@@ -1761,7 +1787,8 @@ class Accounts:
             visible = [project_id] if project_id else list(mine)
             rows = conn.execute(
                 text(
-                    f"SELECT 'key_' || k.key_id AS id, k.kind, k.name, k.last_four, k.project_id, k.created_at, k.expires_at,"
+                    f"SELECT 'key_' || k.key_id AS id, k.kind, k.name, k.last_four, k.project_id, k.classes,"
+                    " k.networks::text[] AS networks, k.created_at, k.expires_at,"
                     " k.last_used_at, k.revoked_at, k.revoked_reason, a.display_name AS created_by,"
                     " coalesce(k.holder_membership = :m, false) AS mine,"
                     f" EXISTS (SELECT 1 FROM {self._t(conn, 'api_key')} n WHERE n.organisation_id = k.organisation_id"
@@ -1823,8 +1850,8 @@ class Accounts:
             old = (
                 conn.execute(
                     text(
-                        f"SELECT kind, name, holder_membership, rotated_from, project_id,"
-                        " expires_at - created_at AS life,"
+                        f"SELECT kind, name, holder_membership, rotated_from, project_id, classes,"
+                        " networks::text[] AS networks, expires_at - created_at AS life,"
                         f" EXISTS (SELECT 1 FROM {self._t(conn, 'api_key')} n WHERE n.organisation_id = :o"
                         f" AND n.rotated_from = :k) AS replaced FROM {self._t(conn, 'api_key')}"
                         " WHERE key_id = :k AND organisation_id = :o AND revoked_at IS NULL"
@@ -1860,8 +1887,11 @@ class Accounts:
                 max(1, min(keys.MAX_DAYS, old["life"].days)),
                 context,
                 replacing=True,
-                # A replacement stays in its key's project, and only while that project is active.
+                # A replacement stays in its key's project, and only while that project is active, with
+                # its restrictions (phase 7).
                 project_id=old["project_id"],
+                classes=old["classes"],
+                networks=old["networks"],
             )
             conn.execute(
                 text(
@@ -1914,7 +1944,7 @@ class Accounts:
         row = (
             conn.execute(
                 text(
-                    f"SELECT id, name, is_default, state, revision, caps FROM {self._t(conn, 'project')}"
+                    f"SELECT id, name, is_default, state, revision, caps, restrictions FROM {self._t(conn, 'project')}"
                     " WHERE id = :p AND organisation_id = :o" + (" FOR UPDATE" if lock else "")
                 ),
                 {"p": project_id, "o": organisation_id},
@@ -1982,6 +2012,7 @@ class Accounts:
             rows = conn.execute(
                 text(
                     "SELECT p.id, p.name, p.is_default, p.state, p.revision, p.created_at, p.archived_at, p.caps,"
+                    " p.restrictions,"
                     f" (SELECT count(*) FROM {self._t(conn, 'api_key')} k WHERE k.project_id = p.id"
                     " AND k.revoked_at IS NULL AND k.expires_at > statement_timestamp()) AS keys,"
                     f" (SELECT count(*) FROM {self._t(conn, 'client_grant')} g WHERE g.project_id = p.id"
@@ -1999,6 +2030,7 @@ class Accounts:
                     "caps": limits.stored(r["caps"]),
                     # What applies now: the project's caps narrowed by the plan (projects plan, phase 6).
                     "limits": self._limits_view(plan, r["caps"]),
+                    "restrictions": restrictions.stored(r["restrictions"]),
                 }
                 for r in rows.mappings()
             ]
@@ -2036,6 +2068,56 @@ class Accounts:
             else:
                 view[name] = {"value": ceiling, "from": "plan" if ceiling else None, "plan": ceiling}
         return view
+
+    def set_project_restrictions(
+        self, person_id: str, organisation_id: str, project_id: str, revision: int, sent, context=None
+    ) -> dict:
+        """The project's admins narrow what its keys and apps may do (accounts.restrictions): the kinds of
+        request, the jurisdictions, hiding withdrawn records' names, a smaller largest part. Each only
+        narrows the plan; an empty object lifts them all."""
+        with self.engine.begin() as conn:
+            membership = self._membership(conn, person_id, organisation_id, lock=True)
+            self._project_require(conn, membership, organisation_id, project_id, "project.restrict")
+            project = self._project_row(conn, organisation_id, project_id, lock=True)
+            if project["state"] != "active":
+                raise AccountError("project_archived", 409, "This project is archived and can't be changed.")
+            if project["revision"] != revision:
+                raise AccountError(
+                    "revision_conflict", 409, "Someone else changed this. Reload and try again."
+                )
+            access = self.access(organisation_id, conn) or {}
+            active = access.get("state") == "active" and access.get("tier")
+            tier = access.get("tier") or {}
+            part = (tier.get("allowance") or {}).get("anchor_text_bytes")
+            try:
+                after = restrictions.project(
+                    sent,
+                    access.get("scope") if active else {"all": True},
+                    list(tier.get("includes") or []) if active else None,
+                    part if isinstance(part, int) and not isinstance(part, bool) and part > 0 else None,
+                )
+            except ValueError as error:
+                raise AccountError("invalid_input", 400, str(error)) from None
+            before = restrictions.stored(project["restrictions"])
+            if after == before:
+                return after
+            conn.execute(
+                text(
+                    f"UPDATE {self._t(conn, 'project')} SET restrictions = CAST(:r AS jsonb),"
+                    " revision = revision + 1 WHERE id = :p AND organisation_id = :o"
+                ),
+                {"r": json.dumps(after), "p": project_id, "o": organisation_id},
+            )
+            self._audit(
+                conn,
+                self._actor(conn, person_id),
+                "project.restrictions_changed",
+                organisation=organisation_id,
+                target=("project", project_id),
+                summary={"from": before, "to": after},
+                context=context,
+            )
+            return after
 
     def set_project_limits(
         self, person_id: str, organisation_id: str, project_id: str, revision: int, caps, context=None

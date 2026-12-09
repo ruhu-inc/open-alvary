@@ -22,7 +22,17 @@ export type Project = {
   // Its own caps, and each limit as it applies now (phase 6).
   caps: Partial<Record<Limit, number>>;
   limits: Record<Limit, { value: number | null; from: "project" | "plan" | null; plan?: number | null }>;
+  // What its keys and apps may do, narrower than the plan (phase 7).
+  restrictions: Restrictions;
 };
+
+export type Restrictions = {
+  classes?: string[];
+  jurisdictions?: string[];
+  withdrawals?: "not_told";
+  anchor_text_bytes?: number;
+};
+const CLASS_NAMES: Record<string, string> = { rest: "REST API", mcp: "MCP", bulk: "Bulk releases" };
 
 type Limit = "requests_per_minute" | "burst" | "concurrency" | "bytes_per_day";
 const LIMITS: { name: Limit; label: string; help: string; unit?: "MB" }[] = [
@@ -221,6 +231,7 @@ export function ProjectsPage({
   const [creating, setCreating] = useState(false);
   const [renaming, setRenaming] = useState<Project | null>(null);
   const [limiting, setLimiting] = useState<Project | null>(null);
+  const [restricting, setRestricting] = useState<Project | null>(null);
   const [archiving, setArchiving] = useState<Project | null>(null);
   const [showArchived, setShowArchived] = useState(false);
   const [members, setMembers] = useState<Project | null>(null);
@@ -293,9 +304,14 @@ export function ProjectsPage({
                       </button>
                     ) : null}
                     {p.state === "active" ? (
-                      <button className="link" type="button" onClick={() => setLimiting(p)}>
-                        Limits
-                      </button>
+                      <>
+                        <button className="link" type="button" onClick={() => setLimiting(p)}>
+                          Limits
+                        </button>
+                        <button className="link" type="button" onClick={() => setRestricting(p)}>
+                          Restrictions
+                        </button>
+                      </>
                     ) : null}
                     {p.role === "project_admin" && p.state === "active" ? (
                       <button className="link" type="button" onClick={() => setRenaming(p)}>
@@ -344,6 +360,17 @@ export function ProjectsPage({
             setCreating(false);
             reload();
             onOpen(made.id);
+          }}
+        />
+      ) : null}
+      {restricting ? (
+        <RestrictionsDialog
+          org={org}
+          project={restricting}
+          onClose={() => setRestricting(null)}
+          onSaved={() => {
+            setRestricting(null);
+            reload();
           }}
         />
       ) : null}
@@ -806,5 +833,139 @@ export function ProjectLimits({ projects }: { projects: Project[] }) {
         </table>
       </div>
     </div>
+  );
+}
+
+// What a project's keys and apps may do, narrower than the plan: kinds of request, jurisdictions, hiding
+// withdrawn records' names, a smaller largest part. Its admins set them; everyone in it sees them.
+function RestrictionsDialog({
+  org,
+  project,
+  onClose,
+  onSaved,
+}: {
+  org: Organisation;
+  project: Project;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const admin = project.role === "project_admin";
+  const now = project.restrictions ?? {};
+  const includes = (org.access.tier?.includes ?? []).filter((c) => c in CLASS_NAMES);
+  const countries = useAsync(() => api<{ countries: { id: string; name: string }[] }>("/countries"), []);
+  const planned = org.access.scope?.all ? null : (org.access.scope?.jurisdictions ?? []);
+  const choices = (countries.data?.countries ?? []).filter((c) => !planned || planned.includes(c.id));
+  const [classes, setClasses] = useState<string[]>(now.classes ?? includes);
+  const [narrowed, setNarrowed] = useState(Boolean(now.jurisdictions));
+  const [jurisdictions, setJurisdictions] = useState<string[]>(now.jurisdictions ?? []);
+  const [hide, setHide] = useState(now.withdrawals === "not_told");
+  const [part, setPart] = useState(now.anchor_text_bytes ? String(now.anchor_text_bytes) : "");
+  const [error, setError] = useState<unknown>(null);
+  const [busy, setBusy] = useState(false);
+  const toggle = (list: string[], value: string) =>
+    list.includes(value) ? list.filter((v) => v !== value) : [...list, value];
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    const restrictions: Restrictions = {};
+    if (classes.length !== includes.length || includes.some((c) => !classes.includes(c))) restrictions.classes = classes;
+    if (narrowed) restrictions.jurisdictions = jurisdictions;
+    if (hide) restrictions.withdrawals = "not_told";
+    if (part.trim()) restrictions.anchor_text_bytes = Number(part.replace(/,/g, ""));
+    try {
+      await api(`/organisations/${org.id}/projects/${project.id}/restrictions`, {
+        method: "PUT",
+        body: { restrictions, revision: project.revision },
+      });
+      onSaved();
+    } catch (e) {
+      setError(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Dialog title={`Restrictions of ${project.name}`} onClose={onClose}>
+      <form className="form" onSubmit={submit}>
+        <p className="fine">
+          These narrow what this project's keys and connected apps may do. They can't give more than the plan.
+        </p>
+        <fieldset className="field" disabled={!admin}>
+          <legend>Kinds of request</legend>
+          <div className="check-row">
+            {includes.map((c) => (
+              <label className="check-inline" key={c}>
+                <input type="checkbox" checked={classes.includes(c)} onChange={() => setClasses(toggle(classes, c))} />
+                {CLASS_NAMES[c]}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+        <fieldset className="field" disabled={!admin}>
+          <legend>Jurisdictions</legend>
+          <div className="check-row">
+            <label className="check-inline">
+              <input type="radio" name="project-jurisdictions" checked={!narrowed} onChange={() => setNarrowed(false)} />
+              The plan's
+            </label>
+            <label className="check-inline">
+              <input type="radio" name="project-jurisdictions" checked={narrowed} onChange={() => setNarrowed(true)} />
+              Only some of them
+            </label>
+          </div>
+          {narrowed ? (
+            countries.loading && !countries.data ? (
+              <Loading />
+            ) : (
+              <div className="check-grid">
+                {choices.map((c) => (
+                  <label className="check-inline" key={c.id}>
+                    <input
+                      type="checkbox"
+                      checked={jurisdictions.includes(c.id)}
+                      onChange={() => setJurisdictions(toggle(jurisdictions, c.id))}
+                    />
+                    {c.name}
+                  </label>
+                ))}
+              </div>
+            )
+          ) : null}
+          <small>Requests about other jurisdictions are refused (continental and regional law stays readable).</small>
+        </fieldset>
+        <fieldset className="field" disabled={!admin}>
+          <legend>For AI tools (MCP)</legend>
+          <label className="check-inline">
+            <input type="checkbox" checked={hide} onChange={() => setHide(!hide)} />
+            Don't name withdrawn records
+          </label>
+          <div className="field">
+            <label htmlFor="project-part">Largest part returned (bytes)</label>
+            <input
+              id="project-part"
+              type="text"
+              inputMode="numeric"
+              value={part}
+              placeholder="The plan's"
+              onChange={(e) => setPart(e.target.value)}
+            />
+            <small>At least 1,024. Larger parts are refused, so answers stay short.</small>
+          </div>
+        </fieldset>
+        {!admin ? <p className="fine">The project's admins change its restrictions.</p> : null}
+        <Problem error={error} />
+        <div className="dialog-actions">
+          <button className="btn secondary" type="button" onClick={onClose}>
+            {admin ? "Cancel" : "Close"}
+          </button>
+          {admin ? (
+            <button className="btn" type="submit" disabled={busy || !classes.length || (narrowed && !jurisdictions.length)}>
+              {busy ? "Saving…" : "Save restrictions"}
+            </button>
+          ) : null}
+        </div>
+      </form>
+    </Dialog>
   );
 }
