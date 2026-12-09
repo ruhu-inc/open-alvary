@@ -507,7 +507,7 @@ export function AccessPage({ me, org, refresh }: PageProps) {
             Pending annual invoice <Pill tone="warn">Unpaid</Pill>
           </h3>
           <p className="fine">
-            Team, billed annually, payable by bank transfer. The workspace moves to Team as soon as the invoice is paid;
+            Team, billed annually, payable by bank transfer. The organisation moves to Team as soon as the invoice is paid;
             until then it stays on Starter.
           </p>
           {owner ? (
@@ -745,7 +745,7 @@ export function AccessPage({ me, org, refresh }: PageProps) {
       {cancelling ? (
         <Dialog title="Cancel the unpaid invoice?" onClose={() => setCancelling(false)}>
           <p>
-            The invoice is withdrawn and won't be due. The workspace stays on Starter, and you can choose a plan again,
+            The invoice is withdrawn and won't be due. The organisation stays on Starter, and you can choose a plan again,
             by card or a new invoice.
           </p>
           <div className="dialog-actions">
@@ -888,13 +888,13 @@ function SeatNotice({
   );
 }
 
-// A personal workspace that reached Team in the billing portal, which asks no team name (stripe-billing §7.1.6).
+// A personal organisation that reached Team in the billing portal, which asks no team name (stripe-billing §7.1.6).
 function NameYourTeam({ org, refresh }: { org: Organisation; refresh: () => void }) {
   const [name, setName] = useState("");
   const [error, setError] = useState<unknown>(null);
   const [saving, setSaving] = useState(false);
   if (!org.personal || org.access.tier?.id !== "team" || !MANAGERS.has(org.role)) return null;
-  // Saving a name on Team makes the workspace a team's, so keeping the current name settles it too.
+  // Saving a name on Team makes the organisation a team's, so keeping the current name settles it too.
   async function rename(to: string) {
     setSaving(true);
     setError(null);
@@ -916,7 +916,7 @@ function NameYourTeam({ org, refresh }: { org: Organisation; refresh: () => void
     <form className="card form" onSubmit={save}>
       <h2>Name your team</h2>
       <p className="fine">
-        This workspace is on Team now. Give it your team's or firm's name; members see it when they're invited.
+        This organisation is on Team now. Give it your team's or firm's name; members see it when they're invited.
       </p>
       <div className="field">
         <label htmlFor="team-name">Team or firm name</label>
@@ -1042,7 +1042,7 @@ function UpgradeDialog({
       <Dialog title="Invoice sent" onClose={onClose}>
         <p>
           We've sent the invoice for Team, billed annually, to {billing.billing_email}. It's payable within 30 days.
-          Your workspace moves to Team as soon as it's paid; until then it stays on Starter.
+          Your organisation moves to Team as soon as it's paid; until then it stays on Starter.
         </p>
         {sent.invoice_url ? (
           <p>
@@ -1098,7 +1098,7 @@ function UpgradeDialog({
           <div className="field">
             <label htmlFor="upgrade-team-name">Team name (optional)</label>
             <input id="upgrade-team-name" type="text" maxLength={120} value={teamName} onChange={(e) => setTeamName(e.target.value)} />
-            <small>This workspace takes the name when the plan starts. Keys, apps and monitors stay as they are.</small>
+            <small>This organisation takes the name when the plan starts. Keys, apps and monitors stay as they are.</small>
           </div>
         ) : null}
         {invoice ? (
@@ -2391,7 +2391,7 @@ export function MembersPage({ org, refresh }: PageProps) {
   const share = Math.min(100, Math.round((seats.used / Math.max(1, seats.limit)) * 100));
   return (
     <>
-      <Heading title="Members" org={org} description="People in this workspace and what their role lets them do." />
+      <Heading title="Members" org={org} description="People in this organisation and what their role lets them do." />
       <SeatNotice org={org} seats={seats} onMembers />
       <NameYourTeam org={org} refresh={refresh} />
       <div className="card seats">

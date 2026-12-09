@@ -974,7 +974,7 @@ class Accounts:
             membership = self._membership(conn, person_id, organisation_id, lock=True)
             self._require(membership, "organisation.update")
             sets = ", ".join(f"{k} = :{k}" for k in changes)
-            # Naming a personal workspace that is on Team makes it a team's (teams-and-seats §3, Path B).
+            # Naming a personal organisation that is on Team makes it a team's (teams-and-seats §3, Path B).
             if (
                 "name" in changes
                 and (self.access(organisation_id, conn).get("tier") or {}).get("id") == "team"
@@ -2181,7 +2181,7 @@ class Accounts:
                 raise AccountError(
                     "limit_reached",
                     409,
-                    f"This workspace has reached its seat or invitation limit"
+                    f"This organisation has reached its seat or invitation limit"
                     f" ({seats['active']} active, {seats['pending']} pending of {seats['limit']}).",
                 )
             self._within_mail_limits(
@@ -2467,7 +2467,7 @@ class Accounts:
             raise AccountError(
                 "billing_unavailable",
                 503,
-                "We couldn't cancel this workspace's subscription with Stripe, so nothing was deleted."
+                "We couldn't cancel this organisation's subscription with Stripe, so nothing was deleted."
                 " Try again in a few minutes.",
             )
         conn.execute(

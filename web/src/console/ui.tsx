@@ -56,10 +56,10 @@ export const ROLE_NAMES: Record<string, string> = {
 };
 
 export const ROLE_HELP: Record<string, string> = {
-  owner: "Manages billing, plans, members, and workspace deletion",
+  owner: "Manages billing, plans, members, and organisation deletion",
   admin: "Manages members, service keys, webhooks, and audit logs",
   developer: "Creates personal API keys, connects MCP apps, and uses shared monitors",
-  viewer: "Read-only access to workspace, usage, and shared monitor inbox",
+  viewer: "Read-only access to the organisation, usage, and shared monitor inbox",
 };
 
 // A refusal, said plainly, with the step that fixes it when there is one.

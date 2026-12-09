@@ -466,7 +466,7 @@ class Billing:
             raise AccountError(
                 "already_subscribed",
                 409,
-                "This workspace already has a subscription or an unpaid invoice. Change it under Manage"
+                "This organisation already has a subscription or an unpaid invoice. Change it under Manage"
                 " billing, or cancel the unpaid invoice first.",
             )
 
@@ -487,7 +487,7 @@ class Billing:
             raise AccountError(
                 "already_subscribed",
                 409,
-                "This workspace already has a subscription or an unpaid invoice. Change it under Manage"
+                "This organisation already has a subscription or an unpaid invoice. Change it under Manage"
                 " billing, or cancel the unpaid invoice first.",
             )
         return mine
@@ -662,7 +662,7 @@ class Billing:
             self._owner(conn, person_id, organisation_id)
             customer = self._customer(conn, organisation_id)
         if customer is None:
-            raise AccountError("no_subscription", 409, "This workspace has no billing account yet.")
+            raise AccountError("no_subscription", 409, "This organisation has no billing account yet.")
         request = {
             "customer": customer["stripe_customer_id"],
             "return_url": f"{site}/console/access?organisation={organisation_id}",
@@ -673,7 +673,7 @@ class Billing:
         return {"url": session["url"]}
 
     def request_invoice(self, person_id: str, organisation_id: str, data: dict, *, context=None) -> dict:
-        """Team, annually, by bank transfer: a Net-30 invoice. The workspace stays on Starter until it is paid."""
+        """Team, annually, by bank transfer: a Net-30 invoice. The organisation stays on Starter until it is paid."""
         client = self._stripe()
         nonce, terms = self._common(data)
         legal_name = " ".join(str(data.get("legal_name") or "").split())
@@ -715,7 +715,7 @@ class Billing:
             raise AccountError(
                 "already_subscribed",
                 409,
-                "This workspace already has a subscription or an unpaid invoice. Change it under Manage"
+                "This organisation already has a subscription or an unpaid invoice. Change it under Manage"
                 " billing, or cancel the unpaid invoice first.",
             )
         price = self._call(lambda: client.price("team", "year"))

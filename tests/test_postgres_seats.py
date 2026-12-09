@@ -211,7 +211,7 @@ def test_every_path_that_changes_members_or_access_settles_the_grace(accounts):
     assert grace(accounts, organisation) is None
 
 
-def test_naming_a_personal_workspace_on_team_makes_it_a_team(accounts):
+def test_naming_a_personal_organisation_on_team_makes_it_a_team(accounts):
     owner, organisation = person(accounts)
 
     def personal():

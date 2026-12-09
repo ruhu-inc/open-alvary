@@ -131,7 +131,7 @@ function App() {
 
 function Shell({ me, path, refresh }: { me: Me; path: string; refresh: () => void }) {
   const [orgId, setOrgId] = useState(() => {
-    // Back from Stripe: the workspace that paid, even if another was chosen meanwhile.
+    // Back from Stripe: the organisation that paid, even if another was chosen meanwhile.
     const returned = new URLSearchParams(location.search).get("organisation");
     if (returned && me.organisations.some((o) => o.id === returned)) return returned;
     try {
@@ -321,7 +321,7 @@ function OrgSwitcher({ me, org, onChoose }: { me: Me; org: Organisation; onChoos
       </button>
       {open ? (
         <div className="popover" role="menu">
-          <div className="popover-label">Workspaces</div>
+          <div className="popover-label">Organisations</div>
           {me.organisations.map((o) => (
             <button
               key={o.id}
@@ -343,7 +343,7 @@ function OrgSwitcher({ me, org, onChoose }: { me: Me; org: Organisation; onChoos
           <div className="popover-rule" />
           <button role="menuitem" type="button" onClick={() => (setOpen(false), setCreating(true))}>
             <Plus size={16} aria-hidden="true" />
-            Create team
+            Create organisation
           </button>
         </div>
       ) : null}
@@ -373,13 +373,13 @@ function CreateOrganisation({ onClose, onCreated }: { onClose: () => void; onCre
     }
   }
   return (
-    <Dialog title="Create a team workspace" onClose={onClose}>
+    <Dialog title="Create an organisation" onClose={onClose}>
       <form className="form" onSubmit={create}>
         <p className="fine">
-          A team workspace has its own keys, connected apps, shared monitors, members and plan. It starts on Starter, with 1 seat; you can choose Team, for up to 5 people, next.
+          An organisation has its own plan, bill, members, keys, connected apps and shared monitors. It starts on Starter, with 1 seat; you can choose Team, for up to 5 people, or another plan next.
         </p>
         <div className="field">
-          <label htmlFor="new-org-name">Team or firm name</label>
+          <label htmlFor="new-org-name">Organisation name</label>
           <input
             id="new-org-name"
             type="text"
@@ -406,7 +406,7 @@ function CreateOrganisation({ onClose, onCreated }: { onClose: () => void; onCre
             Cancel
           </button>
           <button className="btn" type="submit">
-            Create team
+            Create organisation
           </button>
         </div>
       </form>
