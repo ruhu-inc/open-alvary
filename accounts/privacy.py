@@ -198,6 +198,15 @@ def export_person(accounts: Accounts, person_id: str) -> dict:
                 )
             ),
             "memberships": _clean(memberships),
+            # Roles in projects (projects plan, phase 5).
+            "project_memberships": _clean(
+                _rows(
+                    conn,
+                    f"SELECT pm.project_id, pm.organisation_id, pm.role, pm.added_at FROM {t(conn, 'project_member')} pm"
+                    f" JOIN {t(conn, 'membership')} m ON m.id = pm.membership_id WHERE m.person_id = :p",
+                    p=person_id,
+                )
+            ),
             "personal_keys": _clean(
                 _rows(
                     conn,
@@ -289,6 +298,12 @@ def export_organisation(accounts: Accounts, person_id: str, organisation_id: str
             f" FROM {t(conn, 'project')} WHERE organisation_id = :o ORDER BY created_at, id",
             o=organisation_id,
         )
+        project_members = _rows(
+            conn,
+            f"SELECT project_id, membership_id, role, added_at FROM {t(conn, 'project_member')}"
+            " WHERE organisation_id = :o ORDER BY project_id, added_at",
+            o=organisation_id,
+        )
         endpoints = _rows(
             conn,
             f"SELECT id, url, description, state, created_at, verified_at FROM {t(conn, 'webhook_endpoint')}"
@@ -318,6 +333,7 @@ def export_organisation(accounts: Accounts, person_id: str, organisation_id: str
                 "members": accounts.members(person_id, organisation_id),
                 "access": accounts.access_details(person_id, organisation_id),
                 "projects": _clean(projects),
+                "project_members": _clean(project_members),
                 "keys": accounts.list_keys(person_id, organisation_id),
                 "connected_apps": accounts.list_grants(person_id, organisation_id),
                 "usage": accounts.usage(person_id, organisation_id, days=730),

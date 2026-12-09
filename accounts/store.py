@@ -1682,7 +1682,17 @@ class Accounts:
             raise AccountError("invalid_input", 400, "Give the key a name of 1 to 80 characters.")
         if not isinstance(days, int) or not 1 <= days <= keys.MAX_DAYS:
             raise AccountError("invalid_input", 400, "Keys last between 1 and 365 days.")
-        self._require(membership, "key.personal" if kind == "personal" else "key.service")
+        # The project's role decides (projects plan, phase 5): a project the member has no role in is not
+        # found, and an archived one is refused.
+        project_id = self._resolve_project(conn, organisation_id, project_id)
+        self._active_project(conn, organisation_id, project_id)
+        self._project_require(
+            conn,
+            membership,
+            organisation_id,
+            project_id,
+            "key.personal" if kind == "personal" else "key.service",
+        )
         if self.access(organisation_id, conn)["state"] != "active":
             raise AccountError(
                 "entitlement_inactive", 409, "Keys can be created only while the organisation has access."
@@ -1701,8 +1711,6 @@ class Accounts:
             {"o": organisation_id, "k": kind, "m": membership["id"]},
         ):
             raise AccountError("limit_reached", 409, f"You can have up to {limit} active keys of this kind.")
-        if project_id is not None:
-            self._active_project(conn, organisation_id, project_id)
         new = keys.generate()
         actor = self._actor(conn, person_id)
         row = (
@@ -1743,27 +1751,27 @@ class Accounts:
         return {"id": new.public_id, "kind": kind, "name": name, "secret": new.secret, **dict(row)}
 
     def list_keys(self, person_id: str, organisation_id: str, project_id: str | None = None) -> list[dict]:
-        """``project_id``: only that project's keys; None, every project's."""
+        """``project_id``: only that project's keys; None, those of every project this member has a role in.
+        Everyone in a project sees its keys (never their secrets)."""
         with self.engine.connect() as conn:
             membership = self._membership(conn, person_id, organisation_id)
-            everyone = roles.can(membership["role"], "key.revoke_any")
-            if not everyone and not roles.can(membership["role"], "key.personal"):
-                return []
+            mine = self._project_roles(conn, membership, organisation_id)
+            if project_id is not None and project_id not in mine:
+                raise AccountError("not_found", 404, "No such project in this organisation.")
+            visible = [project_id] if project_id else list(mine)
             rows = conn.execute(
                 text(
                     f"SELECT 'key_' || k.key_id AS id, k.kind, k.name, k.last_four, k.project_id, k.created_at, k.expires_at,"
                     " k.last_used_at, k.revoked_at, k.revoked_reason, a.display_name AS created_by,"
-                    " k.holder_membership = :m AS mine,"
+                    " coalesce(k.holder_membership = :m, false) AS mine,"
                     f" EXISTS (SELECT 1 FROM {self._t(conn, 'api_key')} n WHERE n.organisation_id = k.organisation_id"
                     " AND n.rotated_from = k.key_id) AS replaced,"
                     " CASE WHEN k.revoked_at IS NOT NULL THEN 'revoked' WHEN k.expires_at <= statement_timestamp()"
                     f" THEN 'expired' ELSE 'active' END AS state FROM {self._t(conn, 'api_key')} k"
                     f" LEFT JOIN {self._t(conn, 'actor')} a ON a.id = k.created_by WHERE k.organisation_id = :o"
-                    + ("" if everyone else " AND k.holder_membership = :m")
-                    + ("" if project_id is None else " AND k.project_id = :project")
-                    + " ORDER BY k.created_at DESC LIMIT 200"
+                    " AND k.project_id = ANY(:visible) ORDER BY k.created_at DESC LIMIT 200"
                 ),
-                {"o": organisation_id, "m": membership["id"], "project": project_id},
+                {"o": organisation_id, "m": membership["id"], "visible": visible},
             )
             return [dict(r) for r in rows.mappings()]
 
@@ -1772,15 +1780,20 @@ class Accounts:
         key_id = public_id.removeprefix("key_")
         with self.engine.begin() as conn:
             membership = self._membership(conn, person_id, organisation_id)
-            any_key = roles.can(membership["role"], "key.revoke_any")
+            # Its holder, or an admin of its project.
+            admin = [
+                p
+                for p, role in self._project_roles(conn, membership, organisation_id).items()
+                if roles.project_can(role, "key.revoke_any")
+            ]
             done = conn.execute(
                 text(
                     f"UPDATE {self._t(conn, 'api_key')} SET revoked_at = statement_timestamp(),"
                     " revoked_reason = CASE WHEN holder_membership = :m THEN 'holder' ELSE 'administrator' END"
                     " WHERE key_id = :k AND organisation_id = :o AND revoked_at IS NULL"
-                    + ("" if any_key else " AND holder_membership = :m")
+                    " AND (holder_membership = :m OR project_id = ANY(:admin))"
                 ),
-                {"k": key_id, "o": organisation_id, "m": membership["id"]},
+                {"k": key_id, "o": organisation_id, "m": membership["id"], "admin": admin},
             ).rowcount
             if not done:
                 raise AccountError("not_found", 404, "No such active key that you may revoke.")
@@ -1823,7 +1836,11 @@ class Accounts:
                 .first()
             )
             mine = old is not None and old["holder_membership"] == membership["id"]
-            if old is None or not (mine or roles.can(membership["role"], "key.revoke_any")):
+            admin = old is not None and roles.project_can(
+                self._project_roles(conn, membership, organisation_id).get(old["project_id"]),
+                "key.revoke_any",
+            )
+            if old is None or not (mine or admin):
                 raise AccountError("not_found", 404, "No such active key that you may rotate.")
             if old["kind"] == "personal" and not mine:
                 raise AccountError("role_forbidden", 403, "Only its holder can rotate a personal key.")
@@ -1916,11 +1933,52 @@ class Accounts:
             ) from None
         raise error
 
-    def list_projects(self, person_id: str, organisation_id: str) -> list[dict]:
-        """Every project of the organisation, the default first, then active by name, then archived; with
-        how many keys and connected apps work in each now. Any member sees them (until phase 5's roles)."""
+    def _project_roles(self, conn, membership: dict, organisation_id: str) -> dict[str, str]:
+        """{project id: this member's role in it} for every project where they have one, archived ones
+        included (roles.project_role)."""
+        rows = conn.execute(
+            text(
+                f"SELECT p.id, p.is_default, pm.role FROM {self._t(conn, 'project')} p"
+                f" LEFT JOIN {self._t(conn, 'project_member')} pm ON pm.project_id = p.id AND pm.membership_id = :m"
+                " WHERE p.organisation_id = :o"
+            ),
+            {"m": membership["id"], "o": organisation_id},
+        )
+        found = {r.id: roles.project_role(membership["role"], r.is_default, r.role) for r in rows}
+        return {project: role for project, role in found.items() if role}
+
+    def _resolve_project(self, conn, organisation_id: str, project_id: str | None) -> str:
+        """The project given, or the organisation's default."""
+        if project_id is not None:
+            return project_id
+        return conn.scalar(
+            text(f"SELECT id FROM {self._t(conn, 'project')} WHERE organisation_id = :o AND is_default"),
+            {"o": organisation_id},
+        )
+
+    def _project_require(self, conn, membership, organisation_id, project_id, action) -> str:
+        """This member's role in the project, if it allows ``action``. A project they have no role in is
+        answered as one that does not exist."""
+        role = self._project_roles(conn, membership, organisation_id).get(project_id)
+        if role is None:
+            raise AccountError("not_found", 404, "No such project in this organisation.")
+        if not roles.project_can(role, action):
+            raise AccountError("role_forbidden", 403, "Your role in this project does not allow this.")
+        return role
+
+    def project_role(self, person_id: str, organisation_id: str, project_id: str | None) -> str | None:
+        """A person's role in a project (None: the default), or None where they have none."""
         with self.engine.connect() as conn:
-            self._membership(conn, person_id, organisation_id)
+            membership = self._membership(conn, person_id, organisation_id)
+            project_id = self._resolve_project(conn, organisation_id, project_id)
+            return self._project_roles(conn, membership, organisation_id).get(project_id)
+
+    def list_projects(self, person_id: str, organisation_id: str) -> list[dict]:
+        """The projects this member has a role in (owners and admins: all of them), the default first, then
+        active by name, then archived; with their role and how many keys and connected apps work in each."""
+        with self.engine.connect() as conn:
+            membership = self._membership(conn, person_id, organisation_id)
+            mine = self._project_roles(conn, membership, organisation_id)
             rows = conn.execute(
                 text(
                     "SELECT p.id, p.name, p.is_default, p.state, p.revision, p.created_at, p.archived_at,"
@@ -1928,12 +1986,12 @@ class Accounts:
                     " AND k.revoked_at IS NULL AND k.expires_at > statement_timestamp()) AS keys,"
                     f" (SELECT count(*) FROM {self._t(conn, 'client_grant')} g WHERE g.project_id = p.id"
                     " AND g.revoked_at IS NULL) AS apps"
-                    f" FROM {self._t(conn, 'project')} p WHERE p.organisation_id = :o"
+                    f" FROM {self._t(conn, 'project')} p WHERE p.organisation_id = :o AND p.id = ANY(:mine)"
                     " ORDER BY p.is_default DESC, p.state = 'archived', lower(p.name), p.created_at"
                 ),
-                {"o": organisation_id},
+                {"o": organisation_id, "mine": list(mine)},
             )
-            return [dict(r) for r in rows.mappings()]
+            return [dict(r) | {"role": mine[r["id"]]} for r in rows.mappings()]
 
     def create_project(self, person_id: str, organisation_id: str, name, context=None) -> str:
         """Owners and admins. A new project is empty: keys and apps are made in it, never moved to it."""
@@ -1980,11 +2038,12 @@ class Accounts:
     def rename_project(
         self, person_id: str, organisation_id: str, project_id: str, revision: int, name, context=None
     ) -> None:
-        """Owners and admins; the default project can be renamed too (it stays the default)."""
+        """The project's admins (owners and admins of the organisation among them); the default project
+        can be renamed too (it stays the default)."""
         name = self._project_name(name)
         with self.engine.begin() as conn:
             membership = self._membership(conn, person_id, organisation_id, lock=True)
-            self._require(membership, "project.manage")
+            self._project_require(conn, membership, organisation_id, project_id, "project.rename")
             project = self._project_row(conn, organisation_id, project_id, lock=True)
             if project["state"] != "active":
                 raise AccountError("project_archived", 409, "This project is archived and can't be changed.")
@@ -2061,6 +2120,153 @@ class Accounts:
             )
             return ended
 
+    # ---------- project members (projects plan, phase 5) ----------
+    def project_members(self, person_id: str, organisation_id: str, project_id: str) -> list[dict]:
+        """Who has a role in the project, and which: owners and admins of the organisation (its admins,
+        without being added), then those added (or, in the default project, every member). Emails are
+        shown to the project's admins only, as Members shows them to the organisation's managers."""
+        with self.engine.connect() as conn:
+            membership = self._membership(conn, person_id, organisation_id)
+            role = self._project_require(conn, membership, organisation_id, project_id, "project.read")
+            project = self._project_row(conn, organisation_id, project_id)
+            rows = conn.execute(
+                text(
+                    f"SELECT m.id AS membership_id, m.role AS organisation_role, pm.role AS added_as,"
+                    f" p.display_name, CASE WHEN :admin THEN p.email END AS email, m.person_id = :p AS you"
+                    f" FROM {self._t(conn, 'membership')} m JOIN {self._t(conn, 'person')} p ON p.id = m.person_id"
+                    f" LEFT JOIN {self._t(conn, 'project_member')} pm ON pm.membership_id = m.id"
+                    " AND pm.project_id = :project WHERE m.organisation_id = :o"
+                    " ORDER BY array_position(ARRAY['owner','admin','developer','viewer'], m.role), p.display_name"
+                ),
+                {
+                    "o": organisation_id,
+                    "project": project_id,
+                    "p": person_id,
+                    "admin": role == "project_admin",
+                },
+            ).mappings()
+            found = []
+            for r in rows:
+                effective = roles.project_role(r["organisation_role"], project["is_default"], r["added_as"])
+                if effective:
+                    found.append(
+                        {
+                            "membership_id": r["membership_id"],
+                            "display_name": r["display_name"],
+                            "email": r["email"],
+                            "you": r["you"],
+                            "organisation_role": r["organisation_role"],
+                            "role": effective,
+                            # Owners, admins and (in the default project) everyone hold their role from the
+                            # organisation; only the others are added and removed here.
+                            "added": r["added_as"] is not None
+                            and not project["is_default"]
+                            and r["organisation_role"] not in roles.MANAGERS,
+                        }
+                    )
+            return found
+
+    def _project_member_target(self, conn, membership, organisation_id, project_id, member_id):
+        """The project (active, not the default) and the member, for a change by one of its admins."""
+        self._project_require(conn, membership, organisation_id, project_id, "project.member")
+        project = self._project_row(conn, organisation_id, project_id, lock=True)
+        if project["state"] != "active":
+            raise AccountError("project_archived", 409, "This project is archived and can't be changed.")
+        if project["is_default"]:
+            raise AccountError(
+                "default_project",
+                409,
+                "Everyone in the organisation is in the default project, with their organisation role."
+                " Change it under Members.",
+            )
+        target = (
+            conn.execute(
+                text(
+                    f"SELECT id, role FROM {self._t(conn, 'membership')} WHERE id = :m AND organisation_id = :o"
+                    " FOR UPDATE"
+                ),
+                {"m": member_id, "o": organisation_id},
+            )
+            .mappings()
+            .first()
+        )
+        if target is None:
+            raise AccountError("not_found", 404, "No such member of this organisation.")
+        if target["role"] in roles.MANAGERS:
+            raise AccountError(
+                "already_project_admin",
+                409,
+                "Owners and admins of the organisation are admins of every project already.",
+            )
+        return project, dict(target)
+
+    def set_project_member(
+        self, person_id: str, organisation_id: str, project_id: str, member_id: str, role: str, context=None
+    ) -> None:
+        """A project's admins add a member of the organisation to it, or change their role there. Making
+        someone its viewer revokes their own keys and connected apps in it (the database's trigger)."""
+        if role not in roles.PROJECT_ROLES:
+            raise AccountError("invalid_input", 400, "Choose project admin, developer or viewer.")
+        with self.engine.begin() as conn:
+            membership = self._membership(conn, person_id, organisation_id, lock=True)
+            self._project_member_target(conn, membership, organisation_id, project_id, member_id)
+            if member_id == membership["id"]:
+                raise AccountError("role_forbidden", 403, "Another admin of the project changes your role.")
+            table = self._t(conn, "project_member")
+            before = conn.scalar(
+                text(f"SELECT role FROM {table} WHERE project_id = :p AND membership_id = :m FOR UPDATE"),
+                {"p": project_id, "m": member_id},
+            )
+            if before == role:
+                return
+            actor = self._actor(conn, person_id)
+            conn.execute(
+                text(
+                    f"INSERT INTO {table} (project_id, organisation_id, membership_id, role, added_by)"
+                    " VALUES (:p, :o, :m, :r, :by) ON CONFLICT (project_id, membership_id)"
+                    " DO UPDATE SET role = EXCLUDED.role, updated_at = statement_timestamp()"
+                ),
+                {"p": project_id, "o": organisation_id, "m": member_id, "r": role, "by": actor[1]},
+            )
+            self._audit(
+                conn,
+                actor,
+                "project.member_added" if before is None else "project.member_role_changed",
+                organisation=organisation_id,
+                target=("project", project_id),
+                summary={"membership": member_id, "role": role} | ({"from": before} if before else {}),
+                context=context,
+            )
+
+    def remove_project_member(
+        self, person_id: str, organisation_id: str, project_id: str, member_id: str, context=None
+    ) -> None:
+        """A project's admins remove someone from it, or a person leaves it. Their own keys and connected
+        apps in it are revoked ('removed_from_project', the database's trigger); the project's shared keys
+        stay."""
+        with self.engine.begin() as conn:
+            membership = self._membership(conn, person_id, organisation_id, lock=True)
+            if member_id != membership["id"]:
+                self._project_member_target(conn, membership, organisation_id, project_id, member_id)
+            done = conn.execute(
+                text(
+                    f"DELETE FROM {self._t(conn, 'project_member')} WHERE project_id = :p AND membership_id = :m"
+                    " AND organisation_id = :o RETURNING role"
+                ),
+                {"p": project_id, "m": member_id, "o": organisation_id},
+            ).scalar()
+            if done is None:
+                raise AccountError("not_found", 404, "That person isn't a member of this project.")
+            self._audit(
+                conn,
+                self._actor(conn, person_id),
+                "project.member_removed",
+                organisation=organisation_id,
+                target=("project", project_id),
+                summary={"membership": member_id, "role": done},
+                context=context,
+            )
+
     # ---------- connected apps ----------
     def verified_client(self, client_id: str) -> tuple[str, str] | None:
         """(name, publisher) of a tool pinned as a verified publisher, or None."""
@@ -2115,22 +2321,15 @@ class Accounts:
                 text(f"SELECT id FROM {self._t(conn, 'person')} WHERE id = :p FOR UPDATE"), {"p": person_id}
             )
             membership = self._membership(conn, person_id, organisation_id, lock=True)
-            self._require(membership, "client.connect")
+            project_id = self._resolve_project(conn, organisation_id, project_id)
+            self._active_project(conn, organisation_id, project_id)
+            self._project_require(conn, membership, organisation_id, project_id, "client.connect")
             if self.access(organisation_id, conn)["state"] != "active":
                 raise AccountError(
                     "entitlement_inactive",
                     409,
                     "Apps can be connected only while the organisation has access.",
                 )
-            if project_id is None:
-                project_id = conn.scalar(
-                    text(
-                        f"SELECT id FROM {self._t(conn, 'project')} WHERE organisation_id = :o AND is_default"
-                    ),
-                    {"o": organisation_id},
-                )
-            else:
-                self._active_project(conn, organisation_id, project_id)
             grants = self._t(conn, "client_grant")
             live = (
                 conn.execute(
@@ -2226,33 +2425,41 @@ class Accounts:
     def list_grants(self, person_id: str, organisation_id: str, project_id: str | None = None) -> list[dict]:
         with self.engine.connect() as conn:
             membership = self._membership(conn, person_id, organisation_id)
-            everyone = roles.can(membership["role"], "client.revoke_any")
+            # A project's admins see every app connected in it; anyone else, their own.
+            mine = self._project_roles(conn, membership, organisation_id)
+            if project_id is not None and project_id not in mine:
+                raise AccountError("not_found", 404, "No such project in this organisation.")
+            visible = [project_id] if project_id else list(mine)
+            admin = [p for p in visible if roles.project_can(mine[p], "client.revoke_any")]
             rows = conn.execute(
                 text(
                     f"SELECT g.id, g.client_name, g.client_label, g.client_host, g.resource, g.project_id, g.created_at,"
                     " g.last_used_at, g.revoked_at, g.membership_id = :m AS mine, a.display_name AS person"
                     f" FROM {self._t(conn, 'client_grant')} g LEFT JOIN {self._t(conn, 'actor')} a"
-                    " ON a.person_id = g.person_id WHERE g.organisation_id = :o"
-                    + ("" if everyone else " AND g.membership_id = :m")
-                    + ("" if project_id is None else " AND g.project_id = :project")
-                    + " ORDER BY g.revoked_at IS NOT NULL, g.created_at DESC LIMIT 200"
+                    " ON a.person_id = g.person_id WHERE g.organisation_id = :o AND g.project_id = ANY(:visible)"
+                    " AND (g.membership_id = :m OR g.project_id = ANY(:admin))"
+                    " ORDER BY g.revoked_at IS NOT NULL, g.created_at DESC LIMIT 200"
                 ),
-                {"o": organisation_id, "m": membership["id"], "project": project_id},
+                {"o": organisation_id, "m": membership["id"], "visible": visible, "admin": admin},
             )
             return [dict(r) for r in rows.mappings()]
 
     def revoke_grant(self, person_id: str, organisation_id: str, grant_id: str, context=None) -> None:
         with self.engine.begin() as conn:
             membership = self._membership(conn, person_id, organisation_id)
-            any_grant = roles.can(membership["role"], "client.revoke_any")
+            admin = [
+                p
+                for p, role in self._project_roles(conn, membership, organisation_id).items()
+                if roles.project_can(role, "client.revoke_any")
+            ]
             done = conn.execute(
                 text(
                     f"UPDATE {self._t(conn, 'client_grant')} SET revoked_at = statement_timestamp(),"
                     " revoked_reason = CASE WHEN membership_id = :m THEN 'person' ELSE 'administrator' END"
                     " WHERE id = :g AND organisation_id = :o AND revoked_at IS NULL"
-                    + ("" if any_grant else " AND membership_id = :m")
+                    " AND (membership_id = :m OR project_id = ANY(:admin))"
                 ),
-                {"g": grant_id, "o": organisation_id, "m": membership["id"]},
+                {"g": grant_id, "o": organisation_id, "m": membership["id"], "admin": admin},
             ).rowcount
             if not done:
                 raise AccountError("not_found", 404, "No such connected app that you may disconnect.")
@@ -2776,16 +2983,20 @@ class Accounts:
         self, person_id: str, organisation_id: str, days: int = 30, project_id: str | None = None
     ) -> list[dict]:
         with self.engine.connect() as conn:
-            self._membership(conn, person_id, organisation_id)
+            membership = self._membership(conn, person_id, organisation_id)
+            # The projects this member has a role in (projects plan, phase 5).
+            mine = self._project_roles(conn, membership, organisation_id)
+            if project_id is not None and project_id not in mine:
+                raise AccountError("not_found", 404, "No such project in this organisation.")
+            visible = [project_id] if project_id else list(mine)
             rows = conn.execute(
                 text(
                     "SELECT day, credential, project_id, class, requests, bytes, refusals"
                     f" FROM {self._t(conn, 'usage_day')}"
                     " WHERE organisation_id = :o AND day > (statement_timestamp() AT TIME ZONE 'UTC')::date - :d"
-                    + ("" if project_id is None else " AND project_id = :project")
-                    + " ORDER BY day, credential, class"
+                    " AND project_id = ANY(:visible) ORDER BY day, credential, class"
                 ),
-                {"o": organisation_id, "d": max(1, min(days, 366)), "project": project_id},
+                {"o": organisation_id, "d": max(1, min(days, 366)), "visible": visible},
             )
             return [dict(r) for r in rows.mappings()]
 

@@ -485,9 +485,13 @@ def test_roles_limit_keys_and_leaving_revokes_personal_keys_and_apps(accounts):
     assert check(accounts, token)["ok"]
     assert check(accounts, token | {"resource": "api"})["code"] == "invalid_credentials"
     assert check(accounts, token | {"subject": "google-oauth2|someone"})["code"] == "invalid_credentials"
-    assert [k["name"] for k in accounts.list_keys(dev, organisation)] == ["dev laptop"]
+    # Everyone in a project sees its keys, never their secrets (projects plan, phase 5); only its holder
+    # or the project's admins act on one.
+    seen = {k["name"]: k["mine"] for k in accounts.list_keys(dev, organisation)}
+    assert seen == {"dev laptop": True, "server": False}
     assert (
-        len(accounts.list_keys(owner, organisation)) == 2 and accounts.list_keys(viewer, organisation) == []
+        len(accounts.list_keys(owner, organisation)) == 2
+        and len(accounts.list_keys(viewer, organisation)) == 2
     )
     members = {m["display_name"]: m for m in accounts.members(owner, organisation)["members"]}
     assert members["Dev"]["email"] == "dev@example.org"

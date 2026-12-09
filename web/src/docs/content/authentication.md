@@ -34,10 +34,16 @@ Every key expires: after 90 days unless you choose otherwise, and after at most 
 
 Projects divide an organisation's keys, connected apps and usage, for example one for production and one for testing. The plan, the bill, the members and the limits stay with the organisation. Every organisation has a **Default** project; keys and apps go there unless you choose another.
 
-- Owners and admins create, rename and archive projects under **Projects** in the console. An organisation can have up to 100 active projects. Each has an ID that starts `prj_`.
+- Owners and admins create and archive projects under **Projects** in the console, and a project's admins rename it. An organisation can have up to 100 active projects. Each has an ID that starts `prj_`.
 - A key belongs to the project it was made in, and a rotation keeps it there. To use a key in another project, create a new key there. [Get the calling key](/docs/api/get-key) names a key's project (`project_id`, `project_name`).
 - When you approve an AI tool, you choose its project as well as its organisation.
 - Choose a project in the console's switcher to see only its keys, apps and usage, or **All projects** to see them all. **Usage** can be downloaded as a CSV file.
+- **Project roles.** Owners and admins of the organisation are **project admins** of every project. In the default project, everyone else has their organisation role. Any other project is open only to those a project admin adds, as:
+  - **Project admin**: renames the project, adds and removes its members, makes shared keys, and revokes any key or app in it.
+  - **Developer**: makes personal keys and connects apps in the project.
+  - **Viewer**: sees the project's keys (never their secrets) and usage.
+
+  Someone who isn't in a project doesn't see it, and their keys and apps there stop working. Removing someone from a project, or making them its viewer, revokes their own keys and apps in it; its shared keys stay. If an admin of the organisation becomes a developer, their keys in projects they weren't added to pause, and work again if they're added.
 - **Archiving** a project stops all its keys and connected apps at their next request. Their usage stays in your reports. An archived project can't be used again, and the default project can't be archived (rename it instead). Archiving asks for a sign-in within the last 10 minutes, and a second factor where one is needed.
 
 ### Keeping keys safe

@@ -205,7 +205,12 @@ class AccessAdmin:
                 f" (SELECT count(*) FROM {self._t(conn, 'api_key')} k WHERE k.project_id = p.id"
                 " AND k.revoked_at IS NULL AND k.expires_at > statement_timestamp()) AS keys,"
                 f" (SELECT count(*) FROM {self._t(conn, 'client_grant')} g WHERE g.project_id = p.id"
-                " AND g.revoked_at IS NULL) AS apps"
+                " AND g.revoked_at IS NULL) AS apps,"
+                # Those added to it with a project role (phase 5); owners and admins are in every project.
+                " (SELECT coalesce(string_agg(coalesce(pp.display_name, pp.email) || ' (' || pm.role || ')', ', '"
+                f" ORDER BY pm.role, pp.display_name), '') FROM {self._t(conn, 'project_member')} pm"
+                f" JOIN {self._t(conn, 'membership')} mm ON mm.id = pm.membership_id"
+                f" JOIN {self._t(conn, 'person')} pp ON pp.id = mm.person_id WHERE pm.project_id = p.id) AS members"
                 f" FROM {self._t(conn, 'project')} p WHERE p.organisation_id = :o"
                 " ORDER BY p.is_default DESC, p.state = 'archived', lower(p.name)",
                 o=organisation_id,
@@ -684,6 +689,7 @@ READ = {
     # Projects (migration 0063): the organisation page lists them. Applied by provision-role, which the
     # release runs before the workbench image that reads them.
     "project": None,
+    "project_member": None,
     "usage_day": None,
     "audit_event": None,
     "console_session": "person_id, revoked_at",

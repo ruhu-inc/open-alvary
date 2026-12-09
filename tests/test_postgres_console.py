@@ -1560,3 +1560,40 @@ def test_projects_through_the_console_and_archiving_needs_a_fresh_sign_in(consol
         for e in accounts.audit_log(accounts.person_for_identity(ISSUER, "google-oauth2|amina"), organisation)
     ]
     assert {"project.created", "project.renamed", "project.archived"} <= set(events)
+
+
+def test_project_members_through_the_console_and_the_approval_page_offers_only_projects_you_may_use(console):
+    accounts, fake, app = console
+    consent_app = create_console_app(accounts, app_provider(fake), consent_secret=CONSENT_SECRET)
+    owner_browser = client(consent_app)
+    organisation, headers, _ = onboard(owner_browser, fake)
+    accounts.grant_access(
+        "op", organisation, tier="pilot", scope={"all": True}, source="manual", ends_at=None, reason="Pilot"
+    )
+    sign_in(owner_browser, fake, purpose="second_factor", amr=["mfa"], code="m")
+    owner = accounts.person_for_identity(ISSUER, "google-oauth2|amina")
+    production = accounts.create_project(owner, organisation, "Production")
+    # A viewer of the organisation, made a developer of Production.
+    viewer_browser = client(consent_app)
+    sign_in(viewer_browser, fake, sub="google-oauth2|vera", email="vera@example.org", code="v")
+    viewer = accounts.person_for_identity(ISSUER, "google-oauth2|vera")
+    accounts.accept_policies(viewer, dict(policies.CURRENT))
+    accounts.accept_invitation(viewer, accounts.invite(owner, organisation, "vera@example.org", "viewer"))
+    member = next(
+        m for m in accounts.members(owner, organisation)["members"] if m["display_name"] != "Amina Uwase"
+    )
+    path = f"/api/v1/organisations/{organisation}/projects/{production}/members/{member['id']}"
+    assert owner_browser.put(path, json={"role": "developer"}, headers=headers).status_code == 204
+    listed = owner_browser.get(f"/api/v1/organisations/{organisation}/projects/{production}/members").json()
+    assert {m["role"] for m in listed["members"]} == {"project_admin", "developer"}
+
+    session = viewer_browser.get(
+        "/oauth/api/session", params={"session_token": hand_off(sub="google-oauth2|vera")}
+    )
+    [offered] = session.json()["organisations"]
+    assert offered["eligible"] and [p["name"] for p in offered["projects"]] == ["Production"]
+    assert owner_browser.delete(path, headers=headers).status_code == 204
+    session = viewer_browser.get(
+        "/oauth/api/session", params={"session_token": hand_off(sub="google-oauth2|vera")}
+    )
+    assert session.json()["organisations"][0]["eligible"] is False

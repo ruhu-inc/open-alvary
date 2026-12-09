@@ -336,3 +336,142 @@ def test_approving_an_app_into_another_project_moves_it(accounts):
     assert reason == "replaced"
     usage = accounts.usage(owner, organisation, project_id=production)
     assert usage == []
+
+
+# ---------- phase 5: project members and roles ----------
+def join(accounts, owner, organisation, name, role):
+    who, _ = person(accounts, name)
+    accounts.accept_invitation(who, accounts.invite(owner, organisation, f"{name}@example.org", role))
+    membership = run(
+        accounts,
+        "SELECT m.id FROM {membership} m WHERE m.person_id = :p AND m.organisation_id = :o",
+        p=who,
+        o=organisation,
+    ).scalar_one()
+    return who, membership
+
+
+def test_a_project_is_seen_and_used_only_by_its_members_with_their_role(accounts):
+    owner, organisation = person(accounts)
+    grant(accounts, organisation)
+    production = accounts.create_project(owner, organisation, "Production")
+    dev, dev_member = join(accounts, owner, organisation, "dev", "developer")
+    viewer, viewer_member = join(accounts, owner, organisation, "viewer", "viewer")
+    lead, lead_member = join(accounts, owner, organisation, "lead", "developer")
+
+    # Not added: the project is not there for them.
+    assert [p["name"] for p in accounts.list_projects(dev, organisation)] == ["Default"]
+    with pytest.raises(AccountError) as hidden:
+        accounts.create_key(dev, organisation, kind="personal", name="x", project_id=production)
+    assert hidden.value.code == "not_found"
+    with pytest.raises(AccountError):
+        accounts.list_keys(dev, organisation, production)
+
+    accounts.set_project_member(owner, organisation, production, dev_member, "developer")
+    accounts.set_project_member(owner, organisation, production, viewer_member, "viewer")
+    accounts.set_project_member(owner, organisation, production, lead_member, "project_admin")
+    assert {p["name"]: p["role"] for p in accounts.list_projects(dev, organisation)} == {
+        "Default": "developer",
+        "Production": "developer",
+    }
+    assert {p["name"]: p["role"] for p in accounts.list_projects(owner, organisation)}["Production"] == (
+        "project_admin"
+    )
+
+    mine = accounts.create_key(dev, organisation, kind="personal", name="dev", project_id=production)
+    assert check_key(accounts, mine["secret"])["ok"]
+    with pytest.raises(AccountError) as service:
+        accounts.create_key(dev, organisation, kind="service", name="s", project_id=production)
+    assert service.value.code == "role_forbidden"
+    with pytest.raises(AccountError) as looker:
+        accounts.create_key(viewer, organisation, kind="personal", name="v", project_id=production)
+    assert looker.value.code == "role_forbidden"
+    assert [k["name"] for k in accounts.list_keys(viewer, organisation, production)] == ["dev"]
+
+    # A project admin who is a developer of the organisation: shared keys, renaming, members, revoking.
+    shared = accounts.create_key(lead, organisation, kind="service", name="server", project_id=production)
+    assert check_key(accounts, shared["secret"])["ok"]
+    revision = next(p for p in accounts.list_projects(lead, organisation) if p["id"] == production)[
+        "revision"
+    ]
+    accounts.rename_project(lead, organisation, production, revision, "Live")
+    with pytest.raises(AccountError) as archive:
+        accounts.archive_project(lead, organisation, production, revision + 1)
+    assert archive.value.code == "role_forbidden"  # creating and archiving stay with owners and admins
+    with pytest.raises(AccountError):
+        accounts.create_key(lead, organisation, kind="service", name="elsewhere")  # Default: a developer
+    with pytest.raises(AccountError):
+        accounts.revoke_key(viewer, organisation, mine["id"])
+    accounts.rotate_key(lead, organisation, shared["id"])
+
+    members = {m["display_name"]: m for m in accounts.project_members(lead, organisation, production)}
+    assert {n: (m["role"], m["added"]) for n, m in members.items()} == {
+        "Amina": ("project_admin", False),
+        "Dev": ("developer", True),
+        "Viewer": ("viewer", True),
+        "Lead": ("project_admin", True),
+    }
+    assert members["Dev"]["email"] == "dev@example.org"
+    assert all(m["email"] is None for m in accounts.project_members(dev, organisation, production))
+    with pytest.raises(AccountError) as default:
+        accounts.set_project_member(
+            owner, organisation, default_project(accounts, organisation), dev_member, "viewer"
+        )
+    assert default.value.code == "default_project"
+    owner_member = run(
+        accounts,
+        "SELECT id FROM {membership} WHERE person_id = :p AND organisation_id = :o",
+        p=owner,
+        o=organisation,
+    ).scalar_one()
+    with pytest.raises(AccountError) as already:
+        accounts.set_project_member(lead, organisation, production, owner_member, "viewer")
+    assert already.value.code == "already_project_admin"
+    with pytest.raises(AccountError):
+        accounts.set_project_member(dev, organisation, production, viewer_member, "developer")  # not an admin
+
+
+def test_leaving_a_project_or_becoming_its_viewer_revokes_your_keys_and_apps_there(accounts):
+    owner, organisation = person(accounts)
+    grant(accounts, organisation)
+    production = accounts.create_project(owner, organisation, "Production")
+    dev, dev_member = join(accounts, owner, organisation, "dev", "developer")
+    accounts.set_project_member(owner, organisation, production, dev_member, "developer")
+    there = accounts.create_key(dev, organisation, kind="personal", name="there", project_id=production)
+    here = accounts.create_key(dev, organisation, kind="personal", name="here")  # the default project
+    app = accounts.create_grant(dev, organisation, resource="mcp", project_id=production, **CLAUDE)
+    shared = accounts.create_key(owner, organisation, kind="service", name="server", project_id=production)
+
+    accounts.set_project_member(owner, organisation, production, dev_member, "viewer")
+    reasons = dict(run(accounts, "SELECT name, revoked_reason FROM {api_key}").all())
+    assert reasons == {"there": "removed_from_project", "here": None, "server": None}
+    assert run(accounts, "SELECT revoked_reason FROM {client_grant} WHERE id = :g", g=app).scalar_one() == (
+        "removed_from_project"
+    )
+    assert check_key(accounts, here["secret"])["ok"] and check_key(accounts, shared["secret"])["ok"]
+    assert check_key(accounts, there["secret"])["code"] == "invalid_credentials"
+
+    accounts.set_project_member(owner, organisation, production, dev_member, "developer")
+    again = accounts.create_key(dev, organisation, kind="personal", name="again", project_id=production)
+    accounts.remove_project_member(dev, organisation, production, dev_member)  # leaving, themselves
+    assert check_key(accounts, again["secret"])["code"] == "invalid_credentials"
+    assert [p["name"] for p in accounts.list_projects(dev, organisation)] == ["Default"]
+
+
+def test_an_admin_lowered_to_developer_is_paused_in_projects_they_were_not_added_to(accounts):
+    owner, organisation = person(accounts)
+    grant(accounts, organisation)
+    production = accounts.create_project(owner, organisation, "Production")
+    admin, admin_member = join(accounts, owner, organisation, "admin", "admin")
+    key = accounts.create_key(admin, organisation, kind="personal", name="admin's", project_id=production)
+    assert check_key(accounts, key["secret"])["ok"]
+    accounts.change_role(owner, organisation, admin_member, "developer")
+    assert check_key(accounts, key["secret"])["code"] == "invalid_credentials"  # paused, not revoked
+    assert run(accounts, "SELECT revoked_at FROM {api_key} WHERE name = 'admin''s'").scalar_one() is None
+    accounts.set_project_member(owner, organisation, production, admin_member, "developer")
+    assert check_key(accounts, key["secret"])["ok"]
+    # Leaving the organisation is still 'member_left', not 'removed_from_project'.
+    accounts.remove_member(owner, organisation, admin_member)
+    assert run(accounts, "SELECT revoked_reason FROM {api_key} WHERE name = 'admin''s'").scalar_one() == (
+        "member_left"
+    )

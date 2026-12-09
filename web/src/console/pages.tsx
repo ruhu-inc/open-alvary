@@ -33,7 +33,7 @@ import {
   when,
 } from "./ui";
 import { AI_HOSTS, formatCommand, hostListText, mcpUrl, verifiedHosts } from "../ai-hosts";
-import { ProjectField, projectName, type Project } from "./projects";
+import { ProjectField, buildable, mayBuild, projectName, roleIn, type Project } from "./projects";
 
 // project: the project chosen in the switcher, or null for all of them (projects plan, phase 4).
 export type PageProps = {
@@ -59,7 +59,6 @@ const API_ORIGIN =
   location.hostname === "open.alvary.ai" ? "https://api.open.alvary.ai" : location.origin;
 const MCP_URL = mcpUrl(location.origin);
 const MANAGERS = new Set(["owner", "admin"]);
-const BUILDERS = new Set(["owner", "admin", "developer"]);
 
 export function Heading({ title, description, action }: { title: string; org?: Organisation; description?: React.ReactNode; action?: React.ReactNode }) {
   return (
@@ -128,12 +127,12 @@ function NeedsAccess({ what }: { what: string; org?: Organisation }) {
 }
 
 // ---------- Dashboard ----------
-export function Overview({ me, org, refresh }: PageProps) {
+export function Overview({ me, org, refresh, projects }: PageProps) {
   const keys = useAsync(() => api<{ keys: Key[] }>(`/organisations/${org.id}/keys`), [org.id]);
   const apps = useAsync(() => api<{ clients: Grant[] }>(`/organisations/${org.id}/clients`), [org.id]);
   const usage = useAsync(() => api<{ days: UsageDay[] }>(`/organisations/${org.id}/usage?days=7`), [org.id]);
   const active = org.access.state === "active";
-  const builder = BUILDERS.has(org.role);
+  const builder = mayBuild(projects, null);
   const activeKeys = (keys.data?.keys ?? []).filter((k) => k.state === "active");
   const connected = (apps.data?.clients ?? []).filter((c) => !c.revoked_at);
   const today = new Date().toISOString().slice(0, 10);
@@ -1583,7 +1582,8 @@ export function Keys({ org, project, projects, reloadProjects }: PageProps) {
   const [error, setError] = useState<unknown>(null);
   const [confirm, setConfirm] = useState<Key | null>(null);
   const active = org.access.state === "active";
-  const builder = BUILDERS.has(org.role);
+  // The chosen project's role decides (projects plan, phase 5); with all of them, any project's.
+  const builder = mayBuild(projects, project);
   async function revoke(key: Key) {
     try {
       await api(`/organisations/${org.id}/keys/${key.id}/revoke`, {
@@ -1649,7 +1649,7 @@ export function Keys({ org, project, projects, reloadProjects }: PageProps) {
             </thead>
             <tbody>
               {keys.map((key) => {
-                const manage = key.state === "active" && (key.mine || MANAGERS.has(org.role));
+                const manage = key.state === "active" && (key.mine || roleIn(projects, key.project_id) === "project_admin");
                 const canRotate = manage && active && !key.replaced && (key.mine || key.kind === "service");
                 return (
                   <tr key={key.id} className={key.state !== "active" ? "dim" : ""}>
@@ -1892,9 +1892,15 @@ function CreateKey({
 }) {
   type Draft = { name: string; kind: "personal" | "service"; days: number; project_id?: string };
   // The project chosen in the switcher; with all of them shown, the default.
+  // The projects where this person may make keys: the chosen one first, else the default, else the first.
+  const usable = buildable(projects);
   const [projectId, setProjectId] = useState(
-    () => peekDraft<Draft>("key")?.project_id ?? project ?? projects.find((p) => p.is_default)?.id ?? "",
+    () =>
+      [peekDraft<Draft>("key")?.project_id, project, usable.find((p) => p.is_default)?.id, usable[0]?.id].find(
+        (id) => id && usable.some((p) => p.id === id),
+      ) ?? "",
   );
+  const shared = roleIn(projects, projectId) === "project_admin";
   const [name, setName] = useState(() => peekDraft<Draft>("key")?.name ?? "");
   const [kind, setKind] = useState<"personal" | "service">(() => peekDraft<Draft>("key")?.kind ?? "personal");
   const [days, setDays] = useState(() => peekDraft<Draft>("key")?.days ?? 90);
@@ -1910,7 +1916,7 @@ function CreateKey({
       onCreated(
         await api<NewKey>(`/organisations/${org.id}/keys`, {
           method: "POST",
-          body: { name, kind, days, ...(projectId ? { project_id: projectId } : {}) },
+          body: { name, kind: shared ? kind : "personal", days, ...(projectId ? { project_id: projectId } : {}) },
         }),
       );
     } catch (e) {
@@ -1931,7 +1937,7 @@ function CreateKey({
         </div>
         <ProjectField
           id="key-project"
-          projects={projects}
+          projects={usable}
           value={projectId}
           onChange={setProjectId}
           help="A key stays in its project. To use another, create a new key there."
@@ -1942,10 +1948,10 @@ function CreateKey({
             <input type="radio" name="kind" checked={kind === "personal"} onChange={() => setKind("personal")} />
             <span>
               Personal
-              <small>For your own scripts. Stops working if you leave the organisation.</small>
+              <small>For your own scripts. Stops working if you leave the organisation or the project.</small>
             </span>
           </label>
-          {MANAGERS.has(org.role) ? (
+          {shared ? (
             <label className="choice">
               <input type="radio" name="kind" checked={kind === "service"} onChange={() => setKind("service")} />
               <span>
@@ -2058,7 +2064,7 @@ export function Apps({ org, project, projects }: PageProps) {
         org={org}
         description={`Apps such as ${hostListText(verifiedHosts(), "and")} that you've allowed to read the corpus for this organisation${scopeWords(projects, project)}. You choose the project when you approve an app.`}
         action={
-          active && BUILDERS.has(org.role) ? (
+          active && mayBuild(projects, project) ? (
             <button className="btn" type="button" onClick={() => go("/console/connect")}>
               Connect an app
             </button>
@@ -2099,7 +2105,7 @@ export function Apps({ org, project, projects }: PageProps) {
                   <td>{when(grant.created_at)}</td>
                   <td>{active ? ago(grant.last_used_at) : <Pill tone="bad">Paused</Pill>}</td>
                   <td className="actions">
-                    {grant.mine || MANAGERS.has(org.role) ? (
+                    {grant.mine || roleIn(projects, grant.project_id) === "project_admin" ? (
                       <button className="link danger" type="button" onClick={() => revoke(grant)}>
                         Disconnect
                       </button>
@@ -2115,7 +2121,7 @@ export function Apps({ org, project, projects }: PageProps) {
           <Plug size={28} strokeWidth={1.5} aria-hidden="true" />
           <h2>No apps connected</h2>
           <p className="lede">Connect {hostListText(verifiedHosts(), "or")} to ask questions over the corpus.</p>
-          {BUILDERS.has(org.role) ? (
+          {mayBuild(projects, project) ? (
             <button className="btn" type="button" onClick={() => go("/console/connect")}>
               Connect an app
             </button>

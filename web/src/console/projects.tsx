@@ -5,7 +5,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Check, ChevronsUpDown, FolderKanban, Layers, Plus } from "lucide-react";
 import { ApiError, api, go, type Organisation } from "./api";
-import { CopyField, Dialog, Loading, Pill, Problem, number, when } from "./ui";
+import { CopyField, Dialog, Loading, Pill, Problem, number, useAsync, when } from "./ui";
 
 export type Project = {
   id: string;
@@ -17,7 +17,35 @@ export type Project = {
   archived_at: string | null;
   keys: number;
   apps: number;
+  // This person's role in it (projects plan, phase 5).
+  role: "project_admin" | "developer" | "viewer";
 };
+
+export const PROJECT_ROLE_NAMES: Record<string, string> = {
+  project_admin: "Project admin",
+  developer: "Developer",
+  viewer: "Viewer",
+};
+const PROJECT_ROLE_HELP: Record<string, string> = {
+  project_admin: "Renames the project, adds and removes its members, makes shared keys, revokes any key or app in it",
+  developer: "Makes personal keys and connects apps in the project",
+  viewer: "Sees the project's keys (never their secrets) and usage",
+};
+const BUILD = new Set(["project_admin", "developer"]);
+
+export function roleIn(projects: Project[], id: string | null | undefined): string | undefined {
+  return projects.find((p) => p.id === id)?.role;
+}
+
+// The active projects where this person may make keys and connect apps.
+export function buildable(projects: Project[]): Project[] {
+  return projects.filter((p) => p.state === "active" && BUILD.has(p.role));
+}
+
+// Whether the page's chosen project (or, with all of them, any) lets this person make keys.
+export function mayBuild(projects: Project[], project: string | null): boolean {
+  return project ? BUILD.has(roleIn(projects, project) ?? "") : buildable(projects).length > 0;
+}
 
 const MANAGERS = new Set(["owner", "admin"]);
 
@@ -176,6 +204,7 @@ export function ProjectsPage({
   const [renaming, setRenaming] = useState<Project | null>(null);
   const [archiving, setArchiving] = useState<Project | null>(null);
   const [showArchived, setShowArchived] = useState(false);
+  const [members, setMembers] = useState<Project | null>(null);
   const manager = MANAGERS.has(org.role);
   const archived = projects.filter((p) => p.state === "archived");
   const shown = projects.filter((p) => p.state === "active" || showArchived);
@@ -208,6 +237,7 @@ export function ProjectsPage({
               <tr>
                 <th scope="col">Name</th>
                 <th scope="col">ID</th>
+                <th scope="col">Your role</th>
                 <th scope="col">Keys</th>
                 <th scope="col">Connected apps</th>
                 <th scope="col">Created</th>
@@ -233,15 +263,23 @@ export function ProjectsPage({
                   <td data-label="ID" className="project-id">
                     <CopyField value={p.id} label={`${p.name} project ID`} />
                   </td>
+                  <td data-label="Your role">{PROJECT_ROLE_NAMES[p.role]}</td>
                   <td data-label="Keys">{number(p.keys)}</td>
                   <td data-label="Connected apps">{number(p.apps)}</td>
                   <td data-label="Created">{when(p.created_at)}</td>
                   <td className="actions">
+                    {p.state === "active" ? (
+                      <button className="link" type="button" onClick={() => setMembers(p)}>
+                        Members
+                      </button>
+                    ) : null}
+                    {p.role === "project_admin" && p.state === "active" ? (
+                      <button className="link" type="button" onClick={() => setRenaming(p)}>
+                        Rename
+                      </button>
+                    ) : null}
                     {manager && p.state === "active" ? (
                       <>
-                        <button className="link" type="button" onClick={() => setRenaming(p)}>
-                          Rename
-                        </button>
                         {!p.is_default ? (
                           <button className="link danger" type="button" onClick={() => setArchiving(p)}>
                             Archive
@@ -262,7 +300,12 @@ export function ProjectsPage({
           <span>Show {archived.length === 1 ? "1 archived project" : `${archived.length} archived projects`}</span>
         </label>
       ) : null}
-      {!manager ? <p className="fine">Owners and admins create, rename and archive projects.</p> : null}
+      {!manager ? (
+        <p className="fine">
+          Owners and admins create and archive projects. You see the projects you're a member of.
+        </p>
+      ) : null}
+      {members ? <MembersDialog org={org} project={members} onClose={() => setMembers(null)} /> : null}
       {creating ? (
         <NameDialog
           title="Create a project"
@@ -419,6 +462,174 @@ function ArchiveDialog({
         </button>
         <button className="btn danger" type="button" disabled={busy || typed.trim() !== project.name} onClick={archive}>
           {busy ? "Archiving…" : "Archive project"}
+        </button>
+      </div>
+    </Dialog>
+  );
+}
+
+type ProjectMember = {
+  membership_id: string;
+  display_name: string | null;
+  email: string | null;
+  you: boolean;
+  organisation_role: string;
+  role: string;
+  added: boolean;
+};
+type OrgMember = { id: string; role: string; display_name: string | null; email: string | null };
+
+// A project's members and their roles. Owners and admins of the organisation are admins of every project,
+// and in the default project everyone has their organisation role; the project's admins add, change and
+// remove the others. Removing someone, or making them a viewer, revokes their own keys and apps in it.
+function MembersDialog({ org, project, onClose }: { org: Organisation; project: Project; onClose: () => void }) {
+  const list = useAsync(
+    () => api<{ members: ProjectMember[] }>(`/organisations/${org.id}/projects/${project.id}/members`),
+    [org.id, project.id],
+  );
+  const admin = project.role === "project_admin" && !project.is_default;
+  const everyone = useAsync(
+    () => (admin ? api<{ members: OrgMember[] }>(`/organisations/${org.id}/members`) : Promise.resolve({ members: [] })),
+    [org.id, admin],
+  );
+  const [error, setError] = useState<unknown>(null);
+  const [adding, setAdding] = useState("");
+  const [role, setRole] = useState("developer");
+  const members = list.data?.members ?? [];
+  const inProject = new Set(members.map((m) => m.membership_id));
+  const candidates = (everyone.data?.members ?? []).filter(
+    (m) => !inProject.has(m.id) && (m.role === "developer" || m.role === "viewer"),
+  );
+  async function put(memberId: string, newRole: string) {
+    setError(null);
+    try {
+      await api(`/organisations/${org.id}/projects/${project.id}/members/${memberId}`, {
+        method: "PUT",
+        body: { role: newRole },
+      });
+      setAdding("");
+      list.reload();
+    } catch (e) {
+      setError(e);
+    }
+  }
+  async function remove(memberId: string) {
+    setError(null);
+    try {
+      await api(`/organisations/${org.id}/projects/${project.id}/members/${memberId}`, { method: "DELETE" });
+      list.reload();
+    } catch (e) {
+      setError(e);
+    }
+  }
+  return (
+    <Dialog title={`Members of ${project.name}`} onClose={onClose}>
+      <p className="fine">
+        {project.is_default
+          ? "Everyone in the organisation is in the default project, with their role under Members."
+          : "Owners and admins of the organisation are admins of every project. Removing someone, or making them a viewer, revokes their own keys and connected apps in this project."}
+      </p>
+      {list.loading && !list.data ? <Loading /> : null}
+      <Problem error={list.error ?? error} onDismiss={error ? () => setError(null) : undefined} />
+      {members.length ? (
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Name</th>
+                <th scope="col">Role in this project</th>
+                <th scope="col">
+                  <span className="sr-only">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {members.map((m) => (
+                <tr key={m.membership_id}>
+                  <td>
+                    {m.display_name ?? "—"}
+                    {m.you ? " (you)" : ""}
+                    {m.email ? <small>{m.email}</small> : null}
+                  </td>
+                  <td>
+                    {admin && m.added && !m.you ? (
+                      <select
+                        aria-label={`Role of ${m.display_name ?? "member"}`}
+                        value={m.role}
+                        onChange={(e) => put(m.membership_id, e.target.value)}
+                      >
+                        {Object.entries(PROJECT_ROLE_NAMES).map(([value, label]) => (
+                          <option key={value} value={value}>
+                            {label}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <span title={PROJECT_ROLE_HELP[m.role]}>
+                        {PROJECT_ROLE_NAMES[m.role]}
+                        {!m.added && !project.is_default ? <small>As organisation {m.organisation_role}</small> : null}
+                      </span>
+                    )}
+                  </td>
+                  <td className="actions">
+                    {m.added && (admin || m.you) ? (
+                      <button className="link danger" type="button" onClick={() => remove(m.membership_id)}>
+                        {m.you ? "Leave" : "Remove"}
+                      </button>
+                    ) : null}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+      {admin ? (
+        candidates.length ? (
+          <form
+            className="form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (adding) put(adding, role);
+            }}
+          >
+            <div className="row">
+              <div className="field">
+                <label htmlFor="project-add">Add a member of the organisation</label>
+                <select id="project-add" value={adding} onChange={(e) => setAdding(e.target.value)}>
+                  <option value="">Choose someone</option>
+                  {candidates.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.display_name ?? m.email ?? "Member"}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <label htmlFor="project-add-role">Role</label>
+                <select id="project-add-role" value={role} onChange={(e) => setRole(e.target.value)}>
+                  {Object.entries(PROJECT_ROLE_NAMES).map(([value, label]) => (
+                    <option key={value} value={value}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <small className="fine">{PROJECT_ROLE_HELP[role]}.</small>
+            <div className="dialog-actions">
+              <button className="btn" type="submit" disabled={!adding}>
+                Add to project
+              </button>
+            </div>
+          </form>
+        ) : (
+          <p className="fine">Everyone who can be added is in this project. Invite more people under Members.</p>
+        )
+      ) : null}
+      <div className="dialog-actions">
+        <button className="btn secondary" type="button" onClick={onClose}>
+          Close
         </button>
       </div>
     </Dialog>

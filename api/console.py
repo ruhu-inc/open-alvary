@@ -573,8 +573,19 @@ def create_console_app(
             and not access.get("starter")
         )
 
-    def needs_second_factor(person_id: str, organisation_id: str) -> bool:
-        return manages_paid_access(accounts.organisation(person_id, organisation_id))
+    def needs_second_factor(person_id: str, organisation_id: str, project_id: str | None = None) -> bool:
+        """Owners and admins of an organisation with approved or paid access; with a project named, its
+        admins there too (projects plan, phase 5), since they make shared keys and manage its members."""
+        organisation = accounts.organisation(person_id, organisation_id)
+        if manages_paid_access(organisation):
+            return True
+        access = organisation["access"]
+        return bool(
+            project_id
+            and access["state"] == "active"
+            and not access.get("starter")
+            and accounts.project_role(person_id, organisation_id, project_id) == "project_admin"
+        )
 
     def needs_second_factor_anywhere(person_id: str) -> bool:
         """For changes to the person, which reach every organisation they belong to."""
@@ -956,6 +967,44 @@ def create_console_app(
             session["person_id"], organisation_id, project_id, revision_of(data), context(request)
         )
 
+    # ---------- project members (projects plan, phase 5) ----------
+    member_path = "/api/v1/organisations/{organisation_id}/projects/{project_id}/members"
+
+    @app.get(member_path)
+    def project_members(request: Request, organisation_id: str, project_id: str):
+        return {"members": accounts.project_members(guard(request)["person_id"], organisation_id, project_id)}
+
+    @app.put(member_path + "/{membership_id}")
+    def set_project_member(
+        request: Request,
+        organisation_id: str,
+        project_id: str,
+        membership_id: str,
+        sent: object = Depends(json_sent),
+    ):
+        # As changing a member's role in the organisation: a recent sign-in, and the second factor where needed.
+        session = guard(request, write=True)
+        data = body(sent)
+        fresh(session, second_factor=needs_second_factor(session["person_id"], organisation_id, project_id))
+        accounts.set_project_member(
+            session["person_id"],
+            organisation_id,
+            project_id,
+            membership_id,
+            data.get("role"),
+            context(request),
+        )
+        return Response(status_code=204)
+
+    @app.delete(member_path + "/{membership_id}")
+    def remove_project_member(request: Request, organisation_id: str, project_id: str, membership_id: str):
+        session = guard(request, write=True)
+        fresh(session, second_factor=needs_second_factor(session["person_id"], organisation_id, project_id))
+        accounts.remove_project_member(
+            session["person_id"], organisation_id, project_id, membership_id, context(request)
+        )
+        return Response(status_code=204)
+
     # ---------- keys ----------
     @app.get("/api/v1/organisations/{organisation_id}/keys")
     def list_keys(request: Request, organisation_id: str, project: str | None = None):
@@ -965,7 +1014,13 @@ def create_console_app(
     def create_key(request: Request, organisation_id: str, sent: object = Depends(json_sent)):
         session = guard(request, write=True)
         data = body(sent)
-        fresh(session, second_factor=needs_second_factor(session["person_id"], organisation_id), recent=False)
+        fresh(
+            session,
+            second_factor=needs_second_factor(
+                session["person_id"], organisation_id, data.get("project_id") or None
+            ),
+            recent=False,
+        )
         created = accounts.create_key(
             session["person_id"],
             organisation_id,
@@ -1132,7 +1187,13 @@ def create_console_app(
         for organisation in accounts.organisations(person_id):
             access = organisation["access"]
             reason = None
-            if not roles.can(organisation["role"], "client.connect"):
+            # The active projects where this person may connect apps (projects plan, phase 5).
+            projects = [
+                {"id": p["id"], "name": p["name"], "is_default": p["is_default"]}
+                for p in accounts.list_projects(person_id, organisation["id"])
+                if p["state"] == "active" and roles.project_can(p["role"], "client.connect")
+            ]
+            if not projects:
                 reason = "Your role here doesn't allow connecting apps"
             elif access["state"] != "active":
                 reason = "No access yet"
@@ -1145,13 +1206,7 @@ def create_console_app(
                     "eligible": reason is None,
                     "reason": reason,
                     # The active projects the app may be connected to, the default first.
-                    "projects": [
-                        {"id": p["id"], "name": p["name"], "is_default": p["is_default"]}
-                        for p in accounts.list_projects(person_id, organisation["id"])
-                        if p["state"] == "active"
-                    ]
-                    if reason is None
-                    else [],
+                    "projects": projects if reason is None else [],
                 }
             )
         return result

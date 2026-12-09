@@ -202,7 +202,7 @@ Each endpoint has **Verify**, **Send test**, **Deliveries** (what was sent and h
 
 ## Projects {#projects}
 
-Projects divide your keys, connected apps and usage, for example one for production and one for testing. Every organisation has a **Default** project. Owners and admins create, rename and archive projects under **Projects**; the switcher under your organisation chooses the project the other pages show, or **All projects**. A new key goes into the project you choose when you create it. See [Projects](/docs/authentication#projects) for what archiving does.
+Projects divide your keys, connected apps and usage, for example one for production and one for testing. Every organisation has a **Default** project. Owners and admins create and archive projects under **Projects**; the switcher under your organisation chooses the project the other pages show, or **All projects**. A new key goes into the project you choose when you create it. You see the projects you're in, with your role in each. **Members** on a project shows who is in it; its admins add people from the organisation there, change their project role, or remove them. See [Projects](/docs/authentication#projects) for the roles and for what archiving does.
 
 ![The Usage page: requests today, data sent, refused requests, a daily chart and requests by key](/guide/usage.webp)
 

@@ -210,6 +210,8 @@ SERVICE = Login(
             "policy_acceptance": "SELECT, INSERT",
             # Projects (migration 0063): made with each organisation (a trigger, as this login), archived with it.
             "project": WRITE,
+            # Project members (migration 0064): owners, admins and project admins add and remove them.
+            "project_member": FULL,
             "sign_in_flow": "SELECT, INSERT, DELETE",
             "stripe_webhook_event": WRITE,
             "tier": READ,

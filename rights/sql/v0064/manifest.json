@@ -1,0 +1,25 @@
+{
+  "vocabulary": "policy-vocabulary-1",
+  "literals": {},
+  "vocabulary_file": "vocabularies/v1.json",
+  "vocabulary_hash": "cac594e752fdb6c2cb6adfc63930ceea8a8fe8be3afe9570552d5c2f486d8c80",
+  "revision": "0064",
+  "functions": [
+    {
+      "signature": "check_credential(jsonb)",
+      "file": "check_credential.sql",
+      "prior_file": "prior_check_credential.sql",
+      "prior_body_hash": "af61ee2e275b39c807bdbb32da1328552eebe70728a21c31e73d78a820fe9a3a",
+      "current_body_hash": "9ae022ea07bcfe2f2a7ff1ac59e9f4574703dbcd5d5a8d2d6b6ea1f4623fb59b",
+      "prior_definition_hash": "0b2db652435ecef14883edc6770cff3f860032f3f210329c9d9ded1fadb02b4b",
+      "current_definition_hash": "082be3b8262a91378f55be0f0b0ee3771ae21203a1994f8774bb9f42f9abf6b6"
+    }
+  ],
+  "ddl": "project_members.sql",
+  "new_functions": [
+    {
+      "signature": "accounts_project_member_left()",
+      "current_definition_hash": "987771b5783ad3cf6e4710f63105d6a21a59b8c9c63a8abca7e9a358643e0ca4"
+    }
+  ]
+}

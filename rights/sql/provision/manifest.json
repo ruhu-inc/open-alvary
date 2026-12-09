@@ -353,5 +353,13 @@
     "requires": [
       "policy.accounts_credential_project"
     ]
+  },
+  {
+    "revision": "0064",
+    "anchor": "policy.accounts_project_member_left",
+    "file": "v0064.sql",
+    "requires": [
+      "policy.accounts_project_member_left"
+    ]
   }
 ]

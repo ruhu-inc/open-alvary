@@ -56,3 +56,38 @@ def may_remove(actor_role: str, actor_is_target: bool, target_role: str) -> bool
     if target_role == "owner":
         return actor_role == "owner"
     return actor_role in MANAGERS
+
+
+# ---------- projects (projects plan, phase 5) ----------
+# A person's role in a project: owners and admins of the organisation are admins of every project without
+# being added; in the default project every member has the role matching their organisation role
+# (developer, viewer); in any other project, the role they were added with, or none.
+PROJECT_ROLES = ("project_admin", "developer", "viewer")
+IN_PROJECT = frozenset(PROJECT_ROLES)
+PROJECT_BUILDERS = frozenset({"project_admin", "developer"})
+PROJECT_ADMINS = frozenset({"project_admin"})
+
+PROJECT_ALLOWED = {
+    "project.read": IN_PROJECT,
+    "usage.read": IN_PROJECT,
+    "key.read": IN_PROJECT,  # the project's keys, never their secrets
+    "project.rename": PROJECT_ADMINS,
+    "project.member": PROJECT_ADMINS,
+    "key.personal": PROJECT_BUILDERS,
+    "key.service": PROJECT_ADMINS,
+    "key.revoke_any": PROJECT_ADMINS,
+    "client.connect": PROJECT_BUILDERS,
+    "client.revoke_any": PROJECT_ADMINS,
+}
+
+
+def project_role(organisation_role: str, is_default: bool, added_as: str | None) -> str | None:
+    if organisation_role in MANAGERS:
+        return "project_admin"
+    if is_default:
+        return organisation_role if organisation_role in ("developer", "viewer") else None
+    return added_as
+
+
+def project_can(role: str | None, action: str) -> bool:
+    return role in PROJECT_ALLOWED[action]
