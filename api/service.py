@@ -55,6 +55,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.routing import Route
 
 from accounts.store import TIERS, Accounts
+from api.admin import create_admin_app
 from api.admission import AdmissionConfig, AdmissionStore, AdmissionUnavailable
 from api.bodylimit import BodyLimit, TooLarge, mcp_too_large_response
 from api.catalogue import LegacyCatalogue
@@ -249,6 +250,12 @@ def create_service(
         # REST and MCP are one door for wrong keys: an address held back at one is held back at the other.
         failed_keys = FailedKeys()
         trusted_proxies = site_admission.trusted_proxies if site_admission else 0
+        # The management API (projects plan 6.9): admin keys only, ahead of the keyed API, which never
+        # sees them. It reads no law.
+        service.mount(
+            "/api/v1/organisations",
+            create_admin_app(accounts, trusted_proxies=trusted_proxies, failed_keys=failed_keys),
+        )
         service.mount(
             "/api/v1",
             CredentialGate(

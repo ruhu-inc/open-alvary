@@ -135,6 +135,12 @@ class Login:
 
 
 KEY_HASH = ("accounts", "api_key", "secret_hash")
+ADMIN_KEY_HASH = ("accounts", "admin_key", "secret_hash")
+# admin_key without secret_hash (migration 0066), as for api_key.
+ADMIN_KEY_COLUMNS = (
+    "key_id, organisation_id, actor_id, name, last_four, created_by, created_at, expires_at, last_used_at,"
+    " revoked_at, revoked_reason, revoked_by"
+)
 SESSION_TOKEN = ("accounts", "console_session", "token_hash")
 SESSION_CSRF = ("accounts", "console_session", "csrf")
 FLOW_SECRETS = tuple(
@@ -175,7 +181,7 @@ CATALOGUE = Login(
     READERS_SEE,
     ANONYMOUS_WRITES + PUBLIC_TOTALS,
     vectors=READ,
-    never_reads=(KEY_HASH, SESSION_TOKEN, SEALED_SECRET, PROVIDER_SUBJECT),
+    never_reads=(KEY_HASH, ADMIN_KEY_HASH, SESSION_TOKEN, SEALED_SECRET, PROVIDER_SUBJECT),
 )
 
 # The rest of the public service: the console, and the credential gate of the keyed API and MCP. Until the
@@ -187,6 +193,8 @@ SERVICE = Login(
         "accounts": {
             "access_request": WRITE,
             "actor": FULL,
+            # Admin keys (migration 0066): owners make and revoke them; policy.check_admin_key checks one.
+            "admin_key": f"SELECT ({ADMIN_KEY_COLUMNS}), INSERT, UPDATE (revoked_at, revoked_reason, revoked_by)",
             "api_key": f"SELECT ({KEY_COLUMNS}), INSERT, UPDATE (expires_at, revoked_at, revoked_reason, rotated_from)",
             "audit_event": "SELECT, INSERT",
             # Stripe billing (migration 0059): the console's checkout and the webhooks that grant paid access.
@@ -229,6 +237,7 @@ SERVICE = Login(
     },
     (
         "policy.accounts_access(text)",
+        "policy.check_admin_key(jsonb)",
         "policy.check_credential(jsonb)",
         "policy.organisation_seat_limit(text)",  # seat counts (migration 0059); runs as its caller
         "policy.record_usage(jsonb)",
@@ -236,7 +245,7 @@ SERVICE = Login(
         *PUBLIC_TOTALS,
     ),
     vectors=READ,
-    never_reads=(KEY_HASH,),
+    never_reads=(KEY_HASH, ADMIN_KEY_HASH),
 )
 
 JOBS = Login(
@@ -300,7 +309,7 @@ JOBS = Login(
         "changes.purge_change_log(integer)",  # the change log's purge, its only delete (migration 0055)
     ),
     vectors=None,
-    never_reads=(KEY_HASH, SESSION_TOKEN, SESSION_CSRF, *FLOW_SECRETS, UNSUBSCRIBE_TOKEN),
+    never_reads=(KEY_HASH, ADMIN_KEY_HASH, SESSION_TOKEN, SESSION_CSRF, *FLOW_SECRETS, UNSUBSCRIBE_TOKEN),
 )
 
 RETRIEVAL = Login(
@@ -317,7 +326,7 @@ RETRIEVAL = Login(
         },
     },
     vectors="SELECT, INSERT, DELETE",
-    never_reads=(KEY_HASH, SESSION_TOKEN, SEALED_SECRET, PROVIDER_SUBJECT),
+    never_reads=(KEY_HASH, ADMIN_KEY_HASH, SESSION_TOKEN, SEALED_SECRET, PROVIDER_SUBJECT),
 )
 
 PUBLISH = Login(
@@ -341,7 +350,7 @@ PUBLISH = Login(
         },
     },
     ("policy.allocate_publication_revision()",),
-    never_reads=(KEY_HASH, SESSION_TOKEN, SEALED_SECRET, PROVIDER_SUBJECT),
+    never_reads=(KEY_HASH, ADMIN_KEY_HASH, SESSION_TOKEN, SEALED_SECRET, PROVIDER_SUBJECT),
 )
 
 LOGINS = {login.role: login for login in (SERVICE, CATALOGUE, JOBS, RETRIEVAL, PUBLISH)}

@@ -73,6 +73,7 @@ STATUS = {
     "project_class_excluded": 403,
     "key_class_excluded": 403,
     "network_not_allowed": 403,
+    "admin_key_not_for_reading": 403,
     "outside_project": 403,
     "account_inactive": 403,
     "organisation_suspended": 403,
@@ -94,6 +95,8 @@ DETAIL = {
     "its restrictions under Projects in the console.",
     "key_class_excluded": "This key is restricted to another kind of request (REST or MCP). Create a key "
     "without that restriction in the console.",
+    "admin_key_not_for_reading": "This is an admin key: it manages the organisation and never reads the law."
+    " Use an API key to read.",
     "network_not_allowed": "This key may only be used from the networks it was created for. Use it from one of "
     "them, or create a key for this one in the console.",
     "outside_project": "That jurisdiction is outside this key's project. A project admin can change the "
@@ -637,6 +640,9 @@ class CredentialGate:
         if len(authorization) > 1 or scheme.lower() != "bearer" or not token.strip():
             return await self._refuse("invalid_credentials", request_id)(scope, receive, send)
         token = token.strip()
+        # An admin key manages an organisation (api.admin) and is never looked at here (projects plan 6.9).
+        if token.startswith(keys.ADMIN_PREFIX):
+            return await self._refuse("admin_key_not_for_reading", request_id)(scope, receive, send)
         caller = self._caller_group(scope) if token.startswith(keys.PREFIX) else None
         if caller is not None and (wait := self.failed_keys.wait(caller)):
             return await self._refuse("rate_limited", request_id, retry_after=wait)(scope, receive, send)

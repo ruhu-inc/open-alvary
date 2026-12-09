@@ -1,25 +1,32 @@
 """Who may do what in an organisation (MAC-03), checked on the server for every action."""
 
 ROLES = ("owner", "admin", "developer", "viewer")
+# An admin key acts with this role (projects plan 6.9): it manages projects, their members, service keys and
+# connected apps, and reads usage; never people of the organisation, billing, personal keys or the corpus.
+ADMIN_KEY = "admin_key"
 EVERYONE = frozenset(ROLES)
 MANAGERS = frozenset({"owner", "admin"})
 BUILDERS = frozenset({"owner", "admin", "developer"})
 
 ALLOWED = {
-    "organisation.read": EVERYONE,
-    "usage.read": EVERYONE,
+    "organisation.read": EVERYONE | {ADMIN_KEY},
+    "usage.read": EVERYONE | {ADMIN_KEY},
     "audit.read": MANAGERS,
     "organisation.update": MANAGERS,
     "member.invite": MANAGERS,  # inviting an owner: owners only (invite_roles)
     "member.change_role": MANAGERS,
     "member.remove": MANAGERS,
     "key.personal": BUILDERS,
-    "key.service": MANAGERS,
-    "key.revoke_any": MANAGERS,
+    "key.service": MANAGERS | {ADMIN_KEY},
+    "key.revoke_any": MANAGERS | {ADMIN_KEY},
     "client.connect": BUILDERS,
-    "client.revoke_any": MANAGERS,
+    "client.revoke_any": MANAGERS | {ADMIN_KEY},
     # Projects (projects plan): create, rename, archive. Project roles come in phase 5.
-    "project.manage": MANAGERS,
+    "project.manage": MANAGERS | {ADMIN_KEY},
+    # Admin keys (phase 8): owners make them; owners and admins see and revoke them.
+    "admin_key.create": frozenset({"owner"}),
+    "admin_key.read": MANAGERS,
+    "admin_key.revoke": MANAGERS,
     "access.request": frozenset({"owner"}),
     "access.end": frozenset({"owner"}),
     "organisation.delete": frozenset({"owner"}),
@@ -84,7 +91,7 @@ PROJECT_ALLOWED = {
 
 
 def project_role(organisation_role: str, is_default: bool, added_as: str | None) -> str | None:
-    if organisation_role in MANAGERS:
+    if organisation_role in MANAGERS or organisation_role == ADMIN_KEY:
         return "project_admin"
     if is_default:
         return organisation_role if organisation_role in ("developer", "viewer") else None

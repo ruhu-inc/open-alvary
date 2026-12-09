@@ -335,6 +335,8 @@ def export_organisation(accounts: Accounts, person_id: str, organisation_id: str
                 "projects": _clean(projects),
                 "project_members": _clean(project_members),
                 "keys": accounts.list_keys(person_id, organisation_id),
+                # Admin keys (projects plan 6.9): never their secrets.
+                "admin_keys": accounts.list_admin_keys(person_id, organisation_id),
                 "connected_apps": accounts.list_grants(person_id, organisation_id),
                 "usage": accounts.usage(person_id, organisation_id, days=730),
                 "audit_log": _clean(audit),

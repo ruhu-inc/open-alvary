@@ -172,6 +172,23 @@ def test_a_leaked_key_is_revoked_by_the_key_itself_without_storing_it(world):
         admin.revoke_credential(act("Unknown"), "not-a-credential")
 
 
+def test_an_operator_revokes_a_leaked_admin_key_and_sees_the_organisations_admin_keys(world):
+    owner_store, admin, _, _ = world
+    amina, own = person(owner_store, "amina")
+    made = owner_store.create_admin_key(amina, own, "provisioning")
+    listed = admin.organisation(own)["admin_keys"]
+    assert [k["name"] for k in listed] == ["provisioning"] and "secret_hash" not in listed[0]
+    revoked = admin.revoke_credential(act("Found in a public repository"), made["secret"])
+    assert revoked == {"kind": "admin_key", "id": made["id"].removeprefix("adk_"), "organisation_id": own}
+    with pytest.raises(AccountError):
+        owner_store.admin_caller(made["secret"])
+    entry = admin.audit(action="admin_key.revoked")[0]
+    assert entry["target_id"] == made["id"] and made["secret"] not in json.dumps(entry, default=str)
+    with pytest.raises(AccountError) as twice:
+        admin.revoke_credential(act("Again"), made["id"])
+    assert twice.value.code == "not_found"
+
+
 def test_an_owner_is_restored_only_where_no_active_person_owns_it_and_with_evidence(world):
     owner_store, admin, _, _ = world
     amina, own = person(owner_store, "amina")

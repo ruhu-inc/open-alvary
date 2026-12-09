@@ -71,6 +71,16 @@ export const CODES: [number, string, string][] = [
     "network_not_allowed",
     "The key can only be used from the networks it was created for, and this request came from elsewhere. Use it from one of them, or create a key for this network.",
   ],
+  [
+    403,
+    "admin_key_not_for_reading",
+    "An admin key was sent to the API that reads the law. Admin keys only manage an organisation, through the management API; use an API key to read.",
+  ],
+  [
+    403,
+    "admin_key_required",
+    "An API key was sent to the management API. Managing an organisation's projects and keys needs an admin key, which an owner makes in the console under Admin keys.",
+  ],
   [403, "account_inactive", "The person's account is suspended or closed."],
   [403, "organisation_suspended", "The organisation is suspended."],
   [403, "wrong_address", "The request did not come through open.alvary.ai or api.open.alvary.ai. Use those addresses."],

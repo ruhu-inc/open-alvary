@@ -52,6 +52,10 @@ Projects divide an organisation's keys, connected apps and usage, for example on
 
 When you create a key you can restrict it to **REST API only** or **MCP only**, and to up to 10 networks it may be used from (addresses or ranges such as `203.0.113.0/24`). A request of the other kind is refused with [`key_class_excluded`](/docs/errors#key_class_excluded), and one from elsewhere with [`network_not_allowed`](/docs/errors#network_not_allowed). A key's restrictions are kept when it is rotated and can't be widened: create a new key instead. [Get the calling key](/docs/api/get-key) shows them (`classes`, `networks`).
 
+### Managing an organisation from your own tools
+
+An owner can make **admin keys** (`oa_admin_…`) for the [management API](/docs/management-api), which manages projects, their members, service keys and connected apps. An admin key can't read the law.
+
 ### Keeping keys safe
 
 - Keep keys in environment variables or a secret store, never in source code.

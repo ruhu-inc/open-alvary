@@ -53,6 +53,7 @@ def run(accounts, statement, **params):
                 "organisation",
                 "membership",
                 "audit_event",
+                "admin_key",
             )
         }
         return conn.execute(text(statement.format(**names)), params)

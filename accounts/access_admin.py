@@ -223,6 +223,12 @@ class AccessAdmin:
                 " ORDER BY created_at DESC LIMIT 100",
                 o=organisation_id,
             )
+            admin_keys = self._rows(
+                conn,
+                f"SELECT key_id, name, last_four, created_at, expires_at, last_used_at, revoked_at, revoked_reason"
+                f" FROM {self._t(conn, 'admin_key')} WHERE organisation_id = :o ORDER BY created_at DESC LIMIT 20",
+                o=organisation_id,
+            )
             apps = self._rows(
                 conn,
                 f"SELECT id, person_id, client_name, client_label, client_host, resource, project_id, created_at,"
@@ -252,6 +258,7 @@ class AccessAdmin:
             "members": members,
             "projects": projects,
             "keys": api_keys,
+            "admin_keys": admin_keys,
             "connected_apps": apps,
             "requests": requests,
             "usage": usage,
@@ -498,16 +505,23 @@ class AccessAdmin:
             )
 
     def revoke_credential(self, action: Action, credential: str) -> dict:
-        """Revoke a key (by its ID, or the leaked key itself, which is only parsed) or a connected app
-        (by its grant ID), whichever organisation holds it."""
+        """Revoke a key (by its ID, or the leaked key itself, which is only parsed), an admin key (likewise,
+        or adk_ and its ID) or a connected app (by its grant ID), whichever organisation holds it."""
         credential = (credential or "").strip()
         key_id = keys.parse(credential) or (credential if KEY_ID.match(credential) else None)
-        if key_id:
+        admin_id = keys.parse_admin(credential) or (
+            credential.removeprefix("adk_") if credential.startswith("adk_") else None
+        )
+        if admin_id and KEY_ID.match(admin_id):
+            table, column, kind, value = "admin_key", "key_id", "admin_key", admin_id
+        elif key_id:
             table, column, kind, value = "api_key", "key_id", "key", key_id
         elif GRANT_ID.match(credential):
             table, column, kind, value = "client_grant", "id", "client", credential
         else:
-            raise AccountError("invalid_input", 400, "Give a key, a key ID or a connected app's grant ID.")
+            raise AccountError(
+                "invalid_input", 400, "Give a key, a key ID, an admin key's ID or a connected app's grant ID."
+            )
         with self.accounts.engine.begin() as conn:
             row = (
                 conn.execute(
@@ -527,7 +541,9 @@ class AccessAdmin:
                 ("operator", action.operator),
                 f"{kind}.revoked",
                 organisation=row["organisation_id"],
-                target=("api_key" if kind == "key" else "client_grant", value),
+                target={"key": ("api_key", value), "admin_key": ("admin_key", "adk_" + value)}.get(
+                    kind, ("client_grant", value)
+                ),
                 summary=action.summary(by="operator"),
                 context=action.context,
             )
@@ -685,6 +701,9 @@ READ = {
     "access_request": None,
     "api_key": "key_id, kind, organisation_id, holder_membership, holder_person, created_by, name, last_four,"
     " created_at, expires_at, last_used_at, revoked_at, revoked_reason, rotated_from, project_id, classes, networks",
+    # Admin keys (migration 0066), never their hash.
+    "admin_key": "key_id, organisation_id, actor_id, name, last_four, created_by, created_at, expires_at,"
+    " last_used_at, revoked_at, revoked_reason, revoked_by",
     "client_grant": "id, organisation_id, person_id, membership_id, client_id, client_name, client_label,"
     " client_host, resource, created_at, last_used_at, revoked_at, revoked_reason, project_id",
     # Projects (migration 0063): the organisation page lists them. Applied by provision-role, which the
@@ -711,6 +730,7 @@ WRITE = (
     "UPDATE (seat_grace_until, starter_country) ON {a}.organisation",
     "UPDATE (role, revision, updated_at) ON {a}.membership",
     "UPDATE (revoked_at, revoked_reason) ON {a}.api_key, {a}.client_grant",
+    "UPDATE (revoked_at, revoked_reason, revoked_by) ON {a}.admin_key",
     "UPDATE (revoked_at) ON {a}.console_session",
     "INSERT ON {a}.verified_client",
     "UPDATE (name, publisher, pinned_by, reason, pinned_at, unpinned_at, unpinned_by) ON {a}.verified_client",

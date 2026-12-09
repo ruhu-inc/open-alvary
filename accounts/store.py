@@ -74,6 +74,11 @@ SESSION_DAYS = 30
 IDLE_DAYS = 7
 ORGANISATIONS_PER_PERSON = 5
 PERSONAL_KEYS_PER_MEMBER = 10
+# Admin keys (projects plan 6.9): at most this many work at once in an organisation.
+ADMIN_KEYS_PER_ORGANISATION = 5
+# How the store knows an admin key's caller: "adk_" and the key's ID, given only by admin_caller after the
+# key has been checked. Never a person's ID, which starts "acc_".
+ADMIN_CALLER = "adk_"
 SERVICE_KEYS_PER_ORGANISATION = 20
 # Active projects per organisation (archived ones do not count).
 PROJECTS_PER_ORGANISATION = 100
@@ -190,12 +195,22 @@ class Accounts:
         )
 
     def _actor(self, conn: Connection, person_id: str) -> tuple[str, str]:
+        if person_id.startswith(ADMIN_CALLER):
+            ref = conn.scalar(
+                text(f"SELECT actor_id FROM {self._t(conn, 'admin_key')} WHERE key_id = :k"),
+                {"k": person_id.removeprefix(ADMIN_CALLER)},
+            )
+            return ("admin_key", ref)
         ref = conn.scalar(
             text(f"SELECT id FROM {self._t(conn, 'actor')} WHERE person_id = :p"), {"p": person_id}
         )
         return ("person", ref)
 
     def _membership(self, conn: Connection, person_id: str, organisation_id: str, *, lock=False) -> dict:
+        """The caller's place in the organisation: a member's membership, or for an admin key's caller
+        ("adk_" and its key ID, from admin_caller) a membership of no one with the admin key's role."""
+        if person_id.startswith(ADMIN_CALLER):
+            return self._admin_membership(conn, person_id.removeprefix(ADMIN_CALLER), organisation_id, lock)
         row = (
             conn.execute(
                 text(
@@ -213,6 +228,27 @@ class Accounts:
             # Same answer whether the organisation exists or not.
             raise AccountError("not_found", 404, "No such organisation, or you are not a member.")
         return dict(row)
+
+    def _admin_membership(self, conn: Connection, key_id: str, organisation_id: str, lock: bool) -> dict:
+        row = (
+            conn.execute(
+                text(
+                    f"SELECT o.state AS organisation_state FROM {self._t(conn, 'admin_key')} k"
+                    f" JOIN {self._t(conn, 'organisation')} o ON o.id = k.organisation_id"
+                    " WHERE k.key_id = :k AND k.organisation_id = :o AND o.state <> 'deleted'"
+                    " AND k.revoked_at IS NULL AND k.expires_at > statement_timestamp()"
+                    + (" FOR UPDATE OF o" if lock else "")
+                ),
+                {"k": key_id, "o": organisation_id},
+            )
+            .mappings()
+            .first()
+        )
+        if row is None:
+            raise AccountError(
+                "not_found", 404, "No such organisation, or this key is not one of its admin keys."
+            )
+        return {"id": None, "role": roles.ADMIN_KEY, "organisation_state": row["organisation_state"]}
 
     def _require(self, membership: dict, action: str) -> None:
         if not roles.can(membership["role"], action):
@@ -1705,6 +1741,8 @@ class Accounts:
             raise AccountError("invalid_input", 400, "Keys last between 1 and 365 days.")
         # The project's role decides (projects plan, phase 5): a project the member has no role in is not
         # found, and an archived one is refused.
+        if kind == "personal" and membership["id"] is None:
+            raise AccountError("role_forbidden", 403, "An admin key makes only service keys.")
         project_id = self._resolve_project(conn, organisation_id, project_id)
         self._active_project(conn, organisation_id, project_id)
         self._project_require(
@@ -1775,6 +1813,153 @@ class Accounts:
             context=context,
         )
         return {"id": new.public_id, "kind": kind, "name": name, "secret": new.secret, **dict(row)}
+
+    # ---------- admin keys (projects plan 6.9, phase 8) ----------
+    def create_admin_key(
+        self, person_id: str, organisation_id: str, name: str, days: int = keys.ADMIN_MAX_DAYS, context=None
+    ) -> dict:
+        """A new admin key, its secret returned once. Owners only; at most 5 at once; 1 to 90 days. It has
+        its own actor, so what it does is told apart from what people do."""
+        name = " ".join((name or "").split()) if isinstance(name, str) else ""
+        if not 1 <= len(name) <= 80:
+            raise AccountError("invalid_input", 400, "Give the admin key a name of 1 to 80 characters.")
+        if not isinstance(days, int) or isinstance(days, bool) or not 1 <= days <= keys.ADMIN_MAX_DAYS:
+            raise AccountError("invalid_input", 400, "Admin keys last between 1 and 90 days.")
+        if person_id.startswith(ADMIN_CALLER):
+            raise AccountError("role_forbidden", 403, "An admin key can't make admin keys.")
+        with self.engine.begin() as conn:
+            membership = self._membership(conn, person_id, organisation_id, lock=True)
+            if not roles.can(membership["role"], "admin_key.create"):
+                raise AccountError("role_forbidden", 403, "Only owners make admin keys.")
+            working = conn.scalar(
+                text(
+                    f"SELECT count(*) FROM {self._t(conn, 'admin_key')} WHERE organisation_id = :o"
+                    " AND revoked_at IS NULL AND expires_at > statement_timestamp()"
+                ),
+                {"o": organisation_id},
+            )
+            if working >= ADMIN_KEYS_PER_ORGANISATION:
+                raise AccountError(
+                    "limit_reached",
+                    409,
+                    f"An organisation can have up to {ADMIN_KEYS_PER_ORGANISATION} admin keys. Revoke one first.",
+                )
+            new = keys.generate_admin()
+            owner = self._actor(conn, person_id)
+            actor_id = new_id("act")
+            conn.execute(
+                text(
+                    f"INSERT INTO {self._t(conn, 'actor')} (id, person_id, display_name) VALUES (:id, NULL, :n)"
+                ),
+                {"id": actor_id, "n": f"Admin key: {name}"},
+            )
+            row = (
+                conn.execute(
+                    text(
+                        f"INSERT INTO {self._t(conn, 'admin_key')} (key_id, organisation_id, actor_id, name,"
+                        " secret_hash, last_four, created_by, expires_at) VALUES (:id, :o, :actor, :name, :hash,"
+                        " :four, :by, statement_timestamp() + make_interval(days => :days))"
+                        " RETURNING created_at, expires_at"
+                    ),
+                    {
+                        "id": new.key_id,
+                        "o": organisation_id,
+                        "actor": actor_id,
+                        "name": name,
+                        "hash": keys.secret_hash(new.secret, self._pepper),
+                        "four": new.last_four,
+                        "by": owner[1],
+                        "days": days,
+                    },
+                )
+                .mappings()
+                .one()
+            )
+            public_id = ADMIN_CALLER + new.key_id
+            self._audit(
+                conn,
+                owner,
+                "admin_key.created",
+                organisation=organisation_id,
+                target=("admin_key", public_id),
+                summary={"days": days},
+                context=context,
+            )
+            return {"id": public_id, "name": name, "secret": new.secret, **dict(row)}
+
+    def list_admin_keys(self, person_id: str, organisation_id: str) -> list[dict]:
+        """Owners and admins see the organisation's admin keys, never their secrets."""
+        with self.engine.connect() as conn:
+            membership = self._membership(conn, person_id, organisation_id)
+            if not roles.can(membership["role"], "admin_key.read"):
+                raise AccountError("role_forbidden", 403, "Owners and admins see admin keys.")
+            rows = conn.execute(
+                text(
+                    f"SELECT :prefix || k.key_id AS id, k.name, k.last_four, k.created_at, k.expires_at,"
+                    " k.last_used_at, k.revoked_at, k.revoked_reason, a.display_name AS created_by,"
+                    " CASE WHEN k.revoked_at IS NOT NULL THEN 'revoked' WHEN k.expires_at <= statement_timestamp()"
+                    f" THEN 'expired' ELSE 'active' END AS state FROM {self._t(conn, 'admin_key')} k"
+                    f" LEFT JOIN {self._t(conn, 'actor')} a ON a.id = k.created_by"
+                    " WHERE k.organisation_id = :o ORDER BY k.created_at DESC LIMIT 100"
+                ),
+                {"o": organisation_id, "prefix": ADMIN_CALLER},
+            )
+            return [dict(r) for r in rows.mappings()]
+
+    def revoke_admin_key(self, person_id: str, organisation_id: str, public_id: str, context=None) -> None:
+        """Owners and admins; it stops at its next request. Revoking only removes access (MAC-03)."""
+        key_id = public_id.removeprefix(ADMIN_CALLER)
+        with self.engine.begin() as conn:
+            membership = self._membership(conn, person_id, organisation_id)
+            if not roles.can(membership["role"], "admin_key.revoke"):
+                raise AccountError("role_forbidden", 403, "Owners and admins revoke admin keys.")
+            actor = self._actor(conn, person_id)
+            done = conn.execute(
+                text(
+                    f"UPDATE {self._t(conn, 'admin_key')} SET revoked_at = statement_timestamp(),"
+                    " revoked_reason = 'owner', revoked_by = :by"
+                    " WHERE key_id = :k AND organisation_id = :o AND revoked_at IS NULL"
+                ),
+                {"k": key_id, "o": organisation_id, "by": actor[1]},
+            ).rowcount
+            if not done:
+                raise AccountError("not_found", 404, "No such working admin key.")
+            self._audit(
+                conn,
+                actor,
+                "admin_key.revoked",
+                organisation=organisation_id,
+                target=("admin_key", ADMIN_CALLER + key_id),
+                context=context,
+            )
+
+    def admin_caller(self, presented: str) -> dict:
+        """Checks an admin key (policy.check_admin_key; the service never reads its hash). Returns
+        {"caller": the store's ID for it, "organisation_id", "name", "expires_at"}; refuses one that is
+        malformed, unknown, wrong, revoked or expired (invalid_credentials, 401), or whose organisation is
+        suspended or deleted (organisation_inactive, 403)."""
+        key_id = keys.parse_admin(presented)
+        if key_id is None:
+            raise AccountError("invalid_credentials", 401, "This admin key is not valid.")
+        with self.engine.begin() as conn:
+            answer = conn.scalar(
+                text(f"SELECT {self._fn(conn, 'check_admin_key')}(CAST(:r AS jsonb))"),
+                {
+                    "r": json.dumps(
+                        {"key_id": key_id, "secret_hash": keys.secret_hash(presented, self._pepper).hex()}
+                    )
+                },
+            )
+        if not answer.get("ok"):
+            if answer.get("code") == "organisation_inactive":
+                raise AccountError("organisation_inactive", 403, "This organisation is suspended or deleted.")
+            raise AccountError("invalid_credentials", 401, "This admin key is not valid.")
+        return {
+            "caller": ADMIN_CALLER + answer["key_id"],
+            "organisation_id": answer["organisation_id"],
+            "name": answer["name"],
+            "expires_at": answer["expires_at"],
+        }
 
     def list_keys(self, person_id: str, organisation_id: str, project_id: str | None = None) -> list[dict]:
         """``project_id``: only that project's keys; None, those of every project this member has a role in.
@@ -1862,7 +2047,11 @@ class Accounts:
                 .mappings()
                 .first()
             )
-            mine = old is not None and old["holder_membership"] == membership["id"]
+            mine = (
+                old is not None
+                and membership["id"] is not None
+                and old["holder_membership"] == membership["id"]
+            )
             admin = old is not None and roles.project_can(
                 self._project_roles(conn, membership, organisation_id).get(old["project_id"]),
                 "key.revoke_any",
@@ -3108,7 +3297,7 @@ class Accounts:
             self._change_entitlement(
                 conn, current["entitlement"], "ended", actor, "Organisation deleted", context
             )
-        for table in ("api_key", "client_grant"):
+        for table in ("api_key", "client_grant", "admin_key"):
             conn.execute(
                 text(
                     f"UPDATE {self._t(conn, table)} SET revoked_at = statement_timestamp(),"

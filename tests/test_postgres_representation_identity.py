@@ -182,7 +182,7 @@ def test_current_resource_verifier_tracks_replacement_and_new_trigger(pg_engine,
     with pg_engine.connect() as conn:
         verify(conn)
     # 0058 added public_usage_totals(), 0059 organisation_seat_limit()
-    assert "149 installed" in capsys.readouterr().out
+    assert "150 installed" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(

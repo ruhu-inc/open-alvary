@@ -161,6 +161,15 @@ def test_a_right_key_counts_for_nothing_and_a_malformed_one_costs_the_database_n
     assert asks(secret).status_code == 200  # the malformed one above was not counted against the address
 
 
+def test_an_admin_key_never_reads_and_costs_the_database_nothing():
+    seen = []
+    asks = behind_the_edge(lambda asked: (seen.append(asked), OK)[1], FailedKeys(limit=1))
+    answers = [asks(keys.generate_admin().secret) for _ in range(3)]
+    assert [a.status_code for a in answers] == [403, 403, 403]
+    assert answers[0].json()["code"] == "admin_key_not_for_reading" and seen == []
+    assert asks(keys.generate().secret).status_code == 200  # not counted as wrong keys
+
+
 def test_other_refusals_are_not_wrong_keys():
     inactive = {"ok": False, "code": "account_inactive"}
     asks = behind_the_edge(lambda asked: inactive, FailedKeys(limit=1))

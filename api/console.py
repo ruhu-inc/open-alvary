@@ -1099,6 +1099,33 @@ def create_console_app(
         accounts.revoke_key(session["person_id"], organisation_id, key_id, context(request))
         return Response(status_code=204)
 
+    # ---------- admin keys (projects plan 6.9, phase 8) ----------
+    @app.get("/api/v1/organisations/{organisation_id}/admin-keys")
+    def list_admin_keys(request: Request, organisation_id: str):
+        return {"admin_keys": accounts.list_admin_keys(guard(request)["person_id"], organisation_id)}
+
+    @app.post("/api/v1/organisations/{organisation_id}/admin-keys")
+    def create_admin_key(request: Request, organisation_id: str, sent: object = Depends(json_sent)):
+        # It manages the whole organisation's projects and keys: owners only, a fresh sign-in and the
+        # second factor, always.
+        session = guard(request, write=True)
+        data = body(sent)
+        fresh(session, second_factor=True)
+        created = accounts.create_admin_key(
+            session["person_id"],
+            organisation_id,
+            data.get("name", ""),
+            data.get("days", 90),
+            context(request),
+        )
+        return JSONResponse(json.loads(json.dumps(created, default=str)), status_code=201)
+
+    @app.post("/api/v1/organisations/{organisation_id}/admin-keys/{key_id}/revoke")
+    def revoke_admin_key(request: Request, organisation_id: str, key_id: str):
+        session = guard(request, write=True)
+        accounts.revoke_admin_key(session["person_id"], organisation_id, key_id, context(request))
+        return Response(status_code=204)
+
     # ---------- connected apps ----------
     @app.get("/api/v1/organisations/{organisation_id}/clients")
     def clients(request: Request, organisation_id: str, project: str | None = None):

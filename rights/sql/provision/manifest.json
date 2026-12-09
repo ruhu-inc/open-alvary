@@ -361,5 +361,13 @@
     "requires": [
       "policy.accounts_project_member_left"
     ]
+  },
+  {
+    "revision": "0066",
+    "anchor": "policy.check_admin_key",
+    "file": "v0066.sql",
+    "requires": [
+      "policy.check_admin_key"
+    ]
   }
 ]

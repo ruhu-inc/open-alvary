@@ -148,6 +148,7 @@ export function buildPages(
         "changes",
         "mirror",
         "webhooks",
+        "management-api",
         "ai-tools",
       ],
     },

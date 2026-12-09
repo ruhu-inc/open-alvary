@@ -55,7 +55,7 @@ def test_the_search_path_bundle_covers_what_a_login_can_run_and_changes_only_the
     manifest = json.loads((folder / "manifest.json").read_text())
     pinned = {entry["signature"] for entry in manifest["functions"]}
     # A function a login can run that came after the bundle is created with the same path from the start.
-    for later in ("v0058", "v0060"):
+    for later in ("v0058", "v0060", "v0066"):
         added = json.loads((ROOT / "rights/sql" / later / "manifest.json").read_text())
         ddl = (ROOT / "rights/sql" / later / added["ddl"]).read_text()
         for entry in added["new_functions"]:

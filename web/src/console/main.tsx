@@ -12,6 +12,7 @@ import {
   Gauge,
   Globe,
   KeyRound,
+  KeySquare,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -31,12 +32,14 @@ import { ApiError, api, go, setCsrf, signOut, type Me, type Organisation } from 
 import { Consent } from "./consent";
 import { AccessPage, Apps, Connect, Keys, MembersPage, Overview, Security, Settings as Settings_, Usage } from "./pages";
 import { Dialog, External, Loading, Mark, Problem, useAsync } from "./ui";
+import { AdminKeysPage } from "./admin-keys";
 import { ProjectSwitcher, ProjectsPage, rememberProject, rememberedProject, type Project } from "./projects";
 import { OrganisationData, YourData } from "./privacy";
 import { DigestSettings, Unsubscribe, WatchesPage } from "./watches";
 import { WebhooksPage } from "./webhooks";
 
-type NavItem = { to: string; label: string; icon: LucideIcon };
+// managers: shown to owners and admins only.
+type NavItem = { to: string; label: string; icon: LucideIcon; managers?: boolean };
 const NAV: { group?: string; items: NavItem[] }[] = [
   {
     items: [
@@ -53,11 +56,14 @@ const NAV: { group?: string; items: NavItem[] }[] = [
     items: [
       { to: "/console/projects", label: "Projects", icon: FolderKanban },
       { to: "/console/members", label: "Members", icon: Users },
+      { to: "/console/admin-keys", label: "Admin keys", icon: KeySquare, managers: true },
       { to: "/console/access", label: "Plan and limits", icon: Gauge },
       { to: "/console/settings", label: "Settings", icon: Settings },
     ],
   },
 ];
+
+const MANAGES = new Set(["owner", "admin"]);
 
 const TITLES: Record<string, string> = {
   "/console": "Dashboard",
@@ -70,6 +76,7 @@ const TITLES: Record<string, string> = {
   "/console/usage": "Usage",
   "/console/projects": "Projects",
   "/console/members": "Members",
+  "/console/admin-keys": "Admin keys",
   "/console/access": "Plan and limits",
   "/console/settings": "Settings",
   "/console/security": "Security",
@@ -195,6 +202,8 @@ function Shell({ me, path, refresh }: { me: Me; path: string; refresh: () => voi
         );
       case "/console/members":
         return <MembersPage {...props} />;
+      case "/console/admin-keys":
+        return <AdminKeysPage org={org} />;
       case "/console/access":
         return <AccessPage {...props} />;
       case "/console/settings":
@@ -261,7 +270,7 @@ function Shell({ me, path, refresh }: { me: Me; path: string; refresh: () => voi
             {NAV.map((section, i) => (
               <div key={i} className="nav-section">
                 {section.group ? <div className="nav-group">{section.group}</div> : null}
-                {section.items.map(({ to, label, icon: Icon }) => (
+                {section.items.filter((item) => !item.managers || MANAGES.has(org?.role ?? "")).map(({ to, label, icon: Icon }) => (
                   <a
                     key={to}
                     href={to}
