@@ -72,7 +72,7 @@ def _admission_config(
     )
 
 
-def _law_check_access(source_ids, *, tier_id="law-check", withdrawals="not_told", anchor_text_bytes=None):
+def _law_check_access(source_ids, *, tier_id="law-check", withdrawals="not_told", anchor_text_bytes=8192):
     allowance = {
         "requests_per_minute": 300,
         "burst": 100,
@@ -728,8 +728,11 @@ def test_a_part_over_the_plans_limit_is_charged_as_the_refusal_it_gets(cleared, 
 
     # The plan's setting: refused before the words are written, so the charge is the refusal's size.
     assert charged(_law_check_access([source_id], anchor_text_bytes=8192)) < 1024
-    # Without it the server part's own check still refuses, but the whole part was charged: the gap closed.
-    assert charged(_law_check_access([source_id])) > 8192
+    # Without it Law check refuses the key outright (plan 6.13): it reads nothing, so nothing is charged.
+    unprotected = _law_check_access([source_id], anchor_text_bytes=None)
+    client, _, _ = _build_mcp_stack(store, lambda _: unprotected, key_provider=lambda: secret)
+    refused = _call(client, "get_anchor", {"anchor_id": "test-node-big"})
+    assert refused.json()["result"]["structuredContent"] == {"code": "paused"}
 
     # A part within the limit is still answered whole.
     client, _, _ = _build_mcp_stack(
@@ -737,6 +740,32 @@ def test_a_part_over_the_plans_limit_is_charged_as_the_refusal_it_gets(cleared, 
     )
     small = _call(client, "get_anchor", {"anchor_id": "test-node"}).json()["result"]
     assert small["isError"] is False and json.loads(small["content"][0]["text"])["anchor_id"] == "test-node"
+
+
+def test_law_check_runs_on_any_plan_whose_project_hides_withdrawals_and_keeps_parts_small(cleared, store):
+    """Projects plan 6.13: Law check's key may sit in a project of an Enterprise organisation, as long as the
+    key's settings are Law check's; a project that names withdrawn records or allows bigger parts is refused."""
+    store.save(cleared)
+    secret = keys.generate().secret
+
+    def on_enterprise(restrictions):
+        found = _law_check_access(None, tier_id="enterprise", withdrawals=None, anchor_text_bytes=None)
+        found["tier"]["includes"] = ["rest", "mcp"]
+        found["project"] = {"id": "prj_" + "0" * 26, "restrictions": restrictions}
+        return found
+
+    def answer(access):
+        client, _, _ = _build_mcp_stack(store, lambda _: access, key_provider=lambda: secret)
+        return _call(client, "search_catalogue", {"query": "act"}).json()
+
+    law_check_project = {"classes": ["mcp"], "withdrawals": "not_told", "anchor_text_bytes": 8192}
+    assert answer(on_enterprise(law_check_project))["result"]["isError"] is False
+    for loose in (
+        {"withdrawals": "not_told"},
+        {"anchor_text_bytes": 8192},
+        {"withdrawals": "not_told", "anchor_text_bytes": 16384},
+    ):
+        assert answer(on_enterprise(loose))["result"]["structuredContent"] == {"code": "paused"}, loose
 
 
 def test_a_lone_surrogate_is_refused_with_cors_and_logged(cleared, store, caplog):

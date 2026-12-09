@@ -89,6 +89,25 @@ INSTRUCTIONS = (
 )
 
 
+
+# Law check, the public page's service, answers anyone: its key must never name withdrawn records and must
+# return small parts. Once that took the law-check plan; since projects (plan 6.13) it may be any plan whose
+# key's project sets both (withdrawals not told, parts of at most 8 KB), as the "Law check" project does.
+LAW_CHECK_LARGEST_PART = 8192
+
+
+def law_check_protected(access: dict | None) -> bool:
+    """Whether a credential's settings (api.credentials.settings: the plan's, narrowed by its project's) are
+    Law check's: withdrawn records not named, and parts of at most LAW_CHECK_LARGEST_PART bytes."""
+    told = (access or {}).get("settings") or {}
+    part = told.get("anchor_text_bytes")
+    return (
+        told.get("withdrawals") == "not_told"
+        and isinstance(part, int)
+        and not isinstance(part, bool)
+        and 0 < part <= LAW_CHECK_LARGEST_PART
+    )
+
 def _annotations(title: str) -> dict[str, bool | str]:
     return {
         "title": title,
@@ -1806,7 +1825,7 @@ def create_router(
                 )
             access = getattr(request.state, "access", None)
             tier = (access or {}).get("tier") or {}
-            if getattr(request.state, "law_check_internal", False) and tier.get("id") != "law-check":
+            if getattr(request.state, "law_check_internal", False) and not law_check_protected(access):
                 return JSONResponse(
                     status_code=403,
                     content={
@@ -1814,7 +1833,8 @@ def create_router(
                         "id": id_,
                         "error": {
                             "code": 10002,
-                            "message": "Law check plan required.",
+                            "message": "Law check needs a key that never names withdrawn records and returns"
+                            f" parts of at most {LAW_CHECK_LARGEST_PART:,} bytes.",
                             "data": {"code": "plan_mismatch"},
                         },
                     },
