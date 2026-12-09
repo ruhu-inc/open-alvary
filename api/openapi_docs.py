@@ -504,8 +504,8 @@ OPERATIONS: dict[str, dict] = {
         "operationId": "get_key",
         "tag": "Plans",
         "summary": "Get the calling key",
-        "description": "The key or connected app that sent the request: its ID, kind, name and when it "
-        "expires, and your organisation's access as this request was admitted under it: its plan, the "
+        "description": "The key or connected app that sent the request: its ID, kind, name, project and "
+        "when it expires, and your organisation's access as this request was admitted under it: its plan, the "
         "countries it covers and when it ends. Never the secret. A server can read `expires_at` and warn "
         "before the key stops working, then rotate it in the console. It counts as one request, like any "
         "other.",
@@ -2030,6 +2030,9 @@ FIELDS: dict[str, dict[str, str]] = {
         "replaced": "Whether a rotation has replaced the key: it works until `expires_at`, so switch to its "
         "replacement before then.",
         "organisation_id": "Your organisation's ID.",
+        "project_id": "The ID of the project the key or connected app belongs to (`prj_…`). Every "
+        "organisation has a default project, which holds its keys and apps until others are made.",
+        "project_name": "The project's name, as the console shows it: `Default` for the default project.",
         "entitlement": "Your organisation's access, as this request was admitted under it.",
     },
     "EntitlementView": {

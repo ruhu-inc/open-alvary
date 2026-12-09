@@ -647,6 +647,8 @@ class CredentialGate:
             "scope": result.get("scope") or {},
             "tier": result.get("tier"),
             "ends_at": result.get("ends_at"),
+            # The credential's project (projects plan): its id, caps and restrictions, for later phases.
+            "project": result.get("project"),
             # Outside its countries a paid plan draws on the Starter rate; Starter is refused (api.reach).
             "reach": Reach.of(
                 result.get("scope"),

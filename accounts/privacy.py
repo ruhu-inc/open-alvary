@@ -201,7 +201,7 @@ def export_person(accounts: Accounts, person_id: str) -> dict:
             "personal_keys": _clean(
                 _rows(
                     conn,
-                    f"SELECT 'key_' || key_id AS id, organisation_id, kind, name, last_four, created_at, expires_at,"
+                    f"SELECT 'key_' || key_id AS id, organisation_id, project_id, kind, name, last_four, created_at, expires_at,"
                     f" last_used_at, revoked_at, revoked_reason FROM {t(conn, 'api_key')} WHERE holder_person = :p",
                     p=person_id,
                 )
@@ -209,7 +209,7 @@ def export_person(accounts: Accounts, person_id: str) -> dict:
             "connected_apps": _clean(
                 _rows(
                     conn,
-                    f"SELECT id, organisation_id, client_name, client_label, client_host, resource, created_at,"
+                    f"SELECT id, organisation_id, project_id, client_name, client_label, client_host, resource, created_at,"
                     f" last_used_at, revoked_at FROM {t(conn, 'client_grant')} WHERE person_id = :p",
                     p=person_id,
                 )
@@ -282,6 +282,13 @@ def export_organisation(accounts: Accounts, person_id: str, organisation_id: str
             " WHERE e.organisation_id = :o ORDER BY e.seq",
             o=organisation_id,
         )
+        # Projects (projects plan, phase 3), archived ones included.
+        projects = _rows(
+            conn,
+            f"SELECT id, name, is_default, state, caps, restrictions, created_at, archived_at"
+            f" FROM {t(conn, 'project')} WHERE organisation_id = :o ORDER BY created_at, id",
+            o=organisation_id,
+        )
         endpoints = _rows(
             conn,
             f"SELECT id, url, description, state, created_at, verified_at FROM {t(conn, 'webhook_endpoint')}"
@@ -310,6 +317,7 @@ def export_organisation(accounts: Accounts, person_id: str, organisation_id: str
                 "organisation": accounts.organisation(person_id, organisation_id),
                 "members": accounts.members(person_id, organisation_id),
                 "access": accounts.access_details(person_id, organisation_id),
+                "projects": _clean(projects),
                 "keys": accounts.list_keys(person_id, organisation_id),
                 "connected_apps": accounts.list_grants(person_id, organisation_id),
                 "usage": accounts.usage(person_id, organisation_id, days=730),

@@ -1327,6 +1327,8 @@ class KeyView(WireModel):
     expires_at: AwareDatetime | None
     replaced: bool
     organisation_id: str
+    project_id: str
+    project_name: str
     entitlement: EntitlementView
 
 

@@ -1529,7 +1529,7 @@
             }
           }
         },
-        "description": "The key or connected app that sent the request: its ID, kind, name and when it expires, and your organisation's access as this request was admitted under it: its plan, the countries it covers and when it ends. Never the secret. A server can read `expires_at` and warn before the key stops working, then rotate it in the console. It counts as one request, like any other.",
+        "description": "The key or connected app that sent the request: its ID, kind, name, project and when it expires, and your organisation's access as this request was admitted under it: its plan, the countries it covers and when it ends. Never the secret. A server can read `expires_at` and warn before the key stops working, then rotate it in the console. It counts as one request, like any other.",
         "tags": [
           "Plans"
         ]
@@ -10695,6 +10695,16 @@
             "title": "Organisation Id",
             "description": "Your organisation's ID."
           },
+          "project_id": {
+            "type": "string",
+            "title": "Project Id",
+            "description": "The ID of the project the key or connected app belongs to (`prj_…`). Every organisation has a default project, which holds its keys and apps until others are made."
+          },
+          "project_name": {
+            "type": "string",
+            "title": "Project Name",
+            "description": "The project's name, as the console shows it: `Default` for the default project."
+          },
           "entitlement": {
             "$ref": "#/components/schemas/EntitlementView",
             "description": "Your organisation's access, as this request was admitted under it."
@@ -10710,6 +10720,8 @@
           "expires_at",
           "replaced",
           "organisation_id",
+          "project_id",
+          "project_name",
           "entitlement"
         ],
         "title": "KeyView",

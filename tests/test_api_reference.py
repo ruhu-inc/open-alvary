@@ -128,6 +128,8 @@ def test_the_contract_check_reports_each_way_an_answer_can_differ_from_the_docum
         "expires_at": None,
         "replaced": False,
         "organisation_id": "org_01",
+        "project_id": "prj_" + "A" * 26,
+        "project_name": "Default",
         "entitlement": {"tier": {"id": "starter", "includes": ["rest"], "allowance": {}}, "scope": {"all": True},
                         "ends_at": None},
     }  # fmt: skip

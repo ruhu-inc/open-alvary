@@ -324,7 +324,8 @@ def test_a_rotated_key_works_beside_its_replacement_through_the_overlap_and_then
     assert check_key(accounts, rotated["secret"])["credential"] == rotated["id"]
     assert {k["id"]: k["state"] for k in accounts.list_keys(owner, organisation)}[key["id"]] == "expired"
     [audit] = sql(accounts, "SELECT summary FROM {audit_event} WHERE action = 'key.rotated'").scalars().all()
-    assert audit == {"replacement": rotated["id"], "overlap_hours": 6}
+    assert audit == {"replacement": rotated["id"], "overlap_hours": 6, "project": audit["project"]}
+    assert audit["project"].startswith("prj_")  # the key's project, which the replacement keeps
 
 
 def test_a_rotation_overlap_is_at_most_24_hours_and_never_lengthens_a_key(accounts):
@@ -434,9 +435,15 @@ def test_a_key_has_at_most_one_predecessor_working_and_a_replaced_key_is_not_rot
     summaries = sql(
         accounts, "SELECT summary FROM {audit_event} WHERE action = 'key.rotated' ORDER BY seq"
     ).scalars()
+    project = sql(accounts, "SELECT DISTINCT project_id FROM {api_key}").scalar_one()
     assert list(summaries) == [
-        {"replacement": second["id"], "overlap_hours": 6},
-        {"replacement": third["id"], "overlap_hours": 6, "ended_predecessor": first["id"]},
+        {"replacement": second["id"], "overlap_hours": 6, "project": project},
+        {
+            "replacement": third["id"],
+            "overlap_hours": 6,
+            "ended_predecessor": first["id"],
+            "project": project,
+        },
     ]
 
 

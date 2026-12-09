@@ -325,7 +325,9 @@ class Accounts:
                     text(
                         f"SELECT 'key_' || k.key_id AS id, k.kind, k.name, k.created_at, k.expires_at,"
                         f" EXISTS (SELECT 1 FROM {keys_table} n WHERE n.organisation_id = k.organisation_id"
-                        f" AND n.rotated_from = k.key_id) AS replaced FROM {keys_table} k"
+                        f" AND n.rotated_from = k.key_id) AS replaced, k.project_id, p.name AS project_name"
+                        f" FROM {keys_table} k JOIN {self._t(conn, 'project')} p ON p.id = k.project_id"
+                        " AND p.organisation_id = k.organisation_id"
                         " WHERE k.key_id = :k AND k.organisation_id = :o"
                     ),
                     {"k": credential.removeprefix("key_"), "o": organisation_id},
@@ -334,8 +336,10 @@ class Accounts:
                 row = conn.execute(
                     text(
                         "SELECT g.id, 'app' AS kind, g.client_name AS name, g.created_at,"
-                        " NULL::timestamptz AS expires_at, false AS replaced"
-                        f" FROM {self._t(conn, 'client_grant')} g WHERE g.id = :g AND g.organisation_id = :o"
+                        " NULL::timestamptz AS expires_at, false AS replaced, g.project_id, p.name AS project_name"
+                        f" FROM {self._t(conn, 'client_grant')} g JOIN {self._t(conn, 'project')} p"
+                        " ON p.id = g.project_id AND p.organisation_id = g.organisation_id"
+                        " WHERE g.id = :g AND g.organisation_id = :o"
                     ),
                     {"g": credential, "o": organisation_id},
                 )
@@ -1627,18 +1631,50 @@ class Accounts:
         kind: str,
         name: str,
         days: int = keys.DEFAULT_DAYS,
+        project_id: str | None = None,
         context=None,
     ) -> dict:
-        """A new key, its secret returned once. Needs active access and a role that may hold it."""
+        """A new key, its secret returned once. Needs active access and a role that may hold it. It
+        belongs to ``project_id``, an active project of the organisation, or else to its default."""
         with self.engine.begin() as conn:
             membership = self._membership(conn, person_id, organisation_id, lock=True)
-            return self._create_key(conn, person_id, organisation_id, membership, kind, name, days, context)
+            return self._create_key(
+                conn, person_id, organisation_id, membership, kind, name, days, context, project_id=project_id
+            )
+
+    def _active_project(self, conn, organisation_id: str, project_id: str) -> None:
+        """Refuse a project that is not this organisation's, or is archived; it stays as it is until the
+        caller's transaction ends."""
+        state = conn.scalar(
+            text(
+                f"SELECT state FROM {self._t(conn, 'project')} WHERE id = :p AND organisation_id = :o FOR SHARE"
+            ),
+            {"p": project_id, "o": organisation_id},
+        )
+        if state is None:
+            raise AccountError("not_found", 404, "No such project in this organisation.")
+        if state != "active":
+            raise AccountError(
+                "project_archived", 409, "This project is archived: its keys can't be made or rotated."
+            )
 
     def _create_key(
-        self, conn, person_id, organisation_id, membership, kind, name, days, context, *, replacing=False
+        self,
+        conn,
+        person_id,
+        organisation_id,
+        membership,
+        kind,
+        name,
+        days,
+        context,
+        *,
+        replacing=False,
+        project_id=None,
     ) -> dict:
         """``replacing``: a rotation's new key, which takes the old key's place and so is never refused
-        by the cap (owner, 2026-10-21)."""
+        by the cap (owner, 2026-10-21). ``project_id``: None puts it in the organisation's default
+        project (the database's trigger)."""
         name = " ".join((name or "").split())
         if kind not in ("personal", "service") or not 1 <= len(name) <= 80:
             raise AccountError("invalid_input", 400, "Give the key a name of 1 to 80 characters.")
@@ -1663,15 +1699,18 @@ class Accounts:
             {"o": organisation_id, "k": kind, "m": membership["id"]},
         ):
             raise AccountError("limit_reached", 409, f"You can have up to {limit} active keys of this kind.")
+        if project_id is not None:
+            self._active_project(conn, organisation_id, project_id)
         new = keys.generate()
         actor = self._actor(conn, person_id)
         row = (
             conn.execute(
                 text(
                     f"INSERT INTO {self._t(conn, 'api_key')} (key_id, kind, organisation_id, holder_membership,"
-                    " holder_person, created_by, name, secret_hash, last_four, expires_at) VALUES (:id, :kind, :o,"
-                    " :m, :p, :by, :name, :hash, :four, statement_timestamp() + make_interval(days => :days))"
-                    " RETURNING created_at, expires_at"
+                    " holder_person, created_by, name, secret_hash, last_four, expires_at, project_id) VALUES (:id,"
+                    " :kind, :o, :m, :p, :by, :name, :hash, :four,"
+                    " statement_timestamp() + make_interval(days => :days), :project)"
+                    " RETURNING created_at, expires_at, project_id"
                 ),
                 {
                     "id": new.key_id,
@@ -1684,6 +1723,7 @@ class Accounts:
                     "hash": keys.secret_hash(new.secret, self._pepper),
                     "four": new.last_four,
                     "days": days,
+                    "project": project_id,
                 },
             )
             .mappings()
@@ -1695,7 +1735,7 @@ class Accounts:
             "key.created",
             organisation=organisation_id,
             target=("key", new.public_id),
-            summary={"kind": kind, "days": days},
+            summary={"kind": kind, "days": days, "project": row["project_id"]},
             context=context,
         )
         return {"id": new.public_id, "kind": kind, "name": name, "secret": new.secret, **dict(row)}
@@ -1708,7 +1748,7 @@ class Accounts:
                 return []
             rows = conn.execute(
                 text(
-                    f"SELECT 'key_' || k.key_id AS id, k.kind, k.name, k.last_four, k.created_at, k.expires_at,"
+                    f"SELECT 'key_' || k.key_id AS id, k.kind, k.name, k.last_four, k.project_id, k.created_at, k.expires_at,"
                     " k.last_used_at, k.revoked_at, k.revoked_reason, a.display_name AS created_by,"
                     " k.holder_membership = :m AS mine,"
                     f" EXISTS (SELECT 1 FROM {self._t(conn, 'api_key')} n WHERE n.organisation_id = k.organisation_id"
@@ -1766,7 +1806,8 @@ class Accounts:
             old = (
                 conn.execute(
                     text(
-                        f"SELECT kind, name, holder_membership, rotated_from, expires_at - created_at AS life,"
+                        f"SELECT kind, name, holder_membership, rotated_from, project_id,"
+                        " expires_at - created_at AS life,"
                         f" EXISTS (SELECT 1 FROM {self._t(conn, 'api_key')} n WHERE n.organisation_id = :o"
                         f" AND n.rotated_from = :k) AS replaced FROM {self._t(conn, 'api_key')}"
                         " WHERE key_id = :k AND organisation_id = :o AND revoked_at IS NULL"
@@ -1798,6 +1839,8 @@ class Accounts:
                 max(1, min(keys.MAX_DAYS, old["life"].days)),
                 context,
                 replacing=True,
+                # A replacement stays in its key's project, and only while that project is active.
+                project_id=old["project_id"],
             )
             conn.execute(
                 text(
@@ -1829,7 +1872,11 @@ class Accounts:
                 "key.rotated",
                 organisation=organisation_id,
                 target=("key", public_id),
-                summary={"replacement": new["id"], "overlap_hours": overlap_hours}
+                summary={
+                    "replacement": new["id"],
+                    "overlap_hours": overlap_hours,
+                    "project": old["project_id"],
+                }
                 | ({"ended_predecessor": ended} if ended else {}),
                 context=context,
             )
@@ -1985,7 +2032,7 @@ class Accounts:
             everyone = roles.can(membership["role"], "client.revoke_any")
             rows = conn.execute(
                 text(
-                    f"SELECT g.id, g.client_name, g.client_label, g.client_host, g.resource, g.created_at,"
+                    f"SELECT g.id, g.client_name, g.client_label, g.client_host, g.resource, g.project_id, g.created_at,"
                     " g.last_used_at, g.revoked_at, g.membership_id = :m AS mine, a.display_name AS person"
                     f" FROM {self._t(conn, 'client_grant')} g LEFT JOIN {self._t(conn, 'actor')} a"
                     " ON a.person_id = g.person_id WHERE g.organisation_id = :o"
@@ -2491,6 +2538,14 @@ class Accounts:
                 ),
                 {"o": organisation_id},
             )
+        # The organisation is kept (deleted softly), so nothing cascades: its projects are archived here.
+        conn.execute(
+            text(
+                f"UPDATE {self._t(conn, 'project')} SET state = 'archived', archived_at = statement_timestamp(),"
+                " revision = revision + 1 WHERE organisation_id = :o AND state = 'active'"
+            ),
+            {"o": organisation_id},
+        )
         conn.execute(
             text(
                 f"UPDATE {self._t(conn, 'organisation')} SET state = 'deleted', deleted_at = statement_timestamp(),"
@@ -2524,7 +2579,8 @@ class Accounts:
             self._membership(conn, person_id, organisation_id)
             rows = conn.execute(
                 text(
-                    f"SELECT day, credential, class, requests, bytes, refusals FROM {self._t(conn, 'usage_day')}"
+                    "SELECT day, credential, project_id, class, requests, bytes, refusals"
+                    f" FROM {self._t(conn, 'usage_day')}"
                     " WHERE organisation_id = :o AND day > (statement_timestamp() AT TIME ZONE 'UTC')::date - :d"
                     " ORDER BY day, credential, class"
                 ),

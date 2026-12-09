@@ -1,0 +1,33 @@
+{
+  "vocabulary": "policy-vocabulary-1",
+  "literals": {},
+  "vocabulary_file": "vocabularies/v1.json",
+  "vocabulary_hash": "cac594e752fdb6c2cb6adfc63930ceea8a8fe8be3afe9570552d5c2f486d8c80",
+  "revision": "0063",
+  "functions": [
+    {
+      "signature": "check_credential(jsonb)",
+      "file": "check_credential.sql",
+      "prior_file": "prior_check_credential.sql",
+      "prior_body_hash": "05b54d7339e82373e7c76f92de02e790af56973b3a2bea9031cdd49eb9d0f8ba",
+      "current_body_hash": "af61ee2e275b39c807bdbb32da1328552eebe70728a21c31e73d78a820fe9a3a",
+      "prior_definition_hash": "1fe83bb6d1cdf0cbc21625a42289bbd844fe9ae6d555bb8fb31a1b920663d19d",
+      "current_definition_hash": "0b2db652435ecef14883edc6770cff3f860032f3f210329c9d9ded1fadb02b4b"
+    }
+  ],
+  "ddl": "projects.sql",
+  "new_functions": [
+    {
+      "signature": "accounts_default_project()",
+      "current_definition_hash": "d8d1d8a134f5c0aebefc3ccd2c4ce28a3db81a56bb07b1cbeb2b00b935f84704"
+    },
+    {
+      "signature": "accounts_credential_project()",
+      "current_definition_hash": "b569ba6301d578efaf509b1c9d57ea9030d85045816d573f9f761ff584c47c12"
+    },
+    {
+      "signature": "accounts_usage_project()",
+      "current_definition_hash": "0d9b62b10968fc1668f18bab274f4da1fa9bb1202b9bdc50b227a6b16e09b58d"
+    }
+  ]
+}

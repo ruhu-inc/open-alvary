@@ -251,6 +251,8 @@ def test_the_calling_key_is_described_and_nothing_else(contract):
         "expires_at": described["expires_at"],
         "replaced": False,
         "organisation_id": organisation,
+        "project_id": described["project_id"],
+        "project_name": "Default",
         "entitlement": {
             "tier": {"id": "contract", "includes": ["rest", "mcp", "bulk"], "allowance": TIER["allowance"]},
             "scope": {"all": True},

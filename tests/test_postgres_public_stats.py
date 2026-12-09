@@ -42,12 +42,13 @@ def count(connection, namespace, days_ago: int, metric: str, label: str, n: int)
 
 
 def used(connection, namespace, organisation: str, days_ago: int, kind: str, n: int) -> None:
-    # usage_day names an organisation without a key to it, so a total needs no account.
+    # usage_day names an organisation (and its project) without a key to either, so a total needs no
+    # account.
     table = namespace.qualified(connection, "accounts", "usage_day")
     connection.execute(
         text(
-            f"INSERT INTO {table} (organisation_id, day, credential, class, requests)"
-            " VALUES (:o, :d, :c, :k, :n)"
+            f"INSERT INTO {table} (organisation_id, project_id, day, credential, class, requests)"
+            " VALUES (:o, 'prj_' || repeat('0', 26), :d, :c, :k, :n)"
         ),
         {
             "o": organisation,

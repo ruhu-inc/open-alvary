@@ -20,6 +20,7 @@ PREFIXES = (
     "dig",
     "whe",
     "whd",
+    "prj",
 )
 PATTERN = re.compile(r"^(?:" + "|".join(PREFIXES) + r")_[0-9A-HJKMNP-TV-Z]{26}$")
 

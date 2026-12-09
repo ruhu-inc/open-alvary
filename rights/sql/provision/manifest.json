@@ -345,5 +345,13 @@
     "requires": [
       "corpus.legal_change"
     ]
+  },
+  {
+    "revision": "0063",
+    "anchor": "policy.accounts_credential_project",
+    "file": "v0063.sql",
+    "requires": [
+      "policy.accounts_credential_project"
+    ]
   }
 ]

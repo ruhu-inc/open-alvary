@@ -664,9 +664,12 @@ READ = {
     "entitlement_event": None,
     "access_request": None,
     "api_key": "key_id, kind, organisation_id, holder_membership, holder_person, created_by, name, last_four,"
-    " created_at, expires_at, last_used_at, revoked_at, revoked_reason, rotated_from",
+    " created_at, expires_at, last_used_at, revoked_at, revoked_reason, rotated_from, project_id",
     "client_grant": "id, organisation_id, person_id, membership_id, client_id, client_name, client_label,"
-    " client_host, resource, created_at, last_used_at, revoked_at, revoked_reason",
+    " client_host, resource, created_at, last_used_at, revoked_at, revoked_reason, project_id",
+    # Projects (migration 0063): the organisation page lists them. Applied by provision-role, which the
+    # release runs before the workbench image that reads them.
+    "project": None,
     "usage_day": None,
     "audit_event": None,
     "console_session": "person_id, revoked_at",

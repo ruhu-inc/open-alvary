@@ -1,0 +1,238 @@
+"""Projects inside an organisation, the foundation (projects plan, phase 3): every organisation has a
+default project; keys, connected apps and usage belong to a project of their own organisation; the key
+check returns the project and refuses a credential whose project is missing or archived."""
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
+from test_postgres import migrate
+from test_postgres import pg_engine as pg_engine
+from test_postgres_accounts import (
+    CLAUDE,
+    ISSUER,
+    PEPPER,
+    TIER,
+    check,
+    check_key,
+    grant,
+    grant_token,
+    person,
+)
+
+from accounts import keys, privacy
+from accounts.ids import PATTERN, new_id
+from accounts.store import AccountError, Accounts
+from rights.database import PolicyNamespace
+
+pytestmark = pytest.mark.postgres
+
+
+@pytest.fixture
+def accounts(pg_engine):
+    migrate(pg_engine)
+    return store_for(pg_engine)
+
+
+def store_for(engine):
+    with engine.connect() as conn:
+        ns = PolicyNamespace(conn.scalar(text("SELECT current_schema()")))
+    store = Accounts(engine, ns, key_pepper=PEPPER)
+    store.set_tiers([TIER])
+    return store
+
+
+def run(accounts, statement, **params):
+    with accounts.engine.begin() as conn:
+        names = {
+            k: accounts.namespace.qualified(conn, "accounts", k)
+            for k in ("project", "api_key", "client_grant", "usage_day", "organisation", "membership")
+        }
+        return conn.execute(text(statement.format(**names)), params)
+
+
+def default_project(accounts, organisation):
+    return run(
+        accounts, "SELECT id FROM {project} WHERE organisation_id = :o AND is_default", o=organisation
+    ).scalar_one()
+
+
+def add_project(accounts, organisation, name="Production"):
+    project = new_id("prj")
+    run(
+        accounts,
+        "INSERT INTO {project} (id, organisation_id, name) VALUES (:id, :o, :n)",
+        id=project,
+        o=organisation,
+        n=name,
+    )
+    return project
+
+
+def test_project_ids_have_their_own_prefix():
+    assert PATTERN.fullmatch(new_id("prj"))
+
+
+def test_every_organisation_has_one_default_project_and_its_credentials_land_there(accounts):
+    owner, organisation = person(accounts)
+    second = accounts.create_organisation(owner, "Second")
+    grant(accounts, organisation)
+    projects = run(
+        accounts, "SELECT organisation_id, name, state FROM {project} WHERE is_default ORDER BY name"
+    ).all()
+    assert sorted(p.organisation_id for p in projects) == sorted([organisation, second])
+    assert {(p.name, p.state) for p in projects} == {("Default", "active")}
+    with pytest.raises(DBAPIError):  # one default each
+        run(
+            accounts,
+            "INSERT INTO {project} (id, organisation_id, name, is_default) VALUES (:id, :o, 'Two', true)",
+            id=new_id("prj"),
+            o=organisation,
+        )
+
+    key = accounts.create_key(owner, organisation, kind="service", name="server")
+    app = accounts.create_grant(owner, organisation, resource="mcp", **CLAUDE)
+    default = default_project(accounts, organisation)
+    assert run(accounts, "SELECT project_id FROM {api_key}").scalar_one() == default
+    assert run(accounts, "SELECT project_id FROM {client_grant}").scalar_one() == default
+
+    checked = check_key(accounts, key["secret"])
+    assert checked["ok"] and checked["project"]["id"] == default
+    assert check(accounts, grant_token(app))["project"]["id"] == default
+    accounts.record_usage(
+        {"organisation": organisation, "credential": checked["credential"], "class": "rest"}
+    )
+    assert run(accounts, "SELECT project_id FROM {usage_day}").scalar_one() == default
+
+
+def test_a_credential_cannot_point_at_another_organisations_project(accounts):
+    owner, organisation = person(accounts)
+    _, other = person(accounts, "other")
+    grant(accounts, organisation)
+    key = accounts.create_key(owner, organisation, kind="service", name="server")
+    elsewhere = default_project(accounts, other)
+    with pytest.raises(DBAPIError):
+        run(
+            accounts,
+            "UPDATE {api_key} SET project_id = :p WHERE key_id = :k",
+            p=elsewhere,
+            k=key["id"].removeprefix("key_"),
+        )
+    with pytest.raises(AccountError) as refused:
+        accounts.create_key(owner, organisation, kind="service", name="x", project_id=elsewhere)
+    assert refused.value.code == "not_found"
+
+
+def test_a_key_in_an_archived_project_is_refused_and_cannot_be_rotated(accounts):
+    owner, organisation = person(accounts)
+    grant(accounts, organisation)
+    production = add_project(accounts, organisation)
+    key = accounts.create_key(owner, organisation, kind="service", name="server", project_id=production)
+    assert check_key(accounts, key["secret"])["project"]["id"] == production
+
+    rotated = accounts.rotate_key(owner, organisation, key["id"], overlap_hours=1)
+    assert check_key(accounts, rotated["secret"])["project"]["id"] == production  # rotation keeps it
+
+    run(
+        accounts,
+        "UPDATE {project} SET state = 'archived', archived_at = now() WHERE id = :p",
+        p=production,
+    )
+    assert check_key(accounts, rotated["secret"])["code"] == "invalid_credentials"  # fails closed
+    with pytest.raises(AccountError) as refused:
+        accounts.rotate_key(owner, organisation, rotated["id"])
+    assert refused.value.code == "project_archived"
+    with pytest.raises(AccountError):
+        accounts.create_key(owner, organisation, kind="service", name="late", project_id=production)
+
+
+def test_deleting_an_organisation_archives_its_projects(accounts):
+    owner, organisation = person(accounts)
+    second = accounts.create_organisation(owner, "Second")
+    add_project(accounts, second)
+    accounts.delete_organisation(owner, second)
+    states = run(accounts, "SELECT state FROM {project} WHERE organisation_id = :o", o=second).scalars().all()
+    assert states == ["archived", "archived"]
+    assert (
+        run(accounts, "SELECT state FROM {project} WHERE organisation_id = :o", o=organisation).scalar_one()
+        == "active"
+    )
+
+
+def test_the_calling_key_names_its_project_and_exports_include_projects(accounts):
+    owner, organisation = person(accounts)
+    grant(accounts, organisation)
+    key = accounts.create_key(owner, organisation, kind="personal", name="laptop")
+    described = accounts.credential(organisation, key["id"])
+    assert described["project_id"] == default_project(accounts, organisation)
+    assert described["project_name"] == "Default"
+    app = accounts.create_grant(owner, organisation, resource="mcp", **CLAUDE)
+    assert accounts.credential(organisation, app)["project_name"] == "Default"
+
+    mine = privacy.export_person(accounts, owner)
+    assert mine["personal_keys"][0]["project_id"] == described["project_id"]
+    assert mine["connected_apps"][0]["project_id"] == described["project_id"]
+    theirs = privacy.export_organisation(accounts, owner, organisation)
+    assert [p["name"] for p in theirs["projects"]] == ["Default"]
+    assert theirs["keys"][0]["project_id"] == described["project_id"]
+
+
+@pytest.mark.fresh_migrations
+def test_migration_gives_every_organisation_a_default_and_fills_every_credential_and_usage_row(pg_engine):
+    migrate(pg_engine, "0062")
+    before = store_for(pg_engine)
+    owner, organisation = person(before)
+    grant(before, organisation)
+    # A key as the code before projects writes it: no project.
+    made = keys.generate()
+    key = {"id": made.public_id, "secret": made.secret}
+    with pg_engine.begin() as conn:
+        conn.execute(
+            text(
+                f"INSERT INTO {before.namespace.qualified(conn, 'accounts', 'api_key')} (key_id, kind,"
+                " organisation_id, created_by, name, secret_hash, last_four, expires_at)"
+                " VALUES (:k, 'service', :o, 'act_test', 'server', :h, :f, now() + interval '30 days')"
+            ),
+            {
+                "k": made.key_id,
+                "o": organisation,
+                "h": keys.secret_hash(made.secret, PEPPER),
+                "f": made.last_four,
+            },
+        )
+    app = before.create_grant(owner, organisation, resource="mcp", **CLAUDE)
+    deleted = before.create_organisation(owner, "Gone")
+    with pg_engine.begin() as conn:  # deleted as the code before projects did: softly
+        conn.execute(
+            text(
+                f"UPDATE {before.namespace.qualified(conn, 'accounts', 'organisation')}"
+                " SET state = 'deleted', deleted_at = now() WHERE id = :o"
+            ),
+            {"o": deleted},
+        )
+    with pg_engine.begin() as conn:
+        usage = before.namespace.qualified(conn, "accounts", "usage_day")
+        for credential in (
+            "key_" + key["id"].removeprefix("key_"),
+            app,
+            "key_" + "0" * 32,
+        ):  # the last: purged
+            conn.execute(
+                text(
+                    f"INSERT INTO {usage} (organisation_id, day, credential, class, requests)"
+                    " VALUES (:o, current_date, :c, 'rest', 1)"
+                ),
+                {"o": organisation, "c": credential},
+            )
+    migrate(pg_engine)
+    after = store_for(pg_engine)
+    default = default_project(after, organisation)
+    assert run(after, "SELECT DISTINCT project_id FROM {api_key}").scalars().all() == [default]
+    assert run(after, "SELECT DISTINCT project_id FROM {client_grant}").scalars().all() == [default]
+    assert run(after, "SELECT DISTINCT project_id FROM {usage_day}").scalars().all() == [default]
+    assert (
+        run(after, "SELECT state FROM {project} WHERE organisation_id = :o", o=deleted).scalar_one()
+        == "archived"
+    )
+    assert check_key(after, key["secret"])["project"]["id"] == default
+    assert ISSUER  # the grant still checks, through the same identity
+    assert check(after, grant_token(app))["ok"]
