@@ -206,14 +206,20 @@ class Ledger:
     def reserve(self, admission_id, nbytes, scopes, lease_seconds):
         if self.down:
             raise LedgerUnavailable("down")
-        [scope] = scopes
-        self.steps.append(("reserve", scope, nbytes))
-        used = self.spent.get(scope.key, 0) + sum(n for k, n in self.open.values() if k == scope.key)
-        if used + nbytes > scope.capacity:
-            wait = math.ceil((used + nbytes - scope.capacity) * 60 / scope.refill_per_minute)
-            return Reservation(False, blocked=(scope.key,), retry_after=wait)
+        # Every scope or none, as policy.reserve_bytes does; one scope's steps keep their old shape.
+        self.steps.append(("reserve", scopes[0] if len(scopes) == 1 else tuple(scopes), nbytes))
+        blocked, wait = [], 0
+        for scope in scopes:
+            used = self.spent.get(scope.key, 0) + sum(
+                n for r in self.open.values() for k, n in r if k == scope.key
+            )
+            if used + nbytes > scope.capacity:
+                blocked.append(scope.key)
+                wait = max(wait, math.ceil((used + nbytes - scope.capacity) * 60 / scope.refill_per_minute))
+        if blocked:
+            return Reservation(False, blocked=tuple(blocked), retry_after=wait)
         reservation = uuid4()
-        self.open[reservation] = (scope.key, nbytes)
+        self.open[reservation] = [(scope.key, nbytes) for scope in scopes]
         return Reservation(True, reservation)
 
     def begin_emission(self, reservation):
@@ -221,8 +227,8 @@ class Ledger:
         return True
 
     def settle(self, reservation, sent, receipt):
-        key, _ = self.open.pop(reservation)
-        self.spent[key] = self.spent.get(key, 0) + sent
+        for key, _ in self.open.pop(reservation):
+            self.spent[key] = self.spent.get(key, 0) + sent
         self.steps.append(("settle", sent, receipt))
 
     def release(self, reservation):
@@ -298,13 +304,14 @@ def test_the_second_check_stops_a_response_when_access_changed_during_the_reques
 class Admission:
     """api.admission.AdmissionStore's two calls: admitted with what is left of each bucket, or refused."""
 
-    def __init__(self, remaining=None):
-        self.remaining, self.requests, self.released = remaining, [], []
+    def __init__(self, remaining=None, blocked=None):
+        self.remaining, self.requests, self.released, self.blocked = remaining, [], [], blocked
 
     def admit(self, request):
         self.requests.append(request)
         if self.remaining is None:
-            return {"admitted": False, "blocked": [request["buckets"][0]["key"]], "retry_after": 7}
+            blocked = self.blocked or [request["buckets"][0]["key"]]
+            return {"admitted": False, "blocked": blocked, "retry_after": 7}
         return {
             "admitted": True,
             "lease_id": "lease-1",
@@ -766,3 +773,95 @@ def test_jsonrpc_429_messages_and_rpc_id_echoing_across_all_rate_limit_paths():
     s_body = json.loads(singular.body)
     assert s_body["id"] is None
     assert "Retry after 1 second." in s_body["error"]["message"]
+
+
+# ---------- a project's own caps (projects plan, phase 6) ----------
+PROJECT = "prj_" + "1" * 26
+
+
+def capped(caps, allowance=None):
+    allowance = allowance or {
+        "requests_per_minute": 600,
+        "burst": 100,
+        "concurrency": 10,
+        "bytes_per_day": 1000,
+    }
+    return {
+        **OK,
+        "tier": {**OK["tier"], "allowance": allowance},
+        "project": {"id": PROJECT, "caps": caps, "restrictions": {}},
+    }
+
+
+def test_a_project_without_caps_is_admitted_on_the_organisations_limits_alone():
+    admission = Admission(remaining=5)
+    headers = {"Authorization": f"Bearer {keys.generate().secret}"}
+    answer = gate(lambda r: capped({}), admission=admission).get("/api/v1/sources", headers=headers)
+    assert answer.status_code == 200 and answer.headers["ratelimit-policy"] == '"organisation";q=100;w=10'
+    [asked] = admission.requests
+    assert [b["key"] for b in asked["buckets"]] == ["org:00000000000000000000000000"]
+    assert [c["key"] for c in asked["concurrency"]][0] == "org:00000000000000000000000000"
+    assert {c["key"]: c["limit"] for c in asked["concurrency"]}["key:" + "a" * 32] == 5
+
+
+def test_a_projects_caps_add_its_own_bucket_and_headers_beside_the_organisations():
+    admission = Admission(remaining=3)
+    headers = {"Authorization": f"Bearer {keys.generate().secret}"}
+    # A rate above the plan's is the plan's; with no burst of its own, its burst is the smaller of the
+    # plan's and its rate.
+    answer = gate(lambda r: capped({"requests_per_minute": 30, "concurrency": 4}), admission=admission).get(
+        "/api/v1/sources", headers=headers
+    )
+    assert answer.status_code == 200
+    assert answer.headers["ratelimit-policy"] == '"organisation";q=100;w=10, "project";q=30;w=60'
+    assert answer.headers["ratelimit"] == '"organisation";r=3;t=1, "project";r=3;t=1'
+    [asked] = admission.requests
+    assert asked["buckets"][1] == {"key": "prj:" + "1" * 26, "capacity": 30, "refill_per_minute": 30}
+    limits = {c["key"]: c["limit"] for c in asked["concurrency"]}
+    assert limits["prj:" + "1" * 26] == 4 and limits["key:" + "a" * 32] == 2  # half the smaller
+    above = Admission(remaining=1)
+    gate(lambda r: capped({"requests_per_minute": 9000, "burst": 5000}), admission=above).get(
+        "/api/v1/sources", headers=headers
+    )
+    assert above.requests[0]["buckets"][1]["capacity"] == 100  # the plan's
+    assert above.requests[0]["buckets"][1]["refill_per_minute"] == 600
+
+
+def test_a_refusal_by_the_projects_own_limit_says_so_and_names_the_project():
+    headers = {"Authorization": f"Bearer {keys.generate().secret}"}
+    usage = []
+    refused = gate(
+        lambda r: capped({"requests_per_minute": 30}),
+        usage=usage,
+        admission=Admission(blocked=["prj:" + "1" * 26]),
+    ).get("/api/v1/sources", headers=headers)
+    body = refused.json()
+    assert refused.status_code == 429 and body["code"] == "rate_limited"
+    assert body["limit"] == "project" and body["project_id"] == PROJECT and "project" in body["detail"]
+    assert usage[-1]["refusal"] == "rate_limited"
+    both = gate(
+        lambda r: capped({"requests_per_minute": 30}),
+        admission=Admission(blocked=["org:00000000000000000000000000", "prj:" + "1" * 26]),
+    ).get("/api/v1/sources", headers=headers)
+    assert (
+        "limit" not in both.json()
+        and both.json()["detail"] == "Too many requests. Wait for the time in Retry-After."
+    )
+
+
+def test_a_projects_data_a_day_is_a_second_scope_and_its_refusal_names_the_project():
+    ledger = Ledger()
+    headers = {"Authorization": f"Bearer {keys.generate().secret}"}
+    client = gate(lambda r: capped({"bytes_per_day": 150}), ledger=ledger)
+    assert client.get("/api/v1/sources", headers=headers).status_code == 200
+    _, scopes, _ = ledger.steps[0]
+    assert [(s.key, s.capacity) for s in scopes] == [
+        ("org:00000000000000000000000000", 1000),
+        ("prj:" + "1" * 26, 150),
+    ]
+    while (answer := client.get("/api/v1/sources", headers=headers)).status_code == 200:
+        pass
+    body = answer.json()
+    assert answer.status_code == 429 and body["limit"] == "project" and body["project_id"] == PROJECT
+    assert "project" in body["detail"] and "data a day" in body["detail"]
+    assert ledger.spent["prj:" + "1" * 26] <= 150 and not ledger.open

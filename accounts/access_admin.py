@@ -201,7 +201,7 @@ class AccessAdmin:
             # Projects (projects plan, phase 4), the default first, with their working keys and apps.
             projects = self._rows(
                 conn,
-                "SELECT p.id, p.name, p.is_default, p.state, p.created_at, p.archived_at,"
+                "SELECT p.id, p.name, p.is_default, p.state, p.created_at, p.archived_at, p.caps,"
                 f" (SELECT count(*) FROM {self._t(conn, 'api_key')} k WHERE k.project_id = p.id"
                 " AND k.revoked_at IS NULL AND k.expires_at > statement_timestamp()) AS keys,"
                 f" (SELECT count(*) FROM {self._t(conn, 'client_grant')} g WHERE g.project_id = p.id"

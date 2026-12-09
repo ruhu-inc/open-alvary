@@ -954,6 +954,28 @@ def create_console_app(
         )
         return Response(status_code=204)
 
+    @app.put("/api/v1/organisations/{organisation_id}/projects/{project_id}/limits")
+    def set_project_limits(
+        request: Request, organisation_id: str, project_id: str, sent: object = Depends(json_sent)
+    ):
+        # Limits only narrow what the plan allows, but they can stop production: as members, a recent
+        # sign-in, and the second factor where it is needed.
+        session = guard(request, write=True)
+        data = body(sent)
+        if set(data) - {"caps", "revision"} or "caps" not in data:
+            raise AccountError("invalid_input", 400, "Send the project's limits as caps, with its revision.")
+        fresh(session, second_factor=needs_second_factor(session["person_id"], organisation_id, project_id))
+        return {
+            "limits": accounts.set_project_limits(
+                session["person_id"],
+                organisation_id,
+                project_id,
+                revision_of(data),
+                data["caps"],
+                context(request),
+            )
+        }
+
     @app.post("/api/v1/organisations/{organisation_id}/projects/{project_id}/archive")
     def archive_project(
         request: Request, organisation_id: str, project_id: str, sent: object = Depends(json_sent)

@@ -82,7 +82,7 @@ export const CODES: [number, string, string][] = [
   [
     429,
     "rate_limited",
-    "An allowance is used up for now: requests a minute, requests at once, or data a day. Retry-After says when to try again. Outside a paid plan's jurisdictions, requests run at the Starter rate.",
+    "An allowance is used up for now: requests a minute, requests at once, or data a day, the organisation's or the key's project's own (then the body has \"limit\": \"project\" and its project_id). Retry-After says when to try again. Outside a paid plan's jurisdictions, requests run at the Starter rate.",
   ],
   [
     503,

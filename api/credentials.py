@@ -38,7 +38,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from fastapi.responses import JSONResponse
 
-from accounts import keys
+from accounts import keys, limits
 from api.admission import AdmissionStore, AdmissionUnavailable, client_address, network_group, pseudonym
 from api.bodylimit import TooLarge as BodyTooLarge
 from api.bodylimit import mcp_too_large_response
@@ -90,6 +90,10 @@ DETAIL = {
     "rate_limited": "Too many requests. Wait for the time in Retry-After.",
     "bytes_per_day": "Your organisation's data a day is used up for now. Wait for the time in Retry-After, "
     "or keep a local copy and refresh it from the change feed.",
+    # A project's own caps (projects plan, phase 6); the refusal names the project by its id.
+    "project_rate": "Too many requests for this key's project: its own limit, set in the console, is reached.",
+    "project_bytes_per_day": "This key's project has used up its own data a day for now (a limit set in the "
+    "console). Wait for the time in Retry-After, or keep a local copy and refresh it from the change feed.",
     "temporarily_unavailable": "Access cannot be checked right now. Try again shortly.",
     "credential_not_accepted": "Send the key in the Authorization header, never in the address.",
     "unavailable": "There is no such record, or it is not public.",
@@ -151,10 +155,12 @@ def jsonrpc_problem(
     challenge: str | None = None,
     retry_after: int | None = None,
     rpc_id: str | int | None = None,
+    extra: dict | None = None,
 ) -> JSONResponse:
     status = STATUS[code]
     safe_id = rpc_id if isinstance(rpc_id, (str, int)) and not isinstance(rpc_id, bool) else None
     data = {
+        **(extra or {}),
         "code": code,
         "retryable": status in (429, 503),
         "request_id": request_id,
@@ -601,22 +607,34 @@ class CredentialGate:
             )(scope, receive, send)
         lease = None
         stamped = [(b"x-request-id", request_id.encode())]
+        plan = limits.Plan.of((result.get("tier") or {}).get("allowance"))
+        # The credential's project and its own caps, narrowed by the plan (projects plan, phase 6).
+        project = result.get("project") or {}
+        project_id = project.get("id")
+        capped = limits.effective(plan, project.get("caps")) if project_id else limits.effective(plan, None)
+        project_key = "prj:" + project_id.removeprefix("prj_") if project_id else None
         if self.admission is not None:
-            allowance = result["tier"].get("allowance") or {}
-            rate = max(1, int(allowance.get("requests_per_minute", 60)))
-            burst = max(1, int(allowance.get("burst", rate)))
-            concurrency = max(1, int(allowance.get("concurrency", 8)))
+            rate, burst, concurrency = plan.rate, plan.burst, plan.concurrency
             credential_key = (
                 credential.replace("key_", "key:", 1)
                 if credential.startswith("key_")
                 else ("grant:" + credential.removeprefix("grt_"))
             )
             bucket_key = "org:" + organisation.removeprefix("org_")
+            buckets = [{"key": bucket_key, "capacity": burst, "refill_per_minute": rate}]
+            gates = [{"key": bucket_key, "limit": concurrency}]
+            if capped.admits:
+                buckets.append(
+                    {"key": project_key, "capacity": capped.burst, "refill_per_minute": capped.rate}
+                )
+            if capped.concurrency is not None:
+                gates.append({"key": project_key, "limit": capped.concurrency})
+            own = min(concurrency, capped.concurrency or concurrency)
             admit = {
-                "buckets": [{"key": bucket_key, "capacity": burst, "refill_per_minute": rate}],
-                "concurrency": [
-                    {"key": bucket_key, "limit": concurrency},
-                    {"key": credential_key, "limit": max(1, math.ceil(concurrency / 2))},
+                "buckets": buckets,
+                "concurrency": gates
+                + [
+                    {"key": credential_key, "limit": max(1, math.ceil(own / 2))},
                     {"key": "global:api", "limit": self.config.global_concurrency},
                 ],
                 "lease_seconds": self.config.lease_seconds,
@@ -627,19 +645,40 @@ class CredentialGate:
                 return await self._refuse("temporarily_unavailable", request_id)(scope, receive, send)
             if not decision["admitted"]:
                 await self._count({**usage, "refusal": "rate_limited"})
+                # Only the project's limit refused: say so, naming the project by its id.
+                blocked = {str(b) for b in decision.get("blocked") or ()}
+                own_only = project_key is not None and blocked and blocked <= {project_key}
                 return await self._refuse(
-                    "rate_limited", request_id, retry_after=int(decision["retry_after"])
+                    "rate_limited",
+                    request_id,
+                    retry_after=int(decision["retry_after"]),
+                    **(
+                        {
+                            "detail": DETAIL["project_rate"],
+                            "extra": {"limit": "project", "project_id": project_id},
+                        }
+                        if own_only
+                        else {}
+                    ),
                 )(scope, receive, send)
             lease = decision["lease_id"]
             # The organisation's request allowance, as the website's data path states its own
-            # (api.admission): the burst over the time it takes to refill, and what is left of it now.
-            bucket = (decision.get("buckets") or {}).get(bucket_key)
-            if bucket is not None:
-                window = math.ceil(60 * burst / rate)
-                left, reset = int(bucket["remaining"]), int(bucket["reset"])
+            # (api.admission): the burst over the time it takes to refill, and what is left of it now;
+            # and the project's beside it, when it caps its rate.
+            policies, states = [], []
+            for name, key, size, refill in (
+                ("organisation", bucket_key, burst, rate),
+                ("project", project_key if capped.admits else None, capped.burst, capped.rate),
+            ):
+                bucket = (decision.get("buckets") or {}).get(key) if key else None
+                if bucket is not None:
+                    window = math.ceil(60 * size / refill)
+                    policies.append(f'"{name}";q={size};w={window}')
+                    states.append(f'"{name}";r={int(bucket["remaining"])};t={int(bucket["reset"])}')
+            if policies:
                 stamped += [
-                    (b"ratelimit-policy", f'"organisation";q={burst};w={window}'.encode()),
-                    (b"ratelimit", f'"organisation";r={left};t={reset}'.encode()),
+                    (b"ratelimit-policy", ", ".join(policies).encode()),
+                    (b"ratelimit", ", ".join(states).encode()),
                 ]
         scope["state"]["access"] = {
             "organisation": organisation,
@@ -658,13 +697,18 @@ class CredentialGate:
             ),
         }
         sent = {"bytes": 0, "refused": None, "status": 0, "reservation": None, "reserved": 0}
-        daily = int(((result.get("tier") or {}).get("allowance") or {}).get("bytes_per_day") or 0)
-        # A tier without bytes_per_day has no data a day to enforce; every published tier has one.
-        bytes_scope = (
-            Scope("org:" + organisation.removeprefix("org_"), daily, daily / DAY_MINUTES)
-            if self.ledger is not None and daily > 0
-            else None
-        )
+        daily = plan.bytes_per_day
+        # A tier without bytes_per_day has no data a day to enforce; every published tier has one. A
+        # project that caps its own adds a second scope (projects plan, phase 6).
+        bytes_scopes = []
+        if self.ledger is not None:
+            if daily > 0:
+                bytes_scopes.append(
+                    Scope("org:" + organisation.removeprefix("org_"), daily, daily / DAY_MINUTES)
+                )
+            if capped.bytes_per_day:
+                project_daily = capped.bytes_per_day
+                bytes_scopes.append(Scope(project_key, project_daily, project_daily / DAY_MINUTES))
 
         async def refuse_inside(code: str, **kwargs):
             sent["refused"] = code
@@ -679,20 +723,26 @@ class CredentialGate:
             """Reserve the response's bytes before its first byte; False when it was refused instead."""
             amount = _length(message)
             amount = MAX_SINGLE_RESPONSE_BYTES if amount is None else amount
-            if bytes_scope is None or amount == 0:
+            if not bytes_scopes or amount == 0:
                 return True
             try:
                 held = await to_thread.run_sync(
-                    lambda: self.ledger.reserve(
-                        uuid.uuid4(), amount, [bytes_scope], self.config.lease_seconds
-                    )
+                    lambda: self.ledger.reserve(uuid.uuid4(), amount, bytes_scopes, self.config.lease_seconds)
                 )
             except (LedgerUnavailable, LedgerConflict):
                 await refuse_inside("temporarily_unavailable")
                 return False
             if not held.reserved:
                 retry = max(1, int(held.retry_after or 1))
-                await refuse_inside("rate_limited", retry_after=retry, detail=DETAIL["bytes_per_day"])
+                if project_key is not None and set(held.blocked) == {project_key}:
+                    await refuse_inside(
+                        "rate_limited",
+                        retry_after=retry,
+                        detail=DETAIL["project_bytes_per_day"],
+                        extra={"limit": "project", "project_id": project_id},
+                    )
+                else:
+                    await refuse_inside("rate_limited", retry_after=retry, detail=DETAIL["bytes_per_day"])
                 return False
             sent["reservation"], sent["reserved"] = held.reservation_id, amount
             try:

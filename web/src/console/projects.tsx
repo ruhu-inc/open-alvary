@@ -19,7 +19,25 @@ export type Project = {
   apps: number;
   // This person's role in it (projects plan, phase 5).
   role: "project_admin" | "developer" | "viewer";
+  // Its own caps, and each limit as it applies now (phase 6).
+  caps: Partial<Record<Limit, number>>;
+  limits: Record<Limit, { value: number | null; from: "project" | "plan" | null; plan?: number | null }>;
 };
+
+type Limit = "requests_per_minute" | "burst" | "concurrency" | "bytes_per_day";
+const LIMITS: { name: Limit; label: string; help: string; unit?: "MB" }[] = [
+  { name: "requests_per_minute", label: "Requests a minute", help: "Refilled evenly through each minute" },
+  { name: "burst", label: "Burst", help: "Requests that can arrive at once before the rate applies" },
+  { name: "concurrency", label: "Requests at once", help: "Requests in progress at the same time" },
+  { name: "bytes_per_day", label: "Data a day", help: "Data sent back, refilled evenly through the day", unit: "MB" },
+];
+const MB = 1_000_000;
+
+function limitText(name: Limit, value: number | null | undefined): string {
+  if (value == null) return "No limit";
+  if (name === "bytes_per_day") return `${number(Math.round((value / MB) * 10) / 10)} MB`;
+  return number(value);
+}
 
 export const PROJECT_ROLE_NAMES: Record<string, string> = {
   project_admin: "Project admin",
@@ -202,6 +220,7 @@ export function ProjectsPage({
 }) {
   const [creating, setCreating] = useState(false);
   const [renaming, setRenaming] = useState<Project | null>(null);
+  const [limiting, setLimiting] = useState<Project | null>(null);
   const [archiving, setArchiving] = useState<Project | null>(null);
   const [showArchived, setShowArchived] = useState(false);
   const [members, setMembers] = useState<Project | null>(null);
@@ -273,6 +292,11 @@ export function ProjectsPage({
                         Members
                       </button>
                     ) : null}
+                    {p.state === "active" ? (
+                      <button className="link" type="button" onClick={() => setLimiting(p)}>
+                        Limits
+                      </button>
+                    ) : null}
                     {p.role === "project_admin" && p.state === "active" ? (
                       <button className="link" type="button" onClick={() => setRenaming(p)}>
                         Rename
@@ -320,6 +344,17 @@ export function ProjectsPage({
             setCreating(false);
             reload();
             onOpen(made.id);
+          }}
+        />
+      ) : null}
+      {limiting ? (
+        <LimitsDialog
+          org={org}
+          project={limiting}
+          onClose={() => setLimiting(null)}
+          onSaved={() => {
+            setLimiting(null);
+            reload();
           }}
         />
       ) : null}
@@ -633,5 +668,143 @@ function MembersDialog({ org, project, onClose }: { org: Organisation; project: 
         </button>
       </div>
     </Dialog>
+  );
+}
+
+// A project's own limits: ceilings under the plan's, never reservations. Its admins set them; everyone in
+// it sees what applies. An empty field leaves the plan's.
+function LimitsDialog({
+  org,
+  project,
+  onClose,
+  onSaved,
+}: {
+  org: Organisation;
+  project: Project;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const admin = project.role === "project_admin";
+  const [values, setValues] = useState<Record<Limit, string>>(() => {
+    const start = {} as Record<Limit, string>;
+    for (const { name, unit } of LIMITS) {
+      const own = project.caps?.[name];
+      start[name] = own == null ? "" : String(unit === "MB" ? own / MB : own);
+    }
+    return start;
+  });
+  const [error, setError] = useState<unknown>(null);
+  const [busy, setBusy] = useState(false);
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    const caps: Partial<Record<Limit, number>> = {};
+    for (const { name, unit } of LIMITS) {
+      const typed = values[name].trim().replace(/,/g, "");
+      if (!typed) continue;
+      const own = project.caps?.[name];
+      const sent = unit === "MB" ? Math.round(Number(typed) * MB) : Number(typed);
+      // A value left as it was is sent exactly as stored, even one above a lowered plan.
+      caps[name] = own != null && unit === "MB" && String(own / MB) === typed ? own : sent;
+    }
+    try {
+      await api(`/organisations/${org.id}/projects/${project.id}/limits`, {
+        method: "PUT",
+        body: { caps, revision: project.revision },
+      });
+      onSaved();
+    } catch (e) {
+      setError(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Dialog title={`Limits of ${project.name}`} onClose={onClose}>
+      <form className="form" onSubmit={submit}>
+        <p className="fine">
+          A project's limits apply as well as the organisation's, never instead of them, and can't be higher than the
+          plan's. Every project's limits together may add up to more than the plan.
+        </p>
+        {LIMITS.map(({ name, label, help, unit }) => {
+          const now = project.limits?.[name];
+          return (
+            <div className="field" key={name}>
+              <label htmlFor={`limit-${name}`}>
+                {label}
+                {unit ? ` (${unit})` : ""}
+              </label>
+              <input
+                id={`limit-${name}`}
+                type="text"
+                inputMode="decimal"
+                disabled={!admin}
+                value={values[name]}
+                placeholder={now?.plan != null ? `Plan: ${limitText(name, now.plan)}` : "No limit"}
+                onChange={(e) => setValues({ ...values, [name]: e.target.value })}
+              />
+              <small>
+                {help}. Applies now: {limitText(name, now?.value)}
+                {now?.from === "plan" ? " (the plan's)" : now?.from === "project" ? " (this project's)" : ""}.
+              </small>
+            </div>
+          );
+        })}
+        {!admin ? <p className="fine">The project's admins change its limits.</p> : null}
+        <Problem error={error} />
+        <div className="dialog-actions">
+          <button className="btn secondary" type="button" onClick={onClose}>
+            {admin ? "Cancel" : "Close"}
+          </button>
+          {admin ? (
+            <button className="btn" type="submit" disabled={busy}>
+              {busy ? "Saving…" : "Save limits"}
+            </button>
+          ) : null}
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+// On Plan and limits: the projects with limits of their own, under the plan's (phase 6).
+export function ProjectLimits({ projects }: { projects: Project[] }) {
+  const limited = projects.filter((p) => p.state === "active" && Object.keys(p.caps ?? {}).length > 0);
+  if (!limited.length) return null;
+  return (
+    <div className="card">
+      <h2>Project limits</h2>
+      <p className="fine">
+        These projects have limits of their own, which apply as well as the plan's. Change them under Projects.
+      </p>
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Project</th>
+              {LIMITS.map((l) => (
+                <th scope="col" key={l.name}>
+                  {l.label}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {limited.map((p) => (
+              <tr key={p.id}>
+                <td data-label="Project">{p.name}</td>
+                {LIMITS.map((l) => (
+                  <td data-label={l.label} key={l.name}>
+                    {limitText(l.name, p.limits?.[l.name]?.value)}
+                    {p.limits?.[l.name]?.from === "plan" ? <small>The plan's</small> : null}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
   );
 }

@@ -17,7 +17,7 @@ from sqlalchemy import text
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import DBAPIError
 
-from accounts import keys, policies, roles
+from accounts import keys, limits, policies, roles
 from accounts.ids import new_id, valid
 from rights.database import PolicyNamespace
 
@@ -1914,7 +1914,7 @@ class Accounts:
         row = (
             conn.execute(
                 text(
-                    f"SELECT id, name, is_default, state, revision FROM {self._t(conn, 'project')}"
+                    f"SELECT id, name, is_default, state, revision, caps FROM {self._t(conn, 'project')}"
                     " WHERE id = :p AND organisation_id = :o" + (" FOR UPDATE" if lock else "")
                 ),
                 {"p": project_id, "o": organisation_id},
@@ -1981,7 +1981,7 @@ class Accounts:
             mine = self._project_roles(conn, membership, organisation_id)
             rows = conn.execute(
                 text(
-                    "SELECT p.id, p.name, p.is_default, p.state, p.revision, p.created_at, p.archived_at,"
+                    "SELECT p.id, p.name, p.is_default, p.state, p.revision, p.created_at, p.archived_at, p.caps,"
                     f" (SELECT count(*) FROM {self._t(conn, 'api_key')} k WHERE k.project_id = p.id"
                     " AND k.revoked_at IS NULL AND k.expires_at > statement_timestamp()) AS keys,"
                     f" (SELECT count(*) FROM {self._t(conn, 'client_grant')} g WHERE g.project_id = p.id"
@@ -1991,7 +1991,98 @@ class Accounts:
                 ),
                 {"o": organisation_id, "mine": list(mine)},
             )
-            return [dict(r) | {"role": mine[r["id"]]} for r in rows.mappings()]
+            plan = self._plan_limits(conn, organisation_id)
+            return [
+                dict(r)
+                | {
+                    "role": mine[r["id"]],
+                    "caps": limits.stored(r["caps"]),
+                    # What applies now: the project's caps narrowed by the plan (projects plan, phase 6).
+                    "limits": self._limits_view(plan, r["caps"]),
+                }
+                for r in rows.mappings()
+            ]
+
+    def _plan_limits(self, conn, organisation_id: str) -> limits.Plan | None:
+        """The organisation's plan limits; None without access (nothing is admitted then)."""
+        access = self.access(organisation_id, conn) or {}
+        if access.get("state") != "active" or not access.get("tier"):
+            return None
+        return limits.Plan.of(access["tier"].get("allowance"))
+
+    @staticmethod
+    def _limits_view(plan: limits.Plan | None, caps) -> dict:
+        """Each limit as it applies to the project now: its own cap where that is lower than the plan,
+        else the plan's (``from``: which), or None where neither sets one."""
+        stored = limits.stored(caps)
+        if plan is None:
+            return {
+                name: {"value": stored.get(name), "from": "project" if name in stored else None}
+                for name in limits.CAPS
+            }
+        now = limits.effective(plan, stored)
+        values = {
+            "requests_per_minute": now.rate,
+            "burst": now.burst,
+            "concurrency": now.concurrency,
+            "bytes_per_day": now.bytes_per_day,
+        }
+        view = {}
+        for name in limits.CAPS:
+            ceiling = plan.ceiling(name)
+            own = values[name]
+            if own is not None and (ceiling is None or own < ceiling):
+                view[name] = {"value": own, "from": "project", "plan": ceiling}
+            else:
+                view[name] = {"value": ceiling, "from": "plan" if ceiling else None, "plan": ceiling}
+        return view
+
+    def set_project_limits(
+        self, person_id: str, organisation_id: str, project_id: str, revision: int, caps, context=None
+    ) -> dict:
+        """The project's admins set its own caps: requests a minute, burst, requests at once and data a
+        day, each up to the plan's; none leaves the organisation's alone. Ceilings, never reservations:
+        the organisation's limits always apply too. The default project can have them as well."""
+        with self.engine.begin() as conn:
+            membership = self._membership(conn, person_id, organisation_id, lock=True)
+            self._project_require(conn, membership, organisation_id, project_id, "project.limits")
+            project = self._project_row(conn, organisation_id, project_id, lock=True)
+            if project["state"] != "active":
+                raise AccountError("project_archived", 409, "This project is archived and can't be changed.")
+            if project["revision"] != revision:
+                raise AccountError(
+                    "revision_conflict", 409, "Someone else changed this. Reload and try again."
+                )
+            plan = self._plan_limits(conn, organisation_id)
+            before = limits.stored(project["caps"])
+            try:
+                if not isinstance(caps, dict):
+                    raise ValueError("Send the limits as an object.")
+                # A cap left above a lowered plan stays as it is when it is sent back unchanged.
+                kept = {n: v for n, v in caps.items() if v is not None and before.get(n) == v}
+                after = limits.check({n: v for n, v in caps.items() if n not in kept}, plan)
+                after.update(kept)
+            except ValueError as error:
+                raise AccountError("invalid_input", 400, str(error)) from None
+            if after == before:
+                return self._limits_view(plan, after)
+            conn.execute(
+                text(
+                    f"UPDATE {self._t(conn, 'project')} SET caps = CAST(:c AS jsonb), revision = revision + 1"
+                    " WHERE id = :p AND organisation_id = :o"
+                ),
+                {"c": json.dumps(after), "p": project_id, "o": organisation_id},
+            )
+            self._audit(
+                conn,
+                self._actor(conn, person_id),
+                "project.limits_changed",
+                organisation=organisation_id,
+                target=("project", project_id),
+                summary={"from": before, "to": after},
+                context=context,
+            )
+            return self._limits_view(plan, after)
 
     def create_project(self, person_id: str, organisation_id: str, name, context=None) -> str:
         """Owners and admins. A new project is empty: keys and apps are made in it, never moved to it."""

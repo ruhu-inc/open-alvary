@@ -44,6 +44,7 @@ Projects divide an organisation's keys, connected apps and usage, for example on
   - **Viewer**: sees the project's keys (never their secrets) and usage.
 
   Someone who isn't in a project doesn't see it, and their keys and apps there stop working. Removing someone from a project, or making them its viewer, revokes their own keys and apps in it; its shared keys stay. If an admin of the organisation becomes a developer, their keys in projects they weren't added to pause, and work again if they're added.
+- **Limits.** A project's admins can give it limits of its own under **Limits**: requests a minute, burst, requests at once and data a day. Each is at most the plan's, and they apply as well as the organisation's, never instead: every project's limits may add up to more than the plan. The default project can have them too. A refusal by a project's own limit says so ([`rate_limited`](/docs/errors#rate_limited) with `"limit": "project"`), and the [rate-limit headers](/docs/plans#pace-yourself) show it. If the plan is lowered below a project's limit, the plan's applies.
 - **Archiving** a project stops all its keys and connected apps at their next request. Their usage stays in your reports. An archived project can't be used again, and the default project can't be archived (rename it instead). Archiving asks for a sign-in within the last 10 minutes, and a second factor where one is needed.
 
 ### Keeping keys safe

@@ -72,6 +72,7 @@ PROJECT_ALLOWED = {
     "usage.read": IN_PROJECT,
     "key.read": IN_PROJECT,  # the project's keys, never their secrets
     "project.rename": PROJECT_ADMINS,
+    "project.limits": PROJECT_ADMINS,
     "project.member": PROJECT_ADMINS,
     "key.personal": PROJECT_BUILDERS,
     "key.service": PROJECT_ADMINS,

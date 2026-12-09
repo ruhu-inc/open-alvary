@@ -31,6 +31,8 @@ RateLimit-Policy: "organisation";q=100;w=10
 RateLimit: "organisation";r=87;t=2
 ```
 
+If the key's project has a rate limit of its own (set under [Projects](/docs/authentication#projects)), a `"project"` item follows the organisation's in both headers, for example `RateLimit: "organisation";r=87;t=2, "project";r=12;t=9`. Both apply: slow down when either gets low.
+
 `RateLimit-Policy` gives your plan's burst (`q`, in requests) and how many seconds it takes to refill from empty (`w`). `RateLimit` gives the requests left now (`r`) and the seconds until the burst is full again (`t`). When `r` gets low, slow down rather than wait for a `429`. The headers count requests only: requests at once, data a day and the Starter rate outside your plan's jurisdictions aren't in them. They follow the IETF draft [RateLimit header fields for HTTP](https://datatracker.ietf.org/doc/draft-ietf-httpapi-ratelimit-headers/).
 
 ## When you reach a limit
@@ -42,6 +44,8 @@ HTTP/1.1 429 Too Many Requests
 Retry-After: 12
 Content-Type: application/problem+json
 ```
+
+When it was the key's project's own limit that refused, the body says so with `"limit": "project"` and the project's ID (`project_id`); the organisation's allowance may still have room for keys in other projects.
 
 Wait that long, then try again. A `503` with `Retry-After` ([`temporarily_unavailable`](/docs/errors#temporarily_unavailable) or [`capacity_exhausted`](/docs/errors#capacity_exhausted)) is handled the same way. For example:
 

@@ -45,7 +45,15 @@ def run(accounts, statement, **params):
     with accounts.engine.begin() as conn:
         names = {
             k: accounts.namespace.qualified(conn, "accounts", k)
-            for k in ("project", "api_key", "client_grant", "usage_day", "organisation", "membership")
+            for k in (
+                "project",
+                "api_key",
+                "client_grant",
+                "usage_day",
+                "organisation",
+                "membership",
+                "audit_event",
+            )
         }
         return conn.execute(text(statement.format(**names)), params)
 
@@ -475,3 +483,101 @@ def test_an_admin_lowered_to_developer_is_paused_in_projects_they_were_not_added
     assert run(accounts, "SELECT revoked_reason FROM {api_key} WHERE name = 'admin''s'").scalar_one() == (
         "member_left"
     )
+
+
+# ---------- phase 6: a project's own limits ----------
+def test_a_projects_admins_set_its_limits_up_to_the_plans_and_the_key_check_returns_them(accounts):
+    owner, organisation = person(accounts)
+    grant(accounts, organisation)  # TIER: 120 a minute, burst 60, 8 at once, 1 GB a day
+    production = accounts.create_project(owner, organisation, "Production")
+    dev, dev_member = join(accounts, owner, organisation, "dev", "developer")
+    lead, lead_member = join(accounts, owner, organisation, "lead", "developer")
+    accounts.set_project_member(owner, organisation, production, dev_member, "developer")
+    accounts.set_project_member(owner, organisation, production, lead_member, "project_admin")
+
+    def revision():
+        return next(p for p in accounts.list_projects(owner, organisation) if p["id"] == production)[
+            "revision"
+        ]
+
+    view = accounts.set_project_limits(
+        lead, organisation, production, revision(), {"requests_per_minute": 100, "bytes_per_day": 1_000_000}
+    )
+    assert view["requests_per_minute"] == {"value": 100, "from": "project", "plan": 120}
+    assert view["burst"] == {
+        "value": 60,
+        "from": "plan",
+        "plan": 60,
+    }  # the smaller of the plan's and the rate
+    assert view["concurrency"] == {"value": 8, "from": "plan", "plan": 8}
+    listed = next(p for p in accounts.list_projects(dev, organisation) if p["id"] == production)
+    assert listed["caps"] == {"requests_per_minute": 100, "bytes_per_day": 1_000_000}
+    assert listed["limits"] == view
+
+    for caps, message in (
+        ({"requests_per_minute": 5000}, "at most the plan's 120"),
+        ({"burst": 0}, "at least 1"),
+        ({"burst": 1.5}, "at least 1"),
+        ({"speed": 3}, "Unknown limit"),
+    ):
+        with pytest.raises(AccountError) as wrong:
+            accounts.set_project_limits(lead, organisation, production, revision(), caps)
+        assert wrong.value.code == "invalid_input" and message in wrong.value.message
+    with pytest.raises(AccountError) as stale:
+        accounts.set_project_limits(lead, organisation, production, revision() - 1, {})
+    assert stale.value.code == "revision_conflict"
+    with pytest.raises(AccountError) as developer:
+        accounts.set_project_limits(dev, organisation, production, revision(), {})
+    assert developer.value.code == "role_forbidden"
+
+    key = accounts.create_key(dev, organisation, kind="personal", name="dev", project_id=production)
+    project = check_key(accounts, key["secret"])["project"]
+    assert project["id"] == production and project["caps"] == {
+        "requests_per_minute": 100,
+        "bytes_per_day": 1_000_000,
+    }
+
+    # The default project can have limits too; clearing them sends an empty object.
+    default = default_project(accounts, organisation)
+    default_revision = next(p for p in accounts.list_projects(owner, organisation) if p["is_default"])[
+        "revision"
+    ]
+    accounts.set_project_limits(owner, organisation, default, default_revision, {"concurrency": 3})
+    accounts.set_project_limits(owner, organisation, production, revision(), {})
+    assert next(p for p in accounts.list_projects(owner, organisation) if p["id"] == production)["caps"] == {}
+    actions = (
+        run(
+            accounts,
+            "SELECT action FROM {audit_event} WHERE action = 'project.limits_changed' ORDER BY at",
+        )
+        .scalars()
+        .all()
+    )
+    assert actions == ["project.limits_changed"] * 3
+
+
+def test_a_cap_left_above_a_lowered_plan_stays_stored_and_the_plan_applies(accounts):
+    owner, organisation = person(accounts)
+    grant(accounts, organisation)
+    production = accounts.create_project(owner, organisation, "Production")
+    revision = next(p for p in accounts.list_projects(owner, organisation) if p["id"] == production)[
+        "revision"
+    ]
+    accounts.set_project_limits(owner, organisation, production, revision, {"concurrency": 6})
+    # As if the plan were lowered: the stored cap is now above it.
+    run(
+        accounts,
+        "UPDATE {project} SET caps = CAST(:c AS jsonb) WHERE id = :p",
+        c='{"concurrency": 900}',
+        p=production,
+    )
+    listed = next(p for p in accounts.list_projects(owner, organisation) if p["id"] == production)
+    assert listed["limits"]["concurrency"] == {"value": 8, "from": "plan", "plan": 8}
+    # Sending it back unchanged with another limit is not refused because of it.
+    accounts.set_project_limits(
+        owner, organisation, production, listed["revision"], {"concurrency": 900, "burst": 10}
+    )
+    assert run(accounts, "SELECT caps FROM {project} WHERE id = :p", p=production).scalar_one() == {
+        "concurrency": 900,
+        "burst": 10,
+    }

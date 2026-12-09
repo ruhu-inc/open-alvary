@@ -15051,13 +15051,13 @@
         }
       },
       "RateLimit": {
-        "description": "What is left of your organisation's request allowance: `\"organisation\";r=<requests left>;t=<seconds until the burst is full again>`. On every answer counted against the allowance; not on a refusal made before it is counted, such as `401` or a `429` for the organisation's allowance.",
+        "description": "What is left of your organisation's request allowance: `\"organisation\";r=<requests left>;t=<seconds until the burst is full again>`. On every answer counted against the allowance; not on a refusal made before it is counted, such as `401` or a `429` for the organisation's allowance. When the key's project has a rate limit of its own, a second item `\"project\";r=…;t=…` follows.",
         "schema": {
           "type": "string"
         }
       },
       "RateLimitPolicy": {
-        "description": "Your organisation's request allowance: `\"organisation\";q=<burst>;w=<seconds for the burst to refill>`. Sent with `RateLimit`.",
+        "description": "Your organisation's request allowance: `\"organisation\";q=<burst>;w=<seconds for the burst to refill>`, and `\"project\";q=…;w=…` after it when the key's project has a rate limit of its own. Sent with `RateLimit`.",
         "schema": {
           "type": "string"
         }

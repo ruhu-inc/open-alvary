@@ -33,7 +33,7 @@ import {
   when,
 } from "./ui";
 import { AI_HOSTS, formatCommand, hostListText, mcpUrl, verifiedHosts } from "../ai-hosts";
-import { ProjectField, buildable, mayBuild, projectName, roleIn, type Project } from "./projects";
+import { ProjectField, ProjectLimits, buildable, mayBuild, projectName, roleIn, type Project } from "./projects";
 
 // project: the project chosen in the switcher, or null for all of them (projects plan, phase 4).
 export type PageProps = {
@@ -326,7 +326,7 @@ type Plan = {
   };
 };
 
-export function AccessPage({ me, org, refresh }: PageProps) {
+export function AccessPage({ me, org, refresh, projects }: PageProps) {
   const details = useAsync(() => api<AccessDetails>(`/organisations/${org.id}/access`), [org.id]);
   const plans = useAsync(() => api<{ tiers: Plan[] }>("/tiers"), []);
   const countries = useAsync(() => api<{ countries: Country[] }>("/countries"), []);
@@ -618,6 +618,7 @@ export function AccessPage({ me, org, refresh }: PageProps) {
           ) : null}
         </div>
       ) : null}
+      <ProjectLimits projects={projects} />
       {open ? (
         <RequestStatus
           request={open}
