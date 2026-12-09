@@ -1,6 +1,7 @@
 // Approving an app (MAC-07): the sign-in service sends people here when Claude, ChatGPT or another
 // tool asks to read Open Alvary for them. The page names the app and how far it is known, says
-// where it returns, and asks which organisation the connection is for.
+// where it returns, and asks which organisation the connection is for. An app holds one connection
+// per person: approving it for another organisation, or for the other resource, moves it there.
 
 import React, { useEffect, useState } from "react";
 import { ApiError } from "./api";
@@ -21,6 +22,7 @@ type Session = {
   account: boolean;
   policies_pending: boolean;
   organisations: { id: string; name: string; eligible: boolean; reason: string | null }[];
+  connected: { organisation_id: string; organisation_name: string; resource: "mcp" | "api" } | null;
 };
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
@@ -49,7 +51,8 @@ export function Consent() {
     call<Session>("/session?session_token=" + encodeURIComponent(token)).then(
       (data) => {
         setSession(data);
-        setChoice(data.organisations.find((o) => o.eligible)?.id ?? "");
+        const here = data.organisations.find((o) => o.eligible && o.id === data.connected?.organisation_id);
+        setChoice((here ?? data.organisations.find((o) => o.eligible))?.id ?? "");
       },
       setError,
     );
@@ -80,6 +83,8 @@ export function Consent() {
   }
   const { client } = session;
   const eligible = session.organisations.filter((o) => o.eligible);
+  const connected = session.connected;
+  const moves = connected !== null && !(connected.organisation_id === choice && connected.resource === client.resource);
   return (
     <div className="solo">
       <main className="solo-card wide" id="main" tabIndex={-1}>
@@ -134,6 +139,12 @@ export function Consent() {
             ))}
           </fieldset>
         )}
+        {connected && moves && choice ? (
+          <div className="callout">
+            {client.name} is connected to {connected.organisation_name} now. An app connects to one organisation at a
+            time: approving moves it here, and its connection to {connected.organisation_name} ends.
+          </div>
+        ) : null}
         {client.loopback ? (
           <div className="callout">
             {client.name} finishes signing in on your own computer. Approve only if you started this from {client.name}{" "}

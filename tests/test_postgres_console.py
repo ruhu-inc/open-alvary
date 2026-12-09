@@ -444,6 +444,18 @@ def test_approving_an_app_creates_a_grant_the_credential_check_accepts(console):
             "subject": "google-oauth2|amina",
         }
     )["ok"]
+    # Asked again, the page says where the app is connected now: approving elsewhere moves it (MAC-07).
+    again = browser.get("/oauth/api/session", params={"session_token": hand_off()}).json()
+    assert again["connected"] == {
+        "organisation_id": organisation,
+        "organisation_name": "Amina Uwase",
+        "resource": "mcp",
+    }
+    other_app = browser.get(
+        "/oauth/api/session", params={"session_token": hand_off(client_id="https://x.test/meta")}
+    ).json()
+    assert other_app["connected"] is None
+    assert session["connected"] is None
 
 
 def test_a_hand_off_decides_once_and_the_answer_is_no_hand_off(console):

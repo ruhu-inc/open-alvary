@@ -1110,6 +1110,10 @@ def create_console_app(
             "organisations": eligible(person_id, client["resource"])
             if person and not person["policies_pending"]
             else [],
+            # One live connection per app (MAC-07): approving it elsewhere moves it from here.
+            "connected": accounts.live_connection(person_id, client["client_id"] or client["name"])
+            if person and not person["policies_pending"]
+            else None,
         }
 
     @app.post("/oauth/api/decision")

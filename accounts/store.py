@@ -1876,7 +1876,15 @@ class Accounts:
         resource: str,
         context=None,
     ) -> str:
+        """One live grant per person per app (MAC-07). The sign-in provider keeps one {org, grant} per
+        person per app and stamps it on every token renewal, so a second live grant would let an older
+        session's renewal carry this one. Approving the app again for the same organisation and resource
+        keeps the grant already held; approving it anywhere else ends that grant ('replaced')."""
         with self.engine.begin() as conn:
+            # The person first, as elsewhere: two approvals of one app in two organisations run in turn.
+            conn.execute(
+                text(f"SELECT id FROM {self._t(conn, 'person')} WHERE id = :p FOR UPDATE"), {"p": person_id}
+            )
             membership = self._membership(conn, person_id, organisation_id, lock=True)
             self._require(membership, "client.connect")
             if self.access(organisation_id, conn)["state"] != "active":
@@ -1885,16 +1893,43 @@ class Accounts:
                     409,
                     "Apps can be connected only while the organisation has access.",
                 )
-            # Approving an app again for the same organisation and resource keeps the grant already held.
-            held = conn.execute(
-                text(
-                    f"SELECT id FROM {self._t(conn, 'client_grant')} WHERE person_id = :p AND organisation_id = :o"
-                    " AND client_id = :cid AND resource = :resource AND revoked_at IS NULL"
-                ),
-                {"p": person_id, "o": organisation_id, "cid": client_id, "resource": resource},
-            ).scalar()
-            if held is not None:
-                return held
+            grants = self._t(conn, "client_grant")
+            live = (
+                conn.execute(
+                    text(
+                        f"SELECT id, organisation_id, resource, client_name FROM {grants}"
+                        " WHERE person_id = :p AND client_id = :cid AND revoked_at IS NULL"
+                    ),
+                    {"p": person_id, "cid": client_id},
+                )
+                .mappings()
+                .all()
+            )
+            for held in live:
+                if held["organisation_id"] == organisation_id and held["resource"] == resource:
+                    return held["id"]
+            for held in live:
+                conn.execute(
+                    text(
+                        f"UPDATE {grants} SET revoked_at = statement_timestamp(), revoked_reason = 'replaced'"
+                        " WHERE id = :g"
+                    ),
+                    {"g": held["id"]},
+                )
+                # Recorded where the app was: that organisation's managers see it leave, and why.
+                self._audit(
+                    conn,
+                    self._actor(conn, person_id),
+                    "client.revoked",
+                    organisation=held["organisation_id"],
+                    target=("grant", held["id"]),
+                    summary={
+                        "client": held["client_name"],
+                        "resource": held["resource"],
+                        "reason": "replaced",
+                    },
+                    context=context,
+                )
             grant_id = new_id("grt")
             conn.execute(
                 text(
@@ -1924,6 +1959,25 @@ class Accounts:
                 context=context,
             )
             return grant_id
+
+    def live_connection(self, person_id: str, client_id: str) -> dict | None:
+        """Where a person's app is connected now, if anywhere: its organisation and resource. Approving the
+        app elsewhere moves it (create_grant), and the approval page says so."""
+        with self.engine.connect() as conn:
+            row = (
+                conn.execute(
+                    text(
+                        f"SELECT g.organisation_id, o.name AS organisation_name, g.resource"
+                        f" FROM {self._t(conn, 'client_grant')} g JOIN {self._t(conn, 'organisation')} o"
+                        " ON o.id = g.organisation_id"
+                        " WHERE g.person_id = :p AND g.client_id = :cid AND g.revoked_at IS NULL"
+                    ),
+                    {"p": person_id, "cid": client_id},
+                )
+                .mappings()
+                .first()
+            )
+            return dict(row) if row else None
 
     def list_grants(self, person_id: str, organisation_id: str) -> list[dict]:
         with self.engine.connect() as conn:

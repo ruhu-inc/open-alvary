@@ -111,6 +111,7 @@ def sql(accounts, statement, **params):
                 "membership",
                 "usage_day",
                 "invitation",
+                "client_grant",
             )
         }
         return conn.execute(text(statement.format(**names)), params)
@@ -827,3 +828,120 @@ def test_an_organisation_can_set_its_website(accounts):
     revision = accounts.organisation(owner, organisation)["revision"]
     accounts.update_organisation(owner, organisation, revision, {"website": "https://law.example.org/about"})
     assert accounts.organisation(owner, organisation)["website"] == "https://law.example.org/about"
+
+
+CLAUDE = {
+    "client_id": "https://claude.ai/oauth/mcp",
+    "client_name": "Claude",
+    "client_label": "verified_publisher",
+    "client_host": "claude.ai",
+}
+
+
+def grant_token(grant_id, resource="mcp", subject="email|amina"):
+    return {"kind": "grant", "grant_id": grant_id, "resource": resource, "issuer": ISSUER, "subject": subject}
+
+
+def test_an_app_holds_one_live_connection_per_person_and_connecting_it_again_moves_it(accounts):
+    """The sign-in provider keeps one {org, grant} per person per app and stamps it on every token
+    renewal (deployment/auth0/post_login.js), so a second live grant for the same app would let an
+    older session's renewal carry the newer grant: another organisation's access. Connecting an app
+    again, anywhere, ends the earlier grant (MAC-07)."""
+    owner, first = person(accounts)
+    second = accounts.create_organisation(owner, "Second")
+    grant(accounts, first)
+    grant(accounts, second)
+    one = accounts.create_grant(owner, first, resource="mcp", **CLAUDE)
+    assert accounts.create_grant(owner, first, resource="mcp", **CLAUDE) == one  # same place: kept
+    other_app = accounts.create_grant(
+        owner, first, resource="mcp", **CLAUDE | {"client_id": "https://x.test/m"}
+    )
+
+    two = accounts.create_grant(owner, second, resource="mcp", **CLAUDE)
+    assert two != one
+    assert check(accounts, grant_token(one))["code"] == "invalid_credentials"
+    assert check(accounts, grant_token(two))["ok"]
+    [ended] = [g for g in accounts.list_grants(owner, first) if g["id"] == one]
+    assert ended["revoked_at"] is not None
+    reasons = dict(sql(accounts, "SELECT id, revoked_reason FROM {client_grant}").all())
+    assert reasons[one] == "replaced" and reasons[other_app] is None  # another app is untouched
+
+    three = accounts.create_grant(owner, second, resource="api", **CLAUDE)  # another resource: moves too
+    assert check(accounts, grant_token(two))["code"] == "invalid_credentials"
+    assert check(accounts, grant_token(three, "api"))["ok"]
+    live = (
+        sql(
+            accounts,
+            "SELECT id FROM {client_grant} WHERE person_id = :p AND client_id = :c AND revoked_at IS NULL",
+            p=owner,
+            c=CLAUDE["client_id"],
+        )
+        .scalars()
+        .all()
+    )
+    assert live == [three]
+    # The organisation the app left sees why in its audit log.
+    entries = accounts.audit_log(owner, first)
+    assert any(
+        e["action"] == "client.revoked" and (e.get("summary") or {}).get("reason") == "replaced"
+        for e in entries
+    )
+
+
+def test_a_second_live_grant_for_the_same_app_is_refused_by_the_database(accounts):
+    owner, first = person(accounts)
+    second = accounts.create_organisation(owner, "Second")
+    grant(accounts, first)
+    grant(accounts, second)
+    one = accounts.create_grant(owner, first, resource="mcp", **CLAUDE)
+    with pytest.raises(DBAPIError):
+        sql(
+            accounts,
+            "INSERT INTO {client_grant} (id, organisation_id, person_id, membership_id, client_id, client_name,"
+            " client_label, resource) SELECT 'grt_X' || substr(id, 6), :o, person_id,"
+            " (SELECT id FROM {membership} WHERE person_id = :p AND organisation_id = :o),"
+            " client_id, client_name, client_label, 'api' FROM {client_grant} WHERE id = :g",
+            o=second,
+            p=owner,
+            g=one,
+        )
+
+
+@pytest.mark.fresh_migrations
+def test_migration_ends_duplicate_grants_keeping_the_one_last_active(pg_engine):
+    """Before 0062 a person could hold one live grant per organisation and resource for the same app.
+    The provider holds one of them: the one approved last, which renewals keep using. Approving again
+    returned an older grant, so the newest is not always it; the one used or made last is kept."""
+    migrate(pg_engine, "0061")
+    with pg_engine.connect() as conn:
+        ns = PolicyNamespace(conn.scalar(text("SELECT current_schema()")))
+    store = Accounts(pg_engine, ns, key_pepper=PEPPER)
+    store.set_tiers([TIER])
+    owner, first = person(store)
+    second = store.create_organisation(owner, "Second")
+    grant(store, first)
+    grant(store, second)
+    used = store.create_grant(owner, first, resource="mcp", **CLAUDE)
+    other = store.create_grant(owner, second, resource="mcp", **CLAUDE | {"client_id": "https://x.test/m"})
+    newer = "grt_X" + used[5:]  # a duplicate as the code before 0062 allowed: another organisation
+    sql(
+        store,
+        "INSERT INTO {client_grant} (id, organisation_id, person_id, membership_id, client_id, client_name,"
+        " client_label, resource) SELECT :n, :o, person_id,"
+        " (SELECT id FROM {membership} WHERE person_id = :p AND organisation_id = :o),"
+        " client_id, client_name, client_label, resource FROM {client_grant} WHERE id = :g",
+        n=newer,
+        o=second,
+        p=owner,
+        g=used,
+    )
+    sql(
+        store,
+        "UPDATE {client_grant} SET created_at = now() - interval '2 days',"
+        " last_used_at = now() - interval '1 hour' WHERE id = :g",
+        g=used,
+    )
+    sql(store, "UPDATE {client_grant} SET created_at = now() - interval '1 day' WHERE id = :g", g=newer)
+    migrate(pg_engine)
+    reasons = dict(sql(store, "SELECT id, revoked_reason FROM {client_grant}").all())
+    assert reasons == {used: None, newer: "replaced", other: None}

@@ -91,6 +91,6 @@ Records without a published text return catalogue metadata, rights status and li
 |---|---|
 | The approval page says none of your organisations can connect apps | Your organisation needs active access (sign in to the console once for Starter) and your role must be owner, admin or member. |
 | The approval page asks you to accept terms first | Open the console, accept, then connect again. |
-| The tool says it isn't authorised, or keeps asking you to sign in | The connection was disconnected or expired: connect again from the tool. |
+| The tool says it isn't authorised, or keeps asking you to sign in | The connection was disconnected or expired, or you connected the same tool to another organisation, which moves it: connect again from the tool. |
 | The tool says a jurisdiction is not included (`jurisdiction_not_included`) | On Starter, change your organisation's jurisdiction under **Plan and limits** (`/console/access`), or upgrade your plan. |
 | The tool says a limit was reached (`rate_limited`) | Wait for `Retry-After` / `retry_after_seconds`; see [Plans and rate limits](/docs/plans) and [Errors](/docs/errors). |
