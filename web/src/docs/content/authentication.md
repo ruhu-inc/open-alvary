@@ -30,6 +30,16 @@ Every key expires: after 90 days unless you choose otherwise, and after at most 
 - **Revoke** a key to stop it at once.
 - If your organisation's access ends, its keys are kept and refused with [`entitlement_lapsed`](/docs/errors#entitlement_lapsed) until access is renewed.
 
+## Projects
+
+Projects divide an organisation's keys, connected apps and usage, for example one for production and one for testing. The plan, the bill, the members and the limits stay with the organisation. Every organisation has a **Default** project; keys and apps go there unless you choose another.
+
+- Owners and admins create, rename and archive projects under **Projects** in the console. An organisation can have up to 100 active projects. Each has an ID that starts `prj_`.
+- A key belongs to the project it was made in, and a rotation keeps it there. To use a key in another project, create a new key there. [Get the calling key](/docs/api/get-key) names a key's project (`project_id`, `project_name`).
+- When you approve an AI tool, you choose its project as well as its organisation.
+- Choose a project in the console's switcher to see only its keys, apps and usage, or **All projects** to see them all. **Usage** can be downloaded as a CSV file.
+- **Archiving** a project stops all its keys and connected apps at their next request. Their usage stays in your reports. An archived project can't be used again, and the default project can't be archived (rename it instead). Archiving asks for a sign-in within the last 10 minutes, and a second factor where one is needed.
+
 ### Keeping keys safe
 
 - Keep keys in environment variables or a secret store, never in source code.
@@ -47,7 +57,7 @@ Even so, send only what a search needs, and leave out names or other details tha
 
 AI tools such as Claude, Claude Code, Codex and Antigravity don't use keys. When you add Open Alvary to one, it sends you to sign in and approve it for one of your organisations; it then holds an access token for that organisation only. See [Connect AI tools](/docs/ai-tools).
 
-Owners, admins and members can connect apps. **Connected apps** in the console lists them; disconnecting one stops it at its next request. An app connects to one of your organisations at a time: approving it for another organisation moves it there, and its earlier connection ends. An app can only read the corpus (the scope `corpus:read`). It can't see your keys, change anything or act for another organisation.
+Owners, admins and members can connect apps. **Connected apps** in the console lists them; disconnecting one stops it at its next request. An app connects to one of your organisations, and one of its projects, at a time: approving it for another organisation or project moves it there, and its earlier connection ends. An app can only read the corpus (the scope `corpus:read`). It can't see your keys, change anything or act for another organisation.
 
 ### For tool builders
 
@@ -66,7 +76,7 @@ Each person has a role in each organisation they belong to.
 | Role | Can |
 |---|---|
 | Owner | Everything an admin can, plus request plans, end access, transfer ownership and delete the organisation |
-| Admin | Invite and remove members, create shared keys, revoke any key or app, read the audit log |
+| Admin | Invite and remove members, create, rename and archive projects, create shared keys, revoke any key or app, read the audit log |
 | Member | Create personal keys and connect apps |
 | Viewer | See the organisation's access and usage |
 
@@ -77,4 +87,4 @@ Invite people under **Members** ([pictures](/docs/console#members)).
 Owners and admins of an organisation with a paid or approved plan confirm a second factor (Touch ID, a security key or an authenticator app) before creating keys, connecting apps and other sensitive changes. On the free Starter plan it's recommended.
 
 - **Creating or rotating a key** never asks you to sign in again. Where a second factor is needed, it is asked once in your session.
-- **Changing a member's role, removing a member, transferring ownership, ending access, exporting or deleting the organisation**, and adding a webhook endpoint or rotating its secret, ask for a sign-in within the last 10 minutes, and, where a second factor is needed, one within the same 10 minutes. Downloading or deleting your own data, and removing a sign-in method, ask for a recent sign-in too. Set one up under **Security and profile** in the console ([pictures](/docs/console#security)); keep the recovery code it shows.
+- **Changing a member's role, removing a member, transferring ownership, ending access, archiving a project, exporting or deleting the organisation**, and adding a webhook endpoint or rotating its secret, ask for a sign-in within the last 10 minutes, and, where a second factor is needed, one within the same 10 minutes. Downloading or deleting your own data, and removing a sign-in method, ask for a recent sign-in too. Set one up under **Security and profile** in the console ([pictures](/docs/console#security)); keep the recovery code it shows.

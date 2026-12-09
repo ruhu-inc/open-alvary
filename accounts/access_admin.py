@@ -198,16 +198,28 @@ class AccessAdmin:
                 " ON p.id = m.person_id WHERE m.organisation_id = :o ORDER BY m.joined_at",
                 o=organisation_id,
             )
+            # Projects (projects plan, phase 4), the default first, with their working keys and apps.
+            projects = self._rows(
+                conn,
+                "SELECT p.id, p.name, p.is_default, p.state, p.created_at, p.archived_at,"
+                f" (SELECT count(*) FROM {self._t(conn, 'api_key')} k WHERE k.project_id = p.id"
+                " AND k.revoked_at IS NULL AND k.expires_at > statement_timestamp()) AS keys,"
+                f" (SELECT count(*) FROM {self._t(conn, 'client_grant')} g WHERE g.project_id = p.id"
+                " AND g.revoked_at IS NULL) AS apps"
+                f" FROM {self._t(conn, 'project')} p WHERE p.organisation_id = :o"
+                " ORDER BY p.is_default DESC, p.state = 'archived', lower(p.name)",
+                o=organisation_id,
+            )
             api_keys = self._rows(
                 conn,
-                f"SELECT key_id, kind, name, last_four, holder_person, created_at, expires_at, last_used_at,"
-                f" revoked_at, revoked_reason FROM {self._t(conn, 'api_key')} WHERE organisation_id = :o"
+                f"SELECT key_id, kind, name, last_four, holder_person, project_id, created_at, expires_at,"
+                f" last_used_at, revoked_at, revoked_reason FROM {self._t(conn, 'api_key')} WHERE organisation_id = :o"
                 " ORDER BY created_at DESC LIMIT 100",
                 o=organisation_id,
             )
             apps = self._rows(
                 conn,
-                f"SELECT id, person_id, client_name, client_label, client_host, resource, created_at,"
+                f"SELECT id, person_id, client_name, client_label, client_host, resource, project_id, created_at,"
                 f" last_used_at, revoked_at, revoked_reason FROM {self._t(conn, 'client_grant')}"
                 " WHERE organisation_id = :o ORDER BY created_at DESC LIMIT 100",
                 o=organisation_id,
@@ -221,9 +233,10 @@ class AccessAdmin:
             )
             usage = self._rows(
                 conn,
-                f"SELECT day, class, sum(requests)::bigint AS requests, sum(bytes)::bigint AS bytes"
+                f"SELECT day, project_id, class, sum(requests)::bigint AS requests, sum(bytes)::bigint AS bytes"
                 f" FROM {self._t(conn, 'usage_day')} WHERE organisation_id = :o"
-                " AND day > (statement_timestamp() AT TIME ZONE 'UTC')::date - 30 GROUP BY day, class ORDER BY day",
+                " AND day > (statement_timestamp() AT TIME ZONE 'UTC')::date - 30"
+                " GROUP BY day, project_id, class ORDER BY day",
                 o=organisation_id,
             )
         return {
@@ -231,6 +244,7 @@ class AccessAdmin:
             "access": self.accounts.access(organisation_id),
             "entitlements": entitlements,
             "members": members,
+            "projects": projects,
             "keys": api_keys,
             "connected_apps": apps,
             "requests": requests,

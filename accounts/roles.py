@@ -18,6 +18,8 @@ ALLOWED = {
     "key.revoke_any": MANAGERS,
     "client.connect": BUILDERS,
     "client.revoke_any": MANAGERS,
+    # Projects (projects plan): create, rename, archive. Project roles come in phase 5.
+    "project.manage": MANAGERS,
     "access.request": frozenset({"owner"}),
     "access.end": frozenset({"owner"}),
     "organisation.delete": frozenset({"owner"}),

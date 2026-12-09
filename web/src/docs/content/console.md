@@ -198,7 +198,11 @@ Each endpoint has **Verify**, **Send test**, **Deliveries** (what was sent and h
 
 ## Usage {#usage}
 
-**Usage** counts the requests of all your organisation's keys and apps, per day (UTC): requests and data sent today, requests refused in the last 30 days, a daily chart, and today's requests by key or app. Limits are shared by every key and app in the organisation.
+**Usage** counts the requests of all your organisation's keys and apps, per day (UTC): requests and data sent today, requests refused in the last 30 days, a daily chart, and today's requests by key or app. Limits are shared by every key and app in the organisation. Choose a project in the switcher under your organisation to see only its usage, and **Download CSV** for the last 30 days, one row per day, key or app and kind of request.
+
+## Projects {#projects}
+
+Projects divide your keys, connected apps and usage, for example one for production and one for testing. Every organisation has a **Default** project. Owners and admins create, rename and archive projects under **Projects**; the switcher under your organisation chooses the project the other pages show, or **All projects**. A new key goes into the project you choose when you create it. See [Projects](/docs/authentication#projects) for what archiving does.
 
 ![The Usage page: requests today, data sent, refused requests, a daily chart and requests by key](/guide/usage.webp)
 

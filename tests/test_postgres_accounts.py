@@ -11,6 +11,7 @@ from test_postgres import migrate
 from test_postgres import pg_engine as pg_engine
 
 from accounts import keys, policies
+from accounts.ids import new_id
 from accounts.store import (
     PERSONAL_KEYS_PER_MEMBER,
     SERVICE_KEYS_PER_ORGANISATION,
@@ -928,8 +929,22 @@ def test_migration_ends_duplicate_grants_keeping_the_one_last_active(pg_engine):
     second = store.create_organisation(owner, "Second")
     grant(store, first)
     grant(store, second)
-    used = store.create_grant(owner, first, resource="mcp", **CLAUDE)
-    other = store.create_grant(owner, second, resource="mcp", **CLAUDE | {"client_id": "https://x.test/m"})
+    # Grants as the code before projects wrote them (create_grant now names a project).
+    used, other = new_id("grt"), new_id("grt")
+    for grant_id, organisation, client_id in (
+        (used, first, CLAUDE["client_id"]),
+        (other, second, "https://x.test/m"),
+    ):
+        sql(
+            store,
+            "INSERT INTO {client_grant} (id, organisation_id, person_id, membership_id, client_id, client_name,"
+            " client_label, client_host, resource) SELECT :g, :o, :p, id, :cid, 'Claude', 'verified_publisher',"
+            " 'claude.ai', 'mcp' FROM {membership} WHERE person_id = :p AND organisation_id = :o",
+            g=grant_id,
+            o=organisation,
+            p=owner,
+            cid=client_id,
+        )
     newer = "grt_X" + used[5:]  # a duplicate as the code before 0062 allowed: another organisation
     sql(
         store,

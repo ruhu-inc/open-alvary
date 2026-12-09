@@ -411,7 +411,13 @@ def test_approving_an_app_creates_a_grant_the_credential_check_accepts(console):
     )
     assert session["client"]["name"] == "Claude" and session["client"]["resource"] == "mcp"
     assert session["organisations"] == [
-        {"id": organisation, "name": "Amina Uwase", "eligible": False, "reason": "No access yet"}
+        {
+            "id": organisation,
+            "name": "Amina Uwase",
+            "eligible": False,
+            "reason": "No access yet",
+            "projects": [],
+        }
     ]
     refused = browser.post(
         "/oauth/api/decision",
@@ -449,8 +455,13 @@ def test_approving_an_app_creates_a_grant_the_credential_check_accepts(console):
     assert again["connected"] == {
         "organisation_id": organisation,
         "organisation_name": "Amina Uwase",
+        "project_id": grant["project_id"],
+        "project_name": "Default",
         "resource": "mcp",
     }
+    assert again["organisations"][0]["projects"] == [
+        {"id": grant["project_id"], "name": "Default", "is_default": True}
+    ]
     other_app = browser.get(
         "/oauth/api/session", params={"session_token": hand_off(client_id="https://x.test/meta")}
     ).json()
@@ -1489,3 +1500,63 @@ def test_an_invitation_or_request_goes_to_one_plain_address(console, address):
         json=ASK | {"contact_email": address},
     )
     assert invited.status_code == 400 and asked.status_code == 400 and mailer.sent == []
+
+
+def test_projects_through_the_console_and_archiving_needs_a_fresh_sign_in(console):
+    accounts, fake, app = console
+    browser = client(app)
+    organisation, headers, _ = onboard(browser, fake)
+    accounts.grant_access(
+        "op", organisation, tier="pilot", scope={"all": True}, source="manual", ends_at=None, reason="Pilot"
+    )
+    # Owners of an organisation with access confirm keys and archiving with a second factor.
+    sign_in(browser, fake, purpose="second_factor", amr=["mfa"], code="m")
+    base = f"/api/v1/organisations/{organisation}/projects"
+    made = browser.post(base, json={"name": "Production"}, headers=headers)
+    assert made.status_code == 201
+    project = made.json()["id"]
+    listed = browser.get(base).json()["projects"]
+    assert [(p["name"], p["is_default"]) for p in listed] == [("Default", True), ("Production", False)]
+    revision = listed[1]["revision"]
+    assert browser.patch(f"{base}/{project}", json={"name": "Live"}, headers=headers).status_code == 428
+    assert (
+        browser.patch(
+            f"{base}/{project}", json={"name": "Live", "revision": revision}, headers=headers
+        ).status_code
+        == 204
+    )
+    key = browser.post(
+        f"/api/v1/organisations/{organisation}/keys",
+        json={"name": "server", "kind": "service", "project_id": project},
+        headers=headers,
+    )
+    assert key.status_code == 201
+    only = browser.get(f"/api/v1/organisations/{organisation}/keys", params={"project": project}).json()[
+        "keys"
+    ]
+    assert [k["id"] for k in only] == [key.json()["id"]] and only[0]["project_id"] == project
+    assert (
+        browser.get(f"/api/v1/organisations/{organisation}/keys", params={"project": listed[0]["id"]}).json()[
+            "keys"
+        ]
+        == []
+    )
+    # Archiving ends every key in the project: it needs the second factor within the last ten minutes.
+    with accounts.engine.begin() as conn:
+        conn.execute(
+            text(
+                f"UPDATE {accounts._t(conn, 'console_session')} SET authenticated_at = authenticated_at"
+                " - interval '1 hour', second_factor_at = second_factor_at - interval '1 hour'"
+            )
+        )
+    stale = browser.post(f"{base}/{project}/archive", json={"revision": revision + 1}, headers=headers)
+    assert stale.status_code == 403 and stale.json()["error"]["code"] == "second_factor_required"
+    sign_in(browser, fake, purpose="second_factor", amr=["mfa"], code="fresh")
+    done = browser.post(f"{base}/{project}/archive", json={"revision": revision + 1}, headers=headers)
+    assert done.status_code == 200 and done.json() == {"keys": 1, "apps": 0}
+    assert browser.get(base).json()["projects"][1]["state"] == "archived"
+    events = [
+        e["action"]
+        for e in accounts.audit_log(accounts.person_for_identity(ISSUER, "google-oauth2|amina"), organisation)
+    ]
+    assert {"project.created", "project.renamed", "project.archived"} <= set(events)

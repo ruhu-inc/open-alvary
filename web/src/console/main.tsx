@@ -8,6 +8,7 @@ import {
   BookOpen,
   Check,
   ChevronsUpDown,
+  FolderKanban,
   Gauge,
   Globe,
   KeyRound,
@@ -29,7 +30,8 @@ import { RootBoundary, safeDecode } from "../safe";
 import { ApiError, api, go, setCsrf, signOut, type Me, type Organisation } from "./api";
 import { Consent } from "./consent";
 import { AccessPage, Apps, Connect, Keys, MembersPage, Overview, Security, Settings as Settings_, Usage } from "./pages";
-import { Dialog, External, Loading, Mark, Problem } from "./ui";
+import { Dialog, External, Loading, Mark, Problem, useAsync } from "./ui";
+import { ProjectSwitcher, ProjectsPage, rememberProject, rememberedProject, type Project } from "./projects";
 import { OrganisationData, YourData } from "./privacy";
 import { DigestSettings, Unsubscribe, WatchesPage } from "./watches";
 import { WebhooksPage } from "./webhooks";
@@ -49,6 +51,7 @@ const NAV: { group?: string; items: NavItem[] }[] = [
   {
     group: "Organisation",
     items: [
+      { to: "/console/projects", label: "Projects", icon: FolderKanban },
       { to: "/console/members", label: "Members", icon: Users },
       { to: "/console/access", label: "Plan and limits", icon: Gauge },
       { to: "/console/settings", label: "Settings", icon: Settings },
@@ -65,6 +68,7 @@ const TITLES: Record<string, string> = {
   "/console/webhooks": "Webhooks",
   "/console/connect": "Connect an app",
   "/console/usage": "Usage",
+  "/console/projects": "Projects",
   "/console/members": "Members",
   "/console/access": "Plan and limits",
   "/console/settings": "Settings",
@@ -142,7 +146,17 @@ function Shell({ me, path, refresh }: { me: Me; path: string; refresh: () => voi
   });
   const [menu, setMenu] = useState(false);
   const org: Organisation | undefined = me.organisations.find((o) => o.id === orgId) ?? me.organisations[0];
+  // The organisation's projects, and the one chosen in it (null: all of them).
+  const projectList = useAsync(
+    () => (org ? api<{ projects: Project[] }>(`/organisations/${org.id}/projects`) : Promise.resolve({ projects: [] })),
+    [org?.id],
+  );
+  const [chosen, setChosen] = useState<Record<string, string | null>>({});
   if (!org) return <Loading />;
+  const projects = projectList.data?.projects ?? [];
+  const wanted = org.id in chosen ? chosen[org.id] : rememberedProject(org.id);
+  // A project archived or gone since it was chosen falls back to all of them.
+  const project = projects.some((p) => p.id === wanted && p.state === "active") ? wanted! : null;
   function choose(id: string) {
     setOrgId(id);
     try {
@@ -151,7 +165,11 @@ function Shell({ me, path, refresh }: { me: Me; path: string; refresh: () => voi
       /* the choice lasts for this page only */
     }
   }
-  const props = { me, org, refresh };
+  function chooseProject(id: string | null) {
+    setChosen((c) => ({ ...c, [org!.id]: id }));
+    rememberProject(org!.id, id);
+  }
+  const props = { me, org, refresh, project, projects, reloadProjects: projectList.reload };
   const page = (() => {
     switch (path) {
       case "/console":
@@ -164,6 +182,17 @@ function Shell({ me, path, refresh }: { me: Me; path: string; refresh: () => voi
         return <Connect {...props} />;
       case "/console/usage":
         return <Usage {...props} />;
+      case "/console/projects":
+        return (
+          <ProjectsPage
+            org={org}
+            projects={projects}
+            loading={projectList.loading}
+            error={projectList.error}
+            reload={projectList.reload}
+            onOpen={(id) => (chooseProject(id), go("/console/keys"))}
+          />
+        );
       case "/console/members":
         return <MembersPage {...props} />;
       case "/console/access":
@@ -225,6 +254,9 @@ function Shell({ me, path, refresh }: { me: Me; path: string; refresh: () => voi
         </div>
         <div id="console-nav" className={"side-body" + (menu ? " open" : "")}>
           <OrgSwitcher me={me} org={org} onChoose={(id) => (choose(id), setMenu(false))} />
+          {projects.length ? (
+            <ProjectSwitcher projects={projects} project={project} onChoose={(id) => (chooseProject(id), setMenu(false))} />
+          ) : null}
           <nav className="nav" aria-label="Console">
             {NAV.map((section, i) => (
               <div key={i} className="nav-section">

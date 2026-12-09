@@ -6,6 +6,8 @@
 
 // --- the lists ------------------------------------------------------------------------------------
 
+// A project's name on the organisation page, from its project list (projects plan, phase 4).
+const projectName = (o, id) => ((o.projects || []).find((p) => p.id === id) || {}).name || (id ? id : "—");
 const accessOrganisation = (o) => el("a", { href: `#/access/org/${encodeURIComponent(o.id)}`, text: o.name });
 
 const accessOrganisationRow = (o) => el("tr", {},
@@ -164,21 +166,28 @@ async function organisationView(id) {
           form(m.state === "suspended" ? "Restore this account" : "Suspend this account", [], m.state === "suspended" ? "Restore" : "Suspend",
             (v) => change(`/api/access/people/${encodeURIComponent(m.person_id)}/state`, { ...v, change: m.state === "suspended" ? "restore" : "suspend" }, again), { danger: m.state !== "suspended" }),
           !owned && m.state === "active" ? form("Make owner", [], "Make owner", (v) => change(`${base}/owner`, { ...v, membership_id: m.id }, again)) : null)))))),
+    el("div", { class: "card" }, el("h3", { text: "Projects" }),
+      table(["Name", "ID", "Default", "Working keys", "Working apps", "Created", "State"], (o.projects || []).map((p) => el("tr", {},
+        el("td", { text: p.name }), el("td", { class: "muted", text: p.id }), el("td", { text: p.is_default ? "default" : "" }),
+        el("td", { text: String(p.keys) }), el("td", { text: String(p.apps) }), el("td", { text: day(p.created_at) }),
+        el("td", {}, pill(p.state === "active" ? "ok" : "warn", p.state === "active" ? "active" : `archived ${day(p.archived_at)}`)))))),
     el("div", { class: "card" }, el("h3", { text: "Keys" }),
-      table(["Name", "ID", "Kind", "Created", "Last used", "Expires", "State", ""], o.keys.map((k) => el("tr", {},
+      table(["Name", "ID", "Kind", "Project", "Created", "Last used", "Expires", "State", ""], o.keys.map((k) => el("tr", {},
         el("td", { text: k.name }), el("td", { class: "muted", text: `${k.key_id.slice(0, 8)}…${k.last_four}` }), el("td", { text: k.kind }),
+        el("td", { text: projectName(o, k.project_id) }),
         el("td", { text: day(k.created_at) }), el("td", { text: day(k.last_used_at) || "never" }), el("td", { text: day(k.expires_at) }),
         el("td", { text: k.revoked_at ? `revoked (${k.revoked_reason})` : "live" }),
         el("td", {}, k.revoked_at ? null : el("details", {}, el("summary", { text: "Revoke" }),
           form("Revoke this key", [], "Revoke", (v) => change("/api/access/credentials/revoke", { ...v, credential: k.key_id }, again), { danger: true }))))))),
     el("div", { class: "card" }, el("h3", { text: "Connected apps" }),
-      table(["App", "Label", "Resource", "Created", "Last used", "State", ""], o.connected_apps.map((g) => el("tr", {},
-        el("td", { text: g.client_name }), el("td", { text: g.client_label }), el("td", { text: g.resource }), el("td", { text: day(g.created_at) }),
+      table(["App", "Label", "Resource", "Project", "Created", "Last used", "State", ""], o.connected_apps.map((g) => el("tr", {},
+        el("td", { text: g.client_name }), el("td", { text: g.client_label }), el("td", { text: g.resource }),
+        el("td", { text: projectName(o, g.project_id) }), el("td", { text: day(g.created_at) }),
         el("td", { text: day(g.last_used_at) || "never" }), el("td", { text: g.revoked_at ? `revoked (${g.revoked_reason})` : "live" }),
         el("td", {}, g.revoked_at ? null : el("details", {}, el("summary", { text: "Revoke" }),
           form("Revoke this app", [], "Revoke", (v) => change("/api/access/credentials/revoke", { ...v, credential: g.id }, again), { danger: true }))))))),
     el("div", { class: "card" }, el("h3", { text: "Usage, last 30 days" }),
-      table(["Day", "Class", "Requests", "Bytes"], o.usage.map((u) => el("tr", {}, el("td", { text: day(u.day) }), el("td", { text: u.class }), el("td", { text: String(u.requests) }), el("td", { text: String(u.bytes) }))))),
+      table(["Day", "Project", "Class", "Requests", "Bytes"], o.usage.map((u) => el("tr", {}, el("td", { text: day(u.day) }), el("td", { text: projectName(o, u.project_id) }), el("td", { text: u.class }), el("td", { text: String(u.requests) }), el("td", { text: String(u.bytes) }))))),
     el("div", { class: "card" }, el("h3", { text: "Plan history" }),
       table(["Plan", "Source", "Scope", "From", "To", "State", "Reason", "Evidence"], o.entitlements.map((e) => el("tr", {},
         el("td", { text: e.tier_id }), el("td", { text: e.source }), el("td", { text: e.scope.all ? "all" : (e.scope.jurisdictions || []).join(", ") }),

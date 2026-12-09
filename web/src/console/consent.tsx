@@ -1,11 +1,15 @@
 // Approving an app (MAC-07): the sign-in service sends people here when Claude, ChatGPT or another
 // tool asks to read Open Alvary for them. The page names the app and how far it is known, says
-// where it returns, and asks which organisation the connection is for. An app holds one connection
-// per person: approving it for another organisation, or for the other resource, moves it there.
+// where it returns, and asks which organisation, and which of its projects, the connection is for. An
+// app holds one connection per person: approving it for another organisation, project or resource
+// moves it there.
 
 import React, { useEffect, useState } from "react";
 import { ApiError } from "./api";
 import { Mark, Pill, Problem } from "./ui";
+import { ProjectField } from "./projects";
+
+type Choice = { id: string; name: string; is_default: boolean };
 
 type Session = {
   client: {
@@ -21,8 +25,14 @@ type Session = {
   email: string;
   account: boolean;
   policies_pending: boolean;
-  organisations: { id: string; name: string; eligible: boolean; reason: string | null }[];
-  connected: { organisation_id: string; organisation_name: string; resource: "mcp" | "api" } | null;
+  organisations: { id: string; name: string; eligible: boolean; reason: string | null; projects: Choice[] }[];
+  connected: {
+    organisation_id: string;
+    organisation_name: string;
+    project_id: string;
+    project_name: string;
+    resource: "mcp" | "api";
+  } | null;
 };
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
@@ -45,14 +55,27 @@ export function Consent() {
   const [session, setSession] = useState<Session | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [choice, setChoice] = useState("");
+  const [project, setProject] = useState("");
   const [busy, setBusy] = useState(false);
+  // An organisation's project to offer first: where the app is connected now, else the default.
+  function firstProject(data: Session, organisationId: string) {
+    const projects = data.organisations.find((o) => o.id === organisationId)?.projects ?? [];
+    const here = projects.find((p) => p.id === data.connected?.project_id);
+    return (here ?? projects.find((p) => p.is_default) ?? projects[0])?.id ?? "";
+  }
+  function chooseOrganisation(id: string) {
+    setChoice(id);
+    if (session) setProject(firstProject(session, id));
+  }
   useEffect(() => {
     document.title = "Approve an app · Open Alvary";
     call<Session>("/session?session_token=" + encodeURIComponent(token)).then(
       (data) => {
         setSession(data);
         const here = data.organisations.find((o) => o.eligible && o.id === data.connected?.organisation_id);
-        setChoice((here ?? data.organisations.find((o) => o.eligible))?.id ?? "");
+        const first = (here ?? data.organisations.find((o) => o.eligible))?.id ?? "";
+        setChoice(first);
+        setProject(first ? firstProject(data, first) : "");
       },
       setError,
     );
@@ -63,7 +86,7 @@ export function Consent() {
     try {
       const result = await call<{ redirect: string }>("/decision", {
         method: "POST",
-        body: JSON.stringify({ session_token: token, state, decision, organisation: choice }),
+        body: JSON.stringify({ session_token: token, state, decision, organisation: choice, ...(project ? { project } : {}) }),
       });
       location.assign(result.redirect);
     } catch (e) {
@@ -84,7 +107,11 @@ export function Consent() {
   const { client } = session;
   const eligible = session.organisations.filter((o) => o.eligible);
   const connected = session.connected;
-  const moves = connected !== null && !(connected.organisation_id === choice && connected.resource === client.resource);
+  const moves =
+    connected !== null &&
+    !(connected.organisation_id === choice && connected.project_id === project && connected.resource === client.resource);
+  const projects = session.organisations.find((o) => o.id === choice)?.projects ?? [];
+  const sameOrganisation = connected?.organisation_id === choice;
   return (
     <div className="solo">
       <main className="solo-card wide" id="main" tabIndex={-1}>
@@ -130,7 +157,7 @@ export function Consent() {
             <legend>For which organisation?</legend>
             {session.organisations.map((o) => (
               <label key={o.id} className="choice">
-                <input type="radio" name="organisation" disabled={!o.eligible} checked={choice === o.id} onChange={() => setChoice(o.id)} />
+                <input type="radio" name="organisation" disabled={!o.eligible} checked={choice === o.id} onChange={() => chooseOrganisation(o.id)} />
                 <span>
                   {o.name}
                   {o.reason ? <small>{o.reason}</small> : null}
@@ -139,10 +166,20 @@ export function Consent() {
             ))}
           </fieldset>
         )}
+        {eligible.length > 0 && session.account && !session.policies_pending ? (
+          <ProjectField
+            id="consent-project"
+            projects={projects}
+            value={project}
+            onChange={setProject}
+            help="Its requests count in this project's usage."
+          />
+        ) : null}
         {connected && moves && choice ? (
           <div className="callout">
-            {client.name} is connected to {connected.organisation_name} now. An app connects to one organisation at a
-            time: approving moves it here, and its connection to {connected.organisation_name} ends.
+            {sameOrganisation && connected.project_id !== project
+              ? `${client.name} is connected to the ${connected.project_name} project now. An app connects to one project at a time: approving moves it here, and its connection there ends.`
+              : `${client.name} is connected to ${connected.organisation_name} now. An app connects to one organisation at a time: approving moves it here, and its connection to ${connected.organisation_name} ends.`}
           </div>
         ) : null}
         {client.loopback ? (

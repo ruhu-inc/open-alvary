@@ -199,7 +199,24 @@ def test_migration_gives_every_organisation_a_default_and_fills_every_credential
                 "f": made.last_four,
             },
         )
-    app = before.create_grant(owner, organisation, resource="mcp", **CLAUDE)
+    # A connected app, likewise.
+    app = new_id("grt")
+    with pg_engine.begin() as conn:
+        membership = conn.scalar(
+            text(
+                f"SELECT id FROM {before.namespace.qualified(conn, 'accounts', 'membership')}"
+                " WHERE organisation_id = :o"
+            ),
+            {"o": organisation},
+        )
+        conn.execute(
+            text(
+                f"INSERT INTO {before.namespace.qualified(conn, 'accounts', 'client_grant')} (id,"
+                " organisation_id, person_id, membership_id, client_id, client_name, client_label, client_host,"
+                " resource) VALUES (:g, :o, :p, :m, :cid, 'Claude', 'verified_publisher', 'claude.ai', 'mcp')"
+            ),
+            {"g": app, "o": organisation, "p": owner, "m": membership, "cid": CLAUDE["client_id"]},
+        )
     deleted = before.create_organisation(owner, "Gone")
     with pg_engine.begin() as conn:  # deleted as the code before projects did: softly
         conn.execute(
@@ -236,3 +253,86 @@ def test_migration_gives_every_organisation_a_default_and_fills_every_credential
     assert check_key(after, key["secret"])["project"]["id"] == default
     assert ISSUER  # the grant still checks, through the same identity
     assert check(after, grant_token(app))["ok"]
+
+
+# ---------- phase 4: managing projects ----------
+def test_owners_create_rename_and_archive_projects_and_archiving_ends_their_credentials(accounts):
+    owner, organisation = person(accounts)
+    grant(accounts, organisation)
+    made = accounts.create_project(owner, organisation, "  Production  ")
+    projects = accounts.list_projects(owner, organisation)
+    assert [(p["name"], p["is_default"], p["state"]) for p in projects] == [
+        ("Default", True, "active"),
+        ("Production", False, "active"),
+    ]
+    with pytest.raises(AccountError) as taken:
+        accounts.create_project(owner, organisation, "production")  # names differ by more than case
+    assert taken.value.code == "name_taken"
+    with pytest.raises(AccountError):
+        accounts.create_project(owner, organisation, "x" * 81)
+
+    revision = projects[1]["revision"]
+    with pytest.raises(AccountError) as stale:
+        accounts.rename_project(owner, organisation, made, revision + 1, "Live")
+    assert stale.value.code == "revision_conflict"
+    accounts.rename_project(owner, organisation, made, revision, "Live")
+    default = projects[0]
+    accounts.rename_project(owner, organisation, default["id"], default["revision"], "Testing")
+    with pytest.raises(AccountError) as kept:
+        accounts.archive_project(owner, organisation, default["id"], default["revision"] + 1)
+    assert kept.value.code == "default_project"
+
+    key = accounts.create_key(owner, organisation, kind="service", name="server", project_id=made)
+    elsewhere = accounts.create_key(owner, organisation, kind="service", name="other")
+    app = accounts.create_grant(owner, organisation, resource="mcp", project_id=made, **CLAUDE)
+    assert [k["id"] for k in accounts.list_keys(owner, organisation, made)] == [key["id"]]
+    assert [g["id"] for g in accounts.list_grants(owner, organisation, made)] == [app]
+    counted = {p["id"]: (p["keys"], p["apps"]) for p in accounts.list_projects(owner, organisation)}
+    assert counted[made] == (1, 1)
+
+    live = next(p for p in accounts.list_projects(owner, organisation) if p["id"] == made)
+    assert accounts.archive_project(owner, organisation, made, live["revision"]) == {"keys": 1, "apps": 1}
+    assert check_key(accounts, key["secret"])["code"] == "invalid_credentials"
+    assert not check(accounts, grant_token(app))["ok"]
+    assert check_key(accounts, elsewhere["secret"])["ok"]  # other projects are untouched
+    reasons = (
+        run(accounts, "SELECT revoked_reason FROM {api_key} WHERE project_id = :p", p=made).scalars().all()
+    )
+    assert reasons == ["project_archived"]
+    with pytest.raises(AccountError) as archived:
+        accounts.rename_project(owner, organisation, made, live["revision"] + 1, "Again")
+    assert archived.value.code == "project_archived"
+    accounts.create_project(owner, organisation, "Live")  # the archived one's name is free again
+
+
+def test_only_owners_and_admins_manage_projects_and_other_organisations_projects_are_not_found(accounts):
+    owner, organisation = person(accounts)
+    other_owner, other = person(accounts, "other")
+    with pytest.raises(AccountError) as outsider:
+        accounts.create_project(other_owner, organisation, "Mine")
+    assert outsider.value.code == "not_found"
+    theirs = default_project(accounts, other)
+    with pytest.raises(AccountError) as hidden:
+        accounts.rename_project(owner, organisation, theirs, 1, "Taken")
+    assert hidden.value.code == "not_found"
+    dev, _ = person(accounts, "dev")
+    accounts.accept_invitation(dev, accounts.invite(owner, organisation, "dev@example.org", "developer"))
+    with pytest.raises(AccountError) as role:
+        accounts.create_project(dev, organisation, "Production")
+    assert role.value.code == "role_forbidden"
+    assert [p["name"] for p in accounts.list_projects(dev, organisation)] == ["Default"]  # members see them
+
+
+def test_approving_an_app_into_another_project_moves_it(accounts):
+    owner, organisation = person(accounts)
+    grant(accounts, organisation)
+    production = accounts.create_project(owner, organisation, "Production")
+    first = accounts.create_grant(owner, organisation, resource="mcp", **CLAUDE)
+    assert accounts.create_grant(owner, organisation, resource="mcp", **CLAUDE) == first  # same place: kept
+    moved = accounts.create_grant(owner, organisation, resource="mcp", project_id=production, **CLAUDE)
+    assert moved != first
+    assert accounts.live_connection(owner, CLAUDE["client_id"])["project_name"] == "Production"
+    reason = run(accounts, "SELECT revoked_reason FROM {client_grant} WHERE id = :g", g=first).scalar_one()
+    assert reason == "replaced"
+    usage = accounts.usage(owner, organisation, project_id=production)
+    assert usage == []

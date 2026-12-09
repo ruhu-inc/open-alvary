@@ -75,6 +75,8 @@ IDLE_DAYS = 7
 ORGANISATIONS_PER_PERSON = 5
 PERSONAL_KEYS_PER_MEMBER = 10
 SERVICE_KEYS_PER_ORGANISATION = 20
+# Active projects per organisation (archived ones do not count).
+PROJECTS_PER_ORGANISATION = 100
 # Mail a request can send to someone else, over a rolling day (Accounts._within_mail_limits).
 INVITATIONS_PER_ORGANISATION = 30
 REQUESTS_PER_ORGANISATION = 3
@@ -1740,7 +1742,8 @@ class Accounts:
         )
         return {"id": new.public_id, "kind": kind, "name": name, "secret": new.secret, **dict(row)}
 
-    def list_keys(self, person_id: str, organisation_id: str) -> list[dict]:
+    def list_keys(self, person_id: str, organisation_id: str, project_id: str | None = None) -> list[dict]:
+        """``project_id``: only that project's keys; None, every project's."""
         with self.engine.connect() as conn:
             membership = self._membership(conn, person_id, organisation_id)
             everyone = roles.can(membership["role"], "key.revoke_any")
@@ -1757,9 +1760,10 @@ class Accounts:
                     f" THEN 'expired' ELSE 'active' END AS state FROM {self._t(conn, 'api_key')} k"
                     f" LEFT JOIN {self._t(conn, 'actor')} a ON a.id = k.created_by WHERE k.organisation_id = :o"
                     + ("" if everyone else " AND k.holder_membership = :m")
+                    + ("" if project_id is None else " AND k.project_id = :project")
                     + " ORDER BY k.created_at DESC LIMIT 200"
                 ),
-                {"o": organisation_id, "m": membership["id"]},
+                {"o": organisation_id, "m": membership["id"], "project": project_id},
             )
             return [dict(r) for r in rows.mappings()]
 
@@ -1882,6 +1886,181 @@ class Accounts:
             )
             return new
 
+    # ---------- projects (projects plan, phase 4) ----------
+    def _project_name(self, name) -> str:
+        name = " ".join(str(name or "").split())
+        if not 1 <= len(name) <= 80:
+            raise AccountError("invalid_input", 400, "Enter a project name of 1 to 80 characters.")
+        return name
+
+    def _project_row(self, conn, organisation_id: str, project_id: str, *, lock=False) -> dict:
+        row = (
+            conn.execute(
+                text(
+                    f"SELECT id, name, is_default, state, revision FROM {self._t(conn, 'project')}"
+                    " WHERE id = :p AND organisation_id = :o" + (" FOR UPDATE" if lock else "")
+                ),
+                {"p": project_id, "o": organisation_id},
+            )
+            .mappings()
+            .first()
+        )
+        if row is None:
+            raise AccountError("not_found", 404, "No such project in this organisation.")
+        return dict(row)
+
+    def _name_taken(self, error: DBAPIError) -> None:
+        if _sqlstate(error)[0] == "23505":
+            raise AccountError(
+                "name_taken", 409, "Another active project in this organisation has that name."
+            ) from None
+        raise error
+
+    def list_projects(self, person_id: str, organisation_id: str) -> list[dict]:
+        """Every project of the organisation, the default first, then active by name, then archived; with
+        how many keys and connected apps work in each now. Any member sees them (until phase 5's roles)."""
+        with self.engine.connect() as conn:
+            self._membership(conn, person_id, organisation_id)
+            rows = conn.execute(
+                text(
+                    "SELECT p.id, p.name, p.is_default, p.state, p.revision, p.created_at, p.archived_at,"
+                    f" (SELECT count(*) FROM {self._t(conn, 'api_key')} k WHERE k.project_id = p.id"
+                    " AND k.revoked_at IS NULL AND k.expires_at > statement_timestamp()) AS keys,"
+                    f" (SELECT count(*) FROM {self._t(conn, 'client_grant')} g WHERE g.project_id = p.id"
+                    " AND g.revoked_at IS NULL) AS apps"
+                    f" FROM {self._t(conn, 'project')} p WHERE p.organisation_id = :o"
+                    " ORDER BY p.is_default DESC, p.state = 'archived', lower(p.name), p.created_at"
+                ),
+                {"o": organisation_id},
+            )
+            return [dict(r) for r in rows.mappings()]
+
+    def create_project(self, person_id: str, organisation_id: str, name, context=None) -> str:
+        """Owners and admins. A new project is empty: keys and apps are made in it, never moved to it."""
+        name = self._project_name(name)
+        with self.engine.begin() as conn:
+            membership = self._membership(conn, person_id, organisation_id, lock=True)
+            self._require(membership, "project.manage")
+            active = conn.scalar(
+                text(
+                    f"SELECT count(*) FROM {self._t(conn, 'project')} WHERE organisation_id = :o"
+                    " AND state = 'active'"
+                ),
+                {"o": organisation_id},
+            )
+            if active >= PROJECTS_PER_ORGANISATION:
+                raise AccountError(
+                    "limit_reached",
+                    409,
+                    f"An organisation can have up to {PROJECTS_PER_ORGANISATION} active projects.",
+                )
+            actor = self._actor(conn, person_id)
+            project_id = new_id("prj")
+            try:
+                conn.execute(
+                    text(
+                        f"INSERT INTO {self._t(conn, 'project')} (id, organisation_id, name, created_by)"
+                        " VALUES (:id, :o, :n, :by)"
+                    ),
+                    {"id": project_id, "o": organisation_id, "n": name, "by": actor[1]},
+                )
+            except DBAPIError as error:
+                self._name_taken(error)
+            self._audit(
+                conn,
+                actor,
+                "project.created",
+                organisation=organisation_id,
+                target=("project", project_id),
+                summary={"name": name},
+                context=context,
+            )
+            return project_id
+
+    def rename_project(
+        self, person_id: str, organisation_id: str, project_id: str, revision: int, name, context=None
+    ) -> None:
+        """Owners and admins; the default project can be renamed too (it stays the default)."""
+        name = self._project_name(name)
+        with self.engine.begin() as conn:
+            membership = self._membership(conn, person_id, organisation_id, lock=True)
+            self._require(membership, "project.manage")
+            project = self._project_row(conn, organisation_id, project_id, lock=True)
+            if project["state"] != "active":
+                raise AccountError("project_archived", 409, "This project is archived and can't be changed.")
+            if project["revision"] != revision:
+                raise AccountError(
+                    "revision_conflict", 409, "Someone else changed this. Reload and try again."
+                )
+            try:
+                conn.execute(
+                    text(
+                        f"UPDATE {self._t(conn, 'project')} SET name = :n, revision = revision + 1"
+                        " WHERE id = :p AND organisation_id = :o"
+                    ),
+                    {"n": name, "p": project_id, "o": organisation_id},
+                )
+            except DBAPIError as error:
+                self._name_taken(error)
+            self._audit(
+                conn,
+                self._actor(conn, person_id),
+                "project.renamed",
+                organisation=organisation_id,
+                target=("project", project_id),
+                summary={"from": project["name"], "to": name},
+                context=context,
+            )
+
+    def archive_project(
+        self, person_id: str, organisation_id: str, project_id: str, revision: int, context=None
+    ) -> dict:
+        """Owners and admins. Every key and connected app in the project stops at once
+        ('project_archived'); its usage stays for reports. The default project is never archived, and an
+        archived project is not brought back (as OpenAI's are not): make a new one."""
+        with self.engine.begin() as conn:
+            membership = self._membership(conn, person_id, organisation_id, lock=True)
+            self._require(membership, "project.manage")
+            project = self._project_row(conn, organisation_id, project_id, lock=True)
+            if project["is_default"]:
+                raise AccountError(
+                    "default_project", 409, "The default project can't be archived. Rename it instead."
+                )
+            if project["state"] != "active":
+                raise AccountError("project_archived", 409, "This project is already archived.")
+            if project["revision"] != revision:
+                raise AccountError(
+                    "revision_conflict", 409, "Someone else changed this. Reload and try again."
+                )
+            ended = {}
+            for table, kind in (("api_key", "keys"), ("client_grant", "apps")):
+                ended[kind] = conn.execute(
+                    text(
+                        f"UPDATE {self._t(conn, table)} SET revoked_at = statement_timestamp(),"
+                        " revoked_reason = 'project_archived' WHERE project_id = :p AND organisation_id = :o"
+                        " AND revoked_at IS NULL"
+                    ),
+                    {"p": project_id, "o": organisation_id},
+                ).rowcount
+            conn.execute(
+                text(
+                    f"UPDATE {self._t(conn, 'project')} SET state = 'archived',"
+                    " archived_at = statement_timestamp(), revision = revision + 1"
+                    " WHERE id = :p AND organisation_id = :o"
+                ),
+                {"p": project_id, "o": organisation_id},
+            )
+            self._audit(
+                conn,
+                self._actor(conn, person_id),
+                "project.archived",
+                organisation=organisation_id,
+                target=("project", project_id),
+                summary={"name": project["name"], "keys_ended": ended["keys"], "apps_ended": ended["apps"]},
+                context=context,
+            )
+            return ended
+
     # ---------- connected apps ----------
     def verified_client(self, client_id: str) -> tuple[str, str] | None:
         """(name, publisher) of a tool pinned as a verified publisher, or None."""
@@ -1921,9 +2100,12 @@ class Accounts:
         client_label: str,
         client_host: str | None,
         resource: str,
+        project_id: str | None = None,
         context=None,
     ) -> str:
-        """One live grant per person per app (MAC-07). The sign-in provider keeps one {org, grant} per
+        """``project_id``: an active project of the organisation; None, its default.
+
+        One live grant per person per app (MAC-07). The sign-in provider keeps one {org, grant} per
         person per app and stamps it on every token renewal, so a second live grant would let an older
         session's renewal carry this one. Approving the app again for the same organisation and resource
         keeps the grant already held; approving it anywhere else ends that grant ('replaced')."""
@@ -1940,11 +2122,20 @@ class Accounts:
                     409,
                     "Apps can be connected only while the organisation has access.",
                 )
+            if project_id is None:
+                project_id = conn.scalar(
+                    text(
+                        f"SELECT id FROM {self._t(conn, 'project')} WHERE organisation_id = :o AND is_default"
+                    ),
+                    {"o": organisation_id},
+                )
+            else:
+                self._active_project(conn, organisation_id, project_id)
             grants = self._t(conn, "client_grant")
             live = (
                 conn.execute(
                     text(
-                        f"SELECT id, organisation_id, resource, client_name FROM {grants}"
+                        f"SELECT id, organisation_id, project_id, resource, client_name FROM {grants}"
                         " WHERE person_id = :p AND client_id = :cid AND revoked_at IS NULL"
                     ),
                     {"p": person_id, "cid": client_id},
@@ -1953,7 +2144,11 @@ class Accounts:
                 .all()
             )
             for held in live:
-                if held["organisation_id"] == organisation_id and held["resource"] == resource:
+                if (
+                    held["organisation_id"] == organisation_id
+                    and held["project_id"] == project_id
+                    and held["resource"] == resource
+                ):
                     return held["id"]
             for held in live:
                 conn.execute(
@@ -1981,8 +2176,8 @@ class Accounts:
             conn.execute(
                 text(
                     f"INSERT INTO {self._t(conn, 'client_grant')} (id, organisation_id, person_id, membership_id,"
-                    " client_id, client_name, client_label, client_host, resource)"
-                    " VALUES (:id, :o, :p, :m, :cid, :name, :label, :host, :resource)"
+                    " client_id, client_name, client_label, client_host, resource, project_id)"
+                    " VALUES (:id, :o, :p, :m, :cid, :name, :label, :host, :resource, :project)"
                 ),
                 {
                     "id": grant_id,
@@ -1994,6 +2189,7 @@ class Accounts:
                     "label": client_label,
                     "host": client_host,
                     "resource": resource,
+                    "project": project_id,
                 },
             )
             self._audit(
@@ -2002,7 +2198,7 @@ class Accounts:
                 "client.connected",
                 organisation=organisation_id,
                 target=("grant", grant_id),
-                summary={"client": client_name[:200], "resource": resource},
+                summary={"client": client_name[:200], "resource": resource, "project": project_id},
                 context=context,
             )
             return grant_id
@@ -2014,9 +2210,10 @@ class Accounts:
             row = (
                 conn.execute(
                     text(
-                        f"SELECT g.organisation_id, o.name AS organisation_name, g.resource"
+                        "SELECT g.organisation_id, o.name AS organisation_name, g.project_id,"
+                        " p.name AS project_name, g.resource"
                         f" FROM {self._t(conn, 'client_grant')} g JOIN {self._t(conn, 'organisation')} o"
-                        " ON o.id = g.organisation_id"
+                        f" ON o.id = g.organisation_id JOIN {self._t(conn, 'project')} p ON p.id = g.project_id"
                         " WHERE g.person_id = :p AND g.client_id = :cid AND g.revoked_at IS NULL"
                     ),
                     {"p": person_id, "cid": client_id},
@@ -2026,7 +2223,7 @@ class Accounts:
             )
             return dict(row) if row else None
 
-    def list_grants(self, person_id: str, organisation_id: str) -> list[dict]:
+    def list_grants(self, person_id: str, organisation_id: str, project_id: str | None = None) -> list[dict]:
         with self.engine.connect() as conn:
             membership = self._membership(conn, person_id, organisation_id)
             everyone = roles.can(membership["role"], "client.revoke_any")
@@ -2037,9 +2234,10 @@ class Accounts:
                     f" FROM {self._t(conn, 'client_grant')} g LEFT JOIN {self._t(conn, 'actor')} a"
                     " ON a.person_id = g.person_id WHERE g.organisation_id = :o"
                     + ("" if everyone else " AND g.membership_id = :m")
+                    + ("" if project_id is None else " AND g.project_id = :project")
                     + " ORDER BY g.revoked_at IS NOT NULL, g.created_at DESC LIMIT 200"
                 ),
-                {"o": organisation_id, "m": membership["id"]},
+                {"o": organisation_id, "m": membership["id"], "project": project_id},
             )
             return [dict(r) for r in rows.mappings()]
 
@@ -2574,7 +2772,9 @@ class Accounts:
         )
 
     # ---------- usage and audit ----------
-    def usage(self, person_id: str, organisation_id: str, days: int = 30) -> list[dict]:
+    def usage(
+        self, person_id: str, organisation_id: str, days: int = 30, project_id: str | None = None
+    ) -> list[dict]:
         with self.engine.connect() as conn:
             self._membership(conn, person_id, organisation_id)
             rows = conn.execute(
@@ -2582,9 +2782,10 @@ class Accounts:
                     "SELECT day, credential, project_id, class, requests, bytes, refusals"
                     f" FROM {self._t(conn, 'usage_day')}"
                     " WHERE organisation_id = :o AND day > (statement_timestamp() AT TIME ZONE 'UTC')::date - :d"
-                    " ORDER BY day, credential, class"
+                    + ("" if project_id is None else " AND project_id = :project")
+                    + " ORDER BY day, credential, class"
                 ),
-                {"o": organisation_id, "d": max(1, min(days, 366))},
+                {"o": organisation_id, "d": max(1, min(days, 366)), "project": project_id},
             )
             return [dict(r) for r in rows.mappings()]
 

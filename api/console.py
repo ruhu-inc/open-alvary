@@ -905,10 +905,61 @@ def create_console_app(
         guard(request)
         return {"countries": countries() if countries else []}
 
+    # ---------- projects (projects plan, phase 4) ----------
+    @app.get("/api/v1/organisations/{organisation_id}/projects")
+    def list_projects(request: Request, organisation_id: str):
+        return {"projects": accounts.list_projects(guard(request)["person_id"], organisation_id)}
+
+    @app.post("/api/v1/organisations/{organisation_id}/projects")
+    def create_project(request: Request, organisation_id: str, sent: object = Depends(json_sent)):
+        session = guard(request, write=True)
+        data = body(sent)
+        made = accounts.create_project(
+            session["person_id"], organisation_id, data.get("name"), context(request)
+        )
+        return JSONResponse({"id": made}, status_code=201)
+
+    def revision_of(data: dict) -> int:
+        revision = data.get("revision")
+        if not isinstance(revision, int) or isinstance(revision, bool):
+            raise AccountError("precondition_required", 428, "Send the revision you are changing.")
+        return revision
+
+    @app.patch("/api/v1/organisations/{organisation_id}/projects/{project_id}")
+    def rename_project(
+        request: Request, organisation_id: str, project_id: str, sent: object = Depends(json_sent)
+    ):
+        session = guard(request, write=True)
+        data = body(sent)
+        if set(data) - {"name", "revision"} or "name" not in data:
+            raise AccountError("invalid_input", 400, "Only a project's name can change here.")
+        accounts.rename_project(
+            session["person_id"],
+            organisation_id,
+            project_id,
+            revision_of(data),
+            data["name"],
+            context(request),
+        )
+        return Response(status_code=204)
+
+    @app.post("/api/v1/organisations/{organisation_id}/projects/{project_id}/archive")
+    def archive_project(
+        request: Request, organisation_id: str, project_id: str, sent: object = Depends(json_sent)
+    ):
+        # Ends every key and app in it at once, as deleting an organisation does: a fresh sign-in, and
+        # the second factor where the role requires one.
+        session = guard(request, write=True)
+        data = body(sent)
+        fresh(session, second_factor=needs_second_factor(session["person_id"], organisation_id))
+        return accounts.archive_project(
+            session["person_id"], organisation_id, project_id, revision_of(data), context(request)
+        )
+
     # ---------- keys ----------
     @app.get("/api/v1/organisations/{organisation_id}/keys")
-    def list_keys(request: Request, organisation_id: str):
-        return {"keys": accounts.list_keys(guard(request)["person_id"], organisation_id)}
+    def list_keys(request: Request, organisation_id: str, project: str | None = None):
+        return {"keys": accounts.list_keys(guard(request)["person_id"], organisation_id, project)}
 
     @app.post("/api/v1/organisations/{organisation_id}/keys")
     def create_key(request: Request, organisation_id: str, sent: object = Depends(json_sent)):
@@ -921,6 +972,7 @@ def create_console_app(
             kind=data.get("kind", "personal"),
             name=data.get("name", ""),
             days=data.get("days", 90),
+            project_id=data.get("project_id") or None,
             context=context(request),
         )
         return JSONResponse(json.loads(json.dumps(created, default=str)), status_code=201)
@@ -947,8 +999,8 @@ def create_console_app(
 
     # ---------- connected apps ----------
     @app.get("/api/v1/organisations/{organisation_id}/clients")
-    def clients(request: Request, organisation_id: str):
-        return {"clients": accounts.list_grants(guard(request)["person_id"], organisation_id)}
+    def clients(request: Request, organisation_id: str, project: str | None = None):
+        return {"clients": accounts.list_grants(guard(request)["person_id"], organisation_id, project)}
 
     @app.post("/api/v1/organisations/{organisation_id}/clients/{grant_id}/revoke")
     def revoke_client(request: Request, organisation_id: str, grant_id: str):
@@ -1029,8 +1081,8 @@ def create_console_app(
 
     # ---------- usage and audit ----------
     @app.get("/api/v1/organisations/{organisation_id}/usage")
-    def usage(request: Request, organisation_id: str, days: int = 30):
-        return {"days": accounts.usage(guard(request)["person_id"], organisation_id, days)}
+    def usage(request: Request, organisation_id: str, days: int = 30, project: str | None = None):
+        return {"days": accounts.usage(guard(request)["person_id"], organisation_id, days, project)}
 
     @app.get("/api/v1/organisations/{organisation_id}/audit")
     def audit(request: Request, organisation_id: str, before: int | None = None):
@@ -1092,6 +1144,14 @@ def create_console_app(
                     "name": organisation["name"],
                     "eligible": reason is None,
                     "reason": reason,
+                    # The active projects the app may be connected to, the default first.
+                    "projects": [
+                        {"id": p["id"], "name": p["name"], "is_default": p["is_default"]}
+                        for p in accounts.list_projects(person_id, organisation["id"])
+                        if p["state"] == "active"
+                    ]
+                    if reason is None
+                    else [],
                 }
             )
         return result
@@ -1137,14 +1197,18 @@ def create_console_app(
         decision, organisation, grant = "deny", None, None
         allow = data.get("decision") == "allow" and person_id
         chosen = str(data.get("organisation") or "")
-        if allow and not any(
-            o["id"] == chosen and o["eligible"] for o in eligible(person_id, client["resource"])
-        ):
+        project = data.get("project") or None
+        found = next(
+            (o for o in eligible(person_id, client["resource"]) if o["id"] == chosen and o["eligible"]), None
+        )
+        if allow and found is None:
             raise AccountError(
                 "organisation_not_eligible",
                 409,
                 "Choose an organisation with access where you may connect apps.",
             )
+        if allow and project is not None and not any(p["id"] == project for p in found["projects"]):
+            raise AccountError("project_not_eligible", 409, "Choose an active project of that organisation.")
         # Each hand-off decides once: a second use of the same link is refused, as an expired one is.
         if not accounts.use_handoff(str(payload["hid"])):
             raise AccountError(
@@ -1159,6 +1223,7 @@ def create_console_app(
                 client_label=client["label"],
                 client_host=client["host"],
                 resource=client["resource"],
+                project_id=project,
                 context=context(request),
             )
             decision, organisation = "allow", chosen

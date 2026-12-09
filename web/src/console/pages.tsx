@@ -33,8 +33,27 @@ import {
   when,
 } from "./ui";
 import { AI_HOSTS, formatCommand, hostListText, mcpUrl, verifiedHosts } from "../ai-hosts";
+import { ProjectField, projectName, type Project } from "./projects";
 
-export type PageProps = { me: Me; org: Organisation; refresh: () => void };
+// project: the project chosen in the switcher, or null for all of them (projects plan, phase 4).
+export type PageProps = {
+  me: Me;
+  org: Organisation;
+  refresh: () => void;
+  project: string | null;
+  projects: Project[];
+  reloadProjects: () => void;
+};
+
+// The query that narrows a list to the chosen project.
+function inProject(project: string | null, joiner = "?") {
+  return project ? `${joiner}project=${encodeURIComponent(project)}` : "";
+}
+
+// "in Production": the chosen project, for a page's description.
+function scopeWords(projects: Project[], project: string | null) {
+  return project ? ` in the ${projectName(projects, project)} project` : "";
+}
 
 const API_ORIGIN =
   location.hostname === "open.alvary.ai" ? "https://api.open.alvary.ai" : location.origin;
@@ -1549,11 +1568,16 @@ type Key = {
   // Rotated: a new key has its place, and this one works only until expires_at (at most 24 hours).
   replaced: boolean;
   state: "active" | "expired" | "revoked";
+  project_id: string;
 };
 type NewKey ={ id: string; name: string; secret: string; expires_at: string };
 
-export function Keys({ org }: PageProps) {
-  const list = useAsync(() => api<{ keys: Key[] }>(`/organisations/${org.id}/keys`), [org.id]);
+export function Keys({ org, project, projects, reloadProjects }: PageProps) {
+  const list = useAsync(
+    () => api<{ keys: Key[] }>(`/organisations/${org.id}/keys${inProject(project)}`),
+    [org.id, project],
+  );
+  const allProjects = project === null && projects.filter((p) => p.state === "active").length > 1;
   const [creating, setCreating] = useState(() => new URLSearchParams(location.search).has("create"));
   const [revealed, setRevealed] = useState<NewKey | null>(null);
   const [error, setError] = useState<unknown>(null);
@@ -1590,7 +1614,7 @@ export function Keys({ org }: PageProps) {
       <Heading
         title="API keys"
         org={org}
-        description={`Keys let your code call the REST API and MCP. ${hostListText(verifiedHosts(), "and")} don't need one: they sign in themselves.`}
+        description={`Keys${scopeWords(projects, project)} let your code call the REST API and MCP. ${hostListText(verifiedHosts(), "and")} don't need one: they sign in themselves.`}
         action={
           active && builder ? (
             <button className="btn" type="button" onClick={() => setCreating(true)}>
@@ -1613,6 +1637,7 @@ export function Keys({ org }: PageProps) {
                 <th scope="col">Name</th>
                 <th scope="col">Key</th>
                 <th scope="col">Type</th>
+                {allProjects ? <th scope="col">Project</th> : null}
                 <th scope="col">Created by</th>
                 <th scope="col">Created</th>
                 <th scope="col">Expires</th>
@@ -1637,6 +1662,7 @@ export function Keys({ org }: PageProps) {
                     <td data-label="Type">
                       <Pill>{key.kind === "personal" ? "Personal" : "Shared, for servers"}</Pill>
                     </td>
+                    {allProjects ? <td data-label="Project">{projectName(projects, key.project_id)}</td> : null}
                     <td data-label="Created by">{key.created_by ?? "—"}</td>
                     <td data-label="Created">{when(key.created_at)}</td>
                     <td data-label="Expires">
@@ -1695,6 +1721,8 @@ export function Keys({ org }: PageProps) {
       {creating && active ? (
         <CreateKey
           org={org}
+          projects={projects}
+          project={project}
           onClose={() => {
             setCreating(false);
             history.replaceState(null, "", "/console/keys");
@@ -1704,6 +1732,7 @@ export function Keys({ org }: PageProps) {
             history.replaceState(null, "", "/console/keys");
             setRevealed(key);
             list.reload();
+            reloadProjects();
           }}
         />
       ) : null}
@@ -1848,8 +1877,24 @@ function FirstRequest() {
   );
 }
 
-function CreateKey({ org, onClose, onCreated }: { org: Organisation; onClose: () => void; onCreated: (key: NewKey) => void }) {
-  type Draft = { name: string; kind: "personal" | "service"; days: number };
+function CreateKey({
+  org,
+  projects,
+  project,
+  onClose,
+  onCreated,
+}: {
+  org: Organisation;
+  projects: Project[];
+  project: string | null;
+  onClose: () => void;
+  onCreated: (key: NewKey) => void;
+}) {
+  type Draft = { name: string; kind: "personal" | "service"; days: number; project_id?: string };
+  // The project chosen in the switcher; with all of them shown, the default.
+  const [projectId, setProjectId] = useState(
+    () => peekDraft<Draft>("key")?.project_id ?? project ?? projects.find((p) => p.is_default)?.id ?? "",
+  );
   const [name, setName] = useState(() => peekDraft<Draft>("key")?.name ?? "");
   const [kind, setKind] = useState<"personal" | "service">(() => peekDraft<Draft>("key")?.kind ?? "personal");
   const [days, setDays] = useState(() => peekDraft<Draft>("key")?.days ?? 90);
@@ -1865,12 +1910,12 @@ function CreateKey({ org, onClose, onCreated }: { org: Organisation; onClose: ()
       onCreated(
         await api<NewKey>(`/organisations/${org.id}/keys`, {
           method: "POST",
-          body: { name, kind, days },
+          body: { name, kind, days, ...(projectId ? { project_id: projectId } : {}) },
         }),
       );
     } catch (e) {
       // Keep the choices for the trip to the sign-in service and back.
-      if (e instanceof ApiError) saveDraft("key", { name, kind, days });
+      if (e instanceof ApiError) saveDraft("key", { name, kind, days, project_id: projectId });
       setError(e);
     } finally {
       setBusy(false);
@@ -1884,6 +1929,13 @@ function CreateKey({ org, onClose, onCreated }: { org: Organisation; onClose: ()
           <input id="key-name" type="text" required maxLength={80} value={name} onChange={(e) => setName(e.target.value)} placeholder="laptop-dev" />
           <small>So you can tell keys apart later.</small>
         </div>
+        <ProjectField
+          id="key-project"
+          projects={projects}
+          value={projectId}
+          onChange={setProjectId}
+          help="A key stays in its project. To use another, create a new key there."
+        />
         <fieldset className="field">
           <legend>Type</legend>
           <label className="choice">
@@ -1977,10 +2029,15 @@ type Grant = {
   revoked_at: string | null;
   person: string | null;
   mine: boolean;
+  project_id: string;
 };
 
-export function Apps({ org }: PageProps) {
-  const list = useAsync(() => api<{ clients: Grant[] }>(`/organisations/${org.id}/clients`), [org.id]);
+export function Apps({ org, project, projects }: PageProps) {
+  const list = useAsync(
+    () => api<{ clients: Grant[] }>(`/organisations/${org.id}/clients${inProject(project)}`),
+    [org.id, project],
+  );
+  const allProjects = project === null && projects.filter((p) => p.state === "active").length > 1;
   const [error, setError] = useState<unknown>(null);
   const active = org.access.state === "active";
   async function revoke(grant: Grant) {
@@ -1999,7 +2056,7 @@ export function Apps({ org }: PageProps) {
       <Heading
         title="Connected apps"
         org={org}
-        description={`Apps such as ${hostListText(verifiedHosts(), "and")} that you've allowed to read the corpus for this organisation.`}
+        description={`Apps such as ${hostListText(verifiedHosts(), "and")} that you've allowed to read the corpus for this organisation${scopeWords(projects, project)}. You choose the project when you approve an app.`}
         action={
           active && BUILDERS.has(org.role) ? (
             <button className="btn" type="button" onClick={() => go("/console/connect")}>
@@ -2020,6 +2077,7 @@ export function Apps({ org }: PageProps) {
               <tr>
                 <th scope="col">App</th>
                 <th scope="col">Connected by</th>
+                {allProjects ? <th scope="col">Project</th> : null}
                 <th scope="col">Uses</th>
                 <th scope="col">Connected</th>
                 <th scope="col">Last used</th>
@@ -2036,6 +2094,7 @@ export function Apps({ org }: PageProps) {
                     <small>{grant.client_label === "verified_publisher" ? "Verified publisher" : grant.client_label === "from_host" ? `From ${grant.client_host}` : "Unverified app"}</small>
                   </td>
                   <td>{grant.person ?? "—"}</td>
+                  {allProjects ? <td>{projectName(projects, grant.project_id)}</td> : null}
                   <td>{grant.resource === "mcp" ? "MCP" : "REST API"}</td>
                   <td>{when(grant.created_at)}</td>
                   <td>{active ? ago(grant.last_used_at) : <Pill tone="bad">Paused</Pill>}</td>
@@ -2170,6 +2229,7 @@ export function Connect({ org }: PageProps) {
 type UsageDay = {
   day: string;
   credential: string;
+  project_id: string;
   class: string;
   requests: number;
   bytes: number;
@@ -2183,8 +2243,11 @@ const REFUSALS: Record<string, [string, string]> = {
   entitlement_required: ["No access yet", "Request access"],
 };
 
-export function Usage({ org }: PageProps) {
-  const usage = useAsync(() => api<{ days: UsageDay[] }>(`/organisations/${org.id}/usage?days=30`), [org.id]);
+export function Usage({ org, project, projects }: PageProps) {
+  const usage = useAsync(
+    () => api<{ days: UsageDay[] }>(`/organisations/${org.id}/usage?days=30${inProject(project, "&")}`),
+    [org.id, project],
+  );
   const keys = useAsync(() => api<{ keys: Key[] }>(`/organisations/${org.id}/keys`), [org.id]);
   const apps = useAsync(() => api<{ clients: Grant[] }>(`/organisations/${org.id}/clients`), [org.id]);
   if (usage.loading && !usage.data) return <Loading />;
@@ -2214,7 +2277,18 @@ export function Usage({ org }: PageProps) {
   });
   return (
     <>
-      <Heading title="Usage" org={org} description="Requests by this organisation's keys and apps, counted per day (UTC)." />
+      <Heading
+        title="Usage"
+        org={org}
+        description={`Requests by this organisation's keys and apps${scopeWords(projects, project)}, counted per day (UTC).`}
+        action={
+          days.length ? (
+            <button className="btn secondary" type="button" onClick={() => downloadUsage(org, projects, days, names)}>
+              Download CSV
+            </button>
+          ) : null
+        }
+      />
       <AccessEnded org={org} />
       <div className="grid3">
         <div className="card stat">
@@ -2298,6 +2372,38 @@ export function Usage({ org }: PageProps) {
       ) : null}
     </>
   );
+}
+
+// The usage shown, as a CSV file: one row per day, key or app, and kind of request (UTC days).
+function downloadUsage(org: Organisation, projects: Project[], days: UsageDay[], names: Map<string, string>) {
+  const cell = (value: string | number) => {
+    const text = String(value);
+    // A leading =, +, - or @ would be read as a formula by a spreadsheet.
+    const safe = /^[=+\-@\t\r]/.test(text) ? "'" + text : text;
+    return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+  };
+  const rows = [
+    ["day", "project", "project_id", "credential", "name", "class", "requests", "bytes", "refused"],
+    ...days.map((d) => [
+      d.day,
+      projectName(projects, d.project_id),
+      d.project_id,
+      d.credential,
+      names.get(d.credential) ?? "Removed",
+      d.class,
+      d.requests,
+      d.bytes,
+      Object.values(d.refusals).reduce((a, b) => a + b, 0),
+    ]),
+  ];
+  const blob = new Blob([rows.map((r) => r.map(cell).join(",")).join("\r\n") + "\r\n"], { type: "text/csv" });
+  const url = URL.createObjectURL(blob);
+  const slug = org.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "organisation";
+  const link = Object.assign(document.createElement("a"), { href: url, download: `open-alvary-usage-${slug}.csv` });
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function Chart({ series }: { series: { day: string; requests: number }[] }) {

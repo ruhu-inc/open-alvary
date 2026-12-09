@@ -1,0 +1,426 @@
+// Projects inside an organisation (projects plan, phase 4): the switcher beside the organisation's, and the
+// Projects page. The organisation keeps the plan, the bill and the members; a project holds keys, connected
+// apps and usage. Every organisation has a default project, which can be renamed but not archived.
+
+import React, { useEffect, useRef, useState } from "react";
+import { Check, ChevronsUpDown, FolderKanban, Layers, Plus } from "lucide-react";
+import { ApiError, api, go, type Organisation } from "./api";
+import { CopyField, Dialog, Loading, Pill, Problem, number, when } from "./ui";
+
+export type Project = {
+  id: string;
+  name: string;
+  is_default: boolean;
+  state: "active" | "archived";
+  revision: number;
+  created_at: string;
+  archived_at: string | null;
+  keys: number;
+  apps: number;
+};
+
+const MANAGERS = new Set(["owner", "admin"]);
+
+// The project chosen in each organisation, kept in this browser; null is "All projects".
+const STORE = "oa_console_project";
+
+export function rememberedProject(orgId: string): string | null {
+  try {
+    const all = JSON.parse(localStorage.getItem(STORE) ?? "{}");
+    return typeof all[orgId] === "string" ? all[orgId] : null;
+  } catch {
+    return null;
+  }
+}
+
+export function rememberProject(orgId: string, projectId: string | null) {
+  try {
+    const all = JSON.parse(localStorage.getItem(STORE) ?? "{}");
+    if (projectId) all[orgId] = projectId;
+    else delete all[orgId];
+    localStorage.setItem(STORE, JSON.stringify(all));
+  } catch {
+    /* the choice lasts for this page only */
+  }
+}
+
+export function projectName(projects: Project[], id: string | null | undefined): string {
+  return projects.find((p) => p.id === id)?.name ?? "—";
+}
+
+// The project switcher, under the organisation's (as OpenAI's console has it): "All projects", each active
+// project, and the Projects page.
+export function ProjectSwitcher({
+  projects,
+  project,
+  onChoose,
+}: {
+  projects: Project[];
+  project: string | null;
+  onChoose: (id: string | null) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
+    const key = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", key);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", key);
+    };
+  }, [open]);
+  const active = projects.filter((p) => p.state === "active");
+  const current = active.find((p) => p.id === project);
+  return (
+    <div className="switcher project-switcher" ref={ref}>
+      <button
+        className="switcher-button"
+        type="button"
+        aria-expanded={open}
+        aria-haspopup="menu"
+        aria-label={`Project: ${current ? current.name : "All projects"}`}
+        onClick={() => setOpen(!open)}
+      >
+        <Layers size={16} aria-hidden="true" />
+        <span className="switcher-text">
+          <small>Project</small>
+          <b>{current ? current.name : "All projects"}</b>
+        </span>
+        <ChevronsUpDown size={16} aria-hidden="true" />
+      </button>
+      {open ? (
+        <div className="popover" role="menu">
+          <button role="menuitemradio" aria-checked={!current} type="button" onClick={() => (setOpen(false), onChoose(null))}>
+            <span className="switcher-text">
+              <b>All projects</b>
+            </span>
+            {!current ? <Check size={16} aria-hidden="true" /> : null}
+          </button>
+          <div className="popover-label">Projects</div>
+          {active.map((p) => (
+            <button
+              key={p.id}
+              role="menuitemradio"
+              aria-checked={p.id === current?.id}
+              type="button"
+              onClick={() => (setOpen(false), onChoose(p.id))}
+            >
+              <span className="switcher-text">
+                <b>{p.name}</b>
+              </span>
+              {p.id === current?.id ? <Check size={16} aria-hidden="true" /> : null}
+            </button>
+          ))}
+          <div className="popover-rule" />
+          <button role="menuitem" type="button" onClick={() => (setOpen(false), go("/console/projects"))}>
+            <FolderKanban size={16} aria-hidden="true" />
+            Manage projects
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+// A project picker for a form (a new key, an app's approval): active projects, the given one chosen.
+export function ProjectField({
+  id,
+  projects,
+  value,
+  onChange,
+  help,
+}: {
+  id: string;
+  projects: { id: string; name: string; is_default: boolean; state?: string }[];
+  value: string;
+  onChange: (id: string) => void;
+  help?: string;
+}) {
+  const active = projects.filter((p) => (p.state ?? "active") === "active");
+  if (active.length < 2) return null;
+  return (
+    <div className="field">
+      <label htmlFor={id}>Project</label>
+      <select id={id} value={value} onChange={(e) => onChange(e.target.value)}>
+        {active.map((p) => (
+          <option key={p.id} value={p.id}>
+            {p.name}
+            {p.is_default ? " (default)" : ""}
+          </option>
+        ))}
+      </select>
+      {help ? <small>{help}</small> : null}
+    </div>
+  );
+}
+
+export function ProjectsPage({
+  org,
+  projects,
+  loading,
+  error: loadError,
+  reload,
+  onOpen,
+}: {
+  org: Organisation;
+  projects: Project[];
+  loading: boolean;
+  error: unknown;
+  reload: () => void;
+  onOpen: (id: string) => void;
+}) {
+  const [creating, setCreating] = useState(false);
+  const [renaming, setRenaming] = useState<Project | null>(null);
+  const [archiving, setArchiving] = useState<Project | null>(null);
+  const [showArchived, setShowArchived] = useState(false);
+  const manager = MANAGERS.has(org.role);
+  const archived = projects.filter((p) => p.state === "archived");
+  const shown = projects.filter((p) => p.state === "active" || showArchived);
+  return (
+    <>
+      <div className="page-head">
+        <div className="page-title">
+          <h1>Projects</h1>
+          <p className="lede">
+            Projects divide this organisation's keys, connected apps and usage, for example one for production and
+            one for testing. The plan, bill and members stay with the organisation. Every organisation has a
+            default project; keys and apps go there unless you choose another.
+          </p>
+        </div>
+        {manager ? (
+          <div className="row">
+            <button className="btn" type="button" onClick={() => setCreating(true)}>
+              <Plus size={16} aria-hidden="true" />
+              Create project
+            </button>
+          </div>
+        ) : null}
+      </div>
+      {loading && !projects.length ? <Loading /> : null}
+      <Problem error={loadError} />
+      {shown.length ? (
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Name</th>
+                <th scope="col">ID</th>
+                <th scope="col">Keys</th>
+                <th scope="col">Connected apps</th>
+                <th scope="col">Created</th>
+                <th scope="col">
+                  <span className="sr-only">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((p) => (
+                <tr key={p.id} className={p.state === "archived" ? "dim" : ""}>
+                  <td>
+                    {p.state === "active" ? (
+                      <button className="link" type="button" onClick={() => onOpen(p.id)}>
+                        {p.name}
+                      </button>
+                    ) : (
+                      p.name
+                    )}{" "}
+                    {p.is_default ? <Pill>Default</Pill> : null}
+                    {p.state === "archived" ? <Pill tone="bad">Archived {when(p.archived_at)}</Pill> : null}
+                  </td>
+                  <td data-label="ID" className="project-id">
+                    <CopyField value={p.id} label={`${p.name} project ID`} />
+                  </td>
+                  <td data-label="Keys">{number(p.keys)}</td>
+                  <td data-label="Connected apps">{number(p.apps)}</td>
+                  <td data-label="Created">{when(p.created_at)}</td>
+                  <td className="actions">
+                    {manager && p.state === "active" ? (
+                      <>
+                        <button className="link" type="button" onClick={() => setRenaming(p)}>
+                          Rename
+                        </button>
+                        {!p.is_default ? (
+                          <button className="link danger" type="button" onClick={() => setArchiving(p)}>
+                            Archive
+                          </button>
+                        ) : null}
+                      </>
+                    ) : null}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+      {archived.length ? (
+        <label className="check-inline">
+          <input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} />
+          <span>Show {archived.length === 1 ? "1 archived project" : `${archived.length} archived projects`}</span>
+        </label>
+      ) : null}
+      {!manager ? <p className="fine">Owners and admins create, rename and archive projects.</p> : null}
+      {creating ? (
+        <NameDialog
+          title="Create a project"
+          action="Create project"
+          initial=""
+          onClose={() => setCreating(false)}
+          onSave={async (name) => {
+            const made = await api<{ id: string }>(`/organisations/${org.id}/projects`, {
+              method: "POST",
+              body: { name },
+            });
+            setCreating(false);
+            reload();
+            onOpen(made.id);
+          }}
+        />
+      ) : null}
+      {renaming ? (
+        <NameDialog
+          title={`Rename ${renaming.name}`}
+          action="Rename"
+          initial={renaming.name}
+          onClose={() => setRenaming(null)}
+          onSave={async (name) => {
+            await api(`/organisations/${org.id}/projects/${renaming.id}`, {
+              method: "PATCH",
+              body: { name, revision: renaming.revision },
+            });
+            setRenaming(null);
+            reload();
+          }}
+        />
+      ) : null}
+      {archiving ? (
+        <ArchiveDialog
+          org={org}
+          project={archiving}
+          onClose={() => setArchiving(null)}
+          onDone={() => (setArchiving(null), reload())}
+        />
+      ) : null}
+    </>
+  );
+}
+
+function NameDialog({
+  title,
+  action,
+  initial,
+  onClose,
+  onSave,
+}: {
+  title: string;
+  action: string;
+  initial: string;
+  onClose: () => void;
+  onSave: (name: string) => Promise<void>;
+}) {
+  const [name, setName] = useState(initial);
+  const [error, setError] = useState<unknown>(null);
+  const [busy, setBusy] = useState(false);
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await onSave(name);
+    } catch (e) {
+      setError(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Dialog title={title} onClose={onClose}>
+      <form className="form" onSubmit={submit}>
+        <div className="field">
+          <label htmlFor="project-name">Project name</label>
+          <input
+            id="project-name"
+            type="text"
+            required
+            maxLength={80}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="Production"
+            autoFocus
+          />
+          <small>Up to 80 characters, different from this organisation's other active projects.</small>
+        </div>
+        <Problem error={error} />
+        <div className="dialog-actions">
+          <button className="btn secondary" type="button" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="btn" type="submit" disabled={busy || !name.trim()}>
+            {busy ? "Saving…" : action}
+          </button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+function ArchiveDialog({
+  org,
+  project,
+  onClose,
+  onDone,
+}: {
+  org: Organisation;
+  project: Project;
+  onClose: () => void;
+  onDone: () => void;
+}) {
+  const [typed, setTyped] = useState("");
+  const [error, setError] = useState<unknown>(null);
+  const [busy, setBusy] = useState(false);
+  async function archive() {
+    setBusy(true);
+    setError(null);
+    try {
+      await api(`/organisations/${org.id}/projects/${project.id}/archive`, {
+        method: "POST",
+        body: { revision: project.revision },
+      });
+      onDone();
+    } catch (e) {
+      setError(e instanceof ApiError ? e : new ApiError(0, "unknown", "Something went wrong. Try again."));
+    } finally {
+      setBusy(false);
+    }
+  }
+  const ends = [
+    project.keys ? (project.keys === 1 ? "1 key" : `${number(project.keys)} keys`) : null,
+    project.apps ? (project.apps === 1 ? "1 connected app" : `${number(project.apps)} connected apps`) : null,
+  ].filter(Boolean);
+  return (
+    <Dialog title={`Archive ${project.name}?`} onClose={onClose}>
+      <p>
+        {ends.length
+          ? `Archiving stops its ${ends.join(" and ")} at their next request.`
+          : "It has no working keys or connected apps."}{" "}
+        Its usage stays in your reports. An archived project can't be used again; create a new one if you need it.
+      </p>
+      <div className="field">
+        <label htmlFor="archive-confirm">Type the project's name to confirm</label>
+        <input id="archive-confirm" type="text" value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" />
+      </div>
+      <Problem error={error} />
+      <div className="dialog-actions">
+        <button className="btn secondary" type="button" onClick={onClose}>
+          Cancel
+        </button>
+        <button className="btn danger" type="button" disabled={busy || typed.trim() !== project.name} onClick={archive}>
+          {busy ? "Archiving…" : "Archive project"}
+        </button>
+      </div>
+    </Dialog>
+  );
+}
