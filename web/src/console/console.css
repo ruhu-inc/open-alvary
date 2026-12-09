@@ -43,6 +43,7 @@
   --accent-text: #1a1a1a;
   --brand: #8a5a2b;
   --focus: #737373;
+  --field-focus: #b5b5b5;
   --warn-bg: #f4e8cf;
   --warn-ink: #85571a;
   --bad-bg: #f2dada;
@@ -68,6 +69,7 @@
     --accent-text: #ececea;
     --brand: #cda06b;
     --focus: #8a8a82;
+    --field-focus: #5a5a55;
     --warn-bg: #3a2a14;
     --warn-ink: #d6a352;
     --bad-bg: #3a1f1f;
@@ -114,6 +116,15 @@ button {
 :focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
+}
+/* A field with the focus: a slightly darker edge, never a heavy outline or a ring (as Law check). The
+   transparent outline is for forced colours, which draw it in the system's colour. */
+input:not([type="checkbox"]):not([type="radio"]):focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid transparent;
+  outline-offset: -1px;
+  border-color: var(--field-focus);
 }
 main:focus {
   outline: none;

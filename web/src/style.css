@@ -39,10 +39,19 @@ button {
 }
 a:focus-visible,
 button:focus-visible,
-input:focus-visible,
-select:focus-visible {
+input[type="checkbox"]:focus-visible,
+input[type="radio"]:focus-visible {
   outline: 3px solid #737373;
   outline-offset: 5px;
+}
+/* A field with the focus: a slightly darker edge, never a heavy outline or a ring (as Law check). The
+   transparent outline is for forced colours, which draw it in the system's colour. */
+input:not([type="checkbox"]):not([type="radio"]):focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid transparent;
+  outline-offset: -1px;
+  border-color: #b5b5b5;
 }
 header {
   max-width: 1440px;
@@ -573,8 +582,8 @@ h2 {
   color: #6b6b6b;
 }
 .home-search:focus-within {
-  outline: 3px solid #737373;
-  outline-offset: 3px;
+  outline: 2px solid transparent;
+  border-color: #b5b5b5;
 }
 .home-search input {
   background: transparent;
@@ -1842,8 +1851,8 @@ main:focus {
   background: #ffffff;
 }
 .doc-find:focus-within {
-  outline: 3px solid #737373;
-  outline-offset: 2px;
+  outline: 2px solid transparent;
+  border-color: #b5b5b5;
 }
 .doc-find input {
   border: 0;
