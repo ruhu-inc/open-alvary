@@ -129,7 +129,7 @@ export const CONSOLE_CODES: [number, string, string][] = [
   [
     403,
     "second_factor_required",
-    "The action needs your second factor: owners and admins of an organisation on a paid or approved plan confirm one. Confirm it, then repeat the action.",
+    "The second factor was not completed when you set it up or used it. Try again.",
   ],
   [
     409,

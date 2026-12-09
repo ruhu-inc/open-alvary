@@ -72,7 +72,7 @@ export function Problem({ error, onDismiss }: { error: unknown; onDismiss?: () =
       <div className="callout" role="alert">
         <p>
           {second
-            ? "Sensitive changes are confirmed with a second factor. Set one up or use it now; you'll come straight back here."
+            ? "Confirm with your second factor. You'll come straight back here."
             : "For your security, sign in again to confirm it's you. You'll come straight back here."}
         </p>
         <a className="btn" href={stepUpUrl(e.code)}>

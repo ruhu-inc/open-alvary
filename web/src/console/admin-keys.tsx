@@ -1,5 +1,5 @@
 // Admin keys (projects plan 6.9, phase 8): an organisation's keys for the management API. Owners make them
-// (a fresh sign-in and the second factor); owners and admins see and revoke them. They manage projects, their
+// (no extra check since 2026-12-09); owners and admins see and revoke them. They manage projects, their
 // members, service keys and connected apps, and read usage; they never read the law.
 import React, { useState } from "react";
 import { Plus } from "lucide-react";
@@ -206,7 +206,7 @@ function CreateAdminKey({
             <option value={30}>In 30 days</option>
             <option value={90}>In 90 days</option>
           </select>
-          <small>Admin keys last 90 days at most. You'll confirm with your second factor.</small>
+          <small>Admin keys last 90 days at most.</small>
         </div>
         <Problem error={error} />
         <div className="dialog-actions">

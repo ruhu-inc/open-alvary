@@ -62,7 +62,7 @@ def test_decisions_say_what_to_do_next():
     )
     assert "Reason: Not enough detail" in declined.text and "after 14 November 2026" in declined.text
     granted = mail.access_granted("a@example.org", "Org", "14 January 2027", "https://x")
-    assert "until 14 January 2027" in granted.text and "second factor" in granted.text
+    assert "until 14 January 2027" in granted.text and "create an API key" in granted.text
     changed = mail.sign_in_changed("a@example.org", True, "google", "https://x")
     assert changed.subject == "A sign-in method was added" and "Google was added" in changed.text
 

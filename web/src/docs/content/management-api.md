@@ -9,7 +9,7 @@ It needs an **admin key**, which belongs to the organisation. An admin key can't
 
 ## Admin keys
 
-An owner makes admin keys in the console, under **Admin keys**, confirming with their second factor. The secret is shown once and starts `oa_admin_`.
+An owner makes admin keys in the console, under **Admin keys**. The secret is shown once and starts `oa_admin_`.
 
 - An organisation can have up to 5 admin keys working at once. Each lasts at most 90 days.
 - Owners and admins see the organisation's admin keys and can revoke any of them. It stops working at its next request.

@@ -57,7 +57,7 @@ Your request shows as **Being reviewed**, and we reply by email. Prices for paid
 
 A key lets your code call the REST API and MCP. Claude, Claude Code, Codex and Antigravity don't need one: they sign in themselves ([below](#apps)).
 
-> Note: On a paid or approved plan, owners and admins confirm a second factor before creating keys or connecting apps. Set one up first under [Security and profile](#security); on Starter it's recommended.
+> Note: A second factor protects your sign-in. Set one up under [Security and profile](#security); it's recommended for owners and admins above all.
 
 - {1} Open **API keys** and choose **Create key**.
 
@@ -204,7 +204,7 @@ Each endpoint has **Verify**, **Send test**, **Deliveries** (what was sent and h
 
 ## Projects {#projects}
 
-Projects divide your keys, connected apps and usage, for example one for production and one for testing. Every organisation has a **Default** project. Owners and admins create and archive projects under **Projects**; the switcher under your organisation chooses the project the other pages show, or **All projects**. A new key goes into the project you choose when you create it. You see the projects you're in, with your role in each. **Members** on a project shows who is in it; its admins add people from the organisation there, change their project role, or remove them. **Admin keys** (owners and admins) lists the organisation's keys for the [management API](/docs/management-api), with which your own tools manage projects, keys and connected apps. Owners make them, confirming with their second factor; the secret is shown once. **Restrictions** narrows the kinds of request, jurisdictions and AI-tool settings of a project's keys and apps. **Limits** shows what applies to a project now; its admins can set lower limits of its own, and **Plan and limits** lists the projects that have them. See [Projects](/docs/authentication#projects) for the roles, the limits and what archiving does.
+Projects divide your keys, connected apps and usage, for example one for production and one for testing. Every organisation has a **Default** project. Owners and admins create and archive projects under **Projects**; the switcher under your organisation chooses the project the other pages show, or **All projects**. A new key goes into the project you choose when you create it. You see the projects you're in, with your role in each. **Members** on a project shows who is in it; its admins add people from the organisation there, change their project role, or remove them. **Admin keys** (owners and admins) lists the organisation's keys for the [management API](/docs/management-api), with which your own tools manage projects, keys and connected apps. Owners make them; the secret is shown once. **Restrictions** narrows the kinds of request, jurisdictions and AI-tool settings of a project's keys and apps. **Limits** shows what applies to a project now; its admins can set lower limits of its own, and **Plan and limits** lists the projects that have them. See [Projects](/docs/authentication#projects) for the roles, the limits and what archiving does.
 
 ## Members {#members}
 

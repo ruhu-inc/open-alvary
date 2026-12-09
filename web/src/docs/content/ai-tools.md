@@ -34,8 +34,6 @@ The tool opens the Open Alvary approval page. Check the badge: **Verified publis
 - {1} Choose the organisation the tool acts for.
 - {2} **Approve**.
 
-On a paid or approved plan, owners and admins also confirm a second factor here.
-
 ## Protocol support (MCP 2026-07-28 and 2025-06-18)
 
 `https://api.open.alvary.ai/mcp` is a stateless Streamable HTTP endpoint that accepts `POST` only (`GET` and `DELETE` return `405 Method Not Allowed` with `Allow: POST`).

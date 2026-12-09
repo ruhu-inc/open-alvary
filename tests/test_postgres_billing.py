@@ -12,7 +12,7 @@ from stripe_stand_in import StandInStripe, billing_with, send, signed
 from test_postgres import migrate
 from test_postgres import pg_engine as pg_engine
 from test_postgres_accounts import PEPPER, check_key, country_numbers, person
-from test_postgres_console import FakeProvider, app_provider, onboard, sign_in
+from test_postgres_console import FakeProvider, app_provider, onboard
 
 from accounts import policies, privacy
 from accounts.store import TIERS, AccountError, Accounts
@@ -635,7 +635,7 @@ def console(world):
     return accounts, billing, stripe, fake, browser
 
 
-def test_the_console_routes_ask_for_a_second_factor_and_the_webhook_needs_only_stripes_signature(console):
+def test_the_console_routes_ask_only_the_role_and_the_webhook_needs_only_stripes_signature(console):
     accounts, billing, stripe, fake, browser = console
     organisation, headers, _ = onboard(browser, fake)
     root = f"/api/v1/organisations/{organisation}/billing"
@@ -648,9 +648,7 @@ def test_the_console_routes_ask_for_a_second_factor_and_the_webhook_needs_only_s
         "terms_agreed": True,
         "dialog_nonce": "f" * 20,
     }
-    refused = browser.post(f"{root}/checkout", json=asked, headers=headers)
-    assert refused.json()["error"]["code"] == "second_factor_required"  # even on Starter, before paying
-    sign_in(browser, fake, purpose="second_factor", amr=["mfa"], code="m")
+    # No second factor before paying (the owner, 2026-12-09: as Anthropic's console).
     prices = browser.get(f"{root}/prices").json()["prices"]  # what the dialog shows and the owner agrees to
     assert prices["team"]["year"] == {"amount": 399000, "currency": "usd"}
     assert prices["developer"]["month"] == {"amount": 4900, "currency": "usd"}

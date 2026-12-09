@@ -23,7 +23,7 @@ You will create an API key, search the catalogue and read one record. You need a
 
 ![The new key, an example value, with a Copy button](/guide/key-created.webp)
 
-> Note: On a paid or approved plan, owners and admins confirm a second factor before creating keys. The console asks when it's needed; see [Authentication](/docs/authentication#second-factor).
+> Note: We recommend a second factor for your sign-in; see [Authentication](/docs/authentication#second-factor).
 
 ## 2. Keep the key in an environment variable
 

@@ -232,17 +232,6 @@ export function Overview({ me, org, refresh, projects }: PageProps) {
           </table>
         </div>
       ) : null}
-      {MANAGERS.has(org.role) && active && !org.access.starter && me.person.second_factor === "none" && !me.second_factor_until ? (
-        <div className="banner warn">
-          <p>
-            <b>Set up a second factor.</b> Owners and admins of organisations with approved access confirm keys and
-            other sensitive changes with one.
-          </p>
-          <button className="btn" type="button" onClick={() => go("/console/security")}>
-            Set up
-          </button>
-        </div>
-      ) : null}
     </>
   );
 }
@@ -3129,9 +3118,8 @@ export function Security({ me, refresh }: { me: Me; refresh: () => void }) {
       <div className="card">
         <h2>Second factor</h2>
         <p className="lede">
-          A second proof that it's you, with Touch ID, a security key or an authenticator app. Owners and admins of
-          organisations with approved or paid access need one to create keys, connect apps and make other sensitive
-          changes; on the free Starter plan it's recommended.
+          A second proof that it's you when you sign in, with Touch ID, a security key or an authenticator app.
+          Recommended for everyone, and for owners and admins above all.
         </p>
         <p>{factorSeen ? <Pill tone="good">Used in this session</Pill> : <Pill>Not used yet</Pill>}</p>
         <div className="row">

@@ -168,7 +168,7 @@ def access_granted(to: str, organisation: str, until: str | None, base: str) -> 
         to,
         f"Access granted for {_name(organisation, 'your organisation')}",
         f"{_name(organisation, 'Your organisation')} now has access to the Open Alvary API and MCP{period}.\n\n"
-        f"Next: owners and admins set up a second factor, then create an API key or connect Claude, "
+        f"Next: create an API key or connect Claude, "
         f"ChatGPT or Codex at {base}/console.\n\n" + SIGN_OFF,
     )
 

@@ -217,7 +217,7 @@ def test_callback_needs_the_same_browser_a_live_flow_and_a_supported_method(cons
     assert "someone" not in str([f.summary for f in failures])
 
 
-def test_keys_need_access_a_second_factor_and_a_fresh_sign_in(console):
+def test_keys_need_access_and_nothing_more(console):
     accounts, fake, app = console
     browser = client(app)
     organisation, headers, _ = onboard(browser, fake)
@@ -246,13 +246,7 @@ def test_keys_need_access_a_second_factor_and_a_fresh_sign_in(console):
         reason="Pilot",
         request_id=request.json()["id"],
     )
-    refused = browser.post(path, json={"name": "laptop"}, headers=headers)
-    assert refused.status_code == 403 and refused.json()["error"]["code"] == "second_factor_required"
-    stepped, query = sign_in(
-        browser, fake, purpose="second_factor", return_to="/console/keys", amr=["mfa"], code="m"
-    )
-    assert query["prompt"] == ["login"] and "multi-factor" in query["acr_values"][0]
-    assert stepped.headers["location"] == "/console/keys"
+    # No second factor (the owner, 2026-12-09: as Anthropic's console).
     created = browser.post(path, json={"name": "laptop"}, headers=headers)
     assert created.status_code == 201 and created.json()["secret"].startswith("oa_live_")
     assert created.headers["cache-control"] == "no-store"
@@ -261,12 +255,11 @@ def test_keys_need_access_a_second_factor_and_a_fresh_sign_in(console):
     with accounts.engine.begin() as conn:
         table = accounts.namespace.qualified(conn, "accounts", "console_session")
         conn.execute(text(f"UPDATE {table} SET authenticated_at = authenticated_at - interval '11 minutes'"))
-    # Creating a key needs no fresh sign-in (the owner, 2026-10-21): the second factor of this session
-    # is enough. A sensitive action, such as the organisation's export, still asks.
+    # Nor a fresh sign-in, for a key or the organisation's export.
     later = browser.post(path, json={"name": "second"}, headers=headers)
     assert later.status_code == 201
-    stale = browser.post(f"/api/v1/organisations/{organisation}/export", headers=headers)
-    assert stale.status_code == 401 and stale.json()["error"]["code"] == "reauthentication_required"
+    exported = browser.post(f"/api/v1/organisations/{organisation}/export", headers=headers)
+    assert exported.status_code == 200
     # Revoking only removes access: no fresh sign-in needed.
     assert browser.post(f"{path}/{created.json()['id']}/revoke", headers=headers).status_code == 204
 
@@ -699,7 +692,7 @@ def test_a_plan_request_names_the_plan_in_the_mail_and_the_tiers_list_carries_li
     assert details["requests"][0]["tier_requested"] == "developer"
 
 
-def test_starter_organisations_create_keys_without_a_second_factor(console):
+def test_organisations_create_keys_without_a_second_factor_on_any_plan(console):
     accounts, fake, app = console
     accounts.set_tiers([TIER, {**TIER, "id": "starter", "name": "Starter"}])
     browser = client(app)
@@ -717,13 +710,13 @@ def test_starter_organisations_create_keys_without_a_second_factor(console):
         ends_at=None,
         reason="Approved",
     )
-    refused = browser.post(
+    created = browser.post(
         f"/api/v1/organisations/{organisation}/keys", json={"name": "second"}, headers=headers
     )
-    assert refused.json()["error"]["code"] == "second_factor_required"  # approved access: owners need one
+    assert created.status_code == 201  # approved access: no second factor either (2026-12-09)
 
 
-def test_the_approval_answer_asks_for_a_second_factor_only_where_the_role_needs_one(console):
+def test_the_approval_answer_never_asks_for_a_second_factor(console):
     accounts, fake, _ = console
     accounts.set_tiers([TIER, {**TIER, "id": "starter", "name": "Starter"}])
     consent_app = create_console_app(accounts, app_provider(fake), consent_secret=CONSENT_SECRET)
@@ -755,7 +748,7 @@ def test_the_approval_answer_asks_for_a_second_factor_only_where_the_role_needs_
         ends_at=None,
         reason="Approved",
     )
-    assert answer("s2")["mfa"] is True  # owner of an organisation with approved access
+    assert answer("s2")["mfa"] is False  # nor for an owner of an organisation with approved access
 
 
 def test_continue_as_passes_the_remembered_account_to_the_provider(console):
@@ -833,16 +826,13 @@ def test_linking_needs_a_fresh_sign_in_and_comes_back_after_it(console):
     assert flows(accounts) == 1 and browser.cookies.get("oa_console_flow", path="/console/auth")
 
 
-def test_linking_needs_the_second_factor_when_any_organisation_of_the_person_does(console):
+def test_linking_needs_no_second_factor_even_for_an_owner_with_approved_access(console):
     accounts, fake, app = console
     browser = client(app)
     organisation, _, _ = onboard(browser, fake)
     accounts.grant_access(
         "op", organisation, tier="pilot", scope={"all": True}, source="manual", ends_at=None, reason="Pilot"
     )
-    refused = start_link(browser)
-    assert refused.status_code == 403 and refused.json()["error"]["code"] == "second_factor_required"
-    sign_in(browser, fake, purpose="second_factor", amr=["mfa"], code="m")
     assert start_link(browser).json()["redirect"].startswith(ISSUER + "authorize")
 
 
@@ -1104,11 +1094,10 @@ def sensitive(browser, organisation, headers, identity, member, endpoint):
     }
 
 
-SENSITIVE = (
-    "add a sign-in method",
-    "unlink",
-    "sign out everywhere",
-    "close account",
+# Changes to the person ask a sign-in within 10 minutes; organisation changes ask only the role, with no
+# second factor anywhere (the owner, 2026-12-09: as Anthropic's console).
+SENSITIVE = ("add a sign-in method", "unlink", "sign out everywhere", "close account")
+ORGANISATION = (
     "delete organisation",
     "transfer ownership",
     "invite an owner",
@@ -1118,7 +1107,7 @@ SENSITIVE = (
 
 
 @pytest.mark.parametrize("action", SENSITIVE)
-def test_sensitive_changes_need_a_fresh_sign_in(console, action):
+def test_changes_to_the_person_need_a_fresh_sign_in(console, action):
     accounts, fake, app = console
     browser, *rest = stepped_world(accounts, fake, app)
     with accounts.engine.begin() as conn:
@@ -1133,18 +1122,39 @@ def test_sensitive_changes_need_a_fresh_sign_in(console, action):
 
 
 @pytest.mark.parametrize("action", SENSITIVE)
-def test_sensitive_changes_need_the_second_factor_where_the_role_needs_one(console, action):
+def test_changes_to_the_person_never_ask_a_second_factor(console, action):
     accounts, fake, app = console
     browser, *rest = stepped_world(accounts, fake, app)
     with accounts.engine.begin() as conn:
         conn.execute(
             text(
                 f"UPDATE {accounts._t(conn, 'console_session')} SET authenticated_at = statement_timestamp(),"
-                " second_factor_at = statement_timestamp() - interval '11 minutes'"
+                " second_factor_at = NULL"
             )
         )
     answer = sensitive(browser, *rest)[action]()
-    assert answer.status_code == 403 and answer.json()["error"]["code"] == "second_factor_required"
+    assert answer.status_code < 400 or answer.json()["error"]["code"] not in (
+        "second_factor_required",
+        "reauthentication_required",
+    )
+
+
+@pytest.mark.parametrize("action", ORGANISATION)
+def test_organisation_changes_ask_only_the_role(console, monkeypatch, action):
+    """Neither an old sign-in nor a missing second factor stops an owner's organisation change."""
+    accounts, fake, app = console
+    browser, *rest = stepped_world(accounts, fake, app)
+    monkeypatch.setattr(Webhooks, "verify", lambda self, p, o, e: {"endpoint": {"id": e}})
+    monkeypatch.setattr(Webhooks, "update", lambda self, p, o, e, d, c=None: {"id": e})
+    with accounts.engine.begin() as conn:
+        conn.execute(
+            text(
+                f"UPDATE {accounts._t(conn, 'console_session')} SET second_factor_at = NULL,"
+                " authenticated_at = statement_timestamp() - interval '11 minutes'"
+            )
+        )
+    answer = sensitive(browser, *rest)[action]()
+    assert answer.status_code < 400, answer.text
 
 
 def test_changes_that_are_not_sensitive_stay_free_of_a_step_up(console, monkeypatch):
@@ -1162,8 +1172,7 @@ def test_changes_that_are_not_sensitive_stay_free_of_a_step_up(console, monkeypa
         json={"url": "https://hooks.example.org/in", "description": "Ours"},
     )
     assert same_url.status_code == 200 and same_url.json()["description"] == "Ours"
-    # With a fresh sign-in and second factor, a webhook can be repointed.
-    sign_in(browser, fake, purpose="second_factor", amr=["mfa"], code="again")
+    # A webhook can be repointed on the same old session (no step-up since 2026-12-09).
     monkeypatch.setattr(Webhooks, "verify", lambda self, p, o, e: {"endpoint": {"id": e}})
     moved = browser.patch(
         f"{org}/webhooks/{endpoint}", headers=headers, json={"url": "https://other.example.org/in"}
@@ -1502,15 +1511,13 @@ def test_an_invitation_or_request_goes_to_one_plain_address(console, address):
     assert invited.status_code == 400 and asked.status_code == 400 and mailer.sent == []
 
 
-def test_projects_through_the_console_and_archiving_needs_a_fresh_sign_in(console):
+def test_projects_through_the_console_and_archiving_asks_no_step_up(console):
     accounts, fake, app = console
     browser = client(app)
     organisation, headers, _ = onboard(browser, fake)
     accounts.grant_access(
         "op", organisation, tier="pilot", scope={"all": True}, source="manual", ends_at=None, reason="Pilot"
     )
-    # Owners of an organisation with access confirm keys and archiving with a second factor.
-    sign_in(browser, fake, purpose="second_factor", amr=["mfa"], code="m")
     base = f"/api/v1/organisations/{organisation}/projects"
     made = browser.post(base, json={"name": "Production"}, headers=headers)
     assert made.status_code == 201
@@ -1541,17 +1548,15 @@ def test_projects_through_the_console_and_archiving_needs_a_fresh_sign_in(consol
         ]
         == []
     )
-    # Archiving ends every key in the project: it needs the second factor within the last ten minutes.
+    # Archiving ends every key in the project; an hour-old sign-in without a second factor may still do it
+    # (no step-up since 2026-12-09): the console's own dialog asks for the project's name.
     with accounts.engine.begin() as conn:
         conn.execute(
             text(
                 f"UPDATE {accounts._t(conn, 'console_session')} SET authenticated_at = authenticated_at"
-                " - interval '1 hour', second_factor_at = second_factor_at - interval '1 hour'"
+                " - interval '1 hour', second_factor_at = NULL"
             )
         )
-    stale = browser.post(f"{base}/{project}/archive", json={"revision": revision + 1}, headers=headers)
-    assert stale.status_code == 403 and stale.json()["error"]["code"] == "second_factor_required"
-    sign_in(browser, fake, purpose="second_factor", amr=["mfa"], code="fresh")
     done = browser.post(f"{base}/{project}/archive", json={"revision": revision + 1}, headers=headers)
     assert done.status_code == 200 and done.json() == {"keys": 1, "apps": 0}
     assert browser.get(base).json()["projects"][1]["state"] == "archived"
@@ -1612,8 +1617,8 @@ def test_project_members_through_the_console_and_the_approval_page_offers_only_p
     assert session.json()["organisations"][0]["eligible"] is False
 
 
-def test_a_project_admin_confirms_a_second_factor_to_rotate_a_shared_key_as_to_create_one(console):
-    """Review 2026-12-09: rotating gives a new secret, so it asks what creating does, by the key's project."""
+def test_a_project_admin_creates_and_rotates_its_shared_keys_without_a_second_factor(console):
+    """Rotating gives a new secret, so it asks what creating does, by the key's project: the role only."""
     accounts, fake, app = console
     owner_browser = client(app)
     organisation, _, _ = onboard(owner_browser, fake)
@@ -1636,10 +1641,10 @@ def test_a_project_admin_confirms_a_second_factor_to_rotate_a_shared_key_as_to_c
     made = dev_browser.post(
         f"{org}/keys", json={"name": "s", "kind": "service", "project_id": production}, headers=headers
     )
-    assert made.status_code == 403 and made.json()["error"]["code"] == "second_factor_required"
+    assert made.status_code == 201
     rotated = dev_browser.post(f"{org}/keys/{key['id']}/rotate", json={"overlap_hours": 1}, headers=headers)
-    assert rotated.status_code == 403 and rotated.json()["error"]["code"] == "second_factor_required"
-    # Their personal key in the default project, where they are a developer, rotates without one.
+    assert rotated.status_code == 201
+    # Their personal key in the default project, where they are a developer, rotates too.
     own = accounts.create_key(dev, organisation, kind="personal", name="mine")
     assert dev_browser.post(f"{org}/keys/{own['id']}/rotate", json={}, headers=headers).status_code == 201
     # A key the organisation doesn't have is not found, as before.

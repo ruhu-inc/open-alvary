@@ -14,9 +14,9 @@ workbench does. People are found by the provider's issuer and subject, never by 
 Sessions are random tokens kept hashed in the accounts schema; the cookie is HttpOnly, Secure
 outside loopback, SameSite=Lax (the provider's redirect back is a cross-site navigation) and
 limited to /console. Every change needs the session's CSRF token and, when the browser sends one,
-our own Origin. Sensitive actions need a sign-in within the last 10 minutes, and owners and admins
-of an organisation with access also a second factor within the same window (MAC-08). Those times
-come only from signing in with a method the person already had, by when the provider says it really
+our own Origin. Changes to the person (sign-in methods, every session, export, closing the account)
+need a sign-in within the last 10 minutes (MAC-08); organisation changes ask only the role (the owner,
+2026-12-09: as Anthropic's console). Those times come only from signing in with a method the person already had, by when the provider says it really
 happened. Adding a method is itself a sensitive action, started as a change (POST
 /console/api/v1/me/identities/link), and records nothing about the session (F08).
 
@@ -550,46 +550,12 @@ def create_console_app(
                 raise AccountError("csrf_failed", 403, "Reload the page and try again.")
         return session
 
-    def fresh(session: dict, *, second_factor: bool, recent: bool = True) -> None:
-        """MAC-08: a sign-in within 10 minutes, and a second factor too where the role requires it.
-        recent=False, for creating and rotating keys (the owner, 2026-10-21): no fresh sign-in, and a
-        second factor once in the session where the role requires one. A key only reads the published
-        corpus, is listed in the console and is revoked there."""
-        if second_factor and (
-            session["second_factor_at"] is None
-            or (recent and session["now"] - session["second_factor_at"] > FRESH)
-        ):
-            raise AccountError("second_factor_required", 403, "Confirm with your second factor to continue.")
-        if recent and session["now"] - session["authenticated_at"] > FRESH:
+    def fresh(session: dict) -> None:
+        """MAC-08, for changes to the person (sign-in methods, every session, export, closing the account): a
+        sign-in within 10 minutes. Organisation changes ask nothing more than being signed in with the role
+        (the owner, 2026-12-09: as Anthropic's console; keys, members, projects, webhooks and billing)."""
+        if session["now"] - session["authenticated_at"] > FRESH:
             raise AccountError("reauthentication_required", 401, "Sign in again to confirm it's you.")
-
-    def manages_paid_access(organisation: dict) -> bool:
-        """Owners and admins of an organisation with approved or paid access (D22 revised): not the
-        free starter tier, as at OpenAI and Anthropic."""
-        access = organisation["access"]
-        return (
-            organisation["role"] in roles.MANAGERS
-            and access["state"] == "active"
-            and not access.get("starter")
-        )
-
-    def needs_second_factor(person_id: str, organisation_id: str, project_id: str | None = None) -> bool:
-        """Owners and admins of an organisation with approved or paid access; with a project named, its
-        admins there too (projects plan, phase 5), since they make shared keys and manage its members."""
-        organisation = accounts.organisation(person_id, organisation_id)
-        if manages_paid_access(organisation):
-            return True
-        access = organisation["access"]
-        return bool(
-            project_id
-            and access["state"] == "active"
-            and not access.get("starter")
-            and accounts.project_role(person_id, organisation_id, project_id) == "project_admin"
-        )
-
-    def needs_second_factor_anywhere(person_id: str) -> bool:
-        """For changes to the person, which reach every organisation they belong to."""
-        return any(manages_paid_access(o) for o in accounts.organisations(person_id))
 
     # A request's JSON is read on the event loop (json_sent), and the handler then runs on a worker thread:
     # every handler here talks to the database, and one that did so on the event loop held up every other
@@ -688,7 +654,7 @@ def create_console_app(
         method = body(sent).get("method")
         if not isinstance(method, str) or method not in CONNECTIONS:
             raise AccountError("invalid_input", 400, "Choose Google or an email code.")
-        fresh(session, second_factor=needs_second_factor_anywhere(session["person_id"]))
+        fresh(session)
         if provider is None:
             if dev_login and is_loopback(request):
                 query = urlencode({"purpose": "link", "return_to": LINKED})
@@ -702,7 +668,7 @@ def create_console_app(
     @app.delete("/api/v1/me/identities/{identity_id}")
     def unlink(request: Request, identity_id: str):
         session = guard(request, write=True)
-        fresh(session, second_factor=needs_second_factor_anywhere(session["person_id"]))
+        fresh(session)
         method = next(
             (i["method"] for i in accounts.identities(session["person_id"]) if i["id"] == identity_id), ""
         )
@@ -721,7 +687,7 @@ def create_console_app(
         session = guard(request, write=True)
         # It ends every session of the person, this one too: a cookie taken from one browser must not sign
         # the person out of the others, so it asks what any change to the person asks.
-        fresh(session, second_factor=needs_second_factor_anywhere(session["person_id"]))
+        fresh(session)
         accounts.end_all_sessions(session["person_id"], context(request))
         response = Response(status_code=204)
         response.delete_cookie(SESSION_COOKIE, path="/console")
@@ -741,7 +707,7 @@ def create_console_app(
     @app.post("/api/v1/me/export")
     def export_me(request: Request):
         session = guard(request, write=True)
-        fresh(session, second_factor=False)
+        fresh(session)
         return attachment(privacy.export_person(accounts, session["person_id"]), "open-alvary-account")
 
     @app.get("/api/v1/me/deletion")
@@ -753,7 +719,7 @@ def create_console_app(
         session = guard(request, write=True)
         data = body(sent)
         # Closing an account also deletes the organisations where the person is the only member.
-        fresh(session, second_factor=needs_second_factor_anywhere(session["person_id"]))
+        fresh(session)
         me = accounts.person(session["person_id"])
         if str(data.get("confirm", "")).strip().lower() != me["email"].lower():
             return error(request, 400, "invalid_input", "Type your email address to confirm.")
@@ -768,7 +734,6 @@ def create_console_app(
     @app.post("/api/v1/organisations/{organisation_id}/export")
     def export_organisation(request: Request, organisation_id: str):
         session = guard(request, write=True)
-        fresh(session, second_factor=needs_second_factor(session["person_id"], organisation_id))
         return attachment(
             privacy.export_organisation(accounts, session["person_id"], organisation_id),
             "open-alvary-organisation",
@@ -806,7 +771,6 @@ def create_console_app(
     @app.delete("/api/v1/organisations/{organisation_id}")
     def delete_organisation(request: Request, organisation_id: str):
         session = guard(request, write=True)
-        fresh(session, second_factor=needs_second_factor(session["person_id"], organisation_id))
         accounts.delete_organisation(session["person_id"], organisation_id, context(request), billing)
         return Response(status_code=204)
 
@@ -839,7 +803,6 @@ def create_console_app(
     @app.post("/api/v1/organisations/{organisation_id}/access/end")
     def end_access(request: Request, organisation_id: str):
         session = guard(request, write=True)
-        fresh(session, second_factor=needs_second_factor(session["person_id"], organisation_id))
         accounts.end_access(session["person_id"], organisation_id, context(request))
         return Response(status_code=204)
 
@@ -853,8 +816,6 @@ def create_console_app(
         return Response(status_code=204)
 
     # ---------- paying for a plan (stripe-billing §5) ----------
-    # Starting to pay, the portal and the invoice ask a fresh sign-in and a second factor of the owner,
-    # even on Starter: an owner without one sets it up first (the second_factor_required step).
     @app.get("/api/v1/organisations/{organisation_id}/billing")
     def billing_status(request: Request, organisation_id: str):
         return billing.status(guard(request)["person_id"], organisation_id)
@@ -867,7 +828,6 @@ def create_console_app(
     def billing_checkout(request: Request, organisation_id: str, sent: object = Depends(json_sent)):
         session = guard(request, write=True)
         data = body(sent)
-        fresh(session, second_factor=True)
         return billing.start_checkout(
             session["person_id"], organisation_id, data, site=site, context=context(request)
         )
@@ -875,14 +835,12 @@ def create_console_app(
     @app.post("/api/v1/organisations/{organisation_id}/billing/portal")
     def billing_portal(request: Request, organisation_id: str):
         session = guard(request, write=True)
-        fresh(session, second_factor=True)
         return billing.open_portal(session["person_id"], organisation_id, site=site)
 
     @app.post("/api/v1/organisations/{organisation_id}/billing/invoice")
     def billing_invoice(request: Request, organisation_id: str, sent: object = Depends(json_sent)):
         session = guard(request, write=True)
         data = body(sent)
-        fresh(session, second_factor=True)
         sent_invoice = billing.request_invoice(
             session["person_id"], organisation_id, data, context=context(request)
         )
@@ -891,7 +849,6 @@ def create_console_app(
     @app.post("/api/v1/organisations/{organisation_id}/billing/invoice/cancel")
     def billing_invoice_cancel(request: Request, organisation_id: str):
         session = guard(request, write=True)
-        fresh(session, second_factor=True)
         billing.cancel_invoice(session["person_id"], organisation_id, context=context(request))
         return Response(status_code=204)
 
@@ -958,14 +915,12 @@ def create_console_app(
     def set_project_restrictions(
         request: Request, organisation_id: str, project_id: str, sent: object = Depends(json_sent)
     ):
-        # As limits: a recent sign-in, and the second factor where it is needed.
         session = guard(request, write=True)
         data = body(sent)
         if set(data) - {"restrictions", "revision"} or "restrictions" not in data:
             raise AccountError(
                 "invalid_input", 400, "Send the project's restrictions as restrictions, with its revision."
             )
-        fresh(session, second_factor=needs_second_factor(session["person_id"], organisation_id, project_id))
         return {
             "restrictions": accounts.set_project_restrictions(
                 session["person_id"],
@@ -981,13 +936,10 @@ def create_console_app(
     def set_project_limits(
         request: Request, organisation_id: str, project_id: str, sent: object = Depends(json_sent)
     ):
-        # Limits only narrow what the plan allows, but they can stop production: as members, a recent
-        # sign-in, and the second factor where it is needed.
         session = guard(request, write=True)
         data = body(sent)
         if set(data) - {"caps", "revision"} or "caps" not in data:
             raise AccountError("invalid_input", 400, "Send the project's limits as caps, with its revision.")
-        fresh(session, second_factor=needs_second_factor(session["person_id"], organisation_id, project_id))
         return {
             "limits": accounts.set_project_limits(
                 session["person_id"],
@@ -1003,11 +955,8 @@ def create_console_app(
     def archive_project(
         request: Request, organisation_id: str, project_id: str, sent: object = Depends(json_sent)
     ):
-        # Ends every key and app in it at once, as deleting an organisation does: a fresh sign-in, and
-        # the second factor where the role requires one.
         session = guard(request, write=True)
         data = body(sent)
-        fresh(session, second_factor=needs_second_factor(session["person_id"], organisation_id))
         return accounts.archive_project(
             session["person_id"], organisation_id, project_id, revision_of(data), context(request)
         )
@@ -1027,10 +976,8 @@ def create_console_app(
         membership_id: str,
         sent: object = Depends(json_sent),
     ):
-        # As changing a member's role in the organisation: a recent sign-in, and the second factor where needed.
         session = guard(request, write=True)
         data = body(sent)
-        fresh(session, second_factor=needs_second_factor(session["person_id"], organisation_id, project_id))
         accounts.set_project_member(
             session["person_id"],
             organisation_id,
@@ -1044,7 +991,6 @@ def create_console_app(
     @app.delete(member_path + "/{membership_id}")
     def remove_project_member(request: Request, organisation_id: str, project_id: str, membership_id: str):
         session = guard(request, write=True)
-        fresh(session, second_factor=needs_second_factor(session["person_id"], organisation_id, project_id))
         accounts.remove_project_member(
             session["person_id"], organisation_id, project_id, membership_id, context(request)
         )
@@ -1059,13 +1005,6 @@ def create_console_app(
     def create_key(request: Request, organisation_id: str, sent: object = Depends(json_sent)):
         session = guard(request, write=True)
         data = body(sent)
-        fresh(
-            session,
-            second_factor=needs_second_factor(
-                session["person_id"], organisation_id, data.get("project_id") or None
-            ),
-            recent=False,
-        )
         created = accounts.create_key(
             session["person_id"],
             organisation_id,
@@ -1083,14 +1022,6 @@ def create_console_app(
     def rotate_key(request: Request, organisation_id: str, key_id: str, sent: object = Depends(json_sent)):
         session = guard(request, write=True)
         data = body(sent)
-        # The key's project decides, as for a new shared key: its admins there confirm a second factor
-        # on a paid or approved plan (review 2026-12-09).
-        project_id = accounts.key_project(organisation_id, key_id)
-        fresh(
-            session,
-            second_factor=needs_second_factor(session["person_id"], organisation_id, project_id),
-            recent=False,
-        )
         created = accounts.rotate_key(
             session["person_id"],
             organisation_id,
@@ -1113,11 +1044,9 @@ def create_console_app(
 
     @app.post("/api/v1/organisations/{organisation_id}/admin-keys")
     def create_admin_key(request: Request, organisation_id: str, sent: object = Depends(json_sent)):
-        # It manages the whole organisation's projects and keys: owners only, a fresh sign-in and the
-        # second factor, always.
+        # It manages the whole organisation's projects and keys: owners only.
         session = guard(request, write=True)
         data = body(sent)
-        fresh(session, second_factor=True)
         created = accounts.create_admin_key(
             session["person_id"],
             organisation_id,
@@ -1153,9 +1082,6 @@ def create_console_app(
     def invite(request: Request, organisation_id: str, sent: object = Depends(json_sent)):
         session = guard(request, write=True)
         data = body(sent)
-        # Inviting an owner or admin grants what changing a member's role does, and asks the same.
-        if str(data.get("role", "")) in roles.MANAGERS:
-            fresh(session, second_factor=needs_second_factor(session["person_id"], organisation_id))
         invitation = accounts.invite(
             session["person_id"],
             organisation_id,
@@ -1188,7 +1114,6 @@ def create_console_app(
     ):
         session = guard(request, write=True)
         data = body(sent)
-        fresh(session, second_factor=needs_second_factor(session["person_id"], organisation_id))
         accounts.change_role(
             session["person_id"], organisation_id, membership_id, data.get("role", ""), context(request)
         )
@@ -1197,7 +1122,6 @@ def create_console_app(
     @app.delete("/api/v1/organisations/{organisation_id}/members/{membership_id}")
     def remove_member(request: Request, organisation_id: str, membership_id: str):
         session = guard(request, write=True)
-        fresh(session, second_factor=needs_second_factor(session["person_id"], organisation_id))
         accounts.remove_member(session["person_id"], organisation_id, membership_id, context(request))
         return Response(status_code=204)
 
@@ -1205,7 +1129,6 @@ def create_console_app(
     def transfer(request: Request, organisation_id: str, sent: object = Depends(json_sent)):
         session = guard(request, write=True)
         data = body(sent)
-        fresh(session, second_factor=needs_second_factor(session["person_id"], organisation_id))
         accounts.transfer_ownership(
             session["person_id"],
             organisation_id,
@@ -1387,8 +1310,8 @@ def create_console_app(
                 "decision": decision,
                 "org": organisation,
                 "grant": grant,
-                # The provider asks for a second factor after this page when the role needs one.
-                "mfa": bool(organisation and needs_second_factor(person_id, organisation)),
+                # No second factor is asked after this page (the owner, 2026-12-09: as Anthropic's console).
+                "mfa": False,
             },
             consent_secret,
         )
@@ -1493,7 +1416,6 @@ def create_console_app(
         def checked():
             session = guard(request, write=True)
             data = body(sent)
-            fresh(session, second_factor=needs_second_factor(session["person_id"], organisation_id))
             return session, data
 
         session, data = await to_thread.run_sync(checked)
@@ -1509,11 +1431,7 @@ def create_console_app(
         def checked():
             session = guard(request, write=True)
             data = body(sent)
-            # A new address asks what creating an endpoint asks: deliveries go there from now on.
-            person = session["person_id"]
-            if "url" in data and data["url"] != hooks.get(person, organisation_id, endpoint_id)["url"]:
-                fresh(session, second_factor=needs_second_factor(person, organisation_id))
-            return person, data
+            return session["person_id"], data
 
         person, data = await to_thread.run_sync(checked)
         return await to_endpoint(hooks.update, person, organisation_id, endpoint_id, data, context(request))
@@ -1527,7 +1445,6 @@ def create_console_app(
     @app.post(hook_path + "/{endpoint_id}/rotate")
     def rotate_webhook(request: Request, organisation_id: str, endpoint_id: str):
         session = guard(request, write=True)
-        fresh(session, second_factor=needs_second_factor(session["person_id"], organisation_id))
         rotated = hooks.rotate(session["person_id"], organisation_id, endpoint_id, context(request))
         return JSONResponse(jsonable_encoder(rotated), headers={"Cache-Control": "no-store"})
 

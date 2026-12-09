@@ -38,9 +38,9 @@ export function Security() {
             never hold a password.
           </li>
           <li>
-            Owners and admins of an organisation with access confirm with a second factor. Sensitive actions, such
-            as creating or rotating a key, changing roles, transferring ownership, adding a webhook or exporting
-            data, need a sign-in from the last 10 minutes.
+            You can add a second factor to your sign-in, and we recommend it, for owners and admins above all.
+            What you may do in an organisation follows your role. Changes to your own account, such as adding a
+            sign-in method or deleting your data, need a sign-in from the last 10 minutes.
           </li>
           <li>
             The console keeps you signed in with a cookie that page scripts cannot read and that travels only over
