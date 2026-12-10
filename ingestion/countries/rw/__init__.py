@@ -27,6 +27,9 @@ COUNTRY = catalogue_engine.Country(
     readers=READERS,
     types=TYPES,
     state="rw-regulators",  # state/rw/ is ingestion.rwanda's: its ledger must never be overwritten
+    # The owner's review of the banking and fintech titles (2026-12-10): drops and unsure titles are
+    # never fetched; the kept titles are.
+    left_out=(Path(__file__).resolve().parents[2] / "catalogue" / "rw-left-out-2026-12-10.csv",),
 )
 
 __all__ = ["COUNTRY", "READERS", "SOURCES", "TYPES"]

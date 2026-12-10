@@ -16,10 +16,11 @@ sys.path.insert(0, str(Path(__file__).parent))
 from test_za_catalogue import Site  # noqa: E402
 
 
-def test_the_regulators_have_their_own_staging_and_rwanda_is_catalogued_only():
+def test_the_regulators_have_their_own_staging():
     assert set(rw.SOURCES) == set(rw.READERS)
     assert rw.COUNTRY.code == "rw" and rw.COUNTRY.staging != Path("private-staging/rw")
-    assert registry.COUNTRIES["rw"] >= {"catalogue"} and "fetch" not in registry.COUNTRIES["rw"]
+    # Owner, 2026-12-10, "Yes, fetch Rwanda here": the kept titles, from the operator's machine
+    assert registry.COUNTRIES["rw"] >= {"catalogue", "fetch"}
     assert [k for k in rw.TYPES if kinds.record_kind("rw", k) is None] == []
     for source in rw.SOURCES.values():
         assert set(source["kinds"]) <= set(rw.TYPES)
@@ -28,9 +29,10 @@ def test_the_regulators_have_their_own_staging_and_rwanda_is_catalogued_only():
         )
 
 
-def test_the_capital_market_authority_and_the_fic_are_catalogued_only():
-    # Owner, 2026-12-10: listing pages only; fetching waits for the owner's approval of the kept list.
-    assert rw.SOURCES["cma"]["fetch"] is False and rw.SOURCES["fic"]["fetch"] is False
+def test_only_the_owners_kept_titles_are_fetched():
+    # Owner, 2026-12-10: "Approve the keep lists for fetching"; drops and unsure titles are left out.
+    assert rw.SOURCES["cma"]["fetch"] is True and rw.SOURCES["fic"]["fetch"] is True
+    assert rw.COUNTRY.left_out and all(p.exists() for p in rw.COUNTRY.left_out)
 
 
 def entry(name, file, type_="regulations", **more):

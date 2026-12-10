@@ -43,7 +43,7 @@ def test_only_enabled_countries_and_stages_pass():
         (None, "prepare", "no country named"),
         ("", "read", "no country named"),
         ("ke", "prepare", "not an enabled country"),
-        ("rw", "fetch", "fetch is not enabled for rw"),
+        ("tz", "read", "read is not enabled for tz"),
     ):
         with pytest.raises(registry.NotEnabled, match=words):
             registry.require(country, stage)
@@ -174,8 +174,8 @@ def test_the_scan_and_fetch_jobs_name_their_country(monkeypatch):
         scan_job.main()
     with pytest.raises(SystemExit, match="no country named"):
         fetch_job.main()
-    monkeypatch.setenv("FETCH_COUNTRY", "rw")  # Rwanda fetched from the operator's machine
-    with pytest.raises(SystemExit, match="fetch is not enabled for rw"):
+    monkeypatch.setenv("FETCH_COUNTRY", "ke")
+    with pytest.raises(SystemExit, match="not an enabled country"):
         fetch_job.main()
 
 
@@ -264,12 +264,11 @@ def test_rwanda_s_regulators_never_write_over_rwanda_s_own_state(tmp_path):
     from ingestion.countries import rw
 
     assert rw.COUNTRY.code == "rw" and rw.COUNTRY.folder == "rw-regulators"
-    assert rw.COUNTRY.worklist == "work/rw-regulators/fetch.json"
+    assert rw.COUNTRY.worklist == "work/rw/fetch.json"  # where the fetch job reads it
     country = replace(rw.COUNTRY, staging=tmp_path)
     (tmp_path / "sync-ledger.json").write_text(json.dumps({"items": {}, "sources": {}}))
     store = Store({"state/rw/sync-ledger.json": b"rwanda's own"})
     engine.push_held(country, store, log=lambda m: None)
     assert store.objects["state/rw/sync-ledger.json"] == b"rwanda's own"
     assert "state/rw-regulators/sync-ledger.json" in store.objects
-    with pytest.raises((ValueError, registry.NotEnabled)):
-        engine.fetch_worklist(country, {"approved_by": "x", "basis": "y"})
+    assert engine.fetch_worklist(country, {"approved_by": "x", "basis": "y"})["country"] == "rw"

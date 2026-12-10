@@ -101,7 +101,7 @@ SOURCES: dict[str, dict] = {
         "hosts": ["www.cma.rw"],
         "file_hosts": ["www.cma.rw"],
         "cadence": "monthly",
-        "fetch": False,
+        "fetch": True,  # owner, 2026-12-10: "Approve the keep lists for fetching" (kept titles only)
         "lists": CMA_LISTS,
     },
     "fic": {
@@ -123,7 +123,7 @@ SOURCES: dict[str, dict] = {
         "hosts": ["www.fic.gov.rw"],
         "file_hosts": ["www.fic.gov.rw"],
         "cadence": "monthly",
-        "fetch": False,
+        "fetch": True,  # owner, 2026-12-10: "Approve the keep lists for fetching" (kept titles only)
         "folders": FIC_FOLDERS,
     },
 }

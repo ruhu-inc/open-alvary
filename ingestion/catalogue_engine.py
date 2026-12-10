@@ -80,7 +80,10 @@ class Country:
 
     @property
     def worklist(self) -> str:
-        return f"work/{self.folder}/fetch.json"
+        # The fetch job reads work/<country>/fetch.json and records what it did beside it, whatever folder
+        # the country's state is kept in (Rwanda's regulators: state/rw-regulators/, work in work/rw/,
+        # where ingestion.rwanda keeps no fetch work list).
+        return f"work/{self.code}/fetch.json"
 
     def ledger(self) -> Ledger:
         return Ledger(self.staging / "sync-ledger.json")
@@ -450,12 +453,6 @@ def fetch_worklist(
     it reads Nigeria's): every item not yet stored, every stored item whose listing changed since (or
     all, with `recheck`), of the chosen sources (by default those marked for fetching and not held)."""
     registry.require(country.code, "fetch")
-    if country.folder != country.code:
-        # The fetch job reads work/<country>/fetch.json: a work list kept elsewhere would never be fetched,
-        # and one kept there would be another module's.
-        raise ValueError(
-            f"{country.code}'s sources keep their state in {country.folder}/: the fetch job cannot"
-        )
     for key in ("approved_by", "basis"):
         if not (approval.get(key) or "").strip():
             raise ValueError(f"a fetch work list needs {key}")
@@ -540,7 +537,7 @@ def pull_fetched(country: Country, store, log=print) -> dict:
     """What the cloud fetch of the current work list did, into the ledger (from the job's records only)."""
     from concurrent.futures import ThreadPoolExecutor
 
-    prefix = f"work/{country.folder}/"
+    prefix = f"work/{country.code}/"  # where the fetch job records what it did
     worklist = json.loads(store.get(country.worklist))
     ledger = country.ledger()
     by_key = {item_key(item_id): item_id for item_id in ledger.data["items"]}

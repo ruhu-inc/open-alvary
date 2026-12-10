@@ -23,10 +23,12 @@ import sys
 
 STAGES = ("catalogue", "fetch", "survey", "read", "prepare")
 
-# Rwanda fetched from the operator's machine (ingestion.rwanda fetch); the cloud fetch job was built
-# for Nigeria and has no Rwandan work list, so "fetch" is not enabled for rw.
+# Rwanda's Gazette was fetched from the operator's machine (ingestion.rwanda fetch). Owner, 2026-12-10,
+# "Yes, fetch Rwanda here": its regulators' kept titles (ingestion.countries.rw) are fetched with the
+# fetch job's own code run on the operator's machine (work/rw/fetch.json, FETCH_COUNTRY=rw). The cloud
+# job's image predates this line, so it still refuses rw until the image is rebuilt.
 COUNTRIES: dict[str, frozenset[str]] = {
-    "rw": frozenset({"catalogue", "read", "prepare"}),
+    "rw": frozenset({"catalogue", "fetch", "read", "prepare"}),
     # Rwanda's scan-reader path has no survey (its text-layer check is "check", under read).
     "ng": frozenset({"catalogue", "fetch", "survey", "read", "prepare"}),
     # Owner, 2026-12-05: "continue with Ghana and South Africa": their wave 1 listings are catalogued
