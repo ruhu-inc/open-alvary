@@ -1071,6 +1071,230 @@ def pdpo_resource(found, client, row: dict, category: str, listing_url: str) -> 
     )
 
 
+# --- wave 3, banking and fintech: IRA, URBRA (Download Manager), UMRA (media feed), DPF (single files) ----
+
+WPDM_FIELDS = "id,date,modified,slug,link,title,wpdmcategory"
+EXTRA_NOT_LAW = re.compile(
+    r"\bstatement of the\b|\bjournal\b|\btimes issue\b|\bquestion+aire\b|\bguide ?book\b|\bsupport for website\b",
+    re.I,
+)
+# what even a category kept whole leaves out: forms, checklists, reports, calculation tools, surveys
+KEEP_ALL_NOT_LAW = re.compile(
+    r"\bforms?\b|\bchecklist\b|\breports?\b|\btool\b|\bsurvey\b|\bstatutory return dates\b", re.I
+)
+
+COMPLYING = re.compile(r"^(?:circular\W*)?(?:compliance with|timelines for compliance)\b", re.I)
+
+
+def _only_advert(plain: str) -> bool:
+    """Whether the only words that make a title a publication are about adverts ("Advertisement Guideline")."""
+    hits = [m.group(0).lower() for m in NOT_LAW.finditer(plain)]
+    return bool(hits) and all(h.startswith("advert") for h in hits)
+
+
+WPDM_DOWNLOAD = r"^/download/[^/?]+/\?wpdmdl=\d+$"
+
+
+def read_wpdm(source_id: str):
+    """A reader for a WordPress Download Manager site through its data interface: the categories' ids by
+    slug, then each chosen category's packages (100 a request, every page read); a package's download
+    address is its page with ?wpdmdl=<id>. A package in two categories is one item."""
+
+    def reader(client, found, state: dict, log=print, budget=None) -> None:
+        source = SOURCES[source_id]
+        base = "https://" + urlsplit(source["url"]).hostname
+        hosts = set(source["file_hosts"])
+        categories_url = f"{base}/wp-json/wp/v2/wpdmcategory?per_page=100&_fields=id,name,slug,count"
+        categories = {c.get("slug"): c for c in _json(get(client, categories_url)) or []}
+        cursor = {}
+        for slug, default in source["categories"].items():
+            category = categories.get(slug)
+            if category is None:
+                raise SourceStopped(
+                    f"{source_id}: no category {slug!r} at {categories_url}: the site changed"
+                )
+            packages, page, pages, total = [], 1, 1, 0
+            while page <= pages:
+                url = (
+                    f"{base}/wp-json/wp/v2/wpdmpro?wpdmcategory={category['id']}&per_page=100&page={page}"
+                    f"&_fields={WPDM_FIELDS}"
+                )
+                answer = _ok(get(client, url))
+                pages = int(answer.headers.get("x-wp-totalpages") or 1)
+                total = int(answer.headers.get("x-wp-total") or 0)
+                packages += [(entry, url) for entry in _json(answer)]
+                page += 1
+            if total and len(packages) != total:
+                found.complete = False
+                found.notes.append(f"{slug}: the feed counts {total} packages; {len(packages)} were read")
+            kept = sum(
+                1
+                for entry, url in packages
+                if wpdm_package(found, client, entry, url, category, default, source, hosts)
+            )
+            cursor[slug] = {"packages": len(packages), "kept": kept, "category_id": category["id"]}
+            log(f"{source_id}: {slug}: {len(packages)} packages, {kept} kept")
+        if not found.items:
+            raise SourceStopped(f"{source_id}: no category lists a package: the site changed")
+        found.cursor = {"categories": cursor, "items": len(found.items)}
+
+    reader.__name__ = f"read_{source_id}"
+    return reader
+
+
+def wpdm_package(found, client, entry: dict, listing_url: str, category: dict, default: str, source, hosts):
+    title = clean((entry.get("title") or {}).get("rendered"))
+    record_url = https(entry.get("link") or "")
+    what = {"title": title, "category": category.get("name"), "package_id": entry.get("id")}
+    if not record_url or not entry.get("id"):
+        found.reject("the package names no page or id", **what)
+        return None
+    url = f"{record_url.rstrip('/')}/?wpdmdl={entry['id']}"
+    plain = _plain(title)
+    why = on_path(url, hosts, WPDM_DOWNLOAD) or sane_title(title)
+    why = why or (
+        "a statement, journal, guidebook or questionnaire, not a law" if EXTRA_NOT_LAW.search(plain) else None
+    )
+    kind, number, mentioned, not_law = regulator_kind(title, None, None)
+    kind_from = None
+    keep_all = category.get("slug") in source.get("keep_all", ())
+    if keep_all and KEEP_ALL_NOT_LAW.search(plain):  # forms, reports and tools, even in a category kept whole
+        not_law = "a report, form, list, advert or other publication, not a law"
+    elif (
+        not_law == "the title names no kind of law"
+    ):  # the category's own kind ("REG 2020" under regulations)
+        kind, not_law = default, None
+        kind_from = f"the category ({category.get('name')}); the title names no kind"
+    elif not_law and _only_advert(plain) and words_kind(plain) in ("guideline", "directive", "circular"):
+        not_law = None  # "The Insurance Advertisement Guideline, 2016": guidance on adverts, not an advert
+        kind = words_kind(plain)
+    elif not_law and keep_all:  # a category kept whole for the owner's scope question
+        kind, not_law, kind_from = default, None, f"the category ({category.get('name')}), kept whole"
+    if keep_all and not not_law and kind in MADE_LAW and COMPLYING.match(plain):
+        # "COMPLIANCE WITH ANTI-MONEY LAUNDERING ACT 2013": a circular on a law, not the law
+        kind, number, mentioned = default, None, mentioned or number
+        kind_from = f"the category ({category.get('name')}): a circular on complying with a law"
+    if why or not_law:
+        found.reject(why or not_law, url=url, **what)
+        return None
+    return found.add(
+        url,
+        kind,
+        {
+            "title": title,
+            "kind_from": kind_from,
+            "number": number,
+            "cap": cap_of(title),
+            "mentions": mentioned,
+            "year": title_year(title),
+            "category": category.get("name"),
+            "scope_question": (source.get("scope_questions") or {}).get(category.get("slug")),
+            "posted": (entry.get("date") or "")[:10] or None,
+            "modified": entry.get("modified"),
+            "package_id": entry.get("id"),
+            "package_page": record_url,
+        },
+        raw=entry,
+        listing_url=listing_url,
+        record_url=record_url,
+        refused=refusal(client, url),
+    )
+
+
+UMRA = "https://umra.go.ug"
+UMRA_MEDIA_FIELDS = "id,date,modified,slug,title,source_url,mime_type,media_details,post"
+UMRA_HOSTS = {"umra.go.ug", "www.umra.go.ug"}
+# a regulator's notice to its sector under another name ("CIRCULLAR TO DIGITAL LENDERS", "Advisory 0002")
+UMRA_CIRCULAR = re.compile(r"\bcircul+ars?\b|\badvisory\b", re.I)
+UMRA_NOT_LAW = EXTRA_NOT_LAW
+
+
+def read_umra(client, found, state: dict, log=print, budget=None) -> None:
+    media, page, pages, total = [], 1, 1, 0
+    while page <= pages:
+        url = f"{UMRA}/wp-json/wp/v2/media?mime_type=application/pdf&per_page=100&page={page}&_fields={UMRA_MEDIA_FIELDS}"
+        answer = _ok(get(client, url))
+        pages = int(answer.headers.get("x-wp-totalpages") or 1)
+        total = int(answer.headers.get("x-wp-total") or 0)
+        media += [(entry, url) for entry in _json(answer)]
+        page += 1
+    if total and len(media) != total:
+        found.notes.append(f"the media feed counts {total} PDFs and serves {len(media)} over {pages} page(s)")
+    if not media:
+        raise SourceStopped(f"the media feed lists no PDFs at {UMRA}: the site changed")
+    for entry, url in media:
+        umra_media(found, client, entry, url)
+    found.cursor = {"media": len(media), "items": len(found.items)}
+
+
+def umra_media(found, client, entry: dict, listing_url: str) -> None:
+    title = clean((entry.get("title") or {}).get("rendered"))
+    url = https(entry.get("source_url") or "")
+    name = file_name(url)
+    what = {"url": url, "title": title, "feed": "media"}
+    why = on_path(url, UMRA_HOSTS, r"^/wp-content/uploads/") or sane_title(title or name)
+    why = why or (None if DOCUMENT.search(urlsplit(url).path) else "not a PDF or Word file")
+    why = why or (
+        "a statement, journal, guidebook or questionnaire, not a law"
+        if UMRA_NOT_LAW.search(_plain(title))
+        else None
+    )
+    if why:
+        found.reject(why, **what)
+        return
+    kind, number, mentioned, not_law = regulator_kind(title, name, None)
+    kind_from = None
+    if not_law == "the title names no kind of law" and UMRA_CIRCULAR.search(_plain(title)):
+        kind, not_law, kind_from = (
+            "circular",
+            None,
+            "an advisory or circular to the sector (the title's word)",
+        )
+    if not_law:
+        found.reject(not_law, **what)
+        return
+    size = (entry.get("media_details") or {}).get("filesize")
+    found.add(
+        url,
+        kind,
+        {
+            "title": title,
+            "kind_from": kind_from,
+            "number": number,
+            "mentions": mentioned,
+            "year": title_year(title) or title_year(name),
+            "uploaded": (entry.get("date") or "")[:10] or None,
+            "media_id": entry.get("id"),
+            "size_bytes": size,
+            "file_name": name,
+        },
+        raw=entry,
+        listing_url=listing_url,
+        refused=refusal(client, url),
+    )
+
+
+def read_seeds(source_id: str):
+    """A source of single files the survey found (no listing page read): only robots.txt is read, to know
+    whether each may be fetched; the files themselves are never requested."""
+
+    def reader(client, found, state: dict, log=print, budget=None) -> None:
+        for seed in SOURCES[source_id]["seeds"]:
+            found.add(
+                seed["url"],
+                seed["type"],
+                seed["listed"],
+                listing_url=None,
+                refused=refusal(client, seed["url"]),
+            )
+        found.notes.append(
+            "no listing page read: each file's address and size come from the survey of 2026-12-08"
+        )
+
+    reader.__name__ = f"read_{source_id}"
+    return reader
+
+
 # --- held sources --------------------------------------------------------------------------------
 
 
@@ -1097,4 +1321,8 @@ READERS = {
     "pdpo": read_pdpo,
     "uppc-gazette": held("uppc-gazette"),
     "era": held("era"),
+    "ira": read_wpdm("ira"),
+    "urbra": read_wpdm("urbra"),
+    "umra": read_umra,
+    "dpf": read_seeds("dpf"),
 }

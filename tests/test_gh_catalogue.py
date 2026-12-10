@@ -688,11 +688,16 @@ def test_the_country_is_wired_to_every_source():
     assert set(gh.COUNTRY.readers) == set(gh.SOURCES)
     assert gh.COUNTRY.html_sources == {"judicial-constitution"}
     for source in gh.SOURCES.values():
-        assert source["wave"] in (1, 2) and source["robots"] and source["terms"]
+        assert source["wave"] in (1, 2, 3) and source["robots"] and source["terms"]
         assert source["cadence"] in ("weekly", "monthly") and set(source["kinds"]) <= set(gh.TYPES)
     # Wave 1's fetch was approved on 2026-12-06, and wave 2's the same day (NIC's once the fetch could
-    # renew its signed links).
-    assert all(source["fetch"] for source in gh.SOURCES.values())
+    # renew its signed links). Wave 3 (banking and fintech, 2026-12-10) is catalogued only: its fetch
+    # waits for the owner's approval of each kept list.
+    assert all(source["fetch"] for source in gh.SOURCES.values() if source["wave"] < 3)
+    wave_3 = {s for s, source in gh.SOURCES.items() if source["wave"] == 3}
+    assert wave_3 == {"fic", "npra", "collateral-registry", "gdpc", "csa"}
+    assert not any(gh.SOURCES[s]["fetch"] for s in wave_3)
+    assert not any("dataprotection" in h for source in gh.SOURCES.values() for h in source["hosts"])
 
 
 # --- wave 2 regulators -----------------------------------------------------------------------------
@@ -1137,3 +1142,174 @@ def test_nic_reads_the_data_interface_the_page_loads_rejects_forms_and_keeps_no_
         "a licence application form, not a law",
     ]
     assert found.complete and found.cursor["documents"] == 6
+
+
+# --- wave 3, banking and fintech -------------------------------------------------------------------
+
+
+def by_title(found) -> dict:
+    return {i["listed"]["title"]: i for i in found.items.values()}
+
+
+@pytest.mark.parametrize(
+    "title, name, expected",
+    [
+        ("Rules for Effective Implementation of Act 1300", None, ("rules", None, "Act 1300", None)),
+        (
+            "LENDERS RIGHT TO ENFORCEMENT UNDER ACT 1300",
+            "BOG-Notice-BG-GOV-SEC-2030-05-Kiosk-Enforcement.pdf",
+            ("notice", None, "Act 1300", None),
+        ),
+        ("Kiosk Registry System Manual", None, (None, None, None, r.NOT_A_TEXT_REASON)),
+        ("Q1 2030", "Kiosk-Registry-Quarterly-Report-Q1-2030.pdf", (None, None, None, r.NOT_A_TEXT_REASON)),
+        (
+            "Kiosk Typology Study Report for Accountable Institutions",
+            None,
+            (None, None, None, r.NOT_A_TEXT_REASON),
+        ),
+        ("Kiosk Reg, 2030 – L. I. 2999", None, ("legislative_instrument", "L.I. 2999", None, None)),
+    ],
+)
+def test_a_banking_entry_s_kind_comes_from_its_head_or_its_file_s_name(title, name, expected):
+    assert r.banking_kind(title, name) == expected
+
+
+FIC_PAGE = """<html><body><h2 class="section-title">Relevant Laws &amp; Publications</h2>
+<div class="resource-card"><div class="resource-content"><h3>Kiosk Act 2030 (Act 1300)</h3>
+<a href="assets/publications/KIOSK ACT 2030 (ACT 1300).pdf">Download File</a></div></div>
+<div class="resource-card"><div class="resource-content"><h3>Kiosk Reg – L. I. 2999</h3>
+<a href="assets/publications/Kiosk-Reg-L.-I.-2999.pdf">Read Document</a></div></div>
+<div class="resource-card"><div class="resource-content"><h3>E. I. 99</h3>
+<a href="assets/publications/E.-I.-99.pdf">Read Document</a></div></div>
+<div class="resource-card"><div class="resource-content"><h3>Kiosk Typology Study Report</h3>
+<p>Trends from imagined reports.</p><a href="assets/publications/Kiosk-Typology.pdf">Read Document</a></div></div>
+<div class="resource-card"><div class="resource-content"><h3>Guidance Document on Kiosk Financing</h3>
+<p>Helps kiosks spot red flags.</p><a href="assets/publications/Guidance-Kiosk.pdf">Read Document</a></div></div>
+<div class="resource-card"><div class="resource-content"><h3>Kiosk Act copy</h3>
+<a href="https://elsewhere.example/Kiosk-Act.pdf">Read Document</a></div></div>
+</body></html>"""
+
+
+def test_fic_cards_give_laws_with_numbers_and_leave_out_reports_and_other_hosts():
+    site = Site({r.FIC_PAGE: FIC_PAGE})
+    found = read("fic", site)
+    got = {i["listed"]["title"]: (i["type"], i["listed"].get("number")) for i in found.items.values()}
+    assert got == {
+        "Kiosk Act 2030 (Act 1300)": ("act", "Act 1300"),
+        "Kiosk Reg – L. I. 2999": ("legislative_instrument", "L.I. 2999"),
+        "E. I. 99": ("executive_instrument", "E.I. 99"),  # a number alone is title enough
+        "Guidance Document on Kiosk Financing": ("guideline", None),
+    }
+    assert "https://fic.gov.gh/assets/publications/KIOSK%20ACT%202030%20(ACT%201300).pdf" in found.items
+    guidance = by_title(found)["Guidance Document on Kiosk Financing"]
+    assert guidance["listed"]["about"] == "Helps kiosks spot red flags."
+    assert sorted(x["reason"] for x in found.rejected) == [
+        r.NOT_A_TEXT_REASON,
+        "off the source's hosts (elsewhere.example)",
+    ]
+    assert site.asked == [r.FIC_PAGE]  # the files are listed, never asked for
+
+
+NPRA_TABLE = """<html><body><article><table><tr><th>1.</th>
+<td><a href="https://npra-live.s3.amazonaws.com/public/documents/{name}"><p>{words} (pdf)</p></a></td>
+<td><a href="https://npra-live.s3.amazonaws.com/public/documents/{name}"><img src="/icon.png"/></a></td></tr>
+</table></article>
+<a href="https://npra-live.s3.amazonaws.com/public/Uploads/NPRA_AR.pdf">Download recent NPRA Annual Report</a>
+</body></html>"""
+NPRA_LIST_1 = """<html><body>
+<h5><a href="/regulations/guidelines/guidelines-for-kiosks/">Guidelines for Kiosks</a></h5>
+<h5><a href="/regulations/guidelines/guidelines-for-stalls/">Guidelines for Stalls</a></h5>
+<a class="page-link" href="/regulations/guidelines?start=10">2</a>
+<a class="page-link" href="/regulations/guidelines?start=10">Next</a></body></html>"""
+NPRA_LIST_2 = """<html><body>
+<h5><a href="/regulations/guidelines/gone-guidelines/">Gone Guidelines</a></h5>
+<a class="page-link" href="/regulations/guidelines?start=0">Previous</a>
+<a class="page-link" href="/regulations/guidelines?start=10#">Next</a></body></html>"""
+NPRA_ENTRY_ONE = """<html><body><article><h1 class="heading">Guidelines for Kiosks</h1><table><tr>
+<td><a href="https://npra-live.s3.amazonaws.com/public/documents/Kiosk-Guidelines-GAZETTE-14-09-2030.pdf">
+<p>New kiosk Guidelines (pdf)</p></a></td></tr></table></article></body></html>"""
+NPRA_ENTRY_TWO = """<html><body><article><h1 class="heading">Guidelines for Stalls</h1><table>
+<tr><td><a href="https://npra-live.s3.amazonaws.com/public/documents/STALL-GUIDELINES.pdf"><p>Guidelines on Stall Fees (pdf)</p></a></td></tr>
+<tr><td><a href="https://npra-live.s3.amazonaws.com/public/documents/STALL-RULES.pdf"><p>Rules for Managing Stall Schemes (pdf)</p></a></td></tr>
+</table></article></body></html>"""
+
+
+def test_npra_reads_its_tables_pages_its_guidelines_and_titles_several_files_by_their_own_words():
+    pages = gh.SOURCES["npra"]["pages"]
+    site = Site(
+        {
+            pages["act"]: NPRA_TABLE.format(name="Kiosk_Act_1300.pdf", words="Kiosk Act, 2030 (ACT 1300)"),
+            pages["regulations"]: NPRA_TABLE.format(
+                name="Stall_Regs.pdf", words="Final - Stall Pension Schemes (General) Regulations"
+            ),
+            pages["guidelines"]: NPRA_LIST_1,
+            f"{r.NPRA}/regulations/guidelines?start=10": NPRA_LIST_2,
+            f"{r.NPRA}/regulations/guidelines/guidelines-for-kiosks/": NPRA_ENTRY_ONE,
+            f"{r.NPRA}/regulations/guidelines/guidelines-for-stalls/": NPRA_ENTRY_TWO,
+        }
+    )
+    found = read("npra", site)
+    got = {i["listed"]["title"]: (i["type"], i["listed"].get("entry")) for i in found.items.values()}
+    assert got == {
+        "Kiosk Act, 2030 (ACT 1300)": ("act", None),
+        "Stall Pension Schemes (General) Regulations": ("regulation", None),
+        "Guidelines for Kiosks": ("guideline", None),  # one file: the entry's own title
+        "Guidelines on Stall Fees": ("guideline", "Guidelines for Stalls"),
+        "Rules for Managing Stall Schemes": ("rules", "Guidelines for Stalls"),
+    }
+    kiosks = by_title(found)["Guidelines for Kiosks"]
+    assert kiosks["listed"]["year"] == 2030 and kiosks["listed"]["link_text"] == "New kiosk Guidelines"
+    assert kiosks["record_url"] == f"{r.NPRA}/regulations/guidelines/guidelines-for-kiosks/"
+    # an entry whose page fails is rejected and the listing marked incomplete, not stopped
+    assert [x["reason"] for x in found.rejected] == ["HTTP 404 at the entry's page"]
+    assert not found.complete and found.cursor["guideline_pages"] == 2
+    assert not any("amazonaws" in u for u in site.asked)  # files never asked for
+
+
+COLLATERAL_HOME = """<html><body><ul class="dropdown-menu">
+<li><a href="/crghomefinal/docs/Gazette Kiosk and Lenders ACT 2030 - [ACT 1300].pdf">Kiosk and Lenders 2030 (Act 1300)</a></li>
+<li><a href="/crghomefinal/docs/BoG-Rules-for-Kiosk-Act-2030-20th-April-2031.pdf">Rules for Effective Implementation of Act 1300</a></li>
+<li><a href="/crghomefinal/docs/BOG-Notice-BG-GOV-SEC-2032-05-Kiosk-Enforcement.pdf">KIOSK RIGHT TO ENFORCEMENT UNDER ACT 1300</a></li>
+<li><a href="/crghomefinal/docs/Kiosk User Manual.pdf">Kiosk Registry System Manual</a></li>
+<li><a href="/crghomefinal/docs/Kiosk-Returns-Template.xlsx">Kiosk Returns Template</a></li>
+<li><a href="/crghomefinal/docs/Kiosk-Registry-Quarterly-Report-Q1-2030.pdf">Q1 2030</a></li></ul>
+<div class="nivo-caption"><div><h2><strong>Kiosk Software Modification</strong></h2><p>Announced.</p>
+<a href="/crghomefinal/docs/Broadcast Message-To Kiosks.pdf" class="btn">Read More</a></div></div>
+<div class="widget"><ul class="link-list"><li>
+<a href="/crghomefinal/docs/Gazette Kiosk and Lenders ACT 2030 - [ACT 1300].pdf">Kiosk and Lenders Act 2030 (Act 1300)</a>
+</li></ul></div></body></html>"""
+
+
+def test_the_collateral_registry_keeps_the_act_its_rules_and_notices_and_leaves_out_manuals_and_reports():
+    site = Site({r.COLLATERAL: COLLATERAL_HOME})
+    found = read("collateral-registry", site)
+    got = {
+        i["listed"]["title"]: (i["type"], i["listed"].get("number"), i["listed"].get("mentions"))
+        for i in found.items.values()
+    }
+    assert got == {
+        "Kiosk and Lenders Act 2030 (Act 1300)": ("act", "Act 1300", None),  # the longer of its two links
+        "Rules for Effective Implementation of Act 1300": ("rules", None, "Act 1300"),
+        "KIOSK RIGHT TO ENFORCEMENT UNDER ACT 1300": ("notice", None, "Act 1300"),  # by its file's name
+    }
+    act = by_title(found)["Kiosk and Lenders Act 2030 (Act 1300)"]
+    assert act["listed"]["also_named"] == ["Kiosk and Lenders 2030 (Act 1300)"]
+    reasons = sorted(x["reason"] for x in found.rejected)
+    assert reasons == sorted(
+        [r.NOT_A_TEXT_REASON] * 3 + ["a XLSX file, not a document format the fetch takes"]
+    )
+    broadcast = next(x for x in found.rejected if "Broadcast" in x["url"])
+    assert broadcast["title"] == "Kiosk Software Modification"  # the slide's heading for "Read More"
+    assert site.asked == [r.COLLATERAL]
+
+
+def test_single_files_are_listed_from_the_survey_and_never_requested():
+    site = Site({}, disallowed=["https://www.csa.gov.gh/resources/"])
+    act = read("gdpc", site).items[gh.SOURCES["gdpc"]["seeds"][0]["url"]]
+    assert act["type"] == "act" and act["listed"]["number"] == "Act 931" and "refused" not in act
+    assert act["record_url"] == "https://www.gdpc.gov.gh/site/statutes/ghana-deposit-protection-act"
+    directive = read("csa", site).items["https://www.csa.gov.gh/resources/Directive_CII.pdf"]
+    assert directive["type"] == "directive" and directive["refused"].startswith(
+        "robots.txt of www.csa.gov.gh"
+    )
+    assert site.asked == []

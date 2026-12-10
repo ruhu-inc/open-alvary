@@ -1,8 +1,10 @@
 """OHADA's approved sources, with the other regional business-law bodies its member states share (BCEAO,
 CIMA, OAPI, UEMOA): wave 1 of the survey of 6 December 2026 (private-staging/ohada-survey/), which the
 owner approved for cataloguing and fetching on 2026-12-06 ("We also need the OHADA"); ingestion/registry.py
-enables "ohada" for both. Each source records its body ("publisher"), where its listing is, what
-robots.txt and the site's terms say (quoted from the survey), and its cadence.
+enables "ohada" for both. Wave 3 (banking and fintech, owner 2026-12-10) adds the Commission Bancaire de
+l'UMOA and GABAC, catalogued only until the owner approves their kept lists. Each source records its
+body ("publisher"), where its listing is, what robots.txt and the site's terms say (quoted from the
+survey), and its cadence.
 
 ohada.org is OHADA's official portal; ohada.com (UNIDA, a Paris association) is not, and is never used.
 Files linked only on Google Drive or SharePoint (off the bodies' own hosts) are listed without a file and
@@ -274,6 +276,81 @@ SOURCES: dict[str, dict] = {
         "cadence": "monthly",
         "fetch": False,  # nothing is listed while the site cannot be read
     },
+    # Wave 3, banking and fintech (survey docs/research/banking-fintech-2026-12-08/ohada.md). Owner,
+    # 2026-12-10: "okay proceed" to adding the banking and fintech sites with no terms issue as sources and
+    # cataloguing them, listing pages only. Fetching waits for the owner's approval of the kept list.
+    # beac.int, sgg.cg and cosumaf.org wait for a terms decision; amf-umoa.org shows its documents only
+    # with JavaScript. None of them is a source.
+    "cb-umoa": {
+        "name": "Commission Bancaire de l'UMOA: Réglementation (uniform laws, conventions, UMOA decisions, "
+        "UEMOA regulations, BCEAO instructions and avis, the Commission's circulars and letters-circular)",
+        "publisher": "Commission Bancaire de l'UMOA (Secrétariat Général, Abidjan)",
+        "url": "https://www.cb-umoa.org/fr/reglementation",
+        "kinds": [
+            "law",
+            "agreement",
+            "order",
+            "regulation",
+            "directive",
+            "instructions",
+            "regulatory_notice",
+            "circular",
+            "charter",
+            "treaty",
+            "guideline",
+            "compilation",
+            "other",
+        ],
+        "listing": "The Réglementation page links a page per subject (sources.CB_LEFT_OUT aside); each "
+        "subject page is a list of entries (the date the entry was posted, the text's title, its "
+        "'Télécharger' file), its further pages followed by the pager links as the site renders them. "
+        "Titles come from the entries, not the file names (some files have 8.3 short names). A file listed "
+        "under two subjects is one item with both listings. The search pages (/search/, /fr/recherche) "
+        "are never used.",
+        "robots": "Drupal default: disallows /core/, /profiles/, /admin/, /search/, /node/add/, /user/login "
+        "and similar (with their /index.php/ forms). /fr/ pages and /sites/default/files/ allowed (survey "
+        "2026-12-08; read again 2026-12-10).",
+        "terms": '"Mentions particulières": "les utilisateurs du site Internet de la Commission Bancaire de '
+        "l'UMOA peuvent disposer librement des informations qu'ils y trouvent aux conditions suivantes\" "
+        "(the same conditional reuse clause as the BCEAO's: accurate reproduction, the source named, "
+        "buyers of paid products told the texts are free on the site, changes stated) "
+        "(https://www.cb-umoa.org/index.php/fr/mentions-particulieres)",
+        "wave": 3,
+        "hosts": ["www.cb-umoa.org"],
+        "file_hosts": ["www.cb-umoa.org"],
+        "cadence": "monthly",
+        "fetch": False,  # owner's approval of the kept list first (2026-12-10)
+        "delay": 3,  # the survey's recommended delay
+    },
+    "gabac": {
+        "name": "GABAC (CEMAC's anti-money-laundering body): CEMAC and GABAC regulations, directives and "
+        "founding texts, from its media library",
+        "publisher": "GABAC (Groupe d'Action contre le Blanchiment d'Argent en Afrique Centrale, Libreville)",
+        "url": "https://gabac.org/wp-json/wp/v2/media?per_page=100&mime_type=application/pdf",
+        "kinds": ["regulation", "directive", "treaty", "agreement", "order", "law"],
+        "listing": "The site's WordPress media feed (PDFs, 100 a request, paged by x-wp-totalpages): each "
+        "file's title, upload date and size. Only titles naming a legal instrument (règlement, directive, "
+        "acte additionnel, accord, décision, loi, in French, English or Spanish) are kept; mutual "
+        "evaluation and follow-up reports, speeches, job notices, terms of reference, brochures and "
+        "plenary resolutions are left out by title. French and English versions are kept; Spanish ones are "
+        "listed without a file until the owner decides on other language versions (as OAPI's). A file "
+        "uploaded again is kept and marked reupload_of the first.",
+        "robots": "WordPress default: User-agent: * / Disallow: /wp-admin/ / Allow: /wp-admin/admin-ajax.php "
+        "(survey 2026-12-08; read again 2026-12-10). www.gabac.org redirects to gabac.org.",
+        "terms": "Footer only: \"Copyright © 2015 Groupe d'Action contre le Blanchiment d'argent en Afrique "
+        'Centrale (GABAC)". No terms page seen.',
+        "wave": 3,
+        "hosts": ["gabac.org", "www.gabac.org"],
+        "file_hosts": ["gabac.org", "www.gabac.org"],
+        "cadence": "monthly",
+        "fetch": False,  # owner's approval of the kept list first (2026-12-10)
+        "delay": 3,  # the survey's recommended delay
+    },
+}
+
+# Subject pages of the Commission Bancaire's Réglementation page that are not read, and why.
+CB_LEFT_OUT = {
+    "canevas-de-reporting": "reporting templates (forms for the supervised institutions), not legal texts",
 }
 
 HTML_SOURCES = frozenset({"ohada-treaties"})  # their items are web pages, not files

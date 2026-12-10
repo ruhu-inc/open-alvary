@@ -6,7 +6,7 @@ without a file and never requested; a file under a path robots.txt disallows is 
 
 import re
 import unicodedata
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from ingestion import polite
 from ingestion.catalogue_engine import (
@@ -1513,6 +1513,265 @@ def read_uemoa_commission(client, found, state: dict, log=print, budget=None) ->
     )
 
 
+# --- Commission Bancaire de l'UMOA (wave 3) ----------------------------------------------------------
+
+CB_HOSTS = {"www.cb-umoa.org"}
+CB_KINDS = (
+    ("lettre", "circular"),  # a letter-circular of the Secretariat General
+    ("circulaire", "circular"),
+    ("convention", "agreement"),
+    ("traite", "treaty"),
+    *BCEAO_KINDS,
+    ("recueil", "compilation"),
+    ("guide", "guideline"),
+)
+CB_NUMBER = re.compile(r"^[^\d]{0,40}?\b(\d[\w/.–-]*\d)\b")
+
+
+def cb_kind(title: str) -> tuple[str, str]:
+    """(kind, from what): the title's first word, or else the first instrument its first words name
+    ('Annexe à la Convention ...' as the convention's); 'other' when none names a known type."""
+    words = re.findall(r"[a-z]+", plain(title))
+    for word, kind in CB_KINDS:
+        if words and words[0].startswith(word):
+            return kind, "the title"
+    for said in words[:6]:
+        for word, kind in CB_KINDS:
+            if said == word if word == "loi" else said.startswith(word):
+                return kind, "the title's first words"
+    return "other", "the title names no known type"
+
+
+def cb_number(title: str) -> str | None:
+    """'Circulaire N° 012-2026/CB/CS ...' -> '012-2026/CB/CS', 'Circulaire 02-2020 ...' -> '02-2020',
+    'Instruction n° 001 - 01 - 2020' -> '001-01-2020', 'Instruction n° 15 07 2025 RFE' -> '15-07-2025'."""
+    title = re.sub(r"\s*[-–—]\s*(?=\d)", "-", title or "")
+    title = re.sub(r"(?<=[°º] )(\d{1,3}) (\d\d) ((?:19|20)\d\d)\b", r"\1-\2-\3", title)
+    title = re.sub(r"(?<=[°º])(\d{1,3}) (\d\d) ((?:19|20)\d\d)\b", r"\1-\2-\3", title)
+    number = number_in(re.sub(r"(?i)\bn\s*'\s*(?=\d)", "n° ", title))  # "Circulaire n' 002-2026/CB/CS"
+    if number:
+        return number
+    m = CB_NUMBER.match(title)
+    return m.group(1) if m and re.search(r"[-/]", m.group(1)) else None
+
+
+def cb_body(title: str, kind: str, number: str | None) -> str | None:
+    words = plain(title)
+    if words.startswith("lettre"):
+        return "Secrétariat Général de la Commission Bancaire de l'UMOA"
+    if kind == "circular":
+        return "Commission Bancaire de l'UMOA"
+    return organ_of(number, kind)
+
+
+def read_cb_umoa(client, found, state: dict, log=print, budget=None) -> None:
+    from .sources import CB_LEFT_OUT
+
+    base = SOURCES["cb-umoa"]["url"]
+    soup = _soup(client.get(base))
+    body = soup.select_one("article") or soup
+    sections: dict[str, str] = {}
+    for a in body.find_all("a", href=True):
+        url = address(base, a["href"].strip()).split("#")[0]
+        parts = urlsplit(url)
+        if (parts.hostname or "") in CB_HOSTS and parts.path.startswith("/fr/") and url != base:
+            sections.setdefault(url, clean(a.get_text(" ")))
+    if not sections:
+        raise SourceStopped(f"no subject page linked at {base}: the page changed")
+    log(f"cb-umoa: {len(sections)} subject pages")
+    failures = Failures()
+    pages_read = entries = 0
+    for section_url, section in sections.items():
+        slug = unquote(urlsplit(section_url).path).rstrip("/").rsplit("/", 1)[-1]
+        if slug in CB_LEFT_OUT:
+            found.notes.append(f"subject page '{section}' ({section_url}) not read: {CB_LEFT_OUT[slug]}")
+            continue
+        queue, seen = [section_url], {section_url}
+        while queue:
+            page_url = queue.pop(0)
+            answer = client.get(page_url)
+            pages_read += 1
+            if answer.status != 200:
+                found.complete = False
+                found.notes.append(f"the subject page {page_url} answered HTTP {answer.status}")
+                failures.failed(f"HTTP {answer.status} at {page_url}")
+                continue
+            failures.ok()
+            page = _soup(answer)
+            rows = page.select("li.view-list-item")
+            if not rows and page_url == section_url:
+                found.notes.append(f"the subject page '{section}' ({section_url}) lists no entry")
+            for row in rows:
+                entries += 1
+                cb_entry(found, client, row, page_url, section)
+            for a in page.select(".pager a[href]"):
+                nxt = address(page_url, a["href"].strip())
+                if parse_qs(urlsplit(nxt).query).get("page", ["0"]) == ["0"]:
+                    continue  # the first page, read already
+                if nxt not in seen and urlsplit(nxt).path == urlsplit(section_url).path:
+                    seen.add(nxt)
+                    queue.append(nxt)
+    found.cursor = {"subject_pages": len(sections), "pages_read": pages_read, "entries": entries}
+
+
+def cb_entry(found, client, row, page_url: str, section: str) -> None:
+    heading = row.select_one(".post-title")
+    title = clean(heading.get_text(" ")) if heading is not None else ""
+    when = row.find("time")
+    posted_text = clean(when.get_text(" ")) if when is not None else ""
+    links = list(dict.fromkeys(address(page_url, a["href"].strip()) for a in row.select("a[href]")))
+    kind, kind_from = cb_kind(title)
+    number = cb_number(title)
+    listed = {
+        "title": title,
+        "kind_from": kind_from,
+        "number": number,
+        "enacting_body": cb_body(title, kind, number),
+        "posted": to_date(posted_text),
+        "year": year_in(title),
+        "section": section,
+        "language": "fr",
+        "language_from": FRENCH_SITE,
+    }
+    raw = {"title": title, "posted": posted_text, "links": links}
+    why = sane_title(title)
+    if why:
+        found.reject(why, title=title, url=links[0] if links else None, listing_url=page_url)
+        return
+    if not links:
+        found.no_file(kind, listed, "the entry links no file", listing_url=page_url)
+        return
+    for url in links:
+        why = on_path(url, CB_HOSTS, r"^/sites/default/files/") or document_or_reason(url)
+        if why:
+            found.reject(why, url=url, title=title, listing_url=page_url)
+            continue
+        found.add(
+            url,
+            kind,
+            {
+                **listed,
+                "file_name": file_name(url),
+                "uploaded": (re.search(r"/files/(\d{4}-\d\d)/", url) or [None, None])[1],
+            },
+            raw=raw,
+            listing_url=page_url,
+            refused=refusal(client, url, "robots.txt of www.cb-umoa.org disallows this file"),
+        )
+
+
+# --- GABAC (wave 3) ------------------------------------------------------------------------------
+
+GABAC_HOSTS = {"gabac.org", "www.gabac.org"}
+GABAC_FIELDS = "id,date,modified,slug,title,source_url,media_details,post"
+GABAC_KINDS = (
+    (re.compile(r"^(?:r[eè]?glement|regulation|reglamento)\b"), "regulation"),
+    (re.compile(r"^(?:directive|directiva)\b"), "directive"),
+    (re.compile(r"^acte additionnel\b"), "treaty"),  # a CEMAC additional act completes the Treaty
+    (re.compile(r"^(?:accord|agreement|acuerdo)\b"), "agreement"),
+    (re.compile(r"^(?:decision|decisión)\b"), "order"),
+    (re.compile(r"^loi\b"), "law"),
+)
+GABAC_LANGUAGES = (  # on the title as plain words; a trailing "en" or "es" is a version's mark
+    (re.compile(r"\b(?:eng|english|anglais|ang)\b|\s(?:en)$|\bregulation\b|\bon (?:the|model)\b"), "en"),
+    (re.compile(r"\b(?:esp|espagnol|espanol)\b|\s(?:es)$|\breglamento\b|\bdirectiva\b"), "es"),
+)
+GABAC_YEAR = re.compile(r"\bn\s*[°º.]*\s*0?\d{1,2}[\s_/-]+(\d\d)\b", re.I)
+
+
+def gabac_words(title: str) -> str:
+    """A media title as plain words: '12-Reglamento-n.°02_CEMAC' as 'reglamento n.°02 cemac'."""
+    words = re.sub(r"[_-]+", " ", plain(title))
+    return re.sub(r"^\s*\d{1,2}\s+", "", words).strip()
+
+
+def gabac_kind(title: str) -> str | None:
+    words = gabac_words(title)
+    return next((kind for pattern, kind in GABAC_KINDS if pattern.search(words)), None)
+
+
+def gabac_language(title: str) -> str:
+    words = gabac_words(title)
+    return next((lang for pattern, lang in GABAC_LANGUAGES if pattern.search(words)), "fr")
+
+
+def gabac_year(title: str) -> int | None:
+    """The year a title names, or a two-digit year after the number ('Règlement N°04 24 CEMAC' as 2024)."""
+    year = year_in(title)
+    if year:
+        return year
+    m = GABAC_YEAR.search(gabac_words(title))
+    return 2000 + int(m.group(1)) if m else None
+
+
+def read_gabac(client, found, state: dict, log=print, budget=None) -> None:
+    base = f"{SOURCES['gabac']['url']}&_fields={GABAC_FIELDS}"
+    media = wp_feed(client, base)
+    if not media:
+        raise SourceStopped(f"no file in the media feed at {base}: the feed changed")
+    log(f"gabac: {len(media)} PDFs in the media feed")
+    kept = []
+    for entry, listing_url in media:
+        title = clean((entry.get("title") or {}).get("rendered"))
+        url = address(listing_url, (entry.get("source_url") or "").strip())
+        raw = {k: entry.get(k) for k in ("id", "date", "modified", "slug", "title", "source_url", "post")}
+        raw["filesize"] = (entry.get("media_details") or {}).get("filesize")
+        why = sane_title(title)
+        if why:
+            found.reject(why, title=title, url=url)
+            continue
+        kind = gabac_kind(title)
+        if kind is None:
+            found.reject(
+                "not a legal text by its title (a report, mutual evaluation, speech, notice, terms of "
+                "reference, brochure or resolution)",
+                title=title,
+                url=url,
+            )
+            continue
+        language = gabac_language(title)
+        listed = {
+            "title": title,
+            "number": number_in(re.sub(r"(\d)([A-Za-z])", r"\1 \2", title.replace("_", " "))),
+            "year": gabac_year(title),
+            "uploaded": (entry.get("date") or "")[:10] or None,
+            "size_bytes": raw["filesize"],
+            "language": language,
+            "language_from": "the title" if language != "fr" else "the title names no other language",
+            "file_name": file_name(url),
+        }
+        if language not in ("fr", "en"):
+            found.no_file(
+                kind,
+                listed,
+                f"a {LANGUAGES[language]} version: listed without a file until the owner decides on other "
+                "language versions",
+                listing_url=listing_url,
+                url=url,
+            )
+            continue
+        why = on_path(url, GABAC_HOSTS, r"^/wp-content/uploads/") or document_or_reason(url)
+        if why:
+            found.reject(why, title=title, url=url)
+            continue
+        kept.append(
+            found.add(
+                url,
+                kind,
+                listed,
+                raw=raw,
+                listing_url=listing_url,
+                refused=refusal(client, url, "robots.txt of gabac.org disallows this file"),
+            )
+        )
+    marked = mark_reuploads(
+        kept,
+        key=lambda i: _stem_key(i["listed"].get("file_name")),
+        order=lambda i: i["listed"].get("uploaded") or "",
+    )
+    found.cursor = {"media": len(media), "kept": len(kept), "reuploads": marked}
+
+
 READERS = {
     "ohada-treaties": read_ohada_treaties,
     "ohada-uniform-acts": read_ohada_uniform_acts,
@@ -1523,4 +1782,6 @@ READERS = {
     "oapi": read_oapi,
     "uemoa-edocucenter": read_uemoa_edocucenter,
     "uemoa-commission": read_uemoa_commission,
+    "cb-umoa": read_cb_umoa,
+    "gabac": read_gabac,
 }

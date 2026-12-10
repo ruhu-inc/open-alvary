@@ -1627,6 +1627,271 @@ def nic_doc(found, client, doc: dict, listing_url: str, public: dict) -> dict | 
     )
 
 
+# --- wave 3, banking and fintech: FIC, NPRA, the Collateral Registry, and single files --------------
+
+# a title whose head is a kind of rule made under an Act ("Rules for Effective Implementation of Act 1052"):
+# that kind, the Act only mentioned (classify reads "Act 1052" as the title's own number)
+HEAD_KIND = re.compile(
+    r"^(?:the\s+)?(?:(?:bog|bank of ghana)\s+)?(rules|regulations|guidelines|directives?|notices?)\b", re.I
+)
+HEAD_KINDS = {"rules": "rules", "regulations": "regulation", "guidelines": "guideline"}
+NOT_A_TEXT = re.compile(
+    r"\buser (?:manual|guide)\b|\bsystem (?:manual|user guide)\b|\bfaq|\bfrequently asked\b"
+    r"|\b(?:quarterly|annual)\s+(?:report|brief)|\breports?\b|\bbroadcast message\b|\brisk assessment\b"
+    r"|\btypology\b|\bpolicy\b|\btemplate\b",
+    re.I,
+)
+
+NOT_A_TEXT_REASON = "a manual, FAQ, report, policy or template, not a law"
+
+
+def banking_kind(
+    title: str, name: str | None = None, default: str | None = None
+) -> tuple[str | None, str | None, str | None, str | None]:
+    """(kind, number, mentioned, why_not) of a banking regulator's entry: regulator_kind, with a head kind
+    word naming the kind ("Rules for ... of Act 1052" are rules that mention Act 1052), manuals, FAQs,
+    reports and policies rejected, and the file's name read for the kind when the words name none."""
+    for text in (title, _plain(name or "")):
+        if text and NOT_A_TEXT.search(_plain(text)):
+            return None, None, None, NOT_A_TEXT_REASON
+    kind, number, mentioned, not_law = regulator_kind(title, name, default)
+    head = HEAD_KIND.search(_plain(title))
+    if head:
+        word = head.group(1).lower()
+        kind = HEAD_KINDS.get(word) or ("directive" if word.startswith("directive") else "notice")
+        if number and number.startswith("Act "):
+            number, mentioned = None, number
+        not_law = None
+    if not_law and name:  # the words name no kind: the file's name may ("BOG-Notice-...-Enforcement.pdf")
+        kind, named_number, named_mentioned, not_law_named = regulator_kind(_plain(name), None, default)
+        if not not_law_named:
+            if named_number and named_number.startswith("Act ") and kind != "act":
+                named_number, named_mentioned = None, named_number
+            return kind, named_number, classify(title)[2] or named_mentioned, None
+    return kind, number, mentioned, not_law
+
+
+FIC = "https://fic.gov.gh"
+FIC_PAGE = f"{FIC}/relevant-laws.html"
+
+
+def read_fic(client, found, state: dict, log=print, budget=None) -> None:
+    soup = _soup(client.get(FIC_PAGE))
+    cards = soup.select("div.resource-card")
+    if not cards:
+        raise SourceStopped(f"no document cards at {FIC_PAGE}: the page changed")
+    for card in cards:
+        heading = card.select_one("h3, h4")
+        title = clean(heading.get_text(" ")) if heading is not None else ""
+        about = card.select_one("p")
+        link = card.select_one("a[href]")
+        if link is None:
+            found.reject("the card links no file", title=title)
+            continue
+        url = address(FIC_PAGE, link["href"])
+        kind, number, mentioned, not_law = banking_kind(title, file_name(url))
+        # a title that is an instrument's number alone ("E. I. 2") is title enough
+        why = on_path(url, {"fic.gov.gh"}, r"^/assets/publications/[^/]+$") or document_or_reason(url)
+        why = why or not_law or (None if number else sane_title(title))
+        if why:
+            found.reject(why, url=url, title=title)
+            continue
+        found.add(
+            url,
+            kind,
+            {
+                "title": title,
+                "about": clean(about.get_text(" ")) if about is not None else None,
+                "number": number,
+                "mentions": mentioned,
+                "year": title_year(title) or title_year(file_name(url)),
+                "file_name": file_name(url),
+            },
+            raw=fragment(card),
+            listing_url=FIC_PAGE,
+            refused=refusal(client, url, "robots.txt of fic.gov.gh disallows this file"),
+        )
+    found.cursor = {"cards": len(cards), "items": len(found.items)}
+
+
+NPRA = "https://npra.gov.gh"
+NPRA_FILES = r"^/public/documents/[^/]+$"
+NPRA_DEFAULTS = {"act": "act", "regulations": "regulation", "guidelines": "guideline"}
+NPRA_ENTRY = re.compile(r"^/regulations/guidelines/[a-z0-9-]+/?$")
+NPRA_MOST_PAGES = 10  # of the guidelines list (10 entries a page)
+PDF_MARK = re.compile(r"\s*\((?:pdf|docx?)\)\s*$", re.I)
+
+
+def npra_files(soup) -> list:
+    """The file links of a page's table of files (the article's, not the sidebar's annual report)."""
+    return [a for a in soup.select("table a[href]") if clean(a.get_text(" "))]
+
+
+def read_npra(client, found, state: dict, log=print, budget=None) -> None:
+    pages = SOURCES["npra"]["pages"]
+    for name in ("act", "regulations"):
+        soup = _soup(client.get(pages[name]))
+        links = npra_files(soup)
+        if not links:
+            raise SourceStopped(f"no files listed at {pages[name]}: the page changed")
+        for link in links:
+            npra_item(found, client, link, clean(link.get_text(" ")), name, pages[name], None)
+    entries, page_url, read = [], pages["guidelines"], 0
+    while page_url and read < NPRA_MOST_PAGES:
+        soup = _soup(client.get(page_url))
+        read += 1
+        before = len(entries)
+        for link in soup.select("h5 a[href]"):
+            url = address(page_url, link["href"])
+            if NPRA_ENTRY.search(urlsplit(url).path) and url not in {u for u, _, _ in entries}:
+                entries.append((url, clean(link.get_text(" ")), page_url))
+        following = next(
+            (a for a in soup.select("a.page-link[href]") if clean(a.get_text(" ")).lower() == "next"), None
+        )
+        target = address(page_url, following["href"]).split("#")[0] if following is not None else None
+        page_url = target if target and len(entries) > before and target != page_url else None
+    if not entries:
+        raise SourceStopped(f"no guidelines listed at {pages['guidelines']}: the page changed")
+    if page_url:
+        found.complete = False
+        found.notes.append(f"guidelines: more than {NPRA_MOST_PAGES} pages; the rest not read")
+    failures = Failures()
+    for url, label, listed_on in entries:
+        answer = client.get(url)
+        if answer.status != 200:  # one entry's page: rejected and noted, three in a row stop the source
+            found.reject(f"HTTP {answer.status} at the entry's page", url=url, title=label, page="guidelines")
+            found.complete = False
+            failures.failed(f"HTTP {answer.status} at {url}")
+            continue
+        failures.ok()
+        soup = _soup(answer)
+        heading = soup.select_one("article h1") or soup.select_one("h1")
+        title = clean(heading.get_text(" ")) if heading is not None else label
+        links = npra_files(soup)
+        if not links:
+            kind = banking_kind(title, None, "guideline")[0] or "guideline"
+            found.no_file(
+                kind,
+                {"title": title, "page": "guidelines"},
+                "the entry's page lists no file",
+                listing_url=listed_on,
+                record_url=url,
+            )
+            continue
+        for link in links:  # several files on one entry's page: each by its own words
+            npra_item(found, client, link, title, "guidelines", listed_on, url, several=len(links) > 1)
+    found.cursor = {"guideline_pages": read, "guidelines": len(entries), "items": len(found.items)}
+
+
+def npra_item(
+    found, client, link, title: str, page_name: str, listing_url: str, record_url, several: bool = False
+) -> None:
+    url = address(listing_url, link["href"])
+    label = re.sub(r"^download\s+", "", PDF_MARK.sub("", clean(link.get_text(" "))), flags=re.I)
+    entry = PDF_MARK.sub("", title)
+    title = label if several and not sane_title(label) else entry
+    title = re.sub(r"^final\s*[-–]\s*", "", title, flags=re.I)
+    what = {"url": url, "title": title, "page": page_name}
+    kind, number, mentioned, not_law = banking_kind(title, file_name(url), NPRA_DEFAULTS[page_name])
+    why = on_path(url, {"npra-live.s3.amazonaws.com"}, NPRA_FILES) or document_or_reason(url)
+    why = why or not_law or sane_title(title)
+    if why:
+        found.reject(why, **what)
+        return
+    found.add(
+        url,
+        kind,
+        {
+            "title": title,
+            "link_text": label if label != title else None,
+            "entry": entry if record_url and entry != title else None,
+            "number": number,
+            "mentions": mentioned,
+            "year": title_year(title) or title_year(file_name(url)),
+            "page": page_name,
+            "file_name": file_name(url),
+        },
+        raw=fragment(link.find_parent("tr") or link),
+        listing_url=listing_url,
+        record_url=record_url,
+        refused=refusal(client, url, "robots.txt of npra-live.s3.amazonaws.com disallows this file"),
+    )
+
+
+COLLATERAL = "https://www.collateralregistry.gov.gh/"
+COLLATERAL_FILES = r"^/crghomefinal/docs/[^/]+$"
+GENERIC_LINK = re.compile(r"^(?:read more|download|click here|here|view|faq'?s?)?$", re.I)
+
+
+def read_collateral_registry(client, found, state: dict, log=print, budget=None) -> None:
+    soup = _soup(client.get(COLLATERAL))
+    links: dict[str, list] = {}
+    for link in soup.find_all("a", href=True):
+        url = address(COLLATERAL, link["href"])
+        if "/crghomefinal/docs/" in urlsplit(url).path:
+            links.setdefault(url, []).append(link)
+    if not links:
+        raise SourceStopped(f"no document links at {COLLATERAL}: the page changed")
+    for url, elements in links.items():
+        texts = [clean(a.get_text(" ")) for a in elements]
+        named = [t for t in texts if not GENERIC_LINK.match(t)]
+        title, title_from = (max(named, key=len), "link text") if named else ("", "")
+        if not title:  # a news slide's "Read More": its heading
+            box = elements[0].find_parent(["div", "li"])
+            heading = box.find(["h2", "h3", "h4", "h5"]) if box is not None else None
+            title, title_from = (
+                (clean(heading.get_text(" ")), "heading beside the link") if heading else ("", "")
+            )
+        what = {"url": url, "title": title}
+        kind, number, mentioned, not_law = banking_kind(title, file_name(url))
+        why = on_path(url, {"www.collateralregistry.gov.gh"}, COLLATERAL_FILES) or document_or_reason(url)
+        why = why or not_law or sane_title(title)
+        if why:
+            found.reject(why, **what)
+            continue
+        found.add(
+            url,
+            kind,
+            {
+                "title": title,
+                "title_from": title_from,
+                "also_named": sorted(set(named) - {title}) or None,
+                "number": number,
+                "mentions": mentioned,
+                "year": title_year(title) or title_year(file_name(url)),
+                "file_name": file_name(url),
+            },
+            raw=fragment(elements[0].parent),
+            listing_url=COLLATERAL,
+            refused=refusal(client, url, "robots.txt of www.collateralregistry.gov.gh disallows this file"),
+        )
+    found.cursor = {"links": len(links), "items": len(found.items)}
+
+
+def read_seeds(source_id: str):
+    """A source of single files the survey found (no listing page read): only robots.txt is read, to know
+    whether each may be fetched; the files themselves are never requested."""
+
+    def reader(client, found, state: dict, log=print, budget=None) -> None:
+        source = SOURCES[source_id]
+        for seed in source["seeds"]:
+            host = urlsplit(seed["url"]).hostname
+            found.add(
+                seed["url"],
+                seed["type"],
+                seed["listed"],
+                listing_url=None,
+                record_url=seed["listed"].get("record_page"),
+                refused=refusal(client, seed["url"], f"robots.txt of {host} disallows this file"),
+            )
+        found.notes.append(
+            "no listing page read: each file's address and size come from the survey of 2026-12-08"
+        )
+
+    reader.__name__ = f"read_{source_id.replace('-', '_')}"
+    return reader
+
+
 READERS = {
     "parliament-repository": read_repository,
     "parliament-acts-list": read_parliament_acts,
@@ -1641,4 +1906,9 @@ READERS = {
     "energycom": read_energycom,
     "petrocom": read_petrocom,
     "nic": read_nic,
+    "fic": read_fic,
+    "npra": read_npra,
+    "collateral-registry": read_collateral_registry,
+    "gdpc": read_seeds("gdpc"),
+    "csa": read_seeds("csa"),
 }

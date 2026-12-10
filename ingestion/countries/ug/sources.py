@@ -11,7 +11,13 @@ URSB, UCC, PDPO). Each source records where its listing is, what robots.txt and 
 Held, with the reason (never catalogued or fetched while held): the UPPC Gazette (its downloads go
 through a portal that needs an account) and ERA (its terms allow only personal, non-commercial use).
 Left out altogether: ULII, which is not official and whose robots.txt says "ai-input=no" and refuses
-ClaudeBot and anthropic-ai."""
+ClaudeBot and anthropic-ai.
+
+Wave 3, banking and fintech (the survey of 8 December 2026, docs/research/banking-fintech-2026-12-08/gh-ug.md):
+IRA (its circulars too, a scope question for the owner), URBRA and UMRA as sources, and two single files
+seeded from the survey (DPF's Protected Deposit Instrument and SCV Guidelines). The owner approved cataloguing
+them on 2026-12-10 ("okay proceed"): listings only. Their fetch is off and waits for the owner's approval of
+each kept list. FIA (fia.go.ug) is left out: its certificate chain failed TLS verification."""
 
 TYPES = (
     "act",
@@ -316,5 +322,131 @@ SOURCES: dict[str, dict] = {
         "cadence": "monthly",
         "fetch": False,
         "held": "its terms allow only personal, non-commercial use; wave 2 after the rights review",
+    },
+    # Wave 3, banking and fintech. Owner, 2026-12-10: "okay proceed" (catalogue the listings only); fetch
+    # waits for the owner's approval of each kept list.
+    "ira": {
+        "name": "Insurance Regulatory Authority: laws, regulations, regulatory guidelines and circulars",
+        "publisher": "Insurance Regulatory Authority of Uganda",
+        "url": "https://ira.go.ug/regulations/",
+        "kinds": [
+            "act",
+            "statutory_instrument",
+            "regulation",
+            "rules",
+            "order",
+            "guideline",
+            "circular",
+            "directive",
+        ],
+        "listing": "The site's WordPress Download Manager packages through its data interface (the year pages "
+        "show our client 'No Package Found!'): wp/v2/wpdmcategory for the categories' ids, then "
+        "wp/v2/wpdmpro by category (100 a request, paged by x-wp-totalpages): laws, regulations, regulatory "
+        "guidelines and circulars. Each package's title, dates and page; its download (/download/<slug>/"
+        "?wpdmdl=<id>) answers a redirect to the file. The circulars (183, a mix of rules and notices) are "
+        "catalogued as a scope question for the owner. Bids and tenders, reports, forms, presentations and "
+        "media are not read.",
+        "robots": "Yoast: 'User-agent: * / Disallow:' (nothing disallowed).",
+        "terms": '"© All rights reserved. The Insurance Regulatory Authority Of Uganda 2026" (footer)',
+        "wave": 3,
+        "hosts": ["ira.go.ug"],
+        "file_hosts": ["ira.go.ug"],
+        "cadence": "monthly",
+        "fetch": False,
+        "categories": {
+            "laws": "act",
+            "regulations": "regulation",
+            "regulatory-guidelines": "guideline",
+            "circulars": "circular",
+        },
+        "keep_all": ["circulars"],  # kept whole for the owner's scope question; forms and reports left out
+        "scope_questions": {
+            "circulars": "IRA circulars mix rules and notices: whether they are in scope is "
+            "the owner's question (survey of 2026-12-08)"
+        },
+    },
+    "urbra": {
+        "name": "Uganda Retirement Benefits Regulatory Authority: regulations, practice notes and guidelines",
+        "publisher": "Uganda Retirement Benefits Regulatory Authority",
+        "url": "https://urbra.go.ug/regulations/",
+        "kinds": ["statutory_instrument", "regulation", "rules", "guideline", "directive", "circular"],
+        "listing": "WordPress Download Manager packages through the data interface: wp/v2/wpdmcategory for "
+        "the categories' ids, then wp/v2/wpdmpro by category (100 a request, paged by x-wp-totalpages): "
+        "Regulations, and Practice Notes and Guidelines (templates and forms in it rejected). Each package's "
+        "download (/download/<slug>/?wpdmdl=<id>). The Act's page links no file (the Act is held).",
+        "robots": "WordPress: only /wp-admin/ disallowed.",
+        "terms": '"Copyright © 2026 | All Rights Reserved." (footer)',
+        "wave": 3,
+        "hosts": ["urbra.go.ug"],
+        "file_hosts": ["urbra.go.ug"],
+        "cadence": "monthly",
+        "fetch": False,
+        "categories": {"regulations": "regulation", "practice-notes-and-guidelines": "guideline"},
+    },
+    "umra": {
+        "name": "Uganda Microfinance Regulatory Authority: Tier 4 regulations, guidelines and circulars",
+        "publisher": "Uganda Microfinance Regulatory Authority",
+        "url": "https://umra.go.ug/",
+        "kinds": ["act", "statutory_instrument", "regulation", "guideline", "circular"],
+        "listing": "The WordPress media feed (wp/v2/media, PDFs, 100 a request, paged by x-wp-totalpages): "
+        "each file's title (often its file name), upload date and size. Kept when the title names a kind of "
+        "law; advisories to the sector are kept as circulars. Application and renewal forms, lists, "
+        "journals, statements and questionnaires are rejected.",
+        "robots": "WordPress: only /wp-admin/ disallowed.",
+        "terms": '"© 2021 UMRA ... All Rights Reserved." (footer)',
+        "wave": 3,
+        "hosts": ["umra.go.ug"],
+        "file_hosts": ["umra.go.ug"],
+        "cadence": "monthly",
+        "fetch": False,
+    },
+    "dpf": {
+        "name": "Deposit Protection Fund of Uganda: the Protected Deposit Instrument 2019 and SCV Guidelines, "
+        "two files",
+        "publisher": "Deposit Protection Fund of Uganda",
+        "url": "https://dpf.or.ug/laws-regulations/",
+        "kinds": ["statutory_instrument", "guideline"],
+        "listing": "No listing read: the two files the survey found in the site's media feed (HEAD 200, "
+        "application/pdf). The catalogue reads only robots.txt and never requests the files. The feed's other "
+        "legal files are held from other sources; the rest is procurement, speeches and reports.",
+        "robots": "WordPress: only /wp-admin/ disallowed.",
+        "terms": '"©2026 - The Deposit Protection Fund of Uganda - All Rights Reserved" (footer)',
+        "wave": 3,
+        "hosts": ["dpf.or.ug"],
+        "file_hosts": ["dpf.or.ug"],
+        "cadence": "monthly",
+        "fetch": False,
+        "seeds": [
+            {
+                "url": "https://dpf.or.ug/wp-content/uploads/2020/09/The-Financial-InstitutionsProtected-Deposit-Instrument2019.pdf",
+                "type": "statutory_instrument",
+                "listed": {
+                    "title": "The Financial Institutions (Protected Deposit) Instrument, 2019",
+                    "title_from": "survey (the file's name)",
+                    "year": 2019,
+                    "file_name": "The-Financial-InstitutionsProtected-Deposit-Instrument2019.pdf",
+                    "size_bytes": 28972,
+                    "last_modified": "2025-05-29",
+                    "found_by": "survey of 2026-12-08: HEAD 200, application/pdf, 28,972 bytes, Last-Modified "
+                    "Thu, 29 May 2025 08:17:00 GMT",
+                    "size_warning": "28,972 bytes: a short instrument, or only part of it",
+                },
+            },
+            {
+                "url": "https://dpf.or.ug/wp-content/uploads/2024/04/SCV-Guidelines.pdf",
+                "type": "guideline",
+                "listed": {
+                    "title": "SCV Guidelines",
+                    "title_from": "survey (the file's name; SCV: single customer view)",
+                    "year": 2024,
+                    "year_from": "the survey (the upload folder is 2024/04)",
+                    "file_name": "SCV-Guidelines.pdf",
+                    "size_bytes": 266799,
+                    "last_modified": "2025-05-29",
+                    "found_by": "survey of 2026-12-08: HEAD 200, application/pdf, 266,799 bytes, Last-Modified "
+                    "Thu, 29 May 2025 08:16:03 GMT",
+                },
+            },
+        ],
     },
 }

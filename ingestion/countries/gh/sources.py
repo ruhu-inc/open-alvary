@@ -6,7 +6,13 @@ say (quoted from the survey), and its cadence.
 
 Wave 2 (PURC, the Energy Commission, the Petroleum Commission and NIC): the owner, 2026-12-06, "Yes,
 catalogue both": listings only. Fetching their files waits for a separate approval of its own (the wave 1
-fetch approval does not cover them)."""
+fetch approval does not cover them).
+
+Wave 3, banking and fintech (the survey of 8 December 2026, docs/research/banking-fintech-2026-12-08/gh-ug.md):
+FIC, NPRA and the Collateral Registry as sources, and two single files seeded from the survey (GDPC's Act 931,
+the CSA's critical-infrastructure directive). The owner approved cataloguing them on 2026-12-10 ("okay
+proceed"): listings only. Their fetch is off and waits for the owner's approval of each kept list. The Data
+Protection Commission (dataprotection.org.gh) is left out until the owner decides on its terms."""
 
 TYPES = (
     "act",
@@ -341,6 +347,133 @@ SOURCES: dict[str, dict] = {
         "cadence": "monthly",
         "fetch": True,  # owner, 2026-12-06: wave 2 fetch approved; the fetch renews each signed link
         "pages": {"insurance act": "https://nic.gov.gh/regulation/insurance-act"},
+    },
+    # Wave 3, banking and fintech. Owner, 2026-12-10: "okay proceed" (catalogue the listings only); fetch
+    # waits for the owner's approval of each kept list.
+    "fic": {
+        "name": "Financial Intelligence Centre: relevant laws (AML/CFT Acts, regulations, instruments)",
+        "publisher": "Financial Intelligence Centre, Ghana",
+        "url": "https://fic.gov.gh/relevant-laws.html",
+        "kinds": ["act", "legislative_instrument", "executive_instrument", "regulation", "guideline"],
+        "listing": "One static page, relevant-laws.html: a card per document (its heading, a line on it for "
+        "some, and a link to its file under /assets/publications/). Typology reports, risk assessments and "
+        "the national AML/CFT policy on the same page are rejected; the reports on other pages are not read.",
+        "robots": "No robots.txt (HTTP 404): nothing disallowed.",
+        "terms": '"© 2026 Financial Intelligence Centre, Ghana. All Rights Reserved." (footer only)',
+        "wave": 3,
+        "hosts": ["fic.gov.gh"],
+        "file_hosts": ["fic.gov.gh"],
+        "cadence": "monthly",
+        "fetch": False,
+    },
+    "npra": {
+        "name": "National Pensions Regulatory Authority: the Acts, regulations and guidelines",
+        "publisher": "National Pensions Regulatory Authority",
+        "url": "https://npra.gov.gh/regulations/act/",
+        "kinds": ["act", "legislative_instrument", "regulation", "directive", "guideline"],
+        "listing": "Three pages: Act and Regulations (a table of files each), and Guidelines (10 entries a "
+        "page, paged by ?start=N), whose entries each have a page of their own with the file. The files are "
+        "on npra-live.s3.amazonaws.com. Annual reports are left out.",
+        "robots": "No robots.txt (the CMS answers HTTP 404 with its HTML page): nothing disallowed.",
+        "terms": 'The "Terms & Conditions" page is a placeholder ("This is terms and conditions page"); footer '
+        '"All rights reserved".',
+        "wave": 3,
+        "hosts": ["npra.gov.gh"],
+        "file_hosts": ["npra-live.s3.amazonaws.com"],
+        "cadence": "monthly",
+        "fetch": False,
+        "pages": {
+            "act": "https://npra.gov.gh/regulations/act/",
+            "regulations": "https://npra.gov.gh/regulations/regulations/",
+            "guidelines": "https://npra.gov.gh/regulations/guidelines/",
+        },
+    },
+    "collateral-registry": {
+        "name": "Collateral Registry (Bank of Ghana): the Borrowers and Lenders Act, its rules, notices and "
+        "directives",
+        "publisher": "Collateral Registry, Bank of Ghana",
+        "url": "https://www.collateralregistry.gov.gh/",
+        "kinds": ["act", "rules", "directive", "notice"],
+        "listing": "The home page: every link to a file under /crghomefinal/docs/ (its menu, news slides and "
+        "Useful Resources list), with the link's words, or the slide's heading where the link says only "
+        "'Read More'. User manuals, FAQs, the returns template and the quarterly reports are rejected. The "
+        "bare host has no DNS; www. is used.",
+        "robots": "No robots.txt (HTTP 404): nothing disallowed.",
+        "terms": '"© 2026 Collateral Registry - All right reserved." (footer)',
+        "wave": 3,
+        "hosts": ["www.collateralregistry.gov.gh"],
+        "file_hosts": ["www.collateralregistry.gov.gh"],
+        "cadence": "monthly",
+        "fetch": False,
+    },
+    "gdpc": {
+        "name": "Ghana Deposit Protection Corporation: the Ghana Deposit Protection Act, 2016 (Act 931), one file",
+        "publisher": "Ghana Deposit Protection Corporation",
+        "url": "https://www.gdpc.gov.gh/site/statutes/ghana-deposit-protection-act",
+        "kinds": ["act"],
+        "listing": "No listing read: the one file the survey found on the statute page (HEAD 200, "
+        "application/pdf, 1,651,165 bytes). The catalogue reads only robots.txt and never requests the "
+        "file. Act 968 (held from the Parliament repository) and the two compilations on the same pages "
+        "are not taken.",
+        "robots": "No robots.txt (HTTP 404): nothing disallowed.",
+        "terms": '"Copyright © 2026 Ghana Deposit Protection Corporation. All Rights Reserved." (footer only)',
+        "wave": 3,
+        "hosts": ["www.gdpc.gov.gh"],
+        "file_hosts": ["www.gdpc.gov.gh"],
+        "cadence": "monthly",
+        "fetch": False,
+        "seeds": [
+            {
+                "url": "https://www.gdpc.gov.gh/site/img/2021-05-17-144830GHANA_DEPOSIT_PROTECTION_ACT_2016_ACT_931.pdf",
+                "type": "act",
+                "listed": {
+                    "title": "Ghana Deposit Protection Act, 2016 (Act 931)",
+                    "title_from": "survey (the statute page's file)",
+                    "number": "Act 931",
+                    "year": 2016,
+                    "file_name": "2021-05-17-144830GHANA_DEPOSIT_PROTECTION_ACT_2016_ACT_931.pdf",
+                    "size_bytes": 1651165,
+                    "last_modified": "2026-11-16",
+                    "found_by": "survey of 2026-12-08: HEAD 200, application/pdf, 1,651,165 bytes, Last-Modified "
+                    "Mon, 16 Nov 2026 11:55:20 GMT",
+                    "record_page": "https://www.gdpc.gov.gh/site/statutes/ghana-deposit-protection-act",
+                },
+            }
+        ],
+    },
+    "csa": {
+        "name": "Cyber Security Authority: Directive for the Protection of Critical Information Infrastructure, "
+        "one file",
+        "publisher": "Cyber Security Authority",
+        "url": "https://www.csa.gov.gh/resources.php",
+        "kinds": ["directive"],
+        "listing": "No listing read: the one file the survey found on the resources page (HEAD 200, "
+        "application/pdf, 3,289,104 bytes). The catalogue reads only robots.txt and never requests the "
+        "file. The page's other files are Acts already held, policies, reports and a draft bill.",
+        "robots": "No robots.txt (HTTP 404): nothing disallowed.",
+        "terms": 'Footer only: "All Rights Reserved".',
+        "wave": 3,
+        "hosts": ["www.csa.gov.gh"],
+        "file_hosts": ["www.csa.gov.gh"],
+        "cadence": "monthly",
+        "fetch": False,
+        "seeds": [
+            {
+                "url": "https://www.csa.gov.gh/resources/Directive_CII.pdf",
+                "type": "directive",
+                "listed": {
+                    "title": "Directive for the Protection of Critical Information Infrastructure",
+                    "title_from": "survey (the resources page's file)",
+                    "year": 2021,
+                    "file_name": "Directive_CII.pdf",
+                    "size_bytes": 3289104,
+                    "last_modified": "2021-10-04",
+                    "found_by": "survey of 2026-12-08: HEAD 200, application/pdf, 3,289,104 bytes, Last-Modified "
+                    "Mon, 04 Oct 2021 08:55:05 GMT",
+                    "record_page": "https://www.csa.gov.gh/resources.php",
+                },
+            }
+        ],
     },
 }
 

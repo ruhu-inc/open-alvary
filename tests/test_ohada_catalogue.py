@@ -750,6 +750,169 @@ def test_uemoa_commission_failing_tls_stops_with_its_reason_never_bypassed():
     assert SOURCES["uemoa-commission"]["fetch"] is False
 
 
+# --- Commission Bancaire de l'UMOA and GABAC (wave 3, banking and fintech) --------------------------
+
+CB = "https://www.cb-umoa.org"
+
+
+def cb_entry(posted, title, href=None):
+    """An entry of a subject page as the site renders it (date posted, title, 'Télécharger' link)."""
+    link = f'<div class="action"><a class="btn-theme" href="{href}">Télécharger</a></div>' if href else ""
+    return (
+        '<li class="view-list-item"><div class="post-block"><div class="post-meta"><time datetime="00Z">'
+        f'{posted}</time></div><div class="post-content"><div class="post-title"> {title} </div>{link}'
+        "</div></div></li>"
+    )
+
+
+def cb_page(*entries, pager=""):
+    return f'<html><div class="item-list"><ul>{"".join(entries)}</ul></div>{pager}</html>'
+
+
+def test_cb_umoa_reads_each_subject_page_and_its_further_pages_and_leaves_out_reporting_templates():
+    """Owner, 2026-12-10: catalogue only. Titles come from the entries (files may have 8.3 short names)."""
+    query = "?title=&field_date_value=&field_type_de_circulaire_target_id=All"
+    pager = (
+        f'<nav class="pager"><ul><li><a href="{query}&page=0">1</a></li>'
+        f'<li><a href="{query}&page=1">2</a></li></ul></nav>'
+    )
+    files = "/sites/default/files"
+    site = Site(
+        {
+            SOURCES["cb-umoa"]["url"]: '<html><article><a href="cadre-institutionnel">Loi bancaire</a>'
+            '<a href="circulaires">Circulaires de la Commission Bancaire</a>'
+            '<a href="canevas-de-reporting">Canevas de reporting</a></article></html>',
+            f"{CB}/fr/cadre-institutionnel": cb_page(
+                cb_entry(
+                    "10/08/2030",
+                    "Loi Uniforme portant réglementation des kiosques (Nouvelle Loi)",
+                    f"{files}/2030-08/Loi.pdf",
+                ),
+                cb_entry(
+                    "20/01/2029",
+                    "Annexe à la Convention régissant les kiosques",
+                    f"{files}/2029-01/annexe.pdf",
+                ),
+                cb_entry("20/01/2029", "Tableau des kiosques", f"{files}/2029-01/tableau.xlsx"),
+                cb_entry("20/01/2029", "Décision n°021-12-2029-CM-UMOA relative aux kiosques"),
+            ),
+            f"{CB}/fr/circulaires": cb_page(
+                cb_entry(
+                    "3/12/2030",
+                    "Circulaire N° 011–2030/CB/CS relative aux kiosques",
+                    f"{files}/2030-12/C011.pdf",
+                ),
+                cb_entry(
+                    "15/12/2029", "Circulaire 02-2029 relative aux étals", f"{files}/2029-12/CIRCUL~1_5.PDF"
+                ),
+                pager=pager,
+            ),
+            f"{CB}/fr/circulaires{query}&page=1": cb_page(
+                cb_entry(
+                    "15/12/2029",
+                    "Lettre-circulaire aux kiosques relative aux étals",
+                    f"{files}/2029-12/L1.pdf",
+                ),
+                cb_entry(
+                    "15/12/2029",
+                    "Instruction n° 15 07 2030 RFE relative aux kiosques",
+                    f"{files}/2029-12/I15.pdf",
+                ),
+                pager=pager,
+            ),
+        }
+    )
+    found = read("cb-umoa", site)
+    assert not any("canevas" in u or "page=0" in u for u in site.asked)
+    assert any("not read: reporting templates" in n for n in found.notes)
+    got = {i["listed"]["title"]: (i["type"], i["listed"].get("number")) for i in found.items.values()}
+    assert got == {
+        "Loi Uniforme portant réglementation des kiosques (Nouvelle Loi)": ("law", None),
+        "Annexe à la Convention régissant les kiosques": ("agreement", None),
+        "Circulaire N° 011–2030/CB/CS relative aux kiosques": ("circular", "011-2030/CB/CS"),
+        "Circulaire 02-2029 relative aux étals": ("circular", "02-2029"),
+        "Lettre-circulaire aux kiosques relative aux étals": ("circular", None),
+        "Instruction n° 15 07 2030 RFE relative aux kiosques": ("instructions", "15-07-2030"),
+    }
+    circular = found.items[f"{CB}{files}/2030-12/C011.pdf"]["listed"]
+    assert circular["posted"] == "2030-12-03" and circular["year"] == 2030
+    assert circular["enacting_body"] == "Commission Bancaire de l'UMOA"
+    assert circular["section"] == "Circulaires de la Commission Bancaire"
+    letter = found.items[f"{CB}{files}/2029-12/L1.pdf"]["listed"]
+    assert letter["enacting_body"].startswith("Secrétariat Général")
+    assert [x["reason"] for x in found.rejected] == ["a XLSX file, not a document format the fetch takes"]
+    assert [(x["type"], x["reason"]) for x in found.without_file] == [("order", "the entry links no file")]
+    assert found.cursor == {"subject_pages": 3, "pages_read": 3, "entries": 8}
+    assert SOURCES["cb-umoa"]["fetch"] is False and SOURCES["gabac"]["fetch"] is False
+
+
+def test_an_empty_cb_umoa_regulation_page_stops_the_source():
+    with pytest.raises(engine.SourceStopped, match="no subject page"):
+        read("cb-umoa", Site({SOURCES["cb-umoa"]["url"]: "<html><article></article></html>"}))
+
+
+GABAC_FEED = f"{SOURCES['gabac']['url']}&_fields={r.GABAC_FIELDS}"
+
+
+def gabac_media(id_, title, name, date="2030-03-05T10:00:00", size=1000):
+    return {
+        "id": id_,
+        "date": date,
+        "title": {"rendered": title},
+        "source_url": f"https://gabac.org/wp-content/uploads/{date[:4]}/{date[5:7]}/{name}",
+        "media_details": {"filesize": size},
+    }
+
+
+def test_gabac_keeps_legal_texts_by_title_and_leaves_out_reports_speeches_and_notices():
+    first = [
+        gabac_media(1, "Règlement N°04 30 CEMAC UMAC CM", "Reglement-N°04-30-CEMAC-UMAC-CM.pdf", size=12870),
+        gabac_media(2, "Règlement N°02 30 CEMAC-UMAC-LBC-FT-Eng", "Reglement-N°02-30-Eng.pdf"),
+        gabac_media(3, "Reglamento de la CEMAC sobre los kioscos", "Reglamento-kioscos.pdf"),
+        gabac_media(4, "DEUXIEME RAPPORT DE SUIVI RENFORCE DES KIOSQUES", "RAPPORT.pdf"),
+        gabac_media(5, "ALLOCUTION DU SP A L&rsquo;OCCASION DES KIOSQUES", "ALLOCUTION.pdf"),
+    ]
+    second = [
+        gabac_media(
+            6,
+            "Acte_Additionnel_N°09_29_CEMAC-portant-création-des-kiosques",
+            "Acte_Additionnel.pdf",
+            "2029-03-28T10:00:00",
+        ),
+        gabac_media(7, "2-accord_GABAC_KIOSQUES_EN", "2-accord_GABAC_KIOSQUES_EN.pdf", "2029-03-28T10:00:00"),
+        gabac_media(
+            8, "Règlement N°3 Portant Manuel des kiosques", "Reglement-N°3-Manuel.pdf", "2029-03-20T10:00:00"
+        ),
+        gabac_media(
+            9,
+            "Règlement N°3 Portant Manuel des kiosques",
+            "Reglement-N°3-Manuel-1.pdf",
+            "2029-11-23T10:00:00",
+        ),
+        gabac_media(10, "Appel à candidature au poste de kiosquier", "Appel.pdf"),
+    ]
+    site = Site({f"{GABAC_FEED}&page=1": wp(first, pages=2), f"{GABAC_FEED}&page=2": wp(second, pages=2)})
+    found = read("gabac", site)
+    uploads = "https://gabac.org/wp-content/uploads"
+    got = {i["listed"]["title"]: (i["type"], i["listed"]["language"]) for i in found.items.values()}
+    assert got == {
+        "Règlement N°04 30 CEMAC UMAC CM": ("regulation", "fr"),
+        "Règlement N°02 30 CEMAC-UMAC-LBC-FT-Eng": ("regulation", "en"),
+        "Acte_Additionnel_N°09_29_CEMAC-portant-création-des-kiosques": ("treaty", "fr"),
+        "2-accord_GABAC_KIOSQUES_EN": ("agreement", "en"),
+        "Règlement N°3 Portant Manuel des kiosques": ("regulation", "fr"),
+    }
+    regulation = found.items[f"{uploads}/2030/03/Reglement-N%C2%B004-30-CEMAC-UMAC-CM.pdf"]["listed"]
+    assert regulation["year"] == 2030 and regulation["number"] == "04" and regulation["size_bytes"] == 12870
+    again = found.items[f"{uploads}/2029/11/Reglement-N%C2%B03-Manuel-1.pdf"]["listed"]
+    assert again["reupload_of"] == f"{uploads}/2029/03/Reglement-N%C2%B03-Manuel.pdf"
+    assert [(x["language"], x["title"]) for x in found.without_file] == [
+        ("es", "Reglamento de la CEMAC sobre los kioscos")
+    ]
+    assert sorted(x["title"][:10] for x in found.rejected) == ["ALLOCUTION", "Appel à ca", "DEUXIEME R"]
+    assert found.cursor == {"media": 10, "kept": 6, "reuploads": 1}
+
+
 # --- through the engine, and the wiring ------------------------------------------------------------
 
 
@@ -766,9 +929,11 @@ def test_a_catalogue_run_is_kept_and_read_again_without_the_site(tmp_path):
 
 def test_the_country_is_wired_to_every_source_and_every_kind_maps():
     assert set(ohada.COUNTRY.readers) == set(SOURCES) and ohada.COUNTRY.code == "ohada"
-    bodies = ("OHADA", "BCEAO", "CIMA", "OAPI", "UEMOA")
+    bodies = ("OHADA", "BCEAO", "CIMA", "OAPI", "UEMOA", "Commission Bancaire de l'UMOA", "GABAC")
     for source in SOURCES.values():
-        assert source["wave"] in (1, 2) and source["robots"] and source["terms"]
+        assert source["wave"] in (1, 2, 3) and source["robots"] and source["terms"]
+        # wave 3 (banking and fintech): catalogue only until the owner approves the kept lists (2026-12-10)
+        assert source["wave"] != 3 or source["fetch"] is False
         assert source["cadence"] in ("weekly", "monthly") and set(source["kinds"]) <= set(ohada.TYPES)
         assert source["publisher"].startswith(bodies)
         assert not any(

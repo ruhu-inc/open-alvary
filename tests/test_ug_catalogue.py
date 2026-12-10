@@ -760,9 +760,13 @@ def test_held_sources_are_never_read():
 def test_the_country_is_wired_to_every_source():
     assert set(ug.COUNTRY.readers) == set(ug.SOURCES) and ug.COUNTRY.code == "ug"
     for source_id, source in ug.SOURCES.items():
-        assert source["wave"] in (1, 2) and source["robots"] and source["terms"], source_id
+        assert source["wave"] in (1, 2, 3) and source["robots"] and source["terms"], source_id
         assert source["cadence"] in ("weekly", "monthly") and set(source["kinds"]) <= set(ug.TYPES), source_id
     assert "ulii" not in " ".join(ug.SOURCES)  # not official; its robots.txt refuses us
+    # wave 3 (banking and fintech, 2026-12-10) is catalogued only: fetch waits for the owner's list approval
+    wave_3 = {s for s, source in ug.SOURCES.items() if source["wave"] == 3}
+    assert wave_3 == {"ira", "urbra", "umra", "dpf"} and not any(ug.SOURCES[s]["fetch"] for s in wave_3)
+    assert not any("fia.go.ug" in h for source in ug.SOURCES.values() for h in source["hosts"])
     assert (
         not ug.SOURCES["ulrc-revised-edition"]["fetch"]
         and not ug.SOURCES["ulrc-revised-edition"]["file_hosts"]
@@ -781,3 +785,180 @@ def test_a_catalogue_run_is_kept_and_read_again_without_the_site(tmp_path):
     assert again["items"] == 4 and again["outcome"].startswith("ok (read again")
     kept = json.loads((tmp_path / "catalogue" / "bou.json").read_text())
     assert kept["source"] == "bou" and len(kept["items"]) == 4
+
+
+# --- wave 3, banking and fintech -------------------------------------------------------------------
+
+
+def wpdm_categories(base, *slugs):
+    return [
+        {"id": 40 + n, "name": slug.replace("-", " ").title(), "slug": slug, "count": 2}
+        for n, slug in enumerate(slugs)
+    ]
+
+
+def wpdm_feed(base, category_id, page):
+    return f"{base}/wp-json/wp/v2/wpdmpro?wpdmcategory={category_id}&per_page=100&page={page}&_fields={r.WPDM_FIELDS}"
+
+
+def package(base, id_, title, date="2030-01-02T10:00:00"):
+    slug = "".join(c if c.isalnum() else "-" for c in title.lower()).strip("-")
+    return {"id": id_, "date": date, "link": f"{base}/download/{slug}/", "title": {"rendered": title}}
+
+
+def test_a_download_manager_site_is_read_by_category_paged_and_its_circulars_kept_whole():
+    base = "https://ira.go.ug"
+    categories = f"{base}/wp-json/wp/v2/wpdmcategory?per_page=100&_fields=id,name,slug,count"
+    ids = {
+        c["slug"]: c["id"]
+        for c in wpdm_categories(base, "laws", "regulations", "regulatory-guidelines", "circulars")
+    }
+    paged = {"x-wp-totalpages": "2", "x-wp-total": "3"}
+    site = Site(
+        {
+            categories: wpdm_categories(
+                base, "laws", "regulations", "regulatory-guidelines", "circulars", "bids-and-tenders"
+            ),
+            wpdm_feed(base, ids["laws"], 1): [
+                package(base, 1, "THE KIOSK ACT CAP 901"),
+                package(base, 2, "Amendment of Kiosk Capital"),
+            ],
+            wpdm_feed(base, ids["regulations"], 1): (
+                200,
+                paged,
+                [package(base, 3, "KIOSK LICENSING, REG 2030")],
+            ),
+            wpdm_feed(base, ids["regulations"], 2): (
+                200,
+                paged,
+                [
+                    package(base, 4, "The Kiosk (Takaful) Regulations, 2030"),
+                    package(base, 1, "THE KIOSK ACT CAP 901"),
+                ],
+            ),
+            wpdm_feed(base, ids["regulatory-guidelines"], 1): [
+                package(base, 5, "THE KIOSK ADVERTISEMENT GUIDELINE, 2030"),
+                package(base, 6, "PERSONAL FIT AND PROPER QUESTIONNAIRE"),
+                package(base, 7, "Monthly Claims Reporting Forms for Kiosks"),
+            ],
+            wpdm_feed(base, ids["circulars"], 1): [
+                package(base, 8, "CIRCULAR – COMPLIANCE REQUIREMENTS FOR KIOSKS FY 2030"),
+                package(base, 9, "CIRCULAR – DIRECTIVE ON KIOSK PREMIUMS"),
+                package(base, 10, "AMENDED_KIOSK_LIEN_FORM."),
+                package(base, 11, "Kiosk Risk Assessment tool"),
+                package(base, 12, "COMPLIANCE WITH IMAGINARY KIOSK ACT 2030."),
+            ],
+        }
+    )
+    found = read("ira", site)
+    got = {
+        i["listed"]["title"]: (i["type"], i["listed"].get("number"), i["listed"].get("kind_from"))
+        for i in found.items.values()
+    }
+    assert got == {
+        "THE KIOSK ACT CAP 901": ("act", "Cap. 901", None),
+        "Amendment of Kiosk Capital": ("act", None, "the category (Laws); the title names no kind"),
+        "KIOSK LICENSING, REG 2030": (
+            "regulation",
+            None,
+            "the category (Regulations); the title names no kind",
+        ),
+        "The Kiosk (Takaful) Regulations, 2030": ("regulation", None, None),
+        "THE KIOSK ADVERTISEMENT GUIDELINE, 2030": ("guideline", None, None),  # guidance on adverts
+        "CIRCULAR – COMPLIANCE REQUIREMENTS FOR KIOSKS FY 2030": (
+            "circular",
+            None,
+            "the category (Circulars), kept whole",
+        ),
+        "CIRCULAR – DIRECTIVE ON KIOSK PREMIUMS": ("directive", None, None),
+        "COMPLIANCE WITH IMAGINARY KIOSK ACT 2030.": (
+            "circular",
+            None,
+            "the category (Circulars): a circular on complying with a law",
+        ),
+    }
+    act = found.items[f"{base}/download/the-kiosk-act-cap-901/?wpdmdl=1"]
+    assert act["record_url"] == f"{base}/download/the-kiosk-act-cap-901/" and act["listed"]["package_id"] == 1
+    circular = by_title(found)["CIRCULAR – COMPLIANCE REQUIREMENTS FOR KIOSKS FY 2030"]
+    assert circular["listed"]["scope_question"].startswith("IRA circulars mix rules and notices")
+    assert sorted(x["reason"] for x in found.rejected) == [
+        "a report, form, list, advert or other publication, not a law",
+        "a report, form, list, advert or other publication, not a law",
+        "a report, form, list, advert or other publication, not a law",
+        "a statement, journal, guidebook or questionnaire, not a law",
+    ]
+    assert found.complete and found.cursor["categories"]["regulations"]["packages"] == 3
+    assert not any("wpdmdl" in u or "bids" in u for u in site.asked)  # packages listed, never downloaded
+
+
+def test_a_download_manager_category_that_has_gone_stops_the_source():
+    base = "https://urbra.go.ug"
+    site = Site(
+        {
+            f"{base}/wp-json/wp/v2/wpdmcategory?per_page=100&_fields=id,name,slug,count": wpdm_categories(
+                base, "news"
+            )
+        }
+    )
+    with pytest.raises(engine.SourceStopped, match="no category 'regulations'"):
+        read("urbra", site)
+
+
+def umra_media(id_, title, path, size=None):
+    return {
+        "id": id_,
+        "date": "2030-03-19T10:00:00",
+        "title": {"rendered": title},
+        "source_url": f"https://umra.go.ug/wp-content/uploads/{path}",
+        "media_details": {"filesize": size} if size else {},
+    }
+
+
+def test_umra_s_media_feed_keeps_regulations_guidelines_and_advisories_and_leaves_out_forms():
+    url = f"{r.UMRA}/wp-json/wp/v2/media?mime_type=application/pdf&per_page=100&page=1&_fields={r.UMRA_MEDIA_FIELDS}"
+    site = Site(
+        {
+            url: [
+                umra_media(
+                    1, "THE-TIER-9-KIOSK-SACCO-REGULATIONS-2030", "2030/09/KIOSK-SACCO-REGULATIONS-2030.pdf"
+                ),
+                umra_media(2, "KIOSK LENDING GUIDE LINES 2030", "2030/03/KIOSK-GUIDE-LINES.pdf", 722020),
+                umra_media(3, "CIRCULLAR TO KIOSK LENDERS 2030_0001", "2030/05/CIRCULLAR.pdf"),
+                umra_media(4, "UMRA-Advisory-0002-to-Kiosks", "2030/09/UMRA-Advisory-0002.pdf"),
+                umra_media(
+                    5,
+                    "STATEMENT-OF-THE-EXECUTIVE-DIRECTOR-AT-THE-ISSUANCE-OF-KIOSK-GUIDELINES",
+                    "2030/10/S.pdf",
+                ),
+                umra_media(6, "KIOSK-LICENSE-APPLICATION-FORM", "2030/09/FORM.pdf"),
+                umra_media(7, "THE-KIOSK-JOURNAL-2030", "2030/08/J.pdf"),
+            ]
+        }
+    )
+    found = read("umra", site)
+    got = {i["listed"]["title"]: (i["type"], i["listed"].get("year")) for i in found.items.values()}
+    assert got == {
+        "THE-TIER-9-KIOSK-SACCO-REGULATIONS-2030": ("regulation", 2030),
+        "KIOSK LENDING GUIDE LINES 2030": ("guideline", 2030),
+        "CIRCULLAR TO KIOSK LENDERS 2030_0001": ("circular", 2030),
+        "UMRA-Advisory-0002-to-Kiosks": ("circular", None),
+    }
+    assert by_title(found)["UMRA-Advisory-0002-to-Kiosks"]["listed"]["kind_from"].startswith("an advisory")
+    assert by_title(found)["KIOSK LENDING GUIDE LINES 2030"]["listed"]["size_bytes"] == 722020
+    assert sorted(x["reason"] for x in found.rejected) == [
+        "a report, form, list, advert or other publication, not a law",
+        "a statement, journal, guidebook or questionnaire, not a law",
+        "a statement, journal, guidebook or questionnaire, not a law",
+    ]
+    assert site.asked == [url]
+
+
+def test_dpf_s_two_files_are_listed_from_the_survey_and_never_requested():
+    site = Site({})
+    found = read("dpf", site)
+    got = {i["listed"]["title"]: (i["type"], i["listed"]["size_bytes"]) for i in found.items.values()}
+    assert got == {
+        "The Financial Institutions (Protected Deposit) Instrument, 2019": ("statutory_instrument", 28972),
+        "SCV Guidelines": ("guideline", 266799),
+    }
+    assert not any(i.get("refused") for i in found.items.values()) and site.asked == []
