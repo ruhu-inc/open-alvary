@@ -320,6 +320,9 @@ class Drafting:
     # quotation, to its closing mark (AMENDS_WITH). Calibrated on Nigeria's Acts and colonial laws only: in
     # decimal-numbered guidance no section number ends an unclosed one (a Ghanaian guideline lost its last five).
     quotations: bool = False
+    # A provision's number printed after a word and before its heading, a dash between ("Section 1—Application",
+    # "Regulation 4—Nomination of Candidates."), as Ghana's re-typeset texts print them: it opens that provision.
+    worded: re.Pattern | None = None
     # Enacting words after which the next heading opens the body, though it is no part or section
     # (Ghana: "PASSED by Parliament …", then the first group heading).
     enacting: re.Pattern | None = None
@@ -420,7 +423,12 @@ ZA = Drafting(
     parts_in_chapters=True,
     contents_after_preamble=True,
 )
+# "Section 1—Application", "Regulation 2—Appointing Authority.", "Rule 15—Notice by Respondent …": never "Section
+# 61 of Act 815 amended", a margin note, nor "Section 1: Title", a directive's heading. Without it, the 208 Acts
+# printed so (Act 947) had no sections and an empty Contents.
+GH_WORDED = re.compile(r"^(?:Section|Regulation|Rule)\s+(\d{1,3}[A-Z]{0,2})\s*[—–]\s*(\S.*)$", re.S)
 GH = Drafting(
+    worded=GH_WORDED,
     definition=DEFINITIONS,
     certificate=re.compile(r"^date\s+of\s+gazette\s+notification\b", re.I),
     headings_above=True,
@@ -1163,6 +1171,7 @@ class ActBuilder(Builder):
         drafting = self.drafting
         return bool(
             drafting.section.match(text)
+            or (drafting.worded is not None and drafting.worded.match(text))  # "Section 1—Application"
             or self.decimal(text)
             or self.part_match(text, heading_unit)
             or CHAPTER.match(text)
@@ -1399,6 +1408,10 @@ class ActBuilder(Builder):
             self.hold(self.container, index)
             self.awaiting_heading = None if self.container.heading else self.container
             return
+        worded = self.drafting.worded.match(text) if self.drafting.worded and self.region == "body" else None
+        if worded:
+            self.worded_provision(index, leaf, worded)
+            return
         numbered = (
             self.drafting.section.match(text)
             or self.decimal(text)
@@ -1441,6 +1454,31 @@ class ActBuilder(Builder):
             self.hold(owner, index)
             return
         self.provision(index, leaf, unit)
+
+    def worded_provision(self, index: int, leaf: Leaf, found: re.Match) -> None:
+        """A provision whose number follows a word, its heading after a dash (GH_WORDED). Where the reading ran
+        its first words on after the heading ("Section 3—Determination by High Court. Subject to …"), the
+        heading is the words to the first full stop, and the rest stay the provision's words."""
+        label = f"{found.group(1)}."
+        node = self.open_provision(SECTION_DEPTH, label, leaf, False)
+        rest = found.group(2).strip()
+        listed = self.listed_heading(node.locator)  # "Regulations", from "7. Regulations" in the contents
+        if listed and rest.casefold().startswith(listed.casefold()):
+            node.heading = rest[: len(listed)]  # "Regulations The Minister may, …"
+        else:
+            heading, _, words = rest.partition(". ")
+            node.heading = (heading if words else rest).rstrip(" .").strip()
+        self.notes_to(node, heading=True)
+        self.hold(node, index)
+        self.check_order(leaf, label)
+
+    def listed_heading(self, locator: str) -> str | None:
+        """The heading the contents list gives the provision at ``locator``, its words after the number."""
+        for node in self.root.walk():
+            if node.kind == "contents_entry" and node.target == locator and node.leaves:
+                words = self.leaves[node.leaves[0]].text[len(node.label) :].strip(" .—–-")
+                return words.rstrip(".").strip() or None
+        return None
 
     def next_text(self, index: int) -> Leaf | None:
         for leaf in self.leaves[index + 1 :]:

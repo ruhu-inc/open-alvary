@@ -374,3 +374,33 @@ def test_ghanaian_kinds_with_no_texts_to_calibrate_on_still_have_no_rules(kind):
     document = {"id": f"gh-{kind}-1", "jurisdiction": "gh", "type": kind}
     built = publication.build(document, [{"page": 1, "units": [para("1. Words.")]}])
     assert built.rules_id is None and [i.code for i in built.errors] == ["no_structure_rules"]
+
+
+def test_a_section_printed_after_its_word_and_before_its_heading():
+    # Act 947 and some 200 more of Ghana's re-typeset Acts print "Section 1—Application" over "(1) …": read as a
+    # heading, they had no sections and an empty Contents.
+    text, result = build(
+        [
+            [
+                head("EARMARKED FUNDS CAPPING AND REALIGNMENT ACT, 2017 (ACT 947)"),
+                head("ARRANGEMENT OF SECTIONS"),
+                para("1. Application", kind="list_item"),
+                para("2. Regulations", kind="list_item"),
+                para("AN ACT to provide a cap on Earmarked Funds."),
+                head("Section 1—Application"),
+                para("(1) This Act applies to Earmarked Funds."),
+                para("(2) Where a provision is inconsistent with this Act, this Act prevails."),
+                para("Section 2—Regulations The Minister may, by legislative instrument, make Regulations."),
+                para("Section 61 of Act 815 amended"),
+            ]
+        ],
+        rules=structure.GH_ACT,
+    )
+    nodes = by_locator(result)
+    assert [n.locator for n in result.nodes if n.kind == "section"] == ["sec_1", "sec_2"]
+    assert nodes["sec_1"].heading == "Application"
+    assert nodes["sec_1__subsec_2"].parent is nodes["sec_1"]
+    assert nodes["sec_2"].heading == "Regulations"  # the contents list's, the words run on after it
+    assert span(text, nodes["sec_2"]).endswith("Section 61 of Act 815 amended")
+    assert [n.target for n in result.nodes if n.kind == "contents_entry"] == ["sec_1", "sec_2"]
+    assert "contents_unmatched" not in [i.code for i in result.issues]
