@@ -95,7 +95,9 @@ def test_a_treatys_contents_hold_the_headings_the_body_prints_again():
     assert nodes["art_2"].heading == "Trade in Vaskets"
     assert codes(result) == []  # read by rw-law-1, each article was printed twice: art_1_2, art_2_2
     _, law = build(PROTOCOL, rules=structure.RW_LAW, language="en")
-    assert codes(law).count("repeated_locator") == 2
+    # Its contents line followed by another heading is the contents (rw-law-037-2026); the last is not, and
+    # its article printed twice blocks approval.
+    assert codes(law) == ["repeated_locator", "repeated_provision"]
 
 
 CONVENTION_FR = [

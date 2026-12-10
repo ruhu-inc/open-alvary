@@ -1,6 +1,7 @@
 """Reviewed pages to canonical text and legal structure (TXP-02, TXP-03)."""
 
 import hashlib
+import re
 
 import pytest
 
@@ -490,6 +491,59 @@ def test_structure_hash_follows_structure_not_formatting():
     assert base.structure_hash != releveled.structure_hash
 
 
+# The Gazette prints a section of several subsections as "1.—(1)", the dash straight after the period
+# (ng-isa-2025: 225 of 358 sections were read into the section before them).
+DASHED_ACT = [
+    [
+        head("ARRANGEMENT OF SECTIONS"),
+        para("1. Establishment of the Commission.", kind="list_item"),
+        para("2. Head office.", kind="list_item"),
+        para("3. Functions of the Commission.", kind="list_item"),
+        para("AN ACT TO ESTABLISH THE COMMISSION"),
+        para("1.—(1) There is established the Commission.", notes=["Establishment of the Commission"]),
+        para("(2) The Commission shall be a body corporate."),
+        para("2. The head office of the Commission shall be in Abuja.", notes=["Head office"]),
+        para("3.—(1) The Commission shall regulate the market.", notes=["Functions of the Commission"]),
+        para("(2) The Commission shall also —"),
+        para("(a) register exchanges; and", kind="list_item"),
+        para("(b) keep a register.", kind="list_item"),
+    ]
+]
+
+
+@pytest.mark.parametrize("in_marker", [False, True])
+def test_sections_printed_with_a_dash_open_their_own_section(in_marker):
+    pages = DASHED_ACT
+    if in_marker:  # the number restored as the unit's marker: "1.—(1)" and the words
+        pages = [
+            [
+                {**u, "marker": u["text"][:6], "text": u["text"][7:]} if u["text"][:2] in ("1.", "3.") and "—" in u["text"][:4] else u
+                for u in page
+            ]
+            for page in DASHED_ACT
+        ]
+    text, result = build(pages)
+    nodes = by_locator(result)
+    assert {"sec_1", "sec_2", "sec_3"} <= set(nodes)
+    assert nodes["sec_1"].kind == nodes["sec_3"].kind == "section"
+    # Each subsection is its own section's, not a repeat under the section before it.
+    assert span(text, nodes["sec_1__subsec_2"]).startswith("(2) The Commission shall be a body corporate")
+    assert span(text, nodes["sec_3__subsec_1"]).startswith("(1) The Commission shall regulate")
+    assert "sec_3__subsec_2__para_b" in nodes
+    assert not [n for n in nodes if re.search(r"_\d+[A-Z]*_\d+(?:__|$)", n)]  # no "sec_1_2"
+    # The contents list resolves: every entry has its provision.
+    assert "contents_unmatched" not in codes(result)
+    assert "repeated_locator" not in codes(result)
+    assert not result.errors
+
+
+def test_a_dash_after_any_section_number():
+    for printed in ("12.—(1)", "12.–(1)", "12.-(1)", "12.- (1)", "60B.—(1)"):
+        found = structure.SECTION.match(f"{printed} Words.")
+        assert found and found.group(2) == "(1)", printed
+    assert structure.SECTION.match("12.5 per cent") is None
+
+
 def test_warnings_for_the_reviewer():
     _, result = build(
         [
@@ -549,6 +603,268 @@ def test_rwandan_titles_chapters_divisions_and_articles():
     assert nodes["art_3"].parent is nodes["title_ii__chap_one__dvs_one"]
     assert span(text, nodes["art_2"]).endswith("the following terms mean:")
     assert not result.issues
+
+
+# --- Contents that misread the text (the 2026-12-10 audit of every public text) ------------------------
+
+
+def test_a_chapter_of_the_laws_of_the_federation_is_a_line_of_the_title():
+    # Supreme Court Act: "CHAPTER 424" opened the body, so the arrangement of sections was read as sections and
+    # the real sections 25-33 were published as sec_25_2 ….
+    text, result = build(
+        [
+            [
+                head("SUPREME COURT ACT"),
+                para("CHAPTER 424"),
+                para("LAWS OF THE FEDERATION OF NIGERIA 1990"),
+                para("Arrangement of sections"),
+                para("1. Short title.", kind="list_item"),
+                para("2. Interpretation.", kind="list_item"),
+                para("An Act to amend and consolidate the law relating to the Supreme Court."),
+                para("1. This Act may be cited as the Supreme Court Act."),
+                para("2. In this Act, unless the context otherwise requires, words have their meaning."),
+            ]
+        ]
+    )
+    nodes = by_locator(result)
+    assert "chap_424" not in nodes
+    assert [n.locator for n in result.nodes if n.kind == "section"] == ["sec_1", "sec_2"]
+    assert span(text, nodes["sec_1"]).startswith("1. This Act may be cited")
+    assert [n.target for n in result.nodes if n.kind == "contents_entry"] == ["sec_1", "sec_2"]
+    assert not codes(result)
+
+
+def test_an_arrangement_of_sections_misspelt_as_printed():
+    _, result = build(
+        [
+            [
+                head("CUSTOMS AND EXCISE MANAGEMENT (AMENDMENT) ACT, 2003"),
+                head("ARRANGMENT OF SECTIONS"),
+                para("1. Amendment of Cap. 84.", kind="list_item"),
+                para("2. Citation.", kind="list_item"),
+                para("AN ACT TO AMEND THE CUSTOMS AND EXCISE MANAGEMENT ACT."),
+                para("1. The Customs and Excise Management Act is amended as set out in this Act."),
+                para("2. This Act may be cited as the Customs and Excise Management (Amendment) Act, 2003."),
+            ]
+        ]
+    )
+    assert [n.locator for n in result.nodes if n.kind == "section"] == ["sec_1", "sec_2"]
+    assert not codes(result)
+
+
+AMENDING_LAW = [
+    [
+        head("EASTERN REGIONAL MARKETING BOARD (AMENDMENT) LAW, 1954"),
+        para("BE IT ENACTED by the Legislature of the Eastern Region as follows:—"),
+        para("1. This Law may be cited as the Eastern Regional Marketing Board (Amendment) Law, 1954.",
+             notes=["Citation."]),
+        para("2. For section 1 of the Eastern Regional Marketing Board Law, 1954, there shall be substituted the "
+             "following section:-", notes=["Section 1 of Law No. E.R. 5 of 1954 replaced."]),
+        para('"Citation and date of commencement.'),
+        para('1. This Law may be cited as the Eastern Regional Marketing Board Law, 1954, and shall be deemed to '
+             'have come into operation on October the first, 1954."'),
+        para("3. Section 12 of the principal Law shall be repealed and replaced by the following :-"),
+        para("12. (1) The Governor may appoint any person to be a Justice of the Peace."),
+        para('(2) Every administrative officer shall ex-officio be a justice of the peace."'),
+        para("4. The principal Law is amended by the deletion of section 50 thereof."),
+        para("5. The functions of the Board are as follows:—"),
+        para("(a) to buy produce; and", kind="list_item"),
+        para("(b) to sell it.", kind="list_item"),
+    ]
+]
+
+
+def test_a_section_an_amending_law_quotes_is_its_words_not_its_own_section():
+    text, result = build(AMENDING_LAW)
+    nodes = by_locator(result)
+    assert [n.locator for n in result.nodes if n.kind == "section"] == ["sec_1", "sec_2", "sec_3", "sec_4", "sec_5"]
+    assert span(text, nodes["sec_2__quot_1"]).startswith('"Citation and date of commencement.')
+    assert span(text, nodes["sec_2__quot_1"]).endswith('October the first, 1954."')
+    # Quoted without an opening mark: to the closing one.
+    assert span(text, nodes["sec_3__quot_1"]).startswith("12. (1) The Governor")
+    assert "sec_12" not in nodes
+    # A list after "as follows:—" is the provision's own paragraphs, never a quotation.
+    assert {"sec_5__para_a", "sec_5__para_b"} <= set(nodes)
+    assert not [n for n in result.nodes if n.locator.startswith("sec_5__quot")]
+    assert not codes(result)
+
+
+def test_a_quoted_schedule_keeps_its_own_numbering_to_its_closing_mark():
+    # Customs and Excise Management (Amendment) Act, 2003: the substituted schedule's paragraph 3 is followed
+    # by its paragraph "4.—(1)", which is also the number the Act's next section would have.
+    text, result = build(
+        [
+            [
+                head("CUSTOMS AND EXCISE MANAGEMENT (AMENDMENT) ACT, 2003"),
+                para("AN ACT TO AMEND THE CUSTOMS AND EXCISE MANAGEMENT ACT."),
+                para("1. The Principal Act is amended as set out in this Act."),
+                para("2. Section 57 is amended."),
+                para("3. Substitute for the First Schedule to the Principal Act a new First Schedule.—"),
+                para("FIRST SCHEDULE"),
+                para("1. The customs value of goods shall be the transaction value."),
+                para('2. "Commercial level" means the step at which goods are sold.'),
+                para("3. Where the value cannot be determined, it is the value of identical goods."),
+                para("4.—(1) Where the customs value cannot be determined under paragraph 3, it is the deduced value."),
+                para('(2) This paragraph applies to every import."'),
+                para("4. This Act may be cited as the Customs and Excise Management (Amendment) Act, 2003."),
+            ]
+        ]
+    )
+    nodes = by_locator(result)
+    assert [n.locator for n in result.nodes if n.kind == "section"] == ["sec_1", "sec_2", "sec_3", "sec_4"]
+    assert span(text, nodes["sec_3__quot_1"]).endswith('This paragraph applies to every import."')
+    assert span(text, nodes["sec_4"]).startswith("4. This Act may be cited")
+    assert not codes(result)
+
+
+def test_a_rwandan_contents_set_as_headings_is_still_the_contents():
+    # rw-law-037-2026: its three contents lines were set as headings, read as its articles, and the articles
+    # published as art_1_2 ….
+    text, result = build(
+        [
+            [
+                head("LAW Nº 037/2026 OF 02/09/2026 APPROVING THE RATIFICATION OF THE GRANT AGREEMENT"),
+                head("TABLE OF CONTENTS"),
+                head("Article One: Approval for ratification"),
+                head("Article 2: Language provision"),
+                head("Article 3: Entry into force"),
+                para("LAW Nº 037/2026 OF 02/09/2026 APPROVING THE RATIFICATION OF THE GRANT AGREEMENT"),
+                para("ADOPTS:"),
+                head("Article One: Approval for ratification"),
+                para("The Grant Agreement is approved for ratification."),
+                head("Article 2: Language provision"),
+                para("This Law was drafted in English."),
+                head("Article 3: Entry into force"),
+                para("This Law comes into force on the date of its publication."),
+            ]
+        ],
+        rules=structure.RW_LAW,
+        language="en",
+    )
+    nodes = by_locator(result)
+    assert [n.locator for n in result.nodes if n.kind == "article"] == ["art_1", "art_2", "art_3"]
+    assert span(text, nodes["art_1"]).startswith("Article One: Approval for ratification\n\nThe Grant")
+    assert "Article 3: Entry into force" in span(text, nodes["contents"])
+    assert not codes(result)
+
+
+def test_an_agreement_annexed_to_a_ratification_law_numbers_its_own_articles():
+    # rw-law-076-2024: the loan agreement's articles were published as the law's art_1_2 ….
+    _, result = build(
+        [
+            [
+                head("Article One: Approval for ratification"),
+                para("The Loan Agreement is approved for ratification."),
+                head("Article 2: Entry into force"),
+                para("This Law comes into force on the date of its publication."),
+                para("LOAN AGREEMENT"),
+                para("The parties hereby agree as follows:"),
+                head("Article 1"),
+                para("GENERAL CONDITIONS; DEFINITIONS"),
+                head("Article 2"),
+                para("THE LOAN"),
+            ]
+        ],
+        rules=structure.RW_LAW,
+        language="en",
+    )
+    nodes = by_locator(result)
+    assert [n.locator for n in result.nodes if n.kind == "article"] == [
+        "art_1", "art_2", "annex_1__art_1", "annex_1__art_2"
+    ]
+    assert nodes["annex_1"].kind == "annex" and nodes["annex_1"].heading == "LOAN AGREEMENT"
+    assert not codes(result)
+
+
+def test_an_article_number_alone_on_a_line_opens_the_article():
+    # Organic Law 1/1985 prints "ART. 2." over each article's words; its reading left them as paragraphs, so
+    # 41 of its 42 articles were missing.
+    _, result = build(
+        [
+            [
+                head("CHAPITRE I : DISPOSITIONS GENERALES."),
+                head("ARTICLE PREMIER."),
+                para("La présente loi organise l'Education Nationale."),
+                para("ART. 2."),
+                para("L'Education Nationale a pour but de contribuer à développer le sens moral."),
+                para("Selon l'article 2, elle comprend l'Education formelle."),
+            ]
+        ],
+        rules=structure.RW_LAW,
+        language="fr",
+    )
+    assert [n.locator for n in result.nodes if n.kind == "article"] == ["art_1", "art_2"]
+    assert not codes(result)
+
+
+def test_a_contents_line_printed_over_two_lines_is_not_an_article():
+    _, result = build(
+        [
+            [
+                head("TABLE OF CONTENTS"),
+                para("Article 8: Support staff"),
+                para("Article 9:"),
+                para("Administration of the Commercial Courts"),
+                head("Article 8: Support staff"),
+                para("The Courts have support staff."),
+                head("Article 9: Administration of the Commercial Courts"),
+                para("The President administers them."),
+            ]
+        ],
+        rules=structure.RW_LAW,
+        language="en",
+    )
+    assert [n.locator for n in result.nodes if n.kind == "article"] == ["art_8", "art_9"]
+    assert not codes(result)
+
+
+def test_contents_the_text_does_not_match_block_approval():
+    listed = [para(f"{n}. Heading {n}.", kind="list_item") for n in range(1, 11)]
+    body = [para(f"{n}. Words of section {n}.") for n in range(1, 8)]
+    body += [para(f"{n} (1) Words of a section whose number lost its full stop.") for n in range(8, 11)]
+    _, result = build([[head("ARRANGEMENT OF SECTIONS"), *listed, para("AN ACT TO PROVIDE"), *body]])
+    assert [i.code for i in result.errors] == ["contents_mostly_unmatched"]
+    assert result.errors[0].message.startswith("3 of the 10 contents entries have no provision")
+    # Two of ten is left to the reviewer, as a warning each.
+    body = [para(f"{n}. Words of section {n}.") for n in range(1, 9)]
+    _, result = build([[head("ARRANGEMENT OF SECTIONS"), *listed, para("AN ACT TO PROVIDE"), *body]])
+    assert not result.errors
+    assert codes(result).count("contents_unmatched") == 2
+
+
+def test_a_section_numbered_twice_blocks_approval():
+    _, result = build(
+        [[para("AN ACT TO PROVIDE"), para("1. First."), para("2. Second."), para("3. Third."), para("3. In this Act -")]]
+    )
+    assert [i.code for i in result.errors] == ["repeated_provision"]
+    assert "sec_3 is numbered again (published as sec_3_2)" in result.errors[0].message
+    # Numbers that restart in a schedule are the schedule's own.
+    _, result = build(
+        [[para("AN ACT TO PROVIDE"), para("1. First."), para("2. Second."), head("FIRST SCHEDULE"), para("1. One.")]]
+    )
+    assert not result.errors
+
+
+def test_rules_not_calibrated_keep_warnings_and_read_no_quotations():
+    # Ghana's 1,275 readings, 2026-12-10: the guard would have blocked 604, and quotations swallowed the rest of
+    # a decimal-numbered guideline. Both stay with the rules they were calibrated on until Ghana's are studied.
+    _, result = build(
+        [[para("AN ACT TO PROVIDE"), para("1. First."), para("2. Second."), para("2. Second again.")]],
+        rules=structure.GH_ACT,
+    )
+    assert not result.errors and "repeated_locator" in codes(result)
+    _, result = build(
+        [
+            [
+                para("AN ACT TO PROVIDE"),
+                para("1. Section 3 is amended by substituting the following section:-"),
+                para("3. The Board may make rules."),
+                para("2. This Act may be cited as the Example Act."),
+            ]
+        ],
+        rules=structure.GH_ACT,
+    )
+    assert not [n for n in result.nodes if n.kind == "quotation"]
 
 
 def test_rules_follow_the_jurisdiction_and_type():

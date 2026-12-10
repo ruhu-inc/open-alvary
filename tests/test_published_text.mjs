@@ -258,6 +258,22 @@ describe("the text laid out from its structure", () => {
     assert.deepEqual(layoutText(bare.text, bare.nodes).contents, [{ id: "section-3", label: "3.", part: false }]);
   });
 
+  it("sets a section's number and the dash before its first subsection apart (\"3.—(1)\")", () => {
+    const { text, nodes } = fixture(
+      ["3.—(1) The Commission shall regulate the market.", "(2) It shall keep a register."],
+      [
+        ["section", "sec_3", 0, 1, { label: "3." }],
+        ["subsection", "sec_3__subsec_1", 0, 0, { skip: 3, depth: 1 }],
+        ["subsection", "sec_3__subsec_2", 1, 1, { depth: 1 }],
+      ],
+    );
+    const laid = layoutText(text, nodes);
+    assert.equal(joined(laid), text);
+    const [first] = blocksOf(laid);
+    assert.deepEqual([first.id, first.text.slice(0, first.lead)], ["section-3", "3.—"]);
+    assert.deepEqual(laid.contents, [{ id: "section-3", label: "3.", part: false }]);
+  });
+
   it("reads a number alone as a heading, with its heading on the next line", () => {
     const { text, nodes } = fixture(
       ["ARTICLE 1", "DEFINITIONS", "In this Treaty, “Party” means a State bound by it.", "ANNEX I", "ARTICLE 1"],

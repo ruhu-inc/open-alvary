@@ -456,7 +456,9 @@ export function layoutText(text: string, nodes: TextNode[]): Laid {
     const number = provision ? (provision.node.label ?? "").trim() : "";
     let lead = 0;
     if (number && number.length <= 6 && block.text.startsWith(number)) {
-      const space = /^[ \t]*/.exec(block.text.slice(number.length))![0].length;
+      // The space after the number, or the dash the Gazette prints before a first subsection ("3.—(1)").
+      const space = /^[ \t]*(?:[—–-][ \t]*(?=\())?/.exec(block.text.slice(number.length))![0]
+        .length;
       if (block.text.length > number.length + space)
         lead = number.length + space;
     }

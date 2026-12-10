@@ -1257,6 +1257,8 @@ function approvalChecklist(actId, data, current, head) {
 // what to fix (errors block approval) or look at (warnings) first, each with its page.
 const ISSUES = { // most consequential first
   no_structure_rules: "Layout not supported yet",
+  contents_mostly_unmatched: "Contents the text does not match",
+  repeated_provision: "Sections or articles numbered twice",
   join: "Page-break joins refused",
   note_without_words: "Margin notes beside no words",
   two_numbers: "Two numbers in a row",

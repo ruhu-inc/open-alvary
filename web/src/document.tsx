@@ -74,7 +74,9 @@ const DEPTH: [RegExp, number][] = [
   [/^\([ivxl]{2,6}\)/, 3],
   [/^\([a-z]{1,2}\)/, 2],
 ];
-const SECTION_LEAD = /^\d{1,3}[A-Z]?\.\s+/;
+// A section's number at the start of its words: "3. A person …", or "3.—(1) A person …", whose dash
+// goes with the number.
+const SECTION_LEAD = /^(\d{1,3}[A-Z]{0,2}\.)(?:\s*[—–-]\s*(?=\()|\s+)/;
 
 function depthOf(lead: string): number | null {
   const text = lead.trimStart();
@@ -113,16 +115,22 @@ function Formatted({ text, marks = [] }: { text: string; marks?: Mark[] }) {
   );
 }
 
-// A section and its first subsection read as one number ("29. (1)"): the section is the number,
-// and "(1)" begins its words, as the published structure reads it.
-const SECTION_AND_SUBSECTION = /^(\d{1,3}[A-Z]?\.)\s*(\(\d{1,3}[A-Z]?\))$/;
+// A section and its first subsection read as one number ("29. (1)", or as the Gazette prints it,
+// "29.—(1)"): the section is the number, and "(1)" begins its words, as the published structure
+// reads it.
+const SECTION_AND_SUBSECTION =
+  /^(\d{1,3}[A-Z]{0,2}\.)\s*(?:[—–-]\s*)?(\(\d{1,3}[A-Z]?\))$/;
 
 // Splits a provision's number from its words, moving formatting with the words.
 function split(block: Extract<DocumentBlock, { text: string }>) {
   const text = block.text ?? "";
   if (block.marker) {
     const both = SECTION_AND_SUBSECTION.exec(block.marker.trim());
-    if (!both) return { lead: block.marker.trim(), text, marks: block.marks };
+    if (!both) {
+      // "3.—" with "(1) …" as the words: the dash is printing, the number is "3.".
+      const dashed = /^(\d{1,3}[A-Z]{0,2}\.)\s*[—–-]$/.exec(block.marker.trim());
+      return { lead: dashed ? dashed[1] : block.marker.trim(), text, marks: block.marks };
+    }
     const opening = both[2] + " ";
     const marks = block.marks?.map((m) => ({
       ...m,
@@ -141,7 +149,7 @@ function split(block: Extract<DocumentBlock, { text: string }>) {
       end: m.end - cut,
     }))
     .filter((m) => m.end > m.start);
-  return { lead: match[0].trim(), text: text.slice(cut), marks };
+  return { lead: match[1], text: text.slice(cut), marks };
 }
 
 type Entry = { id: string; label: string; heading: boolean };

@@ -238,7 +238,9 @@ NOT_OPERATIVE = ("notice", "contents")  # a marked cell in a table inside one do
 
 # --- Nigerian federal Acts ---------------------------------------------------------------------------
 
-SECTION = re.compile(r"^(\d{1,3}[A-Z]{0,2})\.(?=\s|$)\s*(?:[—–-]\s*)?(?:(\((\d{1,3}[A-Z]?)\))(?=\s|$))?")
+# A section's number, before a space or before a dash, as the Gazette prints a section of several subsections
+# ("3.—(1) A person …"): without the dash, every such section was read into the one before it (ng-isa-2025).
+SECTION = re.compile(r"^(\d{1,3}[A-Z]{0,2})\.(?=\s|$|[—–-])\s*(?:[—–-]\s*)?(?:(\((\d{1,3}[A-Z]?)\))(?=\s|$))?")
 SUBSECTION = re.compile(r"^\((\d{1,3}[A-Z]?)\)(?=\s|$)")
 LETTER = re.compile(r"^\(([a-z]{1,2})\)(?=\s|$)")
 ROMAN = re.compile(r"^\((x{0,3}(?:ix|iv|v?i{0,3}))\)(?=\s|$)")
@@ -248,16 +250,35 @@ LETTERED_PART = re.compile(r"^([A-Z])\.\s+(\S.*)$", re.S)
 # "1) A person who …": a provision under a lettered heading (Drafting.lettered_parts), never elsewhere.
 PAREN_SECTION = re.compile(r"^(\d{1,3}[A-Z]{0,2})\)(?=\s)\s*(?:(\((\d{1,3}[A-Z]?)\))(?=\s|$))?")
 # A line that opens with a printed number of any common style: "1.", "1)", "(1)", "(a)", "1.1", "A.", "i.".
-PRINTED_NUMBER = re.compile(r"^(?:\d{1,3}(?:\.\d{1,3})*[.)]?|\(\w{1,4}\)|[A-Z]\.|[ivx]{1,4}\.)(?=\s)")
+PRINTED_NUMBER = re.compile(r"^(?:\d{1,3}(?:\.\d{1,3})*[.)]?|\(\w{1,4}\)|[A-Z]\.|[ivx]{1,4}\.)(?=\s|[—–])")
 PART = re.compile(r"^PART\s+([IVXLC]+|\d+)\b\s*[—–:.-]?\s*(.*)$", re.S)
 CHAPTER = re.compile(r"^CHAPTER\s+([IVXLC]+|\d+)\b\s*[—–:.-]?\s*(.*)$", re.S)
+# The Act's chapter in the Laws of the Federation, printed under its title ("SUPREME COURT ACT", "CHAPTER 424",
+# "LAWS OF THE FEDERATION OF NIGERIA 1990"): a line of the title, never a chapter of the Act, which would open the
+# body before its arrangement of sections and read their list as sections.
+LFN_CHAPTER = re.compile(r"^(?:CHAPTER|CAP\.?)\s+[A-Z]?\d{1,3}[A-Z]?$", re.I)
+LFN = re.compile(r"^laws\s+of\s+the\s+federation\s+of\s+nigeria\b", re.I)
+# An amending provision's words before the text it substitutes, inserts or adds, quoted next: "… there shall be
+# substituted the following section:-", "… replaced by the following :-", "… is substituted for a new "Sixth
+# Schedule"—". The quoted text is the provision's words (sec_2__quot_1), never the amending law's own sections or
+# schedules (ng-er-law-7-1954's quoted "1. This Law may be cited …" was published as sec_1_2). A list after "as
+# follows:—" is not a quotation.
+AMENDS_WITH = re.compile(
+    r"\b(?:substitut|insert|replac|add|alter)\w*\b.{0,240}?"
+    r"(?:\bthe\s+following(?:\s+new)?(?:\s+(?:(?:sub-?)?sections?|paragraphs?|definitions?|schedules?)(?:\s*\(\w{1,4}\))?)?"
+    r"|\ba\s+new\b[^.:;—–]{0,80}?)\s*[.:;]?\s*[-—–]*\s*$",
+    re.I | re.S,
+)
+OPENING_MARKS = ('"', "“", "‘", "'", "«")
+DOUBLE_MARKS = re.compile(r'["“”]')
 SCHEDULES = re.compile(r"^SCHEDULES\s*$", re.I)
 ORDINALS = ("first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth").split()
 SCHEDULE = re.compile(
     r"^(?:(" + "|".join(ORDINALS) + r")\s+schedule|schedule(?:\s+([ivxlc]+|\d+))?)\b(?!\s+to\s+the\b)", re.I
 )
+# "ARRANGMENT OF SECTIONS", as the Customs and Excise Management (Amendment) Act, 2003 prints it, opens them too.
 CONTENTS = re.compile(
-    r"^(?:arrangement\s+of\s+(?:sections|clauses|articles|paragraphs)|table\s+of\s+contents)\b", re.I
+    r"^(?:arrange?ment\s+of\s+(?:sections|clauses|articles|paragraphs)|table\s+of\s+contents)\b", re.I
 )
 PREAMBLE = re.compile(r"^(?:a\s+bill\b|an?\s+act\s+(?:to|for)\b|(?:be\s+it\s+)?enacted\b)", re.I)
 MEMORANDUM = re.compile(r"^explanatory\s+memorandum\b", re.I)
@@ -266,7 +287,7 @@ CERTIFICATE = re.compile(r"^I,?\s+certify\b", re.I)
 DEFINITION = re.compile(
     r"^[“\"‘']([^”\"’']{1,120})[”\"’']\s+(?:[^\s.;:]+\s+){0,5}?(?:means|includes|has|shall\s+have|refers)\b"
 )
-NUMBERED = re.compile(r"^(?:\d{1,3}[A-Z]{0,2}\.|\(\w{1,5}\))(?=\s|$)")
+NUMBERED = re.compile(r"^(?:\d{1,3}[A-Z]{0,2}\.|\(\w{1,5}\))(?=\s|$|[—–])")
 
 SECTION_DEPTH, SUBSECTION_DEPTH, DEFINITION_DEPTH, PARAGRAPH_DEPTH, SUBPARAGRAPH_DEPTH = 0, 1, 1.5, 2, 3
 BODY_KINDS = {0: "section", 1: "subsection", 2: "paragraph", 3: "subparagraph"}
@@ -295,6 +316,10 @@ class Drafting:
     # The contents follow the enacting words, and end where a chapter or part they list is printed
     # again (South Africa).
     contents_after_preamble: bool = False
+    # The text an amending provision quotes ("… substituted the following section:-") is the provision's words, a
+    # quotation, to its closing mark (AMENDS_WITH). Calibrated on Nigeria's Acts and colonial laws only: in
+    # decimal-numbered guidance no section number ends an unclosed one (a Ghanaian guideline lost its last five).
+    quotations: bool = False
     # Enacting words after which the next heading opens the body, though it is no part or section
     # (Ghana: "PASSED by Parliament …", then the first group heading).
     enacting: re.Pattern | None = None
@@ -357,7 +382,7 @@ DEFINITIONS = re.compile(
     r"(?:\s+(?:[^\s.;:]+\s+){0,5}?(?:means?|includes?|has|shall\s+have|refers)\b"
     r"|[^;]{0,120}?\bin\s+(?:relation\s+to|respect\s+of)\b[^;]{0,200}?(?:\b(?:means?|includes?)\b|[—–]$))"
 )
-NG = Drafting()
+NG = Drafting(quotations=True)
 EAC = Drafting(
     preamble=re.compile(
         r"^(?:a\s+bill\b|an?\s+act\s+(?:of\s+the\s+community\s+)?(?:to|for)\b|(?:be\s+it\s+)?enacted\b)", re.I
@@ -402,11 +427,9 @@ GH = Drafting(
     enacting=re.compile(r"^passed\s+by\s+parliament\b", re.I),
 )
 
-# Nigeria's subsidiary instruments and the regulators' guidance (ng-subsidiary-1, ng-guidance-1). A section's
-# number before a dash, as the Gazette prints it ("3.—(1) A person …"), as well as before a space.
-INSTRUMENT_SECTION = re.compile(
-    r"^(\d{1,3}[A-Z]{0,2})\.(?=\s|$|[—–-])\s*(?:[—–-]\s*)?(?:(\((\d{1,3}[A-Z]?)\))(?=\s|$))?"
-)
+# Nigeria's subsidiary instruments and the regulators' guidance (ng-subsidiary-1, ng-guidance-1) number their
+# sections as the Acts do.
+INSTRUMENT_SECTION = SECTION
 # A decimal number, "19.1.", "6.2", "4.2.1.—General": the provision it opens is within the one its number
 # extends.
 DECIMAL = re.compile(r"^(\d{1,3}(?:\.\d{1,3}){1,5})\.?(?=\s|$|[—–])")
@@ -527,6 +550,7 @@ COLONIAL_PART = re.compile(
 )
 NG_COLONIAL_DRAFTING = replace(
     NG_INSTRUMENT,
+    quotations=True,
     preamble=COLONIAL_PREAMBLE,
     title=COLONIAL_TITLE,
     certificate=COLONIAL_CLOSING,
@@ -702,9 +726,54 @@ def derive(
     else:
         raise ValueError(f"No structure rules {rules_id!r}")
     builder.build()
+    if rules_id in GUARDED:
+        guard(builder)
     finish(builder.root, serialized.leaves)
     mark_cells(builder.root, serialized.leaves, builder.issues)
     return Structure(builder.root, builder.issues, rules_id)
+
+
+# What blocks approval because the structure cannot be what the text prints (2026-12-10: ng-isa-2025 passed
+# approval with 226 of its 376 contents entries resolving to nothing, its "1.—(1)" sections unread, under
+# warnings nobody had to look at). Calibrated on the 455 texts public that day: with the rules fixed, the first
+# blocks one (a text whose numbers lost their full stops), the second four (a missing first page, another
+# instrument's text inside a law's, a mistyped number).
+UNMATCHED_AT_LEAST, UNMATCHED_SHARE = 3, 0.10
+PROVISION_KINDS = ("section", "article")
+# The rules it was calibrated on. Ghana's readings (1,275, unreviewed) would have 604 blocked: its Acts' "Section
+# 1—Application" headings are not read yet, and its decrees and guidance number again in ways not yet studied.
+GUARDED = (NG_FEDERAL_ACT, NG_COLONIAL, RW_LAW)
+
+
+def guard(builder: "Builder") -> None:
+    """Errors for a structure that misreads the text: many contents entries with no provision, or a section or
+    article numbered twice outside a schedule or annex (whose numbers restart and are qualified by it)."""
+    unmatched = [issue for issue in builder.issues if issue.code == "contents_unmatched"]
+    entries = sum(1 for node in builder.root.walk() if node.kind == "contents_entry")
+    if len(unmatched) >= UNMATCHED_AT_LEAST and len(unmatched) >= UNMATCHED_SHARE * entries:
+        first = unmatched[0]
+        builder.issues.append(
+            Issue(
+                "error",
+                "contents_mostly_unmatched",
+                first.page,
+                first.unit,
+                f"{len(unmatched)} of the {entries} contents entries have no provision in the text: the structure "
+                "rules are not reading how it numbers its provisions (as “1.—(1)” once was), or its "
+                "numbers were lost (“3 (1)” for “3. (1)”). Find the first under “Contents "
+                "entries with no provision”.",
+            )
+        )
+    if builder.repeated_provisions:
+        leaf, printed, published = builder.repeated_provisions[0]
+        more = len(builder.repeated_provisions) - 1
+        builder.issue(
+            "error",
+            "repeated_provision",
+            leaf,
+            f"{printed} is numbered again{f', with {more} more' if more else ''} (published as {published}): a contents "
+            "list or quoted text read as the body, another document's text inside this one, or a mistyped number",
+        )
 
 
 def mark_cells(root: Node, leaves: list[Leaf], issues: list[Issue]) -> None:
@@ -744,6 +813,7 @@ class Builder:
         self.issues: list[Issue] = []
         self.locators: dict[str, Node] = {}
         self.pending_notes: list[int] = []  # margin notes waiting for the words they stand beside
+        self.repeated_provisions: list[tuple[Leaf, str, str]] = []  # (where, as printed, as published)
 
     def unit(self, leaf: Leaf) -> dict:
         return self.units[(leaf.page, leaf.unit)]
@@ -757,6 +827,8 @@ class Builder:
         while unique in self.locators:
             count += 1
             unique = f"{locator}_{count}"
+        if count > 1 and kind in PROVISION_KINDS:
+            self.repeated_provisions.append((leaf, locator, unique))
         if count > 1:
             why = "is defined more than once" if kind == "definition" else "occurs more than once"
             hint = "" if kind == "definition" else "; a misread number?"
@@ -875,6 +947,12 @@ class ActBuilder(Builder):
         self.awaiting_heading: Node | None = None  # a part or schedule whose heading may follow
         self.last_section: tuple[int, str] | None = None
         self.counts: dict[str, int] = {}
+        self.introduced: Node | None = None  # the provision whose words end by introducing a quotation
+        self.introduced_by_dash = False  # those words end with a colon or dash: the quotation needs no opening mark
+        self.quotation: Node | None = None  # the text it quotes, while it is open
+        self.quotation_marked = False  # it opened with a quotation mark
+        self.quoted_last: int | None = None  # the last number the quoted text printed ("3." of a quoted schedule)
+        self.quotation_marks = 0  # the double quotation marks it has printed so far, opening one included
         self.enacted = False  # the preamble holds the enacting words (Drafting.enacting)
         self.listed_chapter: str | None = None  # the chapter the contents list parts under
         self.listed_part: str | None = None  # the Order the contents list rules under (Drafting.restarting)
@@ -956,6 +1034,11 @@ class ActBuilder(Builder):
                 self.notes_to(node, False)
                 self.hold(node, index)
                 return
+        if self.region in ("front", "contents", "preamble") and self.lfn_chapter(index, text):
+            self.titles.add(index)
+            self.notes_to(self.region_node or self.root, False)
+            self.hold(self.region_node or self.root, index)
+            return
         if self.region in ("front", "contents") and drafting.preamble.match(text):
             node = self.open_region("preamble", "preamble", "preamble", leaf)
             self.notes_to(node, False)
@@ -995,7 +1078,50 @@ class ActBuilder(Builder):
                     "warning", "contents_unclosed", leaf, "The contents end without the enacting words"
                 )
             self.region, self.region_node = "body", None
+        if self.region == "body" and self.quoting(index, leaf):
+            return
         self.body(index, leaf, unit, heading_unit, awaiting)
+        if self.region == "body" and self.drafting.quotations and self.stack and AMENDS_WITH.search(text):
+            self.introduced = self.stack[-1]
+            self.introduced_by_dash = bool(re.search(r"[:—–-]\s*$", text))
+
+    def quoting(self, index: int, leaf: Leaf) -> bool:
+        """Hold a line of the text an amending provision quotes (AMENDS_WITH) in a quotation of that provision, to
+        the mark that closes it: where the quotation opened with a mark, the one that leaves its double marks paired
+        (a quoted definition's own "…" inside it does not end it). A section numbered next after the amending law's
+        last ends it where no closing mark was printed. False for a line that is not quoted."""
+        text, introduced, self.introduced = leaf.text, self.introduced, None
+        found = self.drafting.section.match(text)
+        number = int(re.match(r"\d+", found.group(1)).group(0)) if found else None
+        follows = number is not None and bool(self.last_section) and number == self.last_section[0] + 1
+        if follows and self.quotation is not None and self.quoted_last is not None:
+            follows = number != self.quoted_last + 1  # the quoted schedule's own next paragraph ("4.—(1)")
+        marked = text.startswith(OPENING_MARKS)
+        if self.quotation is None:
+            if introduced is None or (follows and not marked):
+                return False
+            if not (marked or self.introduced_by_dash):
+                return False  # "… a new Section 57." then words of its own
+            number = sum(1 for child in introduced.children if child.kind == "quotation") + 1
+            self.quotation = self.add(introduced, "quotation", f"{introduced.locator}__quot_{number}", leaf)
+            self.quotation_marked, self.quotation_marks, self.quoted_last = marked, 0, None
+        elif follows and not marked:
+            self.quotation = None  # its closing mark was not printed
+            return False
+        self.notes_to(self.quotation, False)
+        self.hold(self.quotation, index)
+        self.quotation_marks += len(DOUBLE_MARKS.findall(text))
+        if number is not None:
+            self.quoted_last = number
+        paired = self.quotation_marks % 2 == (0 if self.quotation_marked else 1)
+        if QUOTATION_ENDS.search(text) and paired:
+            self.quotation = None
+        return True
+
+    def lfn_chapter(self, index: int, text: str) -> bool:
+        """Whether a line before the body is the Act's chapter in the Laws of the Federation (LFN_CHAPTER)."""
+        following = self.next_text(index)
+        return bool(LFN_CHAPTER.match(text) and following is not None and LFN.match(following.text))
 
     def open_region(self, region: str, kind: str, locator: str, leaf: Leaf) -> Node:
         self.region, self.stack, self.container = region, [], self.root
@@ -1644,6 +1770,38 @@ class RwandaBuilder(Builder):
         self.article: Node | None = None
         self.region_node: Node | None = None
         self.counts: dict[str, int] = {}
+        self.base: Node = self.root  # what articles open in: the law, or an agreement annexed to it
+        # Where each article and division heading is printed, to tell the contents from the body.
+        self.printed: dict[str, list[int]] = {}
+        for index, leaf in enumerate(self.leaves):
+            key = self.heading_key(clean(leaf.text)) if self.unit(leaf).get("kind") == "heading" else None
+            if leaf.role == "text" and key:
+                self.printed.setdefault(key, []).append(index)
+
+    def heading_key(self, text: str) -> str | None:
+        """What a heading names, as the contents and the body both print it: an article or a division."""
+        for name, pattern in self.divisions:
+            if found := pattern.match(text):
+                return f"{name}:{slug(found.group(1))}"
+        found = self.article_pattern.match(text) if self.article_pattern else None
+        return f"art:{self.rw._number(found.group(1))}" if found else None
+
+    def printed_again(self, index: int, key: str | None) -> bool:
+        return bool(key) and any(later > index for later in self.printed.get(key, ()))
+
+    def listed(self, index: int, text: str) -> bool:
+        """Whether a heading inside the contents is one of their lines, set as a heading by the reviewer: the
+        body prints it again, and no words of its own follow it before the next heading (rw-law-037-2026,
+        whose three contents lines were read as its articles, and its articles as art_1_2 …)."""
+        if not self.printed_again(index, self.heading_key(text)):
+            return False
+        for leaf in self.leaves[index + 1 :]:
+            if leaf.role == "text":
+                return self.unit(leaf).get("kind") == "heading" or bool(self.LAW_TITLE.match(clean(leaf.text)))
+        return True
+
+    # The law's title printed again over its body, after the contents: "LAW Nº 037/2026 OF …", "ITEGEKO Nº …".
+    LAW_TITLE = re.compile(r"^(?:(?:ORGANIC\s+)?LAW|ITEGEKO(?:\s+NGENGA)?|LOI(?:\s+ORGANIQUE)?)\s+N\s*[°ºo]")
 
     def owner(self) -> Node:
         return self.article or (self.open[-1][1] if self.open else self.region_node or self.root)
@@ -1668,7 +1826,15 @@ class RwandaBuilder(Builder):
             self.notes_to(self.region_node, False)
             self.hold(self.region_node, index)
             return
+        if type(self) is RwandaBuilder and self.annexed(index, text, heading_unit):
+            self.open_annexed(index, leaf, text)
+            return
         if heading_unit:
+            contents = self.region_node is not None and self.region_node.kind == "contents"
+            if contents and type(self) is RwandaBuilder and self.listed(index, text):
+                self.notes_to(self.region_node, False)
+                self.hold(self.region_node, index)
+                return
             for name, pattern in self.divisions:
                 found = pattern.match(text)
                 if found:
@@ -1676,20 +1842,75 @@ class RwandaBuilder(Builder):
                     return
             found = self.article_pattern.match(text) if self.article_pattern else None
             if found:
-                if self.region_node is not None and self.region_node.kind == "contents":
-                    self.region_node = None  # the first article heading ends the contents list
-                number = self.rw._number(found.group(1))
-                parent = self.open[-1][1] if self.open else self.root
-                self.article = self.add(
-                    parent, "article", f"art_{slug(str(number))}", leaf, label=text[: found.end(1)]
-                )
-                self.article.heading = (found.group(2) or found.group(3) or "").strip()
-                self.notes_to(self.article, True)
-                self.hold(self.article, index)
+                self.open_law_article(index, leaf, text, found)
                 return
+        elif (
+            type(self) is RwandaBuilder
+            and not (self.region_node is not None and self.region_node.kind == "contents")
+            and (found := self.bare_article(text))
+        ):  # never a contents line printed over two ("Article 9:", then its title)
+            self.open_law_article(index, leaf, text, found)
+            return
         owner = self.owner()
         self.notes_to(owner, False)
         self.hold(owner, index)
+
+    def bare_article(self, text: str) -> re.Match | None:
+        """An article's number alone on a line that is not a heading unit ("ART. 2.", as Organic Law 1/1985 prints
+        each article over its words, which its reading left as paragraphs): never a reference, which goes on."""
+        found = self.article_pattern.match(text) if self.article_pattern else None
+        return found if found and not (found.group(2) or found.group(3)) and len(text) <= 20 else None
+
+    def open_law_article(self, index: int, leaf: Leaf, text: str, found: re.Match) -> None:
+        """An article, its locator within the agreement annexed to the law where it is in one."""
+        if self.region_node is not None and self.region_node.kind == "contents":
+            self.region_node = None  # the first article heading ends the contents list
+        number = self.rw._number(found.group(1))
+        parent = self.open[-1][1] if self.open else self.root
+        own = f"art_{slug(str(number))}"
+        self.article = self.add(
+            parent,
+            "article",
+            own if self.base is self.root else f"{self.base.locator}__{own}",
+            leaf,
+            label=text[: found.end(1)],
+        )
+        self.article.heading = (found.group(2) or found.group(3) or "").strip()
+        self.notes_to(self.article, True)
+        self.hold(self.article, index)
+
+    # An agreement a ratification law prints after its own articles ("LOAN AGREEMENT", "ANNEX"), in capitals as
+    # a heading: an annex, whose articles restart and are qualified by it (annex_1__art_1), never the law's own
+    # articles again (rw-law-076-2024's loan agreement, published as art_1_2 …).
+    ANNEXED = re.compile(
+        r"^(?:(?:ANNEX(?:URE|E)?|UMUGEREKA)\b.*|(?:[A-Z][A-Z ,.'’()&-]{0,80}\s)?(?:AGREEMENT|CONVENTION|PROTOCOL|ACCORD)S?)$",
+        re.S,
+    )
+
+    def annexed(self, index: int, text: str, heading_unit: bool) -> bool:
+        """Whether a line after the law's own articles opens an agreement annexed to it (ANNEXED): a heading, or a
+        line in capitals where the next article heading numbers its articles from 1 again."""
+        if len(text) > 120 or not self.ANNEXED.match(text) or self.base is not self.root:
+            return False
+        if not any(node.kind == "article" for node in self.locators.values()):
+            return False
+        return heading_unit or self.restarts_after(index)
+
+    def restarts_after(self, index: int) -> bool:
+        for leaf in self.leaves[index + 1 :]:
+            text = clean(leaf.text)
+            found = self.article_pattern.match(text) if self.article_pattern else None
+            if leaf.role == "text" and found and self.unit(leaf).get("kind") == "heading":
+                return str(self.rw._number(found.group(1))) == "1"
+        return False
+
+    def open_annexed(self, index: int, leaf: Leaf, text: str) -> None:
+        self.counts["annex"] = self.counts.get("annex", 0) + 1
+        node = self.add(self.root, "annex", f"annex_{self.counts['annex']}", leaf, heading=text)
+        self.region_node, self.article, self.base = node, None, node
+        self.open = [(-1, node)]  # below every division: what opens in the annex is within it
+        self.notes_to(node, False)
+        self.hold(node, index)
 
     def division(self, index: int, leaf: Leaf, name: str, found: re.Match) -> None:
         rank = self.RANK[name]

@@ -325,9 +325,9 @@ ROMAN = r"(?=[IVXL])(?:XL|L?X{0,3})(?:IX|IV|V?I{0,3})(?![A-Za-z])"
 _TAIL = r"\s*(?:[:.]\s*(.*)|\s+([A-ZÀ-Ý].*)|$)"
 ARTICLE = {
     "rw": re.compile(rf"^(?:[Ii]?ngingo\s*(?:ya\s*)?|INGINGO\s+YA\s+|Article\s*)({ONE}|\d+|{ROMAN}){_TAIL}"),
-    # Older pages abbreviate it: "Art. 2.", "Art. 1er." (the 1970s Gazette).
-    "en": re.compile(rf"^(?:Article|ARTICLE|Art\.)\s*({ONE}|\d+|{ROMAN}){_TAIL}"),
-    "fr": re.compile(rf"^(?:Article|ARTICLE|Art\.)\s*({ONE}|\d+|{ROMAN})(?:er|ère)?{_TAIL}"),
+    # Older pages abbreviate it: "Art. 2.", "Art. 1er." (the 1970s Gazette), "ART. 2." (Organic Law 1/1985).
+    "en": re.compile(rf"^(?:Article|ARTICLE|Art\.|ART\.)\s*({ONE}|\d+|{ROMAN}){_TAIL}"),
+    "fr": re.compile(rf"^(?:Article|ARTICLE|Art\.|ART\.)\s*({ONE}|\d+|{ROMAN})(?:er|ère)?{_TAIL}"),
 }
 STANDARD_ARTICLE = {
     "rw": re.compile(rf"^Ingingo ya ({ONE}|\d+|{ROMAN})\s?:"),

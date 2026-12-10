@@ -838,6 +838,23 @@ def test_older_french_articles_abbreviated_art_are_articles_and_a_reference_is_n
     assert [n["article"] for n in nodes if n.get("article")] == ["1", "2", "3"]
 
 
+def test_articles_abbreviated_in_capitals_are_articles():
+    # Organic Law 1/1985 prints "ART. 2." over each article: read as paragraphs, 41 of its 42 articles were lost.
+    lines = _lines(
+        ["Loi organique n° 1/1985 du 29 janvier 1985 portant organisation de l'Education Nationale."],
+        [
+            "ARTICLE PREMIER.",
+            "La présente loi organise l'Education Nationale.",
+            "ART. 2.",
+            "L'Education Nationale a pour but de contribuer à développer le sens moral.",
+            "ART. 3.",
+            "Elle comprend l'Education formelle.",
+        ],
+    )
+    nodes = RG.structure(lines, "fr")
+    assert [n["article"] for n in nodes if n.get("article")] == ["1", "2", "3"]
+
+
 def test_a_repealed_article_amends_its_law_and_a_repealed_law_is_repealed():
     lines = [
         {"text": text}
