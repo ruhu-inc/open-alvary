@@ -634,6 +634,32 @@ def test_a_chapter_of_the_laws_of_the_federation_is_a_line_of_the_title():
     assert not codes(result)
 
 
+def test_the_title_printed_again_after_the_contents_ends_them():
+    # The Supreme Court Act's reading in the workbench prints "CHAPTER 424" and the Laws of the Federation line
+    # again after its arrangement of sections: there the contents end, and section 1 is the body's.
+    text, result = build(
+        [
+            [
+                head("SUPREME COURT ACT"),
+                head("Arrangement of sections"),
+                para("1. Short title.", kind="list_item"),
+                para("2. Interpretation.", kind="list_item"),
+                head("SUPREME COURT ACT"),
+                head("CHAPTER 424"),
+                head("LAWS OF THE FEDERATION OF NIGERIA 1990"),
+                para("An Act to amend and consolidate the law relating to the Supreme Court."),
+                para("1. This Act may be cited as the Supreme Court Act."),
+                para("2. In this Act, unless the context otherwise requires, words have their meaning."),
+            ]
+        ]
+    )
+    nodes = by_locator(result)
+    assert [n.locator for n in result.nodes if n.kind == "section"] == ["sec_1", "sec_2"]
+    assert span(text, nodes["sec_1"]).startswith("1. This Act may be cited")
+    assert "chap_424" not in nodes
+    assert not codes(result)
+
+
 def test_an_arrangement_of_sections_misspelt_as_printed():
     _, result = build(
         [
@@ -687,6 +713,26 @@ def test_a_section_an_amending_law_quotes_is_its_words_not_its_own_section():
     assert {"sec_5__para_a", "sec_5__para_b"} <= set(nodes)
     assert not [n for n in result.nodes if n.locator.startswith("sec_5__quot")]
     assert not codes(result)
+
+
+def test_a_quotation_with_no_closing_mark_ends_at_the_amending_laws_next_section():
+    # Nigeria Security and Civil Defence Corps (Amendment) Act, 2007: the quoted subsections were never closed,
+    # and its sections 2-4 were read into the quotation.
+    text, result = build(
+        [
+            [
+                para("AN ACT TO AMEND THE NIGERIA SECURITY AND CIVIL DEFENCE CORPS ACT."),
+                para('1. Section 3 of the Principal Act is amended by substituting for a new subsections "3 (1) and (3)"-'),
+                para("(1) The Corps shall-"),
+                para("(a) assist in the maintenance of peace and order;"),
+                para("2. Section 4 is amended in sub-section (1) by deleting paragraph (b)."),
+                para("3. This Act may be cited as the Nigeria Security and Civil Defence Corps (Amendment) Act, 2007."),
+            ]
+        ]
+    )
+    nodes = by_locator(result)
+    assert [n.locator for n in result.nodes if n.kind == "section"] == ["sec_1", "sec_2", "sec_3"]
+    assert span(text, nodes["sec_1__quot_1"]).endswith("(a) assist in the maintenance of peace and order;")
 
 
 def test_a_quoted_schedule_keeps_its_own_numbering_to_its_closing_mark():
@@ -832,12 +878,14 @@ def test_contents_the_text_does_not_match_block_approval():
     assert codes(result).count("contents_unmatched") == 2
 
 
-def test_a_section_numbered_twice_blocks_approval():
+def test_a_section_numbered_twice_is_the_first_warning():
     _, result = build(
         [[para("AN ACT TO PROVIDE"), para("1. First."), para("2. Second."), para("3. Third."), para("3. In this Act -")]]
     )
-    assert [i.code for i in result.errors] == ["repeated_provision"]
-    assert "sec_3 is numbered again (published as sec_3_2)" in result.errors[0].message
+    assert not result.errors
+    repeated = [i for i in result.issues if i.code == "repeated_provision"]
+    assert [i.level for i in repeated] == ["warning"]
+    assert "sec_3 is numbered again (published as sec_3_2)" in repeated[0].message
     # Numbers that restart in a schedule are the schedule's own.
     _, result = build(
         [[para("AN ACT TO PROVIDE"), para("1. First."), para("2. Second."), head("FIRST SCHEDULE"), para("1. One.")]]

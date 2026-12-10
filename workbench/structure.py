@@ -743,9 +743,11 @@ def derive(
 
 # What blocks approval because the structure cannot be what the text prints (2026-12-10: ng-isa-2025 passed
 # approval with 226 of its 376 contents entries resolving to nothing, its "1.—(1)" sections unread, under
-# warnings nobody had to look at). Calibrated on the 455 texts public that day: with the rules fixed, the first
-# blocks one (a text whose numbers lost their full stops), the second four (a missing first page, another
-# instrument's text inside a law's, a mistyped number).
+# warnings nobody had to look at). Calibrated on the 455 texts public that day, and on the readings of 329
+# Nigerian and 1,500 Rwandan documents in review: where many contents entries resolve to nothing, the numbers
+# were lost ("6 (1)") or are not read, and approval waits. A provision numbered twice is the first warning
+# instead: as often legitimate text (the statutes a ministerial order approves, a convention annexed to its
+# ratification Act) as a fault (a missing first page, another instrument inside, a mistyped number).
 UNMATCHED_AT_LEAST, UNMATCHED_SHARE = 3, 0.10
 PROVISION_KINDS = ("section", "article")
 # The rules it was calibrated on. Ghana's readings (1,275, unreviewed) would have 604 blocked: its Acts' "Section
@@ -754,8 +756,8 @@ GUARDED = (NG_FEDERAL_ACT, NG_COLONIAL, RW_LAW)
 
 
 def guard(builder: "Builder") -> None:
-    """Errors for a structure that misreads the text: many contents entries with no provision, or a section or
-    article numbered twice outside a schedule or annex (whose numbers restart and are qualified by it)."""
+    """An error for a structure that misreads the text, many contents entries with no provision, and a warning
+    for a section or article numbered twice outside a schedule or annex, ahead of the per-number ones."""
     unmatched = [issue for issue in builder.issues if issue.code == "contents_unmatched"]
     entries = sum(1 for node in builder.root.walk() if node.kind == "contents_entry")
     if len(unmatched) >= UNMATCHED_AT_LEAST and len(unmatched) >= UNMATCHED_SHARE * entries:
@@ -776,11 +778,12 @@ def guard(builder: "Builder") -> None:
         leaf, printed, published = builder.repeated_provisions[0]
         more = len(builder.repeated_provisions) - 1
         builder.issue(
-            "error",
+            "warning",
             "repeated_provision",
             leaf,
             f"{printed} is numbered again{f', with {more} more' if more else ''} (published as {published}): a contents "
-            "list or quoted text read as the body, another document's text inside this one, or a mistyped number",
+            "list or quoted text read as the body, another document's text inside this one, a mistyped number, or an "
+            "annexed text with numbers of its own. Settle each before approving",
         )
 
 
@@ -1043,6 +1046,8 @@ class ActBuilder(Builder):
                 self.hold(node, index)
                 return
         if self.region in ("front", "contents", "preamble") and self.lfn_chapter(index, text):
+            if self.region == "contents":  # the title printed again after the contents: they end here
+                self.region, self.region_node = "front", None
             self.titles.add(index)
             self.notes_to(self.region_node or self.root, False)
             self.hold(self.region_node or self.root, index)
@@ -1110,8 +1115,8 @@ class ActBuilder(Builder):
                 return False
             if not (marked or self.introduced_by_dash):
                 return False  # "… a new Section 57." then words of its own
-            number = sum(1 for child in introduced.children if child.kind == "quotation") + 1
-            self.quotation = self.add(introduced, "quotation", f"{introduced.locator}__quot_{number}", leaf)
+            count = sum(1 for child in introduced.children if child.kind == "quotation") + 1
+            self.quotation = self.add(introduced, "quotation", f"{introduced.locator}__quot_{count}", leaf)
             self.quotation_marked, self.quotation_marks, self.quoted_last = marked, 0, None
         elif follows and not marked:
             self.quotation = None  # its closing mark was not printed
