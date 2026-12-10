@@ -691,12 +691,12 @@ def test_the_country_is_wired_to_every_source():
         assert source["wave"] in (1, 2, 3) and source["robots"] and source["terms"]
         assert source["cadence"] in ("weekly", "monthly") and set(source["kinds"]) <= set(gh.TYPES)
     # Wave 1's fetch was approved on 2026-12-06, and wave 2's the same day (NIC's once the fetch could
-    # renew its signed links). Wave 3 (banking and fintech, 2026-12-10) is catalogued only: its fetch
-    # waits for the owner's approval of each kept list.
-    assert all(source["fetch"] for source in gh.SOURCES.values() if source["wave"] < 3)
+    # renew its signed links). Wave 3 (banking and fintech, 2026-12-10): the owner approved the kept
+    # titles for fetching; the drops and unsure titles are in the country's left-out list.
+    assert all(source["fetch"] for source in gh.SOURCES.values())
     wave_3 = {s for s, source in gh.SOURCES.items() if source["wave"] == 3}
     assert wave_3 == {"fic", "npra", "collateral-registry", "gdpc", "csa"}
-    assert not any(gh.SOURCES[s]["fetch"] for s in wave_3)
+    assert gh.COUNTRY.left_out and all(p.exists() for p in gh.COUNTRY.left_out)
     assert not any("dataprotection" in h for source in gh.SOURCES.values() for h in source["hosts"])
 
 

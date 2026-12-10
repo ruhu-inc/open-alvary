@@ -561,8 +561,8 @@ def test_every_source_has_its_reader_and_the_survey_details():
         ):  # wave 2 (owner, 2026-12-08): catalogued; fetching waits for the rights review
             assert source["wave"] == 2 and source["fetch"] is False and "written consent" in source["terms"]
             continue
-        if source_id in ("fic", "ncr"):  # wave 3 (owner, 2026-12-10): catalogued; fetch waits for the list
-            assert source["wave"] == 3 and source["fetch"] is False, source_id
+        if source_id in ("fic", "ncr"):  # wave 3 (owner, 2026-12-10): kept titles fetched, the rest left out
+            assert source["wave"] == 3 and source["fetch"] is True, source_id
             assert source["robots"] and source["terms"] and source["cadence"] == "monthly", source_id
             continue
         assert source["wave"] == 1 and source["fetch"] is True, source_id

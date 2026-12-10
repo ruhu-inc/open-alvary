@@ -352,7 +352,7 @@ SOURCES: dict[str, dict] = {
         "hosts": ["ira.go.ug"],
         "file_hosts": ["ira.go.ug"],
         "cadence": "monthly",
-        "fetch": False,
+        "fetch": True,  # owner, 2026-12-10: "Approve the keep lists for fetching" (kept titles only)
         "categories": {
             "laws": "act",
             "regulations": "regulation",
@@ -380,7 +380,7 @@ SOURCES: dict[str, dict] = {
         "hosts": ["urbra.go.ug"],
         "file_hosts": ["urbra.go.ug"],
         "cadence": "monthly",
-        "fetch": False,
+        "fetch": True,  # owner, 2026-12-10: "Approve the keep lists for fetching" (kept titles only)
         "categories": {"regulations": "regulation", "practice-notes-and-guidelines": "guideline"},
     },
     "umra": {
@@ -398,7 +398,7 @@ SOURCES: dict[str, dict] = {
         "hosts": ["umra.go.ug"],
         "file_hosts": ["umra.go.ug"],
         "cadence": "monthly",
-        "fetch": False,
+        "fetch": True,  # owner, 2026-12-10: "Approve the keep lists for fetching" (kept titles only)
     },
     "dpf": {
         "name": "Deposit Protection Fund of Uganda: the Protected Deposit Instrument 2019 and SCV Guidelines, "
@@ -415,7 +415,7 @@ SOURCES: dict[str, dict] = {
         "hosts": ["dpf.or.ug"],
         "file_hosts": ["dpf.or.ug"],
         "cadence": "monthly",
-        "fetch": False,
+        "fetch": True,  # owner, 2026-12-10: "Approve the keep lists for fetching" (kept titles only)
         "seeds": [
             {
                 "url": "https://dpf.or.ug/wp-content/uploads/2020/09/The-Financial-InstitutionsProtected-Deposit-Instrument2019.pdf",

@@ -560,7 +560,7 @@ SOURCES: dict[str, dict] = {
         "hosts": ["www.fiu.go.tz"],
         "file_hosts": ["www.fiu.go.tz"],
         "cadence": "monthly",
-        "fetch": False,
+        "fetch": True,  # owner, 2026-12-10: "Approve the keep lists for fetching" (kept titles only)
         "leave_out": "div.documents-area",
         "zanzibar": r"\bznz\b|\bAMLPOCA?\b|anti[- ]?money[- ]?laundering(?:\s+and)?\s+proceeds\s+of\s+crime",
         "pages": {

@@ -843,7 +843,7 @@ def test_cb_umoa_reads_each_subject_page_and_its_further_pages_and_leaves_out_re
     assert [x["reason"] for x in found.rejected] == ["a XLSX file, not a document format the fetch takes"]
     assert [(x["type"], x["reason"]) for x in found.without_file] == [("order", "the entry links no file")]
     assert found.cursor == {"subject_pages": 3, "pages_read": 3, "entries": 8}
-    assert SOURCES["cb-umoa"]["fetch"] is False and SOURCES["gabac"]["fetch"] is False
+    assert SOURCES["cb-umoa"]["fetch"] is True and SOURCES["gabac"]["fetch"] is True
 
 
 def test_an_empty_cb_umoa_regulation_page_stops_the_source():
@@ -932,8 +932,8 @@ def test_the_country_is_wired_to_every_source_and_every_kind_maps():
     bodies = ("OHADA", "BCEAO", "CIMA", "OAPI", "UEMOA", "Commission Bancaire de l'UMOA", "GABAC")
     for source in SOURCES.values():
         assert source["wave"] in (1, 2, 3) and source["robots"] and source["terms"]
-        # wave 3 (banking and fintech): catalogue only until the owner approves the kept lists (2026-12-10)
-        assert source["wave"] != 3 or source["fetch"] is False
+        # wave 3 (banking and fintech): kept titles fetched, the rest left out (owner, 2026-12-10)
+        assert source["wave"] != 3 or source["fetch"] is True
         assert source["cadence"] in ("weekly", "monthly") and set(source["kinds"]) <= set(ohada.TYPES)
         assert source["publisher"].startswith(bodies)
         assert not any(

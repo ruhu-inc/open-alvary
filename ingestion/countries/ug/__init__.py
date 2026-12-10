@@ -24,6 +24,9 @@ COUNTRY = catalogue_engine.Country(
     sources=SOURCES,
     readers=READERS,
     types=TYPES,
+    # The owner's review of the banking and fintech titles (2026-12-10): drops and unsure titles are
+    # never fetched; the kept titles are.
+    left_out=(Path(__file__).resolve().parents[2] / "catalogue" / "ug-left-out-2026-12-10.csv",),
 )
 
 __all__ = ["COUNTRY", "READERS", "SOURCES", "TYPES"]

@@ -694,8 +694,8 @@ def test_the_country_is_wired_to_every_source_and_enabled_only_to_catalogue_and_
     for source_id, source in tz.SOURCES.items():
         assert source["robots"] and source["terms"], source_id
         assert source["cadence"] in ("weekly", "monthly") and set(source["kinds"]) <= set(tz.TYPES), source_id
-        if source_id == "fiu":  # wave 3 (owner, 2026-12-10): catalogued; fetch waits for the kept list
-            assert source["wave"] == 3 and source["fetch"] is False
+        if source_id == "fiu":  # wave 3 (owner, 2026-12-10): kept titles fetched, the rest left out
+            assert source["wave"] == 3 and source["fetch"] is True
         elif not source.get("held"):
             assert source["wave"] in (1, 2) and source["fetch"], source_id
     assert "tanzlii" not in json.dumps(list(tz.SOURCES)).lower()  # not official; its robots.txt refuses us

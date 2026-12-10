@@ -122,3 +122,19 @@ def test_a_sources_intermediate_certificate_is_loaded_only_if_it_is_the_pinned_o
     context = client.client._transport._pool._ssl_context
     assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname
     assert polite.intermediates(None) == []
+
+
+def test_items_the_owners_list_review_left_out_never_reach_a_work_list(tmp_path, monkeypatch):
+    """Owner, 2026-12-10: only the kept titles of the banking and fintech lists are fetched."""
+    review = tmp_path / "gh-left-out.csv"
+    review.write_text(
+        'url,source,title,left_out_as,reason\nhttps://example.org/b.pdf,acts,"Rules, 2021",drop,not a rule\n'
+    )
+    c = country(tmp_path, lists_two)
+    c.left_out = (review,)
+    engine.catalogue(c, "acts", client=Client(), log=lambda m: None)
+    monkeypatch.setitem(registry.COUNTRIES, "gh", frozenset({"catalogue", "fetch"}))
+    worklist = engine.fetch_worklist(c, {"approved_by": "owner", "basis": "chat 2026-12-10"})
+    assert [i["url"] for i in worklist["items"]] == ["https://example.org/a.pdf"]
+    assert worklist["left_out"] == {"left out by the owner's list review": 1}
+    assert engine.left_out_by_review(c) == {"https://example.org/b.pdf": "drop: not a rule"}

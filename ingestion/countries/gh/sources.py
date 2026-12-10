@@ -364,7 +364,7 @@ SOURCES: dict[str, dict] = {
         "hosts": ["fic.gov.gh"],
         "file_hosts": ["fic.gov.gh"],
         "cadence": "monthly",
-        "fetch": False,
+        "fetch": True,  # owner, 2026-12-10: "Approve the keep lists for fetching" (kept titles only)
     },
     "npra": {
         "name": "National Pensions Regulatory Authority: the Acts, regulations and guidelines",
@@ -381,7 +381,7 @@ SOURCES: dict[str, dict] = {
         "hosts": ["npra.gov.gh"],
         "file_hosts": ["npra-live.s3.amazonaws.com"],
         "cadence": "monthly",
-        "fetch": False,
+        "fetch": True,  # owner, 2026-12-10: "Approve the keep lists for fetching" (kept titles only)
         "pages": {
             "act": "https://npra.gov.gh/regulations/act/",
             "regulations": "https://npra.gov.gh/regulations/regulations/",
@@ -404,7 +404,7 @@ SOURCES: dict[str, dict] = {
         "hosts": ["www.collateralregistry.gov.gh"],
         "file_hosts": ["www.collateralregistry.gov.gh"],
         "cadence": "monthly",
-        "fetch": False,
+        "fetch": True,  # owner, 2026-12-10: "Approve the keep lists for fetching" (kept titles only)
     },
     "gdpc": {
         "name": "Ghana Deposit Protection Corporation: the Ghana Deposit Protection Act, 2016 (Act 931), one file",
@@ -421,7 +421,7 @@ SOURCES: dict[str, dict] = {
         "hosts": ["www.gdpc.gov.gh"],
         "file_hosts": ["www.gdpc.gov.gh"],
         "cadence": "monthly",
-        "fetch": False,
+        "fetch": True,  # owner, 2026-12-10: "Approve the keep lists for fetching" (kept titles only)
         "seeds": [
             {
                 "url": "https://www.gdpc.gov.gh/site/img/2021-05-17-144830GHANA_DEPOSIT_PROTECTION_ACT_2016_ACT_931.pdf",
@@ -456,7 +456,7 @@ SOURCES: dict[str, dict] = {
         "hosts": ["www.csa.gov.gh"],
         "file_hosts": ["www.csa.gov.gh"],
         "cadence": "monthly",
-        "fetch": False,
+        "fetch": True,  # owner, 2026-12-10: "Approve the keep lists for fetching" (kept titles only)
         "seeds": [
             {
                 "url": "https://www.csa.gov.gh/resources/Directive_CII.pdf",

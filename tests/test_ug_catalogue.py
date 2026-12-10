@@ -763,9 +763,10 @@ def test_the_country_is_wired_to_every_source():
         assert source["wave"] in (1, 2, 3) and source["robots"] and source["terms"], source_id
         assert source["cadence"] in ("weekly", "monthly") and set(source["kinds"]) <= set(ug.TYPES), source_id
     assert "ulii" not in " ".join(ug.SOURCES)  # not official; its robots.txt refuses us
-    # wave 3 (banking and fintech, 2026-12-10) is catalogued only: fetch waits for the owner's list approval
+    # wave 3 (banking and fintech, 2026-12-10): kept titles fetched; drops and unsure titles left out
     wave_3 = {s for s, source in ug.SOURCES.items() if source["wave"] == 3}
-    assert wave_3 == {"ira", "urbra", "umra", "dpf"} and not any(ug.SOURCES[s]["fetch"] for s in wave_3)
+    assert wave_3 == {"ira", "urbra", "umra", "dpf"} and all(ug.SOURCES[s]["fetch"] for s in wave_3)
+    assert ug.COUNTRY.left_out and all(p.exists() for p in ug.COUNTRY.left_out)
     assert not any("fia.go.ug" in h for source in ug.SOURCES.values() for h in source["hosts"])
     assert (
         not ug.SOURCES["ulrc-revised-edition"]["fetch"]

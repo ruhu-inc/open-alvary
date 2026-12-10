@@ -319,7 +319,7 @@ SOURCES: dict[str, dict] = {
         "hosts": ["www.cb-umoa.org"],
         "file_hosts": ["www.cb-umoa.org"],
         "cadence": "monthly",
-        "fetch": False,  # owner's approval of the kept list first (2026-12-10)
+        "fetch": True,  # owner, 2026-12-10: "Approve the keep lists for fetching" (kept titles only)
         "delay": 3,  # the survey's recommended delay
     },
     "gabac": {
@@ -343,7 +343,7 @@ SOURCES: dict[str, dict] = {
         "hosts": ["gabac.org", "www.gabac.org"],
         "file_hosts": ["gabac.org", "www.gabac.org"],
         "cadence": "monthly",
-        "fetch": False,  # owner's approval of the kept list first (2026-12-10)
+        "fetch": True,  # owner, 2026-12-10: "Approve the keep lists for fetching" (kept titles only)
         "delay": 3,  # the survey's recommended delay
     },
 }

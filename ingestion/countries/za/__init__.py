@@ -209,7 +209,7 @@ SOURCES: dict[str, dict] = {
         "hosts": ["www.fic.gov.za"],
         "file_hosts": ["www.fic.gov.za"],
         "cadence": "monthly",
-        "fetch": False,
+        "fetch": True,  # owner, 2026-12-10: "Approve the keep lists for fetching" (kept titles only)
     },
     "ncr": {
         "name": "National Credit Regulator: the National Credit Act and its regulations, guidelines and "
@@ -231,7 +231,7 @@ SOURCES: dict[str, dict] = {
         "hosts": ["www.ncr.org.za"],
         "file_hosts": ["www.ncr.org.za"],
         "cadence": "monthly",
-        "fetch": False,
+        "fetch": True,  # owner, 2026-12-10: "Approve the keep lists for fetching" (kept titles only)
     },
 }
 
@@ -252,4 +252,7 @@ COUNTRY = catalogue_engine.Country(
     sources=SOURCES,
     readers=READERS,
     types=TYPES,
+    # The owner's review of the banking and fintech titles (2026-12-10): drops and unsure titles are
+    # never fetched; the kept titles are.
+    left_out=(Path(__file__).resolve().parents[2] / "catalogue" / "za-left-out-2026-12-10.csv",),
 )

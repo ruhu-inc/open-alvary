@@ -69,6 +69,10 @@ class Country:
     # another module already keeps that country's ledger there (Rwanda's regulators beside ingestion.rwanda,
     # whose ledger is state/rw/sync-ledger.json). Its files still go under sources/<code>/<source>/.
     state: str | None = None
+    # The owner's list reviews (ingestion/catalogue/<code>-left-out-<date>.csv: url, source, title,
+    # left_out_as, reason): an item whose address is in one is never put in a fetch work list, however
+    # often its listing is catalogued again. Removing its row is how the owner takes it back.
+    left_out: tuple[Path, ...] = ()
 
     @property
     def folder(self) -> str:
@@ -420,6 +424,18 @@ def size_limit(stated: int | None) -> int:
     return max(MAX_BYTES, min(LARGEST, int(stated * 1.25)))
 
 
+def left_out_by_review(country: Country) -> dict[str, str]:
+    """The addresses the owner's list reviews left out, with how and why (`left_out_as: reason`)."""
+    import csv
+
+    left: dict[str, str] = {}
+    for path in country.left_out:
+        with open(path, newline="", encoding="utf-8") as f:
+            for row in csv.DictReader(f):
+                left[row["url"]] = f"{row['left_out_as']}: {row['reason']}"
+    return left
+
+
 def _changed_since_fetch(record: dict) -> bool:
     fetched = record.get("last_fetched") or ""
     return any(
@@ -448,13 +464,16 @@ def fetch_worklist(
             raise ValueError(f"{source_id} is held: {country.sources[source_id]['held']}")
     chosen = sources or [s for s, m in country.sources.items() if m.get("fetch") and not m.get("held")]
     ledger = country.ledger()
+    reviewed = left_out_by_review(country)
     items, left_out = [], {}
     for item_id, record in sorted(ledger.data["items"].items()):
         if record.get("source") not in chosen:
             continue
         stored = bool(record.get("stored"))
         reason = (
-            "refused"
+            "left out by the owner's list review"
+            if record.get("url") in reviewed
+            else "refused"
             if record.get("refused")
             else "no longer listed"
             if record.get("gone")
