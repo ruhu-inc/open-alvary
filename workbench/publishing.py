@@ -19,6 +19,7 @@ from fastapi import FastAPI, Request
 
 from workbench import auth
 from workbench.privileged import fresh, refuse
+from workbench.store import run_is_live
 
 READERS = {"approver", "admin"}  # who sees the Publishing page
 RUNNER = "admin"  # who may ask for a run now (with a passkey check)
@@ -370,7 +371,9 @@ def install(app: FastAPI, store, library, state, relying) -> None:
                 }
             )
         recent = runs()
-        waiting = next((r for r in recent if r["status"] in ("requested", "running")), None)
+        at = datetime.now(UTC)
+        live = {r["id"] for r in store.publication_runs(10) if run_is_live(r, at)}
+        waiting = next((r for r in recent if r["id"] in live), None)
         return {
             "schedule": schedule(),
             "configured": job() is not None,
@@ -389,7 +392,7 @@ def install(app: FastAPI, store, library, state, relying) -> None:
             refuse(
                 503, "publishing_off", "No publish job is set up for this workbench: the deployment sets it."
             )
-        if any(r["status"] in ("requested", "running") for r in store.publication_runs(5)):
+        if any(run_is_live(r, datetime.now(UTC)) for r in store.publication_runs(5)):
             refuse(
                 409,
                 "run_waiting",

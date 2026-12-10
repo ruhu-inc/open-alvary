@@ -228,3 +228,61 @@ console.log(JSON.stringify(out));
         f"NG: nothing new published (no country decision); 1 public text {links}: ng-rules-2013 (en) ({why})"
     )
     assert said["none"] == "NG: 2 documents' details public, 1 text published"
+
+
+def _running(store, started):
+    from sqlalchemy import insert
+
+    from workbench.store import publication_run
+
+    with store.engine.begin() as db:
+        return db.execute(
+            insert(publication_run).values(
+                requested_at=started,
+                trigger="manual",
+                requested_by="boss@example.org",
+                status="running",
+                started_at=started,
+                summary={},
+            )
+        ).inserted_primary_key[0]
+
+
+def test_a_run_the_time_limit_stopped_no_longer_holds_publish_now(bench, monkeypatch):
+    # The job's time limit ended the run of 10 December 2026 before it wrote its end: it stayed "running", and
+    # Publish now refused for five runs. A run running longer than the limit no longer counts as running.
+    store, app = bench
+    started = []
+    monkeypatch.setattr(publishing, "start_job", started.append)
+    monkeypatch.setenv("ALVARY_PUBLISH_JOB", JOB)
+    boss = with_passkey(app, store, "boss@example.org")
+    _running(store, datetime.now(UTC) - timedelta(hours=1))
+    assert boss.get("/api/publishing").json()["waiting"]["status"] == "running"
+    assert boss.post("/api/publishing/run").json()["code"] == "run_waiting" and started == []
+    with store.engine.begin() as db:
+        db.exec_driver_sql("DELETE FROM publication_run")
+    _running(store, datetime.now(UTC) - publishing_limit() - timedelta(minutes=1))
+    assert boss.get("/api/publishing").json()["waiting"] is None
+    assert boss.post("/api/publishing/run").status_code == 200 and started == [JOB]
+
+
+def test_the_next_run_records_a_stopped_one_as_failed(bench):
+    from operations import publish
+    from workbench.store import STOPPED_RUN
+
+    store, _ = bench
+    stopped = _running(store, datetime.now(UTC) - publishing_limit() - timedelta(minutes=1))
+    # Another task's run, still within the limit, stays running.
+    going = _running(store, datetime.now(UTC) - timedelta(minutes=5))
+    number, trigger, _ = publish.PublicationLog(store.engine).start()
+    runs = {r["id"]: r for r in store.publication_runs()}
+    assert (runs[stopped]["status"], runs[stopped]["error"]) == ("failed", STOPPED_RUN)
+    assert runs[stopped]["finished_at"] is not None
+    assert runs[going]["status"] == "running"
+    assert trigger == "schedule" and runs[number]["status"] == "running"
+
+
+def publishing_limit():
+    from workbench.store import PUBLISH_TIME_LIMIT
+
+    return PUBLISH_TIME_LIMIT

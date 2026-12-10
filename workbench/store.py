@@ -365,6 +365,27 @@ publication_run = Table(
     Column("summary", JSON, nullable=False),  # per jurisdiction: decisions and what was done
     Column("error", Text),
 )
+# The publish job's time limit (deployment/gcp-terraform/env/publish.tf, its task timeout): a run still "running"
+# longer than this was stopped by it, or its task lost, and never wrote its end. It no longer counts as running
+# (workbench.publishing), and the next run records it as stopped (operations.publish.PublicationLog.start).
+PUBLISH_TIME_LIMIT = timedelta(hours=3)
+STOPPED_RUN = "Stopped before it finished: the publish job's time limit ended it, or its task was lost."
+
+
+def run_is_live(run: dict, at: datetime) -> bool:
+    """Whether a run is asked for or still running: one "running" past PUBLISH_TIME_LIMIT is not."""
+    if run["status"] == "requested":
+        return True
+    if run["status"] != "running":
+        return False
+    started = run.get("started_at")
+    if started is None:
+        return True
+    if started.tzinfo is None:  # SQLite keeps no zone
+        started = started.replace(tzinfo=UTC)
+    return at - started < PUBLISH_TIME_LIMIT
+
+
 publication_status = Table(
     "publication_status",
     metadata,

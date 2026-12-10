@@ -99,8 +99,8 @@ from schema.models import (
 from workbench import content
 from workbench.content import Library
 from workbench.review import Review
+from workbench.store import PUBLISH_TIME_LIMIT, STOPPED_RUN, publication_run, publication_status
 from workbench.store import Store as ReviewStore
-from workbench.store import publication_run, publication_status
 
 DECISIONS = Path(__file__).resolve().parents[1] / "ingestion" / "decisions"
 DEFAULT_BASIS = (
@@ -1772,6 +1772,13 @@ class PublicationLog:
         since are covered by it), else starts a scheduled one: (run, trigger, who asked)."""
         now = datetime.now(UTC)
         with self.engine.begin() as db:
+            # A run still "running" past the job's time limit was stopped and never wrote its end: record it.
+            db.execute(
+                update(publication_run)
+                .where(publication_run.c.status == "running")
+                .where(publication_run.c.started_at < now - PUBLISH_TIME_LIMIT)
+                .values(status="failed", finished_at=now, error=STOPPED_RUN)
+            )
             asked = db.execute(
                 select(publication_run)
                 .where(publication_run.c.status == "requested")
