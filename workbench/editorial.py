@@ -7,8 +7,10 @@ Events: proposed from the work's text as it now stands, by the patterns operatio
 published text, or added by hand. The editor gives the type, the scope (the whole work or chosen
 provisions), the date and its precision or a condition, the evidence (the provision that says so and
 its words) and the affected work, which defaults to this one. A reviewer may propose and edit; an
-approver marks an event reviewed, which records who and when, or rejects it. The reviewed events export
-as an operations.events EventFile for ``python -m operations.events publish``.
+approver marks an event reviewed, which records who and when, or rejects it, in its approval pass
+(owner, 2026-12-10: Review → Approval; an approver-only account included, which needs no claim for
+it). The reviewed events export as an operations.events EventFile for
+``python -m operations.events publish``.
 
 Instructions: an amending work's consolidation instructions for the work it amends
 (workbench.consolidation): operation, target locator, units or words, effective date, and the amending
@@ -336,13 +338,16 @@ def install(app: FastAPI, store, library, review) -> None:
         except KeyError as error:
             raise HTTPException(404, "No such document") from error
 
-    def claimed(request: Request, act: dict, act_id: str, who: dict) -> None:
+    def claimed(
+        request: Request, act: dict, act_id: str, who: dict, *, approver_action: bool = False
+    ) -> None:
         """One agent per work at a time, as for the rest of its review: an agent needs the work's claim to
         propose or record its events and changes; a person takes it implicitly. Events and changes are not
-        part of the approval, so an approved document does not refuse them (as for a status)."""
+        part of the approval, so an approved document does not refuse them (as for a status). An approver's
+        review or rejection of a proposal needs no claim: it is made in the approval pass."""
         with store.engine.begin() as db:
             claims.guard(db, act, who, token=request.headers.get("X-Claim-Token"), write=True,
-                         act_id=act_id, approved_act_ids=[])  # fmt: skip
+                         act_id=act_id, approved_act_ids=[], approver_action=approver_action)  # fmt: skip
 
     def text_of(act: dict) -> publication.Text:
         """The work's text as it now stands: what proposals are read from and provisions picked in."""
@@ -455,9 +460,12 @@ def install(app: FastAPI, store, library, review) -> None:
             raise HTTPException(422, "event_id must be evt_ followed by a UUID")
         head = head_of(store.legal_events_touching(work), "event_id", event_id)
         # Agents propose (status research finds the changes); reviewing, rejecting and changing a reviewed
-        # event stay with approvers (CPR-02, EDT-04; plan review 2026-12-06, D-D).
+        # event stay with approvers (CPR-02, EDT-04; plan review 2026-12-06, D-D), who decide proposals in
+        # their approval pass (owner, 2026-12-10: Review → Approval). An agent account holds only the
+        # reviewer role, so approvers are never agents (owner, 2026-12-10: approve accounts stay non-agent).
         if who["operator"].get("agent") and (status != "proposed" or (head and head["status"] != "proposed")):
             raise HTTPException(403, AGENT_EVENT_REFUSED)
+        deciding = status in {"reviewed", "rejected"} and "approver" in who["operator"]["roles"]
         # A reviewed event is not edited: what publishing read stays as it was; a correction is a new event
         # that supersedes it, or a rejection (operations.events; correctness review, 2026-12-06).
         if head and head["status"] == "reviewed" and status != "rejected":
@@ -490,7 +498,7 @@ def install(app: FastAPI, store, library, review) -> None:
             raise HTTPException(422, problems(error)) from error
         except ValueError as error:
             raise HTTPException(422, str(error)) from error
-        claimed(request, act, act_id, who)
+        claimed(request, act, act_id, who, approver_action=deciding)
         try:
             revision = store.save_legal_event(
                 event_id,

@@ -6,9 +6,10 @@ an approved law's Details and took its text down at the next publishing run unti
 is a record of its own, revised like the rest of the workbench:
 
 - anyone with the reviewer role proposes a status (agent accounts included: status research is theirs);
-- another account checks it, confirming it unchanged; a status that says the law has ceased (repealed,
-  expired, superseded, struck down, lapsed, withdrawn) or is suspended is checked by an approver (CPR-02,
-  EDT-04; plan review D-D);
+- another account checks it, confirming it unchanged: a reviewer, or an approver in its approval pass (an
+  approver-only account included, which needs no claim for it; owner, 2026-12-10: Review → Approval, no
+  separate status pass); a status that says the law has ceased (repealed, expired, superseded, struck down, lapsed,
+  withdrawn) or is suspended is checked by an approver (CPR-02, EDT-04; plan review D-D);
 - a check needs the day it was checked and either a legal status other than "Not yet checked" or a note.
 
 The work's Details keep a copy of the status they were confirmed with, taken from the latest checked status
@@ -26,7 +27,8 @@ from workbench import auth, claims, record_view
 from workbench.store import Conflict
 
 STATUS_KEYS = ("status.legal", "status.as_of", "status.note")
-STATES = {"proposed": "reviewer", "checked": "reviewer", "rejected": "approver"}
+# Each state and the roles that may record it (any one of them).
+STATES = {"proposed": ("reviewer",), "checked": ("reviewer", "approver"), "rejected": ("approver",)}
 # A status that says the law no longer applies (or is suspended) is checked by an approver.
 CEASED = frozenset({"repealed", "expired", "superseded", "struck_down", "lapsed", "withdrawn", "suspended"})
 NOTE_LIMIT = 4000
@@ -149,7 +151,9 @@ def install(app: FastAPI, store, library, review, leads=None) -> None:
         state = body.get("status")
         if state not in STATES:
             raise HTTPException(422, "status must be proposed, checked or rejected")
-        who = auth.current(request, store, write=True, role=STATES[state])
+        who = auth.current(request, store, write=True)
+        if not set(STATES[state]) & set(who["operator"]["roles"]):
+            raise HTTPException(403, f"This needs the {' or '.join(STATES[state])} role")
         act = document(act_id)
         work = review.details_key(act)
         history = store.status_revisions(work)
@@ -181,9 +185,11 @@ def install(app: FastAPI, store, library, review, leads=None) -> None:
                 raise HTTPException(422, "A checked status has the day it was checked and a status or a note")
         with store.engine.begin() as db:
             # One agent per work at a time, as for the rest of the work's review; a status is not part of
-            # the approval, so an approved document does not refuse it.
+            # the approval, so an approved document does not refuse it. An approver's check or rejection
+            # needs no claim: it is made in the approval pass, as the approval is.
             claims.guard(db, act, who, token=request.headers.get("X-Claim-Token"), write=True,
-                         act_id=act_id, approved_act_ids=[])  # fmt: skip
+                         act_id=act_id, approved_act_ids=[],
+                         approver_action=state != "proposed" and "approver" in who["operator"]["roles"])  # fmt: skip
         try:
             revision = store.save_status(
                 work,

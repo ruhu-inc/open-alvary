@@ -9,7 +9,7 @@ import pytest
 from test_editorial import reading
 from test_workbench import ACT, signed_in
 
-from workbench import content, review, status
+from workbench import claims, content, review, status
 from workbench.store import Store, connect
 
 
@@ -193,3 +193,82 @@ def test_the_preview_shows_the_checked_status_without_touching_what_an_approval_
     assert preview["view"]["values"]["status.legal"] == "in_force"
     assert preview["view"]["values"]["status.note"] == IN_FORCE["note"]
     assert store.latest_details(ACT) == before  # nothing written to the Details
+
+
+# --- Review → Approval (owner, 2026-12-10): the approver confirms the status in its approval pass ---------
+
+
+def approver_only(world, email="approve-agent@example.org"):
+    """An approver-only account, as an approval tool's (``--roles approver``; an agent account holds only the
+    reviewer role)."""
+    store, _ = world
+    store.add_operator(email, "Approve agent", {"approver"})
+    return signed_in(world, email)
+
+
+def test_an_approver_only_account_confirms_in_force_and_ceased_proposals_and_rejects_one(world, monkeypatch):
+    """An approver-only account confirms another account's proposals, a repeal and a supersession included, and
+    rejects one, on a work nobody holds (the proposals' claim since released): no claim is taken, and each
+    save is logged."""
+    monkeypatch.setenv("ALVARY_REVIEW_CLAIMS", "enforce")
+    store, _ = world
+    approver = approver_only(world)
+    work = approver.get(f"/api/documents/{ACT}/status").json()["work"]
+
+    def propose(expected, values):
+        store.save_status(work, expected, "agent@example.org", act_id=ACT, status="proposed", comment="",
+                          **status.status_values(values))  # fmt: skip
+
+    propose(0, IN_FORCE)
+    done = save(approver, "checked", 1, **IN_FORCE)
+    assert done.status_code == 200, done.text
+    for n, legal in enumerate(("repealed", "superseded")):
+        values = {"legal_status": legal, "as_of": "2026-12-10", "note": f"{legal.title()} by s. 9 of X Act."}
+        propose(2 + 2 * n, values)
+        assert save(approver, "checked", 3 + 2 * n, **values).status_code == 200, legal
+    propose(6, IN_FORCE)
+    assert save(approver, "rejected", 7).status_code == 200
+    shown = approver.get(f"/api/documents/{ACT}/status").json()
+    assert shown["latest"]["status"] == "rejected" and shown["checked"]["legal_status"] == "superseded"
+    assert shown["checked"]["author"] == "approve-agent@example.org"
+    without = [e for e in store.events() if e["action"] == "saved_without_claim"]
+    assert len(without) == 4 and {e["actor"] for e in without} == {"approve-agent@example.org"}
+    assert claims.list_claims(store) == []  # the work stays free for whoever claims it next
+
+
+def test_an_approver_only_account_never_proposes_nor_confirms_its_own_proposal(world):
+    store, _ = world
+    approver = approver_only(world)
+    refused = save(approver, "proposed", 0, **IN_FORCE)
+    assert refused.status_code == 403 and "reviewer role" in refused.json()["message"]
+    work = approver.get(f"/api/documents/{ACT}/status").json()["work"]
+    # A proposal in its own name (an account whose roles changed since): never checked by it.
+    store.save_status(work, 0, "approve-agent@example.org", act_id=ACT, status="proposed", comment="",
+                      **status.status_values(IN_FORCE))  # fmt: skip
+    own = save(approver, "checked", 1, **IN_FORCE)
+    assert own.status_code == 403 and "other than the one that proposed" in own.json()["message"]
+
+
+def test_a_reviewer_only_agent_still_needs_its_claim_and_a_reviewer_still_checks(world, monkeypatch):
+    """Unchanged: a reviewer-only agent proposes only under the work's claim; a reviewer may still check a
+    proposal that does not say the law has ceased; approver checks pass a claim another account holds."""
+    monkeypatch.setenv("ALVARY_REVIEW_CLAIMS", "enforce")
+    store, _ = world
+    agent = signed_in(world, "agent@example.org")
+    assert save(agent, "proposed", 0, **IN_FORCE).status_code == 409  # no claim
+    work = agent.get(f"/api/documents/{ACT}/status").json()["work"]
+    claim = agent.post(f"/api/claims/{work}", json={"task": "status", "label": "status-1"})
+    assert claim.status_code == 200, claim.text
+    agent.headers["X-Claim-Token"] = claim.json()["token"]
+    assert save(agent, "proposed", 0, **IN_FORCE).status_code == 200
+    approver = approver_only(world)
+    assert save(approver, "checked", 1, **IN_FORCE).status_code == 200  # over the agent's claim, logged
+    assert any(e["action"] == "saved_over_claim" for e in store.events())
+
+
+def test_an_approval_tool_s_account_is_approver_only_and_never_an_agent(world):
+    """Owner, 2026-12-10, (a): the approve-… accounts stay plain approver-only accounts (12-hour sessions);
+    an agent account holds only the reviewer role."""
+    store, _ = world
+    with pytest.raises(ValueError, match="only the reviewer role"):
+        store.add_operator("approve-agent@example.org", "Approve agent", {"approver"}, agent=True)

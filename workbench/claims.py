@@ -888,8 +888,14 @@ def guard(
     act_id: str | None = None,
     approved_act_ids: list[str] | set[str] | None = None,
     covering: Callable[[str], bool] | None = None,
+    approver_action: bool = False,
 ) -> dict | None:
     """Run inside the save transaction (after payload validation).
+
+    ``approver_action`` marks an approver's decision on another account's proposal (a status checked or
+    rejected, a change reviewed or rejected): an account with ``approver`` or ``admin`` makes it on a work
+    nobody holds without a claim, logged as ``saved_without_claim``, as an approval needs none (owner,
+    2026-12-10: Review → Approval, the approver confirming status and changes in its approval pass).
 
     1. Enforces ALVARY_REVIEW_APPROVED_GUARD when approved_act_ids or act_id is supplied.
     2. Enforces ALVARY_REVIEW_CLAIMS (off / warn / enforce):
@@ -1047,6 +1053,22 @@ def guard(
         )
 
     # 3. Free, or lapsed with no matching token.
+    if approver_action and is_privileged:
+        # An approver's decision in its approval pass takes no claim (approver-only accounts cannot hold
+        # one), and leaves the work free for whoever claims it next.
+        _audit_op(
+            db,
+            account,
+            "saved_without_claim",
+            {"work_id": work_id, "act_id": effective_act_id, "reason": "approver_action"},
+        )
+        return {
+            "work_id": work_id,
+            "account": account,
+            "label": None,
+            "task": None,
+            "saved_without_claim": True,
+        }
     if is_agent:
         return refuse_or_warn(409, MSG_AGENT_NEEDS_CLAIM, "agent_no_claim", "claim_required")
     if not write:

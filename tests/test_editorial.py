@@ -560,3 +560,44 @@ def test_an_approver_reviews_a_proposed_change_as_listed(world):
         after["status"] == "reviewed"
         and after["event"]["change"]["in_texts"] == item["event"]["change"]["in_texts"]
     )
+
+
+def test_an_approver_only_account_reviews_and_rejects_another_account_s_proposals_without_a_claim(
+    world, monkeypatch
+):
+    """Review → Approval (owner, 2026-12-10): in its approval pass an approver-only account reviews or rejects
+    the events and changes another account proposed, on a work nobody holds, without a claim (each save
+    logged); never one it proposed; a reviewer-only agent still only proposes."""
+    monkeypatch.setenv("ALVARY_REVIEW_CLAIMS", "enforce")
+    store, _ = world
+    store.add_operator("agent@example.org", "Agent", {"reviewer"}, agent=True)
+    store.add_operator("approve-agent@example.org", "Approve agent", {"approver"})
+    agent = signed_in(world, "agent@example.org")
+    work = listed(agent)["work"]
+    claim = agent.post(f"/api/claims/{work}", json={"task": "status", "label": "status-1"})
+    agent.headers["X-Claim-Token"] = claim.json()["token"]
+    commenced = save_event(agent, {"type": "commenced", "date_from": "2024-06-12"}).json()["event_id"]
+    assert batch(agent, [{"effect": "substituted", "provisions": ["sec_1"]}]).status_code == 200
+    other = save_event(agent, {"type": "commenced", "date_from": "2024-07-01"}).json()["event_id"]
+    refused = save_event(agent, {"type": "commenced", "date_from": "2024-06-12"}, "reviewed", 1, commenced)
+    assert refused.status_code == 403  # a reviewer-only agent never reviews
+    assert agent.post(f"/api/claims/{work}/release", json={"outcome": "done"}).status_code == 200
+
+    approver = signed_in(world, "approve-agent@example.org")
+    assert save_event(approver, {"type": "commenced", "date_from": "2024-06-13"}).status_code == 403
+    events = {e["event_id"]: e for e in listed(approver)["events"]}
+    reviewed = save_event(approver, events[commenced]["event"], "reviewed", 1, commenced)
+    assert reviewed.status_code == 200, reviewed.text
+    change = next(e for e in events.values() if (e["event"].get("change") or {}).get("effect"))
+    assert save_event(approver, change["event"], "rejected", 1, change["event_id"]).status_code == 200
+    # A proposal in its own name (an account whose roles changed since) is never reviewed by it.
+    head = events[other]
+    store.save_legal_event(other, 1, "approve-agent@example.org", work=head["recorded_on"], act_id=ACT,
+                           affected_work=head["event"]["affected_work"], event=head["event"],
+                           status="proposed", proposed_from=None, comment="")  # fmt: skip
+    own = save_event(approver, head["event"], "reviewed", 2, other)
+    assert own.status_code == 403 and "other than" in own.json()["message"]
+    after = {e["event_id"]: e["status"] for e in listed(approver)["events"]}
+    assert after[commenced] == "reviewed" and after[change["event_id"]] == "rejected"
+    without = [e for e in store.events() if e["action"] == "saved_without_claim"]
+    assert {e["actor"] for e in without} == {"approve-agent@example.org"} and len(without) == 2

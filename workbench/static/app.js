@@ -2189,7 +2189,10 @@ function statusPanel(actId, lead, canEdit, hasChanges = false) {
       draw();
     };
     const mine = latest && app.me && latest.author === app.me.email;
-    const canCheck = canEdit && latest && latest.status === "proposed" && !mine;
+    // An approver confirms or rejects another account's proposal in its approval pass, approver-only
+    // accounts included (owner, 2026-12-10: Review → Approval); proposing and editing stay with reviewers.
+    const isApprover = app.me.roles.includes("approver");
+    const canCheck = (canEdit || isApprover) && latest && latest.status === "proposed" && !mine;
     const ceased = data.ceased.includes(legal.value);
     const lines = [];
     lines.push(el("p", {}, el("strong", { text: "Checked: " }), checked
@@ -2211,10 +2214,10 @@ function statusPanel(actId, lead, canEdit, hasChanges = false) {
           el("label", { class: "editor-field" }, el("span", { class: "editor-label", text: hasChanges ? "No further changes found, as of (optional)" : "No later law changes it, as of (optional)" }), none)),
         el("label", { class: "editor-field" }, el("span", { class: "editor-label", text: "Status note" }), note, count),
         el("label", { class: "editor-field" }, el("span", { class: "editor-label", text: "Evidence: the address that says so (optional)" }), url),
-        canEdit ? el("p", { class: "editor-actions" },
-          el("button", { text: latest && latest.status === "proposed" && mine ? "Save the proposal again" : "Propose this status", on: { click: () => send("proposed") } }),
+        canEdit || canCheck ? el("p", { class: "editor-actions" },
+          canEdit ? el("button", { text: latest && latest.status === "proposed" && mine ? "Save the proposal again" : "Propose this status", on: { click: () => send("proposed") } }) : null,
           canCheck ? el("button", { class: "primary", text: "Confirm as checked", title: ceased ? "A status saying the law has ceased is checked by an approver" : "Confirms the proposal exactly as it stands, in your name", on: { click: () => (unchanged() ? send("checked") : toast("You changed it: propose it again, and another account checks it")) } }) : null,
-          canCheck && app.me.roles.includes("approver") ? el("button", { class: "danger", text: "Reject the proposal", on: { click: () => send("rejected") } }) : null) : null,
+          canCheck && isApprover ? el("button", { class: "danger", text: "Reject the proposal", on: { click: () => send("rejected") } }) : null) : null,
         el("p", { class: "muted small", text: `Kept apart from the Details: saving the status never takes an approved text down. ${data.details_copy["status.legal"] ? `The Details keep the status they were confirmed with (${label(data.details_copy["status.legal"])}), for their approval.` : "Once checked, it is copied into the Details when they are next confirmed."} Publishing takes the checked status.` })),
       el("span"));
   };
