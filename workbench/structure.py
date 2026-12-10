@@ -5,7 +5,9 @@ structure rules for the document's jurisdiction and type (RULES):
 
   ng-federal-act-1   Nigerian federal Acts and constitutional alterations: contents, preamble,
                      parts and chapters, sections, subsections, paragraphs, sub-paragraphs,
-                     definitions, schedules and the Clerk's certificates after them
+                     definitions, schedules and the Clerk's certificates after them; a section's
+                     number printed without its period where it comes next ("148—(1)", "2 The …");
+                     the Constitution's "We the People …" opening its preamble
   eac-act-1          Acts of the East African Community: Nigeria's rules, with the Community's
                      long title ("An Act of the Community to …"), the Act's title on its cover,
                      lettered parts in schedules ("PART A—PROHIBITED GOODS") and a schedule's line
@@ -249,6 +251,15 @@ DOTTED_ROMAN = re.compile(r"^(x{0,3}(?:ix|iv|v?i{0,3}))\.(?=\s|$)")
 LETTERED_PART = re.compile(r"^([A-Z])\.\s+(\S.*)$", re.S)
 # "1) A person who …": a provision under a lettered heading (Drafting.lettered_parts), never elsewhere.
 PAREN_SECTION = re.compile(r"^(\d{1,3}[A-Z]{0,2})\)(?=\s)\s*(?:(\((\d{1,3}[A-Z]?)\))(?=\s|$))?")
+# A section's number printed without its period (Drafting.bare_numbers), as some Nigerian compilations print every
+# section ("1 (1) There is established …", "2 The Commission …", "38 (1). No persons …") or a few ("148—(1) …",
+# "102 A House of Assembly …"): a dash and its first subsection, a first subsection, or a word in capitals follow
+# it, never a tab (a table's row) and never nothing (a page number). It opens a section only where it is the one
+# expected next (ActBuilder.bare_section).
+BARE_SECTION = re.compile(
+    r"^(\d{1,3}[A-Z]{0,2})(?=[—–]\s*\(\d|[ ]+\(\d{1,3}[A-Z]?\)\.?\s|[ ]+[A-Z])"
+    r"\s*(?:[—–]\s*)?(?:(\((\d{1,3}[A-Z]?)\))\.?(?=\s|$))?"
+)
 # A line that opens with a printed number of any common style: "1.", "1)", "(1)", "(a)", "1.1", "A.", "i.".
 PRINTED_NUMBER = re.compile(r"^(?:\d{1,3}(?:\.\d{1,3})*[.)]?|\(\w{1,4}\)|[A-Z]\.|[ivx]{1,4}\.)(?=\s|[—–])")
 PART = re.compile(r"^PART\s+([IVXLC]+|\d+)\b\s*[—–:.-]?\s*(.*)$", re.S)
@@ -281,6 +292,12 @@ CONTENTS = re.compile(
     r"^(?:arrange?ment\s+of\s+(?:sections|clauses|articles|paragraphs)|table\s+of\s+contents)\b", re.I
 )
 PREAMBLE = re.compile(r"^(?:a\s+bill\b|an?\s+act\s+(?:to|for)\b|(?:be\s+it\s+)?enacted\b)", re.I)
+# The Constitution's preamble, "We the People of the Federal Republic of Nigeria :", whose next paragraph ends with
+# its enacting words ("… DO HEREBY MAKE, ENACT AND GIVE TO OURSELVES the following Constitution :"): without it,
+# the contents ran on into the body and took CHAPTER I as theirs (ng-constitution-1999).
+NG_PREAMBLE = re.compile(
+    r"^(?:a\s+bill\b|an?\s+act\s+(?:to|for)\b|(?:be\s+it\s+)?enacted\b|we\s+the\s+people\b)", re.I
+)
 MEMORANDUM = re.compile(r"^explanatory\s+memorandum\b", re.I)
 CERTIFICATE = re.compile(r"^I,?\s+certify\b", re.I)
 # A quoted term, then (perhaps after a few words: "for the time being") what it means.
@@ -370,6 +387,9 @@ class Drafting:
     lettered_parts: bool = False
     # Items numbered "i.", "ii." as well as "(i)", "(ii)" (the same directive's lists under "(d)").
     dotted_romans: bool = False
+    # A section's number printed without its period opens that section where it is the one expected next and
+    # its line is not indented (BARE_SECTION): calibrated on Nigeria's federal Acts only.
+    bare_numbers: bool = False
 
 
 # An Act's title as printed above its long title or on the gazette's cover: "THE DATA PROTECTION ACT",
@@ -385,7 +405,7 @@ DEFINITIONS = re.compile(
     r"(?:\s+(?:[^\s.;:]+\s+){0,5}?(?:means?|includes?|has|shall\s+have|refers)\b"
     r"|[^;]{0,120}?\bin\s+(?:relation\s+to|respect\s+of)\b[^;]{0,200}?(?:\b(?:means?|includes?)\b|[—–]$))"
 )
-NG = Drafting(quotations=True)
+NG = Drafting(quotations=True, preamble=NG_PREAMBLE, bare_numbers=True)
 EAC = Drafting(
     preamble=re.compile(
         r"^(?:a\s+bill\b|an?\s+act\s+(?:of\s+the\s+community\s+)?(?:to|for)\b|(?:be\s+it\s+)?enacted\b)", re.I
@@ -1104,7 +1124,8 @@ class ActBuilder(Builder):
         (a quoted definition's own "…" inside it does not end it). A section numbered next after the amending law's
         last ends it where no closing mark was printed. False for a line that is not quoted."""
         text, introduced, self.introduced = leaf.text, self.introduced, None
-        found = self.drafting.section.match(text)
+        bare = self.drafting.bare_numbers and not self.unit(leaf).get("level")
+        found = self.drafting.section.match(text) or (BARE_SECTION.match(text) if bare else None)
         number = int(re.match(r"\d+", found.group(1)).group(0)) if found else None
         follows = number is not None and bool(self.last_section) and number == self.last_section[0] + 1
         if follows and self.quotation is not None and self.quoted_last is not None:
@@ -1550,6 +1571,10 @@ class ActBuilder(Builder):
         section = self.drafting.section.match(text)
         if section is None and self.drafting.lettered_parts and self.lettered_restart():
             section = PAREN_SECTION.match(text)  # "1)" under "B. Application for Licence"
+        if section is None and level in (None, 0) and not in_schedule:
+            section = self.bare_section(text)  # "148—(1) …", "262 The National Committee …"
+        elif section is not None and isinstance(level, int) and level >= 1 and not in_schedule:
+            self.indented_section(leaf, section)
         decimal = None if section or level not in (None, 0) else self.decimal(text)
         words, at = None, 0  # a margin note the reading kept before the number, and where the number is
         if (
@@ -1662,6 +1687,35 @@ class ActBuilder(Builder):
         else:
             follows = len(new) == len(last) + 1 and new[:-1] == last and new[-1] == 1
         return (None, found) if follows else (None, None)
+
+    def bare_section(self, text: str) -> re.Match | None:
+        """The section a number printed without its period opens (BARE_SECTION), where the family prints such
+        numbers and the number is the one expected next: a few after the last section (the reading may lose
+        some), or 1 before any. A figure opening a line of words ("25 per cent …", "2007 ACT NO. 29") is none."""
+        if not self.drafting.bare_numbers or self.region != "body":
+            return None
+        found = BARE_SECTION.match(text)
+        if not found:
+            return None
+        value, last = int(re.match(r"\d+", found.group(1)).group(0)), self.last_section
+        return found if (0 < value - last[0] <= AHEAD if last else value == 1) else None
+
+    def indented_section(self, leaf: Leaf, section: re.Match) -> None:
+        """Warn of a section's number on an indented line where it is the next section and the contents list it:
+        the reviewer's level decides, so it is read within the section before (an amending law's quoted
+        section is printed so), but an indent set by mistake loses the section ("122.—(1)" at level 1)."""
+        value, last = int(re.match(r"\d+", section.group(1)).group(0)), self.last_section
+        if not (last and value == last[0] + 1):
+            return
+        target = f"sec_{section.group(1)}"
+        if any(node.kind == "contents_entry" and node.target == target for node in self.root.walk()):
+            self.issue(
+                "warning",
+                "section_indented",
+                leaf,
+                f"“{leaf.text[:24]}…” is indented, so it is read within section {last[1].rstrip('.)')}: "
+                f"if it opens section {section.group(1)}, set its indent to none",
+            )
 
     def open_item(self, label: str, leaf: Leaf, in_schedule: bool) -> Node:
         """An item below a decimal provision, nested as the text first prints them: Nig.CARs number

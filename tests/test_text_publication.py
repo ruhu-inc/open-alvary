@@ -867,7 +867,8 @@ def test_a_contents_line_printed_over_two_lines_is_not_an_article():
 def test_contents_the_text_does_not_match_block_approval():
     listed = [para(f"{n}. Heading {n}.", kind="list_item") for n in range(1, 11)]
     body = [para(f"{n}. Words of section {n}.") for n in range(1, 8)]
-    body += [para(f"{n} (1) Words of a section whose number lost its full stop.") for n in range(8, 11)]
+    # A number in a column of its own, as a table's row prints it, is none these rules read.
+    body += [para(f"{n}\t(1) Words of a section whose number is printed in a column.") for n in range(8, 11)]
     _, result = build([[head("ARRANGEMENT OF SECTIONS"), *listed, para("AN ACT TO PROVIDE"), *body]])
     assert [i.code for i in result.errors] == ["contents_mostly_unmatched"]
     assert result.errors[0].message.startswith("3 of the 10 contents entries have no provision")
@@ -954,3 +955,105 @@ def test_the_kind_a_reviewer_confirms_chooses_the_structure_rules():
     assert structure.rules_key(given(act, "order")) == ("ng", "order")
     rwanda = {"id": "rw-x-1", "jurisdiction": "rw", "type": "law"}
     assert structure.rules_key(given(rwanda, "regulations")) == ("rw", "regulations")  # its own name
+
+
+def test_section_numbers_printed_without_their_period():
+    # The Investments and Securities Act, 2007 prints every section so ("1 (1) …", "2 The …", "38 (1). No …"), and the
+    # Nigeria Tax Act, 2025, the Constitution and the Child's Rights Act a few ("148—(1) …", "102 A House …"). A figure
+    # opening a line of words is no section: "2007 ACT NO. 29" before the body, "25 per cent", a table's "4\tHead".
+    text, result = build(
+        [
+            [
+                head("THE INVESTMENTS AND SECURITIES ACT, 2007"),
+                head("Arrangement of sections"),
+                para("1. Establishment of the Commission.", kind="list_item"),
+                para("2. Head office.", kind="list_item"),
+                para("3. Composition of the Board.", kind="list_item"),
+                para("4. Duties of the Board.", kind="list_item"),
+                head("2007 ACT NO. 29"),
+                para("An Act to Repeal the Investments and Securities Act 1999."),
+                para("ENACTED by the National Assembly of the Federal Republic of Nigeria-"),
+                head("PART I: ESTABLISHMENT OF THE COMMISSION"),
+                para("1 (1) There is established a body known as the Securities and Exchange Commission."),
+                para("(2) The Commission shall be a body corporate with perpetual succession."),
+                para("2 The Commission shall have its head office in the Federal Capital Territory."),
+                para("25 per cent of its funds shall be kept in a reserve."),
+                para("3—(1) There shall be for the Commission a Board which shall consist of-"),
+                para("(a) a part-time Chairman;", kind="list_item"),
+                para("4 (1). The Board shall be responsible for the administration of the Commission."),
+                para("12 The Board may make rules."),
+            ]
+        ]
+    )
+    nodes = by_locator(result)
+    assert [n.locator for n in result.nodes if n.kind == "section"] == ["sec_1", "sec_2", "sec_3", "sec_4"]
+    assert "sec_1__subsec_1" in nodes and "sec_1__subsec_2" in nodes
+    assert "sec_3__subsec_1__para_a" in nodes and "sec_4__subsec_1" in nodes
+    assert span(text, nodes["sec_2"]).endswith("kept in a reserve.")  # no section 25
+    assert span(text, nodes["sec_4"]).endswith("may make rules.")  # 12 is too far after 4 to be the next
+    assert not [i for i in result.issues if i.code.startswith("contents")]
+
+
+def test_a_bare_number_is_no_section_in_other_families():
+    # Calibrated on Nigeria's federal Acts only: a colonial law's "2 The …" stays words.
+    _, result = build(
+        [
+            [
+                para("1. This Ordinance may be cited as the Roads Ordinance."),
+                para("2 The Governor may make rules."),
+            ]
+        ],
+        rules=structure.NG_COLONIAL,
+    )
+    assert [n.locator for n in result.nodes if n.kind == "section"] == ["sec_1"]
+
+
+def test_we_the_people_opens_the_constitutions_preamble():
+    # The Constitution's contents end at its preamble, "We the People …", whose enacting words close its next
+    # paragraph: CHAPTER I after it is the body's, not a line of the contents.
+    _, result = build(
+        [
+            [
+                head("CONSTITUTION OF THE FEDERAL REPUBLIC OF NIGERIA"),
+                head("ARRANGEMENT OF SECTIONS"),
+                head("CHAPTER I"),
+                head("GENERAL PROVISIONS"),
+                para("1. Supremacy of constitution.", kind="list_item"),
+                para("2. The Federal Republic of Nigeria.", kind="list_item"),
+                para("We the People of the Federal Republic of Nigeria :"),
+                para(
+                    "HAVING firmly and solemnly resolved : TO LIVE in unity and harmony : DO HEREBY MAKE, ENACT AND "
+                    "GIVE TO OURSELVES the following Constitution :"
+                ),
+                head("CHAPTER I"),
+                head("GENERAL PROVISIONS"),
+                para("1. This Constitution is supreme."),
+                para("2. Nigeria is one indivisible and indissoluble sovereign State."),
+            ]
+        ]
+    )
+    nodes = by_locator(result)
+    assert {"preamble", "chap_I", "sec_1", "sec_2"} <= set(nodes)
+    assert nodes["sec_1"].start > nodes["chap_I"].start > nodes["preamble"].start
+    assert not [i for i in result.issues if i.code.startswith("contents")]
+
+
+def test_an_indented_next_section_is_read_within_the_last_with_a_warning():
+    # The reviewer's level decides (an amending law prints a quoted section indented), but a listed next section
+    # set at level 1 by mistake is named, so that its indent can be removed (the Child's Rights Act's 122 and 153).
+    _, result = build(
+        [
+            [
+                head("Arrangement of sections"),
+                para("121. Fostering.", kind="list_item"),
+                para("122. Disqualification.", kind="list_item"),
+                para("An Act to provide for the rights of the child."),
+                para("121. A child may be fostered."),
+                para("122.—(1) A person shall not foster a child privately if disqualified.", level=1),
+            ]
+        ]
+    )
+    assert [n.locator for n in result.nodes if n.kind == "section"] == ["sec_121"]
+    indented = [i for i in result.issues if i.code == "section_indented"]
+    assert [i.level for i in indented] == ["warning"]
+    assert "section 121:" in indented[0].message
