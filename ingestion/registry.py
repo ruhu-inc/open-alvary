@@ -52,7 +52,15 @@ COUNTRIES: dict[str, frozenset[str]] = {
     # Owner, 2026-12-06: "We can fetch it but maybe not start Wave 1 and Wave 2 for OCR and Layout
     # parsed": Tanzania's wave 1 and wave 2 official sources catalogued and fetched (survey
     # private-staging/tz-survey/; ingestion.countries.tz). No survey, reading or preparation.
-    "tz": frozenset({"catalogue", "fetch"}),
+    # 2026-12-10, "Approve all six": the Layout Parser and OCR on Tanzania's kept banking and fintech
+    # files only (bot, fiu: 47 files, 986 pages); its reading work list holds those files and no others,
+    # so its wave 1 and wave 2 files stay unread until the owner releases them.
+    "tz": frozenset({"catalogue", "fetch", "survey", "read"}),
+    # Rwanda's regulators (bnr, cma, fic; ingestion.countries.rw) are read as every other collection
+    # (ingestion.cloud_read, work list work/rw/reading.json, readings under readings/rw/), not by the
+    # Gazette's own reader: the scan-reader job takes SCAN_COUNTRY=rw-regulators for them. Owner,
+    # 2026-12-10, "Approve all six": 67 files, 1,078 pages.
+    "rw-regulators": frozenset({"read"}),
 }
 
 

@@ -8,7 +8,8 @@
 SCAN_COUNTRY names the collection and must be given (ingestion.registry: a country not enabled for
 "read" is refused). For rw (the Rwandan Gazette) the job reads as below; for any other enabled
 country it reads that collection through ingestion.cloud_read instead: SCAN_READER=survey, layout or
-ocr.
+ocr. SCAN_COUNTRY=rw-regulators reads Rwanda's regulators (bnr, cma, fic) through cloud_read too, from
+work/rw/reading.json into readings/rw/ (the Gazette's own list is work/rw/scan-reading.json).
 
 The files to read are the work list in the corpus bucket (rwanda scan-worklist, written with the
 operator's approval of the budget). Each of the job's tasks takes every n-th file of the list
@@ -38,6 +39,8 @@ def main() -> int:
     task = int(os.environ.get("CLOUD_RUN_TASK_INDEX", "0"))
     tasks = int(os.environ.get("CLOUD_RUN_TASK_COUNT", "1"))
     country = registry.require(os.environ.get("SCAN_COUNTRY"), registry.reader_stage(kind))
+    if country == "rw-regulators":  # Rwanda's regulators: cloud_read, under Rwanda's own folders
+        return cloud_read.run(kind, "rw", task, tasks, log=lambda message: print(message, flush=True))
     if country != "rw":  # every other collection: cloud_read (survey, layout, ocr)
         return cloud_read.run(kind, country, task, tasks, log=lambda message: print(message, flush=True))
     if kind not in ("ocr", "layout", "check"):

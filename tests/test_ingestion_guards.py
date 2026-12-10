@@ -43,7 +43,8 @@ def test_only_enabled_countries_and_stages_pass():
         (None, "prepare", "no country named"),
         ("", "read", "no country named"),
         ("ke", "prepare", "not an enabled country"),
-        ("tz", "read", "read is not enabled for tz"),
+        ("tz", "prepare", "prepare is not enabled for tz"),
+        ("rw-regulators", "survey", "survey is not enabled for rw-regulators"),
     ):
         with pytest.raises(registry.NotEnabled, match=words):
             registry.require(country, stage)
@@ -177,6 +178,22 @@ def test_the_scan_and_fetch_jobs_name_their_country(monkeypatch):
     monkeypatch.setenv("FETCH_COUNTRY", "ke")
     with pytest.raises(SystemExit, match="not an enabled country"):
         fetch_job.main()
+
+
+def test_rwandas_regulators_are_read_as_every_other_collection_under_rwandas_folders(monkeypatch):
+    """Owner, 2026-12-10, "Approve all six": Rwanda's regulators go to cloud_read (work/rw/reading.json),
+    never the Gazette's own reader; SCAN_COUNTRY=rw keeps the Gazette's."""
+    from ingestion import cloud_read, rwanda, scan_job
+
+    calls = []
+    monkeypatch.setattr(
+        cloud_read, "run", lambda kind, country, task, tasks, log=print: calls.append((kind, country)) or 0
+    )
+    monkeypatch.setenv("SCAN_READER", "layout")
+    monkeypatch.setenv("SCAN_COUNTRY", "rw-regulators")
+    assert scan_job.main() == 0
+    assert calls == [("layout", "rw")]
+    assert cloud_read.worklist_name("rw") != rwanda.WORKLIST
 
 
 def test_cloud_read_refuses_a_country_not_enabled(monkeypatch):
