@@ -99,8 +99,10 @@ resource "google_cloud_run_v2_job" "publish" {
     template {
       service_account       = google_service_account.publisher[0].email
       execution_environment = "EXECUTION_ENVIRONMENT_GEN2" # the collection mount needs it
-      timeout               = "3600s"
-      max_retries           = 0 # the next night, or Publish now, runs it again
+      # Three hours: a run took 12–45 minutes in early December 2026, 53 on the 10th, and the next one was stopped at
+      # the old hour with 11 of its 43 updates still to do.
+      timeout     = "10800s"
+      max_retries = 0 # the next night, or Publish now, runs it again
 
       vpc_access {
         egress = "PRIVATE_RANGES_ONLY" # both databases
