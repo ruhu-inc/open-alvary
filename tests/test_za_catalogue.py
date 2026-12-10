@@ -1,8 +1,8 @@
-"""South Africa's wave 1 listing readers (ingestion.countries.za), each against small synthetic answers:
+"""South Africa's listing readers (ingestion.countries.za), each against small synthetic answers:
 gov.za's Acts list (paging, slots, language pairs, record pages, rejections, record pages not read
 again for an unchanged row), its notices list (types, drafts, stopping by date), its Constitution
-pages, DOJ&CD's eleven-language Constitution page and Parliament's Acts feed. All titles and numbers
-are invented."""
+pages, DOJ&CD's eleven-language Constitution page, Parliament's Acts feed, the Reserve Bank's lists,
+the FIC's document feed and About page and the NCR's pages. All titles and numbers are invented."""
 
 import json
 
@@ -11,7 +11,7 @@ import pytest
 from ingestion import catalogue_engine as engine
 from ingestion import polite
 from ingestion.countries import za
-from ingestion.countries.za import govza, justice, languages, parliament, sarb
+from ingestion.countries.za import govza, justice, languages, parliament, regulators, sarb
 
 GOV = "https://www.gov.za"
 
@@ -561,6 +561,10 @@ def test_every_source_has_its_reader_and_the_survey_details():
         ):  # wave 2 (owner, 2026-12-08): catalogued; fetching waits for the rights review
             assert source["wave"] == 2 and source["fetch"] is False and "written consent" in source["terms"]
             continue
+        if source_id in ("fic", "ncr"):  # wave 3 (owner, 2026-12-10): catalogued; fetch waits for the list
+            assert source["wave"] == 3 and source["fetch"] is False, source_id
+            assert source["robots"] and source["terms"] and source["cadence"] == "monthly", source_id
+            continue
         assert source["wave"] == 1 and source["fetch"] is True, source_id
         assert source["robots"] and "non-commercial" in source["terms"], source_id
         assert source["cadence"] == ("monthly" if "constitution" in source_id else "weekly"), source_id
@@ -728,3 +732,189 @@ def test_every_sarb_kind_maps_to_a_record_type():
     from schema import kinds
 
     assert [k for k in za.TYPES if kinds.record_kind("za", k) is None] == []
+
+
+# --- the Financial Intelligence Centre and the National Credit Regulator (wave 3) ------------------------
+
+FIC = regulators.FIC
+
+
+def fic_doc(n: int, title: str, file: str, date: str = "2030-03-31T15:44:35", size: str = "227 KB") -> dict:
+    return {
+        "id": n,
+        "date": date,
+        "modified": date,
+        "link": f"{FIC}/document/doc-{n}/",
+        "title": {"rendered": title},
+        "doc_categories": [98],
+        "download_url": f"{FIC}/wp-content/uploads/2030/03/{file}" if file else "",
+        "file_size": size,
+        "filename": file,
+    }
+
+
+def fic_site(feeds: dict, about: str = "<html><body></body></html>") -> Site:
+    pages = {regulators.fic_feed(c, 1): json.dumps(feeds.get(c, [])) for c, *_ in regulators.FIC_CATEGORIES}
+    pages[regulators.FIC_ABOUT] = about
+    return Site(pages)
+
+
+def test_the_fic_feed_gives_each_list_s_files_and_leaves_out_drafts():
+    feeds = {
+        98: [
+            fic_doc(1, "Directive 12 &#8211; On imaginary returns", "Directive-12-Imaginary.pdf"),
+            fic_doc(2, "Draft Directive 13 &#8211; On imaginary returns", "Draft-Directive-13.pdf"),
+            fic_doc(
+                3, "Directive 4 of 2016 – New kiosk system", "Directive 4 of 2016 – Kiosk.pdf", size="1 MB"
+            ),
+        ],
+        99: [fic_doc(4, "Revised Guidance Note 7A &#8211; Imaginary aspects", "GN-7A.pdf")],
+        97: [
+            fic_doc(5, "PCC 61 – Imaginary travel rule", "PCC-61.pdf"),
+            fic_doc(6, "PCC &#8211; PCC 101 kiosk conditions final draft for consultation", "PCC101.pdf"),
+            {
+                **fic_doc(7, "PCC 62 – A file elsewhere", ""),
+                "download_url": "https://example.org/wp-content/uploads/x.pdf",
+            },
+        ],
+    }
+    about = """<html><body><nav class="menu"><a href="/wp-content/uploads/2030/10/Menu-Act.pdf">Menu Act</a></nav>
+    <div><a href="/wp-content/uploads/2030/10/Kiosk-Centre-Act-2030.pdf">Click here to read the Kiosk Act</a>
+    <a href="/wp-content/uploads/2030/10/Kiosk-Centre-Act-2030.pdf">Kiosk Centre Act, 2030 (Act 9 of 2030)</a>
+    <p><a href="/wp-content/uploads/2030/10/Kiosk-Control-Regulations.pdf">Kiosk Control Regulations</a></p>
+    <a href="/wp-content/uploads/2030/10/Annual-Report.pdf">Annual Report 2030</a></div></body></html>"""
+    f = found("fic")
+    regulators.read_fic(fic_site(feeds, about), f, {}, log=lambda m: None)
+    got = {i["listed"]["title"]: i for i in f.items.values()}
+    assert set(got) == {
+        "Directive 12 – On imaginary returns",
+        "Directive 4 of 2016 – New kiosk system",
+        "Revised Guidance Note 7A – Imaginary aspects",
+        "PCC 61 – Imaginary travel rule",
+        "Kiosk Centre Act, 2030 (Act 9 of 2030)",
+        "Kiosk Control Regulations",
+    }
+    first = got["Directive 12 – On imaginary returns"]
+    assert (first["type"], first["listed"]["number"], first["listed"]["posted"]) == (
+        "directive",
+        "Directive 12",
+        "2030-03-31",
+    )
+    assert first["listed"]["size_bytes"] == 227 * 1024 and first["record_url"] == f"{FIC}/document/doc-1/"
+    older = got["Directive 4 of 2016 – New kiosk system"]
+    assert older["listed"]["year"] == 2016 and older["url"].endswith(
+        "Directive%204%20of%202016%20%E2%80%93%20Kiosk.pdf"
+    )
+    assert got["Revised Guidance Note 7A – Imaginary aspects"]["listed"]["number"] == "Guidance Note 7A"
+    assert got["PCC 61 – Imaginary travel rule"]["listed"]["instrument"] == "public compliance communication"
+    assert (
+        got["Kiosk Centre Act, 2030 (Act 9 of 2030)"]["type"],
+        got["Kiosk Control Regulations"]["type"],
+    ) == (
+        "act",
+        "regulation",
+    )
+    reasons = sorted(r["reason"].split(" (")[0] for r in f.rejected)
+    assert reasons == [
+        "a draft or consultation, not an instrument in force",
+        "a draft or consultation, not an instrument in force",
+        "off the source's hosts",
+        "on the About page but names no Act or regulations",
+    ]
+
+
+def test_the_fic_feed_is_paged_until_a_short_page():
+    full = [fic_doc(n, f"PCC {n} – Imaginary", f"PCC-{n}.pdf") for n in range(regulators.PER_PAGE)]
+    site = fic_site({97: full})
+    site.pages[regulators.fic_feed(97, 2)] = json.dumps([fic_doc(500, "PCC 500 – The last", "PCC-500.pdf")])
+    f = found("fic")
+    regulators.read_fic(site, f, {}, log=lambda m: None)
+    assert len(f.items) == regulators.PER_PAGE + 1 and regulators.fic_feed(97, 3) not in site.asked
+
+
+def test_an_fic_feed_that_answers_no_list_stops_the_source():
+    site = fic_site({})
+    site.pages[regulators.fic_feed(98, 1)] = {"code": "rest_no_route"}
+    with pytest.raises(engine.SourceStopped):
+        regulators.read_fic(site, found("fic"), {}, log=lambda m: None)
+
+
+NCR = regulators.NCR
+
+
+def ncr_site(**pages: str) -> Site:
+    empty = '<html><body><section class="entry-content"></section></body></html>'
+    return Site({url: pages.get(name.replace(" ", "_"), empty) for name, url, _ in regulators.NCR_PAGES})
+
+
+def test_the_ncr_pages_give_the_act_regulations_guidelines_and_circulars():
+    act = """<html><body><nav><a href="/documents/menu.pdf">Menu</a></nav><section class="entry-content">
+    <p><a href="/documents/pages/download_act/Kiosk_Credit_Act_No._9_of_2030.pdf">click here to download the act</a></p>
+    <p><a href="/documents/pages/download_act/Kiosk Rules.pdf" title="Kiosk Credit Rules No-1 of 2030.pdf">click here to download the act</a></p>
+    <p><a href="/documents/pages/download_act/Kiosk Credit Amendment Act 2031.pdf">click here to download the Kiosk Credit Amendment Act 2031</a></p>
+    <ul><li><a href="/documents/pages/Acts/Final Kiosk Insurance Regulations.pdf">Final Kiosk Insurance Regulation</a></li>
+    <li><a href="/index.php/other-page">Another page</a></li></ul></section></body></html>"""
+    guidelines = """<html><body><section class="entry-content"><table><tbody>
+    <tr><td><a href="/documents/Guidelines/Kiosk Guideline June 2030.pdf" title="KIOSK ACCESS">Guideline on: Kiosk access for imaginary consumers</a></td></tr>
+    <tr><td><a href="/documents/Proposed kiosk guidelines.pdf">Proposed guidelines for kiosk incomes - for public comment</a></td></tr>
+    <tr><td><a href="/phocadownload/3_GUIDELINE 1 2030 KIOSK FORMS.pdf">Guidelines for kiosk keepers on the submission of forms 41 and 42</a></td></tr>
+    </tbody></table></section></body></html>"""
+    circulars = """<html><body><section class="entry-content"><table><tbody>
+    <tr><td>November 2030</td><td><a href="/documents/Circulars/2030/Circular 06 of 2030.pdf">Circular 06 of 2030 - Kiosk complaints procedure</a></td></tr>
+    <tr><td>August 2030</td><td><a href="/documents/Circulars/2030/Circular 04.pdf">Circular 04 of 2030 - Call for comments</a>
+    <a href="/documents/Circulars/2030/Annexure A.pdf">Annexure A - Kiosk Code of Conduct</a></td></tr>
+    <tr><td>August 2029</td><td><a href="/documents/Circulars/Lapsed Report.xlsx">Updated Lapsed Report</a></td></tr>
+    <tr><td>February 2028</td><td><a href="/documents/Circulars/Circular no 01 of 2028.pdf">Circular no 01 of 2028 -new kiosk fees</a></td></tr>
+    </tbody></table></section></body></html>"""
+    legislation = """<html><body><section class="entry-content">
+    <p><a href="/documents/NCR PAIA MANUAL 2030.pdf">Click here to download the PAIA Manual</a></p>
+    <p><a href="/documents/Circulars/ANNEXURE 1 - Form 2.pdf">Click here to download Request Form</a></p>
+    <ul><li><a href="/documents/Review of Kiosk Fees Regulations.pdf">Review of Kiosk Fees Regulations</a></li></ul>
+    </section></body></html>"""
+    site = ncr_site(the_act=act, guidelines=guidelines, circulars=circulars, legislation=legislation)
+    f = found("ncr")
+    regulators.read_ncr(site, f, {}, log=lambda m: None)
+    got = {i["listed"]["title"]: i for i in f.items.values()}
+    assert {t: i["type"] for t, i in got.items()} == {
+        "Kiosk Credit Act No. 9 of 2030": "act",
+        "Kiosk Credit Amendment Act 2031": "act",
+        "Kiosk Credit Rules No-1 of 2030": "regulation",  # its title attribute, without ".pdf"
+        "Final Kiosk Insurance Regulation": "regulation",
+        "Guideline on: Kiosk access for imaginary consumers": "guideline",
+        "Guidelines for kiosk keepers on the submission of forms 41 and 42": "guideline",
+        "Circular 06 of 2030 - Kiosk complaints procedure": "circular",
+        "Circular no 01 of 2028 -new kiosk fees": "circular",
+        "Review of Kiosk Fees Regulations": "regulation",
+    }
+    act_item = got["Kiosk Credit Act No. 9 of 2030"]
+    assert act_item["listed"]["title_from"] == "file name" and act_item["url"] == (
+        f"{NCR}/documents/pages/download_act/Kiosk_Credit_Act_No._9_of_2030.pdf"
+    )
+    circular = got["Circular 06 of 2030 - Kiosk complaints procedure"]
+    assert (circular["listed"]["posted"], circular["listed"]["number"]) == ("2030-11", "Circular 6 of 2030")
+    assert circular["url"] == f"{NCR}/documents/Circulars/2030/Circular%2006%20of%202030.pdf"
+    assert got["Circular no 01 of 2028 -new kiosk fees"]["listed"]["number"] == "Circular 1 of 2028"
+    reasons = sorted((r["reason"].split(",")[0], r["title"]) for r in f.rejected)
+    assert reasons == [
+        ("a draft", "Annexure A - Kiosk Code of Conduct"),
+        ("a draft", "Circular 04 of 2030 - Call for comments"),
+        ("a draft", "Proposed guidelines for kiosk incomes - for public comment"),
+        ("a manual or form", "ANNEXURE 1 - Form 2"),  # "click here to download Request Form": its file's name
+        ("a manual or form", "NCR PAIA MANUAL 2030"),
+        ("not a PDF or Word file", "Updated Lapsed Report"),
+    ]
+    assert f"{NCR}/documents/menu.pdf" not in {i["url"] for i in f.items.values()}
+
+
+def test_ncr_pages_that_list_nothing_stop_the_source():
+    with pytest.raises(engine.SourceStopped):
+        regulators.read_ncr(ncr_site(), found("ncr"), {}, log=lambda m: None)
+
+
+def test_an_fic_run_is_kept_and_read_again_without_the_site(tmp_path):
+    country = engine.Country("za", tmp_path, {"fic": za.SOURCES["fic"]}, za.READERS, za.TYPES)
+    site = fic_site({98: [fic_doc(1, "Directive 12 – On imaginary returns", "D12.pdf")]})
+    first = engine.catalogue(country, "fic", client=site, log=lambda m: None)
+    assert first["outcome"] == "ok" and first["items"] == 1 and first["stated_bytes"] == 227 * 1024
+    again = engine.reparse(country, "fic", log=lambda m: None)
+    assert again["items"] == 1 and again["outcome"].startswith("ok (read again")

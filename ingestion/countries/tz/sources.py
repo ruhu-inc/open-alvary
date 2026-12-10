@@ -536,6 +536,68 @@ SOURCES: dict[str, dict] = {
         "fetch": True,
         "pages": {"acts": {"url": "https://www.oag.go.tz/documents/act", "kind": "act"}},
     },
+    # --- wave 3: banking and fintech (survey of 2026-12-08, docs/research/banking-fintech-2026-12-08/) ---
+    # Owner, 2026-12-10 ("okay proceed"): the banking and fintech sites with no terms issue added as sources
+    # and catalogued (listing pages only). Fetching waits for the owner's approval of the kept list
+    # (docs/review-lists/tz-banking-titles-2026-12-10.csv). The Deposit Insurance Board (www.dib.go.tz) is
+    # not added: its TLS certificate failed in the survey.
+    "fiu": {
+        "name": "Financial Intelligence Unit: AML/CFT Acts, regulations and compliance guidelines",
+        "publisher": "Financial Intelligence Unit (FIU)",
+        "url": "https://www.fiu.go.tz/publications/compliance-guidelines-notes",
+        "kinds": ["act", "regulation", "rules", "order", "notice", "guideline", "directive"],
+        "listing": "The e-GA CMS publication pages for the principal Acts, their amendments, the regulations "
+        "and their amendments, the related legislation (paged), the earlier editions (archive), the "
+        "subsidiary legislation and the compliance guidelines: each page's own list of file links with "
+        "title and posting date. Every page also carries the same side panel of all document folders "
+        "(MoUs, conventions, annual and risk assessment reports, strategies): it is left out. The MoU, "
+        "convention, report, policy, enforcement and form pages are not read. The Zanzibar Act (AMLPOCA "
+        "2009) and its amendments and regulations are listed without a file (Zanzibar is noted only).",
+        "robots": EGA_ROBOTS_OPEN + " (https://www.fiu.go.tz/robots.txt, read 2026-12-10)",
+        "terms": 'No terms page found; footer only: "© 2026 FIU, All Rights Reserved." (banking and fintech '
+        "survey, 2026-12-08)",
+        "wave": 3,
+        "hosts": ["www.fiu.go.tz"],
+        "file_hosts": ["www.fiu.go.tz"],
+        "cadence": "monthly",
+        "fetch": False,
+        "leave_out": "div.documents-area",
+        "zanzibar": r"\bznz\b|\bAMLPOCA?\b|anti[- ]?money[- ]?laundering(?:\s+and)?\s+proceeds\s+of\s+crime",
+        "pages": {
+            "principal acts": {
+                "url": "https://www.fiu.go.tz/publications/amla-and-amlpoca-act",
+                "kind": "act",
+            },
+            "amendments of the acts": {
+                "url": "https://www.fiu.go.tz/publications/amlcft-cpf-amendments-legislation",
+                "kind": "act",
+            },
+            "regulations": {
+                "url": "https://www.fiu.go.tz/publications/aml-cft-cpf-regulations",
+                "kind": "regulation",
+            },
+            "amendments of the regulations": {
+                "url": "https://www.fiu.go.tz/publications/amlcft-cpf-amendments-regulations",
+                "kind": "regulation",
+            },
+            "related legislation": {
+                "url": "https://www.fiu.go.tz/publications/amlcft-cpf-related-legislation",
+                "kind": "act",
+            },
+            "principal legislation (archive)": {
+                "url": "https://www.fiu.go.tz/publications/archive",
+                "kind": "act",
+            },
+            "subsidiary legislation": {
+                "url": "https://www.fiu.go.tz/publications/subsidiary-legislations",
+                "kind": "regulation",
+            },
+            "compliance guidelines": {
+                "url": "https://www.fiu.go.tz/publications/compliance-guidelines-notes",
+                "kind": "guideline",
+            },
+        },
+    },
     # --- held ----------------------------------------------------------------------------------------
     "osg-judgments": {
         "name": "Office of the Solicitor General e-Library: judgments (Court of Appeal, High Court)",

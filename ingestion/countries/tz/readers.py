@@ -673,8 +673,13 @@ def page_items(
     hosts = set(source["file_hosts"])
     within = source.get("within")
     panes = source.get("panes") or {}
+    # a panel every page repeats (FIU's folders of all its documents), not this page's listing
+    left_out = {id(el) for el in soup.select(source["leave_out"])} if source.get("leave_out") else set()
+    zanzibar = re.compile(source["zanzibar"], re.I) if source.get("zanzibar") else None
     groups: dict[str, list] = {}
     for link in soup.find_all("a", href=True):
+        if left_out and any(id(p) in left_out for p in link.parents):
+            continue
         href = link["href"].strip()
         if not href or href.startswith(("#", "mailto:", "javascript:")):
             continue
@@ -763,7 +768,7 @@ def page_items(
         if pane is not None:
             listed["tab"] = pane.get("id")
         row = link.find_parent(["tr", "li"]) or link
-        if ZANZIBAR.search(title):
+        if ZANZIBAR.search(title) or (zanzibar and zanzibar.search(f"{title} {file_name(url)}")):
             if url not in seen_rejects:
                 seen_rejects.add(url)
                 found.no_file(kind, {**listed, "file_url": url}, ZANZIBAR_LAW, listing_url=page_url)

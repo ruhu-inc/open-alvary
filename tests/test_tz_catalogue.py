@@ -694,7 +694,9 @@ def test_the_country_is_wired_to_every_source_and_enabled_only_to_catalogue_and_
     for source_id, source in tz.SOURCES.items():
         assert source["robots"] and source["terms"], source_id
         assert source["cadence"] in ("weekly", "monthly") and set(source["kinds"]) <= set(tz.TYPES), source_id
-        if not source.get("held"):
+        if source_id == "fiu":  # wave 3 (owner, 2026-12-10): catalogued; fetch waits for the kept list
+            assert source["wave"] == 3 and source["fetch"] is False
+        elif not source.get("held"):
             assert source["wave"] in (1, 2) and source["fetch"], source_id
     assert "tanzlii" not in json.dumps(list(tz.SOURCES)).lower()  # not official; its robots.txt refuses us
     assert registry.COUNTRIES["tz"] == frozenset({"catalogue", "fetch"})
@@ -756,3 +758,60 @@ def test_the_bank_s_english_lists_are_read_and_its_frameworks_page_keeps_only_it
         "GUIDE FOR FINANCIAL EDUCATORS (2030)",
         "NATIONAL FINANCIAL INCLUSION FRAMEWORK (2030-2035)",
     ]
+
+
+def test_fiu_reads_each_page_s_own_list_leaves_out_the_repeated_panel_and_notes_zanzibar_laws():
+    """Owner, 2026-12-10: the FIU's pages each carry the same side panel of all its folders (MoUs,
+    conventions, reports), which is left out; Zanzibar's AMLPOCA and its regulations are noted only."""
+    panel = """<div class="documents-area"><ul class="document-group" id="child8283"><li>
+    <a href="https://www.fiu.go.tz/uploads/documents/en-9-MoU Kiosk.pdf"><div>08 Feb, 2030</div>
+    <div class="heading-text">MoU FIU TZ & FIU Kiosk</div></a></li></ul></div>"""
+
+    def page(*rows):
+        items = "".join(
+            f'<li class="list-group-item"><a href="https://www.fiu.go.tz/uploads/documents/{f}">'
+            f'<div class="font-12">{d}</div><div class="heading-text">{t}</div></a></li>'
+            for f, t, d in rows
+        )
+        return f'<html><body><div class="row"><ul class="list-group mt-3">{items}</ul></div>{panel}</body></html>'
+
+    pages = {p["url"]: page() for p in tz.SOURCES["fiu"]["pages"].values()}
+    pages["https://www.fiu.go.tz/publications/amla-and-amlpoca-act"] = page(
+        ("en-1-The Kiosk Laundering Act.pdf", "The Kiosk Laundering Act, Cap. 999 RE 2030", "05 Aug, 2030"),
+        (
+            "en-2-AMLPOCA 2029.pdf",
+            "Anti-Money Laundering and Proceeds of Crime Act, No.10 of 2029",
+            "20 Jan, 2030",
+        ),
+    )
+    pages["https://www.fiu.go.tz/publications/aml-cft-cpf-regulations"] = page(
+        (
+            "en-3-Kiosk Regulations, June 2030 (GN 397).pdf",
+            "Kiosk Regulations, June 2030 (GN 397)",
+            "03 Jun, 2030",
+        ),
+        (
+            "en-4-Znz-Kiosk-Act-No-12-2030.pdf",
+            "Miscellaneous Amendment - Act - No - 12 - 2030",
+            "25 Oct, 2030",
+        ),
+    )
+    pages["https://www.fiu.go.tz/publications/compliance-guidelines-notes"] = page(
+        ("en-5-Kiosk Guideline 2030.pdf", "Kiosk Risk Assessment Guideline 2030", "28 Sep, 2030"),
+        ("en-6-Kiosk Report Format.pdf", "Kiosk Risk Assessment Report Format 2030", "28 Sep, 2030"),
+    )
+    found = read("fiu", Site(pages))
+    got = by_title(found)
+    assert {t: (i["type"], i["listed"]["date_posted"]) for t, i in got.items()} == {
+        "The Kiosk Laundering Act, Cap. 999 RE 2030": ("act", "2030-08-05"),
+        "Kiosk Regulations, June 2030 (GN 397)": ("regulation", "2030-06-03"),
+        "Kiosk Risk Assessment Guideline 2030": ("guideline", "2030-09-28"),
+    }
+    assert got["Kiosk Regulations, June 2030 (GN 397)"]["listed"]["number"] == "GN No. 397 of 2030"
+    assert sorted(w["title"] for w in found.without_file) == [
+        "Anti-Money Laundering and Proceeds of Crime Act, No.10 of 2029",
+        "Miscellaneous Amendment - Act - No - 12 - 2030",  # Zanzibar's by its file name
+    ]
+    assert {w["reason"] for w in found.without_file} == {r.ZANZIBAR_LAW}
+    assert [x["title"] for x in found.rejected] == ["Kiosk Risk Assessment Report Format 2030"]
+    assert not any("MoU" in i["url"] for i in found.items.values())  # the repeated panel is left out

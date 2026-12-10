@@ -12,6 +12,10 @@ The sources are wave 1 of the survey of 5 December 2026 (private-staging/za-surv
 Owner, 2026-12-05: catalogue these listings only. Fetching files and billed reading wait for the
 owner's separate approval (ingestion/registry.py enables only "catalogue" for za).
 
+Wave 2 (the Reserve Bank, 2026-12-08) and wave 3 (the Financial Intelligence Centre and the National
+Credit Regulator, banking and fintech survey of 2026-12-08, owner 2026-12-10) are catalogued with
+fetch off: their readers are in .sarb and .regulators.
+
 Rights are not settled here: gov.za, Parliament and DOJ&CD allow reuse only for non-commercial
 purposes in their site terms (quoted below), while the Copyright Act 98 of 1978, s.12(8)(a), excludes
 official texts from copyright. The rights review is pending.
@@ -22,7 +26,7 @@ from pathlib import Path
 
 from ingestion import catalogue_engine
 
-from . import govza, justice, parliament, sarb
+from . import govza, justice, parliament, regulators, sarb
 
 TYPES = (
     "constitution",
@@ -181,6 +185,54 @@ SOURCES: dict[str, dict] = {
         "cadence": "weekly",
         "fetch": False,
     },
+    # Owner, 2026-12-10 ("okay proceed"): the banking and fintech sites with no terms issue added as sources
+    # and catalogued (listing pages only). Fetching waits for the owner's approval of each kept list
+    # (docs/review-lists/za-banking-titles-2026-12-10.csv).
+    "fic": {
+        "name": "Financial Intelligence Centre: directives, guidance notes, public compliance communications, "
+        "the FIC Act and the Money Laundering and Terrorist Financing Control Regulations",
+        "publisher": "Financial Intelligence Centre (FIC)",
+        "url": "https://www.fic.gov.za/compliance/compliance-guidance/directives/",
+        "kinds": ["act", "regulation", "directive", "guideline"],
+        "listing": "The site's document feed (/wp-json/wp/v2/dlp_document, 100 a request, paged), one "
+        "category a list: 98 directives, 99 guidance notes, 97 public compliance communications (PCCs): "
+        "each entry's title, posting date, own page and file address with its rounded size. The About page "
+        "for the laws it links (the FIC Act, the MLTFC Regulations consolidated, POCDATARA). Drafts are "
+        "left out; sanctions, general notices, media releases, tenders, reports and the archive are other "
+        "categories, never asked for.",
+        "robots": "User-agent: * / Disallow: /wp-admin/ / Allow: /wp-admin/admin-ajax.php; sitemap "
+        "/wp-sitemap.xml (https://www.fic.gov.za/robots.txt). The feed, pages and files are allowed.",
+        "terms": '"The information may be used provided that the source is acknowledged where information is '
+        'for authorised use." (https://www.fic.gov.za/terms-and-conditions/, read 2026-12-08, banking and '
+        "fintech survey)",
+        "wave": 3,
+        "hosts": ["www.fic.gov.za"],
+        "file_hosts": ["www.fic.gov.za"],
+        "cadence": "monthly",
+        "fetch": False,
+    },
+    "ncr": {
+        "name": "National Credit Regulator: the National Credit Act and its regulations, guidelines and "
+        "circulars",
+        "publisher": "National Credit Regulator (NCR)",
+        "url": "https://www.ncr.org.za/index.php/publications/guidelines",
+        "kinds": ["act", "regulation", "guideline", "circular"],
+        "listing": "Plain HTML pages: the Act page (/index.php/act/download-the-act: the Act, its amendment "
+        "Acts and regulations), the guidelines table, the circulars table (date and title a row) and the "
+        "legislation page (regulations; its PAIA manual and forms left out): each file link with its "
+        "title. Drafts, proposals and calls for comment (with their annexures) are left out. Whether "
+        "circulars are in scope waits for the owner. Public notices (adverts) are not read.",
+        "robots": "User-agent: * / Allow: / (https://www.ncr.org.za/robots.txt); the sitemap lists only the "
+        "home page.",
+        "terms": 'Footer only: "Copyright @ 2014 National Credit Regulator. All Rights Reserved." The '
+        "disclaimer page (/index.php/disclainer) has no copying clause (banking and fintech survey, "
+        "2026-12-08).",
+        "wave": 3,
+        "hosts": ["www.ncr.org.za"],
+        "file_hosts": ["www.ncr.org.za"],
+        "cadence": "monthly",
+        "fetch": False,
+    },
 }
 
 READERS = {
@@ -190,6 +242,8 @@ READERS = {
     "govza-notices": govza.read_notices,
     "parliament-acts": parliament.read_acts,
     "sarb": sarb.read_sarb,
+    "fic": regulators.read_fic,
+    "ncr": regulators.read_ncr,
 }
 
 COUNTRY = catalogue_engine.Country(
