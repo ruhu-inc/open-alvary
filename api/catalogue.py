@@ -291,7 +291,30 @@ def _latest_readings(versions: list) -> list:
             for w in versions
         )
     }
-    return [v for v in versions if v.id not in corrected]
+    readings = [v for v in versions if v.id not in corrected]
+    # Copies of one text (the same words and dates, read from one file, in one language and part) that none
+    # names as corrected are one text: the latest counts (reader.age). Until 11 December 2026 a run could
+    # publish a text again unchanged, naming an arbitrary earlier copy, and the copies left (18 of the Nigeria
+    # Tax Act 2025) made its citations ambiguous.
+    latest: dict[tuple, object] = {}
+    for v in readings:
+        words = getattr(v, "content_hash", None)
+        key = (
+            (
+                v.raw_hash,
+                v.language,
+                getattr(v, "component_key", None),
+                words,
+                v.effective_from,
+                v.effective_until,
+            )
+            if words
+            else (v.id,)
+        )
+        if key not in latest or reader.age(v) > reader.age(latest[key]):
+            latest[key] = v
+    kept = {v.id for v in latest.values()}
+    return [v for v in readings if v.id in kept]
 
 
 def select_versions(versions: list, as_of=None, language=None) -> tuple[VersionSelection, list]:

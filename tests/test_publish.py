@@ -555,6 +555,58 @@ def test_an_approved_text_is_published_with_its_structure_rights_and_lineage(dec
     assert corpus.rights[0].approved_content_hashes == [] and public_corpus(corpus).versions == []
 
 
+def test_a_label_or_heading_with_spaces_at_its_ends_is_still_the_same_text(decisions, store):
+    # A stored node's strings are stripped (schema.models.Model). Compared unstripped, the Nigeria Tax Act's
+    # spaced table heading and the Constitution's "oath " label made every run publish another copy, and the
+    # page opened an older one (10 December 2026).
+    catalogue_with_record(store)
+    decision = publish.decide_text("ng", "Ada Reviewer", 12, EVIDENCE, **TEXT_DECISION)
+
+    def spaced():
+        item = approved_text()
+        node = next(n for n in item.text.structure.nodes if n.locator == "sec_1")
+        node.label, node.heading = " 1. ", "Loans "
+        return item
+
+    publish.publish_texts(store, "ng", publish.Texts(approved=[spaced()]), decision)
+    again = publish.publish_texts(store, "ng", publish.Texts(approved=[spaced()]), decision)
+    assert again["unchanged"] == ["ng-example-act-2023"] and len(store.load().versions) == 1
+
+
+def test_a_new_text_replaces_the_one_the_page_opens_among_copies_left_unreplaced(decisions, store):
+    # Copies published before the fix above, of one reading and one approval time, each named an arbitrary
+    # earlier one: several were left unreplaced. A new text replaces the one the page opens.
+    from api.reader import reader_text
+    from rights.policy import public_corpus
+
+    catalogue_with_record(store)
+    decision = publish.decide_text("ng", "Ada Reviewer", 12, EVIDENCE, **TEXT_DECISION)
+    publish.publish_texts(store, "ng", publish.Texts(approved=[approved_text()]), decision)
+    corpus = store.load()
+    (first,) = corpus.versions
+    twin = first.model_copy(update={"id": "ver_ffffffff-0000-4000-8000-000000000000"})
+    corpus.versions.append(twin)
+    twinned = lambda node_id: node_id and node_id + "-twin"  # noqa: E731
+    corpus.structure.extend(
+        n.model_copy(
+            update={
+                "id": twinned(n.id),
+                "version_id": twin.id,
+                "parent_id": twinned(n.parent_id),
+                "target_node_id": twinned(n.target_node_id),
+            }
+        )
+        for n in list(corpus.structure)
+        if n.version_id == first.id
+    )
+    store.save(corpus)
+    served = reader_text(public_corpus(store.load()).versions, "en")[0]
+    publish.publish_texts(store, "ng", publish.Texts(approved=[approved_text("The Fund lends.")]), decision)
+    newest = next(v for v in store.load().versions if v.id not in (first.id, twin.id))
+    assert newest.prior_version_id == served.id
+    assert reader_text(store.load().versions, "en")[0].id == newest.id
+
+
 CERTIFIED = {
     "kind": "paragraph",
     "text": "I, CERTIFY, IN ACCORDANCE WITH SECTION 2 (1) OF THE ACTS AUTHENTICATION ACT.",

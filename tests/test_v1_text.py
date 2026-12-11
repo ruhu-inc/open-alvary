@@ -498,3 +498,23 @@ def test_a_date_selects_the_text_in_force_and_never_one_without_a_date():
     # A later reading of the same official file corrects the earlier one: one text, not two.
     reread = text("ver_reread", start=date(2010, 1, 1), until=date(2020, 1, 1), prior="ver_old")
     assert select_versions([old, reread], date(2015, 6, 1))[0].version_id == "ver_reread"
+    # Copies of one text that name no earlier copy, or one of the others (published again unchanged before
+    # 11 December 2026: 18 of the Nigeria Tax Act 2025): one text, the one approved last.
+    from datetime import UTC, datetime
+
+    def copy(id_, at, prior=None):
+        return SimpleNamespace(
+            **vars(text(id_, prior=prior)), content_hash="c" * 64, component_key=None,
+            content_verified_at=datetime(2026, 12, at, tzinfo=UTC), retrieved_at=datetime(2026, 10, 23, tzinfo=UTC),
+        )  # fmt: skip
+
+    copies = [
+        copy("ver_z", 1),
+        copy("ver_y", 2, prior="ver_z"),
+        copy("ver_x", 2, prior="ver_z"),
+        copy("ver_a", 10),
+    ]
+    picked, chosen = select_versions(copies)
+    assert picked.status == "selected" and picked.version_id == "ver_a" and chosen == [copies[3]]
+    other = SimpleNamespace(**{**vars(copies[0]), "id": "ver_other", "content_hash": "d" * 64})
+    assert select_versions([*copies, other])[0].reason == "several_texts"  # other words stay an alternative

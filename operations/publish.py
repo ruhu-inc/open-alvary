@@ -68,6 +68,7 @@ from urllib.parse import unquote_plus, urlsplit
 from sqlalchemy import create_engine, insert, select, update
 from sqlalchemy import text as sql_text
 
+from api import reader
 from api.catalogue import NAME_WITHHELD
 from api.search import normalize_citation
 from api.store import Store, engine_for
@@ -1729,7 +1730,7 @@ def publish_texts(store, jurisdiction: str, texts: Texts, decision: dict, dry_ru
             continue
         # The text it replaces is its own document's: another document of the language is not an earlier text.
         own = [v for v in mine if item.past is None or v.content_hash in item.past]
-        prior = max(own, key=lambda v: v.content_verified_at or v.retrieved_at, default=None)
+        prior = _served(own)
         if record.privacy_status not in PRIVACY_CLEARED:
             prior = None  # a text withdrawn for a reason not told is not linked to the work by its successor
         version, nodes = version_from(item, sources[item.work], prior)
@@ -2262,9 +2263,25 @@ def publish_legal_changes(review_store, target_store, readings, *, dry_run: bool
         return {"failed": f"{type(error).__name__}: {error}"[:500]}
 
 
+def _kept(words: str | None) -> str | None:
+    """A node's label or heading as a stored node keeps it: the schema's models strip a string's spaces
+    (schema.models.Model), and nothing left is no label. Compared unstripped, a label built as "oath " never
+    matched the "oath" read back, and every run published another copy of the same text: by 10 December 2026
+    the Nigeria Tax Act 2025 had 18 and the Constitution 19, and the page opened an old one."""
+    return (words or "").strip() or None
+
+
+def _served(versions: list[SourceVersion]) -> SourceVersion | None:
+    """The one of a document's texts that the record page opens (api.reader.reader_text): the latest not
+    replaced by another. A new text replaces that one, so the texts stay one line. Copies of one reading share
+    its retrieval time and could share an approval time, and naming any of them left several unreplaced."""
+    replaced = {v.prior_version_id for v in versions if v.prior_version_id}
+    return max([v for v in versions if v.id not in replaced] or versions, key=reader.age, default=None)
+
+
 def _canonical_nodes(text) -> list[tuple]:
     return [
-        (n.kind, n.locator, n.label or None, n.heading or None, n.start, n.end, n.cell_states or None)
+        (n.kind, n.locator, _kept(n.label), _kept(n.heading), n.start, n.end, n.cell_states or None)
         for n in text.structure.nodes
     ]
 
@@ -2280,7 +2297,10 @@ def _structure_of(corpus: Corpus, version: SourceVersion) -> list[tuple]:
 
     roots = [n for n in rows if n.parent_id not in by_id]
     ordered = [n for root in sorted(roots, key=lambda n: n.order) for n in depth_first(root)]
-    return [(n.kind, n.locator, n.label, n.heading, n.start_byte, n.end_byte, n.cell_states) for n in ordered]
+    return [
+        (n.kind, n.locator, _kept(n.label), _kept(n.heading), n.start_byte, n.end_byte, n.cell_states or None)
+        for n in ordered
+    ]
 
 
 def records_only(

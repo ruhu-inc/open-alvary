@@ -9,7 +9,7 @@ sent with no nodes and shown plain.
 """
 
 from collections.abc import Sequence
-from datetime import date
+from datetime import UTC, date, datetime
 
 SCHEMA = "reader-1"
 INDENTS = frozenset({"subsection", "paragraph", "subparagraph"})
@@ -34,7 +34,7 @@ def reader_text(texts: Sequence, record_language=None, version_id=None, language
                 group = main_group
         replaced = {t.prior_version_id for t in group if t.prior_version_id}
         # Texts that name each other as replaced leave none: then all of them count.
-        return max([t for t in group if t.id not in replaced] or group, key=_age, default=None)
+        return max([t for t in group if t.id not in replaced] or group, key=age, default=None)
 
     missed = []
     if version_id is not None:
@@ -50,8 +50,12 @@ def reader_text(texts: Sequence, record_language=None, version_id=None, language
     return latest(record_language) or latest(first), "default", missed
 
 
-def _age(text) -> tuple:
-    return (text.effective_from or date.min, text.retrieved_at, text.id)
+def age(text) -> tuple:
+    """Which of a record's texts is latest: by the date it takes effect, then when its file was retrieved, then
+    when it was approved (texts read from one file share a retrieval time: a later review of it is the later
+    text), and only then by ID."""
+    verified = text.content_verified_at or datetime.min.replace(tzinfo=UTC)
+    return (text.effective_from or date.min, text.retrieved_at, verified, text.id)
 
 
 def _component_order(text) -> int:
@@ -64,7 +68,7 @@ def _component_order(text) -> int:
 
 def listed(texts: Sequence) -> list[dict]:
     """A record's public texts without their words, sorted by integer component_order, then language code,
-    and within each (component, language) group latest first by _age (matching the reader spec)."""
+    and within each (component, language) group latest first by age (matching the reader spec)."""
     component_fields = (
         "component_role",
         "component_key",
@@ -81,7 +85,7 @@ def listed(texts: Sequence) -> list[dict]:
         groups.setdefault(key, []).append(text)
     out = []
     for key in sorted(groups):
-        for text in sorted(groups[key], key=_age, reverse=True):
+        for text in sorted(groups[key], key=age, reverse=True):
             row = text.model_dump(mode="json", include={"id", "language", "effective_from", "retrieved_at"})
             for name in component_fields:
                 val = getattr(text, name, None)

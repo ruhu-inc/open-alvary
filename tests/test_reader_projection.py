@@ -69,6 +69,11 @@ def test_within_a_language_the_latest_text_that_none_of_its_language_replaces():
     assert chosen(ties, "en")[0] == chosen(ties[::-1], "en")[0] == "ver-a"
     same = [text("ver-b", "en", date(2020, 1, 1)), text("ver-a", "en", date(2020, 1, 1))]
     assert chosen(same, "en")[0] == chosen(same[::-1], "en")[0] == "ver-b"
+    # The same reading time: the one approved later, then the higher ID. Copies of one file's reading share
+    # its retrieval time; on 10 December 2026 the Nigeria Tax Act's newest review lost to an older copy by ID.
+    newer = text("ver-a", "en", date(2020, 1, 1)).model_copy(update={"content_verified_at": later})
+    reviewed = [text("ver-b", "en", date(2020, 1, 1)), newer]
+    assert chosen(reviewed, "en")[0] == chosen(reviewed[::-1], "en")[0] == "ver-a"
     # Texts that name each other as replaced leave none: then all of them count.
     ring = [
         text("ver-x", "en", date(2019, 1, 1), prior="ver-y"),
