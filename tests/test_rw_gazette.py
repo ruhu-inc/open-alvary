@@ -2810,19 +2810,99 @@ def test_a_two_language_page_whose_signatures_cross_the_gutter_is_read_by_the_pa
 
 def test_a_page_in_one_language_is_not_split_by_the_columns_of_two_languages_beside_it():
     pages, _ = _two_language_pages()
-    french_only = page(
-        ["Article premier.", "La présente loi est applicable à toutes les sociétés de la République"] * 12
-    )
+    # The law's last page as printed, its Kinyarwanda column's words put in French: the page before's
+    # gutter holds on it, and only the languages its columns read as keep it whole.
+    spans = [(c["x0"], c["x1"]) for c in RG.split_page(pages[0], 1)["columns"]]
+    gutter = (spans[0][1] + spans[1][0]) / 2
+    french = "La présente loi est applicable à toutes les sociétés coopératives de la République".split()
     french_only = {
-        **french_only,
+        **pages[1],
         "words": [
-            {**w, "xmin": w["xmin"] * 0.5 + 40, "xmax": w["xmax"] * 0.5 + 40} for w in french_only["words"]
+            {**w, "text": french[k % len(french)]} if w["xmin"] > gutter else w
+            for k, w in enumerate(pages[1]["words"])
         ],
     }
-    out = RG.split_issue(
-        [pages[0], {**french_only, "width": pages[0]["width"], "height": pages[0]["height"]}]
-    )
+    words = french_only["words"]
+    assert RG.held_gutters(words, RG.fitted_gutters(words, spans))
+    out = RG.split_issue([pages[0], french_only])
     assert out[1]["layout"] == "single"
+
+
+def test_a_page_s_own_gutter_is_used_where_it_lies_apart_from_the_page_before_s():
+    pages, _ = _two_language_pages()
+    # Facing pages' margins differ: the last page set 45 pt further right than the page before.
+    as_printed = RG.split_issue(pages)[1]
+    moved = {
+        **pages[1],
+        "words": [{**w, "xmin": w["xmin"] + 45, "xmax": w["xmax"] + 45} for w in pages[1]["words"]],
+    }
+    last = RG.split_issue([pages[0], moved])[1]
+    assert [c["language"] for c in last["columns"]] == ["fr", "rw"]
+    # Every word stays in its own language's column (taken where the page before's gutter lies, the
+    # first Kinyarwanda words of the lines went to the French column).
+    assert [_words(c) for c in last["columns"]] == [_words(c) for c in as_printed["columns"]]
+
+
+def _two_language_first_page() -> tuple[dict, dict]:
+    """The first page of the same law, which Document AI read as a table of two columns."""
+    import json
+    from pathlib import Path
+
+    fixture = json.loads(
+        (Path(__file__).parent / "fixtures" / "rw" / "two-language-first-page.json").read_text()
+    )
+    return fixture["page"], fixture["docai_page_1"]
+
+
+def test_a_two_language_page_read_as_a_table_takes_its_cells_column_by_column():
+    first, docai = _two_language_first_page()
+    split = RG.split_page(first, 1)
+    assert split["layout"] == "2_columns" and [c["language"] for c in split["columns"]] == ["fr", "rw"]
+    fixed = RG.correct_page(split, docai)
+    assert fixed["read_by"] == "docai"
+    for old, new in zip(split["columns"], fixed["columns"], strict=True):
+        assert _words(new) >= 0.8 * _words(old)
+        # The second reading reached the column (before 2026-12-11 a table's cells were left out and
+        # both columns kept our OCR's words unflagged).
+        assert any(line.get("read_by") == "docai" for line in new["lines"])
+    french, kinyarwanda = (" ".join(line["text"] for line in c["lines"]) for c in fixed["columns"])
+    assert "Article premier." in french and "Ingingo" not in french
+    assert "Ingingo ya mbere." in kinyarwanda and "Article" not in kinyarwanda
+
+
+def test_a_column_the_second_reading_leaves_bare_keeps_our_ocr_and_is_not_counted_as_read_twice():
+    pages, _ = _two_language_pages()
+    last = RG.split_issue(pages)[1]
+    fixed = RG.correct_page(last, {"nodes": []})
+    # rwanda.py counts only "docai" pages as read twice; this page keeps its one_reading flag.
+    assert fixed["read_by"] == "docai_part"
+    # The column that would have lost its words keeps our OCR's lines as they were.
+    assert any(
+        new["lines"] == old["lines"] for new, old in zip(fixed["columns"], last["columns"], strict=True)
+    )
+
+
+def test_a_word_our_ocr_misread_does_not_carry_the_words_after_it_into_the_other_column():
+    french = ["Loi du 18 avril 198O re1ative aux sociétés coopératives.", "Article premier."]
+    kinyarwanda = ["Itegeko ryo ku wa 18 Mata 1980 ryerekeye amakoperative.", "Ingingo ya mbere."]
+    split = RG.split_page(page(french, kinyarwanda), 1, spans=COLUMNS[:2])
+    columns = [
+        {**c, "language": language} for c, language in zip(split["columns"], ["fr", "rw"], strict=True)
+    ]
+    reading = {
+        "nodes": [
+            {"kind": "paragraph", "text": "Loi du 18 avril 1980 relative aux sociétés coopératives."},
+            {"kind": "heading", "text": "Article premier."},
+            {"kind": "paragraph", "text": "Itegeko ryo ku wa 18 Mata 1980 ryerekeye amakoperative."},
+            {"kind": "heading", "text": "Ingingo ya mbere."},
+        ]
+    }
+    fixed, every = RG._correct_by_column(columns, reading)
+    assert every
+    texts = [" ".join(line["text"] for line in c["lines"]) for c in fixed]
+    # "1980", held by the Kinyarwanda column alone, and "relative", held by neither, stay French.
+    assert "1980 relative aux" in texts[0]
+    assert "relative" not in texts[1] and texts[1].count("1980") == 1
 
 
 def test_a_two_language_scan_takes_document_ai_s_words_column_by_column_and_loses_none():

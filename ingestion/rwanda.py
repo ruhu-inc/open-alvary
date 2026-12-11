@@ -1259,6 +1259,7 @@ def prepare_selection(
                 else page
                 for page in split
             ]
+        # A page one of whose columns kept our OCR's words ("docai_part") still shows one_reading.
         read_pages = {page["page"] for page in split if page.get("read_by") == "docai"}
         one_reading = (ocr_pages & scanned) - read_pages
         scanned = scanned - read_pages - ocr_pages
