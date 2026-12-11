@@ -72,7 +72,10 @@ from schema.jurisdictions import registry
 # 2026-11-23, unversioned until now), and only a page of signatures is (signatures_page): no page an instrument's
 # heading is printed on, however it is broken over lines; that page gives the annex no language version of its own
 # (annexes); a French heading printing "ARRȆTÉ" opens its instrument.
-PIPELINE = "2026-12-05.1"
+# 2026-12-11.1: a page read as one column in a file printing two languages side by side (French and
+# Kinyarwanda, before about 2008) is read by their columns (_two_languages); such a page's Document AI words
+# are given to each column from its own (_correct_by_column).
+PIPELINE = "2026-12-11.1"
 LANGUAGES = ("rw", "en", "fr")
 
 # Running headers and page numbers: printed on every page, not part of any instrument.
@@ -588,6 +591,54 @@ def _fewer_columns(
                 break
 
 
+def side_by_side(split: dict) -> bool:
+    """Whether a page prints different languages side by side: two or more columns, each of a language
+    and none the same, about as wide as each other (a table's columns are neither)."""
+    sides = [c["language"] for c in split["columns"]]
+    widths = [c["x1"] - c["x0"] for c in split["columns"]]
+    return (
+        len(sides) > 1
+        and None not in sides
+        and len(set(sides)) == len(sides)
+        and max(widths) <= 1.5 * min(widths)
+    )
+
+
+def _two_languages(
+    pages: list[dict], out: list[dict], tables: dict[int, list[dict]], carried_at: list[str | None]
+) -> None:
+    """Pages read as one column in a file that prints two languages side by side, read by those
+    languages' columns (_fewer_columns does so for the three of the Gazette since about 2008). Before
+    then the Gazette printed French and Kinyarwanda only; a page whose gutter a line crosses (the
+    signatures centred across a law's last page, its title across its first) was read as one French
+    column and its Kinyarwanda reached no document (2026-12-11: rw-law-1966-e0397c page 13, the
+    decree-law 20/75 page 13, Law 18/1982 pages 1 and 4; 140 pages of 104 files). A page takes the
+    columns of the nearest such page, before or after, whose gutters hold on it, when each of its
+    columns then reads as that column's language: a page printed in one language never does."""
+    pairs = [
+        (k, [(c["x0"], c["x1"]) for c in split["columns"]], [c["language"] for c in split["columns"]])
+        for k, split in enumerate(out)
+        if split["layout"] != "parallel" and side_by_side(split)
+    ]
+    for k, split in enumerate(out):
+        if not pairs or split["layout"] != "single":
+            continue
+        found = tables.get(k + 1)
+        in_tables = {id(w) for table in found or [] for w in table["words"]}
+        words = [w for w in pages[k]["words"] if id(w) not in in_tables]
+        for _, spans, languages in sorted(pairs, key=lambda item: abs(item[0] - k))[:6]:
+            if not held_gutters(words, spans):
+                continue
+            kept = split_page(pages[k], k + 1, carried_at[k], found, spans=spans)
+            if [
+                gazette_layout.language([line["text"] for line in c["lines"]])[0] for c in kept["columns"]
+            ] == languages:
+                for column, language in zip(kept["columns"], languages, strict=True):
+                    column["language"] = language
+                out[k] = kept
+                break
+
+
 def split_issue(pages: list[dict], tables: dict[int, list[dict]] | None = None) -> list[dict]:
     """Every page split; `tables` are the ruled tables found on each page (ruled_tables), whose
     words then come out as tables and not as lines of text. A page keeps its own columns unless they
@@ -611,17 +662,9 @@ def split_issue(pages: list[dict], tables: dict[int, list[dict]] | None = None) 
                     split = kept
         languages = [c["language"] for c in split["columns"] if c["language"]]
         carried = languages[-1] if languages else carried
-        # The page's columns, for the next page, when they are languages side by side: each a different
-        # language, about as wide as the others (a table's columns are neither).
+        # The page's columns, for the next page, when they are languages side by side.
         sides = [c["language"] for c in split["columns"]]
-        widths = [c["x1"] - c["x0"] for c in split["columns"]]
-        distinct = (
-            len(sides) > 1
-            and None not in sides
-            and len(set(sides)) == len(sides)
-            and max(widths) <= 1.5 * min(widths)
-        )
-        previous = ([(c["x0"], c["x1"]) for c in split["columns"]], sides) if distinct else None
+        previous = ([(c["x0"], c["x1"]) for c in split["columns"]], sides) if side_by_side(split) else None
         out.append(split)
     # A page read as one column of no language whose next page prints the three languages side by side
     # (an RLRC file's cover, a Gazette's front page): its title lines run across the page, so no gutter
@@ -638,6 +681,7 @@ def split_issue(pages: list[dict], tables: dict[int, list[dict]] | None = None) 
         ):
             out[k] = cover_page(pages[k], split, [(c["x0"], c["x1"]) for c in nxt["columns"]])
     _fewer_columns(pages, out, tables or {}, carried_at)
+    _two_languages(pages, out, tables or {}, carried_at)
     return out
 
 
@@ -3767,12 +3811,54 @@ def correct_lines(lines: list[dict], better: str) -> list[dict]:
     return out
 
 
+def _correct_by_column(columns: list[dict], reading: dict, keep: float = 0.8) -> list[dict]:
+    """Columns of different languages side by side (French and Kinyarwanda before about 2008), each
+    with Document AI's words of its own column. Its reading of such a page goes from one language to
+    the other (a heading in French, the same in Kinyarwanda, a French paragraph…) or leaves one out
+    altogether, so its text taken as one, column after column, moved words from one column to the
+    other or lost them (2026-12-11: 227 of 873 such pages lost a fifth of a column). Each of its
+    paragraphs goes to the column holding most of its words (a heading of a number alone, to the
+    column of the language it reads as, else the first); a column that would still lose more than a
+    fifth of its words keeps the words our OCR read, flagged as they were."""
+    nodes = [n for n in reading.get("nodes") or [] if n.get("kind") not in ("furniture", "table")]
+    held = [Counter(_fold(w) for line in c["lines"] for w in line["text"].split()) for c in columns]
+    parts: list[list[str]] = [[] for _ in columns]
+    for node in nodes:
+        text = " ".join(filter(None, [node.get("marker"), node.get("text")]))
+        if not text.strip():
+            continue
+        folded = [_fold(w) for w in text.split()]
+        scores = [sum(1 for w in folded if w and have[w]) for have in held]
+        here = max(range(len(columns)), key=lambda i: scores[i])
+        if sum(1 for s in scores if s == scores[here]) > 1:  # no column holds more of it
+            language = gazette_layout.language([text])[0]
+            here = next((i for i, c in enumerate(columns) if c["language"] == language), here)
+        # A paragraph read across the gutter (a list of names printed in both columns) is shared out word
+        # by word: each word stays in the column it is in while that column holds it, and goes over to the
+        # other where only that one does; a word no column holds (read differently) stays where it is.
+        for word, key in zip(text.split(), folded, strict=True):
+            if key and not held[here][key]:
+                here = next((i for i in range(len(columns)) if held[i][key]), here)
+            if key and held[here][key]:
+                held[here][key] -= 1
+            parts[here].append(word)
+    out = []
+    for column, part in zip(columns, parts, strict=True):
+        fixed = correct_lines(column["lines"], " ".join(part))
+        before = sum(len(line["text"].split()) for line in column["lines"])
+        after = sum(len(line["text"].split()) for line in fixed)
+        out.append({**column, "lines": fixed if after >= keep * before else column["lines"]})
+    return out
+
+
 def correct_page(page: dict, reading: dict) -> dict:
     """A scanned page, split as its OCR layer lays it out, with Document AI's words. A page with no
     OCR lines has nothing to place the words in: it is left as it is (read it with OCR first)."""
     columns = [c for c in page["columns"]]
     if not any(c["lines"] for c in columns):
         return page
+    if page["layout"] != "parallel" and side_by_side(page):
+        return {**page, "columns": _correct_by_column(columns, reading), "read_by": "docai"}
     texts = docai_columns(reading, len(columns) if page["layout"] == "parallel" else 1)
     if len(texts) == len(columns):
         corrected = [

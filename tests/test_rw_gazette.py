@@ -2772,3 +2772,77 @@ def test_an_annex_in_one_column_gets_no_version_made_of_its_signatures_page_alon
     (annex,) = RG.annexes(split, roles)
     assert list(annex["versions"]) == ["fr"] and annex["pages"] == [23, 24, 25]
     assert annex["versions"]["fr"][-1]["text"] == "Président de la République"  # its own signatures stay
+
+
+def _two_language_pages() -> tuple[list[dict], dict]:
+    """The last two pages of an RLRC copy of the 1966 cooperatives law, printed in French and
+    Kinyarwanda side by side: our OCR's words and places, and Document AI's reading of the last."""
+    import json
+    from pathlib import Path
+
+    fixture = json.loads(
+        (Path(__file__).parent / "fixtures" / "rw" / "two-language-last-page.json").read_text()
+    )
+    return fixture["pages"], fixture["docai_page_13"]
+
+
+def _words(column: dict) -> int:
+    return sum(len(line["text"].split()) for line in column["lines"])
+
+
+def test_a_two_language_page_whose_signatures_cross_the_gutter_is_read_by_the_page_before_s_columns():
+    pages, _ = _two_language_pages()
+    page = RG.split_page(pages[1], 2, "rw")
+    assert page["layout"] == "single"  # the signatures centred across it hide its gutter
+    before, last = RG.split_issue(pages)
+    assert [c["language"] for c in before["columns"]] == ["fr", "rw"]
+    assert last["layout"] == "2_columns"
+    assert [c["language"] for c in last["columns"]] == ["fr", "rw"]
+    french, kinyarwanda = (" ".join(line["text"] for line in c["lines"]) for c in last["columns"])
+    assert "Art. 51." in french and "Ingingo ya 51" not in french
+    assert "Ingingo ya 51" in kinyarwanda and "Art. 51." not in kinyarwanda
+    assert _words(last["columns"][0]) + _words(last["columns"][1]) == _words(
+        page["columns"][0]
+    )  # no word lost
+    streams = RG.streams([before, last])
+    assert {line["page"] for line in streams["rw"]} == {1, 2}  # the Kinyarwanda version reaches its last page
+
+
+def test_a_page_in_one_language_is_not_split_by_the_columns_of_two_languages_beside_it():
+    pages, _ = _two_language_pages()
+    french_only = page(
+        ["Article premier.", "La présente loi est applicable à toutes les sociétés de la République"] * 12
+    )
+    french_only = {
+        **french_only,
+        "words": [
+            {**w, "xmin": w["xmin"] * 0.5 + 40, "xmax": w["xmax"] * 0.5 + 40} for w in french_only["words"]
+        ],
+    }
+    out = RG.split_issue(
+        [pages[0], {**french_only, "width": pages[0]["width"], "height": pages[0]["height"]}]
+    )
+    assert out[1]["layout"] == "single"
+
+
+def test_a_two_language_scan_takes_document_ai_s_words_column_by_column_and_loses_none():
+    pages, docai = _two_language_pages()
+    last = RG.split_issue(pages)[1]
+    fixed = RG.correct_page(last, docai)
+    assert fixed["read_by"] == "docai"
+    # Document AI read this page heading by heading across the languages and left out the Kinyarwanda
+    # paragraphs: neither column loses words, and none of one language's words is taken into the other.
+    for old, new in zip(last["columns"], fixed["columns"], strict=True):
+        assert _words(new) >= 0.8 * _words(old)
+    french, kinyarwanda = (" ".join(line["text"] for line in c["lines"]) for c in fixed["columns"])
+    assert "Ingingo" not in french and "Art. 51." not in kinyarwanda
+    # Read as the one text it is, as before, the columns' words moved and some were lost.
+    old = RG.correct_lines(
+        [line for c in last["columns"] for line in c["lines"]],
+        " ".join(
+            " ".join(filter(None, [n.get("marker"), n.get("text")]))
+            for n in docai["nodes"]
+            if n.get("kind") != "furniture"
+        ),
+    )
+    assert sum(len(line["text"].split()) for line in old) < 0.8 * sum(_words(c) for c in last["columns"])
