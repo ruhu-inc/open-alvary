@@ -78,7 +78,11 @@ from schema.jurisdictions import registry
 # 2026-12-11.2 (review of .1): the columns taken from another page are moved to this page's own gutter
 # (fitted_gutters); a page Document AI read as a table gives its cells too; a paragraph moves column only on
 # two words running; a page a column of which keeps our OCR's words keeps its one_reading flag.
-PIPELINE = "2026-12-11.2"
+# 2026-12-11.3 (second review): a paragraph starts in the column holding one of its first three words; a
+# table cell no column's words decide goes by its place in a full row; a cover's large-type title across
+# the gutter is kept whole in its language (_whole_lines_across); versions numbered "06/1988" and
+# "6/1988" are one instrument (_key).
+PIPELINE = "2026-12-11.3"
 LANGUAGES = ("rw", "en", "fr")
 
 # Running headers and page numbers: printed on every page, not part of any instrument.
@@ -611,9 +615,10 @@ def fitted_gutters(
     words: list[dict], spans: list[tuple[float, float]], reach: float = 60
 ) -> list[tuple[float, float]]:
     """Another page's columns moved to where this page's own gutters lie: each gutter goes to the middle
-    of the widest stretch, within `reach` points of it, that the fewest of this page's words cross (a
-    facing page's margins differ: on rw-constitution-1973 page 16 the borrowed gutter lay some 45 pt from
-    the page's own, and the first Kinyarwanda word of each line was read as French; 2026-12-11 review)."""
+    of the widest stretch, within `reach` points of it, that the fewest of this page's words cross. A
+    facing page's margins differ (2026-12-11 review): on rw-constitution-1973 page 16 the borrowed gutter
+    lay some 45 pt from the page's own, and the first Kinyarwanda word of each line was read as French.
+    (Searched over the middle third of the page, it found blank patches inside a column.)"""
     if len(spans) < 2 or not words:
         return spans
     edges = [list(span) for span in spans]
@@ -665,7 +670,7 @@ def _two_languages(
             spans = fitted_gutters(words, theirs)
             if not held_gutters(words, spans):
                 continue
-            kept = split_page(pages[k], k + 1, carried_at[k], found, spans=spans)
+            kept = _whole_lines_across(pages[k], k + 1, carried_at[k], found, spans, languages)
             if [
                 gazette_layout.language([line["text"] for line in c["lines"]])[0] for c in kept["columns"]
             ] == languages:
@@ -673,6 +678,66 @@ def _two_languages(
                     column["language"] = language
                 out[k] = kept
                 break
+
+
+def _whole_lines_across(
+    page: dict,
+    number: int,
+    carried: str | None,
+    tables: list[dict] | None,
+    spans: list[tuple[float, float]],
+    languages: list[str],
+) -> dict:
+    """A page split by `spans`, each line in large type printed across a gutter (a cover's title) kept
+    whole: given to the column of its own language (line_language), or to every column where its
+    language cannot be told. Cut at the
+    gutter, a cover's French and Kinyarwanda titles read "CONSTITUTION la RWANDAISE NSHINGA…"
+    (rw-constitution-1962-82af45 page 2; 2026-12-11 review). A line across is one in type at least 1.6 times
+    the page's, with a word printed over a gutter or a gap over it no wider than its other spaces (and
+    than its words are tall). Kept whole wherever they crossed, signatures and skewed lines put words of
+    one language in the other's column on three-language issues (2026-12-11)."""
+    gutters = [(a[1] + b[0]) / 2 for a, b in pairwise(spans)]
+    in_tables = {id(w) for table in tables or [] for w in table["words"]}
+    words = [w for w in page["words"] if id(w) not in in_tables]
+    text_height = statistics.median(w["ymax"] - w["ymin"] for w in words) if words else 1.0
+    across = []
+    for row in _rows(words):
+        height = statistics.median(w["ymax"] - w["ymin"] for w in row) or 1.0
+        if height < 1.6 * text_height:
+            continue  # only a title in large type: a signature or a skewed line is left as it was split
+        if any(w["xmin"] < g < w["xmax"] for w in row for g in gutters):
+            across.append(row)  # a word printed over the gutter
+            continue
+        gaps = [
+            (b["xmin"] - a["xmax"], a["xmax"] <= g <= b["xmin"]) for a, b in pairwise(row) for g in gutters
+        ]
+        at = [gap for gap, over in gaps if over]
+        spaces = [gap for gap, over in gaps if not over]
+        # The gap over the gutter no wider than a space between the row's words (or, in a row of two
+        # words, than the words are tall): a title in large type, not two columns' lines side by side.
+        if at and at[0] < height and (not spaces or at[0] <= 2 * statistics.median(spaces)):
+            across.append(row)
+    if not across:
+        return split_page(page, number, carried, tables, spans=spans)
+    ids = {id(w) for row in across for w in row}
+    split = split_page(
+        {**page, "words": [w for w in page["words"] if id(w) not in ids]},
+        number,
+        carried,
+        tables,
+        spans=spans,
+    )
+    for row in across:
+        whole = _line(row, across=True)
+        edge = whole["y0"] < 0.09 * page["height"] or whole["y1"] > 0.85 * page["height"]
+        if edge and FURNITURE.match(whole["text"].strip()):
+            split["furniture"].append(whole)
+            continue
+        language = line_language(whole["text"])
+        for i, column in enumerate(split["columns"]):
+            if language not in languages or languages[i] == language:
+                column["lines"] = sorted([*column["lines"], whole], key=lambda line: line["y0"])
+    return split
 
 
 def split_issue(pages: list[dict], tables: dict[int, list[dict]] | None = None) -> list[dict]:
@@ -1420,8 +1485,22 @@ def _key(by_number: dict[str, dict], opening: dict, language: str) -> str:
     known: the languages often name one instrument by different kinds ("AMABWIRIZA" is regulations,
     its English "INSTRUCTIONS" instructions), and splitting them left two one-language works whose
     French pages a neighbour took (2026-11-16-b: Instructions n° 002/2010 and n° 01/11/AG/16). A
-    language's title printed again (over the contents, then over the body) is the same kind as before."""
+    language's title printed again (over the contents, then over the body) is the same kind as before.
+    A number printed with a leading nought in one language and without in another ("06/1988", "6/1988":
+    rw-law-06-1988, 2026-12-11) is one number, where that language has no version of it yet."""
     key, kind = opening["number"], opening["kind"]
+    if key and key not in by_number:
+        key = next(
+            (
+                other
+                for other, held in by_number.items()
+                if "|" not in other
+                and "#" not in other
+                and number_key(other) == number_key(key)
+                and language not in held["versions"]
+            ),
+            key,
+        )
     held = by_number.get(key)
     if (
         held is not None
@@ -3865,12 +3944,18 @@ def _correct_by_column(columns: list[dict], reading: dict, keep: float = 0.8) ->
         if node.get("kind") == "furniture":
             continue
         if node.get("kind") == "table":
-            texts = [cell["text"] for row in node["header_rows"] + node["body_rows"] for cell in row]
+            # A cell's place in a full row decides only where its words do not (an "ART. 26." both
+            # columns' OCR missed).
+            texts = [
+                (cell["text"], k if len(row) == len(columns) else None)
+                for row in node["header_rows"] + node["body_rows"]
+                for k, cell in enumerate(row)
+            ]
         else:
-            texts = [" ".join(filter(None, [node.get("marker"), node.get("text")]))]
-        for text in texts:
+            texts = [(" ".join(filter(None, [node.get("marker"), node.get("text")])), None)]
+        for text, place in texts:
             if text.strip():
-                last = _place(text.split(), columns, held, parts, last)
+                last = _place(text.split(), columns, held, parts, last if place is None else place)
     out, every = [], True
     for column, part in zip(columns, parts, strict=True):
         fixed = correct_lines(column["lines"], " ".join(part))
@@ -3888,22 +3973,21 @@ def _place(
     words: list[str], columns: list[dict], held: list[set[str]], parts: list[list[str]], last: int = 0
 ) -> int:
     """One paragraph's words shared out among the columns by the words our OCR read in each; the column
-    it ends in. It starts in the column that alone holds two of its words running (else the column
-    holding most of its words; a heading of a number alone, the column of the language it reads as,
-    else the column the paragraph before ended in: "Ingingo ya 93." after a Kinyarwanda paragraph whose
-    heading our OCR missed). It goes over
-    to another column where two words running are held by that column and not by this one (a list of
-    names printed in both columns, a paragraph read on from one language into the other). A word held by
+    it ends in. It starts in the column that alone holds one of its first three words (Document AI reads
+    "Article 18. Ingingo ya 18. Les dispositions…" as one paragraph: it starts in French, not where
+    "Ingingo ya" is held), else the column holding most of its words; a heading of a number alone, the
+    column of the language it reads as, else `last` (the column the paragraph before ended in:
+    "Ingingo ya 93." after a Kinyarwanda paragraph whose heading our OCR missed). It goes over
+    to another column where a word this one does not hold and the word after it are both held by that
+    column (a list of names printed in both columns, a paragraph read on from one language into the other,
+    "… n'iri tegeko. Article 19. Ingingo ya 19. …", where both columns hold "19"). A word held by
     one other column alone (a date our OCR misread here and read right there) or by none (read
     differently) stays where the paragraph is (2026-12-11 review: moved by one word, every word after it
     followed into the wrong column)."""
     folded = [_fold(w) for w in words]
     keyed = [k for k in folded if k]
     only = [[i for i in range(len(columns)) if k in held[i]] for k in keyed]
-    here = next(
-        (a[0] for a, b in pairwise(only) if len(a) == 1 and a == b),
-        None,
-    )
+    here = next((holders[0] for holders in only[:3] if len(holders) == 1), None)
     if here is None:
         scores = [sum(1 for k in keyed if k in have) for have in held]
         here = max(range(len(columns)), key=lambda i: scores[i])
@@ -3915,7 +3999,7 @@ def _place(
         if key:
             later = keyed[position + 1] if position + 1 < len(keyed) else None
             position += 1
-            if key not in held[here] and later and later not in held[here]:
+            if key not in held[here] and later:
                 here = next(
                     (i for i in range(len(columns)) if key in held[i] and later in held[i]),
                     here,

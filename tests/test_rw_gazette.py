@@ -2926,3 +2926,95 @@ def test_a_two_language_scan_takes_document_ai_s_words_column_by_column_and_lose
         ),
     )
     assert sum(len(line["text"].split()) for line in old) < 0.8 * sum(_words(c) for c in last["columns"])
+
+
+def test_a_paragraph_read_across_both_languages_starts_in_the_language_it_opens_with():
+    french = ["Article 18.", "Les dispositions de la présente loi."]
+    kinyarwanda = ["Ingingo ya 18.", "Ibiteganywa n'iri tegeko."]
+    split = RG.split_page(page(french, kinyarwanda), 1, spans=COLUMNS[:2])
+    columns = [
+        {**c, "language": language} for c, language in zip(split["columns"], ["fr", "rw"], strict=True)
+    ]
+    # Document AI read both headings and the French paragraph as one (rw-law-08-90-1990 page 7).
+    reading = {
+        "nodes": [
+            {"kind": "paragraph", "text": "Article 18. Ingingo ya 18. Les dispositions de la présente loi."},
+            {"kind": "paragraph", "text": "Ibiteganywa n'iri tegeko."},
+        ]
+    }
+    fixed, _ = RG._correct_by_column(columns, reading)
+    texts = [" ".join(line["text"] for line in c["lines"]) for c in fixed]
+    assert "Article 18." in texts[0] and "Article" not in texts[1]
+    assert "Ingingo ya 18." in texts[1] and "Ingingo" not in texts[0]
+
+
+def test_a_table_cell_no_column_s_words_decide_goes_to_the_column_of_its_place_in_the_row():
+    french = ["Section I.", "Dispositions générales."]
+    kinyarwanda = ["Igice cya I.", "Amategeko rusange."]
+    split = RG.split_page(page(french, kinyarwanda), 1, spans=COLUMNS[:2])
+    columns = [
+        {**c, "language": language} for c, language in zip(split["columns"], ["fr", "rw"], strict=True)
+    ]
+    row = lambda *cells: [{"text": text} for text in cells]  # noqa: E731
+    # "ART. 26." and "26" were read by neither column's OCR: their places in the rows decide.
+    reading = {
+        "nodes": [
+            {
+                "kind": "table",
+                "header_rows": [],
+                "body_rows": [
+                    row("Section I.", "Igice cya I."),
+                    row("Dispositions générales.", "Amategeko rusange."),
+                    row("Igice 26.", "ART. 26."),
+                ],
+            }
+        ]
+    }
+    fixed, _ = RG._correct_by_column(columns, reading)
+    texts = [" ".join(line["text"] for line in c["lines"]) for c in fixed]
+    assert "Igice cya I." in texts[1] and "Section I." in texts[0]
+    assert "ART." not in texts[0]
+
+
+def test_a_cover_s_titles_printed_across_the_gutter_are_kept_whole_in_their_own_language():
+    pages, _ = _two_language_pages()
+    body = [w for w in pages[1]["words"] if w["ymin"] < 300]
+    spans = RG.fitted_gutters(body, [(c["x0"], c["x1"]) for c in RG.split_page(pages[0], 1)["columns"]])
+    gutter = (spans[0][1] + spans[1][0]) / 2
+
+    def title(text: str, y: float) -> list[dict]:
+        words, x = [], gutter - 6.5 * len(text) / 2
+        for word in text.split():
+            words.append({"xmin": x, "ymin": y, "xmax": x + 13 * len(word), "ymax": y + 26, "text": word})
+            x += 13 * len(word) + 10
+        return words
+
+    cover = {
+        **pages[1],
+        "words": body
+        + title("CONSTITUTION DE LA REPUBLIQUE RWANDAISE", 380)
+        + title("ITEGEKO NSHINGA RYA REPUBULIKA Y'U RWANDA", 440),
+    }
+    split = RG._whole_lines_across(cover, 2, None, None, spans, ["fr", "rw"])
+    french, kinyarwanda = (
+        [line["text"] for line in c["lines"] if line.get("across")] for c in split["columns"]
+    )
+    assert french == ["CONSTITUTION DE LA REPUBLIQUE RWANDAISE"]
+    assert kinyarwanda == ["ITEGEKO NSHINGA RYA REPUBULIKA Y'U RWANDA"]
+
+
+def test_a_number_printed_with_a_leading_nought_in_one_language_only_is_one_instrument():
+    # rw-law-06-1988: the Kinyarwanda title prints "06/1988", the French "6/1988".
+    pages = [
+        {
+            **p,
+            "words": [
+                {**w, "text": "9/2026"} if w["xmin"] >= COLUMNS[2][0] and w["text"] == "009/2026" else w
+                for w in p["words"]
+            ],
+        }
+        for p in law(RW, EN, FR)
+    ]
+    found = RG.instruments(RG.streams(RG.split_issue(pages)))
+    assert len(found) == 1
+    assert sorted(found[0]["versions"]) == ["en", "fr", "rw"]
