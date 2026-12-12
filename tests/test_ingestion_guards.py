@@ -43,7 +43,7 @@ def test_only_enabled_countries_and_stages_pass():
         (None, "prepare", "no country named"),
         ("", "read", "no country named"),
         ("ke", "prepare", "not an enabled country"),
-        ("tz", "prepare", "prepare is not enabled for tz"),
+        ("rw-regulators", "fetch", "fetch is not enabled for rw-regulators"),
         ("rw-regulators", "survey", "survey is not enabled for rw-regulators"),
     ):
         with pytest.raises(registry.NotEnabled, match=words):
@@ -59,10 +59,10 @@ def test_a_survey_is_its_own_stage():
     assert registry.require("gh", "survey") == "gh"
     with pytest.raises(registry.NotEnabled, match="survey is not enabled for rw"):
         registry.require("rw", "survey")
-    # Ghana is prepared since 2026-12-06; South Africa's preparation is not built yet.
+    # Ghana is prepared since 2026-12-06; South Africa, Uganda, OHADA, Tanzania's banking regulators and
+    # Rwanda's regulators since 2026-12-12 (ingestion.countries.one_file).
     assert registry.require("gh", "prepare") == "gh"
-    with pytest.raises(registry.NotEnabled, match="prepare is not enabled for za"):
-        registry.require("za", "prepare")
+    assert registry.require("za", "prepare") == "za"
 
 
 def test_the_registry_check_command_answers_by_exit_status(capsys):

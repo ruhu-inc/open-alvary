@@ -39,7 +39,10 @@ COUNTRIES: dict[str, frozenset[str]] = {
     # 2026-12-06, "Yes, start Ghana's preparation after the switch": its PDFs into review collections
     # (ingestion.countries.gh.documents), into new folders only, as every preparation.
     "gh": frozenset({"catalogue", "fetch", "survey", "read", "prepare"}),
-    "za": frozenset({"catalogue", "fetch", "survey", "read"}),
+    # 2026-12-12, "Let's work on making these prepared in staging workbench": South Africa's, Uganda's and
+    # OHADA's read files, Tanzania's banking regulators' and Rwanda's regulators' into review collections
+    # (ingestion.countries.one_file), into new folders only.
+    "za": frozenset({"catalogue", "fetch", "survey", "read", "prepare"}),
     # Owner, 2026-12-06: "Uganda's wave 1 ... We also need the OHADA": their wave 1 official sources
     # catalogued and fetched (surveys private-staging/ug-survey/, ohada-survey/). OHADA is the regional
     # business-law organisation (its Uniform Acts, Journal officiel and court), under its own code.
@@ -47,20 +50,20 @@ COUNTRIES: dict[str, frozenset[str]] = {
     # sees each reading's cost against the credit before any reading is billed.
     # 2026-12-06, "Yes, read all four": the Layout Parser and OCR on every surveyed page (Uganda 19,742
     # pages, about $227; OHADA 13,645, about $157), each work list capped at its surveyed pages.
-    "ug": frozenset({"catalogue", "fetch", "survey", "read"}),
-    "ohada": frozenset({"catalogue", "fetch", "survey", "read"}),
+    "ug": frozenset({"catalogue", "fetch", "survey", "read", "prepare"}),
+    "ohada": frozenset({"catalogue", "fetch", "survey", "read", "prepare"}),
     # Owner, 2026-12-06: "We can fetch it but maybe not start Wave 1 and Wave 2 for OCR and Layout
     # parsed": Tanzania's wave 1 and wave 2 official sources catalogued and fetched (survey
     # private-staging/tz-survey/; ingestion.countries.tz). No survey, reading or preparation.
     # 2026-12-10, "Approve all six": the Layout Parser and OCR on Tanzania's kept banking and fintech
     # files only (bot, fiu: 47 files, 986 pages); its reading work list holds those files and no others,
     # so its wave 1 and wave 2 files stay unread until the owner releases them.
-    "tz": frozenset({"catalogue", "fetch", "survey", "read"}),
+    "tz": frozenset({"catalogue", "fetch", "survey", "read", "prepare"}),
     # Rwanda's regulators (bnr, cma, fic; ingestion.countries.rw) are read as every other collection
     # (ingestion.cloud_read, work list work/rw/reading.json, readings under readings/rw/), not by the
     # Gazette's own reader: the scan-reader job takes SCAN_COUNTRY=rw-regulators for them. Owner,
     # 2026-12-10, "Approve all six": 67 files, 1,078 pages.
-    "rw-regulators": frozenset({"read"}),
+    "rw-regulators": frozenset({"read", "prepare"}),
 }
 
 

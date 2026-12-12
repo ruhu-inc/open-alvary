@@ -197,6 +197,34 @@ def prepare_ghana(store, task: int, tasks: int) -> dict:
     return counts
 
 
+def prepare_one_file(store, country: str, task: int, tasks: int) -> dict:
+    """A collection of one-document files (ingestion.countries.one_file: South Africa, Uganda, Tanzania's
+    banking regulators, OHADA, Rwanda's regulators), each task its share, into collections()/<country>/:
+    a file whose Layout Parser reading has arrived is prepared, the rest wait."""
+    from ingestion.countries import one_file
+
+    rules = one_file.COLLECTIONS[country]
+    items = json.loads(store.get(f"state/{country}/sync-ledger.json"))["items"]
+    wanted = rules.sources
+    chosen = sorted(
+        i for i, r in items.items() if one_file.stored_object(r) and (wanted is None or r.get("source") in wanted)
+    )
+    stored = rwanda.one_per_file(items, chosen)
+    mine = share(stored, task, tasks)
+    if os.environ.get("PREPARE_LIMIT"):  # a trial: the first few of this task's share
+        mine = mine[: int(os.environ["PREPARE_LIMIT"])]
+    print(f"task {task + 1} of {tasks}: {len(mine)} of {len(stored)} stored files", flush=True)
+
+    def log(message: str) -> None:
+        print(message, flush=True)
+
+    collection = one_file.BucketCollection(store, rules, prefix=f"{collections()}/{country}/")
+    counts: dict = {"files": len(mine), "pdf": one_file.prepare_pdfs(store, items, mine, collection, log=log)}
+    if last_to_finish(store, country, task, tasks):
+        counts["manifest"] = collection.save_manifest(log=log)
+    return counts
+
+
 def write_audit(store, country: str, task: int, tasks: int, payload: dict, kind: str = "lines") -> str:
     """One task's accounts (kind "lines", or "details": workbench.details_audit), in the bucket beside
     the country's other work."""
@@ -315,6 +343,12 @@ def record_environment(store, country: str, task: int) -> None:
     )
 
 
+def one_file_collections() -> frozenset[str]:
+    from ingestion.countries import one_file
+
+    return frozenset(one_file.COLLECTIONS)
+
+
 def rebuild_manifest(store, country: str) -> dict:
     """The manifest of a folder that is not live, rebuilt from its indexes; no document is written."""
     prefix = f"{collections()}/{country}/"
@@ -328,6 +362,10 @@ def rebuild_manifest(store, country: str) -> dict:
         gh_documents.BucketCollection(store, prefix=prefix).save_manifest()
     elif country == "rw":
         rwanda.BucketCollection(store, prefix=prefix).save_manifest(rwanda.new_manifest())
+    elif country in one_file_collections():
+        from ingestion.countries import one_file
+
+        one_file.BucketCollection(store, one_file.COLLECTIONS[country], prefix=prefix).save_manifest()
     else:
         raise SystemExit(f"no manifest builder for {country}")
     return {"rebuilt": f"{prefix}manifest.json"}
@@ -377,6 +415,11 @@ def main() -> int:
         if audit:
             raise SystemExit("no line audit for gh yet")
         print(json.dumps(prepare_ghana(store, task, tasks)), flush=True)
+        return 0
+    if country in one_file_collections():
+        if audit:
+            raise SystemExit(f"no line audit for {country} yet")
+        print(json.dumps(prepare_one_file(store, country, task, tasks)), flush=True)
         return 0
     if country != "rw":  # every country has its own branch: none falls through to Rwanda's preparation
         raise SystemExit(f"no preparation for {country} in this job")

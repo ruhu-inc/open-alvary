@@ -689,7 +689,7 @@ def test_held_sources_are_never_read():
             read(source_id, Site({}))
 
 
-def test_the_country_is_wired_to_every_source_and_enabled_to_read_but_not_prepare():
+def test_the_country_is_wired_to_every_source_and_enabled_to_read_and_prepare():
     assert set(tz.COUNTRY.readers) == set(tz.SOURCES) and tz.COUNTRY.code == "tz"
     for source_id, source in tz.SOURCES.items():
         assert source["robots"] and source["terms"], source_id
@@ -699,10 +699,12 @@ def test_the_country_is_wired_to_every_source_and_enabled_to_read_but_not_prepar
         elif not source.get("held"):
             assert source["wave"] in (1, 2) and source["fetch"], source_id
     assert "tanzlii" not in json.dumps(list(tz.SOURCES)).lower()  # not official; its robots.txt refuses us
-    assert registry.COUNTRIES["tz"] == frozenset({"catalogue", "fetch", "survey", "read"})
-    # 2026-12-10, "Approve all six": read for its kept banking files only (the work list holds no others)
-    with pytest.raises(registry.NotEnabled):
-        registry.require("tz", "prepare")
+    # 2026-12-10, "Approve all six": read for its kept banking files only (the work list holds no others);
+    # 2026-12-12: those files prepared for review, and only those (ingestion.countries.one_file).
+    assert registry.COUNTRIES["tz"] == frozenset({"catalogue", "fetch", "survey", "read", "prepare"})
+    from ingestion.countries import one_file
+
+    assert one_file.COLLECTIONS["tz"].sources == frozenset({"bot", "fiu"})
 
 
 def test_a_catalogue_run_is_kept_and_read_again_without_the_site(tmp_path):
