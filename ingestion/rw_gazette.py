@@ -12,6 +12,7 @@ three languages; and finally a reading per instrument and language in the shape 
 reviews.
 """
 
+import math
 import re
 import statistics
 import unicodedata
@@ -86,7 +87,9 @@ from schema.jurisdictions import registry
 # paragraph (_place: "N° 32/01" kept its order's number); two titles side by side in large type, one per
 # language, are not one line across (_whole_lines_across); numbers joined by a leading nought only where
 # the kinds agree (_key).
-PIPELINE = "2026-12-12.1"
+# 2026-12-12.2: a page's own gutter where its rows of text say so plainly, ahead of a borrowed one fitted
+# within 60 pt (_own_gutter; 17 recovered pages had theirs further off, up to 135 pt).
+PIPELINE = "2026-12-12.2"
 LANGUAGES = ("rw", "en", "fr")
 
 # Running headers and page numbers: printed on every page, not part of any instrument.
@@ -648,6 +651,63 @@ def fitted_gutters(
     return [(a, b) for a, b in edges]
 
 
+def _own_gutter(words: list[dict], height: float):
+    """A page's own gutter between two columns, where its text says so plainly: the x, in the middle half
+    of its words, over which the most of its rows of three words or more have their widest gap, less one
+    for each of their words crossing it; with that score, and the scoring itself (to compare another
+    gutter). None where the score is under two in five of those rows (a skewed scan joins some rows
+    across the gutter: rw-law-1963-935d63c9 page 22): on a list of names the widest gaps fall anywhere.
+    Rows of a word or two are left out: the names and "(sé)" centred across a law's last page. A
+    borrowed gutter fitted within 60 pt missed gutters lying further off (2026-12-12 review:
+    rw-law-1963-ac8d1f43 page 8, some 135 pt, 95 words on the wrong side; every page this moves on the
+    141 fr/rw sample checked on its scan); a plain search for the emptiest stretch found blank patches
+    inside a column."""
+    rows = [
+        row for row in _rows([w for w in words if 0.1 * height < w["ymin"] < 0.9 * height]) if len(row) >= 3
+    ]
+    body = [w for row in rows for w in row]
+    gaps = [
+        (a["xmax"], b["xmin"])
+        for a, b in (max(pairwise(row), key=lambda ab: ab[1]["xmin"] - ab[0]["xmax"]) for row in rows)
+    ]
+    if not gaps:
+        return None
+
+    def score(x: float) -> int:
+        return sum(1 for a, b in gaps if a <= x <= b) - sum(1 for w in body if w["xmin"] < x < w["xmax"])
+
+    left, right = min(w["xmin"] for w in body), max(w["xmax"] for w in body)
+    first, last = int(left + 0.25 * (right - left)), int(left + 0.75 * (right - left))
+    xs = list(range(first, last + 1))
+    # Each x's score by running sums: +1 over each widest gap, -1 over each word's inside.
+    steps = [0] * (len(xs) + 1)
+    for lo, hi, weight in [(math.ceil(a), math.floor(b), 1) for a, b in gaps] + [
+        (math.floor(w["xmin"]) + 1, math.ceil(w["xmax"]) - 1, -1) for w in body
+    ]:
+        lo, hi = max(lo, first), min(hi, last)
+        if lo <= hi:
+            steps[lo - first] += weight
+            steps[hi - first + 1] -= weight
+    scores = list(accumulate(steps[:-1]))
+    best = max(scores, default=0)
+    if best < 0.4 * len(rows):
+        return None
+    runs, run = [], []
+    for x, n in zip(xs, scores, strict=True):
+        if n == best and (not run or x == run[-1] + 1):
+            run.append(x)
+        elif n == best:
+            runs.append(run)
+            run = [x]
+        elif run:
+            runs.append(run)
+            run = []
+    if run:
+        runs.append(run)
+    middle = max(runs, key=len)
+    return (middle[0] + middle[-1]) / 2, best, score
+
+
 def _two_languages(
     pages: list[dict], out: list[dict], tables: dict[int, list[dict]], carried_at: list[str | None]
 ) -> None:
@@ -670,14 +730,34 @@ def _two_languages(
         found = tables.get(k + 1)
         in_tables = {id(w) for table in found or [] for w in table["words"]}
         words = [w for w in pages[k]["words"] if id(w) not in in_tables]
+        own = _own_gutter(words, pages[k]["height"])
         for _, theirs, languages in sorted(pairs, key=lambda item: abs(item[0] - k))[:6]:
-            spans = fitted_gutters(words, theirs)
-            if not held_gutters(words, spans):
-                continue
-            kept = _whole_lines_across(pages[k], k + 1, carried_at[k], found, spans, languages)
-            if [
-                gazette_layout.language([line["text"] for line in c["lines"]])[0] for c in kept["columns"]
-            ] == languages:
+            fitted = fitted_gutters(words, theirs)
+            tried = [fitted]
+            # The page's own gutter first, where it is plainer than the fitted one; else the fitted one.
+            if own and len(fitted) == 2 and own[1] > own[2]((fitted[0][1] + fitted[1][0]) / 2):
+                shift = own[0] - (fitted[0][1] + fitted[1][0]) / 2
+                tried.insert(
+                    0,
+                    # The page's print lies that much off its neighbour's: its outer edges too (a column
+                    # half as wide again as the other is not read as a language of its own, side_by_side).
+                    [
+                        (max(fitted[0][0] + shift, 0), min(fitted[0][1] + shift, own[0])),
+                        (max(fitted[1][0] + shift, own[0]), min(fitted[1][1] + shift, pages[k]["width"])),
+                    ],
+                )
+            kept = None
+            for spans in tried:
+                if not held_gutters(words, spans):
+                    continue
+                split_here = _whole_lines_across(pages[k], k + 1, carried_at[k], found, spans, languages)
+                if [
+                    gazette_layout.language([line["text"] for line in c["lines"]])[0]
+                    for c in split_here["columns"]
+                ] == languages:
+                    kept = split_here
+                    break
+            if kept:
                 for column, language in zip(kept["columns"], languages, strict=True):
                     column["language"] = language
                 out[k] = kept

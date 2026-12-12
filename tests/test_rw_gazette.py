@@ -3090,3 +3090,39 @@ def test_a_law_and_an_order_whose_numbers_differ_by_a_leading_nought_stay_two_in
         ("law", ["fr", "rw"]),
         ("ministerial_order", ["en"]),
     ]
+
+
+def test_a_page_s_own_gutter_is_found_where_it_lies_beyond_the_reach_of_the_borrowed_one():
+    pages, _ = _two_language_pages()
+    as_printed = RG.split_issue(pages)[1]
+    # rw-law-1963-ac8d1f43 page 8: its gutter some 135 pt from its neighbour's.
+    moved = {
+        **pages[1],
+        "words": [{**w, "xmin": w["xmin"] + 100, "xmax": w["xmax"] + 100} for w in pages[1]["words"]],
+    }
+    last = RG.split_issue([pages[0], moved])[1]
+    assert [c["language"] for c in last["columns"]] == ["fr", "rw"]
+    assert RG.side_by_side(last)  # about as wide as each other, so read column by column (correct_page)
+    # Every word in its own language's column (the gutter's printed rule "|" aside).
+    words = lambda split: [  # noqa: E731
+        sorted(w for line in c["lines"] for w in line["text"].split() if w != "|") for c in split["columns"]
+    ]
+    assert words(last) == words(as_printed)
+
+
+def test_names_centred_across_the_gutter_do_not_hide_a_page_s_own_gutter():
+    # rw-law-1991-9836a012 page 7: six rows of text either side of a gutter at 410 pt, then the
+    # signatories' names, each centred across it.
+    def word(text, x0, x1, y):
+        return {"text": text, "xmin": x0, "xmax": x1, "ymin": y, "ymax": y + 10}
+
+    words = []
+    for n in range(6):
+        y = 100 + 20 * n
+        words += [word("La", 60, 80, y), word("présente", 85, 140, y), word("loi", 145, 380, y)]
+        words += [word("Iri", 440, 460, y), word("tegeko", 465, 510, y), word("rizatangira", 515, 760, y)]
+    for n, (first, last) in enumerate((("HABYARIMANA", "Juvénal,"), ("NSANZIMANA", "Sylvestre."))):
+        y = 260 + 40 * n
+        words += [word(first, 360, 460, y), word(last, 465, 520, y), word("(sé)", 400, 420, y + 15)]
+    own = RG._own_gutter(words, 1000)
+    assert own is not None and 380 < own[0] < 440
