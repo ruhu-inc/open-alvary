@@ -598,7 +598,8 @@ def documents(reading: dict, record: dict) -> list[tuple[dict, dict]]:
         # De Change"), where its first heading often does not ("GUIDELINES", "CENTRAL BANK OF NIGERIA",
         # "LETTER TO ALL BANKS"); the reviewer confirms the title against the page.
         found[0]["title"] = " ".join(str(listed["title"]).split())
-        if found[0]["type"] == "other" and TYPES.get(record.get("type") or ""):
+        # Its kind too: a Central Bank circular whose heading names the Act it enforces is no Act.
+        if TYPES.get(record.get("type") or ""):
             found[0]["type"] = TYPES[record["type"]]
     gazette = issue(reading)
     out = []
@@ -847,8 +848,7 @@ PDF_SOURCES = {
     "nfiu",
 }
 # Sources whose listing names each file's document better than its first heading does (owner,
-# 2026-12-12): a file holding one instrument takes the listing's title, and its kind where the reading
-# found none (documents).
+# 2026-12-12): a file holding one instrument takes the listing's title and kind (documents).
 LISTED_TITLES = {"cbn", "ndic", "fccpc", "amcon", "pencom", "nfiu"}
 # Files that are bound volumes of many instruments, by fingerprint: what each is, and the short name its
 # instruments' ids carry for the legislature or government that made them (none for the Federation's). Filed

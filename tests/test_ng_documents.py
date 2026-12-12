@@ -963,3 +963,24 @@ def test_a_central_bank_file_takes_its_feeds_title_and_kind_not_its_first_headin
     assert ng_documents.document_id(
         {"type": "regulation", "number": "0", "title": "X Regulations, 2025"}
     ) == ("ng-regulation-x-regulations-2025")
+
+
+def test_a_central_bank_circular_whose_heading_names_an_act_stays_a_circular():
+    store = MemoryStore()
+    items = stored_files(
+        store,
+        [
+            (
+                "k",
+                "Non-Compliance With Provisions of the Money Laundering Act",
+                "MONEY LAUNDERING (PROHIBITION) ACT, 2011",
+                "Banks are reminded.",
+            )
+        ],
+        "cbn",
+        "circular",
+    )
+    _, manifest = prepared_manifest(store, items)
+    (document,) = manifest["documents"]
+    assert document["type"] == "circular"
+    assert document["id"] == "ng-circular-non-compliance-with-provisions-of-the-money-laundering-act"
