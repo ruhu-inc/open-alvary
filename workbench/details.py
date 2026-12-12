@@ -166,7 +166,8 @@ LIMITS = {"text": 300, "long": 4000}
 FIELD_LIMITS = {"short_title": 1000, "citation": 1000}
 DATE_ISO = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 LANGUAGE_TAG = re.compile(r"^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$")
-JURISDICTION = re.compile(r"^[a-z]{2}(?:-[a-z0-9]{1,3})?$")
+# A country ("ng", "ng-la") or a regional body, as schema/jurisdictions.json writes them ("aa-ohada", "aa-uemoa").
+JURISDICTION = re.compile(r"^(?:[a-z]{2}(?:-[a-z0-9]{1,3})?|aa-[a-z]{2,10})$")
 TARGET_ID = re.compile(r"^[a-z0-9][a-z0-9._:-]{0,159}$")
 
 
@@ -228,7 +229,7 @@ def _value(field: Field, value):
         return value
     if field.kind == "jurisdiction":
         if not isinstance(value, str) or not JURISDICTION.match(value):
-            raise ValueError(f"{label}: an ISO 3166 code such as ng")
+            raise ValueError(f"{label}: an ISO 3166 code such as ng, or a regional body's such as aa-ohada")
         return value
     if field.kind == "list":
         if not isinstance(value, list) or len(value) > 20:

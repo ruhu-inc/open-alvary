@@ -4,17 +4,18 @@
 # come from the same value as ALVARY_REVIEW_COLLECTIONS, in the same apply that switches the workbench and
 # the publisher, so they cannot drift apart and nobody writes them by hand.
 #
-# A place must be gs://<bucket>/<folder>/<country>/ (one folder level, a two-letter country), and a country
-# may be live in one folder only: anything else fails the plan rather than writing a wrong marker.
+# A place must be gs://<bucket>/<folder>/<collection>/ (one folder level; a collection is a two-letter country
+# or a name of lower-case words joined by hyphens, as "ohada" and "rw-regulators" since 2026-12-12), and a
+# collection may be live in one folder only: anything else fails the plan rather than writing a wrong marker.
 
 locals {
   live_places = local.workbench_enabled ? regexall("gs://[^:]+", local.workbench_env["ALVARY_REVIEW_COLLECTIONS"]) : []
   # Grouped by country (the "..."), so a country named twice reaches the precondition below, which says so.
   live_collections = {
     for place in local.live_places :
-    regex("^gs://[a-z0-9._-]+/[A-Za-z0-9-]+/([a-z]{2})/?$", place)[0] => {
+    regex("^gs://[a-z0-9._-]+/[A-Za-z0-9-]+/([a-z]+(?:-[a-z]+)*)/?$", place)[0] => {
       bucket = regex("^gs://([a-z0-9._-]+)/", place)[0]
-      folder = regex("^gs://[a-z0-9._-]+/([A-Za-z0-9-]+)/[a-z]{2}/?$", place)[0]
+      folder = regex("^gs://[a-z0-9._-]+/([A-Za-z0-9-]+)/[a-z]+(?:-[a-z]+)*/?$", place)[0]
       place  = place
     }...
   }

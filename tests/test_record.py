@@ -728,3 +728,14 @@ def test_the_details_let_a_regulators_notice_say_why_it_names_no_enabling_law():
     assert spec.as_dict()["essential"]
     with pytest.raises(ValueError, match="cannot be marked absent"):
         V.validate({}, {"profile.made_under": "not_in_source"}, specs)
+
+
+def test_a_regional_body_is_a_jurisdiction_as_a_country_is():
+    # OHADA's collection (2026-12-12): its instruments are aa-ohada's, BCEAO's aa-uemoa's.
+    from workbench import details
+
+    for code in ("ng", "ng-la", "aa-ohada", "aa-uemoa"):
+        assert details._value(details.BY_KEY["jurisdiction"], code) == code
+    for code in ("nigeria", "aa-", "xx-toolongbody1", "ohada"):
+        with pytest.raises(ValueError, match="regional body"):
+            details._value(details.BY_KEY["jurisdiction"], code)
