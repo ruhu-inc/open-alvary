@@ -16,7 +16,14 @@ import json
 import re
 
 from ingestion import id_ledger
-from ingestion.ng_documents import cloud_reading
+from ingestion.ng_documents import (  # noqa: F401 - the fill's names, kept here for Ghana's callers
+    ONE_READING,
+    cloud_reading,
+    fill_from_ocr,
+    mark_one_reading,
+    ocr_lines,
+    ocr_page_nodes,
+)
 from schema.kinds import record_kind
 
 COUNTRY = "gh"
@@ -293,109 +300,6 @@ class BucketCollection:
         }
         self._put(f"{self.prefix}manifest.json", manifest)
         return {"documents": len(manifest["documents"]), "held": len(held)}
-
-
-# --- pages the Layout Parser could not read --------------------------------------------------------
-
-# Owner, 2026-12-07 ("Yes, fill from OCR"): four files whose pages the Layout Parser answered with
-# "500 Internal error" on every try take those pages from Google's OCR. Such a page is read once, and
-# says so: the OCR is its words, and no second reading has checked them.
-ONE_READING = {
-    "severity": "medium",
-    "kind": "one_reading",
-    "primary": "",
-    "checks": {},
-    "compare": True,
-    "tokens": [0, 0],
-}
-# A line that opens with a section's or an item's number starts a paragraph of its own.
-OPENS_ITEM = re.compile(r"^(\(?\d+[A-Z]?[.)]|\([a-z]{1,4}\)|\d+\.\s)")
-
-
-def ocr_lines(words: list[dict]) -> list[dict]:
-    """The OCR's words (in reading order, boxes as shares of the page) as lines: a new line wherever a
-    word starts below the one before (as reconcile.check_text breaks them)."""
-    lines: list[dict] = []
-    previous = None
-    for word in words:
-        if previous is None or word["y0"] >= previous["y1"] - 0.25 * (previous["y1"] - previous["y0"]):
-            lines.append({"words": [], "y0": word["y0"], "y1": word["y1"]})
-        line = lines[-1]
-        line["words"].append(word["text"])
-        line["y0"], line["y1"] = min(line["y0"], word["y0"]), max(line["y1"], word["y1"])
-        previous = word
-    return [{**line, "text": " ".join(line["words"])} for line in lines]
-
-
-def ocr_page_nodes(page: dict) -> dict:
-    """One page the OCR read, in the Layout Parser's page shape: its lines joined into paragraphs, a new
-    one after a gap clearly taller than the page's usual gap between lines (its laws are often printed
-    double-spaced), or at a line that opens with a number. Headings and lists are left for the reviewer,
-    who sets a page's layout against its image."""
-    number = page["page"]
-    lines = ocr_lines(page.get("words") or []) or [
-        {"text": line.strip(), "y0": 0.0, "y1": 0.0}
-        for line in (page.get("text") or "").splitlines()
-        if line.strip()
-    ]
-    heights = sorted(line["y1"] - line["y0"] for line in lines) or [0.0]
-    tall = heights[len(heights) // 2]
-    gaps = sorted(
-        b["y0"] - a["y1"] for a, b in zip(lines, lines[1:], strict=False) if b["y0"] - a["y1"] > 0.25 * tall
-    )
-    usual = gaps[len(gaps) // 2] if gaps else 0.5 * tall
-    paragraphs: list[list[str]] = []
-    previous = None
-    for line in lines:
-        gap = line["y0"] - previous["y1"] if previous else None
-        if previous is None or gap > max(1.6 * usual, 0.5 * tall) or OPENS_ITEM.match(line["text"]):
-            paragraphs.append([])
-        paragraphs[-1].append(line["text"])
-        previous = line
-    nodes = [
-        {"kind": "paragraph", "level": "paragraph", "text": " ".join(lines_), "page": number}
-        for lines_ in paragraphs
-    ]
-    return {
-        "page": number,
-        "nodes": nodes,
-        "text": "\n".join(n["text"] for n in nodes),
-        "tables": [],
-        "furniture": [],
-        "read_by": "ocr",
-    }
-
-
-def fill_from_ocr(docai: dict, ocr: dict | None) -> tuple[dict, list[int]]:
-    """The Layout Parser's reading with every page it lacks and the OCR read put in from the OCR, and the
-    numbers of those pages; unchanged where it lacks none (or there is no OCR)."""
-    if not ocr:
-        return docai, []
-    have = {page["page"] for page in docai["pages"]}
-    missing = [page for page in ocr["pages"] if page["page"] not in have]  # a blank page too
-    if not missing:
-        return docai, []
-    pages = sorted([*docai["pages"], *(ocr_page_nodes(page) for page in missing)], key=lambda p: p["page"])
-    return {**docai, "pages": pages}, [page["page"] for page in missing]
-
-
-def mark_one_reading(reading: dict, filled: list[int]) -> dict:
-    """The pages taken from the OCR flagged as read once, with no check of their own (the OCR compared
-    with itself would agree, and say nothing)."""
-    if not filled:
-        return reading
-    for page in reading["pages"]:
-        if page["page"] in filled:
-            page["flags"] = [dict(ONE_READING)]
-            page["checks"] = {}
-            page["read_by"] = "ocr"
-    summary = reading["summary"]
-    summary["flags"] = {"high": 0, "medium": 0, "low": 0}
-    for page in reading["pages"]:
-        for flag in page["flags"]:
-            summary["flags"][flag["severity"]] += 1
-    summary["ocr_only_pages"] = filled
-    return reading
 
 
 # --- preparing the files whose readings have arrived -------------------------------------------------

@@ -118,6 +118,125 @@ def cloud_reading(docai: dict | None, ocr: dict | None) -> dict | None:
     return reading
 
 
+# --- pages the Layout Parser could not read --------------------------------------------------------
+
+# Owner, 2026-12-07 ("Yes, fill from OCR", Ghana's four files) and 2026-12-12 ("Fill them from OCR",
+# Nigeria's NCC and NESREA files): pages the Layout Parser answered with "500 Internal error" or
+# "503" on every try take their words from Google's OCR. Such a page is read once, and
+# says so: the OCR is its words, and no second reading has checked them.
+ONE_READING = {
+    "severity": "medium",
+    "kind": "one_reading",
+    "primary": "",
+    "checks": {},
+    "compare": True,
+    "tokens": [0, 0],
+}
+# A line that opens with a section's or an item's number starts a paragraph of its own.
+OPENS_ITEM = re.compile(r"^(\(?\d+[A-Z]?[.)]|\([a-z]{1,4}\)|\d+\.\s)")
+
+
+def ocr_lines(words: list[dict]) -> list[dict]:
+    """The OCR's words (in reading order, boxes as shares of the page) as lines: a new line wherever a
+    word starts below the one before (as reconcile.check_text breaks them)."""
+    lines: list[dict] = []
+    previous = None
+    for word in words:
+        if previous is None or word["y0"] >= previous["y1"] - 0.25 * (previous["y1"] - previous["y0"]):
+            lines.append({"words": [], "y0": word["y0"], "y1": word["y1"]})
+        line = lines[-1]
+        line["words"].append(word["text"])
+        line["y0"], line["y1"] = min(line["y0"], word["y0"]), max(line["y1"], word["y1"])
+        previous = word
+    return [{**line, "text": " ".join(line["words"])} for line in lines]
+
+
+def ocr_page_nodes(page: dict) -> dict:
+    """One page the OCR read, in the Layout Parser's page shape: its lines joined into paragraphs, a new
+    one after a gap clearly taller than the page's usual gap between lines (its laws are often printed
+    double-spaced), or at a line that opens with a number. Headings and lists are left for the reviewer,
+    who sets a page's layout against its image."""
+    number = page["page"]
+    lines = ocr_lines(page.get("words") or []) or [
+        {"text": line.strip(), "y0": 0.0, "y1": 0.0}
+        for line in (page.get("text") or "").splitlines()
+        if line.strip()
+    ]
+    heights = sorted(line["y1"] - line["y0"] for line in lines) or [0.0]
+    tall = heights[len(heights) // 2]
+    gaps = sorted(
+        b["y0"] - a["y1"] for a, b in zip(lines, lines[1:], strict=False) if b["y0"] - a["y1"] > 0.25 * tall
+    )
+    usual = gaps[len(gaps) // 2] if gaps else 0.5 * tall
+    paragraphs: list[list[str]] = []
+    previous = None
+    for line in lines:
+        gap = line["y0"] - previous["y1"] if previous else None
+        if previous is None or gap > max(1.6 * usual, 0.5 * tall) or OPENS_ITEM.match(line["text"]):
+            paragraphs.append([])
+        paragraphs[-1].append(line["text"])
+        previous = line
+    nodes = [
+        {"kind": "paragraph", "level": "paragraph", "text": " ".join(lines_), "page": number}
+        for lines_ in paragraphs
+    ]
+    return {
+        "page": number,
+        "nodes": nodes,
+        "text": "\n".join(n["text"] for n in nodes),
+        "tables": [],
+        "furniture": [],
+        "read_by": "ocr",
+    }
+
+
+# Owner, 2026-12-12 ("Fill them from OCR"): the pages of a Nigerian file that the Layout Parser
+# answered with "500 Internal error" or "503 Stream removed" on every try (2026-12-10, whole file;
+# 2026-12-12, one page to a request, at least three tries each), by file. Only these are filled: a
+# file read only in part for any other reason is still held (prepare_pdfs).
+OCR_FILLED: dict[str, tuple[int, ...]] = {
+    # NCC Draft Guidelines on Procedure for Granting Approval to Disconnect 2024 (19 pages)
+    "5b1b2e234445b3a1b173435a15aa770608e81e8429ca23d31134d22c3abf56ce": (7, 15, 17),
+    # National Environmental (Permitting and Licensing System) Regulations, S. I. No. 29, 2009 (18 pages)
+    "d2cddd50ea097e7d9962f84a54db30c819f790d0f66c8e4f32b1cc126cd0ecd2": (15, 18),
+}
+
+
+def fill_from_ocr(docai: dict, ocr: dict | None, only: set[int] | None = None) -> tuple[dict, list[int]]:
+    """The Layout Parser's reading with every page it lacks and the OCR read put in from the OCR (of
+    those, only the pages in `only`, when given), and the numbers of those pages; unchanged where it
+    lacks none (or there is no OCR)."""
+    if not ocr:
+        return docai, []
+    have = {page["page"] for page in docai["pages"]}
+    missing = [
+        page for page in ocr["pages"] if page["page"] not in have and (only is None or page["page"] in only)
+    ]  # a blank page too
+    if not missing:
+        return docai, []
+    pages = sorted([*docai["pages"], *(ocr_page_nodes(page) for page in missing)], key=lambda p: p["page"])
+    return {**docai, "pages": pages}, [page["page"] for page in missing]
+
+
+def mark_one_reading(reading: dict, filled: list[int]) -> dict:
+    """The pages taken from the OCR flagged as read once, with no check of their own (the OCR compared
+    with itself would agree, and say nothing)."""
+    if not filled:
+        return reading
+    for page in reading["pages"]:
+        if page["page"] in filled:
+            page["flags"] = [dict(ONE_READING)]
+            page["checks"] = {}
+            page["read_by"] = "ocr"
+    summary = reading["summary"]
+    summary["flags"] = {"high": 0, "medium": 0, "low": 0}
+    for page in reading["pages"]:
+        for flag in page["flags"]:
+            summary["flags"][flag["severity"]] += 1
+    summary["ocr_only_pages"] = filled
+    return reading
+
+
 def _cells(node: dict) -> list[list[str]]:
     return [[cell["text"].strip() for cell in row] for row in node["header_rows"] + node["body_rows"]]
 
@@ -858,9 +977,13 @@ def prepare_pdfs(store, items: dict, chosen: list[str], collection, log=print) -
             source_object = f"sources/{COUNTRY}/{record['source']}/{sha}.pdf"
             read, whole = len(docai["pages"]), len(ocr["pages"]) if ocr else 0
             volume = VOLUMES.get(sha)
+            # Pages the Layout Parser refused on every try, named in OCR_FILLED, take the OCR's words,
+            # flagged as read once (fill_from_ocr); any other page it lacks still holds the file.
+            only = OCR_FILLED.get(sha)
+            docai, filled = fill_from_ocr(docai, ocr, set(only)) if only and not volume else (docai, [])
             reason = (volume or {}).get("held") or (
                 f"the Layout Parser read only {read} of its {whole} pages"
-                if whole > read and not volume
+                if whole > len(docai["pages"]) and not volume
                 else None
             )
             title = (record.get("listed") or {}).get("title") or ""
@@ -878,7 +1001,7 @@ def prepare_pdfs(store, items: dict, chosen: list[str], collection, log=print) -
                 collection.finish(sha, [], source=record["source"], readings=readings, held=[held])
                 counts["held"] += 1
                 continue
-            reading = cloud_reading(docai, ocr)
+            reading = mark_one_reading(cloud_reading(docai, ocr), filled)
             sidecar_name = source_object[: -len(".pdf")] + ".json"
             sidecar = json.loads(store.get(sidecar_name)) if store.exists(sidecar_name) else {}
             record = {
@@ -924,6 +1047,8 @@ def prepare_pdfs(store, items: dict, chosen: list[str], collection, log=print) -
                 document = {**document, "summary": part_reading["summary"], "source_object": source_object}
                 entries.append(collection.write(document, part_reading, provenance, sha))
             readings = {**used, "docai_pages": read} if volume and whole > read else used
+            if filled:
+                readings = {**readings, "ocr_only_pages": filled}
             collection.finish(
                 sha, entries, source=record["source"], readings=readings, held=held or None, left=left or None
             )

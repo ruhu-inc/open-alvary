@@ -486,6 +486,56 @@ def test_a_file_read_only_in_part_is_held_not_filed_as_its_first_pages():
     assert manifest["held"] == []
 
 
+def test_only_the_pages_the_owner_named_are_filled_from_the_ocr_and_read_once(monkeypatch):
+    """The Layout Parser answered two Nigerian files' pages with "500 Internal error" on every try; the
+    owner had those pages (and only those) filled from the OCR (2026-12-12)."""
+    store = MemoryStore()
+    sha = "f" * 64
+    items = stored_files(store, [("f", "Widget Regulations", "WIDGET REGULATIONS, 2009", "Short title.")])
+    store.objects[f"readings/ng/docai/{sha}.json"] = json.dumps(
+        {
+            "sha256": sha,
+            "version": {},
+            "pages": [
+                page(n, [node(n, "WIDGET REGULATIONS, 2009" if n == 1 else f"text {n}")]) for n in (1, 3)
+            ],
+        }
+    ).encode()
+    words = [
+        {"text": t, "x0": 0.1, "x1": 0.3, "y0": y, "y1": y + 0.02}
+        for t, y in (("(1) alpha", 0.1), ("beta", 0.2))
+    ]
+    store.objects[f"readings/ng/ocr/{sha}.json"] = json.dumps(
+        {
+            "version": {},
+            "pages": [
+                {"page": n, "text": f"text {n}", "words": words if n == 2 else []} for n in (1, 2, 3, 4)
+            ],
+        }
+    ).encode()
+    # Not named: held, as any file the Layout Parser read only in part.
+    counts, manifest = prepared_manifest(store, items)
+    assert counts["held"] == 1 and manifest["documents"] == []
+    # Page 2 named, page 4 not: still held, as page 4 is neither read nor named.
+    monkeypatch.setitem(ng_documents.OCR_FILLED, sha, (2,))
+    counts, manifest = prepared_manifest(store, items)
+    assert counts["held"] == 1 and "2 of its 4 pages" in manifest["held"][0]["reason"]
+    # Both named: prepared, the OCR's pages read once and saying so.
+    monkeypatch.setitem(ng_documents.OCR_FILLED, sha, (2, 4))
+    counts, manifest = prepared_manifest(store, items)
+    assert counts["prepared"] == 1 and manifest["held"] == []
+    (entry,) = manifest["documents"]
+    reading = json.loads(store.objects[f"collections/ng/files/{sha}/{entry['id']}.reading.json"])
+    pages = {p["page"]: p for p in reading["pages"]}
+    assert sorted(pages) == [1, 2, 3, 4] and reading["summary"]["ocr_only_pages"] == [2, 4]
+    assert all(f["kind"] != "one_reading" for n in (1, 3) for f in pages[n]["flags"])
+    for n in (2, 4):
+        assert [f["kind"] for f in pages[n]["flags"]] == ["one_reading"] and pages[n]["read_by"] == "ocr"
+    assert [n["text"] for n in pages[2]["nodes"]] == ["(1) alpha beta"]
+    index = json.loads(store.objects[f"collections/ng/issues/{sha}.json"])
+    assert index["readings"]["ocr_only_pages"] == [2, 4]
+
+
 def test_a_known_volume_stays_held_when_it_is_read_through(monkeypatch):
     store = MemoryStore()
     sha = "e" * 64
