@@ -2956,7 +2956,8 @@ def test_a_table_cell_no_column_s_words_decide_goes_to_the_column_of_its_place_i
         {**c, "language": language} for c, language in zip(split["columns"], ["fr", "rw"], strict=True)
     ]
     row = lambda *cells: [{"text": text} for text in cells]  # noqa: E731
-    # "ART. 26." and "26" were read by neither column's OCR: their places in the rows decide.
+    # Two signatories' names neither column's OCR read, in no language: the row's places decide (before
+    # 2026-12-12 each went where the cell before had ended, both to the Kinyarwanda column).
     reading = {
         "nodes": [
             {
@@ -2965,15 +2966,15 @@ def test_a_table_cell_no_column_s_words_decide_goes_to_the_column_of_its_place_i
                 "body_rows": [
                     row("Section I.", "Igice cya I."),
                     row("Dispositions générales.", "Amategeko rusange."),
-                    row("Igice 26.", "ART. 26."),
+                    row("NSANZIMANA Sylvestre.", "HABYARIMANA Juvénal."),
                 ],
             }
         ]
     }
     fixed, _ = RG._correct_by_column(columns, reading)
     texts = [" ".join(line["text"] for line in c["lines"]) for c in fixed]
-    assert "Igice cya I." in texts[1] and "Section I." in texts[0]
-    assert "ART." not in texts[0]
+    assert "NSANZIMANA" in texts[0] and "NSANZIMANA" not in texts[1]
+    assert "HABYARIMANA" in texts[1] and "HABYARIMANA" not in texts[0]
 
 
 def test_a_cover_s_titles_printed_across_the_gutter_are_kept_whole_in_their_own_language():
@@ -3018,3 +3019,74 @@ def test_a_number_printed_with_a_leading_nought_in_one_language_only_is_one_inst
     found = RG.instruments(RG.streams(RG.split_issue(pages)))
     assert len(found) == 1
     assert sorted(found[0]["versions"]) == ["en", "fr", "rw"]
+
+
+def test_a_number_both_columns_hold_does_not_carry_a_title_into_the_other_column():
+    french = ["ARRETE PRESIDENTIEL No 32/01 DU 4 MAI 1995", "Le Président de la République,"]
+    kinyarwanda = ["ITEKA RYA PEREZIDA N 32/01 RYO KU WA 4 GICURASI 1995", "Perezida wa Repubulika,"]
+    split = RG.split_page(page(french, kinyarwanda), 1, spans=COLUMNS[:2])
+    columns = [
+        {**c, "language": language} for c, language in zip(split["columns"], ["fr", "rw"], strict=True)
+    ]
+    # Document AI read "N°" (our OCR: "No" in French, "N" in Kinyarwanda); both columns hold "32/01".
+    reading = {
+        "nodes": [
+            {"kind": "heading", "text": "ARRETE PRESIDENTIEL No 32/01 DU 4 MAI 1995"},
+            {"kind": "heading", "text": "ITEKA RYA PEREZIDA No 32/01 RYO KU WA 4 GICURASI 1995"},
+            {"kind": "paragraph", "text": "Le Président de la République,"},
+            {"kind": "paragraph", "text": "Perezida wa Repubulika,"},
+        ]
+    }
+    fixed, _ = RG._correct_by_column(columns, reading)
+    texts = [" ".join(line["text"] for line in c["lines"]) for c in fixed]
+    assert "32/01 RYO" in texts[1]  # rw-presidential-order-32-01-1995 keeps its number
+    assert texts[0].count("32/01") == 1
+
+
+def test_two_titles_printed_side_by_side_in_large_type_stay_in_their_own_columns():
+    pages, _ = _two_language_pages()
+    body = [w for w in pages[1]["words"] if w["ymin"] < 300]
+    spans = RG.fitted_gutters(body, [(c["x0"], c["x1"]) for c in RG.split_page(pages[0], 1)["columns"]])
+    gutter = (spans[0][1] + spans[1][0]) / 2
+
+    def words(text: str, x: float, y: float) -> list[dict]:
+        out = []
+        for word in text.split():
+            out.append({"xmin": x, "ymin": y, "xmax": x + 11 * len(word), "ymax": y + 26, "text": word})
+            x += 11 * len(word) + 9
+        return out
+
+    french = "DÉCRET-LOI DU 9 JUILLET 1975 PORTANT"
+    kinyarwanda = "ITEGEKO-TEKA RYO KUWA 9 NYAKANGA 1975 RISHYIRAHO"
+    # decree-law 39/75: each column's title in large type, the gap between them a word space.
+    row = words(french, gutter - 20 * len(french) / 2 - 6, 380)
+    row += words(kinyarwanda, max(w["xmax"] for w in row) + 12, 380)
+    split = RG._whole_lines_across({**pages[1], "words": body + row}, 2, None, None, spans, ["fr", "rw"])
+    texts = [" ".join(line["text"] for line in c["lines"]) for c in split["columns"]]
+    assert "NYAKANGA" in texts[1] and "NYAKANGA" not in texts[0]
+    assert "JUILLET" in texts[0] and "JUILLET" not in texts[1]
+
+
+def test_a_law_and_an_order_whose_numbers_differ_by_a_leading_nought_stay_two_instruments():
+    pages = []
+    for p in law(RW, EN, FR):
+        english = [COLUMNS[1][0] <= w["xmin"] < COLUMNS[2][0] for w in p["words"]]
+        pages.append(
+            {
+                **p,
+                "words": [
+                    {
+                        **w,
+                        "text": {"LAW": "MINISTERIAL ORDER", "009/2026": "9/2026"}.get(w["text"], w["text"]),
+                    }
+                    if en
+                    else w
+                    for w, en in zip(p["words"], english, strict=True)
+                ],
+            }
+        )
+    found = RG.instruments(RG.streams(RG.split_issue(pages)))
+    assert [(e["kind"], sorted(e["versions"])) for e in found] == [
+        ("law", ["fr", "rw"]),
+        ("ministerial_order", ["en"]),
+    ]

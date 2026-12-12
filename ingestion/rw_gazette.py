@@ -82,7 +82,11 @@ from schema.jurisdictions import registry
 # table cell no column's words decide goes by its place in a full row; a cover's large-type title across
 # the gutter is kept whole in its language (_whole_lines_across); versions numbered "06/1988" and
 # "6/1988" are one instrument (_key).
-PIPELINE = "2026-12-11.3"
+# 2026-12-12.1 (third review): a number or a word under three letters held here and there does not move a
+# paragraph (_place: "N° 32/01" kept its order's number); two titles side by side in large type, one per
+# language, are not one line across (_whole_lines_across); numbers joined by a leading nought only where
+# the kinds agree (_key).
+PIPELINE = "2026-12-12.1"
 LANGUAGES = ("rw", "en", "fr")
 
 # Running headers and page numbers: printed on every page, not part of any instrument.
@@ -705,6 +709,15 @@ def _whole_lines_across(
         height = statistics.median(w["ymax"] - w["ymin"] for w in row) or 1.0
         if height < 1.6 * text_height:
             continue  # only a title in large type: a signature or a skewed line is left as it was split
+        # Two titles printed side by side, one in each column's language, are two lines (2026-12-12 review:
+        # decree-law 39/75's Kinyarwanda title, kept whole with the French, reached only the French text).
+        halves = [
+            " ".join(w["text"] for w in row if ((w["xmin"] + w["xmax"]) / 2 < gutters[0]) == left)
+            for left in (True, False)
+        ]
+        sides = [line_language(half) for half in halves if half]
+        if len(sides) == 2 and None not in sides and sides[0] != sides[1]:
+            continue
         if any(w["xmin"] < g < w["xmax"] for w in row for g in gutters):
             across.append(row)  # a word printed over the gutter
             continue
@@ -1487,7 +1500,8 @@ def _key(by_number: dict[str, dict], opening: dict, language: str) -> str:
     French pages a neighbour took (2026-11-16-b: Instructions n° 002/2010 and n° 01/11/AG/16). A
     language's title printed again (over the contents, then over the body) is the same kind as before.
     A number printed with a leading nought in one language and without in another ("06/1988", "6/1988":
-    rw-law-06-1988, 2026-12-11) is one number, where that language has no version of it yet."""
+    rw-law-06-1988, 2026-12-11) is one number, where that language has no version of it yet and the
+    kinds agree (Law n° 01/2010 and Order n° 1/2010 stay two)."""
     key, kind = opening["number"], opening["kind"]
     if key and key not in by_number:
         key = next(
@@ -1498,6 +1512,7 @@ def _key(by_number: dict[str, dict], opening: dict, language: str) -> str:
                 and "#" not in other
                 and number_key(other) == number_key(key)
                 and language not in held["versions"]
+                and (kind == "other" or held["kind"] in ("other", kind))
             ),
             key,
         )
@@ -3979,8 +3994,9 @@ def _place(
     column of the language it reads as, else `last` (the column the paragraph before ended in:
     "Ingingo ya 93." after a Kinyarwanda paragraph whose heading our OCR missed). It goes over
     to another column where a word this one does not hold and the word after it are both held by that
-    column (a list of names printed in both columns, a paragraph read on from one language into the other,
-    "… n'iri tegeko. Article 19. Ingingo ya 19. …", where both columns hold "19"). A word held by
+    column, the next not by this one unless the first is a word of three letters or more (a list of names
+    printed in both columns, a paragraph read on from one language into the other, "… n'iri tegeko.
+    Article 19. Ingingo ya 19. …", where both columns hold "19"). A word held by
     one other column alone (a date our OCR misread here and read right there) or by none (read
     differently) stays where the paragraph is (2026-12-11 review: moved by one word, every word after it
     followed into the wrong column)."""
@@ -3999,7 +4015,12 @@ def _place(
         if key:
             later = keyed[position + 1] if position + 1 < len(keyed) else None
             position += 1
-            if key not in held[here] and later:
+            # A word this column lacks moves the paragraph where the next word is held there too: alone
+            # there, or (for a word of three letters or more, not a number) in both ("Article 19." after a
+            # Kinyarwanda paragraph). "N°" and the "32/01" both columns hold do not move it (2026-12-12
+            # review: "ITEKA RYA PEREZIDA N° 32/01 RYO…" lost its number to the French column).
+            word_like = len(key) >= 3 and not key.isdigit()
+            if key not in held[here] and later and (later not in held[here] or word_like):
                 here = next(
                     (i for i in range(len(columns)) if key in held[i] and later in held[i]),
                     here,
