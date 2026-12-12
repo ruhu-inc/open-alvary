@@ -3126,3 +3126,107 @@ def test_names_centred_across_the_gutter_do_not_hide_a_page_s_own_gutter():
         words += [word(first, 360, 460, y), word(last, 465, 520, y), word("(sé)", 400, 420, y + 15)]
     own = RG._own_gutter(words, 1000)
     assert own is not None and 380 < own[0] < 440
+
+
+def test_regulations_and_the_instructions_naming_them_are_one_instrument_across_a_leading_nought():
+    # Kinyarwanda's "AMABWIRIZA" (regulations) n° 06/2010, its English "INSTRUCTIONS" n° 6/2010: one
+    # instrument, as where both print 06/2010 (fourth review, 2026-12-12); a Law and an Order stay two.
+    def keys(first: tuple[str, str], second: tuple[str, str]) -> list[list[str]]:
+        by_number: dict[str, dict] = {}
+        for language, (kind, number) in zip(("rw", "en"), (first, second), strict=True):
+            key = RG._key(by_number, {"number": number, "kind": kind, "date": None}, language)
+            by_number.setdefault(key, {"number": number, "kind": kind, "date": None, "versions": {}})
+            by_number[key]["versions"][language] = {"kind": kind}
+        return [sorted(entry["versions"]) for entry in by_number.values()]
+
+    assert keys(("regulations", "06/2010"), ("instructions", "6/2010")) == [["en", "rw"]]
+    assert keys(("regulations", "01/2012"), ("practice_direction", "1/2012")) == [["en", "rw"]]
+    assert keys(("law", "009/2026"), ("ministerial_order", "9/2026")) == [["rw"], ["en"]]
+
+
+def _columns_holding(french: str, kinyarwanda: str) -> tuple[list[dict], list[set[str]]]:
+    columns = [{"language": "fr"}, {"language": "rw"}]
+    return columns, [{RG._fold(w) for w in text.split()} - {""} for text in (french, kinyarwanda)]
+
+
+def test_an_article_heading_both_columns_number_alike_moves_a_paragraph_into_its_own_language():
+    # Document AI: "… n'iri tegeko. Article 19. La présente loi …" read as one paragraph; both columns
+    # hold "19", French alone "Article".
+    columns, held = _columns_holding(
+        "Article 19. La présente loi entre en vigueur.",
+        "Ingingo ya 19. Iri tegeko ritangira gukurikizwa.",
+    )
+    words = "Iri tegeko ritangira gukurikizwa. Article 19. La présente loi entre en vigueur.".split()
+    parts: list[list[str]] = [[], []]
+    assert RG._place(words, columns, held, parts) == 0
+    assert parts == [words[4:], words[:4]]
+
+
+def test_a_number_one_column_misread_does_not_move_a_paragraph_on_a_number_both_hold():
+    # The Kinyarwanda column's OCR read "32/0l"; both columns hold "1995". A number, however long, moves
+    # nothing: the order keeps its number (2026-12-12 review, rw-presidential-order-32-01-1995).
+    columns, held = _columns_holding(
+        "ARRETE PRESIDENTIEL No 32/01 DU 4 MAI 1995", "ITEKA RYA PEREZIDA N 32/0l RYO 1995"
+    )
+    words = "ITEKA RYA PEREZIDA N 32/01 1995 RYO".split()
+    parts: list[list[str]] = [[], []]
+    assert RG._place(words, columns, held, parts) == 1
+    assert parts == [[], words]
+
+
+def _row(x_spans: list[tuple[float, float]], y: float) -> list[dict]:
+    return [{"text": "mot", "xmin": a, "xmax": b, "ymin": y, "ymax": y + 10} for a, b in x_spans]
+
+
+def test_a_gutter_some_rows_share_is_found_only_where_enough_of_them_do():
+    # Ten rows of three words; `shared` have their widest gap at the gutter (380-440), the rest only a
+    # narrow one there and their widest gap each somewhere else (a list of names: no gutter to speak of).
+    def page(shared: int) -> list[dict]:
+        words = []
+        for n in range(10):
+            y = 120 + 20 * n
+            if n < shared:
+                words += _row([(60, 380), (440, 700), (705, 760)], y)
+            else:
+                g = 240 + 12 * n  # its widest gap (30 pt) left of the gutter, crossed by the other rows
+                words += _row([(60, g), (g + 30, 395), (405, 760)], y)
+        return words
+
+    assert RG._own_gutter(page(2), 1000) is None  # two rows in ten: under two in five
+    own = RG._own_gutter(page(5), 1000)  # half of them: enough, though not most
+    assert own is not None and 395 < own[0] < 405
+
+
+def test_a_gutter_crossed_by_many_rows_words_loses_to_one_fewer_rows_share_clear():
+    # Eight rows with their widest gap at 250-270 (a short first word), crossed by six rows of text whose
+    # widest gap is the gutter (380-440), where the eight have a narrow gap too: the gutter wins.
+    words = []
+    for n in range(6):
+        words += _row([(60, 80), (85, 140), (145, 380), (440, 460), (465, 760)], 120 + 20 * n)
+    for n in range(8):
+        words += _row([(60, 250), (270, 405), (415, 760)], 240 + 20 * n)
+    own = RG._own_gutter(words, 1000)
+    assert own is not None and 405 <= own[0] <= 415
+
+
+def test_many_names_centred_across_the_gutter_do_not_make_a_gutter_of_their_own():
+    # Three rows of text either side of the gutter (380-440), then six signatories, each a first and a
+    # last name centred across it: their two-word rows are left out of the count.
+    words = []
+    for n in range(3):
+        words += _row([(60, 80), (85, 140), (145, 380), (440, 460), (465, 510), (515, 760)], 120 + 20 * n)
+    for n in range(6):
+        words += _row([(360, 460), (465, 520)], 200 + 40 * n)
+    own = RG._own_gutter(words, 1000)
+    assert own is not None and 380 < own[0] < 440
+
+
+def test_a_page_s_own_gutter_no_plainer_than_the_borrowed_one_leaves_the_borrowed_one():
+    # The 1966 law's last page: its own gutter (405 pt) and the one fitted from the page before (412 pt)
+    # each have 27 rows' gaps over them, no word across; the fitted one is kept as it is.
+    pages, _ = _two_language_pages()
+    before, last = RG.split_issue(pages)
+    fitted = RG.fitted_gutters(pages[1]["words"], [(c["x0"], c["x1"]) for c in before["columns"]])
+    own = RG._own_gutter(pages[1]["words"], pages[1]["height"])
+    assert own[1] == own[2]((fitted[0][1] + fitted[1][0]) / 2) and own[0] != (fitted[0][1] + fitted[1][0]) / 2
+    assert [(c["x0"], c["x1"]) for c in last["columns"]] == fitted

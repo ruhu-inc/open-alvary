@@ -88,8 +88,10 @@ from schema.jurisdictions import registry
 # language, are not one line across (_whole_lines_across); numbers joined by a leading nought only where
 # the kinds agree (_key).
 # 2026-12-12.2: a page's own gutter where its rows of text say so plainly, ahead of a borrowed one fitted
-# within 60 pt (_own_gutter; 17 recovered pages had theirs further off, up to 135 pt).
-PIPELINE = "2026-12-12.2"
+# within 60 pt (_own_gutter; 17 recovered pages had theirs further off, up to about 145 pt).
+# 2026-12-12.3 (fourth review): the leading-nought match joins Kinyarwanda's regulations with the
+# instructions or practice direction English and French name, as the same number already did (_kinds_agree).
+PIPELINE = "2026-12-12.3"
 LANGUAGES = ("rw", "en", "fr")
 
 # Running headers and page numbers: printed on every page, not part of any instrument.
@@ -1523,7 +1525,7 @@ def instruments(issue_streams: dict[str, list[dict]]) -> list[dict]:
             if entry["kind"] == "other" or (
                 # Kinyarwanda's "AMABWIRIZA" says only rules; English and French say which (instructions,
                 # practice directions), and the instrument is that.
-                entry["kind"] == "regulations" and opening["kind"] in ("instructions", "practice_direction")
+                entry["kind"] == "regulations" and opening["kind"] in RULES_NAMED
             ):
                 entry["kind"] = opening["kind"]
             entry["date"] = entry["date"] or opening["date"]
@@ -1567,6 +1569,16 @@ def instruments(issue_streams: dict[str, list[dict]]) -> list[dict]:
     return merged
 
 
+# The kinds English and French name what Kinyarwanda's "AMABWIRIZA" (regulations) calls only rules.
+RULES_NAMED = ("instructions", "practice_direction")
+
+
+def _kinds_agree(a: str, b: str) -> bool:
+    """Whether two openings' kinds can be one instrument's: the same kind, one unknown ("other"), or
+    Kinyarwanda's regulations and the instructions or practice direction English and French name."""
+    return a == b or "other" in (a, b) or ("regulations" in (a, b) and bool({a, b} & set(RULES_NAMED)))
+
+
 def _key(by_number: dict[str, dict], opening: dict, language: str) -> str:
     """Which instrument an opening is, across the issue's languages (findings 2026-11-16, item 44): its
     number, but kind and number where another kind of instrument has that number in the issue (Law
@@ -1581,7 +1593,8 @@ def _key(by_number: dict[str, dict], opening: dict, language: str) -> str:
     language's title printed again (over the contents, then over the body) is the same kind as before.
     A number printed with a leading nought in one language and without in another ("06/1988", "6/1988":
     rw-law-06-1988, 2026-12-11) is one number, where that language has no version of it yet and the
-    kinds agree (Law n° 01/2010 and Order n° 1/2010 stay two)."""
+    kinds agree (_kinds_agree: Law n° 01/2010 and Order n° 1/2010 stay two; regulations n° 06/2010 and
+    instructions n° 6/2010 are one)."""
     key, kind = opening["number"], opening["kind"]
     if key and key not in by_number:
         key = next(
@@ -1592,7 +1605,7 @@ def _key(by_number: dict[str, dict], opening: dict, language: str) -> str:
                 and "#" not in other
                 and number_key(other) == number_key(key)
                 and language not in held["versions"]
-                and (kind == "other" or held["kind"] in ("other", kind))
+                and _kinds_agree(held["kind"], kind)
             ),
             key,
         )
