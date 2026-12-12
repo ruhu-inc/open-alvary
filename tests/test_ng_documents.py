@@ -913,3 +913,53 @@ def test_the_manifest_links_a_law_to_the_law_it_repeals_and_writes_nothing_else(
     assert documents[0]["currency"] == {"status": "unknown"} and said[0].startswith(
         f"not linked {later['id']}"
     )
+
+
+def test_a_regulators_listing_names_who_made_each_document_not_always_the_regulator():
+    """The NDIC, FCCPC, AMCON, PenCom and NFIU publish Acts the National Assembly made, and the NFIU
+    two of the Central Bank's regulations: the listing proposes the maker only where it is the
+    regulator's own rule or the title names another regulator (owner, 2026-12-12)."""
+
+    def details(source, kind, title):
+        record = {"source": source, "type": kind, "url": "https://x/f.pdf", "listed": {"title": title}}
+        return ng_documents.listing_details(record)[0]
+
+    act = details("nfiu", "act", "Money Laundering (Prevention and Prohibition) Act, 2022")
+    assert "issued_by" not in act
+    assert act["publication.publisher"] == "Nigerian Financial Intelligence Unit"
+    cbn_rule = details(
+        "nfiu", "regulation", "Central Bank of Nigeria (Administrative Sanctions) Regulations, 2018"
+    )
+    assert cbn_rule["issued_by"] == "Central Bank of Nigeria"
+    assert cbn_rule["publication.publisher"] == "Nigerian Financial Intelligence Unit"
+    own = details(
+        "ndic", "guideline", "Approved Revised Framework for the Differential Premium Assessment System"
+    )
+    assert own["issued_by"] == "Nigeria Deposit Insurance Corporation"
+    # A source whose listing dates only the web post proposes nothing.
+    assert details("nesrea", "regulation", "National Environmental Regulations, 2009") == {}
+
+
+def test_the_central_bank_and_five_regulators_are_prepared():
+    assert {"cbn", "ndic", "fccpc", "amcon", "pencom", "nfiu"} <= ng_documents.PDF_SOURCES
+
+
+def test_a_central_bank_file_takes_its_feeds_title_and_kind_not_its_first_heading():
+    """Its first heading is often the Bank's name, "GUIDELINES" or "LETTER TO ALL BANKS"; the feed names
+    the document (owner, 2026-12-12). A number printed as 0 is no number."""
+    store = MemoryStore()
+    items = stored_files(
+        store, [("g", "Guidelines for Bureaux De Change", "GUIDELINES", "Scope.")], "cbn", "guideline"
+    )
+    counts, manifest = prepared_manifest(store, items)
+    (document,) = manifest["documents"]
+    assert document["id"] == "ng-guideline-guidelines-for-bureaux-de-change"
+    assert document["title"] == "Guidelines for Bureaux De Change"
+    # Another source keeps the reading's heading.
+    store = MemoryStore()
+    items = stored_files(store, [("h", "Listing", "WIDGET ORDER, 2020", "Scope.")], "nerc", "order")
+    _, manifest = prepared_manifest(store, items)
+    assert manifest["documents"][0]["title"] != "Listing"
+    assert ng_documents.document_id(
+        {"type": "regulation", "number": "0", "title": "X Regulations, 2025"}
+    ) == ("ng-regulation-x-regulations-2025")

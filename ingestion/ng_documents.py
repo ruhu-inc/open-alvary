@@ -520,7 +520,7 @@ def instruments(
 def document_id(instrument: dict) -> str:
     """ng-act-8-2022, ng-si-15-2023, ng-gn-24-2023; else the type and the title's slug."""
     year = re.findall(r"(?:19|20)\d\d", instrument.get("title") or "")
-    number = re.sub(r"\D", "", instrument.get("number") or "")
+    number = re.sub(r"\D", "", instrument.get("number") or "").lstrip("0")  # "No. 0" is no number
     prefix = {"act": "act", "regulation": "si", "gazette_notice": "gn"}.get(
         instrument["type"], instrument["type"]
     )
@@ -593,6 +593,13 @@ def documents(reading: dict, record: dict) -> list[tuple[dict, dict]]:
         and found[0]["type"] == TYPES.get(record.get("type") or "")
     ):
         found[0]["number"] = str(listed["number"])  # the listing's Act number, where the copy prints none
+    if len(found) == 1 and record.get("source") in LISTED_TITLES and listed.get("title"):
+        # The Central Bank's feeds and the regulators' seeds name the document ("Guidelines for Bureaux
+        # De Change"), where its first heading often does not ("GUIDELINES", "CENTRAL BANK OF NIGERIA",
+        # "LETTER TO ALL BANKS"); the reviewer confirms the title against the page.
+        found[0]["title"] = " ".join(str(listed["title"]).split())
+        if found[0]["type"] == "other" and TYPES.get(record.get("type") or ""):
+            found[0]["type"] = TYPES[record["type"]]
     gazette = issue(reading)
     out = []
     for instrument in found:
@@ -684,8 +691,10 @@ def listing_details(record: dict) -> tuple[dict, dict]:
     if listed.get("posted"):
         values["event:published.date"] = listed["posted"]
         values["identity.year"] = listed["posted"][:4]
+    issuer = issued_by(record, source)
+    if issuer:
+        values["issued_by"] = issuer
     if publisher:
-        values["issued_by"] = publisher
         values["publication.kind"] = "official_website"
         values["publication.publisher"] = publisher
         values["publication.name"] = publisher
@@ -697,6 +706,22 @@ def listing_details(record: dict) -> tuple[dict, dict]:
         for key, value in values.items()
     }
     return values, evidence
+
+
+def issued_by(record: dict, source: dict) -> str | None:
+    """Who made a regulator's document, as its listing shows it: the regulator, for its own rules; the
+    body its title opens with, for another's it republishes (the NFIU's copies of the Central Bank's
+    regulations); none for an Act, made by the National Assembly whoever publishes the copy."""
+    from ingestion import nigeria
+
+    if TYPES.get(record.get("type") or "") == "act":
+        return None
+    title = " ".join(str((record.get("listed") or {}).get("title") or "").split()).lower()
+    for other in nigeria.SOURCES.values():
+        name = other.get("publisher") or ""
+        if name and name != source.get("publisher") and title.startswith(name.lower()):
+            return name
+    return source.get("publisher") or None
 
 
 # --- the Supreme Court: its catalogue gives the details --------------------------------------------
@@ -812,7 +837,19 @@ PDF_SOURCES = {
     "cac",
     "naicom",
     "fhc-rules",
+    # Owner, 2026-12-12: the Central Bank and five financial regulators, read 2026-12-10 and 11, prepared
+    # for review ("Nigeria, CBN and 5 financial regulators").
+    "cbn",
+    "ndic",
+    "fccpc",
+    "amcon",
+    "pencom",
+    "nfiu",
 }
+# Sources whose listing names each file's document better than its first heading does (owner,
+# 2026-12-12): a file holding one instrument takes the listing's title, and its kind where the reading
+# found none (documents).
+LISTED_TITLES = {"cbn", "ndic", "fccpc", "amcon", "pencom", "nfiu"}
 # Files that are bound volumes of many instruments, by fingerprint: what each is, and the short name its
 # instruments' ids carry for the legislature or government that made them (none for the Federation's). Filed
 # as one document, a volume stood under its first heading ("Interpretation Act, 1964"); each is cut into its
