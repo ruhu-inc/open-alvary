@@ -346,8 +346,10 @@ resource "google_cloud_run_v2_job" "operators" {
     template {
       service_account       = google_service_account.workbench.email
       execution_environment = "EXECUTION_ENVIRONMENT_GEN2" # the collection mount needs it
-      timeout               = "900s"                       # "impact" reads every reading of two copies
-      max_retries           = 0
+      # "impact" reads every reading of two copies: with eight live collections (about 52,000 documents) a gate
+      # took 33-55 minutes in December 2026, so an hour (owner, 2026-12-13).
+      timeout     = "3600s"
+      max_retries = 0
 
       vpc_access {
         egress = "PRIVATE_RANGES_ONLY"
