@@ -133,11 +133,23 @@ def main(argv=None) -> int:
     compared.add_argument(
         "--out-of-date", help="the out-of-date approvals list of the time (CSV with doc_id)"
     )
+    fetch = steps.add_parser(
+        "golden-fetch", help="choose the local golden corpus (G2) from a baseline run and download it"
+    )
+    fetch.add_argument(
+        "baseline", help="a whole-corpus run (structure-check run): a file or a folder of parts"
+    )
+    fetch.add_argument(
+        "--to", required=True, help="the corpus's folder, e.g. private-staging/structure-golden"
+    )
+    golden = steps.add_parser("golden", help="build the local golden corpus (no database, no network)")
+    golden.add_argument("corpus", help="the corpus's folder")
+    golden.add_argument("--out", required=True, help="the rows' file (never replaced)")
     args = parser.parse_args(argv)
-    if args.action == "structure-check" and args.check == "compare":
+    if args.action == "structure-check" and args.check != "run":
         from workbench import structure_check
 
-        return structure_check.main(None, args)  # two files compared: no database
+        return structure_check.main(None, args)  # files only: no database
     settings.load()
     store = Store(engine_from_environment())
     if args.action == "add":

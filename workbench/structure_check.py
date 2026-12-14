@@ -248,6 +248,15 @@ def main(store, args) -> int:
             return 1
         print(json.dumps({"shard": f"{shard[0]}/{shard[1]}", "written": where, "rows": written, **counts}))
         return 0
+    if args.check in ("golden-fetch", "golden"):
+        from workbench import structure_golden
+
+        if args.check == "golden-fetch":
+            print(json.dumps(structure_golden.fetch(load(args.baseline), Path(args.to))))
+            return 0
+        where, written = write(structure_golden.build(Path(args.corpus)), args.out, (0, 1))
+        print(json.dumps({"written": where, "rows": written}))
+        return 0
     before, after = load(args.before), load(args.after)
     out_of_date = set()
     if args.out_of_date:
