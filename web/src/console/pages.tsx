@@ -2,7 +2,7 @@
 
 import { AboutCard, AboutFields, aboutOf, saveAbout, type About } from "./about";
 import React, { useEffect, useRef, useState } from "react";
-import { BarChart3, BookOpen, ExternalLink, KeyRound, MoreHorizontal, PauseCircle, Plug, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { Ban, BarChart3, BookOpen, ExternalLink, KeyRound, MoreHorizontal, PauseCircle, Plug, Plus, RefreshCw, Trash2 } from "lucide-react";
 import {
   ApiError,
   STEP_UP,
@@ -1583,6 +1583,7 @@ export function Keys({ org, project, projects, reloadProjects }: PageProps) {
   const [revealed, setRevealed] = useState<NewKey | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [confirm, setConfirm] = useState<Key | null>(null);
+  const [deleting, setDeleting] = useState<Key | null>(null);
   const active = org.access.state === "active";
   // The chosen project's role decides (projects plan, phase 5); with all of them, any project's.
   const builder = mayBuild(projects, project);
@@ -1598,6 +1599,17 @@ export function Keys({ org, project, projects, reloadProjects }: PageProps) {
       setConfirm(null);
     }
   }
+  // Delete (owner, 2026-12-14): revokes a working key first, then takes it off the list.
+  async function remove(key: Key) {
+    try {
+      await api(`/organisations/${org.id}/keys/${key.id}`, { method: "DELETE" });
+      setDeleting(null);
+      list.reload();
+    } catch (e) {
+      setError(e);
+      setDeleting(null);
+    }
+  }
   async function rotate(key: Key) {
     try {
       const created = await api<NewKey>(`/organisations/${org.id}/keys/${key.id}/rotate`, {
@@ -1610,8 +1622,7 @@ export function Keys({ org, project, projects, reloadProjects }: PageProps) {
       setError(e);
     }
   }
-  // A revoked key leaves the list, as a disconnected app does; its record stays for the activity log.
-  const keys = (list.data?.keys ?? []).filter((key) => key.state !== "revoked");
+  const keys = list.data?.keys ?? [];
   return (
     <>
       <Heading
@@ -1652,7 +1663,8 @@ export function Keys({ org, project, projects, reloadProjects }: PageProps) {
             </thead>
             <tbody>
               {keys.map((key) => {
-                const manage = key.state === "active" && (key.mine || roleIn(projects, key.project_id) === "project_admin");
+                const may = key.mine || roleIn(projects, key.project_id) === "project_admin";
+                const manage = key.state === "active" && may;
                 const canRotate = manage && active && !key.replaced && (key.mine || key.kind === "service");
                 return (
                   <tr key={key.id} className={key.state !== "active" ? "dim" : ""}>
@@ -1672,7 +1684,9 @@ export function Keys({ org, project, projects, reloadProjects }: PageProps) {
                     <td data-label="Created by">{key.created_by ?? "—"}</td>
                     <td data-label="Created">{when(key.created_at)}</td>
                     <td data-label="Expires">
-                      {key.state === "expired" ? (
+                      {key.state === "revoked" ? (
+                        <Pill tone="bad">Revoked</Pill>
+                      ) : key.state === "expired" ? (
                         <Pill tone="bad">Expired</Pill>
                       ) : key.replaced ? (
                         <>
@@ -1686,11 +1700,12 @@ export function Keys({ org, project, projects, reloadProjects }: PageProps) {
                       {active || key.state !== "active" ? ago(key.last_used_at) : <Pill tone="bad">Paused</Pill>}
                     </td>
                     <td className="actions">
-                      {manage ? (
+                      {may ? (
                         <KeyMenu
                           name={key.name}
                           onRotate={canRotate ? () => rotate(key) : undefined}
-                          onRevoke={() => setConfirm(key)}
+                          onRevoke={manage ? () => setConfirm(key) : undefined}
+                          onDelete={() => setDeleting(key)}
                         />
                       ) : null}
                     </td>
@@ -1743,10 +1758,7 @@ export function Keys({ org, project, projects, reloadProjects }: PageProps) {
       {revealed ? <RevealKey created={revealed} onClose={() => setRevealed(null)} /> : null}
       {confirm ? (
         <Dialog title={`Revoke ${confirm.name}?`} onClose={() => setConfirm(null)}>
-          <p>
-            Requests with this key are refused from their next call, and it leaves this list. This can't be undone;
-            create a new key if you need one.
-          </p>
+          <p>Requests with this key are refused from their next call. This can't be undone; create a new key if you need one.</p>
           <div className="dialog-actions">
             <button className="btn secondary" type="button" onClick={() => setConfirm(null)}>
               Cancel
@@ -1757,12 +1769,40 @@ export function Keys({ org, project, projects, reloadProjects }: PageProps) {
           </div>
         </Dialog>
       ) : null}
+      {deleting ? (
+        <Dialog title={`Delete ${deleting.name}?`} onClose={() => setDeleting(null)}>
+          <p>
+            {deleting.state === "active"
+              ? "It's revoked first, so requests with it are refused from their next call, and then it's removed from this list."
+              : "It's removed from this list."}{" "}
+            This can't be undone.
+          </p>
+          <div className="dialog-actions">
+            <button className="btn secondary" type="button" onClick={() => setDeleting(null)}>
+              Cancel
+            </button>
+            <button className="btn danger" type="button" onClick={() => remove(deleting)}>
+              Delete key
+            </button>
+          </div>
+        </Dialog>
+      ) : null}
     </>
   );
 }
 
-// The menu on a key's row: Rotate (where allowed) and Revoke, so the red word is not on every line.
-function KeyMenu({ name, onRotate, onRevoke }: { name: string; onRotate?: () => void; onRevoke: () => void }) {
+// The menu on a key's row: Rotate and Revoke (where allowed) and Delete, so the red words are not on every line.
+function KeyMenu({
+  name,
+  onRotate,
+  onRevoke,
+  onDelete,
+}: {
+  name: string;
+  onRotate?: () => void;
+  onRevoke?: () => void;
+  onDelete: () => void;
+}) {
   // Placed against the window, so the table's scrolling box never clips it; it closes on scroll.
   const [place, setPlace] = useState<{ top: number; right: number } | null>(null);
   const open = place !== null;
@@ -1823,9 +1863,15 @@ function KeyMenu({ name, onRotate, onRevoke }: { name: string; onRotate?: () => 
               Rotate
             </button>
           ) : null}
-          <button role="menuitem" type="button" className="danger" onClick={choose(onRevoke)}>
+          {onRevoke ? (
+            <button role="menuitem" type="button" className="danger" onClick={choose(onRevoke)}>
+              <Ban size={16} aria-hidden="true" />
+              Revoke
+            </button>
+          ) : null}
+          <button role="menuitem" type="button" className="danger" onClick={choose(onDelete)}>
             <Trash2 size={16} aria-hidden="true" />
-            Revoke
+            Delete
           </button>
         </div>
       ) : null}
@@ -2852,6 +2898,7 @@ const ACTIONS: Record<string, string> = {
   "key.created": "Created a key",
   "key.rotated": "Rotated a key",
   "key.revoked": "Revoked a key",
+  "key.deleted": "Deleted a key",
   "client.connected": "Connected an app",
   "client.revoked": "Disconnected an app",
   "member.invited": "Invited someone",
@@ -2886,6 +2933,7 @@ const ACTIONS: Record<string, string> = {
   "project.member_role_changed": "Changed a project role",
   "admin_key.created": "Created an admin key",
   "admin_key.revoked": "Revoked an admin key",
+  "admin_key.deleted": "Deleted an admin key",
 };
 
 export function Settings({ org, refresh }: PageProps) {

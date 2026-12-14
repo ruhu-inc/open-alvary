@@ -1037,6 +1037,13 @@ def create_console_app(
         accounts.revoke_key(session["person_id"], organisation_id, key_id, context(request))
         return Response(status_code=204)
 
+    # Delete (owner, 2026-12-14): revokes a working key first, then takes it off the list.
+    @app.delete("/api/v1/organisations/{organisation_id}/keys/{key_id}")
+    def delete_key(request: Request, organisation_id: str, key_id: str):
+        session = guard(request, write=True)
+        accounts.delete_key(session["person_id"], organisation_id, key_id, context(request))
+        return Response(status_code=204)
+
     # ---------- admin keys (projects plan 6.9, phase 8) ----------
     @app.get("/api/v1/organisations/{organisation_id}/admin-keys")
     def list_admin_keys(request: Request, organisation_id: str):
@@ -1060,6 +1067,12 @@ def create_console_app(
     def revoke_admin_key(request: Request, organisation_id: str, key_id: str):
         session = guard(request, write=True)
         accounts.revoke_admin_key(session["person_id"], organisation_id, key_id, context(request))
+        return Response(status_code=204)
+
+    @app.delete("/api/v1/organisations/{organisation_id}/admin-keys/{key_id}")
+    def delete_admin_key(request: Request, organisation_id: str, key_id: str):
+        session = guard(request, write=True)
+        accounts.delete_admin_key(session["person_id"], organisation_id, key_id, context(request))
         return Response(status_code=204)
 
     # ---------- connected apps ----------

@@ -33,8 +33,8 @@ export function AdminKeysPage({ org }: { org: Organisation }) {
   const [creating, setCreating] = useState(false);
   const [created, setCreated] = useState<NewAdminKey | null>(null);
   const [revoking, setRevoking] = useState<AdminKey | null>(null);
-  // A revoked key leaves the list; its record stays in the audit log.
-  const keys = (list.data?.admin_keys ?? []).filter((k) => k.state !== "revoked");
+  const [deleting, setDeleting] = useState<AdminKey | null>(null);
+  const keys = list.data?.admin_keys ?? [];
   const working = keys.filter((k) => k.state === "active").length;
   return (
     <>
@@ -84,7 +84,9 @@ export function AdminKeysPage({ org }: { org: Organisation }) {
                   <td data-label="Created by">{k.created_by ?? "—"}</td>
                   <td data-label="Created">{when(k.created_at)}</td>
                   <td data-label="Expires">
-                    {k.state === "expired" ? (
+                    {k.state === "revoked" ? (
+                      <Pill tone="bad">Revoked</Pill>
+                    ) : k.state === "expired" ? (
                       <Pill tone="warn">Expired</Pill>
                     ) : (
                       when(k.expires_at)
@@ -92,11 +94,16 @@ export function AdminKeysPage({ org }: { org: Organisation }) {
                   </td>
                   <td data-label="Last used">{k.last_used_at ? when(k.last_used_at, true) : "Never"}</td>
                   <td className="actions">
-                    {k.state === "active" ? (
-                      <button className="link danger" type="button" onClick={() => setRevoking(k)}>
-                        Revoke
+                    <div className="row">
+                      {k.state === "active" ? (
+                        <button className="link danger" type="button" onClick={() => setRevoking(k)}>
+                          Revoke
+                        </button>
+                      ) : null}
+                      <button className="link danger" type="button" onClick={() => setDeleting(k)}>
+                        Delete
                       </button>
-                    ) : null}
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -146,6 +153,18 @@ export function AdminKeysPage({ org }: { org: Organisation }) {
           onClose={() => setRevoking(null)}
           onRevoked={() => {
             setRevoking(null);
+            list.reload();
+          }}
+        />
+      ) : null}
+      {deleting ? (
+        <RevokeAdminKey
+          org={org}
+          adminKey={deleting}
+          remove
+          onClose={() => setDeleting(null)}
+          onRevoked={() => {
+            setDeleting(null);
             list.reload();
           }}
         />
@@ -257,14 +276,17 @@ function RevealAdminKey({ created, onClose }: { created: NewAdminKey; onClose: (
   );
 }
 
+// Revoke, or with remove, Delete (owner, 2026-12-14): a working key is revoked first, then leaves the list.
 function RevokeAdminKey({
   org,
   adminKey,
+  remove = false,
   onClose,
   onRevoked,
 }: {
   org: Organisation;
   adminKey: AdminKey;
+  remove?: boolean;
   onClose: () => void;
   onRevoked: () => void;
 }) {
@@ -274,9 +296,8 @@ function RevokeAdminKey({
     setBusy(true);
     setError(null);
     try {
-      await api(`/organisations/${org.id}/admin-keys/${adminKey.id}/revoke`, {
-        method: "POST",
-      });
+      if (remove) await api(`/organisations/${org.id}/admin-keys/${adminKey.id}`, { method: "DELETE" });
+      else await api(`/organisations/${org.id}/admin-keys/${adminKey.id}/revoke`, { method: "POST" });
       onRevoked();
     } catch (e) {
       setError(e);
@@ -285,10 +306,14 @@ function RevokeAdminKey({
     }
   }
   return (
-    <Dialog title={`Revoke ${adminKey.name}?`} onClose={onClose}>
+    <Dialog title={`${remove ? "Delete" : "Revoke"} ${adminKey.name}?`} onClose={onClose}>
       <p>
-        It stops working at once and leaves this list. Keys it made and changes it made stay as they are. This can't
-        be undone.
+        {remove && adminKey.state !== "active"
+          ? "It's removed from this list."
+          : remove
+            ? "It stops working at once and is removed from this list."
+            : "It stops working at once."}{" "}
+        Keys it made and changes it made stay as they are. This can't be undone.
       </p>
       <Problem error={error} />
       <div className="dialog-actions">
@@ -296,7 +321,7 @@ function RevokeAdminKey({
           Cancel
         </button>
         <button className="btn danger" type="button" disabled={busy} onClick={revoke}>
-          {busy ? "Revoking…" : "Revoke admin key"}
+          {busy ? (remove ? "Deleting…" : "Revoking…") : remove ? "Delete admin key" : "Revoke admin key"}
         </button>
       </div>
     </Dialog>

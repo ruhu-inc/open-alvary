@@ -693,3 +693,60 @@ def test_a_projects_admins_restrict_it_within_the_plan(accounts):
         accounts, "SELECT count(*) FROM {audit_event} WHERE action = 'project.restrictions_changed'"
     ).scalar_one()
     assert actions == 4
+
+
+def test_deleting_a_key_revokes_it_first_and_takes_it_off_the_list_but_keeps_its_row(accounts):
+    """Owner, 2026-12-14: "delete api key like in Google AI Studio … revoke before delete"."""
+    owner, organisation = person(accounts)
+    grant(accounts, organisation)
+    production = accounts.create_project(owner, organisation, "Production")
+    dev, dev_member = join(accounts, owner, organisation, "dev", "developer")
+    viewer, viewer_member = join(accounts, owner, organisation, "viewer", "viewer")
+    accounts.set_project_member(owner, organisation, production, dev_member, "developer")
+    accounts.set_project_member(owner, organisation, production, viewer_member, "viewer")
+    working = accounts.create_key(dev, organisation, kind="personal", name="working", project_id=production)
+    revoked = accounts.create_key(dev, organisation, kind="personal", name="revoked", project_id=production)
+    shared = accounts.create_key(owner, organisation, kind="service", name="server", project_id=production)
+    accounts.revoke_key(dev, organisation, revoked["id"])
+
+    # Only its holder or an admin of its project; a viewer and another developer are told it isn't there.
+    for who, key in ((viewer, working), (dev, shared)):
+        with pytest.raises(AccountError) as refused:
+            accounts.delete_key(who, organisation, key["id"])
+        assert refused.value.code == "not_found"
+
+    # A working key is revoked first; a revoked one only leaves the list. A revoked key stays listed until then.
+    assert {k["name"]: k["state"] for k in accounts.list_keys(dev, organisation, production)} == {
+        "working": "active",
+        "revoked": "revoked",
+        "server": "active",
+    }
+    accounts.delete_key(dev, organisation, working["id"])
+    accounts.delete_key(dev, organisation, revoked["id"])
+    accounts.delete_key(owner, organisation, shared["id"])  # an admin, for a shared key
+    assert accounts.list_keys(owner, organisation, production) == []
+    for key in (working, revoked, shared):
+        assert check_key(accounts, key["secret"])["code"] == "invalid_credentials"
+    with pytest.raises(AccountError) as again:
+        accounts.delete_key(dev, organisation, working["id"])
+    assert again.value.code == "not_found"
+
+    rows = run(
+        accounts,
+        "SELECT name, revoked_reason, deleted_at IS NOT NULL FROM {api_key} WHERE organisation_id = :o"
+        " ORDER BY name",
+        o=organisation,
+    ).all()
+    assert [tuple(r) for r in rows] == [
+        ("revoked", "holder", True),
+        ("server", "administrator", True),
+        ("working", "holder", True),
+    ]
+    actions = run(
+        accounts,
+        "SELECT action, count(*) FROM {audit_event} WHERE organisation_id = :o AND action LIKE 'key.%'"
+        " GROUP BY action ORDER BY action",
+        o=organisation,
+    ).all()
+    # Three made; the one revoked before, and the two revoked by deleting; three deleted.
+    assert [tuple(r) for r in actions] == [("key.created", 3), ("key.deleted", 3), ("key.revoked", 3)]

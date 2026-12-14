@@ -88,7 +88,8 @@ FACTS = (*RECORDED_FACTS, "currentness_profile", "legal_change")
 # api_key without secret_hash; what is left says which keys exist, never what they are.
 KEY_COLUMNS = (
     "key_id, kind, organisation_id, holder_membership, holder_person, created_by, name, last_four,"
-    " created_at, expires_at, last_used_at, revoked_at, revoked_reason, rotated_from, project_id, classes, networks"
+    " created_at, expires_at, last_used_at, revoked_at, revoked_reason, rotated_from, project_id, classes, networks,"
+    " deleted_at"  # a key its holder or an admin deleted (migration 0067)
 )
 # The section index, kept in step by whoever changes what is public, with the generations told what is new.
 INDEX_WRITES = {
@@ -139,7 +140,7 @@ ADMIN_KEY_HASH = ("accounts", "admin_key", "secret_hash")
 # admin_key without secret_hash (migration 0066), as for api_key.
 ADMIN_KEY_COLUMNS = (
     "key_id, organisation_id, actor_id, name, last_four, created_by, created_at, expires_at, last_used_at,"
-    " revoked_at, revoked_reason, revoked_by"
+    " revoked_at, revoked_reason, revoked_by, deleted_at"
 )
 SESSION_TOKEN = ("accounts", "console_session", "token_hash")
 SESSION_CSRF = ("accounts", "console_session", "csrf")
@@ -194,8 +195,8 @@ SERVICE = Login(
             "access_request": WRITE,
             "actor": FULL,
             # Admin keys (migration 0066): owners make and revoke them; policy.check_admin_key checks one.
-            "admin_key": f"SELECT ({ADMIN_KEY_COLUMNS}), INSERT, UPDATE (revoked_at, revoked_reason, revoked_by)",
-            "api_key": f"SELECT ({KEY_COLUMNS}), INSERT, UPDATE (expires_at, revoked_at, revoked_reason, rotated_from)",
+            "admin_key": f"SELECT ({ADMIN_KEY_COLUMNS}), INSERT, UPDATE (revoked_at, revoked_reason, revoked_by, deleted_at)",
+            "api_key": f"SELECT ({KEY_COLUMNS}), INSERT, UPDATE (expires_at, revoked_at, revoked_reason, rotated_from, deleted_at)",
             "audit_event": "SELECT, INSERT",
             # Stripe billing (migration 0059): the console's checkout and the webhooks that grant paid access.
             "billing_customer": WRITE,

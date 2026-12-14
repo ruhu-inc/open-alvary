@@ -1900,7 +1900,7 @@ class Accounts:
                     " CASE WHEN k.revoked_at IS NOT NULL THEN 'revoked' WHEN k.expires_at <= statement_timestamp()"
                     f" THEN 'expired' ELSE 'active' END AS state FROM {self._t(conn, 'admin_key')} k"
                     f" LEFT JOIN {self._t(conn, 'actor')} a ON a.id = k.created_by"
-                    " WHERE k.organisation_id = :o ORDER BY k.created_at DESC LIMIT 100"
+                    " WHERE k.organisation_id = :o AND k.deleted_at IS NULL ORDER BY k.created_at DESC LIMIT 100"
                 ),
                 {"o": organisation_id, "prefix": ADMIN_CALLER},
             )
@@ -1931,6 +1931,47 @@ class Accounts:
                 organisation=organisation_id,
                 target=("admin_key", ADMIN_CALLER + key_id),
                 context=context,
+            )
+
+    def delete_admin_key(self, person_id: str, organisation_id: str, public_id: str, context=None) -> None:
+        """Owners and admins (owner, 2026-12-14): a working key is revoked first, then the key leaves the list.
+        Its row stays, revoked, for the audit log under its name."""
+        key_id = public_id.removeprefix(ADMIN_CALLER)
+        with self.engine.begin() as conn:
+            membership = self._membership(conn, person_id, organisation_id)
+            if not roles.can(membership["role"], "admin_key.revoke"):
+                raise AccountError("role_forbidden", 403, "Owners and admins delete admin keys.")
+            actor = self._actor(conn, person_id)
+            working = conn.execute(
+                text(
+                    f"SELECT revoked_at IS NULL FROM {self._t(conn, 'admin_key')}"
+                    " WHERE key_id = :k AND organisation_id = :o AND deleted_at IS NULL FOR UPDATE"
+                ),
+                {"k": key_id, "o": organisation_id},
+            ).scalar()
+            if working is None:
+                raise AccountError("not_found", 404, "No such admin key.")
+            conn.execute(
+                text(
+                    f"UPDATE {self._t(conn, 'admin_key')} SET deleted_at = statement_timestamp(),"
+                    " revoked_at = coalesce(revoked_at, statement_timestamp()),"
+                    " revoked_reason = coalesce(revoked_reason, 'owner'), revoked_by = coalesce(revoked_by, :by)"
+                    " WHERE key_id = :k AND organisation_id = :o"
+                ),
+                {"k": key_id, "o": organisation_id, "by": actor[1]},
+            )
+            target = ("admin_key", ADMIN_CALLER + key_id)
+            if working:
+                self._audit(
+                    conn,
+                    actor,
+                    "admin_key.revoked",
+                    organisation=organisation_id,
+                    target=target,
+                    context=context,
+                )
+            self._audit(
+                conn, actor, "admin_key.deleted", organisation=organisation_id, target=target, context=context
             )
 
     def admin_caller(self, presented: str) -> dict:
@@ -1981,7 +2022,7 @@ class Accounts:
                     " CASE WHEN k.revoked_at IS NOT NULL THEN 'revoked' WHEN k.expires_at <= statement_timestamp()"
                     f" THEN 'expired' ELSE 'active' END AS state FROM {self._t(conn, 'api_key')} k"
                     f" LEFT JOIN {self._t(conn, 'actor')} a ON a.id = k.created_by WHERE k.organisation_id = :o"
-                    " AND k.project_id = ANY(:visible) ORDER BY k.created_at DESC LIMIT 200"
+                    " AND k.project_id = ANY(:visible) AND k.deleted_at IS NULL ORDER BY k.created_at DESC LIMIT 200"
                 ),
                 {"o": organisation_id, "m": membership["id"], "visible": visible},
             )
@@ -2013,6 +2054,56 @@ class Accounts:
                 conn,
                 self._actor(conn, person_id),
                 "key.revoked",
+                organisation=organisation_id,
+                target=("key", public_id),
+                context=context,
+            )
+
+    def delete_key(self, person_id: str, organisation_id: str, public_id: str, context=None) -> None:
+        """Its holder, or an admin of its project, as for revoking (owner, 2026-12-14: "like in Google AI Studio,
+        revoke before delete"). A working key is revoked first; then the key leaves the list. Its row stays,
+        revoked, so the audit log, its usage and a rotated key's predecessor still name it."""
+        key_id = public_id.removeprefix("key_")
+        with self.engine.begin() as conn:
+            membership = self._membership(conn, person_id, organisation_id)
+            admin = [
+                p
+                for p, role in self._project_roles(conn, membership, organisation_id).items()
+                if roles.project_can(role, "key.revoke_any")
+            ]
+            working = conn.execute(
+                text(
+                    f"SELECT revoked_at IS NULL FROM {self._t(conn, 'api_key')}"
+                    " WHERE key_id = :k AND organisation_id = :o AND deleted_at IS NULL"
+                    " AND (holder_membership = :m OR project_id = ANY(:admin)) FOR UPDATE"
+                ),
+                {"k": key_id, "o": organisation_id, "m": membership["id"], "admin": admin},
+            ).scalar()
+            if working is None:
+                raise AccountError("not_found", 404, "No such key that you may delete.")
+            conn.execute(
+                text(
+                    f"UPDATE {self._t(conn, 'api_key')} SET deleted_at = statement_timestamp(),"
+                    " revoked_at = coalesce(revoked_at, statement_timestamp()), revoked_reason = coalesce("
+                    "revoked_reason, CASE WHEN holder_membership = :m THEN 'holder' ELSE 'administrator' END)"
+                    " WHERE key_id = :k AND organisation_id = :o"
+                ),
+                {"k": key_id, "o": organisation_id, "m": membership["id"]},
+            )
+            actor = self._actor(conn, person_id)
+            if working:
+                self._audit(
+                    conn,
+                    actor,
+                    "key.revoked",
+                    organisation=organisation_id,
+                    target=("key", public_id),
+                    context=context,
+                )
+            self._audit(
+                conn,
+                actor,
+                "key.deleted",
                 organisation=organisation_id,
                 target=("key", public_id),
                 context=context,

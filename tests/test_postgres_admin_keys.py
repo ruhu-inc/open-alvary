@@ -205,3 +205,38 @@ def test_deleting_the_organisation_ends_its_admin_keys(accounts):
         accounts.admin_caller(made["secret"])
     reason = run(accounts, "SELECT revoked_reason FROM {admin_key} WHERE organisation_id = :o", o=second)
     assert reason.scalar_one() == "organisation_deleted"
+
+
+def test_deleting_an_admin_key_revokes_it_first_and_takes_it_off_the_list(accounts):
+    """Owner, 2026-12-14: delete, as in Google AI Studio, revoking first."""
+    owner, organisation = person(accounts)
+    admin, _ = join(accounts, owner, organisation, "ade", "admin")
+    developer, _ = join(accounts, owner, organisation, "dev", "developer")
+    working = accounts.create_admin_key(owner, organisation, "ci")
+    revoked = accounts.create_admin_key(owner, organisation, "old")
+    accounts.revoke_admin_key(owner, organisation, revoked["id"])
+    with pytest.raises(AccountError) as refused:
+        accounts.delete_admin_key(developer, organisation, working["id"])
+    assert refused.value.code == "role_forbidden"
+
+    accounts.delete_admin_key(admin, organisation, working["id"])
+    assert [k["name"] for k in accounts.list_admin_keys(owner, organisation)] == ["old"]
+    accounts.delete_admin_key(owner, organisation, revoked["id"])
+    assert accounts.list_admin_keys(owner, organisation) == []
+    with pytest.raises(AccountError) as gone:
+        accounts.admin_caller(working["secret"])
+    assert gone.value.code == "invalid_credentials"
+    with pytest.raises(AccountError) as again:
+        accounts.delete_admin_key(owner, organisation, working["id"])
+    assert again.value.code == "not_found"
+    actions = run(
+        accounts,
+        "SELECT action FROM {audit_event} WHERE organisation_id = :o AND action LIKE 'admin_key.%' ORDER BY seq",
+        o=organisation,
+    ).scalars()
+    assert list(actions) == ["admin_key.created"] * 2 + [
+        "admin_key.revoked",
+        "admin_key.revoked",
+        "admin_key.deleted",
+        "admin_key.deleted",
+    ]

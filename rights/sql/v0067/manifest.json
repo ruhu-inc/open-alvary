@@ -1,0 +1,10 @@
+{
+  "vocabulary": "policy-vocabulary-1",
+  "literals": {},
+  "vocabulary_file": "vocabularies/v1.json",
+  "vocabulary_hash": "cac594e752fdb6c2cb6adfc63930ceea8a8fe8be3afe9570552d5c2f486d8c80",
+  "revision": "0067",
+  "functions": [],
+  "ddl": "deleted_keys.sql",
+  "new_functions": []
+}
