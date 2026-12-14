@@ -361,6 +361,59 @@ describe("tables and long printed contents, as real Rwandan laws have them", () 
   });
 });
 
+// A regulator's letter, as the structure rules of 14 December 2026 keep one (G6): a single `document`
+// node over the whole text and nothing under it. Every word here is invented.
+const LETTER = [
+  "INVENTED REGULATORY COMMISSION",
+  "Ref: IRC/TST/001/2099",
+  "1 January 2099",
+  "TO ALL LICENSED OPERATORS",
+  "RETURNS DUE FOR THE INVENTED QUARTER",
+  "1. Operators shall file their returns by the dates below.",
+  "Return\tDue date\nQuarterly return\t31 March 2099\nAnnual return\t30 June 2099",
+  "2. A late return attracts the charge set out in the invented schedule.",
+  "Yours faithfully,",
+  "A. N. Officer\nFor: Invented Regulatory Commission",
+];
+
+describe("a text whose structure is the document alone, as a letter is kept", () => {
+  const letter = () => fixture(LETTER, [["document", "document", 0, LETTER.length - 1]]);
+
+  it("shows every character once, in order, as it does a text with no structure", () => {
+    const { text, nodes } = letter();
+    assert.deepEqual(nodes.map((node) => node.kind), ["document"]);
+    const laid = layoutText(text, nodes);
+    assert.equal(joined(laid), text);
+    assert.deepEqual(
+      blocksOf(laid).map((piece) => [piece.type, piece.text]),
+      blocksOf(layoutText(text, [])).map((piece) => [piece.type, piece.text]),
+    );
+  });
+
+  it("sets nothing as a heading and lists nothing, and keeps its table as rows and cells", () => {
+    const { text, nodes } = letter();
+    const laid = layoutText(text, nodes);
+    const blocks = blocksOf(laid);
+    assert.equal(blocks.length, LETTER.length);
+    assert.deepEqual(
+      blocks.map((piece) => piece.type),
+      LETTER.map((block) => (block.startsWith("Return\t") ? "table" : "paragraph")),
+    );
+    assert.ok(blocks.every((piece) => !piece.id && !piece.depth));
+    assert.deepEqual(blocks[6].rows, [
+      ["Return", "Due date"],
+      ["Quarterly return", "31 March 2099"],
+      ["Annual return", "30 June 2099"],
+    ]);
+    assert.deepEqual(laid.contents, []);
+  });
+
+  it("is a structure that describes these words", () => {
+    const { version, nodes } = letter();
+    assert.deepEqual(nodesFor(version, nodes), nodes);
+  });
+});
+
 describe("a version's structure", () => {
   it("is none where the version has no nodes, and the text is then shown plain", () => {
     const { version, nodes } = french_();
