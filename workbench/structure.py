@@ -18,6 +18,14 @@ structure rules for the document's jurisdiction and type (RULES):
   za-act-1           South African Acts as the Government Gazette prints them: the gazette's notices,
                      the long title and enacting words, then the contents; chapters with parts A, B …
                      inside them; a section's heading printed above it; definitions in ‘‘ ’’
+  ug-act-1           Ugandan Acts and constitutional amendments: the Parliamentary Library's stamp and the
+                     President's assent as notices, the title with its revised edition's chapter above it
+                     ("CHAPTER 350"), the arrangement of sections with its schedules, ended by the title,
+                     the long title or a section printed with its first subsection ("1. (1) …"); a
+                     margin note left in the words before its number, PART and DIVISION, schedules
+                     headed by the sections they serve ("Schedule. s. 2."), quotations, running heads,
+                     the printer's certificate a notice, and an amending Act of one unnumbered section;
+                     a text without sections is an error, and English only
   gh-act-1           Ghanaian Acts: unnumbered group headings, a section's heading printed above it,
                      and the first group heading after "PASSED by Parliament …" opening the body
   gh-instrument-1    Ghana's legislative, constitutional and executive instruments, regulations, rules
@@ -140,6 +148,7 @@ EAC_ACT = "eac-act-1"
 KE_ACT = "ke-act-1"
 ZA_ACT = "za-act-1"
 GH_ACT = "gh-act-1"
+UG_ACT = "ug-act-1"
 GH_INSTRUMENT = "gh-instrument-1"
 GH_DECREE = "gh-decree-1"
 GH_GUIDANCE = "gh-guidance-1"
@@ -211,6 +220,8 @@ RULES = {
     ("ke", "act"): KE_ACT,
     ("za", "act"): ZA_ACT,
     ("gh", "act"): GH_ACT,
+    ("ug", "act"): UG_ACT,
+    ("ug", "constitutional_amendment"): UG_ACT,
     ("gh", "decree"): GH_DECREE,
     **{("gh", kind): GH_INSTRUMENT for kind in GH_INSTRUMENT_TYPES},
     **{("gh", kind): GH_GUIDANCE for kind in GH_GUIDANCE_TYPES},
@@ -390,6 +401,30 @@ class Drafting:
     # A section's number printed without its period opens that section where it is the one expected next and
     # its line is not indented (BARE_SECTION): calibrated on Nigeria's federal Acts only.
     bare_numbers: bool = False
+    # The line above or below the title that prints the Act's chapter in a revised edition, and the line that must
+    # follow it: then it is a line of the title, never a chapter of the Act (Nigeria's "CHAPTER 424" above "LAWS OF
+    # THE FEDERATION OF NIGERIA 1990"; Uganda's "CHAPTER 350" above "THE ACCESS TO ROADS ACT.").
+    title_chapter: re.Pattern = LFN_CHAPTER
+    title_chapter_follows: re.Pattern = LFN
+    # A numbered contents line long enough to be a section's words (over 150 characters) ends the contents. Off
+    # where the contents print long entries of their own (Uganda's "76. Tenure of office of Lord Mayor, …"): its
+    # contents end at the long title or the title printed again.
+    long_entry_ends_contents: bool = True
+    # A section printed with its first subsection's number ("1. (1) This Act may be cited …") ends the contents,
+    # which list sections by number and heading only (Uganda's Acts that print no long title).
+    subsection_ends_contents: bool = False
+    # A line naming a schedule and nothing else but the sections that refer to it opens that schedule wherever
+    # it is read, a plain paragraph included (Uganda's "Schedule. s. 2.", "SCHEDULE 2 Section 6"). None: only
+    # a heading or centred line names one (schedule_named).
+    schedule_line: re.Pattern | None = None
+    # A text that numbers no section is one section: the first heading after the long title is its heading
+    # (Uganda's single-section amending Acts: "Amendment of Judicature Act, Cap. 13", unnumbered).
+    lone_section: bool = False
+    # A text in which no section was found is an error, not a text without provisions (G5): for families whose
+    # texts always print them.
+    provisions_required: bool = False
+    # The languages the family is calibrated in (G12); a text in another is refused, not misread. None reads any.
+    languages: tuple[str, ...] | None = None
 
 
 # An Act's title as printed above its long title or on the gazette's cover: "THE DATA PROTECTION ACT",
@@ -453,6 +488,44 @@ GH = Drafting(
     certificate=re.compile(r"^date\s+of\s+gazette\s+notification\b", re.I),
     headings_above=True,
     enacting=re.compile(r"^passed\s+by\s+parliament\b", re.I),
+)
+
+# Uganda's Acts (ug-act-1), calibrated on the 426 Acts and constitutional amendments in
+# collections-2026-12-12-new_ug on 2026-12-14. The title may end with a period ("THE ANTI CORRUPTION ACT, 2009.")
+# and, in the revised edition, follows the Act's chapter ("CHAPTER 350" above "THE ACCESS TO ROADS ACT.").
+UG_TITLE = re.compile(r"^the\s+.+\bact(?:,?\s+\d{4})?\.?$", re.I | re.S)
+# "I SIGNIFY my assent to the bill.", "I HEREBY SIGNIFY my Assent", under "FOR GOD AND MY COUNTRY" in one unit.
+UG_ASSENT = re.compile(
+    r"^(?:FOR\s+GOD\s+AND\s+MY\s+COUNTRY\b.*?)?I\s+(?:HEREBY\s+)?SIGNIFY\s+my\s+assent\b", re.I | re.S
+)
+# The Parliamentary Library's receipt stamp on the cover: "PARLIAMENTARY LIBRARY P. O. BOX 7178, KAMPALA ★ …".
+UG_LIBRARY = re.compile(r"^(?:THE\s+REPUBLIC\s+OF\s+UGANDA\s+)?PARLIAMENT(?:ARY)?\s+LIBRARY\b", re.I)
+# The Clerk's certificate, and the printer's "This printed impression has been carefully compared …".
+UG_CERTIFICATE = re.compile(
+    r"^(?:I,?\s+certify\b|(?:FOR\s+GOD\s+AND\s+MY\s+COUNTRY\b.*?)?This\s+printed\s+impression\b)", re.I | re.S
+)
+# A schedule named with the sections it serves, read as a plain paragraph: "Schedule. s. 2.", "Schedule. ss. 3, 8,
+# 9(6).", "SCHEDULE 2 Section 6", "FIRST SCHEDULE".
+UG_SCHEDULE_LINE = re.compile(
+    r"^(?:(?:" + "|".join(ORDINALS) + r")\s+)?schedule(?:\s+(?:[ivxlc]+|\d+))?\s*[.:]?\s*"
+    r"(?:(?:ss?\.|sections?)\s*\d+[A-Z]?(?:\s*(?:,|and|\(\d+\))\s*\d*[A-Z]?)*\.?)?\s*$",
+    re.I,
+)
+UG = Drafting(
+    title=UG_TITLE,
+    title_chapter_follows=UG_TITLE,
+    notices=(MEMORANDUM, UG_ASSENT, UG_LIBRARY),
+    certificate=UG_CERTIFICATE,
+    numbered_headings=True,
+    quotations=True,
+    running_heads=True,
+    margin_words=True,
+    long_entry_ends_contents=False,
+    subsection_ends_contents=True,
+    schedule_line=UG_SCHEDULE_LINE,
+    lone_section=True,
+    provisions_required=True,
+    languages=("en",),
 )
 
 # Nigeria's subsidiary instruments and the regulators' guidance (ng-subsidiary-1, ng-guidance-1) number their
@@ -628,6 +701,7 @@ DRAFTING = {
     KE_ACT: KE,
     ZA_ACT: ZA,
     GH_ACT: GH,
+    UG_ACT: UG,
     GH_INSTRUMENT: GH_INSTRUMENT_DRAFTING,
     GH_DECREE: GH_INSTRUMENT_DRAFTING,
     GH_GUIDANCE: GH_GUIDANCE_DRAFTING,
@@ -735,9 +809,31 @@ def for_document(document: dict, serialized: Serialized, pages: list[dict]) -> S
     return Structure(root, issues, None)
 
 
+def refused_language(rules_id: str, language: str | None) -> str | None:
+    """Why an Act-style family's rules refuse a text's language (Drafting.languages), or None to read it. A text
+    whose language is not set is read where the family names one language, and asked for where it names more."""
+    drafting = DRAFTING.get(rules_id)
+    if drafting is None or drafting.languages is None:
+        return None
+    if language is None:
+        if len(drafting.languages) == 1:
+            return None
+        return f"{rules_id} is read in {', '.join(drafting.languages)}: set the document's language"
+    if language in drafting.languages:
+        return None
+    return f"No structure rules for {rules_id} in {language}: this layout is not supported yet"
+
+
 def derive(
     serialized: Serialized, pages: list[dict], rules_id: str, language: str | None = None
 ) -> Structure:
+    refused = refused_language(rules_id, language)
+    if refused is not None:  # G12: held whole and never published, not misread
+        root = Node("document", "document", leaves=list(range(len(serialized.leaves))))
+        finish(root, serialized.leaves)
+        issues = [Issue("error", NO_RULES, None, None, refused)]
+        mark_cells(root, serialized.leaves, issues)
+        return Structure(root, issues, rules_id)
     units = {(p["page"], i): unit for p in pages for i, unit in enumerate(p["units"])}
     if rules_id == RW_LAW:
         builder: Builder = RwandaBuilder(language or "en", serialized, units)
@@ -772,7 +868,7 @@ UNMATCHED_AT_LEAST, UNMATCHED_SHARE = 3, 0.10
 PROVISION_KINDS = ("section", "article")
 # The rules it was calibrated on. Ghana's readings (1,275, unreviewed) would have 604 blocked: its Acts' "Section
 # 1—Application" headings are not read yet, and its decrees and guidance number again in ways not yet studied.
-GUARDED = (NG_FEDERAL_ACT, NG_COLONIAL, RW_LAW)
+GUARDED = (NG_FEDERAL_ACT, NG_COLONIAL, RW_LAW, UG_ACT)
 
 
 def guard(builder: "Builder") -> None:
@@ -993,6 +1089,7 @@ class ActBuilder(Builder):
         self.last_decimal: tuple[int, ...] | None = None
         self.titles: set[int] = set()  # leaves that print the Act's title (Drafting.title)
         self.contents_start = self.first_contents() if drafting.front_until_contents else -1
+        self._numbers_sections: bool | None = None  # see lone_section
 
     def first_contents(self) -> int:
         """The leaf the contents open with, where it comes before any provision; else -1."""
@@ -1095,6 +1192,15 @@ class ActBuilder(Builder):
             self.notes_to(self.region_node or self.root, False)
             self.hold(self.region_node or self.root, index)
             return
+        if self.region == "preamble" and heading_unit and self.lone_section():
+            # The one section of a text that numbers none, headed by this line (Drafting.lone_section).
+            self.region, self.region_node = "body", None
+            node = self.add(self.container, "section", "sec_1", leaf, depth=SECTION_DEPTH)
+            node.heading = text
+            self.stack.append(node)
+            self.notes_to(node, heading=True)
+            self.hold(node, index)
+            return
         if self.region in ("front", "contents", "preamble") and not self.body_starts(text, heading_unit):
             self.notes_to(self.region_node or self.root, False)
             self.hold(self.region_node or self.root, index)
@@ -1152,10 +1258,27 @@ class ActBuilder(Builder):
             self.quotation = None
         return True
 
+    def lone_section(self) -> bool:
+        """Whether the text is one unnumbered section (Drafting.lone_section): no line opens with a section's
+        number (a schedule's "1." counts; the amended Act's quoted "“9. Court of Appeal" does not), and no section
+        is open yet."""
+        if not self.drafting.lone_section or any(node.kind == "section" for node in self.root.walk()):
+            return False
+        if self._numbers_sections is None:
+            self._numbers_sections = any(
+                leaf.role == "text" and self.drafting.section.match(leaf.text) for leaf in self.leaves
+            )
+        return not self._numbers_sections
+
     def lfn_chapter(self, index: int, text: str) -> bool:
-        """Whether a line before the body is the Act's chapter in the Laws of the Federation (LFN_CHAPTER)."""
+        """Whether a line before the body is the Act's chapter in a revised edition (Drafting.title_chapter): in the
+        Laws of the Federation by default (LFN_CHAPTER, LFN)."""
         following = self.next_text(index)
-        return bool(LFN_CHAPTER.match(text) and following is not None and LFN.match(following.text))
+        return bool(
+            self.drafting.title_chapter.match(text)
+            and following is not None
+            and self.drafting.title_chapter_follows.match(following.text)
+        )
 
     def open_region(self, region: str, kind: str, locator: str, leaf: Leaf) -> Node:
         self.region, self.stack, self.container = region, [], self.root
@@ -1170,7 +1293,12 @@ class ActBuilder(Builder):
         numbered = self.drafting.section.match(leaf.text) or (
             self.drafting.long_decimal_ends_contents and self.decimal(leaf.text)
         )
-        if numbered and (unit.get("notes") or len(leaf.text) > 150):
+        if numbered and (
+            unit.get("notes") or (self.drafting.long_entry_ends_contents and len(leaf.text) > 150)
+        ):
+            return True
+        section = self.drafting.section.match(leaf.text)
+        if self.drafting.subsection_ends_contents and section and section.group(2):
             return True
         if self.drafting.long_decimal_ends_contents and self.entry_of(leaf.text) is not None:
             # Contents printed as a table list no entry of their own: the first numbered line after it is the body.
@@ -1367,7 +1495,13 @@ class ActBuilder(Builder):
             self.hold(self.root, index)
             return
         found = self.drafting.schedule.match(text)
-        if found and (heading_unit or unit.get("align") == "center" or self.region == "schedules"):
+        line = self.drafting.schedule_line
+        if found and (
+            heading_unit
+            or unit.get("align") == "center"
+            or self.region == "schedules"
+            or (line is not None and line.match(text))
+        ):
             node = self.open_schedule(leaf, found)
             self.notes_to(node, False)
             self.hold(node, index)
@@ -1546,6 +1680,15 @@ class ActBuilder(Builder):
         that numbers nothing raises nothing."""
         if any(node.kind == "section" for node in self.root.walk()):
             return
+        first = next((leaf for leaf in self.leaves if leaf.role == "text"), None)
+        if self.drafting.provisions_required and first is not None:
+            self.issue(
+                "error",
+                "provisions_missing",
+                first,
+                "No section was found, though texts of this kind always print them: a page or the numbers may be "
+                "missing from the reading, or the text is not what its type says (a Bill, a letter, a book)",
+            )
         numbered = [leaf for leaf in self.leaves if leaf.role == "text" and PRINTED_NUMBER.match(leaf.text)]
         if len(numbered) >= 2:
             self.issue(

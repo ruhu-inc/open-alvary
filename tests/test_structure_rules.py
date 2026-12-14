@@ -72,6 +72,8 @@ def test_documents_with_rules_keep_exactly_the_structure_they_had(document, page
         ({"id": "ke-act-2019-24", "type": "act"}, "ke-act-1"),
         ({"id": "za-act-2013-4", "jurisdiction": "za", "type": "act"}, "za-act-1"),
         ({"id": "gh-act-2012-843", "jurisdiction": "gh", "type": "act"}, "gh-act-1"),
+        ({"id": "ug-act-2009-6", "jurisdiction": "ug", "type": "act"}, "ug-act-1"),
+        ({"id": "ug-constitution-amendment-2017", "jurisdiction": "ug", "type": "constitutional_amendment"}, "ug-act-1"),
         ({"id": "aa-ohada-auscgie-2014-fr", "jurisdiction": "aa-ohada", "type": "uniform_act"}, "ohada-uniform-act-1"),
         ({"id": "aa-au-charter-1981-en", "jurisdiction": "aa-au", "type": "charter"}, "au-treaty-1"),
         ({"id": "aa-au-protocol-1998-pt", "jurisdiction": "aa-au", "type": "protocol"}, "au-treaty-1"),
@@ -111,7 +113,8 @@ def test_rules_are_chosen_by_jurisdiction_and_type(document, rules):
         ),
         ({"id": "ao-decreto-presidencial-2016-108", "jurisdiction": "ao", "type": "decree"}, "ao/decree"),
         ({"id": "cv-decreto-lei-2021-21", "jurisdiction": "cv", "type": "decree_law"}, "cv/decree_law"),
-        ({"id": "ug-example-act-2024", "type": "act"}, "ug/act"),
+        # Uganda's Acts have rules since 2026-12-14 (ug-act-1); a bill still has none.
+        ({"id": "ug-example-bill-2024", "type": "bill"}, "ug/bill"),
         ({"id": "ke-example-order-2024", "jurisdiction": "ke", "type": "order"}, "ke/order"),
         (
             {"id": "aa-eac-regulations-2010-1", "jurisdiction": "aa-eac", "type": "regulations"},
