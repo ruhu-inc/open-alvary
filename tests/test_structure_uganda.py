@@ -169,3 +169,149 @@ def test_ugandas_acts_and_constitutional_amendments_have_these_rules_and_are_gua
     assert structure.RULES[("ug", "act")] == structure.UG_ACT
     assert structure.RULES[("ug", "constitutional_amendment")] == structure.UG_ACT
     assert structure.UG_ACT in structure.GUARDED
+
+
+# A revised edition's Act from its volume: the volume's running head over its first page, parts in mixed case, a
+# section whose heading the reading put after its first words, the sections a schedule serves under the schedules
+# heading, a schedule continued over a page, and the cross references and history after the last section.
+VOLUME = [
+    [
+        para("7. The Zorbel Act, Cap. 412."),
+        head("THE ZORBEL ACT."),
+        para("Arrangement of Sections."),
+        item("Part I: Preliminary."),
+        item("1. Interpretation."),
+        item("Part II: The Board."),
+        item("2. The board."),
+        item("3. Fees."),
+        head("THE ZORBEL ACT."),
+        para("An Act to provide for zorbels."),
+        head("Part I: Preliminary."),
+        head("1. Interpretation."),
+        para("In this Act, “zorbel” means a quibble."),
+        head("Part II: The Board."),
+        para("2. (a) the chairperson;"),
+        para("(b) two other members."),
+        head("2. The board."),
+        head("3. Fees."),
+        para("Part II of the Schedule sets the fees."),
+        para("History: Act 9/1970; S.I. 12/1971."),
+        para("Cross References"),
+        para("2. Quibble Act, Cap. 9."),
+        head("SCHEDULES"),
+        para("Section 3"),
+        head("SCHEDULE 1"),
+        item("1. Application fee."),
+    ],
+    [
+        para("SCHEDULE—continued"),
+        item("2. Licence fee."),
+    ],
+]
+
+
+def test_a_revised_edition_from_its_volume():
+    text, result = build(VOLUME, rules=structure.UG_ACT)
+    nodes = by_locator(result)
+    # The volume's running head is a notice, not section 7; the contents are read.
+    assert span(text, nodes["notice_1"]).startswith("7. The Zorbel Act")
+    assert [n.target for n in kinds(result, "contents_entry")] == [
+        "part_I",
+        "sec_1",
+        "part_II",
+        "sec_2",
+        "sec_3",
+    ]
+    assert "contents_unmatched" not in codes(result)
+    # "Part II: The Board." is a part; "Part II of the Schedule sets …" is words of section 3.
+    assert [n.locator for n in kinds(result, "part")] == ["part_I", "part_II"]
+    assert "Part II of the Schedule" in span(text, nodes["sec_3"])
+    # "2. The board." after "2. (a) …" is section 2's heading, printed late, not section 2 again.
+    assert nodes["sec_2"].heading == "The board."
+    assert [n.locator for n in kinds(result, "section")] == ["sec_1", "sec_2", "sec_3"]
+    # The history and cross references are notices after the text; "2. Quibble Act" is no section. The schedule
+    # after them is the Act's own, its section line held with the schedules heading, and continued over a page.
+    notices = [span(text, node) for node in kinds(result, "notice")]
+    assert any(n.startswith("History: Act 9/1970") for n in notices)
+    assert any(n.startswith("Cross References") and "Quibble Act" in n for n in notices)
+    assert [n.locator for n in kinds(result, "schedule")] == ["sch_1"]
+    assert "Licence fee" in span(text, nodes["sch_1"])
+    assert {"repeated_locator", "outside_schedule"}.isdisjoint(codes(result))
+    spans_nest(text, result)
+
+
+def test_under_the_nigerian_rules_the_volume_reads_as_before():
+    # Defaults unchanged: "7. …" opens section 7, mixed-case parts are words, the continued schedule is another.
+    _, result = build(VOLUME, rules=structure.NG_FEDERAL_ACT)
+    nodes = by_locator(result)
+    assert "sec_7" in nodes
+    assert not kinds(result, "part")
+    assert "repeated_locator" in codes(result)
+
+
+# An amending Act whose quotations open on the line that introduces them: one closed on that line (straight
+# marks), one left open over the lines after it, and one whose closing mark the reading lost before the next.
+INLINE = [
+    [
+        head("THE QUIBBLE (AMENDMENT) ACT, 2026."),
+        para("An Act to amend the Quibble Act."),
+        head("1. Amendment of section 2 of principal Act"),
+        para(
+            'Section 2 is amended by inserting in the right order the following— "zorbel" means a quibble;".'
+        ),
+        head("2. Amendment of section 9 of principal Act"),
+        para(
+            "Section 9 is amended by inserting immediately after subsection (2) the following— “(3) A zorbel"
+        ),
+        para("4. shall be kept in a register;"),
+        para("(4) The register is public.”"),
+        head("3. Amendment of section 11 of principal Act"),
+        para("Section 11 is amended—"),
+        para("(a) by inserting after paragraph (b) the following— “(c) a quibble court; and"),
+        para("(d) a zorbel tribunal;"),
+        para("(b) by inserting after paragraph (f) the following— “(g) any other body.”"),
+        head("4. Commencement"),
+        para("This Act comes into force on publication."),
+    ],
+]
+
+
+def test_quotations_that_open_on_the_introducing_line():
+    text, result = build(INLINE, rules=structure.UG_ACT)
+    nodes = by_locator(result)
+    assert [n.locator for n in kinds(result, "section")] == ["sec_1", "sec_2", "sec_3", "sec_4"]
+    # Closed on its own line: nothing after it is quoted.
+    assert not [n for n in kinds(result, "quotation") if n.locator.startswith("sec_1")]
+    # Left open: the lines after it are quoted, "4. shall be kept …" no section 4.
+    assert span(text, nodes["sec_2__quot_1"]).startswith("4. shall be kept")
+    assert "The register is public" in span(text, nodes["sec_2__quot_1"])
+    # The closing mark lost: the next amending line ends the quotation and is the provision's own.
+    assert "(d) a zorbel tribunal" in span(text, nodes["sec_3__para_a__quot_1"])
+    assert "(b) by inserting" not in span(text, nodes["sec_3__para_a__quot_1"])
+    assert "repeated_locator" not in codes(result)
+    spans_nest(text, result)
+
+
+def test_under_the_nigerian_rules_a_quotation_opens_only_after_its_introducing_line():
+    _, result = build(INLINE, rules=structure.NG_FEDERAL_ACT)
+    assert not kinds(result, "quotation")
+
+
+def test_the_sections_a_schedule_serves_under_the_schedules_heading_are_not_outside_any_schedule():
+    pages = [
+        [
+            head("THE ZORBEL ACT, 2026."),
+            para("An Act to provide for zorbels."),
+            head("1. Fees."),
+            para("The fees are in the First Schedule."),
+            head("SCHEDULES"),
+            para("ss. 1, 4(2)"),
+            head("FIRST SCHEDULE"),
+            item("1. Application fee."),
+        ]
+    ]
+    text, result = build(pages, rules=structure.UG_ACT)
+    assert "outside_schedule" not in codes(result)
+    assert span(text, by_locator(result)["sch_1"]).startswith("FIRST SCHEDULE")
+    _, result = build(pages, rules=structure.NG_FEDERAL_ACT)
+    assert "outside_schedule" in codes(result)

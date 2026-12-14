@@ -417,6 +417,23 @@ class Drafting:
     # it is read, a plain paragraph included (Uganda's "Schedule. s. 2.", "SCHEDULE 2 Section 6"). None: only
     # a heading or centred line names one (schedule_named).
     schedule_line: re.Pattern | None = None
+    # The sections the first schedule serves, printed under the schedules heading before its name ("SCHEDULES",
+    # "Section 1", "FIRST SCHEDULE"): held with that heading, not text outside any schedule.
+    schedule_reference: re.Pattern | None = None
+    # A heading printing the open section's number a few lines after the section opened without one, "4. (a) by
+    # inserting …" then "4. Amendment of section 55": the reading put the heading after the first words, and it
+    # is that section's heading, not section 4 again (Uganda).
+    late_headings: bool = False
+    # A schedule's name with "continued" at the head of its next page ("SCHEDULE—continued"): the open schedule
+    # goes on through it, as through a running head. None: it opens the schedule again (sch_1_2).
+    schedule_continued: re.Pattern | None = None
+    # Amending words whose quotation opens on the same line, "… the following— “(4) Where a person …", up to its
+    # opening mark: where the line leaves the mark open, the lines after it are the quotation's. None: a quotation
+    # opens only after a line ending with its introducing words (AMENDS_WITH).
+    amends_inline: re.Pattern | None = None
+    # A line opening the notes printed after the Act's last provision, read as a notice after the text as the
+    # certificate is (Uganda's "Cross References" and "History: Act 2/1969; …"). None: there are none.
+    endnotes: re.Pattern | None = None
     # A text that numbers no section is one section: the first heading after the long title is its heading
     # (Uganda's single-section amending Acts: "Amendment of Judicature Act, Cap. 13", unnumbered).
     lone_section: bool = False
@@ -511,10 +528,38 @@ UG_SCHEDULE_LINE = re.compile(
     r"(?:(?:ss?\.|sections?)\s*\d+[A-Z]?(?:\s*(?:,|and|\(\d+\))\s*\d*[A-Z]?)*\.?)?\s*$",
     re.I,
 )
+# The revised edition's notes after the last section or schedule: "Cross References" and the laws it lists,
+# "History: Act 2/1969; S.I. 100/1969." Where the schedules follow them, the schedules are the Act's own.
+UG_ENDNOTES = re.compile(r"^(?:cross\s+references?\b|history\s*:)", re.I)
+# "PART II—WATER RESOURCES", and in the revised edition "Part II: Water Resources." in mixed case, then only with
+# its separator ("Part II of the First Schedule is amended" is words).
+UG_PART = re.compile(
+    r"^(?=PART\b|Part\s+(?:[IVXLC]+|\d+)\s*[—–:.-])(?:PART|Part)\s+([IVXLC]+|\d+)\b\s*[—–:.-]?\s*(.*)$", re.S
+)
+# The volume's running head over an Act's first page, "6. The Water Act, Cap. 152.", "4. The National Forestry and
+# Tree Planting Act, 8/2003.": a notice, not section 6.
+UG_VOLUME_HEAD = re.compile(
+    r"^\d{1,3}\.\s+The\s+[^.]{3,120}?\bAct\b[^.]*,\s*(?:Cap\.\s*\d+[A-Z]?|\d{1,3}/\d{4})\.?$", re.I
+)
+# "… is amended by inserting immediately after subsection (3), the following new subsections— “(4) For …": the
+# words that introduce a quotation, then its opening mark on the same line.
+UG_AMENDS_INLINE = re.compile(
+    r"\b(?:substitut|insert|replac|add|alter)\w*\b.{0,240}?\bthe\s+following\b[^“\"]{0,60}?[:—–-]\s*[“\"]",
+    re.I | re.S,
+)
+# "SCHEDULE—continued", "SCHEDULE -continued" at the head of a schedule's next page.
+UG_SCHEDULE_CONTINUED = re.compile(
+    r"^(?:(?:" + "|".join(ORDINALS) + r")\s+)?schedule(?:\s+(?:[ivxlc]+|\d+))?\s*[-—–]+\s*continued\b", re.I
+)
+# "Section 1", "ss. 2, 295", "Sections 4, 7(2)": the sections a schedule serves, on a line of their own.
+UG_SCHEDULE_REFERENCE = re.compile(
+    r"^(?:ss?\.|sections?)\s*\d+[A-Z]?(?:\(\w+\))*(?:\s*(?:,|and)\s*\d+[A-Z]?(?:\(\w+\))*)*\.?$", re.I
+)
 UG = Drafting(
     title=UG_TITLE,
+    part=UG_PART,
     title_chapter_follows=UG_TITLE,
-    notices=(MEMORANDUM, UG_ASSENT, UG_LIBRARY),
+    notices=(MEMORANDUM, UG_ASSENT, UG_LIBRARY, UG_VOLUME_HEAD),
     certificate=UG_CERTIFICATE,
     numbered_headings=True,
     quotations=True,
@@ -523,6 +568,12 @@ UG = Drafting(
     long_entry_ends_contents=False,
     subsection_ends_contents=True,
     schedule_line=UG_SCHEDULE_LINE,
+    schedule_continued=UG_SCHEDULE_CONTINUED,
+    schedule_reference=UG_SCHEDULE_REFERENCE,
+    late_headings=True,
+    endnotes=UG_ENDNOTES,
+    amends_inline=UG_AMENDS_INLINE,
+    schedules_after_close=True,
     lone_section=True,
     provisions_required=True,
     languages=("en",),
@@ -541,6 +592,7 @@ DECIMAL_ITEM = re.compile(r"\s*[—–-]?\s*(\((?:[a-z]{1,2}|\d{1,3})\))(?=\s)")
 # to ("Amendment of section 6. 5. …", "Note 2.— …").
 MARGIN_WORDS = re.compile(r"^([A-Z][^\d;:“”\"()\[\]]{0,100}?)\s+(?=\d)")
 AHEAD = 5  # how far ahead of the last a number read after margin words may be
+LATE = 6  # how many lines after its section opened a heading printing its number may come (late_headings)
 NUMBERED_WORDS = set(
     "section sections regulation regulations rule rules paragraph paragraphs article articles chapter part"
     " schedule form order item appendix annex no note notes table figure fig page area cap step".split()
@@ -1080,6 +1132,7 @@ class ActBuilder(Builder):
         self.quotation_marked = False  # it opened with a quotation mark
         self.quoted_last: int | None = None  # the last number the quoted text printed ("3." of a quoted schedule)
         self.quotation_marks = 0  # the double quotation marks it has printed so far, opening one included
+        self.inline_marks = 0  # the marks the introducing line printed after its words (Drafting.amends_inline)
         self.enacted = False  # the preamble holds the enacting words (Drafting.enacting)
         self.listed_chapter: str | None = None  # the chapter the contents list parts under
         self.listed_part: str | None = None  # the Order the contents list rules under (Drafting.restarting)
@@ -1121,14 +1174,18 @@ class ActBuilder(Builder):
             self.table(index, leaf)
             return
         certificate = drafting.certificate.match(text) if drafting.certificate else None
-        if certificate and self.region in ("body", "schedules", "endmatter"):
+        endnote = drafting.endnotes.match(text) if drafting.endnotes else None
+        if (certificate or endnote) and self.region in ("body", "schedules", "endmatter"):
             self.notes_to(
                 self.open_region("endmatter", "notice", f"notice_{self.next_number('notice')}", leaf), False
             )
             self.hold(self.region_node, index)
             return
         if self.region == "endmatter":
-            if drafting.schedules_after_close and self.schedule_named(text, unit):
+            line = drafting.schedule_line
+            if drafting.schedules_after_close and (
+                self.schedule_named(text, unit) or (line is not None and line.match(text))
+            ):
                 self.body(index, leaf, unit, heading_unit, awaiting)  # the instrument's own, after its date
                 return
             self.notes_to(self.region_node, False)
@@ -1223,6 +1280,11 @@ class ActBuilder(Builder):
         if self.region == "body" and self.drafting.quotations and self.stack and AMENDS_WITH.search(text):
             self.introduced = self.stack[-1]
             self.introduced_by_dash = bool(re.search(r"[:—–-]\s*$", text))
+            self.inline_marks = 0
+        elif self.region == "body" and self.drafting.quotations and self.stack and self.drafting.amends_inline:
+            marks = self.left_open(text)
+            if marks:  # "… the following— “(4) Where a person …" with no closing mark: the quotation goes on
+                self.introduced, self.introduced_by_dash, self.inline_marks = self.stack[-1], True, marks
 
     def quoting(self, index: int, leaf: Leaf) -> bool:
         """Hold a line of the text an amending provision quotes (AMENDS_WITH) in a quotation of that provision, to
@@ -1237,6 +1299,9 @@ class ActBuilder(Builder):
         if follows and self.quotation is not None and self.quoted_last is not None:
             follows = number != self.quoted_last + 1  # the quoted schedule's own next paragraph ("4.—(1)")
         marked = text.startswith(OPENING_MARKS)
+        if self.quotation is not None and self.drafting.amends_inline and self.drafting.amends_inline.search(text):
+            self.quotation = None  # "(b) by inserting … the following— “(viii) …": the last one's closing mark was lost
+            return False
         if self.quotation is None:
             if introduced is None or (follows and not marked):
                 return False
@@ -1245,6 +1310,9 @@ class ActBuilder(Builder):
             count = sum(1 for child in introduced.children if child.kind == "quotation") + 1
             self.quotation = self.add(introduced, "quotation", f"{introduced.locator}__quot_{count}", leaf)
             self.quotation_marked, self.quotation_marks, self.quoted_last = marked, 0, None
+            if self.inline_marks:  # opened on the line that introduced it, its mark counted there
+                self.quotation_marked, self.quotation_marks = True, self.inline_marks
+            self.inline_marks = 0
         elif follows and not marked:
             self.quotation = None  # its closing mark was not printed
             return False
@@ -1257,6 +1325,21 @@ class ActBuilder(Builder):
         if QUOTATION_ENDS.search(text) and paired:
             self.quotation = None
         return True
+
+    def left_open(self, text: str) -> int:
+        """The double marks a line printed from the opening mark after its introducing words
+        (Drafting.amends_inline), where they leave the quotation open, else 0: with curly marks, more opened than
+        closed; with straight ones, an odd number and no closing mark at the line's end ("… the following—
+        "Ministry" means …;"." is closed)."""
+        found = self.drafting.amends_inline.search(text) if self.drafting.amends_inline else None
+        if found is None or QUOTATION_ENDS.search(text):
+            return 0
+        rest = text[found.end() - 1 :]
+        marks = DOUBLE_MARKS.findall(rest)
+        curly = rest.count("“") + rest.count("”")
+        if curly:
+            return len(marks) if rest.count("“") > rest.count("”") else 0
+        return len(marks) if len(marks) % 2 else 0
 
     def lone_section(self) -> bool:
         """Whether the text is one unnumbered section (Drafting.lone_section): no line opens with a section's
@@ -1495,6 +1578,12 @@ class ActBuilder(Builder):
             self.hold(self.root, index)
             return
         found = self.drafting.schedule.match(text)
+        going_on = self.drafting.schedule_continued
+        if found and self.schedule is not None and going_on is not None and going_on.match(text):
+            owner = self.stack[-1] if self.stack else self.container
+            self.notes_to(owner, False)
+            self.hold(owner, index)
+            return
         line = self.drafting.schedule_line
         if found and (
             heading_unit
@@ -1524,6 +1613,11 @@ class ActBuilder(Builder):
             owner = self.stack[-1] if self.stack else self.container
             self.notes_to(owner, False)
             self.hold(owner, index)
+            return
+        reference = self.drafting.schedule_reference
+        if self.region == "schedules" and self.schedule is None and reference is not None and reference.match(text):
+            self.notes_to(self.root, False)
+            self.hold(self.root, index)
             return
         if self.region == "schedules" and self.schedule is None:
             self.issue(
@@ -1718,6 +1812,8 @@ class ActBuilder(Builder):
             section = self.bare_section(text)  # "148—(1) …", "262 The National Committee …"
         elif section is not None and isinstance(level, int) and level >= 1 and not in_schedule:
             self.indented_section(leaf, section)
+        if heading and section and not in_schedule and self.late_heading(index, leaf, section):
+            return
         decimal = None if section or level not in (None, 0) else self.decimal(text)
         words, at = None, 0  # a margin note the reading kept before the number, and where the number is
         if (
@@ -1786,6 +1882,22 @@ class ActBuilder(Builder):
         self.hold(node, index)
         if depth == SECTION_DEPTH and not in_schedule and not decimal:
             self.check_order(leaf, label)
+
+    def late_heading(self, index: int, leaf: Leaf, section: re.Match) -> bool:
+        """Whether a numbered heading is the open section's own, printed late (Drafting.late_headings): the same
+        number, no heading yet, opened at most LATE lines before. Then it becomes that section's heading."""
+        if not self.drafting.late_headings:
+            return False
+        open_ = next((node for node in reversed(self.stack) if node.kind == "section"), None)
+        held = [i for node in open_.walk() for i in node.leaves] if open_ is not None else []
+        if not held or open_.heading or index - min(held) > LATE:
+            return False
+        if number_of(open_.label) != section.group(1):
+            return False
+        open_.heading = leaf.text[section.end(1) :].lstrip(" .:—–-").strip()
+        self.notes_to(open_, False)
+        self.hold(open_, index)
+        return True
 
     def open_decimal(self, number: str, label: str, leaf: Leaf, in_schedule: bool) -> Node:
         """A decimal provision ("19.6.1."), within the open one its number extends ("19.6"), else at the top
