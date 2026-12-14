@@ -1,0 +1,4596 @@
+{
+ "builders": {
+  "judgment-paragraphs-1": {
+   "class": "JudgmentBuilder",
+   "re_calls": [
+    "number: re.fullmatch(r\"\\d{1,4}[A-Za-z]?\", clean(unit.get(\"marker\") or \"\"))",
+    "number: re.match(r\"\\d+\", found.group(1))",
+    "open_paragraph: re.match(r\"\\d+\", number)"
+   ],
+   "source_sha256": "b4b2995801c00bd36b29507d11a49d74d4e8cc62b4748a43f1e7219bae38c5e2"
+  },
+  "ohada-uniform-act-1": {
+   "class": "UniformActBuilder",
+   "re_calls": [
+    "class: re.compile(r\"^(?:sommaire|table\\s+des\\s+mati[eè]res)\\b\", re.I)",
+    "class: re.compile(r\"^acte\\s+uniforme\\b\", re.I)",
+    "class: re.compile(r\"^(?:le\\s+conseil\\s+des\\s+ministres\\b|vu\\b)\", re.I)",
+    "class: re.compile(r\"\\bdont\\s+la\\s+teneur\\s+suit\\b\", re.I)",
+    "class: re.compile(r\"^fait\\s+[àa]\\b\", re.I)",
+    "locator: re.fullmatch(r'[\\d-]+', number)",
+    "contents_entry: re.sub(r\"\\s+\\d{1,3}$\", \"\", found.group(3))"
+   ],
+   "source_sha256": "7ad7027b5cb6cb9069b0a8dff41183441c9492ca4d574a01281a39ccb46589eb"
+  },
+  "rw-law-1": {
+   "class": "RwandaBuilder",
+   "re_calls": [
+    "class: re.compile(r\"^(?:ishakiro|table\\s+of\\s+contents|table\\s+des\\s+mati[eè]res)\\b\", re.I)",
+    "class: re.compile(r\"^(?:bikorewe\\s+i|done\\s+at|fait\\s+[àa])\\b\", re.I)",
+    "class: re.compile(r\"^(?:(?:ORGANIC\\s+)?LAW|ITEGEKO(?:\\s+NGENGA)?|LOI(?:\\s+ORGANIQUE)?)\\s+N\\s*[°ºo]\")",
+    "class: re.compile( r\"^(?:(?:ANNEX(?:URE|E)?|UMUGEREKA)\\b.*|(?:[A-Z][A-Z ,.'’()&-]{0,80}\\s)?(?:AGREEMENT|CONVENTION|PROTOCOL|ACCORD)S?)$\", re.S, )"
+   ],
+   "source_sha256": "61a3d1592f44c392e1e425bdc540d688fac3d3ab4fe03d1a6187d2d5a111f91c"
+  },
+  "rw-treaty-1": {
+   "class": "TreatyBuilder",
+   "re_calls": [
+    "class: re.compile( r\"^(?:ishakiro|(?:table\\s+of\\s+)?contents|arrangement\\s+of\\s+articles|table\\s+des\\s+mati[eè]res|sommaire)\" r\"\\s*[.:*]*$\", # \"TABLE OF CONTENTS *\", its note on what an editor added re.I, )",
+    "class: re.compile(r\"\\barrangement\\s+of\\s+articles\\s*$\", re.I)",
+    "class: re.compile(r\"^(?:preamble|pr[ée]ambule|irangashingiro|iriburiro)\\s*[.:]?$\", re.I)",
+    "class: re.compile( r\"^(?:in\\s+witness\\s+whereof|en\\s+foi\\s+de\\s+quoi|bikorewe\\b|done\\s+(?:at|in)\\b|fait\\s+[àa]\\b)\", re.I )",
+    "class: re.compile( r\"^(?:annex(?:ure|e)?|umugereka)(?!\\w)(?:\\s+(?:n[°o]\\s*)?([ivxlc]{1,6}|\\d{1,2}|[a-z])(?!\\w))?\" r\"\\s*[.:—–-]?\\s*(.*)$\", # never \"Annexes shall …\" re.I | re.S, )",
+    "class: re.compile(r\"^(?=(?:[^A-ZÀ-Ý]*[A-ZÀ-Ý]){3})[^a-zà-ÿ]{3,120}(?<![;,])$\")"
+   ],
+   "source_sha256": "e5bd00db9fb4a66849cbe94b972c2cc70c34d9884ef409421c56a82c56758428"
+  }
+ },
+ "module": {
+  "ACT_TITLE": {
+   "flags": 50,
+   "re": "^the\\s+.+\\bact(?:,?\\s+\\d{4})?$"
+  },
+  "AHEAD": 5,
+  "AMENDS_WITH": {
+   "flags": 50,
+   "re": "\\b(?:substitut|insert|replac|add|alter)\\w*\\b.{0,240}?(?:\\bthe\\s+following(?:\\s+new)?(?:\\s+(?:(?:sub-?)?sections?|paragraphs?|definitions?|schedules?)(?:\\s*\\(\\w{1,4}\\))?)?|\\ba\\s+new\\b[^.:;—–]{0,80}?)\\s*[.:;]?\\s*[-—–]*\\s*$"
+  },
+  "AO_LAW": "ao-lei-1",
+  "ARTICLE_STYLES": {
+   "dict": {
+    "\"ao-lei-1\"": {
+     "dataclass": "ArticleStyle",
+     "fields": {
+      "alineas": false,
+      "annex": null,
+      "annex_articles": false,
+      "annex_title": null,
+      "annex_units": [
+       "heading"
+      ],
+      "editions": {
+       "dict": {
+        "\"pt\"": {
+         "dataclass": "Edition",
+         "fields": {
+          "divisions": [
+           [
+            "TÍTULO",
+            0,
+            "title",
+            "title"
+           ],
+           [
+            "CAPÍTULO",
+            1,
+            "chapter",
+            "chap"
+           ],
+           [
+            "SECÇÃO",
+            2,
+            "division",
+            "dvs"
+           ],
+           [
+            "SUBSECÇÃO",
+            3,
+            "division",
+            "subdvs"
+           ]
+          ],
+          "provision": "article",
+          "words": [
+           "ARTIGO",
+           "Artigo",
+           "Art."
+          ]
+         }
+        }
+       }
+      },
+      "family": "ao/law",
+      "next_act": null,
+      "ordinal_opens": false,
+      "paragraph": {
+       "flags": 32,
+       "re": "^(\\d{1,2})\\.(?=\\s)"
+      },
+      "quotations": false,
+      "rules_id": "ao-lei-1",
+      "running_head": null,
+      "signature": {
+       "flags": 34,
+       "re": "^vista\\s+e\\s+aprovada\\b"
+      },
+      "title": {
+       "flags": 34,
+       "re": "^lei\\s+n\\.?\\s*[º°o]"
+      },
+      "title_units": [
+       "heading"
+      ],
+      "unnumbered_divisions": false
+     }
+    },
+    "\"au-treaty-1\"": {
+     "dataclass": "ArticleStyle",
+     "fields": {
+      "alineas": false,
+      "annex": null,
+      "annex_articles": false,
+      "annex_title": null,
+      "annex_units": [
+       "heading"
+      ],
+      "editions": {
+       "dict": {
+        "\"en\"": {
+         "dataclass": "Edition",
+         "fields": {
+          "divisions": [
+           [
+            "PART",
+            0,
+            "part",
+            "part"
+           ],
+           [
+            "CHAPTER",
+            1,
+            "chapter",
+            "chap"
+           ],
+           [
+            "SECTION",
+            2,
+            "division",
+            "dvs"
+           ]
+          ],
+          "provision": "article",
+          "words": [
+           "ARTICLE",
+           "Article",
+           "Art."
+          ]
+         }
+        },
+        "\"fr\"": {
+         "dataclass": "Edition",
+         "fields": {
+          "divisions": [
+           [
+            "PARTIE",
+            0,
+            "part",
+            "part"
+           ],
+           [
+            "CHAPITRE",
+            1,
+            "chapter",
+            "chap"
+           ],
+           [
+            "SECTION",
+            2,
+            "division",
+            "dvs"
+           ]
+          ],
+          "provision": "article",
+          "words": [
+           "ARTICLE",
+           "Article",
+           "Art."
+          ]
+         }
+        },
+        "\"pt\"": {
+         "dataclass": "Edition",
+         "fields": {
+          "divisions": [
+           [
+            "PARTE",
+            0,
+            "part",
+            "part"
+           ],
+           [
+            "CAPÍTULO",
+            1,
+            "chapter",
+            "chap"
+           ],
+           [
+            "SECÇÃO",
+            2,
+            "division",
+            "dvs"
+           ]
+          ],
+          "provision": "article",
+          "words": [
+           "ARTIGO",
+           "Artigo",
+           "Art."
+          ]
+         }
+        }
+       }
+      },
+      "family": "aa-au/charter, protocol or convention",
+      "next_act": null,
+      "ordinal_opens": false,
+      "paragraph": {
+       "flags": 32,
+       "re": "^(\\d{1,2})\\.(?=\\s)"
+      },
+      "quotations": false,
+      "rules_id": "au-treaty-1",
+      "running_head": null,
+      "signature": {
+       "flags": 34,
+       "re": "^(?:adopted\\s+by\\b|done\\s+at\\b|in\\s+(?:witness|faith)\\s+whereof\\b|adopt[ée]e?\\s+par\\b|fait\\s+[àa]\\b|feito\\s+em\\b|adoptad[oa]\\s+(?:pel[ao]|em)\\b)"
+      },
+      "title": {
+       "flags": 34,
+       "re": "^(?:african\\s+charter\\b|protocol\\s+(?:to|on|relating)\\b|charte\\s+africaine\\b|protocole\\s+relatif\\b|carta\\s+africana\\b|protocolo\\s+relativo\\b|african\\s+union\\s+convention\\b|convention\\s+de\\s+l['’]\\s*union\\s+africaine\\b|conven[çc][ãa]o\\s+da\\s+uni[ãa]o\\s+africana\\b)"
+      },
+      "title_units": [
+       "heading"
+      ],
+      "unnumbered_divisions": false
+     }
+    },
+    "\"bf-loi-1\"": {
+     "dataclass": "ArticleStyle",
+     "fields": {
+      "alineas": true,
+      "annex": null,
+      "annex_articles": false,
+      "annex_title": null,
+      "annex_units": [
+       "heading"
+      ],
+      "editions": {
+       "dict": {
+        "\"fr\"": {
+         "dataclass": "Edition",
+         "fields": {
+          "divisions": [
+           [
+            "TITRE",
+            0,
+            "title",
+            "title"
+           ],
+           [
+            "CHAPITRE",
+            1,
+            "chapter",
+            "chap"
+           ],
+           [
+            "SECTION",
+            2,
+            "division",
+            "dvs"
+           ]
+          ],
+          "provision": "article",
+          "words": [
+           "ARTICLE",
+           "Article",
+           "Art."
+          ]
+         }
+        }
+       }
+      },
+      "family": "bf/law",
+      "next_act": null,
+      "ordinal_opens": false,
+      "paragraph": {
+       "flags": 32,
+       "re": "^(\\d{1,2})\\.(?=\\s)"
+      },
+      "quotations": false,
+      "rules_id": "bf-loi-1",
+      "running_head": null,
+      "signature": {
+       "flags": 34,
+       "re": "^ainsi\\s+fait\\s+et\\s+d[ée]lib[ée]r[ée]\\b"
+      },
+      "title": {
+       "flags": 34,
+       "re": "^loi\\s+n\\s*[°o]"
+      },
+      "title_units": [
+       "heading"
+      ],
+      "unnumbered_divisions": false
+     }
+    },
+    "\"ci-loi-1\"": {
+     "dataclass": "ArticleStyle",
+     "fields": {
+      "alineas": true,
+      "annex": null,
+      "annex_articles": false,
+      "annex_title": null,
+      "annex_units": [
+       "heading"
+      ],
+      "editions": {
+       "dict": {
+        "\"fr\"": {
+         "dataclass": "Edition",
+         "fields": {
+          "divisions": [
+           [
+            "TITRE",
+            0,
+            "title",
+            "title"
+           ],
+           [
+            "CHAPITRE",
+            1,
+            "chapter",
+            "chap"
+           ],
+           [
+            "SECTION",
+            2,
+            "division",
+            "dvs"
+           ]
+          ],
+          "provision": "article",
+          "words": [
+           "ARTICLE",
+           "Article",
+           "Art."
+          ]
+         }
+        }
+       }
+      },
+      "family": "ci/law",
+      "next_act": null,
+      "ordinal_opens": false,
+      "paragraph": {
+       "flags": 32,
+       "re": "^(\\d{1,2})\\.(?=\\s)"
+      },
+      "quotations": false,
+      "rules_id": "ci-loi-1",
+      "running_head": null,
+      "signature": {
+       "flags": 34,
+       "re": "^fait\\s+[àa]\\b"
+      },
+      "title": {
+       "flags": 34,
+       "re": "^loi\\s+n\\s*[°o]"
+      },
+      "title_units": [
+       "heading",
+       "paragraph"
+      ],
+      "unnumbered_divisions": false
+     }
+    },
+    "\"cm-law-1\"": {
+     "dataclass": "ArticleStyle",
+     "fields": {
+      "alineas": false,
+      "annex": null,
+      "annex_articles": false,
+      "annex_title": null,
+      "annex_units": [
+       "heading"
+      ],
+      "editions": {
+       "dict": {
+        "\"en\"": {
+         "dataclass": "Edition",
+         "fields": {
+          "divisions": [
+           [
+            "PART",
+            0,
+            "part",
+            "part"
+           ],
+           [
+            "CHAPTER",
+            1,
+            "chapter",
+            "chap"
+           ]
+          ],
+          "provision": "section",
+          "words": [
+           "SECTION"
+          ]
+         }
+        },
+        "\"fr\"": {
+         "dataclass": "Edition",
+         "fields": {
+          "divisions": [
+           [
+            "TITRE",
+            0,
+            "title",
+            "title"
+           ],
+           [
+            "CHAPITRE",
+            1,
+            "chapter",
+            "chap"
+           ],
+           [
+            "SECTION",
+            2,
+            "division",
+            "dvs"
+           ]
+          ],
+          "provision": "article",
+          "words": [
+           "ARTICLE",
+           "Article"
+          ]
+         }
+        }
+       }
+      },
+      "family": "cm/law",
+      "next_act": null,
+      "ordinal_opens": false,
+      "paragraph": {
+       "flags": 32,
+       "re": "^\\((\\d{1,2})\\)(?=\\s)"
+      },
+      "quotations": false,
+      "rules_id": "cm-law-1",
+      "running_head": {
+       "flags": 48,
+       "re": "^PR[ÉE]SIDENCE\\s+DE\\s+LA\\s+R[ÉE]PUBLIQUE\\s+PRESIDENCY\\s+OF\\s+THE\\s+REPUBLIC\\b.*$"
+      },
+      "signature": {
+       "flags": 34,
+       "re": "^yaound[ée]\\s*,?\\s+(?:le|the)\\b"
+      },
+      "title": {
+       "flags": 34,
+       "re": "^(?:law\\s+n|loi\\s+n\\s*[°o]|relating\\s+to\\b|relative\\s+[àa]\\b)"
+      },
+      "title_units": [
+       "heading"
+      ],
+      "unnumbered_divisions": false
+     }
+    },
+    "\"cv-lei-1\"": {
+     "dataclass": "ArticleStyle",
+     "fields": {
+      "alineas": false,
+      "annex": {
+       "flags": 50,
+       "re": "^(?:anexo(?:\\s+([IVXLC]{1,6}|\\d{1,2}|[ÚU]NICO))?|republica[çc][ãa]o)(?!\\w)\\s*[-–—:.]?\\s*(.*)$"
+      },
+      "annex_articles": true,
+      "annex_title": {
+       "flags": 34,
+       "re": "^lei\\s+n\\.?\\s*[º°o]"
+      },
+      "annex_units": [
+       "heading",
+       "paragraph"
+      ],
+      "editions": {
+       "dict": {
+        "\"pt\"": {
+         "dataclass": "Edition",
+         "fields": {
+          "divisions": [
+           [
+            "CAPÍTULO",
+            1,
+            "chapter",
+            "chap"
+           ],
+           [
+            "SECÇÃO",
+            2,
+            "division",
+            "dvs"
+           ],
+           [
+            "SUBSECÇÃO",
+            3,
+            "division",
+            "subdvs"
+           ]
+          ],
+          "provision": "article",
+          "words": [
+           "ARTIGO",
+           "Artigo",
+           "Art."
+          ]
+         }
+        }
+       }
+      },
+      "family": "cv/law",
+      "next_act": {
+       "flags": 34,
+       "re": "^(?:lei|decreto-lei)\\s+n\\.?\\s*[º°o]\\.?\\s*\\d{1,4}\\s*/+\\s*(?:[IVXLC]{1,6}\\s*/+\\s*)?\\d{4}$"
+      },
+      "ordinal_opens": true,
+      "paragraph": {
+       "flags": 32,
+       "re": "^(\\d{1,2})\\.(?=\\s)"
+      },
+      "quotations": true,
+      "rules_id": "cv-lei-1",
+      "running_head": null,
+      "signature": {
+       "flags": 34,
+       "re": "^aprovad[ao]\\s+em\\s+\\d{1,2}\\s+de\\b"
+      },
+      "title": {
+       "flags": 34,
+       "re": "^lei\\s+n\\.?\\s*[º°o]\\.?\\s*\\d{1,4}\\s*/+\\s*[IVXLC]{1,6}\\s*/+\\s*\\d{4}$"
+      },
+      "title_units": [
+       "heading"
+      ],
+      "unnumbered_divisions": true
+     }
+    },
+    "\"ecowas-act-1\"": {
+     "dataclass": "ArticleStyle",
+     "fields": {
+      "alineas": false,
+      "annex": null,
+      "annex_articles": false,
+      "annex_title": null,
+      "annex_units": [
+       "heading"
+      ],
+      "editions": {
+       "dict": {
+        "\"en\"": {
+         "dataclass": "Edition",
+         "fields": {
+          "divisions": [
+           [
+            "PART",
+            0,
+            "part",
+            "part"
+           ],
+           [
+            "CHAPTER",
+            1,
+            "chapter",
+            "chap"
+           ]
+          ],
+          "provision": "article",
+          "words": [
+           "ARTICLE",
+           "Article",
+           "Art."
+          ]
+         }
+        }
+       }
+      },
+      "family": "aa-ecowas/supplementary_act",
+      "next_act": null,
+      "ordinal_opens": false,
+      "paragraph": {
+       "flags": 32,
+       "re": "^(\\d{1,2})\\.(?=\\s)"
+      },
+      "quotations": false,
+      "rules_id": "ecowas-act-1",
+      "running_head": {
+       "flags": 32,
+       "re": "^CEDEAO\\s+ECOWAS\\b\\s*"
+      },
+      "signature": {
+       "flags": 34,
+       "re": "^(?:in\\s+(?:faith|witness)\\s+whereof\\b|done\\s+at\\b|H\\.\\s?E\\.\\s)"
+      },
+      "title": {
+       "flags": 34,
+       "re": "^supplementary\\s+act\\b"
+      },
+      "title_units": [
+       "heading"
+      ],
+      "unnumbered_divisions": false
+     }
+    },
+    "\"ecowas-directive-1\"": {
+     "dataclass": "ArticleStyle",
+     "fields": {
+      "alineas": false,
+      "annex": null,
+      "annex_articles": false,
+      "annex_title": null,
+      "annex_units": [
+       "heading"
+      ],
+      "editions": {
+       "dict": {
+        "\"en\"": {
+         "dataclass": "Edition",
+         "fields": {
+          "divisions": [
+           [
+            "PART",
+            0,
+            "part",
+            "part"
+           ],
+           [
+            "CHAPTER",
+            1,
+            "chapter",
+            "chap"
+           ]
+          ],
+          "provision": "article",
+          "words": [
+           "ARTICLE",
+           "Article",
+           "Art."
+          ]
+         }
+        },
+        "\"pt\"": {
+         "dataclass": "Edition",
+         "fields": {
+          "divisions": [
+           [
+            "PARTE",
+            0,
+            "part",
+            "part"
+           ],
+           [
+            "CAPÍTULO",
+            1,
+            "chapter",
+            "chap"
+           ]
+          ],
+          "provision": "article",
+          "words": [
+           "ARTIGO",
+           "Artigo",
+           "Art."
+          ]
+         }
+        }
+       }
+      },
+      "family": "aa-ecowas/directive",
+      "next_act": null,
+      "ordinal_opens": false,
+      "paragraph": {
+       "flags": 32,
+       "re": "^(\\d{1,2})\\.(?=\\s)"
+      },
+      "quotations": false,
+      "rules_id": "ecowas-directive-1",
+      "running_head": {
+       "flags": 32,
+       "re": "^CEDEAO\\s+ECOWAS\\b\\s*"
+      },
+      "signature": {
+       "flags": 34,
+       "re": "^(?:in\\s+(?:faith|witness)\\s+whereof\\b|done\\s+(?:at|in)\\b|fait\\s+[àa]\\b|feito\\s+em\\b|[HS]\\.\\s?E\\.\\s)"
+      },
+      "title": {
+       "flags": 34,
+       "re": "^(?:directive|diretiva|directiva)\\s+c\\s*/\\s*dir\\b"
+      },
+      "title_units": [
+       "heading"
+      ],
+      "unnumbered_divisions": false
+     }
+    },
+    "\"ecowas-regulation-1\"": {
+     "dataclass": "ArticleStyle",
+     "fields": {
+      "alineas": false,
+      "annex": null,
+      "annex_articles": false,
+      "annex_title": null,
+      "annex_units": [
+       "heading"
+      ],
+      "editions": {
+       "dict": {
+        "\"en\"": {
+         "dataclass": "Edition",
+         "fields": {
+          "divisions": [
+           [
+            "PART",
+            0,
+            "part",
+            "part"
+           ],
+           [
+            "CHAPTER",
+            1,
+            "chapter",
+            "chap"
+           ]
+          ],
+          "provision": "article",
+          "words": [
+           "ARTICLE",
+           "Article",
+           "Art."
+          ]
+         }
+        },
+        "\"fr\"": {
+         "dataclass": "Edition",
+         "fields": {
+          "divisions": [
+           [
+            "PARTIE",
+            0,
+            "part",
+            "part"
+           ],
+           [
+            "CHAPITRE",
+            1,
+            "chapter",
+            "chap"
+           ]
+          ],
+          "provision": "article",
+          "words": [
+           "ARTICLE",
+           "Article",
+           "Art."
+          ]
+         }
+        }
+       }
+      },
+      "family": "aa-ecowas/regulation",
+      "next_act": null,
+      "ordinal_opens": false,
+      "paragraph": {
+       "flags": 32,
+       "re": "^(\\d{1,2})\\.(?=\\s)"
+      },
+      "quotations": false,
+      "rules_id": "ecowas-regulation-1",
+      "running_head": {
+       "flags": 32,
+       "re": "^CEDEAO\\s+ECOWAS\\b\\s*"
+      },
+      "signature": {
+       "flags": 34,
+       "re": "^(?:in\\s+(?:faith|witness)\\s+whereof\\b|done\\s+(?:at|in)\\b|fait\\s+[àa]\\b|feito\\s+em\\b|[HS]\\.\\s?E\\.\\s)"
+      },
+      "title": {
+       "flags": 34,
+       "re": "^(?:regulation|r[èe]glement)\\s+c\\s*/\\s*reg\\b"
+      },
+      "title_units": [
+       "heading"
+      ],
+      "unnumbered_divisions": false
+     }
+    },
+    "\"mz-lei-1\"": {
+     "dataclass": "ArticleStyle",
+     "fields": {
+      "alineas": false,
+      "annex": {
+       "flags": 50,
+       "re": "^anexo(?:\\s+([IVXLC]{1,6}|\\d{1,2}|[ÚU]NICO))?(?!\\w)\\s*[-–—:.]?\\s*(.*)$"
+      },
+      "annex_articles": false,
+      "annex_title": null,
+      "annex_units": [
+       "heading"
+      ],
+      "editions": {
+       "dict": {
+        "\"pt\"": {
+         "dataclass": "Edition",
+         "fields": {
+          "divisions": [
+           [
+            "TÍTULO",
+            0,
+            "title",
+            "title"
+           ],
+           [
+            "CAPÍTULO",
+            1,
+            "chapter",
+            "chap"
+           ],
+           [
+            "SECÇÃO",
+            2,
+            "division",
+            "dvs"
+           ],
+           [
+            "SUBSECÇÃO",
+            3,
+            "division",
+            "subdvs"
+           ]
+          ],
+          "provision": "article",
+          "words": [
+           "ARTIGO",
+           "Artigo",
+           "Art."
+          ]
+         }
+        }
+       }
+      },
+      "family": "mz/law",
+      "next_act": null,
+      "ordinal_opens": false,
+      "paragraph": {
+       "flags": 32,
+       "re": "^(\\d{1,2})\\.(?=\\s)"
+      },
+      "quotations": false,
+      "rules_id": "mz-lei-1",
+      "running_head": null,
+      "signature": {
+       "flags": 34,
+       "re": "^aprovada\\s+pela\\s+assembleia\\s+da\\s+rep[úu]blica\\b"
+      },
+      "title": {
+       "flags": 34,
+       "re": "^lei\\s+n\\.?\\s*[º°o]\\s*\\d{1,3}/\\d{4}(?:$|\\s+de\\s+\\d)"
+      },
+      "title_units": [
+       "heading",
+       "paragraph"
+      ],
+      "unnumbered_divisions": false
+     }
+    },
+    "\"sn-loi-1\"": {
+     "dataclass": "ArticleStyle",
+     "fields": {
+      "alineas": true,
+      "annex": null,
+      "annex_articles": false,
+      "annex_title": null,
+      "annex_units": [
+       "heading"
+      ],
+      "editions": {
+       "dict": {
+        "\"fr\"": {
+         "dataclass": "Edition",
+         "fields": {
+          "divisions": [
+           [
+            "TITRE",
+            0,
+            "title",
+            "title"
+           ],
+           [
+            "CHAPITRE",
+            1,
+            "chapter",
+            "chap"
+           ],
+           [
+            "SECTION",
+            2,
+            "division",
+            "dvs"
+           ]
+          ],
+          "provision": "article",
+          "words": [
+           "ARTICLE",
+           "Article",
+           "Art."
+          ]
+         }
+        }
+       }
+      },
+      "family": "sn/law",
+      "next_act": null,
+      "ordinal_opens": false,
+      "paragraph": {
+       "flags": 32,
+       "re": "^(\\d{1,2})\\.(?=\\s)"
+      },
+      "quotations": false,
+      "rules_id": "sn-loi-1",
+      "running_head": null,
+      "signature": {
+       "flags": 34,
+       "re": "^(?:la\\s+pr[ée]sente\\s+loi\\s+sera\\s+ex[ée]cut[ée]e\\s+comme\\s+loi\\s+de\\s+l|fait\\s+[àa]\\s)"
+      },
+      "title": {
+       "flags": 34,
+       "re": "^loi\\s+n\\s*[°o]"
+      },
+      "title_units": [
+       "heading"
+      ],
+      "unnumbered_divisions": false
+     }
+    }
+   }
+  },
+  "AU_TREATY": "au-treaty-1",
+  "BARE": {
+   "flags": 32,
+   "re": "^(\\d{1,4}[A-Za-z]?)(?=\\s|$)"
+  },
+  "BARE_SECTION": {
+   "flags": 32,
+   "re": "^(\\d{1,3}[A-Z]{0,2})(?=[—–]\\s*\\(\\d|[ ]+\\(\\d{1,3}[A-Z]?\\)\\.?\\s|[ ]+[A-Z])\\s*(?:[—–]\\s*)?(?:(\\((\\d{1,3}[A-Z]?)\\))\\.?(?=\\s|$))?"
+  },
+  "BF_LAW": "bf-loi-1",
+  "BODY_KINDS": {
+   "dict": {
+    "0": "section",
+    "1": "subsection",
+    "2": "paragraph",
+    "3": "subparagraph"
+   }
+  },
+  "BODY_TOKENS": {
+   "dict": {
+    "\"paragraph\"": "para",
+    "\"section\"": "sec",
+    "\"subparagraph\"": "subpara",
+    "\"subsection\"": "subsec"
+   }
+  },
+  "BRACKETED": {
+   "flags": 32,
+   "re": "^\\[(\\d{1,4}[A-Za-z]?)\\](?=\\s|$)"
+  },
+  "BRACKETED_HEADING": {
+   "flags": 48,
+   "re": "^\\(([^()]{1,200})\\)(?=\\s|$)"
+  },
+  "CERTIFICATE": {
+   "flags": 34,
+   "re": "^I,?\\s+certify\\b"
+  },
+  "CHAPTER": {
+   "flags": 48,
+   "re": "^CHAPTER\\s+([IVXLC]+|\\d+)\\b\\s*[—–:.-]?\\s*(.*)$"
+  },
+  "CI_LAW": "ci-loi-1",
+  "CM_LAW": "cm-law-1",
+  "COLONIAL_CLOSING": {
+   "flags": 50,
+   "re": "^(?:(?:made|issued|given|dated|signed|done)\\b(?:\\s+by\\b[^.]{0,80}?)?\\s+(?:at|this|the|on|in|under\\s+(?:my|our)\\s+hand)\\b(?!.*\\.{4})|explanatory\\s+note\\b)|^this\\s+printed\\s+impression\\s+has\\s+been\\s+carefully\\s+compared\\b"
+  },
+  "COLONIAL_PART": {
+   "flags": 48,
+   "re": "^(?:PART|Part|ORDER|Order)\\s+([IVXLC]+|\\d+)\\b(?!\\s+[a-z(])\\s*[—–:.-]*\\s*(.*)$"
+  },
+  "COLONIAL_PREAMBLE": {
+   "flags": 50,
+   "re": "^(?:(?:.{0,300}?\\s)?(?-i:A\\s+LAW\\s+TO|AN?\\s+ORDINANCE\\s+(?:TO|FOR)|AN\\s+ACT\\s+TO|A\\s+PROCLAMATION)\\b|(?:\\[[^\\]]{0,40}\\]\\s*)?(?:be\\s+it\\s+(?:therefore\\s+)?enacted\\b|enacted\\s+by\\s+the\\b|date\\s+of\\s+commencement\\b)|commencement(?:\\s+date)?\\s*[.:]?\\s*(?:\\[|\\(|\\d|in\\s+(?:the\\s+)?exercise\\b)|in\\s+(?:the\\s+)?exercise\\s+of\\b|whereas\\b|now\\s+therefore\\b)"
+  },
+  "COLONIAL_TITLE": {
+   "flags": 32,
+   "re": "^(?!(?:PART|CHAPTER|ORDER|ARRANGEMENT|SCHEDULE|TABLE)\\b|(?-i:A\\s+LAW\\s+TO|AN?\\s+ORDINANCE\\s+(?:TO|FOR)|AN\\s+ACT\\s+TO|A\\s+PROCLAMATION)\\b)[A-Z0-9][A-Z0-9 ,.'’()&/-]*\\s(?:REGULATIONS?|RULES|ORDER|BYE-?\\s?LAWS|LAW|ORDINANCE|PROCLAMATION|NOTICE)(?:,?\\s*\\d{4})?\\.?$"
+  },
+  "CONTENTS": {
+   "flags": 34,
+   "re": "^(?:arrange?ment\\s+of\\s+(?:sections|clauses|articles|paragraphs)|table\\s+of\\s+contents)\\b"
+  },
+  "CV_LAW": "cv-lei-1",
+  "DECIMAL": {
+   "flags": 32,
+   "re": "^(\\d{1,3}(?:\\.\\d{1,3}){1,5})\\.?(?=\\s|$|[—–])"
+  },
+  "DECIMAL_ITEM": {
+   "flags": 32,
+   "re": "\\s*[—–-]?\\s*(\\((?:[a-z]{1,2}|\\d{1,3})\\))(?=\\s)"
+  },
+  "DEFINITION": {
+   "flags": 32,
+   "re": "^[“\\\"‘']([^”\\\"’']{1,120})[”\\\"’']\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means|includes|has|shall\\s+have|refers)\\b"
+  },
+  "DEFINITIONS": {
+   "flags": 32,
+   "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
+  },
+  "DEFINITION_DEPTH": 1.5,
+  "DELIVERED": {
+   "flags": 50,
+   "re": "^\\(?\\s*(?:delivered|read|written)\\s+by\\s*:?\\s*(.+?)\\s*\\)?$"
+  },
+  "DOTTED": {
+   "flags": 32,
+   "re": "^(\\d{1,3}[A-Za-z]?)\\.(?=\\s|$)"
+  },
+  "DOTTED_ROMAN": {
+   "flags": 32,
+   "re": "^(x{0,3}(?:ix|iv|v?i{0,3}))\\.(?=\\s|$)"
+  },
+  "DOUBLE_MARKS": {
+   "flags": 32,
+   "re": "[\"“”]"
+  },
+  "DRAFTING": {
+   "dict": {
+    "\"eac-act-1\"": {
+     "dataclass": "Drafting",
+     "fields": {
+      "bare_numbers": false,
+      "certificate": {
+       "flags": 34,
+       "re": "^I,?\\s+certify\\b"
+      },
+      "contents": {
+       "flags": 34,
+       "re": "^(?:arrange?ment\\s+of\\s+(?:sections|clauses|articles|paragraphs)|table\\s+of\\s+contents)\\b"
+      },
+      "contents_after_preamble": false,
+      "contents_end_on_repeat": false,
+      "decimal": false,
+      "definition": {
+       "flags": 32,
+       "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
+      },
+      "dotted_romans": false,
+      "enacting": null,
+      "front_until_contents": false,
+      "headings_above": false,
+      "lettered_parts": false,
+      "long_decimal_ends_contents": false,
+      "margin_words": false,
+      "notices": [
+       {
+        "flags": 34,
+        "re": "^explanatory\\s+memorandum\\b"
+       }
+      ],
+      "numbered_headings": false,
+      "part": {
+       "flags": 48,
+       "re": "^PART\\s+([IVXLC]+|\\d+|[A-Z])\\b\\s*[—–:.-]?\\s*(.*)$"
+      },
+      "parts_in_chapters": false,
+      "preamble": {
+       "flags": 34,
+       "re": "^(?:a\\s+bill\\b|an?\\s+act\\s+(?:of\\s+the\\s+community\\s+)?(?:to|for)\\b|(?:be\\s+it\\s+)?enacted\\b)"
+      },
+      "quotations": false,
+      "reference": {
+       "flags": 32,
+       "re": "^\\(ss?\\.\\s.*\\)$"
+      },
+      "reference_any_unit": false,
+      "restarting": null,
+      "running_heads": false,
+      "schedule": {
+       "flags": 34,
+       "re": "^(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\\s+schedule|schedule(?:\\s+([ivxlc]+|\\d+))?)\\b(?!\\s+to\\s+the\\b)"
+      },
+      "schedule_titles_inline": false,
+      "schedules_after_close": false,
+      "section": {
+       "flags": 32,
+       "re": "^(\\d{1,3}[A-Z]{0,2})\\.(?=\\s|$|[—–-])\\s*(?:[—–-]\\s*)?(?:(\\((\\d{1,3}[A-Z]?)\\))(?=\\s|$))?"
+      },
+      "title": {
+       "flags": 50,
+       "re": "^the\\s+.+\\bact(?:,?\\s+\\d{4})?$"
+      },
+      "worded": null
+     }
+    },
+    "\"gh-act-1\"": {
+     "dataclass": "Drafting",
+     "fields": {
+      "bare_numbers": false,
+      "certificate": {
+       "flags": 34,
+       "re": "^date\\s+of\\s+gazette\\s+notification\\b"
+      },
+      "contents": {
+       "flags": 34,
+       "re": "^(?:arrange?ment\\s+of\\s+(?:sections|clauses|articles|paragraphs)|table\\s+of\\s+contents)\\b"
+      },
+      "contents_after_preamble": false,
+      "contents_end_on_repeat": false,
+      "decimal": false,
+      "definition": {
+       "flags": 32,
+       "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
+      },
+      "dotted_romans": false,
+      "enacting": {
+       "flags": 34,
+       "re": "^passed\\s+by\\s+parliament\\b"
+      },
+      "front_until_contents": false,
+      "headings_above": true,
+      "lettered_parts": false,
+      "long_decimal_ends_contents": false,
+      "margin_words": false,
+      "notices": [
+       {
+        "flags": 34,
+        "re": "^explanatory\\s+memorandum\\b"
+       }
+      ],
+      "numbered_headings": false,
+      "part": {
+       "flags": 48,
+       "re": "^PART\\s+([IVXLC]+|\\d+)\\b\\s*[—–:.-]?\\s*(.*)$"
+      },
+      "parts_in_chapters": false,
+      "preamble": {
+       "flags": 34,
+       "re": "^(?:a\\s+bill\\b|an?\\s+act\\s+(?:to|for)\\b|(?:be\\s+it\\s+)?enacted\\b)"
+      },
+      "quotations": false,
+      "reference": null,
+      "reference_any_unit": false,
+      "restarting": null,
+      "running_heads": false,
+      "schedule": {
+       "flags": 34,
+       "re": "^(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\\s+schedule|schedule(?:\\s+([ivxlc]+|\\d+))?)\\b(?!\\s+to\\s+the\\b)"
+      },
+      "schedule_titles_inline": false,
+      "schedules_after_close": false,
+      "section": {
+       "flags": 32,
+       "re": "^(\\d{1,3}[A-Z]{0,2})\\.(?=\\s|$|[—–-])\\s*(?:[—–-]\\s*)?(?:(\\((\\d{1,3}[A-Z]?)\\))(?=\\s|$))?"
+      },
+      "title": null,
+      "worded": {
+       "flags": 48,
+       "re": "^(?:Section|Regulation|Rule)\\s+(\\d{1,3}[A-Z]{0,2})\\s*[—–]\\s*(\\S.*)$"
+      }
+     }
+    },
+    "\"gh-decree-1\"": {
+     "dataclass": "Drafting",
+     "fields": {
+      "bare_numbers": false,
+      "certificate": {
+       "flags": 34,
+       "re": "^date\\s+of\\s+gazette\\s+notification\\b"
+      },
+      "contents": {
+       "flags": 34,
+       "re": "^(?:arrangement\\s+of\\s+(?:sections|clauses|articles|paragraphs|regulations|rules|orders)\\b|(?:arrangement|(?:table\\s+of\\s+)?contents)\\s*[.:]?$)"
+      },
+      "contents_after_preamble": false,
+      "contents_end_on_repeat": true,
+      "decimal": false,
+      "definition": {
+       "flags": 32,
+       "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
+      },
+      "dotted_romans": false,
+      "enacting": {
+       "flags": 34,
+       "re": "^(?:commencement(?:\\s+date)?\\s*[.:]?\\s*(?:\\[|\\(|\\d|in\\s+(?:the\\s+)?exercise\\b)|in\\s+(?:the\\s+)?exercise\\s+of\\b|whereas\\b|now\\s+therefore\\b)"
+      },
+      "front_until_contents": false,
+      "headings_above": true,
+      "lettered_parts": false,
+      "long_decimal_ends_contents": false,
+      "margin_words": false,
+      "notices": [
+       {
+        "flags": 34,
+        "re": "^explanatory\\s+memorandum\\b"
+       }
+      ],
+      "numbered_headings": true,
+      "part": {
+       "flags": 48,
+       "re": "^(?:PART|Part|ORDER|Order)\\s+([IVXLC]+|\\d+|ONE|TWO|THREE|FOUR|FIVE|SIX|SEVEN|EIGHT|NINE|TEN|ELEVEN|TWELVE|THIRTEEN|FOURTEEN|FIFTEEN)\\b(?!\\s+[a-z(])\\s*[—–:.-]?\\s*(.*)$"
+      },
+      "parts_in_chapters": false,
+      "preamble": {
+       "flags": 34,
+       "re": "^(?:commencement(?:\\s+date)?\\s*[.:]?\\s*(?:\\[|\\(|\\d|in\\s+(?:the\\s+)?exercise\\b)|in\\s+(?:the\\s+)?exercise\\s+of\\b|whereas\\b|now\\s+therefore\\b)"
+      },
+      "quotations": false,
+      "reference": {
+       "flags": 50,
+       "re": "^\\((?:regulations?|regs?\\.?|rules?|r\\.|paragraphs?|paras?\\.?|sections?|ss?\\.|orders?)\\s.{0,160}\\)\\.?$"
+      },
+      "reference_any_unit": true,
+      "restarting": {
+       "flags": 32,
+       "re": "^(?:ORDER|Order)\\s"
+      },
+      "running_heads": true,
+      "schedule": {
+       "flags": 34,
+       "re": "^(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\\s+(?:schedule|appendix|annex)|(?:schedule|appendix|annexure|annex)(?:\\s*[:.—–-]?\\s*([ivxlc]+|\\d+|(?-i:[A-Z]))(?!\\w))?)(?!\\w)(?!\\s+to\\s+the\\b)"
+      },
+      "schedule_titles_inline": false,
+      "schedules_after_close": false,
+      "section": {
+       "flags": 32,
+       "re": "^(?:(?:Regulation|Rule|Paragraph|Section|Article)\\s+(?=\\d{1,3}[A-Z]{0,2}\\s*[—–]))?(\\d{1,3}[A-Z]{0,2})(?:\\.(?=\\s|$|[—–-])|\\s*(?=[—–]))\\s*(?:[—–-]\\s*)?(?:(\\((\\d{1,3}[A-Z]?)\\))(?=\\s|$))?"
+      },
+      "title": null,
+      "worded": {
+       "flags": 48,
+       "re": "^(?:Section|Regulation|Rule)\\s+(\\d{1,3}[A-Z]{0,2})\\s*[—–]\\s*(\\S.*)$"
+      }
+     }
+    },
+    "\"gh-guidance-1\"": {
+     "dataclass": "Drafting",
+     "fields": {
+      "bare_numbers": false,
+      "certificate": {
+       "flags": 34,
+       "re": "^date\\s+of\\s+gazette\\s+notification\\b"
+      },
+      "contents": {
+       "flags": 34,
+       "re": "^(?:arrangement\\s+of\\s+(?:sections|clauses|articles|paragraphs|regulations|rules|orders)\\b|(?:arrangement|(?:table\\s+of\\s+)?contents)\\s*[.:]?$)"
+      },
+      "contents_after_preamble": false,
+      "contents_end_on_repeat": true,
+      "decimal": true,
+      "definition": {
+       "flags": 32,
+       "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
+      },
+      "dotted_romans": true,
+      "enacting": {
+       "flags": 34,
+       "re": "^(?:commencement(?:\\s+date)?\\s*[.:]?\\s*(?:\\[|\\(|\\d|in\\s+(?:the\\s+)?exercise\\b)|in\\s+(?:the\\s+)?exercise\\s+of\\b|whereas\\b|now\\s+therefore\\b)"
+      },
+      "front_until_contents": false,
+      "headings_above": true,
+      "lettered_parts": true,
+      "long_decimal_ends_contents": true,
+      "margin_words": false,
+      "notices": [
+       {
+        "flags": 34,
+        "re": "^explanatory\\s+memorandum\\b"
+       }
+      ],
+      "numbered_headings": true,
+      "part": {
+       "flags": 48,
+       "re": "^(?:PART|Part|ORDER|Order)\\s+([IVXLC]+|\\d+|ONE|TWO|THREE|FOUR|FIVE|SIX|SEVEN|EIGHT|NINE|TEN|ELEVEN|TWELVE|THIRTEEN|FOURTEEN|FIFTEEN)\\b(?!\\s+[a-z(])\\s*[—–:.-]?\\s*(.*)$"
+      },
+      "parts_in_chapters": false,
+      "preamble": {
+       "flags": 34,
+       "re": "^(?:commencement(?:\\s+date)?\\s*[.:]?\\s*(?:\\[|\\(|\\d|in\\s+(?:the\\s+)?exercise\\b)|in\\s+(?:the\\s+)?exercise\\s+of\\b|whereas\\b|now\\s+therefore\\b)"
+      },
+      "quotations": false,
+      "reference": {
+       "flags": 50,
+       "re": "^\\((?:regulations?|regs?\\.?|rules?|r\\.|paragraphs?|paras?\\.?|sections?|ss?\\.|orders?)\\s.{0,160}\\)\\.?$"
+      },
+      "reference_any_unit": true,
+      "restarting": {
+       "flags": 32,
+       "re": "^(?:ORDER|Order)\\s"
+      },
+      "running_heads": true,
+      "schedule": {
+       "flags": 34,
+       "re": "^(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\\s+(?:schedule|appendix|annex)|(?:schedule|appendix|annexure|annex)(?:\\s*[:.—–-]?\\s*([ivxlc]+|\\d+|(?-i:[A-Z]))(?!\\w))?)(?!\\w)(?!\\s+to\\s+the\\b)"
+      },
+      "schedule_titles_inline": false,
+      "schedules_after_close": false,
+      "section": {
+       "flags": 32,
+       "re": "^(?:(?:Regulation|Rule|Paragraph|Section|Article)\\s+(?=\\d{1,3}[A-Z]{0,2}\\s*[—–]))?(\\d{1,3}[A-Z]{0,2})(?:\\.(?=\\s|$|[—–-])|\\s*(?=[—–]))\\s*(?:[—–-]\\s*)?(?:(\\((\\d{1,3}[A-Z]?)\\))(?=\\s|$))?"
+      },
+      "title": null,
+      "worded": {
+       "flags": 48,
+       "re": "^(?:Section|Regulation|Rule)\\s+(\\d{1,3}[A-Z]{0,2})\\s*[—–]\\s*(\\S.*)$"
+      }
+     }
+    },
+    "\"gh-instrument-1\"": {
+     "dataclass": "Drafting",
+     "fields": {
+      "bare_numbers": false,
+      "certificate": {
+       "flags": 34,
+       "re": "^date\\s+of\\s+gazette\\s+notification\\b"
+      },
+      "contents": {
+       "flags": 34,
+       "re": "^(?:arrangement\\s+of\\s+(?:sections|clauses|articles|paragraphs|regulations|rules|orders)\\b|(?:arrangement|(?:table\\s+of\\s+)?contents)\\s*[.:]?$)"
+      },
+      "contents_after_preamble": false,
+      "contents_end_on_repeat": true,
+      "decimal": false,
+      "definition": {
+       "flags": 32,
+       "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
+      },
+      "dotted_romans": false,
+      "enacting": {
+       "flags": 34,
+       "re": "^(?:commencement(?:\\s+date)?\\s*[.:]?\\s*(?:\\[|\\(|\\d|in\\s+(?:the\\s+)?exercise\\b)|in\\s+(?:the\\s+)?exercise\\s+of\\b|whereas\\b|now\\s+therefore\\b)"
+      },
+      "front_until_contents": false,
+      "headings_above": true,
+      "lettered_parts": false,
+      "long_decimal_ends_contents": false,
+      "margin_words": false,
+      "notices": [
+       {
+        "flags": 34,
+        "re": "^explanatory\\s+memorandum\\b"
+       }
+      ],
+      "numbered_headings": true,
+      "part": {
+       "flags": 48,
+       "re": "^(?:PART|Part|ORDER|Order)\\s+([IVXLC]+|\\d+|ONE|TWO|THREE|FOUR|FIVE|SIX|SEVEN|EIGHT|NINE|TEN|ELEVEN|TWELVE|THIRTEEN|FOURTEEN|FIFTEEN)\\b(?!\\s+[a-z(])\\s*[—–:.-]?\\s*(.*)$"
+      },
+      "parts_in_chapters": false,
+      "preamble": {
+       "flags": 34,
+       "re": "^(?:commencement(?:\\s+date)?\\s*[.:]?\\s*(?:\\[|\\(|\\d|in\\s+(?:the\\s+)?exercise\\b)|in\\s+(?:the\\s+)?exercise\\s+of\\b|whereas\\b|now\\s+therefore\\b)"
+      },
+      "quotations": false,
+      "reference": {
+       "flags": 50,
+       "re": "^\\((?:regulations?|regs?\\.?|rules?|r\\.|paragraphs?|paras?\\.?|sections?|ss?\\.|orders?)\\s.{0,160}\\)\\.?$"
+      },
+      "reference_any_unit": true,
+      "restarting": {
+       "flags": 32,
+       "re": "^(?:ORDER|Order)\\s"
+      },
+      "running_heads": true,
+      "schedule": {
+       "flags": 34,
+       "re": "^(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\\s+(?:schedule|appendix|annex)|(?:schedule|appendix|annexure|annex)(?:\\s*[:.—–-]?\\s*([ivxlc]+|\\d+|(?-i:[A-Z]))(?!\\w))?)(?!\\w)(?!\\s+to\\s+the\\b)"
+      },
+      "schedule_titles_inline": false,
+      "schedules_after_close": false,
+      "section": {
+       "flags": 32,
+       "re": "^(?:(?:Regulation|Rule|Paragraph|Section|Article)\\s+(?=\\d{1,3}[A-Z]{0,2}\\s*[—–]))?(\\d{1,3}[A-Z]{0,2})(?:\\.(?=\\s|$|[—–-])|\\s*(?=[—–]))\\s*(?:[—–-]\\s*)?(?:(\\((\\d{1,3}[A-Z]?)\\))(?=\\s|$))?"
+      },
+      "title": null,
+      "worded": {
+       "flags": 48,
+       "re": "^(?:Section|Regulation|Rule)\\s+(\\d{1,3}[A-Z]{0,2})\\s*[—–]\\s*(\\S.*)$"
+      }
+     }
+    },
+    "\"ke-act-1\"": {
+     "dataclass": "Drafting",
+     "fields": {
+      "bare_numbers": false,
+      "certificate": {
+       "flags": 34,
+       "re": "^I,?\\s+certify\\b"
+      },
+      "contents": {
+       "flags": 34,
+       "re": "^(?:arrange?ment\\s+of\\s+(?:sections|clauses|articles|paragraphs)|table\\s+of\\s+contents)\\b"
+      },
+      "contents_after_preamble": false,
+      "contents_end_on_repeat": false,
+      "decimal": false,
+      "definition": {
+       "flags": 32,
+       "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
+      },
+      "dotted_romans": false,
+      "enacting": null,
+      "front_until_contents": false,
+      "headings_above": false,
+      "lettered_parts": false,
+      "long_decimal_ends_contents": false,
+      "margin_words": false,
+      "notices": [
+       {
+        "flags": 34,
+        "re": "^explanatory\\s+memorandum\\b"
+       }
+      ],
+      "numbered_headings": false,
+      "part": {
+       "flags": 48,
+       "re": "^PART\\s+([IVXLC]+|\\d+)\\b\\s*[—–:.-]?\\s*(.*)$"
+      },
+      "parts_in_chapters": false,
+      "preamble": {
+       "flags": 34,
+       "re": "^(?:a\\s+bill\\b|an?\\s+act\\s+(?:of\\s+parliament\\s+)?(?:to|for)\\b|(?:be\\s+it\\s+)?enacted\\b)"
+      },
+      "quotations": false,
+      "reference": null,
+      "reference_any_unit": false,
+      "restarting": null,
+      "running_heads": false,
+      "schedule": {
+       "flags": 34,
+       "re": "^(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\\s+schedule|schedule(?:\\s+([ivxlc]+|\\d+))?)\\b(?!\\s+to\\s+the\\b)"
+      },
+      "schedule_titles_inline": false,
+      "schedules_after_close": false,
+      "section": {
+       "flags": 32,
+       "re": "^(\\d{1,3}[A-Z]{0,2})\\.(?=\\s|$|[—–-])\\s*(?:[—–-]\\s*)?(?:(\\((\\d{1,3}[A-Z]?)\\))(?=\\s|$))?"
+      },
+      "title": {
+       "flags": 50,
+       "re": "^the\\s+.+\\bact(?:,?\\s+\\d{4})?$"
+      },
+      "worded": null
+     }
+    },
+    "\"ng-colonial-1\"": {
+     "dataclass": "Drafting",
+     "fields": {
+      "bare_numbers": false,
+      "certificate": {
+       "flags": 50,
+       "re": "^(?:(?:made|issued|given|dated|signed|done)\\b(?:\\s+by\\b[^.]{0,80}?)?\\s+(?:at|this|the|on|in|under\\s+(?:my|our)\\s+hand)\\b(?!.*\\.{4})|explanatory\\s+note\\b)|^this\\s+printed\\s+impression\\s+has\\s+been\\s+carefully\\s+compared\\b"
+      },
+      "contents": {
+       "flags": 34,
+       "re": "^(?:arrangement\\s+of\\s+(?:sections|clauses|articles|paragraphs|regulations|rules|orders)\\b|(?:arrangement|(?:table\\s+of\\s+)?contents)\\s*[.:]?$)"
+      },
+      "contents_after_preamble": false,
+      "contents_end_on_repeat": true,
+      "decimal": true,
+      "definition": {
+       "flags": 32,
+       "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
+      },
+      "dotted_romans": false,
+      "enacting": null,
+      "front_until_contents": true,
+      "headings_above": false,
+      "lettered_parts": false,
+      "long_decimal_ends_contents": false,
+      "margin_words": true,
+      "notices": [
+       {
+        "flags": 34,
+        "re": "^(?:extraordinary\\s+)?unity\\s+and\\s+faith\\b"
+       },
+       {
+        "flags": 34,
+        "re": "^explanatory\\s+memorandum\\b"
+       }
+      ],
+      "numbered_headings": true,
+      "part": {
+       "flags": 48,
+       "re": "^(?:PART|Part|ORDER|Order)\\s+([IVXLC]+|\\d+)\\b(?!\\s+[a-z(])\\s*[—–:.-]*\\s*(.*)$"
+      },
+      "parts_in_chapters": false,
+      "preamble": {
+       "flags": 50,
+       "re": "^(?:(?:.{0,300}?\\s)?(?-i:A\\s+LAW\\s+TO|AN?\\s+ORDINANCE\\s+(?:TO|FOR)|AN\\s+ACT\\s+TO|A\\s+PROCLAMATION)\\b|(?:\\[[^\\]]{0,40}\\]\\s*)?(?:be\\s+it\\s+(?:therefore\\s+)?enacted\\b|enacted\\s+by\\s+the\\b|date\\s+of\\s+commencement\\b)|commencement(?:\\s+date)?\\s*[.:]?\\s*(?:\\[|\\(|\\d|in\\s+(?:the\\s+)?exercise\\b)|in\\s+(?:the\\s+)?exercise\\s+of\\b|whereas\\b|now\\s+therefore\\b)"
+      },
+      "quotations": true,
+      "reference": {
+       "flags": 50,
+       "re": "^\\((?:regulations?|regs?\\.?|rules?|r\\.|paragraphs?|paras?\\.?|sections?|ss?\\.|orders?)\\s.{0,160}\\)\\.?$"
+      },
+      "reference_any_unit": true,
+      "restarting": {
+       "flags": 32,
+       "re": "^(?:ORDER|Order)\\s"
+      },
+      "running_heads": true,
+      "schedule": {
+       "flags": 34,
+       "re": "^(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\\s+(?:schedule|appendix|annex)|(?:schedule|appendix|annexure|annex)(?:\\s*[:.—–-]?\\s*([ivxlc]+|\\d+|(?-i:[A-Z]))(?!\\w))?)(?!\\w)(?!\\s+to\\s+the\\b)"
+      },
+      "schedule_titles_inline": true,
+      "schedules_after_close": true,
+      "section": {
+       "flags": 32,
+       "re": "^(\\d{1,3}[A-Z]{0,2})\\.(?=\\s|$|[—–-])\\s*(?:[—–-]\\s*)?(?:(\\((\\d{1,3}[A-Z]?)\\))(?=\\s|$))?"
+      },
+      "title": {
+       "flags": 32,
+       "re": "^(?!(?:PART|CHAPTER|ORDER|ARRANGEMENT|SCHEDULE|TABLE)\\b|(?-i:A\\s+LAW\\s+TO|AN?\\s+ORDINANCE\\s+(?:TO|FOR)|AN\\s+ACT\\s+TO|A\\s+PROCLAMATION)\\b)[A-Z0-9][A-Z0-9 ,.'’()&/-]*\\s(?:REGULATIONS?|RULES|ORDER|BYE-?\\s?LAWS|LAW|ORDINANCE|PROCLAMATION|NOTICE)(?:,?\\s*\\d{4})?\\.?$"
+      },
+      "worded": null
+     }
+    },
+    "\"ng-federal-act-1\"": {
+     "dataclass": "Drafting",
+     "fields": {
+      "bare_numbers": true,
+      "certificate": {
+       "flags": 34,
+       "re": "^I,?\\s+certify\\b"
+      },
+      "contents": {
+       "flags": 34,
+       "re": "^(?:arrange?ment\\s+of\\s+(?:sections|clauses|articles|paragraphs)|table\\s+of\\s+contents)\\b"
+      },
+      "contents_after_preamble": false,
+      "contents_end_on_repeat": false,
+      "decimal": false,
+      "definition": {
+       "flags": 32,
+       "re": "^[“\\\"‘']([^”\\\"’']{1,120})[”\\\"’']\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means|includes|has|shall\\s+have|refers)\\b"
+      },
+      "dotted_romans": false,
+      "enacting": null,
+      "front_until_contents": false,
+      "headings_above": false,
+      "lettered_parts": false,
+      "long_decimal_ends_contents": false,
+      "margin_words": false,
+      "notices": [
+       {
+        "flags": 34,
+        "re": "^explanatory\\s+memorandum\\b"
+       }
+      ],
+      "numbered_headings": false,
+      "part": {
+       "flags": 48,
+       "re": "^PART\\s+([IVXLC]+|\\d+)\\b\\s*[—–:.-]?\\s*(.*)$"
+      },
+      "parts_in_chapters": false,
+      "preamble": {
+       "flags": 34,
+       "re": "^(?:a\\s+bill\\b|an?\\s+act\\s+(?:to|for)\\b|(?:be\\s+it\\s+)?enacted\\b|we\\s+the\\s+people\\b)"
+      },
+      "quotations": true,
+      "reference": null,
+      "reference_any_unit": false,
+      "restarting": null,
+      "running_heads": false,
+      "schedule": {
+       "flags": 34,
+       "re": "^(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\\s+schedule|schedule(?:\\s+([ivxlc]+|\\d+))?)\\b(?!\\s+to\\s+the\\b)"
+      },
+      "schedule_titles_inline": false,
+      "schedules_after_close": false,
+      "section": {
+       "flags": 32,
+       "re": "^(\\d{1,3}[A-Z]{0,2})\\.(?=\\s|$|[—–-])\\s*(?:[—–-]\\s*)?(?:(\\((\\d{1,3}[A-Z]?)\\))(?=\\s|$))?"
+      },
+      "title": null,
+      "worded": null
+     }
+    },
+    "\"ng-guidance-1\"": {
+     "dataclass": "Drafting",
+     "fields": {
+      "bare_numbers": false,
+      "certificate": {
+       "flags": 50,
+       "re": "^(?:(?:made|issued|given|dated|signed|done)\\b(?:\\s+by\\b[^.]{0,80}?)?\\s+(?:at|this|the|on|in|under\\s+(?:my|our)\\s+hand)\\b(?!.*\\.{4})|explanatory\\s+note\\b)"
+      },
+      "contents": {
+       "flags": 34,
+       "re": "^(?:arrangement\\s+of\\s+(?:sections|clauses|articles|paragraphs|regulations|rules|orders)\\b|(?:arrangement|(?:table\\s+of\\s+)?contents)\\s*[.:]?$)"
+      },
+      "contents_after_preamble": false,
+      "contents_end_on_repeat": true,
+      "decimal": true,
+      "definition": {
+       "flags": 32,
+       "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
+      },
+      "dotted_romans": false,
+      "enacting": null,
+      "front_until_contents": true,
+      "headings_above": false,
+      "lettered_parts": false,
+      "long_decimal_ends_contents": false,
+      "margin_words": true,
+      "notices": [
+       {
+        "flags": 34,
+        "re": "^(?:extraordinary\\s+)?unity\\s+and\\s+faith\\b"
+       },
+       {
+        "flags": 34,
+        "re": "^explanatory\\s+memorandum\\b"
+       }
+      ],
+      "numbered_headings": true,
+      "part": {
+       "flags": 48,
+       "re": "^(?:PART|Part|ORDER|Order)\\s+([IVXLC]+|\\d+)\\b(?!\\s+[a-z(])\\s*[—–:.-]?\\s*(.*)$"
+      },
+      "parts_in_chapters": false,
+      "preamble": {
+       "flags": 34,
+       "re": "^(?:commencement(?:\\s+date)?\\s*[.:]?\\s*(?:\\[|\\(|\\d|in\\s+(?:the\\s+)?exercise\\b)|in\\s+(?:the\\s+)?exercise\\s+of\\b|whereas\\b|now\\s+therefore\\b)"
+      },
+      "quotations": false,
+      "reference": {
+       "flags": 50,
+       "re": "^\\((?:regulations?|regs?\\.?|rules?|r\\.|paragraphs?|paras?\\.?|sections?|ss?\\.|orders?)\\s.{0,160}\\)\\.?$"
+      },
+      "reference_any_unit": true,
+      "restarting": {
+       "flags": 32,
+       "re": "^(?:ORDER|Order)\\s"
+      },
+      "running_heads": true,
+      "schedule": {
+       "flags": 34,
+       "re": "^(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\\s+(?:schedule|appendix|annex)|(?:schedule|appendix|annexure|annex)(?:\\s*[:.—–-]?\\s*([ivxlc]+|\\d+|(?-i:[A-Z]))(?!\\w))?)(?!\\w)(?!\\s+to\\s+the\\b)"
+      },
+      "schedule_titles_inline": true,
+      "schedules_after_close": true,
+      "section": {
+       "flags": 32,
+       "re": "^(\\d{1,3}[A-Z]{0,2})\\.(?=\\s|$|[—–-])\\s*(?:[—–-]\\s*)?(?:(\\((\\d{1,3}[A-Z]?)\\))(?=\\s|$))?"
+      },
+      "title": {
+       "flags": 32,
+       "re": "^(?!(?:PART|CHAPTER|ORDER|ARRANGEMENT|SCHEDULE|TABLE)\\b)(?:[A-Z0-9][A-Z0-9 ,.'’()&/-]*\\s(?:REGULATIONS?|RULES|ORDER|DIRECTIONS?|GUIDELINES?)(?:,?\\s*\\d{4})?\\.?|(?:REGULATIONS?|RULES|GUIDELINES?|DIRECTIONS?)\\s(?:ON|FOR|OF)\\s[A-Z0-9 ,.'’()&/-]+)$"
+      },
+      "worded": null
+     }
+    },
+    "\"ng-subsidiary-1\"": {
+     "dataclass": "Drafting",
+     "fields": {
+      "bare_numbers": false,
+      "certificate": {
+       "flags": 50,
+       "re": "^(?:(?:made|issued|given|dated|signed|done)\\b(?:\\s+by\\b[^.]{0,80}?)?\\s+(?:at|this|the|on|in|under\\s+(?:my|our)\\s+hand)\\b(?!.*\\.{4})|explanatory\\s+note\\b)"
+      },
+      "contents": {
+       "flags": 34,
+       "re": "^(?:arrangement\\s+of\\s+(?:sections|clauses|articles|paragraphs|regulations|rules|orders)\\b|(?:arrangement|(?:table\\s+of\\s+)?contents)\\s*[.:]?$)"
+      },
+      "contents_after_preamble": false,
+      "contents_end_on_repeat": true,
+      "decimal": true,
+      "definition": {
+       "flags": 32,
+       "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
+      },
+      "dotted_romans": false,
+      "enacting": null,
+      "front_until_contents": true,
+      "headings_above": false,
+      "lettered_parts": false,
+      "long_decimal_ends_contents": false,
+      "margin_words": true,
+      "notices": [
+       {
+        "flags": 34,
+        "re": "^(?:extraordinary\\s+)?unity\\s+and\\s+faith\\b"
+       },
+       {
+        "flags": 34,
+        "re": "^explanatory\\s+memorandum\\b"
+       }
+      ],
+      "numbered_headings": true,
+      "part": {
+       "flags": 48,
+       "re": "^(?:PART|Part|ORDER|Order)\\s+([IVXLC]+|\\d+)\\b(?!\\s+[a-z(])\\s*[—–:.-]?\\s*(.*)$"
+      },
+      "parts_in_chapters": false,
+      "preamble": {
+       "flags": 34,
+       "re": "^(?:commencement(?:\\s+date)?\\s*[.:]?\\s*(?:\\[|\\(|\\d|in\\s+(?:the\\s+)?exercise\\b)|in\\s+(?:the\\s+)?exercise\\s+of\\b|whereas\\b|now\\s+therefore\\b)"
+      },
+      "quotations": false,
+      "reference": {
+       "flags": 50,
+       "re": "^\\((?:regulations?|regs?\\.?|rules?|r\\.|paragraphs?|paras?\\.?|sections?|ss?\\.|orders?)\\s.{0,160}\\)\\.?$"
+      },
+      "reference_any_unit": true,
+      "restarting": {
+       "flags": 32,
+       "re": "^(?:ORDER|Order)\\s"
+      },
+      "running_heads": true,
+      "schedule": {
+       "flags": 34,
+       "re": "^(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\\s+(?:schedule|appendix|annex)|(?:schedule|appendix|annexure|annex)(?:\\s*[:.—–-]?\\s*([ivxlc]+|\\d+|(?-i:[A-Z]))(?!\\w))?)(?!\\w)(?!\\s+to\\s+the\\b)"
+      },
+      "schedule_titles_inline": true,
+      "schedules_after_close": true,
+      "section": {
+       "flags": 32,
+       "re": "^(\\d{1,3}[A-Z]{0,2})\\.(?=\\s|$|[—–-])\\s*(?:[—–-]\\s*)?(?:(\\((\\d{1,3}[A-Z]?)\\))(?=\\s|$))?"
+      },
+      "title": {
+       "flags": 32,
+       "re": "^(?!(?:PART|CHAPTER|ORDER|ARRANGEMENT|SCHEDULE|TABLE)\\b)(?:[A-Z0-9][A-Z0-9 ,.'’()&/-]*\\s(?:REGULATIONS?|RULES|ORDER|DIRECTIONS?|GUIDELINES?)(?:,?\\s*\\d{4})?\\.?|(?:REGULATIONS?|RULES|GUIDELINES?|DIRECTIONS?)\\s(?:ON|FOR|OF)\\s[A-Z0-9 ,.'’()&/-]+)$"
+      },
+      "worded": null
+     }
+    },
+    "\"za-act-1\"": {
+     "dataclass": "Drafting",
+     "fields": {
+      "bare_numbers": false,
+      "certificate": null,
+      "contents": {
+       "flags": 34,
+       "re": "^(?:contents\\s+of\\s+act|arrangement\\s+of\\s+sections|table\\s+of\\s+contents)\\b"
+      },
+      "contents_after_preamble": true,
+      "contents_end_on_repeat": false,
+      "decimal": false,
+      "definition": {
+       "flags": 32,
+       "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
+      },
+      "dotted_romans": false,
+      "enacting": null,
+      "front_until_contents": false,
+      "headings_above": true,
+      "lettered_parts": false,
+      "long_decimal_ends_contents": false,
+      "margin_words": false,
+      "notices": [
+       {
+        "flags": 34,
+        "re": "^please\\s+note\\s+that\\s+most\\s+acts\\b"
+       },
+       {
+        "flags": 34,
+        "re": "^government\\s+gazette$"
+       },
+       {
+        "flags": 34,
+        "re": "^general\\s+explanatory\\s+note\\b"
+       }
+      ],
+      "numbered_headings": false,
+      "part": {
+       "flags": 48,
+       "re": "^(?:PART|Part)\\s+([IVXLC]+|\\d+|[A-Z])\\b\\s*[—–:.-]?\\s*(.*)$"
+      },
+      "parts_in_chapters": true,
+      "preamble": {
+       "flags": 32,
+       "re": "^(?:ACT$|(?i:be\\s+it\\s+enacted)\\b)"
+      },
+      "quotations": false,
+      "reference": null,
+      "reference_any_unit": false,
+      "restarting": null,
+      "running_heads": false,
+      "schedule": {
+       "flags": 34,
+       "re": "^(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\\s+schedule|schedule(?:\\s+([ivxlc]+|\\d+))?)\\b(?!\\s+to\\s+the\\b)"
+      },
+      "schedule_titles_inline": false,
+      "schedules_after_close": false,
+      "section": {
+       "flags": 32,
+       "re": "^(\\d{1,3}[A-Z]{0,2})\\.(?=\\s|$|[—–-])\\s*(?:[—–-]\\s*)?(?:(\\((\\d{1,3}[A-Z]?)\\))(?=\\s|$))?"
+      },
+      "title": null,
+      "worded": null
+     }
+    }
+   }
+  },
+  "EAC": {
+   "dataclass": "Drafting",
+   "fields": {
+    "bare_numbers": false,
+    "certificate": {
+     "flags": 34,
+     "re": "^I,?\\s+certify\\b"
+    },
+    "contents": {
+     "flags": 34,
+     "re": "^(?:arrange?ment\\s+of\\s+(?:sections|clauses|articles|paragraphs)|table\\s+of\\s+contents)\\b"
+    },
+    "contents_after_preamble": false,
+    "contents_end_on_repeat": false,
+    "decimal": false,
+    "definition": {
+     "flags": 32,
+     "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
+    },
+    "dotted_romans": false,
+    "enacting": null,
+    "front_until_contents": false,
+    "headings_above": false,
+    "lettered_parts": false,
+    "long_decimal_ends_contents": false,
+    "margin_words": false,
+    "notices": [
+     {
+      "flags": 34,
+      "re": "^explanatory\\s+memorandum\\b"
+     }
+    ],
+    "numbered_headings": false,
+    "part": {
+     "flags": 48,
+     "re": "^PART\\s+([IVXLC]+|\\d+|[A-Z])\\b\\s*[—–:.-]?\\s*(.*)$"
+    },
+    "parts_in_chapters": false,
+    "preamble": {
+     "flags": 34,
+     "re": "^(?:a\\s+bill\\b|an?\\s+act\\s+(?:of\\s+the\\s+community\\s+)?(?:to|for)\\b|(?:be\\s+it\\s+)?enacted\\b)"
+    },
+    "quotations": false,
+    "reference": {
+     "flags": 32,
+     "re": "^\\(ss?\\.\\s.*\\)$"
+    },
+    "reference_any_unit": false,
+    "restarting": null,
+    "running_heads": false,
+    "schedule": {
+     "flags": 34,
+     "re": "^(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\\s+schedule|schedule(?:\\s+([ivxlc]+|\\d+))?)\\b(?!\\s+to\\s+the\\b)"
+    },
+    "schedule_titles_inline": false,
+    "schedules_after_close": false,
+    "section": {
+     "flags": 32,
+     "re": "^(\\d{1,3}[A-Z]{0,2})\\.(?=\\s|$|[—–-])\\s*(?:[—–-]\\s*)?(?:(\\((\\d{1,3}[A-Z]?)\\))(?=\\s|$))?"
+    },
+    "title": {
+     "flags": 50,
+     "re": "^the\\s+.+\\bact(?:,?\\s+\\d{4})?$"
+    },
+    "worded": null
+   }
+  },
+  "EAC_ACT": "eac-act-1",
+  "ECOWAS_ACT": "ecowas-act-1",
+  "ECOWAS_DIRECTIVE": "ecowas-directive-1",
+  "ECOWAS_REGULATION": "ecowas-regulation-1",
+  "ECOWAS_SIGNATURE": {
+   "flags": 34,
+   "re": "^(?:in\\s+(?:faith|witness)\\s+whereof\\b|done\\s+(?:at|in)\\b|fait\\s+[àa]\\b|feito\\s+em\\b|[HS]\\.\\s?E\\.\\s)"
+  },
+  "FRENCH_ORDINALS": {
+   "dict": {
+    "\"cinquieme\"": "5",
+    "\"deuxieme\"": "2",
+    "\"premiere\"": "1",
+    "\"quatrieme\"": "4",
+    "\"sixieme\"": "6",
+    "\"troisieme\"": "3"
+   }
+  },
+  "GH": {
+   "dataclass": "Drafting",
+   "fields": {
+    "bare_numbers": false,
+    "certificate": {
+     "flags": 34,
+     "re": "^date\\s+of\\s+gazette\\s+notification\\b"
+    },
+    "contents": {
+     "flags": 34,
+     "re": "^(?:arrange?ment\\s+of\\s+(?:sections|clauses|articles|paragraphs)|table\\s+of\\s+contents)\\b"
+    },
+    "contents_after_preamble": false,
+    "contents_end_on_repeat": false,
+    "decimal": false,
+    "definition": {
+     "flags": 32,
+     "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
+    },
+    "dotted_romans": false,
+    "enacting": {
+     "flags": 34,
+     "re": "^passed\\s+by\\s+parliament\\b"
+    },
+    "front_until_contents": false,
+    "headings_above": true,
+    "lettered_parts": false,
+    "long_decimal_ends_contents": false,
+    "margin_words": false,
+    "notices": [
+     {
+      "flags": 34,
+      "re": "^explanatory\\s+memorandum\\b"
+     }
+    ],
+    "numbered_headings": false,
+    "part": {
+     "flags": 48,
+     "re": "^PART\\s+([IVXLC]+|\\d+)\\b\\s*[—–:.-]?\\s*(.*)$"
+    },
+    "parts_in_chapters": false,
+    "preamble": {
+     "flags": 34,
+     "re": "^(?:a\\s+bill\\b|an?\\s+act\\s+(?:to|for)\\b|(?:be\\s+it\\s+)?enacted\\b)"
+    },
+    "quotations": false,
+    "reference": null,
+    "reference_any_unit": false,
+    "restarting": null,
+    "running_heads": false,
+    "schedule": {
+     "flags": 34,
+     "re": "^(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\\s+schedule|schedule(?:\\s+([ivxlc]+|\\d+))?)\\b(?!\\s+to\\s+the\\b)"
+    },
+    "schedule_titles_inline": false,
+    "schedules_after_close": false,
+    "section": {
+     "flags": 32,
+     "re": "^(\\d{1,3}[A-Z]{0,2})\\.(?=\\s|$|[—–-])\\s*(?:[—–-]\\s*)?(?:(\\((\\d{1,3}[A-Z]?)\\))(?=\\s|$))?"
+    },
+    "title": null,
+    "worded": {
+     "flags": 48,
+     "re": "^(?:Section|Regulation|Rule)\\s+(\\d{1,3}[A-Z]{0,2})\\s*[—–]\\s*(\\S.*)$"
+    }
+   }
+  },
+  "GH_ACT": "gh-act-1",
+  "GH_DECREE": "gh-decree-1",
+  "GH_GUIDANCE": "gh-guidance-1",
+  "GH_GUIDANCE_DRAFTING": {
+   "dataclass": "Drafting",
+   "fields": {
+    "bare_numbers": false,
+    "certificate": {
+     "flags": 34,
+     "re": "^date\\s+of\\s+gazette\\s+notification\\b"
+    },
+    "contents": {
+     "flags": 34,
+     "re": "^(?:arrangement\\s+of\\s+(?:sections|clauses|articles|paragraphs|regulations|rules|orders)\\b|(?:arrangement|(?:table\\s+of\\s+)?contents)\\s*[.:]?$)"
+    },
+    "contents_after_preamble": false,
+    "contents_end_on_repeat": true,
+    "decimal": true,
+    "definition": {
+     "flags": 32,
+     "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
+    },
+    "dotted_romans": true,
+    "enacting": {
+     "flags": 34,
+     "re": "^(?:commencement(?:\\s+date)?\\s*[.:]?\\s*(?:\\[|\\(|\\d|in\\s+(?:the\\s+)?exercise\\b)|in\\s+(?:the\\s+)?exercise\\s+of\\b|whereas\\b|now\\s+therefore\\b)"
+    },
+    "front_until_contents": false,
+    "headings_above": true,
+    "lettered_parts": true,
+    "long_decimal_ends_contents": true,
+    "margin_words": false,
+    "notices": [
+     {
+      "flags": 34,
+      "re": "^explanatory\\s+memorandum\\b"
+     }
+    ],
+    "numbered_headings": true,
+    "part": {
+     "flags": 48,
+     "re": "^(?:PART|Part|ORDER|Order)\\s+([IVXLC]+|\\d+|ONE|TWO|THREE|FOUR|FIVE|SIX|SEVEN|EIGHT|NINE|TEN|ELEVEN|TWELVE|THIRTEEN|FOURTEEN|FIFTEEN)\\b(?!\\s+[a-z(])\\s*[—–:.-]?\\s*(.*)$"
+    },
+    "parts_in_chapters": false,
+    "preamble": {
+     "flags": 34,
+     "re": "^(?:commencement(?:\\s+date)?\\s*[.:]?\\s*(?:\\[|\\(|\\d|in\\s+(?:the\\s+)?exercise\\b)|in\\s+(?:the\\s+)?exercise\\s+of\\b|whereas\\b|now\\s+therefore\\b)"
+    },
+    "quotations": false,
+    "reference": {
+     "flags": 50,
+     "re": "^\\((?:regulations?|regs?\\.?|rules?|r\\.|paragraphs?|paras?\\.?|sections?|ss?\\.|orders?)\\s.{0,160}\\)\\.?$"
+    },
+    "reference_any_unit": true,
+    "restarting": {
+     "flags": 32,
+     "re": "^(?:ORDER|Order)\\s"
+    },
+    "running_heads": true,
+    "schedule": {
+     "flags": 34,
+     "re": "^(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\\s+(?:schedule|appendix|annex)|(?:schedule|appendix|annexure|annex)(?:\\s*[:.—–-]?\\s*([ivxlc]+|\\d+|(?-i:[A-Z]))(?!\\w))?)(?!\\w)(?!\\s+to\\s+the\\b)"
+    },
+    "schedule_titles_inline": false,
+    "schedules_after_close": false,
+    "section": {
+     "flags": 32,
+     "re": "^(?:(?:Regulation|Rule|Paragraph|Section|Article)\\s+(?=\\d{1,3}[A-Z]{0,2}\\s*[—–]))?(\\d{1,3}[A-Z]{0,2})(?:\\.(?=\\s|$|[—–-])|\\s*(?=[—–]))\\s*(?:[—–-]\\s*)?(?:(\\((\\d{1,3}[A-Z]?)\\))(?=\\s|$))?"
+    },
+    "title": null,
+    "worded": {
+     "flags": 48,
+     "re": "^(?:Section|Regulation|Rule)\\s+(\\d{1,3}[A-Z]{0,2})\\s*[—–]\\s*(\\S.*)$"
+    }
+   }
+  },
+  "GH_GUIDANCE_TYPES": [
+   "directive",
+   "guideline",
+   "circular",
+   "code",
+   "notice"
+  ],
+  "GH_INSTRUMENT": "gh-instrument-1",
+  "GH_INSTRUMENT_DRAFTING": {
+   "dataclass": "Drafting",
+   "fields": {
+    "bare_numbers": false,
+    "certificate": {
+     "flags": 34,
+     "re": "^date\\s+of\\s+gazette\\s+notification\\b"
+    },
+    "contents": {
+     "flags": 34,
+     "re": "^(?:arrangement\\s+of\\s+(?:sections|clauses|articles|paragraphs|regulations|rules|orders)\\b|(?:arrangement|(?:table\\s+of\\s+)?contents)\\s*[.:]?$)"
+    },
+    "contents_after_preamble": false,
+    "contents_end_on_repeat": true,
+    "decimal": false,
+    "definition": {
+     "flags": 32,
+     "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
+    },
+    "dotted_romans": false,
+    "enacting": {
+     "flags": 34,
+     "re": "^(?:commencement(?:\\s+date)?\\s*[.:]?\\s*(?:\\[|\\(|\\d|in\\s+(?:the\\s+)?exercise\\b)|in\\s+(?:the\\s+)?exercise\\s+of\\b|whereas\\b|now\\s+therefore\\b)"
+    },
+    "front_until_contents": false,
+    "headings_above": true,
+    "lettered_parts": false,
+    "long_decimal_ends_contents": false,
+    "margin_words": false,
+    "notices": [
+     {
+      "flags": 34,
+      "re": "^explanatory\\s+memorandum\\b"
+     }
+    ],
+    "numbered_headings": true,
+    "part": {
+     "flags": 48,
+     "re": "^(?:PART|Part|ORDER|Order)\\s+([IVXLC]+|\\d+|ONE|TWO|THREE|FOUR|FIVE|SIX|SEVEN|EIGHT|NINE|TEN|ELEVEN|TWELVE|THIRTEEN|FOURTEEN|FIFTEEN)\\b(?!\\s+[a-z(])\\s*[—–:.-]?\\s*(.*)$"
+    },
+    "parts_in_chapters": false,
+    "preamble": {
+     "flags": 34,
+     "re": "^(?:commencement(?:\\s+date)?\\s*[.:]?\\s*(?:\\[|\\(|\\d|in\\s+(?:the\\s+)?exercise\\b)|in\\s+(?:the\\s+)?exercise\\s+of\\b|whereas\\b|now\\s+therefore\\b)"
+    },
+    "quotations": false,
+    "reference": {
+     "flags": 50,
+     "re": "^\\((?:regulations?|regs?\\.?|rules?|r\\.|paragraphs?|paras?\\.?|sections?|ss?\\.|orders?)\\s.{0,160}\\)\\.?$"
+    },
+    "reference_any_unit": true,
+    "restarting": {
+     "flags": 32,
+     "re": "^(?:ORDER|Order)\\s"
+    },
+    "running_heads": true,
+    "schedule": {
+     "flags": 34,
+     "re": "^(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\\s+(?:schedule|appendix|annex)|(?:schedule|appendix|annexure|annex)(?:\\s*[:.—–-]?\\s*([ivxlc]+|\\d+|(?-i:[A-Z]))(?!\\w))?)(?!\\w)(?!\\s+to\\s+the\\b)"
+    },
+    "schedule_titles_inline": false,
+    "schedules_after_close": false,
+    "section": {
+     "flags": 32,
+     "re": "^(?:(?:Regulation|Rule|Paragraph|Section|Article)\\s+(?=\\d{1,3}[A-Z]{0,2}\\s*[—–]))?(\\d{1,3}[A-Z]{0,2})(?:\\.(?=\\s|$|[—–-])|\\s*(?=[—–]))\\s*(?:[—–-]\\s*)?(?:(\\((\\d{1,3}[A-Z]?)\\))(?=\\s|$))?"
+    },
+    "title": null,
+    "worded": {
+     "flags": 48,
+     "re": "^(?:Section|Regulation|Rule)\\s+(\\d{1,3}[A-Z]{0,2})\\s*[—–]\\s*(\\S.*)$"
+    }
+   }
+  },
+  "GH_INSTRUMENT_SECTION": {
+   "flags": 32,
+   "re": "^(?:(?:Regulation|Rule|Paragraph|Section|Article)\\s+(?=\\d{1,3}[A-Z]{0,2}\\s*[—–]))?(\\d{1,3}[A-Z]{0,2})(?:\\.(?=\\s|$|[—–-])|\\s*(?=[—–]))\\s*(?:[—–-]\\s*)?(?:(\\((\\d{1,3}[A-Z]?)\\))(?=\\s|$))?"
+  },
+  "GH_INSTRUMENT_TYPES": [
+   "legislative_instrument",
+   "constitutional_instrument",
+   "executive_instrument",
+   "regulation",
+   "rules",
+   "order"
+  ],
+  "GH_PART": {
+   "flags": 48,
+   "re": "^(?:PART|Part|ORDER|Order)\\s+([IVXLC]+|\\d+|ONE|TWO|THREE|FOUR|FIVE|SIX|SEVEN|EIGHT|NINE|TEN|ELEVEN|TWELVE|THIRTEEN|FOURTEEN|FIFTEEN)\\b(?!\\s+[a-z(])\\s*[—–:.-]?\\s*(.*)$"
+  },
+  "GH_PART_NUMBERS": "ONE|TWO|THREE|FOUR|FIVE|SIX|SEVEN|EIGHT|NINE|TEN|ELEVEN|TWELVE|THIRTEEN|FOURTEEN|FIFTEEN",
+  "GH_WORDED": {
+   "flags": 48,
+   "re": "^(?:Section|Regulation|Rule)\\s+(\\d{1,3}[A-Z]{0,2})\\s*[—–]\\s*(\\S.*)$"
+  },
+  "GUARDED": [
+   "ng-federal-act-1",
+   "ng-colonial-1",
+   "rw-law-1"
+  ],
+  "INSTRUMENT_CLOSING": {
+   "flags": 50,
+   "re": "^(?:(?:made|issued|given|dated|signed|done)\\b(?:\\s+by\\b[^.]{0,80}?)?\\s+(?:at|this|the|on|in|under\\s+(?:my|our)\\s+hand)\\b(?!.*\\.{4})|explanatory\\s+note\\b)"
+  },
+  "INSTRUMENT_CONTENTS": {
+   "flags": 34,
+   "re": "^(?:arrangement\\s+of\\s+(?:sections|clauses|articles|paragraphs|regulations|rules|orders)\\b|(?:arrangement|(?:table\\s+of\\s+)?contents)\\s*[.:]?$)"
+  },
+  "INSTRUMENT_PART": {
+   "flags": 48,
+   "re": "^(?:PART|Part|ORDER|Order)\\s+([IVXLC]+|\\d+)\\b(?!\\s+[a-z(])\\s*[—–:.-]?\\s*(.*)$"
+  },
+  "INSTRUMENT_PREAMBLE": {
+   "flags": 34,
+   "re": "^(?:commencement(?:\\s+date)?\\s*[.:]?\\s*(?:\\[|\\(|\\d|in\\s+(?:the\\s+)?exercise\\b)|in\\s+(?:the\\s+)?exercise\\s+of\\b|whereas\\b|now\\s+therefore\\b)"
+  },
+  "INSTRUMENT_REFERENCE": {
+   "flags": 50,
+   "re": "^\\((?:regulations?|regs?\\.?|rules?|r\\.|paragraphs?|paras?\\.?|sections?|ss?\\.|orders?)\\s.{0,160}\\)\\.?$"
+  },
+  "INSTRUMENT_SCHEDULE": {
+   "flags": 34,
+   "re": "^(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\\s+(?:schedule|appendix|annex)|(?:schedule|appendix|annexure|annex)(?:\\s*[:.—–-]?\\s*([ivxlc]+|\\d+|(?-i:[A-Z]))(?!\\w))?)(?!\\w)(?!\\s+to\\s+the\\b)"
+  },
+  "INSTRUMENT_SECTION": {
+   "flags": 32,
+   "re": "^(\\d{1,3}[A-Z]{0,2})\\.(?=\\s|$|[—–-])\\s*(?:[—–-]\\s*)?(?:(\\((\\d{1,3}[A-Z]?)\\))(?=\\s|$))?"
+  },
+  "INSTRUMENT_TITLE": {
+   "flags": 32,
+   "re": "^(?!(?:PART|CHAPTER|ORDER|ARRANGEMENT|SCHEDULE|TABLE)\\b)(?:[A-Z0-9][A-Z0-9 ,.'’()&/-]*\\s(?:REGULATIONS?|RULES|ORDER|DIRECTIONS?|GUIDELINES?)(?:,?\\s*\\d{4})?\\.?|(?:REGULATIONS?|RULES|GUIDELINES?|DIRECTIONS?)\\s(?:ON|FOR|OF)\\s[A-Z0-9 ,.'’()&/-]+)$"
+  },
+  "INTRODUCES_QUOTATION": {
+   "flags": 34,
+   "re": "\\bredac?[çc][ãa]o\\s*:\\s*$"
+  },
+  "JUDGMENT": "judgment-paragraphs-1",
+  "JUDGMENT_TYPES": {
+   "set": [
+    "judgment",
+    "ruling"
+   ]
+  },
+  "KE": {
+   "dataclass": "Drafting",
+   "fields": {
+    "bare_numbers": false,
+    "certificate": {
+     "flags": 34,
+     "re": "^I,?\\s+certify\\b"
+    },
+    "contents": {
+     "flags": 34,
+     "re": "^(?:arrange?ment\\s+of\\s+(?:sections|clauses|articles|paragraphs)|table\\s+of\\s+contents)\\b"
+    },
+    "contents_after_preamble": false,
+    "contents_end_on_repeat": false,
+    "decimal": false,
+    "definition": {
+     "flags": 32,
+     "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
+    },
+    "dotted_romans": false,
+    "enacting": null,
+    "front_until_contents": false,
+    "headings_above": false,
+    "lettered_parts": false,
+    "long_decimal_ends_contents": false,
+    "margin_words": false,
+    "notices": [
+     {
+      "flags": 34,
+      "re": "^explanatory\\s+memorandum\\b"
+     }
+    ],
+    "numbered_headings": false,
+    "part": {
+     "flags": 48,
+     "re": "^PART\\s+([IVXLC]+|\\d+)\\b\\s*[—–:.-]?\\s*(.*)$"
+    },
+    "parts_in_chapters": false,
+    "preamble": {
+     "flags": 34,
+     "re": "^(?:a\\s+bill\\b|an?\\s+act\\s+(?:of\\s+parliament\\s+)?(?:to|for)\\b|(?:be\\s+it\\s+)?enacted\\b)"
+    },
+    "quotations": false,
+    "reference": null,
+    "reference_any_unit": false,
+    "restarting": null,
+    "running_heads": false,
+    "schedule": {
+     "flags": 34,
+     "re": "^(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\\s+schedule|schedule(?:\\s+([ivxlc]+|\\d+))?)\\b(?!\\s+to\\s+the\\b)"
+    },
+    "schedule_titles_inline": false,
+    "schedules_after_close": false,
+    "section": {
+     "flags": 32,
+     "re": "^(\\d{1,3}[A-Z]{0,2})\\.(?=\\s|$|[—–-])\\s*(?:[—–-]\\s*)?(?:(\\((\\d{1,3}[A-Z]?)\\))(?=\\s|$))?"
+    },
+    "title": {
+     "flags": 50,
+     "re": "^the\\s+.+\\bact(?:,?\\s+\\d{4})?$"
+    },
+    "worded": null
+   }
+  },
+  "KE_ACT": "ke-act-1",
+  "LETTER": {
+   "flags": 32,
+   "re": "^\\(([a-z]{1,2})\\)(?=\\s|$)"
+  },
+  "LETTERED_PART": {
+   "flags": 48,
+   "re": "^([A-Z])\\.\\s+(\\S.*)$"
+  },
+  "LETTER_LEVEL": {
+   "flags": 32,
+   "re": "^\\(?([a-z])[.)](?=\\s)"
+  },
+  "LFN": {
+   "flags": 34,
+   "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
+  },
+  "LFN_CHAPTER": {
+   "flags": 34,
+   "re": "^(?:CHAPTER|CAP\\.?)\\s+[A-Z]?\\d{1,3}[A-Z]?$"
+  },
+  "LONG_TITLE": "(?-i:A\\s+LAW\\s+TO|AN?\\s+ORDINANCE\\s+(?:TO|FOR)|AN\\s+ACT\\s+TO|A\\s+PROCLAMATION)\\b",
+  "MARGIN_WORDS": {
+   "flags": 32,
+   "re": "^([A-Z][^\\d;:“”\\\"()\\[\\]]{0,100}?)\\s+(?=\\d)"
+  },
+  "MEMORANDUM": {
+   "flags": 34,
+   "re": "^explanatory\\s+memorandum\\b"
+  },
+  "MZ_LAW": "mz-lei-1",
+  "NG": {
+   "dataclass": "Drafting",
+   "fields": {
+    "bare_numbers": true,
+    "certificate": {
+     "flags": 34,
+     "re": "^I,?\\s+certify\\b"
+    },
+    "contents": {
+     "flags": 34,
+     "re": "^(?:arrange?ment\\s+of\\s+(?:sections|clauses|articles|paragraphs)|table\\s+of\\s+contents)\\b"
+    },
+    "contents_after_preamble": false,
+    "contents_end_on_repeat": false,
+    "decimal": false,
+    "definition": {
+     "flags": 32,
+     "re": "^[“\\\"‘']([^”\\\"’']{1,120})[”\\\"’']\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means|includes|has|shall\\s+have|refers)\\b"
+    },
+    "dotted_romans": false,
+    "enacting": null,
+    "front_until_contents": false,
+    "headings_above": false,
+    "lettered_parts": false,
+    "long_decimal_ends_contents": false,
+    "margin_words": false,
+    "notices": [
+     {
+      "flags": 34,
+      "re": "^explanatory\\s+memorandum\\b"
+     }
+    ],
+    "numbered_headings": false,
+    "part": {
+     "flags": 48,
+     "re": "^PART\\s+([IVXLC]+|\\d+)\\b\\s*[—–:.-]?\\s*(.*)$"
+    },
+    "parts_in_chapters": false,
+    "preamble": {
+     "flags": 34,
+     "re": "^(?:a\\s+bill\\b|an?\\s+act\\s+(?:to|for)\\b|(?:be\\s+it\\s+)?enacted\\b|we\\s+the\\s+people\\b)"
+    },
+    "quotations": true,
+    "reference": null,
+    "reference_any_unit": false,
+    "restarting": null,
+    "running_heads": false,
+    "schedule": {
+     "flags": 34,
+     "re": "^(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\\s+schedule|schedule(?:\\s+([ivxlc]+|\\d+))?)\\b(?!\\s+to\\s+the\\b)"
+    },
+    "schedule_titles_inline": false,
+    "schedules_after_close": false,
+    "section": {
+     "flags": 32,
+     "re": "^(\\d{1,3}[A-Z]{0,2})\\.(?=\\s|$|[—–-])\\s*(?:[—–-]\\s*)?(?:(\\((\\d{1,3}[A-Z]?)\\))(?=\\s|$))?"
+    },
+    "title": null,
+    "worded": null
+   }
+  },
+  "NG_COLONIAL": "ng-colonial-1",
+  "NG_COLONIAL_DRAFTING": {
+   "dataclass": "Drafting",
+   "fields": {
+    "bare_numbers": false,
+    "certificate": {
+     "flags": 50,
+     "re": "^(?:(?:made|issued|given|dated|signed|done)\\b(?:\\s+by\\b[^.]{0,80}?)?\\s+(?:at|this|the|on|in|under\\s+(?:my|our)\\s+hand)\\b(?!.*\\.{4})|explanatory\\s+note\\b)|^this\\s+printed\\s+impression\\s+has\\s+been\\s+carefully\\s+compared\\b"
+    },
+    "contents": {
+     "flags": 34,
+     "re": "^(?:arrangement\\s+of\\s+(?:sections|clauses|articles|paragraphs|regulations|rules|orders)\\b|(?:arrangement|(?:table\\s+of\\s+)?contents)\\s*[.:]?$)"
+    },
+    "contents_after_preamble": false,
+    "contents_end_on_repeat": true,
+    "decimal": true,
+    "definition": {
+     "flags": 32,
+     "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
+    },
+    "dotted_romans": false,
+    "enacting": null,
+    "front_until_contents": true,
+    "headings_above": false,
+    "lettered_parts": false,
+    "long_decimal_ends_contents": false,
+    "margin_words": true,
+    "notices": [
+     {
+      "flags": 34,
+      "re": "^(?:extraordinary\\s+)?unity\\s+and\\s+faith\\b"
+     },
+     {
+      "flags": 34,
+      "re": "^explanatory\\s+memorandum\\b"
+     }
+    ],
+    "numbered_headings": true,
+    "part": {
+     "flags": 48,
+     "re": "^(?:PART|Part|ORDER|Order)\\s+([IVXLC]+|\\d+)\\b(?!\\s+[a-z(])\\s*[—–:.-]*\\s*(.*)$"
+    },
+    "parts_in_chapters": false,
+    "preamble": {
+     "flags": 50,
+     "re": "^(?:(?:.{0,300}?\\s)?(?-i:A\\s+LAW\\s+TO|AN?\\s+ORDINANCE\\s+(?:TO|FOR)|AN\\s+ACT\\s+TO|A\\s+PROCLAMATION)\\b|(?:\\[[^\\]]{0,40}\\]\\s*)?(?:be\\s+it\\s+(?:therefore\\s+)?enacted\\b|enacted\\s+by\\s+the\\b|date\\s+of\\s+commencement\\b)|commencement(?:\\s+date)?\\s*[.:]?\\s*(?:\\[|\\(|\\d|in\\s+(?:the\\s+)?exercise\\b)|in\\s+(?:the\\s+)?exercise\\s+of\\b|whereas\\b|now\\s+therefore\\b)"
+    },
+    "quotations": true,
+    "reference": {
+     "flags": 50,
+     "re": "^\\((?:regulations?|regs?\\.?|rules?|r\\.|paragraphs?|paras?\\.?|sections?|ss?\\.|orders?)\\s.{0,160}\\)\\.?$"
+    },
+    "reference_any_unit": true,
+    "restarting": {
+     "flags": 32,
+     "re": "^(?:ORDER|Order)\\s"
+    },
+    "running_heads": true,
+    "schedule": {
+     "flags": 34,
+     "re": "^(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\\s+(?:schedule|appendix|annex)|(?:schedule|appendix|annexure|annex)(?:\\s*[:.—–-]?\\s*([ivxlc]+|\\d+|(?-i:[A-Z]))(?!\\w))?)(?!\\w)(?!\\s+to\\s+the\\b)"
+    },
+    "schedule_titles_inline": true,
+    "schedules_after_close": true,
+    "section": {
+     "flags": 32,
+     "re": "^(\\d{1,3}[A-Z]{0,2})\\.(?=\\s|$|[—–-])\\s*(?:[—–-]\\s*)?(?:(\\((\\d{1,3}[A-Z]?)\\))(?=\\s|$))?"
+    },
+    "title": {
+     "flags": 32,
+     "re": "^(?!(?:PART|CHAPTER|ORDER|ARRANGEMENT|SCHEDULE|TABLE)\\b|(?-i:A\\s+LAW\\s+TO|AN?\\s+ORDINANCE\\s+(?:TO|FOR)|AN\\s+ACT\\s+TO|A\\s+PROCLAMATION)\\b)[A-Z0-9][A-Z0-9 ,.'’()&/-]*\\s(?:REGULATIONS?|RULES|ORDER|BYE-?\\s?LAWS|LAW|ORDINANCE|PROCLAMATION|NOTICE)(?:,?\\s*\\d{4})?\\.?$"
+    },
+    "worded": null
+   }
+  },
+  "NG_COLONIAL_TYPES": [
+   "law",
+   "ordinance",
+   "proclamation",
+   "notice",
+   "bye_laws",
+   "instrument",
+   "declaration"
+  ],
+  "NG_FEDERAL_ACT": "ng-federal-act-1",
+  "NG_GUIDANCE": "ng-guidance-1",
+  "NG_GUIDANCE_TYPES": [
+   "guideline",
+   "circular"
+  ],
+  "NG_INSTRUMENT": {
+   "dataclass": "Drafting",
+   "fields": {
+    "bare_numbers": false,
+    "certificate": {
+     "flags": 50,
+     "re": "^(?:(?:made|issued|given|dated|signed|done)\\b(?:\\s+by\\b[^.]{0,80}?)?\\s+(?:at|this|the|on|in|under\\s+(?:my|our)\\s+hand)\\b(?!.*\\.{4})|explanatory\\s+note\\b)"
+    },
+    "contents": {
+     "flags": 34,
+     "re": "^(?:arrangement\\s+of\\s+(?:sections|clauses|articles|paragraphs|regulations|rules|orders)\\b|(?:arrangement|(?:table\\s+of\\s+)?contents)\\s*[.:]?$)"
+    },
+    "contents_after_preamble": false,
+    "contents_end_on_repeat": true,
+    "decimal": true,
+    "definition": {
+     "flags": 32,
+     "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
+    },
+    "dotted_romans": false,
+    "enacting": null,
+    "front_until_contents": true,
+    "headings_above": false,
+    "lettered_parts": false,
+    "long_decimal_ends_contents": false,
+    "margin_words": true,
+    "notices": [
+     {
+      "flags": 34,
+      "re": "^(?:extraordinary\\s+)?unity\\s+and\\s+faith\\b"
+     },
+     {
+      "flags": 34,
+      "re": "^explanatory\\s+memorandum\\b"
+     }
+    ],
+    "numbered_headings": true,
+    "part": {
+     "flags": 48,
+     "re": "^(?:PART|Part|ORDER|Order)\\s+([IVXLC]+|\\d+)\\b(?!\\s+[a-z(])\\s*[—–:.-]?\\s*(.*)$"
+    },
+    "parts_in_chapters": false,
+    "preamble": {
+     "flags": 34,
+     "re": "^(?:commencement(?:\\s+date)?\\s*[.:]?\\s*(?:\\[|\\(|\\d|in\\s+(?:the\\s+)?exercise\\b)|in\\s+(?:the\\s+)?exercise\\s+of\\b|whereas\\b|now\\s+therefore\\b)"
+    },
+    "quotations": false,
+    "reference": {
+     "flags": 50,
+     "re": "^\\((?:regulations?|regs?\\.?|rules?|r\\.|paragraphs?|paras?\\.?|sections?|ss?\\.|orders?)\\s.{0,160}\\)\\.?$"
+    },
+    "reference_any_unit": true,
+    "restarting": {
+     "flags": 32,
+     "re": "^(?:ORDER|Order)\\s"
+    },
+    "running_heads": true,
+    "schedule": {
+     "flags": 34,
+     "re": "^(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\\s+(?:schedule|appendix|annex)|(?:schedule|appendix|annexure|annex)(?:\\s*[:.—–-]?\\s*([ivxlc]+|\\d+|(?-i:[A-Z]))(?!\\w))?)(?!\\w)(?!\\s+to\\s+the\\b)"
+    },
+    "schedule_titles_inline": true,
+    "schedules_after_close": true,
+    "section": {
+     "flags": 32,
+     "re": "^(\\d{1,3}[A-Z]{0,2})\\.(?=\\s|$|[—–-])\\s*(?:[—–-]\\s*)?(?:(\\((\\d{1,3}[A-Z]?)\\))(?=\\s|$))?"
+    },
+    "title": {
+     "flags": 32,
+     "re": "^(?!(?:PART|CHAPTER|ORDER|ARRANGEMENT|SCHEDULE|TABLE)\\b)(?:[A-Z0-9][A-Z0-9 ,.'’()&/-]*\\s(?:REGULATIONS?|RULES|ORDER|DIRECTIONS?|GUIDELINES?)(?:,?\\s*\\d{4})?\\.?|(?:REGULATIONS?|RULES|GUIDELINES?|DIRECTIONS?)\\s(?:ON|FOR|OF)\\s[A-Z0-9 ,.'’()&/-]+)$"
+    },
+    "worded": null
+   }
+  },
+  "NG_PREAMBLE": {
+   "flags": 34,
+   "re": "^(?:a\\s+bill\\b|an?\\s+act\\s+(?:to|for)\\b|(?:be\\s+it\\s+)?enacted\\b|we\\s+the\\s+people\\b)"
+  },
+  "NG_SUBSIDIARY": "ng-subsidiary-1",
+  "NG_SUBSIDIARY_TYPES": [
+   "regulation",
+   "order",
+   "rules",
+   "practice_direction"
+  ],
+  "NOT_OPERATIVE": [
+   "notice",
+   "contents"
+  ],
+  "NO_RULES": "no_structure_rules",
+  "NUMBERED": {
+   "flags": 32,
+   "re": "^(?:\\d{1,3}[A-Z]{0,2}\\.|\\(\\w{1,5}\\))(?=\\s|$|[—–])"
+  },
+  "NUMBERED_WORDS": {
+   "set": [
+    "annex",
+    "appendix",
+    "area",
+    "article",
+    "articles",
+    "cap",
+    "chapter",
+    "fig",
+    "figure",
+    "form",
+    "item",
+    "no",
+    "note",
+    "notes",
+    "order",
+    "page",
+    "paragraph",
+    "paragraphs",
+    "part",
+    "regulation",
+    "regulations",
+    "rule",
+    "rules",
+    "schedule",
+    "section",
+    "sections",
+    "step",
+    "table"
+   ]
+  },
+  "OHADA_ARTICLE": {
+   "flags": 48,
+   "re": "^(?:Article|ARTICLE|Art\\.)\\s+(premier|1er|\\d{1,4}(?:-\\d{1,3}){0,4})(?![\\w-])\\s*(?:[:.—–-]\\s*(.*))?$"
+  },
+  "OHADA_DIVISION": {
+   "flags": 48,
+   "re": "^(PARTIE|LIVRE|TITRE|SOUS-TITRE|CHAPITRE|Chapitre|SECTION|Section)(?:\\s+|(?=\\d))(\\d{1,3}(?:-\\d{1,2})?|PR[ÉE]LIMINAIRE|[IVXL]{1,6})(?!\\w)\\s*[-–—:.]?\\s*(.*)$"
+  },
+  "OHADA_DIVISIONS": {
+   "dict": {
+    "\"CHAPITRE\"": [
+     4,
+     "chapter",
+     "chap"
+    ],
+    "\"LIVRE\"": [
+     1,
+     "division",
+     "book"
+    ],
+    "\"PARTIE\"": [
+     0,
+     "part",
+     "part"
+    ],
+    "\"SECTION\"": [
+     5,
+     "division",
+     "dvs"
+    ],
+    "\"SOUS-TITRE\"": [
+     3,
+     "division",
+     "subtitle"
+    ],
+    "\"TITRE\"": [
+     2,
+     "title",
+     "title"
+    ]
+   }
+  },
+  "OHADA_ITEM": {
+   "flags": 32,
+   "re": "^(\\d{1,2}\\s?°\\)?|[a-z]\\))(?=\\s)"
+  },
+  "OHADA_UNIFORM_ACT": "ohada-uniform-act-1",
+  "ONE": [
+   "premier",
+   "1er",
+   "primeiro",
+   "unico",
+   "único"
+  ],
+  "OPENING_MARKS": [
+   "\"",
+   "“",
+   "‘",
+   "'",
+   "«"
+  ],
+  "OPINION": {
+   "flags": 50,
+   "re": "^(?:(lead(?:ing)?|majority|concurring|dissenting|minority)\\s+)?(judge?ment|ruling|opinion)\\.?(?:\\s+of\\s+the\\s+court|\\s+(?:of|by|(?:delivered|read|written)\\s+by)\\s+(.+?))?(?:\\s*\\(\\s*(?:delivered|read|written)\\s+by\\s*:?\\s*(.+?)\\s*\\))?\\s*:?$"
+  },
+  "OPINION_TYPES": {
+   "dict": {
+    "\"leading\"": "lead",
+    "\"majority\"": "lead",
+    "\"minority\"": "dissenting"
+   }
+  },
+  "ORDER": {
+   "flags": 34,
+   "re": "^(?:(?:the\\s+)?(?:final\\s+)?orders?(?:\\s+of\\s+(?:the\\s+)?court)?|disposition)\\s*[.:]?$"
+  },
+  "ORDERS_NOTHING": [
+   "concurring",
+   "dissenting"
+  ],
+  "ORDINALS": [
+   "first",
+   "second",
+   "third",
+   "fourth",
+   "fifth",
+   "sixth",
+   "seventh",
+   "eighth",
+   "ninth",
+   "tenth",
+   "eleventh",
+   "twelfth"
+  ],
+  "PARAGRAPH_DEPTH": 2,
+  "PAREN_SECTION": {
+   "flags": 32,
+   "re": "^(\\d{1,3}[A-Z]{0,2})\\)(?=\\s)\\s*(?:(\\((\\d{1,3}[A-Z]?)\\))(?=\\s|$))?"
+  },
+  "PART": {
+   "flags": 48,
+   "re": "^PART\\s+([IVXLC]+|\\d+)\\b\\s*[—–:.-]?\\s*(.*)$"
+  },
+  "PART_TOKENS": {
+   "dict": {
+    "\"ORDER\"": "order",
+    "\"PART\"": "part"
+   }
+  },
+  "PREAMBLE": {
+   "flags": 34,
+   "re": "^(?:a\\s+bill\\b|an?\\s+act\\s+(?:to|for)\\b|(?:be\\s+it\\s+)?enacted\\b)"
+  },
+  "PRINTED_NUMBER": {
+   "flags": 32,
+   "re": "^(?:\\d{1,3}(?:\\.\\d{1,3})*[.)]?|\\(\\w{1,4}\\)|[A-Z]\\.|[ivx]{1,4}\\.)(?=\\s|[—–])"
+  },
+  "PROVISION_KINDS": [
+   "section",
+   "article"
+  ],
+  "QUOTATION_ENDS": {
+   "flags": 32,
+   "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+  },
+  "REASONS": {
+   "flags": 34,
+   "re": "^for\\s+(?:all\\s+)?(?:these|those|the(?:\\s+foregoing|\\s+above)?)\\s+reasons\\b"
+  },
+  "ROMAN": {
+   "flags": 32,
+   "re": "^\\((x{0,3}(?:ix|iv|v?i{0,3}))\\)(?=\\s|$)"
+  },
+  "ROMAN_LEVEL": {
+   "flags": 32,
+   "re": "^\\(?((?:x{0,3})(?:ix|iv|v?i{1,3}|v))[.)](?=\\s)"
+  },
+  "RULES": {
+   "dict": {
+    "[\"aa-au\", \"charter\"]": "au-treaty-1",
+    "[\"aa-au\", \"convention\"]": "au-treaty-1",
+    "[\"aa-au\", \"protocol\"]": "au-treaty-1",
+    "[\"aa-eac\", \"act\"]": "eac-act-1",
+    "[\"aa-ecowas\", \"directive\"]": "ecowas-directive-1",
+    "[\"aa-ecowas\", \"regulation\"]": "ecowas-regulation-1",
+    "[\"aa-ecowas\", \"supplementary_act\"]": "ecowas-act-1",
+    "[\"aa-ohada\", \"uniform_act\"]": "ohada-uniform-act-1",
+    "[\"ao\", \"law\"]": "ao-lei-1",
+    "[\"bf\", \"law\"]": "bf-loi-1",
+    "[\"ci\", \"law\"]": "ci-loi-1",
+    "[\"cm\", \"law\"]": "cm-law-1",
+    "[\"cv\", \"law\"]": "cv-lei-1",
+    "[\"gh\", \"act\"]": "gh-act-1",
+    "[\"gh\", \"circular\"]": "gh-guidance-1",
+    "[\"gh\", \"code\"]": "gh-guidance-1",
+    "[\"gh\", \"constitutional_instrument\"]": "gh-instrument-1",
+    "[\"gh\", \"decree\"]": "gh-decree-1",
+    "[\"gh\", \"directive\"]": "gh-guidance-1",
+    "[\"gh\", \"executive_instrument\"]": "gh-instrument-1",
+    "[\"gh\", \"guideline\"]": "gh-guidance-1",
+    "[\"gh\", \"legislative_instrument\"]": "gh-instrument-1",
+    "[\"gh\", \"notice\"]": "gh-guidance-1",
+    "[\"gh\", \"order\"]": "gh-instrument-1",
+    "[\"gh\", \"regulation\"]": "gh-instrument-1",
+    "[\"gh\", \"rules\"]": "gh-instrument-1",
+    "[\"ke\", \"act\"]": "ke-act-1",
+    "[\"mz\", \"law\"]": "mz-lei-1",
+    "[\"ng\", \"act\"]": "ng-federal-act-1",
+    "[\"ng\", \"bye_laws\"]": "ng-colonial-1",
+    "[\"ng\", \"circular\"]": "ng-guidance-1",
+    "[\"ng\", \"declaration\"]": "ng-colonial-1",
+    "[\"ng\", \"guideline\"]": "ng-guidance-1",
+    "[\"ng\", \"instrument\"]": "ng-colonial-1",
+    "[\"ng\", \"judgment\"]": "judgment-paragraphs-1",
+    "[\"ng\", \"law\"]": "ng-colonial-1",
+    "[\"ng\", \"notice\"]": "ng-colonial-1",
+    "[\"ng\", \"order\"]": "ng-subsidiary-1",
+    "[\"ng\", \"ordinance\"]": "ng-colonial-1",
+    "[\"ng\", \"practice_direction\"]": "ng-subsidiary-1",
+    "[\"ng\", \"proclamation\"]": "ng-colonial-1",
+    "[\"ng\", \"regulation\"]": "ng-subsidiary-1",
+    "[\"ng\", \"rules\"]": "ng-subsidiary-1",
+    "[\"ng\", \"ruling\"]": "judgment-paragraphs-1",
+    "[\"rw\", \"agreement\"]": "rw-treaty-1",
+    "[\"rw\", \"charter\"]": "rw-treaty-1",
+    "[\"rw\", \"constitution\"]": "rw-law-1",
+    "[\"rw\", \"convention\"]": "rw-treaty-1",
+    "[\"rw\", \"decree\"]": "rw-law-1",
+    "[\"rw\", \"decree_law\"]": "rw-law-1",
+    "[\"rw\", \"instructions\"]": "rw-law-1",
+    "[\"rw\", \"law\"]": "rw-law-1",
+    "[\"rw\", \"ministerial_order\"]": "rw-law-1",
+    "[\"rw\", \"ordinance\"]": "rw-law-1",
+    "[\"rw\", \"organic_law\"]": "rw-law-1",
+    "[\"rw\", \"practice_direction\"]": "rw-law-1",
+    "[\"rw\", \"presidential_order\"]": "rw-law-1",
+    "[\"rw\", \"prime_ministers_order\"]": "rw-law-1",
+    "[\"rw\", \"protocol\"]": "rw-treaty-1",
+    "[\"rw\", \"regulations\"]": "rw-law-1",
+    "[\"rw\", \"royal_decree\"]": "rw-law-1",
+    "[\"rw\", \"treaty\"]": "rw-treaty-1",
+    "[\"sn\", \"law\"]": "sn-loi-1",
+    "[\"za\", \"act\"]": "za-act-1"
+   }
+  },
+  "RW_INSTRUMENTS": [
+   "practice_direction",
+   "constitution",
+   "organic_law",
+   "law",
+   "decree_law",
+   "presidential_order",
+   "prime_ministers_order",
+   "ministerial_order",
+   "regulations",
+   "instructions",
+   "decree",
+   "ordinance",
+   "royal_decree"
+  ],
+  "RW_LAW": "rw-law-1",
+  "RW_TREATIES": [
+   "agreement",
+   "treaty",
+   "convention",
+   "protocol",
+   "charter"
+  ],
+  "RW_TREATY": "rw-treaty-1",
+  "SCHEDULE": {
+   "flags": 34,
+   "re": "^(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\\s+schedule|schedule(?:\\s+([ivxlc]+|\\d+))?)\\b(?!\\s+to\\s+the\\b)"
+  },
+  "SCHEDULES": {
+   "flags": 34,
+   "re": "^SCHEDULES\\s*$"
+  },
+  "SECTION": {
+   "flags": 32,
+   "re": "^(\\d{1,3}[A-Z]{0,2})\\.(?=\\s|$|[—–-])\\s*(?:[—–-]\\s*)?(?:(\\((\\d{1,3}[A-Z]?)\\))(?=\\s|$))?"
+  },
+  "SECTION_DEPTH": 0,
+  "SN_LAW": "sn-loi-1",
+  "SUBPARAGRAPH_DEPTH": 3,
+  "SUBSECTION": {
+   "flags": 32,
+   "re": "^\\((\\d{1,3}[A-Z]?)\\)(?=\\s|$)"
+  },
+  "SUBSECTION_DEPTH": 1,
+  "UNMATCHED_AT_LEAST": 3,
+  "UNMATCHED_SHARE": 0.1,
+  "ZA": {
+   "dataclass": "Drafting",
+   "fields": {
+    "bare_numbers": false,
+    "certificate": null,
+    "contents": {
+     "flags": 34,
+     "re": "^(?:contents\\s+of\\s+act|arrangement\\s+of\\s+sections|table\\s+of\\s+contents)\\b"
+    },
+    "contents_after_preamble": true,
+    "contents_end_on_repeat": false,
+    "decimal": false,
+    "definition": {
+     "flags": 32,
+     "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
+    },
+    "dotted_romans": false,
+    "enacting": null,
+    "front_until_contents": false,
+    "headings_above": true,
+    "lettered_parts": false,
+    "long_decimal_ends_contents": false,
+    "margin_words": false,
+    "notices": [
+     {
+      "flags": 34,
+      "re": "^please\\s+note\\s+that\\s+most\\s+acts\\b"
+     },
+     {
+      "flags": 34,
+      "re": "^government\\s+gazette$"
+     },
+     {
+      "flags": 34,
+      "re": "^general\\s+explanatory\\s+note\\b"
+     }
+    ],
+    "numbered_headings": false,
+    "part": {
+     "flags": 48,
+     "re": "^(?:PART|Part)\\s+([IVXLC]+|\\d+|[A-Z])\\b\\s*[—–:.-]?\\s*(.*)$"
+    },
+    "parts_in_chapters": true,
+    "preamble": {
+     "flags": 32,
+     "re": "^(?:ACT$|(?i:be\\s+it\\s+enacted)\\b)"
+    },
+    "quotations": false,
+    "reference": null,
+    "reference_any_unit": false,
+    "restarting": null,
+    "running_heads": false,
+    "schedule": {
+     "flags": 34,
+     "re": "^(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\\s+schedule|schedule(?:\\s+([ivxlc]+|\\d+))?)\\b(?!\\s+to\\s+the\\b)"
+    },
+    "schedule_titles_inline": false,
+    "schedules_after_close": false,
+    "section": {
+     "flags": 32,
+     "re": "^(\\d{1,3}[A-Z]{0,2})\\.(?=\\s|$|[—–-])\\s*(?:[—–-]\\s*)?(?:(\\((\\d{1,3}[A-Z]?)\\))(?=\\s|$))?"
+    },
+    "title": null,
+    "worded": null
+   }
+  },
+  "ZA_ACT": "za-act-1"
+ },
+ "profiles": {
+  "ao-lei-1": {
+   "dataclass": "ArticleStyle",
+   "fields": {
+    "alineas": false,
+    "annex": null,
+    "annex_articles": false,
+    "annex_title": null,
+    "annex_units": [
+     "heading"
+    ],
+    "editions": {
+     "dict": {
+      "\"pt\"": {
+       "dataclass": "Edition",
+       "fields": {
+        "divisions": [
+         [
+          "TÍTULO",
+          0,
+          "title",
+          "title"
+         ],
+         [
+          "CAPÍTULO",
+          1,
+          "chapter",
+          "chap"
+         ],
+         [
+          "SECÇÃO",
+          2,
+          "division",
+          "dvs"
+         ],
+         [
+          "SUBSECÇÃO",
+          3,
+          "division",
+          "subdvs"
+         ]
+        ],
+        "provision": "article",
+        "words": [
+         "ARTIGO",
+         "Artigo",
+         "Art."
+        ]
+       }
+      }
+     }
+    },
+    "family": "ao/law",
+    "next_act": null,
+    "ordinal_opens": false,
+    "paragraph": {
+     "flags": 32,
+     "re": "^(\\d{1,2})\\.(?=\\s)"
+    },
+    "quotations": false,
+    "rules_id": "ao-lei-1",
+    "running_head": null,
+    "signature": {
+     "flags": 34,
+     "re": "^vista\\s+e\\s+aprovada\\b"
+    },
+    "title": {
+     "flags": 34,
+     "re": "^lei\\s+n\\.?\\s*[º°o]"
+    },
+    "title_units": [
+     "heading"
+    ],
+    "unnumbered_divisions": false
+   }
+  },
+  "au-treaty-1": {
+   "dataclass": "ArticleStyle",
+   "fields": {
+    "alineas": false,
+    "annex": null,
+    "annex_articles": false,
+    "annex_title": null,
+    "annex_units": [
+     "heading"
+    ],
+    "editions": {
+     "dict": {
+      "\"en\"": {
+       "dataclass": "Edition",
+       "fields": {
+        "divisions": [
+         [
+          "PART",
+          0,
+          "part",
+          "part"
+         ],
+         [
+          "CHAPTER",
+          1,
+          "chapter",
+          "chap"
+         ],
+         [
+          "SECTION",
+          2,
+          "division",
+          "dvs"
+         ]
+        ],
+        "provision": "article",
+        "words": [
+         "ARTICLE",
+         "Article",
+         "Art."
+        ]
+       }
+      },
+      "\"fr\"": {
+       "dataclass": "Edition",
+       "fields": {
+        "divisions": [
+         [
+          "PARTIE",
+          0,
+          "part",
+          "part"
+         ],
+         [
+          "CHAPITRE",
+          1,
+          "chapter",
+          "chap"
+         ],
+         [
+          "SECTION",
+          2,
+          "division",
+          "dvs"
+         ]
+        ],
+        "provision": "article",
+        "words": [
+         "ARTICLE",
+         "Article",
+         "Art."
+        ]
+       }
+      },
+      "\"pt\"": {
+       "dataclass": "Edition",
+       "fields": {
+        "divisions": [
+         [
+          "PARTE",
+          0,
+          "part",
+          "part"
+         ],
+         [
+          "CAPÍTULO",
+          1,
+          "chapter",
+          "chap"
+         ],
+         [
+          "SECÇÃO",
+          2,
+          "division",
+          "dvs"
+         ]
+        ],
+        "provision": "article",
+        "words": [
+         "ARTIGO",
+         "Artigo",
+         "Art."
+        ]
+       }
+      }
+     }
+    },
+    "family": "aa-au/charter, protocol or convention",
+    "next_act": null,
+    "ordinal_opens": false,
+    "paragraph": {
+     "flags": 32,
+     "re": "^(\\d{1,2})\\.(?=\\s)"
+    },
+    "quotations": false,
+    "rules_id": "au-treaty-1",
+    "running_head": null,
+    "signature": {
+     "flags": 34,
+     "re": "^(?:adopted\\s+by\\b|done\\s+at\\b|in\\s+(?:witness|faith)\\s+whereof\\b|adopt[ée]e?\\s+par\\b|fait\\s+[àa]\\b|feito\\s+em\\b|adoptad[oa]\\s+(?:pel[ao]|em)\\b)"
+    },
+    "title": {
+     "flags": 34,
+     "re": "^(?:african\\s+charter\\b|protocol\\s+(?:to|on|relating)\\b|charte\\s+africaine\\b|protocole\\s+relatif\\b|carta\\s+africana\\b|protocolo\\s+relativo\\b|african\\s+union\\s+convention\\b|convention\\s+de\\s+l['’]\\s*union\\s+africaine\\b|conven[çc][ãa]o\\s+da\\s+uni[ãa]o\\s+africana\\b)"
+    },
+    "title_units": [
+     "heading"
+    ],
+    "unnumbered_divisions": false
+   }
+  },
+  "bf-loi-1": {
+   "dataclass": "ArticleStyle",
+   "fields": {
+    "alineas": true,
+    "annex": null,
+    "annex_articles": false,
+    "annex_title": null,
+    "annex_units": [
+     "heading"
+    ],
+    "editions": {
+     "dict": {
+      "\"fr\"": {
+       "dataclass": "Edition",
+       "fields": {
+        "divisions": [
+         [
+          "TITRE",
+          0,
+          "title",
+          "title"
+         ],
+         [
+          "CHAPITRE",
+          1,
+          "chapter",
+          "chap"
+         ],
+         [
+          "SECTION",
+          2,
+          "division",
+          "dvs"
+         ]
+        ],
+        "provision": "article",
+        "words": [
+         "ARTICLE",
+         "Article",
+         "Art."
+        ]
+       }
+      }
+     }
+    },
+    "family": "bf/law",
+    "next_act": null,
+    "ordinal_opens": false,
+    "paragraph": {
+     "flags": 32,
+     "re": "^(\\d{1,2})\\.(?=\\s)"
+    },
+    "quotations": false,
+    "rules_id": "bf-loi-1",
+    "running_head": null,
+    "signature": {
+     "flags": 34,
+     "re": "^ainsi\\s+fait\\s+et\\s+d[ée]lib[ée]r[ée]\\b"
+    },
+    "title": {
+     "flags": 34,
+     "re": "^loi\\s+n\\s*[°o]"
+    },
+    "title_units": [
+     "heading"
+    ],
+    "unnumbered_divisions": false
+   }
+  },
+  "ci-loi-1": {
+   "dataclass": "ArticleStyle",
+   "fields": {
+    "alineas": true,
+    "annex": null,
+    "annex_articles": false,
+    "annex_title": null,
+    "annex_units": [
+     "heading"
+    ],
+    "editions": {
+     "dict": {
+      "\"fr\"": {
+       "dataclass": "Edition",
+       "fields": {
+        "divisions": [
+         [
+          "TITRE",
+          0,
+          "title",
+          "title"
+         ],
+         [
+          "CHAPITRE",
+          1,
+          "chapter",
+          "chap"
+         ],
+         [
+          "SECTION",
+          2,
+          "division",
+          "dvs"
+         ]
+        ],
+        "provision": "article",
+        "words": [
+         "ARTICLE",
+         "Article",
+         "Art."
+        ]
+       }
+      }
+     }
+    },
+    "family": "ci/law",
+    "next_act": null,
+    "ordinal_opens": false,
+    "paragraph": {
+     "flags": 32,
+     "re": "^(\\d{1,2})\\.(?=\\s)"
+    },
+    "quotations": false,
+    "rules_id": "ci-loi-1",
+    "running_head": null,
+    "signature": {
+     "flags": 34,
+     "re": "^fait\\s+[àa]\\b"
+    },
+    "title": {
+     "flags": 34,
+     "re": "^loi\\s+n\\s*[°o]"
+    },
+    "title_units": [
+     "heading",
+     "paragraph"
+    ],
+    "unnumbered_divisions": false
+   }
+  },
+  "cm-law-1": {
+   "dataclass": "ArticleStyle",
+   "fields": {
+    "alineas": false,
+    "annex": null,
+    "annex_articles": false,
+    "annex_title": null,
+    "annex_units": [
+     "heading"
+    ],
+    "editions": {
+     "dict": {
+      "\"en\"": {
+       "dataclass": "Edition",
+       "fields": {
+        "divisions": [
+         [
+          "PART",
+          0,
+          "part",
+          "part"
+         ],
+         [
+          "CHAPTER",
+          1,
+          "chapter",
+          "chap"
+         ]
+        ],
+        "provision": "section",
+        "words": [
+         "SECTION"
+        ]
+       }
+      },
+      "\"fr\"": {
+       "dataclass": "Edition",
+       "fields": {
+        "divisions": [
+         [
+          "TITRE",
+          0,
+          "title",
+          "title"
+         ],
+         [
+          "CHAPITRE",
+          1,
+          "chapter",
+          "chap"
+         ],
+         [
+          "SECTION",
+          2,
+          "division",
+          "dvs"
+         ]
+        ],
+        "provision": "article",
+        "words": [
+         "ARTICLE",
+         "Article"
+        ]
+       }
+      }
+     }
+    },
+    "family": "cm/law",
+    "next_act": null,
+    "ordinal_opens": false,
+    "paragraph": {
+     "flags": 32,
+     "re": "^\\((\\d{1,2})\\)(?=\\s)"
+    },
+    "quotations": false,
+    "rules_id": "cm-law-1",
+    "running_head": {
+     "flags": 48,
+     "re": "^PR[ÉE]SIDENCE\\s+DE\\s+LA\\s+R[ÉE]PUBLIQUE\\s+PRESIDENCY\\s+OF\\s+THE\\s+REPUBLIC\\b.*$"
+    },
+    "signature": {
+     "flags": 34,
+     "re": "^yaound[ée]\\s*,?\\s+(?:le|the)\\b"
+    },
+    "title": {
+     "flags": 34,
+     "re": "^(?:law\\s+n|loi\\s+n\\s*[°o]|relating\\s+to\\b|relative\\s+[àa]\\b)"
+    },
+    "title_units": [
+     "heading"
+    ],
+    "unnumbered_divisions": false
+   }
+  },
+  "cv-lei-1": {
+   "dataclass": "ArticleStyle",
+   "fields": {
+    "alineas": false,
+    "annex": {
+     "flags": 50,
+     "re": "^(?:anexo(?:\\s+([IVXLC]{1,6}|\\d{1,2}|[ÚU]NICO))?|republica[çc][ãa]o)(?!\\w)\\s*[-–—:.]?\\s*(.*)$"
+    },
+    "annex_articles": true,
+    "annex_title": {
+     "flags": 34,
+     "re": "^lei\\s+n\\.?\\s*[º°o]"
+    },
+    "annex_units": [
+     "heading",
+     "paragraph"
+    ],
+    "editions": {
+     "dict": {
+      "\"pt\"": {
+       "dataclass": "Edition",
+       "fields": {
+        "divisions": [
+         [
+          "CAPÍTULO",
+          1,
+          "chapter",
+          "chap"
+         ],
+         [
+          "SECÇÃO",
+          2,
+          "division",
+          "dvs"
+         ],
+         [
+          "SUBSECÇÃO",
+          3,
+          "division",
+          "subdvs"
+         ]
+        ],
+        "provision": "article",
+        "words": [
+         "ARTIGO",
+         "Artigo",
+         "Art."
+        ]
+       }
+      }
+     }
+    },
+    "family": "cv/law",
+    "next_act": {
+     "flags": 34,
+     "re": "^(?:lei|decreto-lei)\\s+n\\.?\\s*[º°o]\\.?\\s*\\d{1,4}\\s*/+\\s*(?:[IVXLC]{1,6}\\s*/+\\s*)?\\d{4}$"
+    },
+    "ordinal_opens": true,
+    "paragraph": {
+     "flags": 32,
+     "re": "^(\\d{1,2})\\.(?=\\s)"
+    },
+    "quotations": true,
+    "rules_id": "cv-lei-1",
+    "running_head": null,
+    "signature": {
+     "flags": 34,
+     "re": "^aprovad[ao]\\s+em\\s+\\d{1,2}\\s+de\\b"
+    },
+    "title": {
+     "flags": 34,
+     "re": "^lei\\s+n\\.?\\s*[º°o]\\.?\\s*\\d{1,4}\\s*/+\\s*[IVXLC]{1,6}\\s*/+\\s*\\d{4}$"
+    },
+    "title_units": [
+     "heading"
+    ],
+    "unnumbered_divisions": true
+   }
+  },
+  "eac-act-1": {
+   "dataclass": "Drafting",
+   "fields": {
+    "bare_numbers": false,
+    "certificate": {
+     "flags": 34,
+     "re": "^I,?\\s+certify\\b"
+    },
+    "contents": {
+     "flags": 34,
+     "re": "^(?:arrange?ment\\s+of\\s+(?:sections|clauses|articles|paragraphs)|table\\s+of\\s+contents)\\b"
+    },
+    "contents_after_preamble": false,
+    "contents_end_on_repeat": false,
+    "decimal": false,
+    "definition": {
+     "flags": 32,
+     "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
+    },
+    "dotted_romans": false,
+    "enacting": null,
+    "front_until_contents": false,
+    "headings_above": false,
+    "lettered_parts": false,
+    "long_decimal_ends_contents": false,
+    "margin_words": false,
+    "notices": [
+     {
+      "flags": 34,
+      "re": "^explanatory\\s+memorandum\\b"
+     }
+    ],
+    "numbered_headings": false,
+    "part": {
+     "flags": 48,
+     "re": "^PART\\s+([IVXLC]+|\\d+|[A-Z])\\b\\s*[—–:.-]?\\s*(.*)$"
+    },
+    "parts_in_chapters": false,
+    "preamble": {
+     "flags": 34,
+     "re": "^(?:a\\s+bill\\b|an?\\s+act\\s+(?:of\\s+the\\s+community\\s+)?(?:to|for)\\b|(?:be\\s+it\\s+)?enacted\\b)"
+    },
+    "quotations": false,
+    "reference": {
+     "flags": 32,
+     "re": "^\\(ss?\\.\\s.*\\)$"
+    },
+    "reference_any_unit": false,
+    "restarting": null,
+    "running_heads": false,
+    "schedule": {
+     "flags": 34,
+     "re": "^(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\\s+schedule|schedule(?:\\s+([ivxlc]+|\\d+))?)\\b(?!\\s+to\\s+the\\b)"
+    },
+    "schedule_titles_inline": false,
+    "schedules_after_close": false,
+    "section": {
+     "flags": 32,
+     "re": "^(\\d{1,3}[A-Z]{0,2})\\.(?=\\s|$|[—–-])\\s*(?:[—–-]\\s*)?(?:(\\((\\d{1,3}[A-Z]?)\\))(?=\\s|$))?"
+    },
+    "title": {
+     "flags": 50,
+     "re": "^the\\s+.+\\bact(?:,?\\s+\\d{4})?$"
+    },
+    "worded": null
+   }
+  },
+  "ecowas-act-1": {
+   "dataclass": "ArticleStyle",
+   "fields": {
+    "alineas": false,
+    "annex": null,
+    "annex_articles": false,
+    "annex_title": null,
+    "annex_units": [
+     "heading"
+    ],
+    "editions": {
+     "dict": {
+      "\"en\"": {
+       "dataclass": "Edition",
+       "fields": {
+        "divisions": [
+         [
+          "PART",
+          0,
+          "part",
+          "part"
+         ],
+         [
+          "CHAPTER",
+          1,
+          "chapter",
+          "chap"
+         ]
+        ],
+        "provision": "article",
+        "words": [
+         "ARTICLE",
+         "Article",
+         "Art."
+        ]
+       }
+      }
+     }
+    },
+    "family": "aa-ecowas/supplementary_act",
+    "next_act": null,
+    "ordinal_opens": false,
+    "paragraph": {
+     "flags": 32,
+     "re": "^(\\d{1,2})\\.(?=\\s)"
+    },
+    "quotations": false,
+    "rules_id": "ecowas-act-1",
+    "running_head": {
+     "flags": 32,
+     "re": "^CEDEAO\\s+ECOWAS\\b\\s*"
+    },
+    "signature": {
+     "flags": 34,
+     "re": "^(?:in\\s+(?:faith|witness)\\s+whereof\\b|done\\s+at\\b|H\\.\\s?E\\.\\s)"
+    },
+    "title": {
+     "flags": 34,
+     "re": "^supplementary\\s+act\\b"
+    },
+    "title_units": [
+     "heading"
+    ],
+    "unnumbered_divisions": false
+   }
+  },
+  "ecowas-directive-1": {
+   "dataclass": "ArticleStyle",
+   "fields": {
+    "alineas": false,
+    "annex": null,
+    "annex_articles": false,
+    "annex_title": null,
+    "annex_units": [
+     "heading"
+    ],
+    "editions": {
+     "dict": {
+      "\"en\"": {
+       "dataclass": "Edition",
+       "fields": {
+        "divisions": [
+         [
+          "PART",
+          0,
+          "part",
+          "part"
+         ],
+         [
+          "CHAPTER",
+          1,
+          "chapter",
+          "chap"
+         ]
+        ],
+        "provision": "article",
+        "words": [
+         "ARTICLE",
+         "Article",
+         "Art."
+        ]
+       }
+      },
+      "\"pt\"": {
+       "dataclass": "Edition",
+       "fields": {
+        "divisions": [
+         [
+          "PARTE",
+          0,
+          "part",
+          "part"
+         ],
+         [
+          "CAPÍTULO",
+          1,
+          "chapter",
+          "chap"
+         ]
+        ],
+        "provision": "article",
+        "words": [
+         "ARTIGO",
+         "Artigo",
+         "Art."
+        ]
+       }
+      }
+     }
+    },
+    "family": "aa-ecowas/directive",
+    "next_act": null,
+    "ordinal_opens": false,
+    "paragraph": {
+     "flags": 32,
+     "re": "^(\\d{1,2})\\.(?=\\s)"
+    },
+    "quotations": false,
+    "rules_id": "ecowas-directive-1",
+    "running_head": {
+     "flags": 32,
+     "re": "^CEDEAO\\s+ECOWAS\\b\\s*"
+    },
+    "signature": {
+     "flags": 34,
+     "re": "^(?:in\\s+(?:faith|witness)\\s+whereof\\b|done\\s+(?:at|in)\\b|fait\\s+[àa]\\b|feito\\s+em\\b|[HS]\\.\\s?E\\.\\s)"
+    },
+    "title": {
+     "flags": 34,
+     "re": "^(?:directive|diretiva|directiva)\\s+c\\s*/\\s*dir\\b"
+    },
+    "title_units": [
+     "heading"
+    ],
+    "unnumbered_divisions": false
+   }
+  },
+  "ecowas-regulation-1": {
+   "dataclass": "ArticleStyle",
+   "fields": {
+    "alineas": false,
+    "annex": null,
+    "annex_articles": false,
+    "annex_title": null,
+    "annex_units": [
+     "heading"
+    ],
+    "editions": {
+     "dict": {
+      "\"en\"": {
+       "dataclass": "Edition",
+       "fields": {
+        "divisions": [
+         [
+          "PART",
+          0,
+          "part",
+          "part"
+         ],
+         [
+          "CHAPTER",
+          1,
+          "chapter",
+          "chap"
+         ]
+        ],
+        "provision": "article",
+        "words": [
+         "ARTICLE",
+         "Article",
+         "Art."
+        ]
+       }
+      },
+      "\"fr\"": {
+       "dataclass": "Edition",
+       "fields": {
+        "divisions": [
+         [
+          "PARTIE",
+          0,
+          "part",
+          "part"
+         ],
+         [
+          "CHAPITRE",
+          1,
+          "chapter",
+          "chap"
+         ]
+        ],
+        "provision": "article",
+        "words": [
+         "ARTICLE",
+         "Article",
+         "Art."
+        ]
+       }
+      }
+     }
+    },
+    "family": "aa-ecowas/regulation",
+    "next_act": null,
+    "ordinal_opens": false,
+    "paragraph": {
+     "flags": 32,
+     "re": "^(\\d{1,2})\\.(?=\\s)"
+    },
+    "quotations": false,
+    "rules_id": "ecowas-regulation-1",
+    "running_head": {
+     "flags": 32,
+     "re": "^CEDEAO\\s+ECOWAS\\b\\s*"
+    },
+    "signature": {
+     "flags": 34,
+     "re": "^(?:in\\s+(?:faith|witness)\\s+whereof\\b|done\\s+(?:at|in)\\b|fait\\s+[àa]\\b|feito\\s+em\\b|[HS]\\.\\s?E\\.\\s)"
+    },
+    "title": {
+     "flags": 34,
+     "re": "^(?:regulation|r[èe]glement)\\s+c\\s*/\\s*reg\\b"
+    },
+    "title_units": [
+     "heading"
+    ],
+    "unnumbered_divisions": false
+   }
+  },
+  "gh-act-1": {
+   "dataclass": "Drafting",
+   "fields": {
+    "bare_numbers": false,
+    "certificate": {
+     "flags": 34,
+     "re": "^date\\s+of\\s+gazette\\s+notification\\b"
+    },
+    "contents": {
+     "flags": 34,
+     "re": "^(?:arrange?ment\\s+of\\s+(?:sections|clauses|articles|paragraphs)|table\\s+of\\s+contents)\\b"
+    },
+    "contents_after_preamble": false,
+    "contents_end_on_repeat": false,
+    "decimal": false,
+    "definition": {
+     "flags": 32,
+     "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
+    },
+    "dotted_romans": false,
+    "enacting": {
+     "flags": 34,
+     "re": "^passed\\s+by\\s+parliament\\b"
+    },
+    "front_until_contents": false,
+    "headings_above": true,
+    "lettered_parts": false,
+    "long_decimal_ends_contents": false,
+    "margin_words": false,
+    "notices": [
+     {
+      "flags": 34,
+      "re": "^explanatory\\s+memorandum\\b"
+     }
+    ],
+    "numbered_headings": false,
+    "part": {
+     "flags": 48,
+     "re": "^PART\\s+([IVXLC]+|\\d+)\\b\\s*[—–:.-]?\\s*(.*)$"
+    },
+    "parts_in_chapters": false,
+    "preamble": {
+     "flags": 34,
+     "re": "^(?:a\\s+bill\\b|an?\\s+act\\s+(?:to|for)\\b|(?:be\\s+it\\s+)?enacted\\b)"
+    },
+    "quotations": false,
+    "reference": null,
+    "reference_any_unit": false,
+    "restarting": null,
+    "running_heads": false,
+    "schedule": {
+     "flags": 34,
+     "re": "^(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\\s+schedule|schedule(?:\\s+([ivxlc]+|\\d+))?)\\b(?!\\s+to\\s+the\\b)"
+    },
+    "schedule_titles_inline": false,
+    "schedules_after_close": false,
+    "section": {
+     "flags": 32,
+     "re": "^(\\d{1,3}[A-Z]{0,2})\\.(?=\\s|$|[—–-])\\s*(?:[—–-]\\s*)?(?:(\\((\\d{1,3}[A-Z]?)\\))(?=\\s|$))?"
+    },
+    "title": null,
+    "worded": {
+     "flags": 48,
+     "re": "^(?:Section|Regulation|Rule)\\s+(\\d{1,3}[A-Z]{0,2})\\s*[—–]\\s*(\\S.*)$"
+    }
+   }
+  },
+  "gh-decree-1": {
+   "dataclass": "Drafting",
+   "fields": {
+    "bare_numbers": false,
+    "certificate": {
+     "flags": 34,
+     "re": "^date\\s+of\\s+gazette\\s+notification\\b"
+    },
+    "contents": {
+     "flags": 34,
+     "re": "^(?:arrangement\\s+of\\s+(?:sections|clauses|articles|paragraphs|regulations|rules|orders)\\b|(?:arrangement|(?:table\\s+of\\s+)?contents)\\s*[.:]?$)"
+    },
+    "contents_after_preamble": false,
+    "contents_end_on_repeat": true,
+    "decimal": false,
+    "definition": {
+     "flags": 32,
+     "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
+    },
+    "dotted_romans": false,
+    "enacting": {
+     "flags": 34,
+     "re": "^(?:commencement(?:\\s+date)?\\s*[.:]?\\s*(?:\\[|\\(|\\d|in\\s+(?:the\\s+)?exercise\\b)|in\\s+(?:the\\s+)?exercise\\s+of\\b|whereas\\b|now\\s+therefore\\b)"
+    },
+    "front_until_contents": false,
+    "headings_above": true,
+    "lettered_parts": false,
+    "long_decimal_ends_contents": false,
+    "margin_words": false,
+    "notices": [
+     {
+      "flags": 34,
+      "re": "^explanatory\\s+memorandum\\b"
+     }
+    ],
+    "numbered_headings": true,
+    "part": {
+     "flags": 48,
+     "re": "^(?:PART|Part|ORDER|Order)\\s+([IVXLC]+|\\d+|ONE|TWO|THREE|FOUR|FIVE|SIX|SEVEN|EIGHT|NINE|TEN|ELEVEN|TWELVE|THIRTEEN|FOURTEEN|FIFTEEN)\\b(?!\\s+[a-z(])\\s*[—–:.-]?\\s*(.*)$"
+    },
+    "parts_in_chapters": false,
+    "preamble": {
+     "flags": 34,
+     "re": "^(?:commencement(?:\\s+date)?\\s*[.:]?\\s*(?:\\[|\\(|\\d|in\\s+(?:the\\s+)?exercise\\b)|in\\s+(?:the\\s+)?exercise\\s+of\\b|whereas\\b|now\\s+therefore\\b)"
+    },
+    "quotations": false,
+    "reference": {
+     "flags": 50,
+     "re": "^\\((?:regulations?|regs?\\.?|rules?|r\\.|paragraphs?|paras?\\.?|sections?|ss?\\.|orders?)\\s.{0,160}\\)\\.?$"
+    },
+    "reference_any_unit": true,
+    "restarting": {
+     "flags": 32,
+     "re": "^(?:ORDER|Order)\\s"
+    },
+    "running_heads": true,
+    "schedule": {
+     "flags": 34,
+     "re": "^(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\\s+(?:schedule|appendix|annex)|(?:schedule|appendix|annexure|annex)(?:\\s*[:.—–-]?\\s*([ivxlc]+|\\d+|(?-i:[A-Z]))(?!\\w))?)(?!\\w)(?!\\s+to\\s+the\\b)"
+    },
+    "schedule_titles_inline": false,
+    "schedules_after_close": false,
+    "section": {
+     "flags": 32,
+     "re": "^(?:(?:Regulation|Rule|Paragraph|Section|Article)\\s+(?=\\d{1,3}[A-Z]{0,2}\\s*[—–]))?(\\d{1,3}[A-Z]{0,2})(?:\\.(?=\\s|$|[—–-])|\\s*(?=[—–]))\\s*(?:[—–-]\\s*)?(?:(\\((\\d{1,3}[A-Z]?)\\))(?=\\s|$))?"
+    },
+    "title": null,
+    "worded": {
+     "flags": 48,
+     "re": "^(?:Section|Regulation|Rule)\\s+(\\d{1,3}[A-Z]{0,2})\\s*[—–]\\s*(\\S.*)$"
+    }
+   }
+  },
+  "gh-guidance-1": {
+   "dataclass": "Drafting",
+   "fields": {
+    "bare_numbers": false,
+    "certificate": {
+     "flags": 34,
+     "re": "^date\\s+of\\s+gazette\\s+notification\\b"
+    },
+    "contents": {
+     "flags": 34,
+     "re": "^(?:arrangement\\s+of\\s+(?:sections|clauses|articles|paragraphs|regulations|rules|orders)\\b|(?:arrangement|(?:table\\s+of\\s+)?contents)\\s*[.:]?$)"
+    },
+    "contents_after_preamble": false,
+    "contents_end_on_repeat": true,
+    "decimal": true,
+    "definition": {
+     "flags": 32,
+     "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
+    },
+    "dotted_romans": true,
+    "enacting": {
+     "flags": 34,
+     "re": "^(?:commencement(?:\\s+date)?\\s*[.:]?\\s*(?:\\[|\\(|\\d|in\\s+(?:the\\s+)?exercise\\b)|in\\s+(?:the\\s+)?exercise\\s+of\\b|whereas\\b|now\\s+therefore\\b)"
+    },
+    "front_until_contents": false,
+    "headings_above": true,
+    "lettered_parts": true,
+    "long_decimal_ends_contents": true,
+    "margin_words": false,
+    "notices": [
+     {
+      "flags": 34,
+      "re": "^explanatory\\s+memorandum\\b"
+     }
+    ],
+    "numbered_headings": true,
+    "part": {
+     "flags": 48,
+     "re": "^(?:PART|Part|ORDER|Order)\\s+([IVXLC]+|\\d+|ONE|TWO|THREE|FOUR|FIVE|SIX|SEVEN|EIGHT|NINE|TEN|ELEVEN|TWELVE|THIRTEEN|FOURTEEN|FIFTEEN)\\b(?!\\s+[a-z(])\\s*[—–:.-]?\\s*(.*)$"
+    },
+    "parts_in_chapters": false,
+    "preamble": {
+     "flags": 34,
+     "re": "^(?:commencement(?:\\s+date)?\\s*[.:]?\\s*(?:\\[|\\(|\\d|in\\s+(?:the\\s+)?exercise\\b)|in\\s+(?:the\\s+)?exercise\\s+of\\b|whereas\\b|now\\s+therefore\\b)"
+    },
+    "quotations": false,
+    "reference": {
+     "flags": 50,
+     "re": "^\\((?:regulations?|regs?\\.?|rules?|r\\.|paragraphs?|paras?\\.?|sections?|ss?\\.|orders?)\\s.{0,160}\\)\\.?$"
+    },
+    "reference_any_unit": true,
+    "restarting": {
+     "flags": 32,
+     "re": "^(?:ORDER|Order)\\s"
+    },
+    "running_heads": true,
+    "schedule": {
+     "flags": 34,
+     "re": "^(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\\s+(?:schedule|appendix|annex)|(?:schedule|appendix|annexure|annex)(?:\\s*[:.—–-]?\\s*([ivxlc]+|\\d+|(?-i:[A-Z]))(?!\\w))?)(?!\\w)(?!\\s+to\\s+the\\b)"
+    },
+    "schedule_titles_inline": false,
+    "schedules_after_close": false,
+    "section": {
+     "flags": 32,
+     "re": "^(?:(?:Regulation|Rule|Paragraph|Section|Article)\\s+(?=\\d{1,3}[A-Z]{0,2}\\s*[—–]))?(\\d{1,3}[A-Z]{0,2})(?:\\.(?=\\s|$|[—–-])|\\s*(?=[—–]))\\s*(?:[—–-]\\s*)?(?:(\\((\\d{1,3}[A-Z]?)\\))(?=\\s|$))?"
+    },
+    "title": null,
+    "worded": {
+     "flags": 48,
+     "re": "^(?:Section|Regulation|Rule)\\s+(\\d{1,3}[A-Z]{0,2})\\s*[—–]\\s*(\\S.*)$"
+    }
+   }
+  },
+  "gh-instrument-1": {
+   "dataclass": "Drafting",
+   "fields": {
+    "bare_numbers": false,
+    "certificate": {
+     "flags": 34,
+     "re": "^date\\s+of\\s+gazette\\s+notification\\b"
+    },
+    "contents": {
+     "flags": 34,
+     "re": "^(?:arrangement\\s+of\\s+(?:sections|clauses|articles|paragraphs|regulations|rules|orders)\\b|(?:arrangement|(?:table\\s+of\\s+)?contents)\\s*[.:]?$)"
+    },
+    "contents_after_preamble": false,
+    "contents_end_on_repeat": true,
+    "decimal": false,
+    "definition": {
+     "flags": 32,
+     "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
+    },
+    "dotted_romans": false,
+    "enacting": {
+     "flags": 34,
+     "re": "^(?:commencement(?:\\s+date)?\\s*[.:]?\\s*(?:\\[|\\(|\\d|in\\s+(?:the\\s+)?exercise\\b)|in\\s+(?:the\\s+)?exercise\\s+of\\b|whereas\\b|now\\s+therefore\\b)"
+    },
+    "front_until_contents": false,
+    "headings_above": true,
+    "lettered_parts": false,
+    "long_decimal_ends_contents": false,
+    "margin_words": false,
+    "notices": [
+     {
+      "flags": 34,
+      "re": "^explanatory\\s+memorandum\\b"
+     }
+    ],
+    "numbered_headings": true,
+    "part": {
+     "flags": 48,
+     "re": "^(?:PART|Part|ORDER|Order)\\s+([IVXLC]+|\\d+|ONE|TWO|THREE|FOUR|FIVE|SIX|SEVEN|EIGHT|NINE|TEN|ELEVEN|TWELVE|THIRTEEN|FOURTEEN|FIFTEEN)\\b(?!\\s+[a-z(])\\s*[—–:.-]?\\s*(.*)$"
+    },
+    "parts_in_chapters": false,
+    "preamble": {
+     "flags": 34,
+     "re": "^(?:commencement(?:\\s+date)?\\s*[.:]?\\s*(?:\\[|\\(|\\d|in\\s+(?:the\\s+)?exercise\\b)|in\\s+(?:the\\s+)?exercise\\s+of\\b|whereas\\b|now\\s+therefore\\b)"
+    },
+    "quotations": false,
+    "reference": {
+     "flags": 50,
+     "re": "^\\((?:regulations?|regs?\\.?|rules?|r\\.|paragraphs?|paras?\\.?|sections?|ss?\\.|orders?)\\s.{0,160}\\)\\.?$"
+    },
+    "reference_any_unit": true,
+    "restarting": {
+     "flags": 32,
+     "re": "^(?:ORDER|Order)\\s"
+    },
+    "running_heads": true,
+    "schedule": {
+     "flags": 34,
+     "re": "^(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\\s+(?:schedule|appendix|annex)|(?:schedule|appendix|annexure|annex)(?:\\s*[:.—–-]?\\s*([ivxlc]+|\\d+|(?-i:[A-Z]))(?!\\w))?)(?!\\w)(?!\\s+to\\s+the\\b)"
+    },
+    "schedule_titles_inline": false,
+    "schedules_after_close": false,
+    "section": {
+     "flags": 32,
+     "re": "^(?:(?:Regulation|Rule|Paragraph|Section|Article)\\s+(?=\\d{1,3}[A-Z]{0,2}\\s*[—–]))?(\\d{1,3}[A-Z]{0,2})(?:\\.(?=\\s|$|[—–-])|\\s*(?=[—–]))\\s*(?:[—–-]\\s*)?(?:(\\((\\d{1,3}[A-Z]?)\\))(?=\\s|$))?"
+    },
+    "title": null,
+    "worded": {
+     "flags": 48,
+     "re": "^(?:Section|Regulation|Rule)\\s+(\\d{1,3}[A-Z]{0,2})\\s*[—–]\\s*(\\S.*)$"
+    }
+   }
+  },
+  "ke-act-1": {
+   "dataclass": "Drafting",
+   "fields": {
+    "bare_numbers": false,
+    "certificate": {
+     "flags": 34,
+     "re": "^I,?\\s+certify\\b"
+    },
+    "contents": {
+     "flags": 34,
+     "re": "^(?:arrange?ment\\s+of\\s+(?:sections|clauses|articles|paragraphs)|table\\s+of\\s+contents)\\b"
+    },
+    "contents_after_preamble": false,
+    "contents_end_on_repeat": false,
+    "decimal": false,
+    "definition": {
+     "flags": 32,
+     "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
+    },
+    "dotted_romans": false,
+    "enacting": null,
+    "front_until_contents": false,
+    "headings_above": false,
+    "lettered_parts": false,
+    "long_decimal_ends_contents": false,
+    "margin_words": false,
+    "notices": [
+     {
+      "flags": 34,
+      "re": "^explanatory\\s+memorandum\\b"
+     }
+    ],
+    "numbered_headings": false,
+    "part": {
+     "flags": 48,
+     "re": "^PART\\s+([IVXLC]+|\\d+)\\b\\s*[—–:.-]?\\s*(.*)$"
+    },
+    "parts_in_chapters": false,
+    "preamble": {
+     "flags": 34,
+     "re": "^(?:a\\s+bill\\b|an?\\s+act\\s+(?:of\\s+parliament\\s+)?(?:to|for)\\b|(?:be\\s+it\\s+)?enacted\\b)"
+    },
+    "quotations": false,
+    "reference": null,
+    "reference_any_unit": false,
+    "restarting": null,
+    "running_heads": false,
+    "schedule": {
+     "flags": 34,
+     "re": "^(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\\s+schedule|schedule(?:\\s+([ivxlc]+|\\d+))?)\\b(?!\\s+to\\s+the\\b)"
+    },
+    "schedule_titles_inline": false,
+    "schedules_after_close": false,
+    "section": {
+     "flags": 32,
+     "re": "^(\\d{1,3}[A-Z]{0,2})\\.(?=\\s|$|[—–-])\\s*(?:[—–-]\\s*)?(?:(\\((\\d{1,3}[A-Z]?)\\))(?=\\s|$))?"
+    },
+    "title": {
+     "flags": 50,
+     "re": "^the\\s+.+\\bact(?:,?\\s+\\d{4})?$"
+    },
+    "worded": null
+   }
+  },
+  "mz-lei-1": {
+   "dataclass": "ArticleStyle",
+   "fields": {
+    "alineas": false,
+    "annex": {
+     "flags": 50,
+     "re": "^anexo(?:\\s+([IVXLC]{1,6}|\\d{1,2}|[ÚU]NICO))?(?!\\w)\\s*[-–—:.]?\\s*(.*)$"
+    },
+    "annex_articles": false,
+    "annex_title": null,
+    "annex_units": [
+     "heading"
+    ],
+    "editions": {
+     "dict": {
+      "\"pt\"": {
+       "dataclass": "Edition",
+       "fields": {
+        "divisions": [
+         [
+          "TÍTULO",
+          0,
+          "title",
+          "title"
+         ],
+         [
+          "CAPÍTULO",
+          1,
+          "chapter",
+          "chap"
+         ],
+         [
+          "SECÇÃO",
+          2,
+          "division",
+          "dvs"
+         ],
+         [
+          "SUBSECÇÃO",
+          3,
+          "division",
+          "subdvs"
+         ]
+        ],
+        "provision": "article",
+        "words": [
+         "ARTIGO",
+         "Artigo",
+         "Art."
+        ]
+       }
+      }
+     }
+    },
+    "family": "mz/law",
+    "next_act": null,
+    "ordinal_opens": false,
+    "paragraph": {
+     "flags": 32,
+     "re": "^(\\d{1,2})\\.(?=\\s)"
+    },
+    "quotations": false,
+    "rules_id": "mz-lei-1",
+    "running_head": null,
+    "signature": {
+     "flags": 34,
+     "re": "^aprovada\\s+pela\\s+assembleia\\s+da\\s+rep[úu]blica\\b"
+    },
+    "title": {
+     "flags": 34,
+     "re": "^lei\\s+n\\.?\\s*[º°o]\\s*\\d{1,3}/\\d{4}(?:$|\\s+de\\s+\\d)"
+    },
+    "title_units": [
+     "heading",
+     "paragraph"
+    ],
+    "unnumbered_divisions": false
+   }
+  },
+  "ng-colonial-1": {
+   "dataclass": "Drafting",
+   "fields": {
+    "bare_numbers": false,
+    "certificate": {
+     "flags": 50,
+     "re": "^(?:(?:made|issued|given|dated|signed|done)\\b(?:\\s+by\\b[^.]{0,80}?)?\\s+(?:at|this|the|on|in|under\\s+(?:my|our)\\s+hand)\\b(?!.*\\.{4})|explanatory\\s+note\\b)|^this\\s+printed\\s+impression\\s+has\\s+been\\s+carefully\\s+compared\\b"
+    },
+    "contents": {
+     "flags": 34,
+     "re": "^(?:arrangement\\s+of\\s+(?:sections|clauses|articles|paragraphs|regulations|rules|orders)\\b|(?:arrangement|(?:table\\s+of\\s+)?contents)\\s*[.:]?$)"
+    },
+    "contents_after_preamble": false,
+    "contents_end_on_repeat": true,
+    "decimal": true,
+    "definition": {
+     "flags": 32,
+     "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
+    },
+    "dotted_romans": false,
+    "enacting": null,
+    "front_until_contents": true,
+    "headings_above": false,
+    "lettered_parts": false,
+    "long_decimal_ends_contents": false,
+    "margin_words": true,
+    "notices": [
+     {
+      "flags": 34,
+      "re": "^(?:extraordinary\\s+)?unity\\s+and\\s+faith\\b"
+     },
+     {
+      "flags": 34,
+      "re": "^explanatory\\s+memorandum\\b"
+     }
+    ],
+    "numbered_headings": true,
+    "part": {
+     "flags": 48,
+     "re": "^(?:PART|Part|ORDER|Order)\\s+([IVXLC]+|\\d+)\\b(?!\\s+[a-z(])\\s*[—–:.-]*\\s*(.*)$"
+    },
+    "parts_in_chapters": false,
+    "preamble": {
+     "flags": 50,
+     "re": "^(?:(?:.{0,300}?\\s)?(?-i:A\\s+LAW\\s+TO|AN?\\s+ORDINANCE\\s+(?:TO|FOR)|AN\\s+ACT\\s+TO|A\\s+PROCLAMATION)\\b|(?:\\[[^\\]]{0,40}\\]\\s*)?(?:be\\s+it\\s+(?:therefore\\s+)?enacted\\b|enacted\\s+by\\s+the\\b|date\\s+of\\s+commencement\\b)|commencement(?:\\s+date)?\\s*[.:]?\\s*(?:\\[|\\(|\\d|in\\s+(?:the\\s+)?exercise\\b)|in\\s+(?:the\\s+)?exercise\\s+of\\b|whereas\\b|now\\s+therefore\\b)"
+    },
+    "quotations": true,
+    "reference": {
+     "flags": 50,
+     "re": "^\\((?:regulations?|regs?\\.?|rules?|r\\.|paragraphs?|paras?\\.?|sections?|ss?\\.|orders?)\\s.{0,160}\\)\\.?$"
+    },
+    "reference_any_unit": true,
+    "restarting": {
+     "flags": 32,
+     "re": "^(?:ORDER|Order)\\s"
+    },
+    "running_heads": true,
+    "schedule": {
+     "flags": 34,
+     "re": "^(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\\s+(?:schedule|appendix|annex)|(?:schedule|appendix|annexure|annex)(?:\\s*[:.—–-]?\\s*([ivxlc]+|\\d+|(?-i:[A-Z]))(?!\\w))?)(?!\\w)(?!\\s+to\\s+the\\b)"
+    },
+    "schedule_titles_inline": true,
+    "schedules_after_close": true,
+    "section": {
+     "flags": 32,
+     "re": "^(\\d{1,3}[A-Z]{0,2})\\.(?=\\s|$|[—–-])\\s*(?:[—–-]\\s*)?(?:(\\((\\d{1,3}[A-Z]?)\\))(?=\\s|$))?"
+    },
+    "title": {
+     "flags": 32,
+     "re": "^(?!(?:PART|CHAPTER|ORDER|ARRANGEMENT|SCHEDULE|TABLE)\\b|(?-i:A\\s+LAW\\s+TO|AN?\\s+ORDINANCE\\s+(?:TO|FOR)|AN\\s+ACT\\s+TO|A\\s+PROCLAMATION)\\b)[A-Z0-9][A-Z0-9 ,.'’()&/-]*\\s(?:REGULATIONS?|RULES|ORDER|BYE-?\\s?LAWS|LAW|ORDINANCE|PROCLAMATION|NOTICE)(?:,?\\s*\\d{4})?\\.?$"
+    },
+    "worded": null
+   }
+  },
+  "ng-federal-act-1": {
+   "dataclass": "Drafting",
+   "fields": {
+    "bare_numbers": true,
+    "certificate": {
+     "flags": 34,
+     "re": "^I,?\\s+certify\\b"
+    },
+    "contents": {
+     "flags": 34,
+     "re": "^(?:arrange?ment\\s+of\\s+(?:sections|clauses|articles|paragraphs)|table\\s+of\\s+contents)\\b"
+    },
+    "contents_after_preamble": false,
+    "contents_end_on_repeat": false,
+    "decimal": false,
+    "definition": {
+     "flags": 32,
+     "re": "^[“\\\"‘']([^”\\\"’']{1,120})[”\\\"’']\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means|includes|has|shall\\s+have|refers)\\b"
+    },
+    "dotted_romans": false,
+    "enacting": null,
+    "front_until_contents": false,
+    "headings_above": false,
+    "lettered_parts": false,
+    "long_decimal_ends_contents": false,
+    "margin_words": false,
+    "notices": [
+     {
+      "flags": 34,
+      "re": "^explanatory\\s+memorandum\\b"
+     }
+    ],
+    "numbered_headings": false,
+    "part": {
+     "flags": 48,
+     "re": "^PART\\s+([IVXLC]+|\\d+)\\b\\s*[—–:.-]?\\s*(.*)$"
+    },
+    "parts_in_chapters": false,
+    "preamble": {
+     "flags": 34,
+     "re": "^(?:a\\s+bill\\b|an?\\s+act\\s+(?:to|for)\\b|(?:be\\s+it\\s+)?enacted\\b|we\\s+the\\s+people\\b)"
+    },
+    "quotations": true,
+    "reference": null,
+    "reference_any_unit": false,
+    "restarting": null,
+    "running_heads": false,
+    "schedule": {
+     "flags": 34,
+     "re": "^(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\\s+schedule|schedule(?:\\s+([ivxlc]+|\\d+))?)\\b(?!\\s+to\\s+the\\b)"
+    },
+    "schedule_titles_inline": false,
+    "schedules_after_close": false,
+    "section": {
+     "flags": 32,
+     "re": "^(\\d{1,3}[A-Z]{0,2})\\.(?=\\s|$|[—–-])\\s*(?:[—–-]\\s*)?(?:(\\((\\d{1,3}[A-Z]?)\\))(?=\\s|$))?"
+    },
+    "title": null,
+    "worded": null
+   }
+  },
+  "ng-guidance-1": {
+   "dataclass": "Drafting",
+   "fields": {
+    "bare_numbers": false,
+    "certificate": {
+     "flags": 50,
+     "re": "^(?:(?:made|issued|given|dated|signed|done)\\b(?:\\s+by\\b[^.]{0,80}?)?\\s+(?:at|this|the|on|in|under\\s+(?:my|our)\\s+hand)\\b(?!.*\\.{4})|explanatory\\s+note\\b)"
+    },
+    "contents": {
+     "flags": 34,
+     "re": "^(?:arrangement\\s+of\\s+(?:sections|clauses|articles|paragraphs|regulations|rules|orders)\\b|(?:arrangement|(?:table\\s+of\\s+)?contents)\\s*[.:]?$)"
+    },
+    "contents_after_preamble": false,
+    "contents_end_on_repeat": true,
+    "decimal": true,
+    "definition": {
+     "flags": 32,
+     "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
+    },
+    "dotted_romans": false,
+    "enacting": null,
+    "front_until_contents": true,
+    "headings_above": false,
+    "lettered_parts": false,
+    "long_decimal_ends_contents": false,
+    "margin_words": true,
+    "notices": [
+     {
+      "flags": 34,
+      "re": "^(?:extraordinary\\s+)?unity\\s+and\\s+faith\\b"
+     },
+     {
+      "flags": 34,
+      "re": "^explanatory\\s+memorandum\\b"
+     }
+    ],
+    "numbered_headings": true,
+    "part": {
+     "flags": 48,
+     "re": "^(?:PART|Part|ORDER|Order)\\s+([IVXLC]+|\\d+)\\b(?!\\s+[a-z(])\\s*[—–:.-]?\\s*(.*)$"
+    },
+    "parts_in_chapters": false,
+    "preamble": {
+     "flags": 34,
+     "re": "^(?:commencement(?:\\s+date)?\\s*[.:]?\\s*(?:\\[|\\(|\\d|in\\s+(?:the\\s+)?exercise\\b)|in\\s+(?:the\\s+)?exercise\\s+of\\b|whereas\\b|now\\s+therefore\\b)"
+    },
+    "quotations": false,
+    "reference": {
+     "flags": 50,
+     "re": "^\\((?:regulations?|regs?\\.?|rules?|r\\.|paragraphs?|paras?\\.?|sections?|ss?\\.|orders?)\\s.{0,160}\\)\\.?$"
+    },
+    "reference_any_unit": true,
+    "restarting": {
+     "flags": 32,
+     "re": "^(?:ORDER|Order)\\s"
+    },
+    "running_heads": true,
+    "schedule": {
+     "flags": 34,
+     "re": "^(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\\s+(?:schedule|appendix|annex)|(?:schedule|appendix|annexure|annex)(?:\\s*[:.—–-]?\\s*([ivxlc]+|\\d+|(?-i:[A-Z]))(?!\\w))?)(?!\\w)(?!\\s+to\\s+the\\b)"
+    },
+    "schedule_titles_inline": true,
+    "schedules_after_close": true,
+    "section": {
+     "flags": 32,
+     "re": "^(\\d{1,3}[A-Z]{0,2})\\.(?=\\s|$|[—–-])\\s*(?:[—–-]\\s*)?(?:(\\((\\d{1,3}[A-Z]?)\\))(?=\\s|$))?"
+    },
+    "title": {
+     "flags": 32,
+     "re": "^(?!(?:PART|CHAPTER|ORDER|ARRANGEMENT|SCHEDULE|TABLE)\\b)(?:[A-Z0-9][A-Z0-9 ,.'’()&/-]*\\s(?:REGULATIONS?|RULES|ORDER|DIRECTIONS?|GUIDELINES?)(?:,?\\s*\\d{4})?\\.?|(?:REGULATIONS?|RULES|GUIDELINES?|DIRECTIONS?)\\s(?:ON|FOR|OF)\\s[A-Z0-9 ,.'’()&/-]+)$"
+    },
+    "worded": null
+   }
+  },
+  "ng-subsidiary-1": {
+   "dataclass": "Drafting",
+   "fields": {
+    "bare_numbers": false,
+    "certificate": {
+     "flags": 50,
+     "re": "^(?:(?:made|issued|given|dated|signed|done)\\b(?:\\s+by\\b[^.]{0,80}?)?\\s+(?:at|this|the|on|in|under\\s+(?:my|our)\\s+hand)\\b(?!.*\\.{4})|explanatory\\s+note\\b)"
+    },
+    "contents": {
+     "flags": 34,
+     "re": "^(?:arrangement\\s+of\\s+(?:sections|clauses|articles|paragraphs|regulations|rules|orders)\\b|(?:arrangement|(?:table\\s+of\\s+)?contents)\\s*[.:]?$)"
+    },
+    "contents_after_preamble": false,
+    "contents_end_on_repeat": true,
+    "decimal": true,
+    "definition": {
+     "flags": 32,
+     "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
+    },
+    "dotted_romans": false,
+    "enacting": null,
+    "front_until_contents": true,
+    "headings_above": false,
+    "lettered_parts": false,
+    "long_decimal_ends_contents": false,
+    "margin_words": true,
+    "notices": [
+     {
+      "flags": 34,
+      "re": "^(?:extraordinary\\s+)?unity\\s+and\\s+faith\\b"
+     },
+     {
+      "flags": 34,
+      "re": "^explanatory\\s+memorandum\\b"
+     }
+    ],
+    "numbered_headings": true,
+    "part": {
+     "flags": 48,
+     "re": "^(?:PART|Part|ORDER|Order)\\s+([IVXLC]+|\\d+)\\b(?!\\s+[a-z(])\\s*[—–:.-]?\\s*(.*)$"
+    },
+    "parts_in_chapters": false,
+    "preamble": {
+     "flags": 34,
+     "re": "^(?:commencement(?:\\s+date)?\\s*[.:]?\\s*(?:\\[|\\(|\\d|in\\s+(?:the\\s+)?exercise\\b)|in\\s+(?:the\\s+)?exercise\\s+of\\b|whereas\\b|now\\s+therefore\\b)"
+    },
+    "quotations": false,
+    "reference": {
+     "flags": 50,
+     "re": "^\\((?:regulations?|regs?\\.?|rules?|r\\.|paragraphs?|paras?\\.?|sections?|ss?\\.|orders?)\\s.{0,160}\\)\\.?$"
+    },
+    "reference_any_unit": true,
+    "restarting": {
+     "flags": 32,
+     "re": "^(?:ORDER|Order)\\s"
+    },
+    "running_heads": true,
+    "schedule": {
+     "flags": 34,
+     "re": "^(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\\s+(?:schedule|appendix|annex)|(?:schedule|appendix|annexure|annex)(?:\\s*[:.—–-]?\\s*([ivxlc]+|\\d+|(?-i:[A-Z]))(?!\\w))?)(?!\\w)(?!\\s+to\\s+the\\b)"
+    },
+    "schedule_titles_inline": true,
+    "schedules_after_close": true,
+    "section": {
+     "flags": 32,
+     "re": "^(\\d{1,3}[A-Z]{0,2})\\.(?=\\s|$|[—–-])\\s*(?:[—–-]\\s*)?(?:(\\((\\d{1,3}[A-Z]?)\\))(?=\\s|$))?"
+    },
+    "title": {
+     "flags": 32,
+     "re": "^(?!(?:PART|CHAPTER|ORDER|ARRANGEMENT|SCHEDULE|TABLE)\\b)(?:[A-Z0-9][A-Z0-9 ,.'’()&/-]*\\s(?:REGULATIONS?|RULES|ORDER|DIRECTIONS?|GUIDELINES?)(?:,?\\s*\\d{4})?\\.?|(?:REGULATIONS?|RULES|GUIDELINES?|DIRECTIONS?)\\s(?:ON|FOR|OF)\\s[A-Z0-9 ,.'’()&/-]+)$"
+    },
+    "worded": null
+   }
+  },
+  "sn-loi-1": {
+   "dataclass": "ArticleStyle",
+   "fields": {
+    "alineas": true,
+    "annex": null,
+    "annex_articles": false,
+    "annex_title": null,
+    "annex_units": [
+     "heading"
+    ],
+    "editions": {
+     "dict": {
+      "\"fr\"": {
+       "dataclass": "Edition",
+       "fields": {
+        "divisions": [
+         [
+          "TITRE",
+          0,
+          "title",
+          "title"
+         ],
+         [
+          "CHAPITRE",
+          1,
+          "chapter",
+          "chap"
+         ],
+         [
+          "SECTION",
+          2,
+          "division",
+          "dvs"
+         ]
+        ],
+        "provision": "article",
+        "words": [
+         "ARTICLE",
+         "Article",
+         "Art."
+        ]
+       }
+      }
+     }
+    },
+    "family": "sn/law",
+    "next_act": null,
+    "ordinal_opens": false,
+    "paragraph": {
+     "flags": 32,
+     "re": "^(\\d{1,2})\\.(?=\\s)"
+    },
+    "quotations": false,
+    "rules_id": "sn-loi-1",
+    "running_head": null,
+    "signature": {
+     "flags": 34,
+     "re": "^(?:la\\s+pr[ée]sente\\s+loi\\s+sera\\s+ex[ée]cut[ée]e\\s+comme\\s+loi\\s+de\\s+l|fait\\s+[àa]\\s)"
+    },
+    "title": {
+     "flags": 34,
+     "re": "^loi\\s+n\\s*[°o]"
+    },
+    "title_units": [
+     "heading"
+    ],
+    "unnumbered_divisions": false
+   }
+  },
+  "za-act-1": {
+   "dataclass": "Drafting",
+   "fields": {
+    "bare_numbers": false,
+    "certificate": null,
+    "contents": {
+     "flags": 34,
+     "re": "^(?:contents\\s+of\\s+act|arrangement\\s+of\\s+sections|table\\s+of\\s+contents)\\b"
+    },
+    "contents_after_preamble": true,
+    "contents_end_on_repeat": false,
+    "decimal": false,
+    "definition": {
+     "flags": 32,
+     "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
+    },
+    "dotted_romans": false,
+    "enacting": null,
+    "front_until_contents": false,
+    "headings_above": true,
+    "lettered_parts": false,
+    "long_decimal_ends_contents": false,
+    "margin_words": false,
+    "notices": [
+     {
+      "flags": 34,
+      "re": "^please\\s+note\\s+that\\s+most\\s+acts\\b"
+     },
+     {
+      "flags": 34,
+      "re": "^government\\s+gazette$"
+     },
+     {
+      "flags": 34,
+      "re": "^general\\s+explanatory\\s+note\\b"
+     }
+    ],
+    "numbered_headings": false,
+    "part": {
+     "flags": 48,
+     "re": "^(?:PART|Part)\\s+([IVXLC]+|\\d+|[A-Z])\\b\\s*[—–:.-]?\\s*(.*)$"
+    },
+    "parts_in_chapters": true,
+    "preamble": {
+     "flags": 32,
+     "re": "^(?:ACT$|(?i:be\\s+it\\s+enacted)\\b)"
+    },
+    "quotations": false,
+    "reference": null,
+    "reference_any_unit": false,
+    "restarting": null,
+    "running_heads": false,
+    "schedule": {
+     "flags": 34,
+     "re": "^(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\\s+schedule|schedule(?:\\s+([ivxlc]+|\\d+))?)\\b(?!\\s+to\\s+the\\b)"
+    },
+    "schedule_titles_inline": false,
+    "schedules_after_close": false,
+    "section": {
+     "flags": 32,
+     "re": "^(\\d{1,3}[A-Z]{0,2})\\.(?=\\s|$|[—–-])\\s*(?:[—–-]\\s*)?(?:(\\((\\d{1,3}[A-Z]?)\\))(?=\\s|$))?"
+    },
+    "title": null,
+    "worded": null
+   }
+  }
+ }
+}
