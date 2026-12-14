@@ -315,3 +315,173 @@ def test_the_sections_a_schedule_serves_under_the_schedules_heading_are_not_outs
     assert span(text, by_locator(result)["sch_1"]).startswith("FIRST SCHEDULE")
     _, result = build(pages, rules=structure.NG_FEDERAL_ACT)
     assert "outside_schedule" in codes(result)
+
+
+# --- Uganda's statutory instruments, regulations and rules (ug-instrument-1), calibrated on the 154 texts of
+# these kinds in collections-2026-12-12-new_ug on 2026-12-14 ---------------------------------------------------
+
+# An instrument as the Statutory Instruments Supplement prints it: the supplement's masthead, its number and
+# title, the arrangement of regulations (one number restored twice by the reading, "SCHEDULES." over the schedules
+# listed), the title printed again in mixed case over "(Under section …)" and "IN EXERCISE of …", the regulations,
+# the schedules (a form's blank lines among them), the Minister's name and office, and the cross references.
+SI_COVER = [
+    para("STATUTORY INSTRUMENTS SUPPLEMENT No. 9 3rd March, 2026."),
+    para("STATUTORY INSTRUMENTS SUPPLEMENT to The Uganda Gazette No. 12, Volume CXIX, dated 3rd March, 2026. Printed by UPPC, Entebbe, by Order of the Government."),
+    head("S T A T U T O R Y I N S T R U M E N T S"),
+    para("2026 No. 14."),
+    head("THE ZORBEL FUND (QUIBBLE) REGULATIONS, 2026."),
+]  # fmt: skip
+SI_ARRANGEMENT = [
+    para("Regulation"),
+    item("1. Title."),
+    item("2. Interpretation."),
+    item("3. Fees."),
+    item("4. Late fees."),
+    item("4. Waiver of late fees."),
+    item("5. Revocation."),
+    head("SCHEDULES."),
+    item("FIRST SCHEDULE—Currency point."),
+    item("SECOND SCHEDULE—Form."),
+]
+SI_BODY = [
+    [
+        para("STATUTORY INSTRUMENTS"),
+        para("2026 No. 14."),
+        head("The Zorbel Fund (Quibble) Regulations, 2026."),
+        para("(Under section 40 of the Zorbel Fund Act, 2026, Act 3 of 2026)"),
+        para("IN EXERCISE of the powers conferred upon the Minister by section 40 of the Zorbel Fund Act, 2026, these Regulations are made this 1st day of March, 2026."),
+        head("1. Title."),
+        para("These Regulations may be cited as the Zorbel Fund (Quibble) Regulations, 2026."),
+        head("2. Interpretation."),
+        para("In these Regulations, “board” means the board of the zorbel fund."),
+        head("3. Fees."),
+        para("(1) The board may charge the fees in the First Schedule."),
+        para("(2) A fee is payable on filing."),
+        head("4. Late fees."),
+        para("A late filing attracts a late fee of one currency point."),
+        head("5. Waiver of late fees."),
+        para("The board may waive a late fee."),
+        head("6. Revocation."),
+        para("The Zorbel Fund (Fees) Regulations, 2019 are revoked."),
+    ],
+    [
+        head("SCHEDULES."),
+        head("FIRST SCHEDULE"),
+        para("Regulation 3"),
+        para("CURRENCY POINT"),
+        para("A currency point is twenty thousand shillings."),
+        head("SECOND SCHEDULE"),
+        para("FORM 1"),
+        para("Signed by the Registrar of the zorbel fund"),
+        para("Dated this ............ day of ............, 20......"),
+        para("HON. ZEBULON QUARTZ, Minister of Zorbel Affairs."),
+        para("Cross References"),
+        para("Zorbel Fund Act, 2026, Act 3 of 2026."),
+    ],
+]  # fmt: skip
+SI_HEADED = [SI_COVER + [head("ARRANGEMENT OF REGULATIONS.")] + SI_ARRANGEMENT, *SI_BODY]
+# The same instrument where the reading lost the arrangement's heading.
+SI_UNHEADED = [SI_COVER + SI_ARRANGEMENT, *SI_BODY]
+
+
+def check_instrument(text, result):
+    nodes = by_locator(result)
+    targets = [n.target for n in kinds(result, "contents_entry")]
+    # The number restored twice stays an entry; "SCHEDULES." is no schedule S.
+    assert targets == ["sec_1", "sec_2", "sec_3", "sec_4", "sec_4", "sec_5", "sch_1", "sch_2"]
+    assert span(text, nodes["preamble"]).startswith("(Under section 40")
+    assert "IN EXERCISE of the powers" in span(text, nodes["preamble"])
+    assert [n.locator for n in kinds(result, "section")] == [f"sec_{n}" for n in range(1, 7)]
+    assert [n.locator for n in kinds(result, "schedule")] == ["sch_1", "sch_2"]
+    # A form's "Signed by …" and "Dated this …" are the schedule's; the Minister's line closes the text.
+    assert "Dated this" in span(text, nodes["sch_2"])
+    notices = [span(text, node) for node in kinds(result, "notice")]
+    assert notices[0].startswith("STATUTORY INSTRUMENTS SUPPLEMENT No. 9")
+    assert notices[1].startswith("STATUTORY INSTRUMENTS SUPPLEMENT to The Uganda Gazette")
+    assert notices[-2] == "HON. ZEBULON QUARTZ, Minister of Zorbel Affairs."
+    assert notices[-1].startswith("Cross References")
+    assert not codes(result)
+    spans_nest(text, result)
+
+
+def test_an_instrument_from_the_statutory_instruments_supplement():
+    check_instrument(*build(SI_HEADED, rules=structure.UG_INSTRUMENT))
+
+
+def test_an_arrangement_whose_heading_the_reading_lost_is_still_the_contents():
+    text, result = build(SI_UNHEADED, rules=structure.UG_INSTRUMENT)
+    check_instrument(text, result)
+    assert span(text, by_locator(result)["contents"]).startswith("Regulation")
+
+
+def test_under_the_nigerian_rules_the_same_instrument_reads_as_before():
+    # Defaults unchanged: the repeated number ends the contents, "SCHEDULES." is schedule S, the masthead and the
+    # Minister's line are text, and the form's "Signed by …" closes the text.
+    text, result = build(SI_HEADED, rules=structure.NG_SUBSIDIARY)
+    nodes = by_locator(result)
+    assert [n.target for n in kinds(result, "contents_entry")] == ["sec_1", "sec_2", "sec_3", "sec_4"]
+    assert "sch_S" in nodes
+    assert span(text, kinds(result, "notice")[0]).startswith("Signed by the Registrar")
+    # Without its heading, the arrangement is read as the body.
+    _, result = build(SI_UNHEADED, rules=structure.NG_SUBSIDIARY)
+    assert not kinds(result, "contents_entry")
+    assert "repeated_locator" in codes(result)
+
+
+def test_a_title_printed_once_with_numbered_lines_under_it_opens_no_contents():
+    # Only a title printed again after short numbered lines makes them the contents: here the regulations follow
+    # the title directly.
+    pages = [SI_COVER + SI_BODY[0][3:]]
+    text, result = build(pages, rules=structure.UG_INSTRUMENT)
+    assert not kinds(result, "contents")
+    assert [n.locator for n in kinds(result, "section")] == [f"sec_{n}" for n in range(1, 7)]
+
+
+# An amending instrument: the schedule it substitutes, quoted from the introducing line.
+SI_AMENDING = [
+    [
+        head("THE ZORBEL FUND (QUIBBLE) (AMENDMENT) REGULATIONS, 2026."),
+        para("(Under section 40 of the Zorbel Fund Act, 2026, Act 3 of 2026)"),
+        para("IN EXERCISE of the powers conferred upon the Minister by section 40 of the Zorbel Fund Act, 2026, these Regulations are made this 9th day of June, 2026."),
+        head("1. Title."),
+        para("These Regulations may be cited as the Zorbel Fund (Quibble) (Amendment) Regulations, 2026."),
+        head("2. Substitution of First Schedule."),
+        para("The Zorbel Fund (Quibble) Regulations, 2026 are amended by substituting for the First Schedule the following—"),
+        para("“FIRST SCHEDULE"),
+        para("Regulation 3"),
+        para("1. A currency point is thirty thousand shillings."),
+        para("2. The board may round a fee to the nearest currency point.”"),
+        para("HON. ZEBULON QUARTZ, Minister of Zorbel Affairs."),
+    ],
+]  # fmt: skip
+
+
+def test_an_amending_instruments_substituted_schedule_is_quoted():
+    text, result = build(SI_AMENDING, rules=structure.UG_INSTRUMENT)
+    nodes = by_locator(result)
+    assert [n.locator for n in kinds(result, "section")] == ["sec_1", "sec_2"]
+    assert not kinds(result, "schedule")
+    quotation = kinds(result, "quotation")[0]
+    assert span(text, quotation).startswith("“FIRST SCHEDULE")
+    assert "nearest currency point" in span(text, nodes["sec_2"])
+    spans_nest(text, result)
+
+
+def test_an_instrument_that_prints_regulations_and_has_none_read_is_an_error():
+    _, result = build(
+        [SI_COVER + [head("ARRANGEMENT OF REGULATIONS.")] + SI_ARRANGEMENT], rules=structure.UG_INSTRUMENT
+    )
+    assert "provisions_missing" in codes(result)
+
+
+def test_an_instrument_in_another_language_is_refused_whole():
+    _, result = build(SI_HEADED, rules=structure.UG_INSTRUMENT, language="sw")
+    assert codes(result) == [structure.NO_RULES]
+
+
+def test_ugandas_instruments_have_these_rules_and_are_guarded():
+    for kind in ("regulation", "statutory_instrument", "rules"):
+        assert structure.RULES[("ug", kind)] == structure.UG_INSTRUMENT
+    assert structure.UG_INSTRUMENT in structure.GUARDED
+    # Nigeria's instruments keep theirs.
+    assert structure.RULES[("ng", "regulation")] == structure.NG_SUBSIDIARY

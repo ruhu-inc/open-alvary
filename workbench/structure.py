@@ -26,6 +26,13 @@ structure rules for the document's jurisdiction and type (RULES):
                      headed by the sections they serve ("Schedule. s. 2."), quotations, running heads,
                      the printer's certificate a notice, and an amending Act of one unnumbered section;
                      a text without sections is an error, and English only
+  ug-instrument-1    Ugandan statutory instruments, regulations and rules: Nigeria's instruments, with the
+                     Statutory Instruments Supplement's masthead and the Library's stamp as notices, the
+                     arrangement of regulations ended by the title printed again (in any case) and read
+                     where the reading lost its heading, a number restored twice in it read as an entry,
+                     "(Under section …)" opening the preamble, "SCHEDULES." over the schedules, quotations,
+                     the signer's "NAME, Minister of …" closing the text and "Cross References" after it;
+                     a text without sections is an error, and English only
   gh-act-1           Ghanaian Acts: unnumbered group headings, a section's heading printed above it,
                      and the first group heading after "PASSED by Parliament …" opening the body
   gh-instrument-1    Ghana's legislative, constitutional and executive instruments, regulations, rules
@@ -149,6 +156,10 @@ KE_ACT = "ke-act-1"
 ZA_ACT = "za-act-1"
 GH_ACT = "gh-act-1"
 UG_ACT = "ug-act-1"
+UG_INSTRUMENT = "ug-instrument-1"
+# Uganda's instruments made under an Act, calibrated on the 154 texts of these kinds in
+# collections-2026-12-12-new_ug on 2026-12-14 (one more, on the triage list, is left out).
+UG_INSTRUMENT_TYPES = ("regulation", "statutory_instrument", "rules")
 GH_INSTRUMENT = "gh-instrument-1"
 GH_DECREE = "gh-decree-1"
 GH_GUIDANCE = "gh-guidance-1"
@@ -222,6 +233,7 @@ RULES = {
     ("gh", "act"): GH_ACT,
     ("ug", "act"): UG_ACT,
     ("ug", "constitutional_amendment"): UG_ACT,
+    **{("ug", kind): UG_INSTRUMENT for kind in UG_INSTRUMENT_TYPES},
     ("gh", "decree"): GH_DECREE,
     **{("gh", kind): GH_INSTRUMENT for kind in GH_INSTRUMENT_TYPES},
     **{("gh", kind): GH_GUIDANCE for kind in GH_GUIDANCE_TYPES},
@@ -372,9 +384,21 @@ class Drafting:
     restarting: re.Pattern | None = None
     # The contents end where the text prints again a provision, part or chapter they list.
     contents_end_on_repeat: bool = False
+    # Where they end so, a line repeating the number of a section among the last this many entries is the next
+    # entry, not the body: the reading restored a number twice ("49. Investment in …", "49. Investment in warrants
+    # …", "38. 39. 40. Key features statement"), and the body opens with one of the first entries listed, never
+    # these (Uganda's instruments). A repeat of one of the first three entries always ends them. 0: any repeat.
+    recent_repeat_continues: int = 0
+    # Contents whose heading the reading lost: where the title is printed twice and the lines between are short
+    # numbered entries, with no contents heading or enabling words among them, those lines are the contents
+    # (Uganda's instruments print the arrangement under the title, then the title again over the preamble).
+    unheaded_contents: bool = False
     # A schedule named after the closing words is the instrument's own (an order's appendices after its
     # date), not the notice they open.
     schedules_after_close: bool = False
+    # The heading over all the schedules, before the first one's name: today's SCHEDULES, or Uganda's
+    # "SCHEDULES." with its full stop.
+    schedules_heading: re.Pattern = SCHEDULES
     # A schedule's line of the provisions it serves is read in any unit, not only a heading or a centred
     # line ("(Regulation 8)").
     reference_any_unit: bool = False
@@ -672,6 +696,50 @@ NG_INSTRUMENT = Drafting(
     margin_words=True,
     schedule_titles_inline=True,
 )
+# Uganda's statutory instruments (ug-instrument-1). The title is printed above the arrangement and again over the
+# preamble, in capitals or not: "THE … REGULATIONS, 2003." then "The … Regulations, 2003."
+UG_INSTRUMENT_TITLE = re.compile(
+    r"^the\s+.{3,240}?\b(?:regulations?|rules|order)(?:,?\s*\(?\d{4}\)?)?\.?$", re.I | re.S
+)
+# The powers it is made under, before "IN EXERCISE of …": "(Under section 151 of the Insurance Act, 2017, …)",
+# "(Made under sections 96(1) and 96A of …)".
+UG_INSTRUMENT_PREAMBLE = re.compile(
+    INSTRUMENT_PREAMBLE.pattern
+    + r"|^\((?:made\s+)?under\s+(?:the\s+)?(?:sections?|regulations?|ss?\.|paragraph|article|the\b)",
+    re.I,
+)
+# "SCHEDULES." over the schedules, and a schedule's name that is never "SCHEDULES" (read as Schedule S).
+UG_SCHEDULES = re.compile(r"^SCHEDULES\s*[.:]?\s*$", re.I)
+UG_INSTRUMENT_SCHEDULE = re.compile(r"^(?!schedules\b)" + INSTRUMENT_SCHEDULE.pattern[1:], re.I)
+# The signer's name and office, which close the text: "TWAHA KAAWAASE KIGONGO, Chairperson, Capital Markets
+# Authority", "HON. MATIA KASAIJA, Minister of Finance, …", "E. TUMUSIIME-MUTEBILE, Governor, Bank of Uganda."
+# Uganda's instruments print no "Made at …"; "Dated this …" and "Signed …" are a form's blanks.
+UG_SIGNER = re.compile(
+    r"^(?:HON\.?\s+|DR\.?\s+|PROF(?:ESSOR)?\.?\s+|ENG\.?\s+)?(?-i:[A-Z][A-Z.'’ -]{2,70}?),\s*(?:Hon\.\s*)?"
+    r"(?:Minister|Chairperson|Chairman|(?:Deputy\s+)?Governor|(?:Chief\s+)?Executive\s+Director|Chief\s+Executive"
+    r"|Director|Commissioner|Registrar|Chief\s+Justice|Secretary|Attorney|Speaker)\b",
+    re.I,
+)
+# The Statutory Instruments Supplement's masthead: "STATUTORY INSTRUMENTS SUPPLEMENT No. 21 … to The Uganda
+# Gazette No. 47, …".
+UG_SUPPLEMENT = re.compile(r"^STATUTORY\s+INSTRUMENTS\s+SUPPLEMENT\b", re.I)
+UG_INSTRUMENT_DRAFTING = replace(
+    NG_INSTRUMENT,
+    title=UG_INSTRUMENT_TITLE,
+    preamble=UG_INSTRUMENT_PREAMBLE,
+    notices=(MEMORANDUM, UG_SUPPLEMENT, UG_LIBRARY),
+    certificate=UG_SIGNER,
+    endnotes=UG_ENDNOTES,
+    schedule=UG_INSTRUMENT_SCHEDULE,
+    schedules_heading=UG_SCHEDULES,
+    quotations=True,
+    amends_inline=UG_AMENDS_INLINE,
+    long_entry_ends_contents=False,
+    recent_repeat_continues=3,
+    unheaded_contents=True,
+    provisions_required=True,
+    languages=("en",),
+)
 # Nigeria's colonial and regional legislation, 1908–1964, as the bound volumes print it (ng-colonial-1): the
 # instruments' drafting, with the long title under the Governor's name and style ("… Governor, Eastern Region
 # A LAW TO MAKE PROVISION …", "Title. A LAW TO …"), "AN ORDINANCE TO", "A PROCLAMATION", "Enacted by the
@@ -754,6 +822,7 @@ DRAFTING = {
     ZA_ACT: ZA,
     GH_ACT: GH,
     UG_ACT: UG,
+    UG_INSTRUMENT: UG_INSTRUMENT_DRAFTING,
     GH_INSTRUMENT: GH_INSTRUMENT_DRAFTING,
     GH_DECREE: GH_INSTRUMENT_DRAFTING,
     GH_GUIDANCE: GH_GUIDANCE_DRAFTING,
@@ -920,7 +989,7 @@ UNMATCHED_AT_LEAST, UNMATCHED_SHARE = 3, 0.10
 PROVISION_KINDS = ("section", "article")
 # The rules it was calibrated on. Ghana's readings (1,275, unreviewed) would have 604 blocked: its Acts' "Section
 # 1—Application" headings are not read yet, and its decrees and guidance number again in ways not yet studied.
-GUARDED = (NG_FEDERAL_ACT, NG_COLONIAL, RW_LAW, UG_ACT)
+GUARDED = (NG_FEDERAL_ACT, NG_COLONIAL, RW_LAW, UG_ACT, UG_INSTRUMENT)
 
 
 def guard(builder: "Builder") -> None:
@@ -1142,6 +1211,7 @@ class ActBuilder(Builder):
         self.last_decimal: tuple[int, ...] | None = None
         self.titles: set[int] = set()  # leaves that print the Act's title (Drafting.title)
         self.contents_start = self.first_contents() if drafting.front_until_contents else -1
+        self.unheaded = self.unheaded_contents() if drafting.unheaded_contents else -1
         self._numbers_sections: bool | None = None  # see lone_section
 
     def first_contents(self) -> int:
@@ -1154,6 +1224,28 @@ class ActBuilder(Builder):
                 return index
             if self.drafting.section.match(text) or self.decimal(text):
                 return -1
+        return -1
+
+    def unheaded_contents(self) -> int:
+        """The leaf contents with no heading open with (Drafting.unheaded_contents): the first after the title,
+        where the title is printed again after at least three short numbered lines and nothing between the two
+        is a contents heading, enabling words or a numbered line as long as a provision's words; else -1."""
+        drafting, first, numbered = self.drafting, None, 0
+        for index, leaf in enumerate(self.leaves):
+            text = leaf.text
+            if leaf.role != "text":
+                continue
+            if drafting.contents.match(text) or drafting.preamble.match(text):
+                return -1
+            if drafting.title and drafting.title.match(text):
+                if first is None:
+                    first = index
+                    continue
+                return first + 1 if numbered >= 3 else -1
+            if drafting.section.match(text):
+                if first is None or len(text) > 150:
+                    return -1
+                numbered += 1
         return -1
 
     def next_number(self, key: str) -> int:
@@ -1240,6 +1332,8 @@ class ActBuilder(Builder):
             self.notes_to(node, False)
             self.hold(node, index)
             return
+        if self.region == "front" and index == self.unheaded:  # the contents, their heading lost
+            self.open_region("contents", "contents", "contents", leaf)
         if self.region == "contents" and not self.contents_ends(leaf, unit):
             self.contents_entry(index, leaf, unit)
             return
@@ -1390,6 +1484,11 @@ class ActBuilder(Builder):
                 return True
         if self.drafting.contents_end_on_repeat:
             entry = self.entry_of(leaf.text)
+            recent = self.drafting.recent_repeat_continues
+            if entry is not None and recent and entry[2] == "section":
+                listed = [e for e in self.region_node.children if e.kind == "contents_entry"]
+                if any(e.target == entry[1] for e in listed[max(3, len(listed) - recent) :]):
+                    return False
             return entry is not None and any(e.target == entry[1] for e in self.region_node.children)
         if not self.drafting.contents_after_preamble:
             return False
@@ -1572,7 +1671,7 @@ class ActBuilder(Builder):
 
     def body(self, index: int, leaf: Leaf, unit: dict, heading_unit: bool, awaiting: Node | None) -> None:
         text = leaf.text
-        if SCHEDULES.match(text):
+        if self.drafting.schedules_heading.match(text):
             self.region, self.stack, self.container, self.chapter = "schedules", [], self.root, None
             self.notes_to(self.root, False)
             self.hold(self.root, index)
