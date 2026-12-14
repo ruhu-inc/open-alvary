@@ -7,6 +7,8 @@ python -m workbench.admin reactivate someone@example.org
 python -m workbench.admin list
 python -m workbench.admin enrol someone@example.org   a one-time code (24 hours) to register a passkey
 python -m workbench.admin enrol someone@example.org --replace   ...after revoking their passkeys (one lost)
+python -m workbench.admin structure-check run --out gs://bucket/folder/   every document built (read-only)
+python -m workbench.admin structure-check compare before/ after/ --new-rules ug-act-1   before a rules release
 """
 
 import argparse
@@ -102,7 +104,40 @@ def main(argv=None) -> int:
     moved.add_argument(
         "--apply", action="store_true", help="write them; without it, only list what would carry"
     )
+    check = sub.add_parser(
+        "structure-check",
+        help="every document's text and structure as publishing builds them, and two such runs compared "
+        "(read-only; workbench.structure_check)",
+    )
+    steps = check.add_subparsers(dest="check", required=True)
+    built = steps.add_parser("run", help="build every document of the collections and write one row each")
+    built.add_argument(
+        "--out", required=True, help="a file, a folder, or gs://bucket/folder/ (never replaced)"
+    )
+    built.add_argument(
+        "--shard", help="K/N: this part of the documents (default: Cloud Run's task index/count)"
+    )
+    compared = steps.add_parser("compare", help="what the candidate changes; exit 1 where it must not")
+    compared.add_argument("before", help="the baseline run: a file or a folder of part files")
+    compared.add_argument("after", help="the candidate run")
+    compared.add_argument(
+        "--new-rules", action="append", default=[], metavar="ID", help="a rules id the release adds (repeat)"
+    )
+    compared.add_argument(
+        "--new-key",
+        action="append",
+        default=[],
+        metavar="JURISDICTION/TYPE",
+        help="a (jurisdiction, type) key the release adds: its approved documents are listed (repeat)",
+    )
+    compared.add_argument(
+        "--out-of-date", help="the out-of-date approvals list of the time (CSV with doc_id)"
+    )
     args = parser.parse_args(argv)
+    if args.action == "structure-check" and args.check == "compare":
+        from workbench import structure_check
+
+        return structure_check.main(None, args)  # two files compared: no database
     settings.load()
     store = Store(engine_from_environment())
     if args.action == "add":
@@ -188,6 +223,10 @@ def main(argv=None) -> int:
         for kind, rows in found.items():
             for row in rows:
                 print(json.dumps({kind: row}, ensure_ascii=False))
+    elif args.action == "structure-check":
+        from workbench import structure_check
+
+        return structure_check.main(store, args)
     elif args.action == "enrol":
         if args.replace:
             for key in store.passkeys(args.email.strip().lower()):
