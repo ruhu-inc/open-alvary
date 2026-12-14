@@ -1610,7 +1610,8 @@ export function Keys({ org, project, projects, reloadProjects }: PageProps) {
       setError(e);
     }
   }
-  const keys = list.data?.keys ?? [];
+  // A revoked key leaves the list, as a disconnected app does; its record stays for the activity log.
+  const keys = (list.data?.keys ?? []).filter((key) => key.state !== "revoked");
   return (
     <>
       <Heading
@@ -1671,9 +1672,7 @@ export function Keys({ org, project, projects, reloadProjects }: PageProps) {
                     <td data-label="Created by">{key.created_by ?? "—"}</td>
                     <td data-label="Created">{when(key.created_at)}</td>
                     <td data-label="Expires">
-                      {key.state === "revoked" ? (
-                        <Pill tone="bad">Revoked</Pill>
-                      ) : key.state === "expired" ? (
+                      {key.state === "expired" ? (
                         <Pill tone="bad">Expired</Pill>
                       ) : key.replaced ? (
                         <>
@@ -1744,7 +1743,10 @@ export function Keys({ org, project, projects, reloadProjects }: PageProps) {
       {revealed ? <RevealKey created={revealed} onClose={() => setRevealed(null)} /> : null}
       {confirm ? (
         <Dialog title={`Revoke ${confirm.name}?`} onClose={() => setConfirm(null)}>
-          <p>Requests with this key are refused from their next call. This can't be undone; create a new key if you need one.</p>
+          <p>
+            Requests with this key are refused from their next call, and it leaves this list. This can't be undone;
+            create a new key if you need one.
+          </p>
           <div className="dialog-actions">
             <button className="btn secondary" type="button" onClick={() => setConfirm(null)}>
               Cancel

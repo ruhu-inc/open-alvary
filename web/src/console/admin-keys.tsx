@@ -33,7 +33,8 @@ export function AdminKeysPage({ org }: { org: Organisation }) {
   const [creating, setCreating] = useState(false);
   const [created, setCreated] = useState<NewAdminKey | null>(null);
   const [revoking, setRevoking] = useState<AdminKey | null>(null);
-  const keys = list.data?.admin_keys ?? [];
+  // A revoked key leaves the list; its record stays in the audit log.
+  const keys = (list.data?.admin_keys ?? []).filter((k) => k.state !== "revoked");
   const working = keys.filter((k) => k.state === "active").length;
   return (
     <>
@@ -83,9 +84,7 @@ export function AdminKeysPage({ org }: { org: Organisation }) {
                   <td data-label="Created by">{k.created_by ?? "—"}</td>
                   <td data-label="Created">{when(k.created_at)}</td>
                   <td data-label="Expires">
-                    {k.state === "revoked" ? (
-                      <Pill tone="bad">Revoked</Pill>
-                    ) : k.state === "expired" ? (
+                    {k.state === "expired" ? (
                       <Pill tone="warn">Expired</Pill>
                     ) : (
                       when(k.expires_at)
@@ -287,7 +286,10 @@ function RevokeAdminKey({
   }
   return (
     <Dialog title={`Revoke ${adminKey.name}?`} onClose={onClose}>
-      <p>It stops working at once. Keys it made and changes it made stay as they are. This can't be undone.</p>
+      <p>
+        It stops working at once and leaves this list. Keys it made and changes it made stay as they are. This can't
+        be undone.
+      </p>
       <Problem error={error} />
       <div className="dialog-actions">
         <button className="btn secondary" type="button" onClick={onClose}>
