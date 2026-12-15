@@ -73,6 +73,8 @@ structure rules for the document's jurisdiction and type (RULES):
                      section apart from the sections, contents ended by the text that follows them, a
                      covering letter before them, sections numbered in roman numerals, and guidance printed
                      in articles read as rw-law-1 reads them
+  tz-instrument-1    Tanzania's regulations: as Uganda's, with the powers printed above the arrangement and
+                     again over the body, and margin notes read in the words after several lost regulations
   ohada-uniform-act-1
                      OHADA Uniform Acts in French, as the Journal officiel prints them: the
                      SOMMAIRE, the Council of Ministers' preamble, PARTIE, LIVRE, TITRE, SOUS-TITRE,
@@ -163,6 +165,7 @@ ZA_ACT = "za-act-1"
 GH_ACT = "gh-act-1"
 UG_ACT = "ug-act-1"
 UG_INSTRUMENT = "ug-instrument-1"
+TZ_INSTRUMENT = "tz-instrument-1"
 # Uganda's instruments made under an Act, calibrated on the 154 texts of these kinds in
 # collections-2026-12-12-new_ug on 2026-12-14 (one more, on the triage list, is left out).
 UG_INSTRUMENT_TYPES = ("regulation", "statutory_instrument", "rules")
@@ -251,6 +254,7 @@ RULES = {
     ("ug", "act"): UG_ACT,
     ("ug", "constitutional_amendment"): UG_ACT,
     **{("ug", kind): UG_INSTRUMENT for kind in UG_INSTRUMENT_TYPES},
+    ("tz", "regulation"): TZ_INSTRUMENT,
     ("gh", "decree"): GH_DECREE,
     **{("gh", kind): GH_INSTRUMENT for kind in GH_INSTRUMENT_TYPES},
     **{("gh", kind): GH_GUIDANCE for kind in GH_GUIDANCE_TYPES},
@@ -439,6 +443,9 @@ class Drafting:
     # A margin note the reading left in a provision's words before its number opens that provision, with a
     # warning, where the number is the one expected next (margin_note, ActBuilder.next_numbered).
     margin_words: bool = False
+    # How many numbers after the last section a margin note in the words may open one: more where most notes are
+    # read so and sections between them are lost to tables (Tanzania). None: AHEAD, as for any lost number.
+    margin_words_ahead: int | None = None
     # A schedule's title may follow its name on the same line ("Appendix 1: Vasket Tariffs").
     schedule_titles_inline: bool = False
     # A long paragraph opening with a decimal number ends the contents, as a long numbered section does, and
@@ -799,6 +806,17 @@ UG_INSTRUMENT_DRAFTING = replace(
     provisions_required=True,
     languages=("en",),
 )
+# Tanzania's regulations (tz-instrument-1) print as Uganda's do, but for the powers, "(Made under section 29)",
+# which stand above the arrangement as well as over the body; the signer's office under the place and date
+# ("Dodoma, 2nd June, 2022"), and "Minister for Finance" for "Minister of".
+TZ_CLOSING = re.compile(
+    r"^(?:dodoma|dar[\s-]+es[\s-]+salaam|zanzibar|arusha)\s*[,.:]?\s*(?:(?:\d|\.{2,}|…|_{2,})|this\b|date|$)", re.I
+)
+TZ_INSTRUMENT_DRAFTING = replace(
+    UG_INSTRUMENT_DRAFTING,
+    margin_words_ahead=10,
+    certificate=re.compile(rf"{UG_SIGNER.pattern}|{TZ_CLOSING.pattern}", re.I),
+)
 # Nigeria's colonial and regional legislation, 1908–1964, as the bound volumes print it (ng-colonial-1): the
 # instruments' drafting, with the long title under the Governor's name and style ("… Governor, Eastern Region
 # A LAW TO MAKE PROVISION …", "Title. A LAW TO …"), "AN ORDINANCE TO", "A PROCLAMATION", "Enacted by the
@@ -901,6 +919,7 @@ DRAFTING = {
     GH_ACT: GH,
     UG_ACT: UG,
     UG_INSTRUMENT: UG_INSTRUMENT_DRAFTING,
+    TZ_INSTRUMENT: TZ_INSTRUMENT_DRAFTING,
     GH_INSTRUMENT: GH_INSTRUMENT_DRAFTING,
     GH_DECREE: GH_INSTRUMENT_DRAFTING,
     GH_GUIDANCE: GH_GUIDANCE_DRAFTING,
@@ -1054,6 +1073,8 @@ def derive(
         builder = RwandaBuilder("en", serialized, units)
     elif rules_id in GUIDANCE:
         builder = GuidanceBuilder(serialized, units, DRAFTING[rules_id])
+    elif rules_id == TZ_INSTRUMENT:
+        builder = TanzaniaBuilder(serialized, units, DRAFTING[rules_id])
     elif rules_id in DRAFTING:
         builder = ActBuilder(serialized, units, DRAFTING[rules_id])
     elif rules_id == OHADA_UNIFORM_ACT:
@@ -1081,7 +1102,7 @@ UNMATCHED_AT_LEAST, UNMATCHED_SHARE = 3, 0.10
 PROVISION_KINDS = ("section", "article")
 # The rules it was calibrated on. Ghana's readings (1,275, unreviewed) would have 604 blocked: its Acts' "Section
 # 1—Application" headings are not read yet, and its decrees and guidance number again in ways not yet studied.
-GUARDED = (NG_FEDERAL_ACT, NG_COLONIAL, RW_LAW, UG_ACT, UG_INSTRUMENT, *GUIDANCE)
+GUARDED = (NG_FEDERAL_ACT, NG_COLONIAL, RW_LAW, UG_ACT, UG_INSTRUMENT, *GUIDANCE, TZ_INSTRUMENT)
 
 
 def guard(builder: "Builder") -> None:
@@ -2104,7 +2125,7 @@ class ActBuilder(Builder):
             and level in (None, 0)
             and self.drafting.margin_words
         ):
-            words = margin_note(text)
+            words = self.margin_note(text)
             section, decimal = self.next_numbered(text[words.end() :]) if words else (None, None)
             words, at = (words, words.end()) if section or decimal else (None, 0)
         definition = self.drafting.definition.match(text) if not in_schedule else None
@@ -2205,6 +2226,9 @@ class ActBuilder(Builder):
         self.last_decimal = tuple(int(n) for n in number.split("."))
         return node
 
+    def margin_note(self, text: str) -> re.Match | None:
+        return margin_note(text)
+
     def next_numbered(self, rest: str) -> tuple[re.Match | None, re.Match | None]:
         """The section's or decimal provision's number that ``rest`` opens with, when it comes next: a section
         a few after the last (the reading may lose some), a decimal one a few after the last at its level, or
@@ -2212,7 +2236,8 @@ class ActBuilder(Builder):
         found = self.drafting.section.match(rest)
         if found:
             value, last = int(re.match(r"\d+", found.group(1)).group(0)), self.last_section
-            follows = 0 < value - last[0] <= AHEAD if last else value == 1
+            ahead = self.drafting.margin_words_ahead
+            follows = 0 < value - last[0] <= (ahead or AHEAD) if last else 0 < value <= (ahead or 1)
             return (found, None) if follows else (None, None)
         found = self.decimal(rest)
         if not found:
@@ -2404,6 +2429,55 @@ GUIDANCE_CAPITAL = re.compile(r"^([A-Z])\.\s+(?=\S)")
 DOTS = re.compile(r"(?:\.{4,}|…{2,}|(?:\. ){4,})[.\s]*(?:\d{1,3}|[ivxl]{1,6})?\s*$")
 ENTRIES = re.compile(r"(?:^|\s)\d{1,2}(?:\.\d{1,2})*\.?\s+[A-Z]")  # "1. Introduction 1 2. Records of … 2 3. Duties …"
 WORDS = 150  # more characters than a contents entry prints
+
+
+# A margin note that prints a number of its own: "Amendment of regulation 10 5. The principal Regulations …",
+# "Citation GN. No. 379 of 2022 1. These Regulations …".
+TZ_MARGIN = re.compile(
+    r"^((?:Amendment|Addition|Deletion|Repeal|Revocation|Citation|Interpretation)\b[^“”\"]{0,90}?)\s+"
+    r"(?=\d{1,3}\.\s*[-–—]?\s*(?:\(1\)|[A-Z]))"
+)
+
+
+class TanzaniaBuilder(ActBuilder):
+    """Regulations that print the powers they are made under twice: above the arrangement, which often has no
+    heading of its own, and again over the first provision, where the arrangement ends."""
+
+    def unheaded_contents(self) -> int:
+        """The first part or numbered line under the powers printed first, where they are printed again."""
+        powers = [
+            index
+            for index, leaf in enumerate(self.leaves)
+            if leaf.role == "text" and leaf.text.startswith("(") and self.drafting.preamble.match(leaf.text)
+        ]
+        self.first_powers = -1
+        if len(powers) < 2:
+            return super().unheaded_contents()
+        between = [(i, self.leaves[i].text) for i in range(powers[0] + 1, powers[1]) if self.leaves[i].role == "text"]
+        opens = (self.drafting.section, self.drafting.part)
+        entries = [i for i, text in between if any(pattern.match(text) for pattern in opens)]
+        if len(entries) < 3 or any(len(text) > 300 for _, text in between):
+            return -1
+        self.first_powers = powers[0]
+        return -1 if any(self.drafting.contents.match(text) for _, text in between) else entries[0]
+
+    def place(self, index: int, leaf: Leaf) -> None:
+        if index == self.first_powers:  # above the arrangement: front matter, not yet the preamble
+            self.titles.add(index)
+            self.notes_to(self.root, False)
+            self.hold(self.root, index)
+            return
+        super().place(index, leaf)
+
+    def margin_note(self, text: str) -> re.Match | None:
+        return super().margin_note(text) or TZ_MARGIN.match(text)
+
+    def body_starts(self, text: str, heading_unit: bool) -> bool:
+        """The first regulation too with its margin note in its words ("Citation GN. No. 379 of 2022 1. …")."""
+        note = self.margin_note(text) if self.region == "preamble" and not heading_unit else None
+        return super().body_starts(text, heading_unit) or (
+            note is not None and self.next_numbered(text[note.end() :])[0] is not None
+        )
 
 
 class GuidanceBuilder(ActBuilder):
