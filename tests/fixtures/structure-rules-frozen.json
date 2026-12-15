@@ -46,6 +46,10 @@
   }
  },
  "module": {
+  "AA_CEMAC": "aa-cemac-1",
+  "AA_CIMA": "aa-cima-1",
+  "AA_TREATY": "aa-treaty-1",
+  "AA_UEMOA": "aa-uemoa-1",
   "ACT_TITLE": {
    "flags": 50,
    "re": "^the\\s+.+\\bact(?:,?\\s+\\d{4})?$"
@@ -62,6 +66,476 @@
   },
   "ARTICLE_STYLES": {
    "dict": {
+    "\"aa-cemac-1\"": {
+     "dataclass": "ArticleStyle",
+     "fields": {
+      "alineas": true,
+      "annex": {
+       "flags": 50,
+       "re": "^(?:annexe?s?|appendice|appendix)(?:\\s+(?:n\\s*[°ºo]\\s*)?((?:[IVXLC]{1,6}|\\d{1,2})(?:[.-]\\d{1,2}){0,2}|[A-H](?=\\s*(?:[:.–-]|$))))?(?![\\w'’])\\s*[-–—:.]?\\s*(.*)$"
+      },
+      "annex_articles": true,
+      "annex_title": null,
+      "annex_units": [
+       "heading"
+      ],
+      "editions": {
+       "dict": {
+        "\"en\"": {
+         "dataclass": "Edition",
+         "fields": {
+          "divisions": [
+           [
+            "PART",
+            0,
+            "part",
+            "part"
+           ],
+           [
+            "TITLE",
+            1,
+            "title",
+            "title"
+           ],
+           [
+            "CHAPTER",
+            2,
+            "chapter",
+            "chap"
+           ],
+           [
+            "SECTION",
+            3,
+            "division",
+            "dvs"
+           ],
+           [
+            "SUB-SECTION",
+            4,
+            "division",
+            "subdvs"
+           ]
+          ],
+          "provision": "article",
+          "words": [
+           "ARTICLE",
+           "Article",
+           "Art."
+          ]
+         }
+        },
+        "\"fr\"": {
+         "dataclass": "Edition",
+         "fields": {
+          "divisions": [
+           [
+            "LIVRE",
+            0,
+            "part",
+            "book"
+           ],
+           [
+            "PARTIE",
+            0,
+            "part",
+            "part"
+           ],
+           [
+            "TITRE",
+            1,
+            "title",
+            "title"
+           ],
+           [
+            "CHAPITRE",
+            2,
+            "chapter",
+            "chap"
+           ],
+           [
+            "SECTION",
+            3,
+            "division",
+            "dvs"
+           ],
+           [
+            "SOUS-SECTION",
+            4,
+            "division",
+            "subdvs"
+           ],
+           [
+            "PARAGRAPHE",
+            5,
+            "division",
+            "subdvs"
+           ]
+          ],
+          "provision": "article",
+          "words": [
+           "ARTICLE",
+           "Article",
+           "Art."
+          ]
+         }
+        }
+       }
+      },
+      "family": "aa-cemac",
+      "next_act": null,
+      "ordinal_opens": false,
+      "paragraph": {
+       "flags": 32,
+       "re": "^(\\d{1,2})\\.(?=\\s)"
+      },
+      "quotations": true,
+      "rules_id": "aa-cemac-1",
+      "running_head": null,
+      "signature": {
+       "flags": 34,
+       "re": "^(?:fait\\s*(?:,|[àa]\\b|en\\s)|done\\s+(?:at|in|on)\\b|in\\s+(?:witness|faith)\\s+whereof\\b|en\\s+foi\\s+de\\s+quoi\\b|(?-i:[A-Z][A-Za-zÉÈé'’-]{2,24}),\\s*(?:le|the|on)\\s+\\d{1,2}(?:er|st|nd|rd|th)?\\s+\\w+\\.?\\s+(?:19|20)\\d\\d\\b)"
+      },
+      "title": {
+       "flags": 34,
+       "re": "^(?:r[èe]glement|directive|acte\\s+additionnel|regulation|additional\\s+act)\\s+n\\s*[°ºo]"
+      },
+      "title_units": [
+       "heading"
+      ],
+      "unnumbered_divisions": false
+     }
+    },
+    "\"aa-cima-1\"": {
+     "dataclass": "ArticleStyle",
+     "fields": {
+      "alineas": true,
+      "annex": {
+       "flags": 50,
+       "re": "^(?:annexe?s?|appendice|appendix)(?:\\s+(?:n\\s*[°ºo]\\s*)?((?:[IVXLC]{1,6}|\\d{1,2})(?:[.-]\\d{1,2}){0,2}|[A-H](?=\\s*(?:[:.–-]|$))))?(?![\\w'’])\\s*[-–—:.]?\\s*(.*)$"
+      },
+      "annex_articles": false,
+      "annex_title": null,
+      "annex_units": [
+       "heading"
+      ],
+      "editions": {
+       "dict": {
+        "\"fr\"": {
+         "dataclass": "Edition",
+         "fields": {
+          "divisions": [
+           [
+            "LIVRE",
+            0,
+            "part",
+            "book"
+           ],
+           [
+            "PARTIE",
+            0,
+            "part",
+            "part"
+           ],
+           [
+            "TITRE",
+            1,
+            "title",
+            "title"
+           ],
+           [
+            "CHAPITRE",
+            2,
+            "chapter",
+            "chap"
+           ],
+           [
+            "SECTION",
+            3,
+            "division",
+            "dvs"
+           ],
+           [
+            "SOUS-SECTION",
+            4,
+            "division",
+            "subdvs"
+           ],
+           [
+            "PARAGRAPHE",
+            5,
+            "division",
+            "subdvs"
+           ]
+          ],
+          "provision": "article",
+          "words": [
+           "ARTICLE",
+           "Article",
+           "Art."
+          ]
+         }
+        }
+       }
+      },
+      "family": "aa-cima",
+      "next_act": null,
+      "ordinal_opens": false,
+      "paragraph": {
+       "flags": 32,
+       "re": "^(\\d{1,2})\\.(?=\\s)"
+      },
+      "quotations": true,
+      "rules_id": "aa-cima-1",
+      "running_head": null,
+      "signature": {
+       "flags": 34,
+       "re": "^(?:fait\\s*(?:,|[àa]\\b|en\\s)|done\\s+(?:at|in|on)\\b|in\\s+(?:witness|faith)\\s+whereof\\b|en\\s+foi\\s+de\\s+quoi\\b|(?-i:[A-Z][A-Za-zÉÈé'’-]{2,24}),\\s*(?:le|the|on)\\s+\\d{1,2}(?:er|st|nd|rd|th)?\\s+\\w+\\.?\\s+(?:19|20)\\d\\d\\b)"
+      },
+      "title": {
+       "flags": 34,
+       "re": "^(?:r[èe]glement|circulaire|d[ée]cision)\\s+n\\s*[°ºo]"
+      },
+      "title_units": [
+       "heading"
+      ],
+      "unnumbered_divisions": false
+     }
+    },
+    "\"aa-treaty-1\"": {
+     "dataclass": "ArticleStyle",
+     "fields": {
+      "alineas": true,
+      "annex": {
+       "flags": 50,
+       "re": "^(?:annexe?s?|appendice|appendix)(?:\\s+(?:n\\s*[°ºo]\\s*)?((?:[IVXLC]{1,6}|\\d{1,2})(?:[.-]\\d{1,2}){0,2}|[A-H](?=\\s*(?:[:.–-]|$))))?(?![\\w'’])\\s*[-–—:.]?\\s*(.*)$"
+      },
+      "annex_articles": true,
+      "annex_title": null,
+      "annex_units": [
+       "heading"
+      ],
+      "editions": {
+       "dict": {
+        "\"en\"": {
+         "dataclass": "Edition",
+         "fields": {
+          "divisions": [
+           [
+            "PART",
+            0,
+            "part",
+            "part"
+           ],
+           [
+            "TITLE",
+            1,
+            "title",
+            "title"
+           ],
+           [
+            "CHAPTER",
+            2,
+            "chapter",
+            "chap"
+           ],
+           [
+            "SECTION",
+            3,
+            "division",
+            "dvs"
+           ],
+           [
+            "SUB-SECTION",
+            4,
+            "division",
+            "subdvs"
+           ]
+          ],
+          "provision": "article",
+          "words": [
+           "ARTICLE",
+           "Article",
+           "Art."
+          ]
+         }
+        },
+        "\"fr\"": {
+         "dataclass": "Edition",
+         "fields": {
+          "divisions": [
+           [
+            "LIVRE",
+            0,
+            "part",
+            "book"
+           ],
+           [
+            "PARTIE",
+            0,
+            "part",
+            "part"
+           ],
+           [
+            "TITRE",
+            1,
+            "title",
+            "title"
+           ],
+           [
+            "CHAPITRE",
+            2,
+            "chapter",
+            "chap"
+           ],
+           [
+            "SECTION",
+            3,
+            "division",
+            "dvs"
+           ],
+           [
+            "SOUS-SECTION",
+            4,
+            "division",
+            "subdvs"
+           ],
+           [
+            "PARAGRAPHE",
+            5,
+            "division",
+            "subdvs"
+           ]
+          ],
+          "provision": "article",
+          "words": [
+           "ARTICLE",
+           "Article",
+           "Art."
+          ]
+         }
+        }
+       }
+      },
+      "family": "aa-uemoa or aa-oapi/treaty, agreement or charter",
+      "next_act": null,
+      "ordinal_opens": false,
+      "paragraph": {
+       "flags": 32,
+       "re": "^(\\d{1,2})\\.(?=\\s)"
+      },
+      "quotations": false,
+      "rules_id": "aa-treaty-1",
+      "running_head": null,
+      "signature": {
+       "flags": 34,
+       "re": "^(?:fait\\s*(?:,|[àa]\\b|en\\s)|done\\s+(?:at|in|on)\\b|in\\s+(?:witness|faith)\\s+whereof\\b|en\\s+foi\\s+de\\s+quoi\\b|(?-i:[A-Z][A-Za-zÉÈé'’-]{2,24}),\\s*(?:le|the|on)\\s+\\d{1,2}(?:er|st|nd|rd|th)?\\s+\\w+\\.?\\s+(?:19|20)\\d\\d\\b)"
+      },
+      "title": {
+       "flags": 34,
+       "re": "^(?:trait[ée]\\b|accord\\s+de\\b|convention\\b|statuts\\b|annexe\\s+[àa]\\s+la\\s+convention\\b|bangui\\s+agreement\\b|agreement\\b|treaty\\b)"
+      },
+      "title_units": [
+       "heading"
+      ],
+      "unnumbered_divisions": false
+     }
+    },
+    "\"aa-uemoa-1\"": {
+     "dataclass": "ArticleStyle",
+     "fields": {
+      "alineas": true,
+      "annex": {
+       "flags": 50,
+       "re": "^(?:annexe?s?|appendice|appendix)(?:\\s+(?:n\\s*[°ºo]\\s*)?((?:[IVXLC]{1,6}|\\d{1,2})(?:[.-]\\d{1,2}){0,2}|[A-H](?=\\s*(?:[:.–-]|$))))?(?![\\w'’])\\s*[-–—:.]?\\s*(.*)$"
+      },
+      "annex_articles": true,
+      "annex_title": null,
+      "annex_units": [
+       "heading"
+      ],
+      "editions": {
+       "dict": {
+        "\"fr\"": {
+         "dataclass": "Edition",
+         "fields": {
+          "divisions": [
+           [
+            "LIVRE",
+            0,
+            "part",
+            "book"
+           ],
+           [
+            "PARTIE",
+            0,
+            "part",
+            "part"
+           ],
+           [
+            "TITRE",
+            1,
+            "title",
+            "title"
+           ],
+           [
+            "CHAPITRE",
+            2,
+            "chapter",
+            "chap"
+           ],
+           [
+            "SECTION",
+            3,
+            "division",
+            "dvs"
+           ],
+           [
+            "SOUS-SECTION",
+            4,
+            "division",
+            "subdvs"
+           ],
+           [
+            "PARAGRAPHE",
+            5,
+            "division",
+            "subdvs"
+           ]
+          ],
+          "provision": "article",
+          "words": [
+           "ARTICLE",
+           "Article",
+           "Art."
+          ]
+         }
+        }
+       }
+      },
+      "family": "aa-uemoa",
+      "next_act": null,
+      "ordinal_opens": false,
+      "paragraph": {
+       "flags": 32,
+       "re": "^(\\d{1,2})\\.(?=\\s)"
+      },
+      "quotations": true,
+      "rules_id": "aa-uemoa-1",
+      "running_head": null,
+      "signature": {
+       "flags": 34,
+       "re": "^(?:fait\\s*(?:,|[àa]\\b|en\\s)|done\\s+(?:at|in|on)\\b|in\\s+(?:witness|faith)\\s+whereof\\b|en\\s+foi\\s+de\\s+quoi\\b|(?-i:[A-Z][A-Za-zÉÈé'’-]{2,24}),\\s*(?:le|the|on)\\s+\\d{1,2}(?:er|st|nd|rd|th)?\\s+\\w+\\.?\\s+(?:19|20)\\d\\d\\b)"
+      },
+      "title": {
+       "flags": 34,
+       "re": "^(?:(?:instruction|d[ée]cision|directive|r[èe]glement|avis|circulaire|arr[êe]t[ée])\\s+n\\s*[°ºo]|loi(?:-cadre|\\s+cadre|\\s+uniforme)?[\\s¹\\d]+(?:portant|relative|sur)\\b|loi\\s+uniforme\\b)"
+      },
+      "title_units": [
+       "heading"
+      ],
+      "unnumbered_divisions": false
+     }
+    },
     "\"ao-lei-1\"": {
      "dataclass": "ArticleStyle",
      "fields": {
@@ -4212,6 +4686,116 @@
    "flags": 34,
    "re": "^for\\s+(?:all\\s+)?(?:these|those|the(?:\\s+foregoing|\\s+above)?)\\s+reasons\\b"
   },
+  "REGIONAL": [
+   "aa-uemoa-1",
+   "aa-cima-1",
+   "aa-cemac-1",
+   "aa-treaty-1"
+  ],
+  "REGIONAL_AMENDS": {
+   "flags": 50,
+   "re": "\\b(?:modifi|compl[ée]t|remplac|r[ée]dig|abrog|ins[ée]r|ajout|libell)\\w*\\b.{0,400}?[:.–—-]?\\s*:\\s*[«“\\\"]?\\s*$"
+  },
+  "REGIONAL_ANNEX": {
+   "flags": 50,
+   "re": "^(?:annexe?s?|appendice|appendix)(?:\\s+(?:n\\s*[°ºo]\\s*)?((?:[IVXLC]{1,6}|\\d{1,2})(?:[.-]\\d{1,2}){0,2}|[A-H](?=\\s*(?:[:.–-]|$))))?(?![\\w'’])\\s*[-–—:.]?\\s*(.*)$"
+  },
+  "REGIONAL_ANNEXED": {
+   "flags": 34,
+   "re": "^annexe?\\s+(?:au\\s+r[èe]glement|[àa]\\s+(?:la\\s+(?:directive|d[ée]cision|circulaire)|l['’]instruction)|to\\s+(?:the\\s+)?(?:regulation|directive))\\b"
+  },
+  "REGIONAL_CONTENTS": {
+   "flags": 34,
+   "re": "^(?:s\\s?o\\s?m\\s?m\\s?a\\s?i\\s?r\\s?e|table\\s+des\\s+mati[èe]res|(?:table\\s+of\\s+)?contents|summary)\\s*[.:]?$"
+  },
+  "REGIONAL_ENGLISH": [
+   [
+    "PART",
+    0,
+    "part",
+    "part"
+   ],
+   [
+    "TITLE",
+    1,
+    "title",
+    "title"
+   ],
+   [
+    "CHAPTER",
+    2,
+    "chapter",
+    "chap"
+   ],
+   [
+    "SECTION",
+    3,
+    "division",
+    "dvs"
+   ],
+   [
+    "SUB-SECTION",
+    4,
+    "division",
+    "subdvs"
+   ]
+  ],
+  "REGIONAL_FRENCH": [
+   [
+    "LIVRE",
+    0,
+    "part",
+    "book"
+   ],
+   [
+    "PARTIE",
+    0,
+    "part",
+    "part"
+   ],
+   [
+    "TITRE",
+    1,
+    "title",
+    "title"
+   ],
+   [
+    "CHAPITRE",
+    2,
+    "chapter",
+    "chap"
+   ],
+   [
+    "SECTION",
+    3,
+    "division",
+    "dvs"
+   ],
+   [
+    "SOUS-SECTION",
+    4,
+    "division",
+    "subdvs"
+   ],
+   [
+    "PARAGRAPHE",
+    5,
+    "division",
+    "subdvs"
+   ]
+  ],
+  "REGIONAL_OWN": {
+   "flags": 34,
+   "re": "^(?:le|la)\\s+pr[ée]sente?\\s+(?:r[èe]glement|instruction|d[ée]cision|directive)\\b"
+  },
+  "REGIONAL_PREAMBLE": {
+   "flags": 34,
+   "re": "^pr[ée]ambule?\\b"
+  },
+  "REGIONAL_SIGNATURE": {
+   "flags": 34,
+   "re": "^(?:fait\\s*(?:,|[àa]\\b|en\\s)|done\\s+(?:at|in|on)\\b|in\\s+(?:witness|faith)\\s+whereof\\b|en\\s+foi\\s+de\\s+quoi\\b|(?-i:[A-Z][A-Za-zÉÈé'’-]{2,24}),\\s*(?:le|the|on)\\s+\\d{1,2}(?:er|st|nd|rd|th)?\\s+\\w+\\.?\\s+(?:19|20)\\d\\d\\b)"
+  },
   "ROMAN": {
    "flags": 32,
    "re": "^\\((x{0,3}(?:ix|iv|v?i{0,3}))\\)(?=\\s|$)"
@@ -4247,12 +4831,28 @@
     "[\"aa-au\", \"charter\"]": "au-treaty-1",
     "[\"aa-au\", \"convention\"]": "au-treaty-1",
     "[\"aa-au\", \"protocol\"]": "au-treaty-1",
+    "[\"aa-cemac\", \"directive\"]": "aa-cemac-1",
+    "[\"aa-cemac\", \"regulation\"]": "aa-cemac-1",
+    "[\"aa-cemac\", \"treaty\"]": "aa-cemac-1",
+    "[\"aa-cima\", \"circular\"]": "aa-cima-1",
+    "[\"aa-cima\", \"regulation\"]": "aa-cima-1",
     "[\"aa-eac\", \"act\"]": "eac-act-1",
     "[\"aa-ecowas\", \"directive\"]": "ecowas-directive-1",
     "[\"aa-ecowas\", \"regulation\"]": "ecowas-regulation-1",
     "[\"aa-ecowas\", \"supplementary_act\"]": "ecowas-act-1",
+    "[\"aa-oapi\", \"agreement\"]": "aa-treaty-1",
     "[\"aa-ohada\", \"act\"]": "ohada-uniform-act-1",
     "[\"aa-ohada\", \"uniform_act\"]": "ohada-uniform-act-1",
+    "[\"aa-uemoa\", \"agreement\"]": "aa-treaty-1",
+    "[\"aa-uemoa\", \"charter\"]": "aa-treaty-1",
+    "[\"aa-uemoa\", \"circular\"]": "aa-uemoa-1",
+    "[\"aa-uemoa\", \"directive\"]": "aa-uemoa-1",
+    "[\"aa-uemoa\", \"instructions\"]": "aa-uemoa-1",
+    "[\"aa-uemoa\", \"law\"]": "aa-uemoa-1",
+    "[\"aa-uemoa\", \"order\"]": "aa-uemoa-1",
+    "[\"aa-uemoa\", \"regulation\"]": "aa-uemoa-1",
+    "[\"aa-uemoa\", \"regulatory_notice\"]": "aa-uemoa-1",
+    "[\"aa-uemoa\", \"treaty\"]": "aa-treaty-1",
     "[\"ao\", \"law\"]": "ao-lei-1",
     "[\"bf\", \"law\"]": "bf-loi-1",
     "[\"ci\", \"law\"]": "ci-loi-1",
@@ -4329,6 +4929,10 @@
     "[\"za\", \"guideline\"]": "za-guidance-1",
     "[\"za\", \"notice\"]": "za-guidance-1"
    }
+  },
+  "RULE_LINE": {
+   "flags": 32,
+   "re": "^[*_\\-–—.\\s]{3,}$"
   },
   "RW_GUIDANCE": "rw-guidance-1",
   "RW_INSTRUMENTS": [
@@ -4521,6 +5125,15 @@
    "flags": 32,
    "re": "^((?:Amendment|Addition|Deletion|Repeal|Revocation|Citation|Interpretation)\\b[^“”\\\"]{0,90}?)\\s+(?=\\d{1,3}\\.\\s*[-–—]?\\s*(?:\\(1\\)|[A-Z]))"
   },
+  "UEMOA_TYPES": [
+   "directive",
+   "regulation",
+   "instructions",
+   "law",
+   "order",
+   "regulatory_notice",
+   "circular"
+  ],
   "UG": {
    "dataclass": "Drafting",
    "fields": {
@@ -4980,6 +5593,476 @@
   ]
  },
  "profiles": {
+  "aa-cemac-1": {
+   "dataclass": "ArticleStyle",
+   "fields": {
+    "alineas": true,
+    "annex": {
+     "flags": 50,
+     "re": "^(?:annexe?s?|appendice|appendix)(?:\\s+(?:n\\s*[°ºo]\\s*)?((?:[IVXLC]{1,6}|\\d{1,2})(?:[.-]\\d{1,2}){0,2}|[A-H](?=\\s*(?:[:.–-]|$))))?(?![\\w'’])\\s*[-–—:.]?\\s*(.*)$"
+    },
+    "annex_articles": true,
+    "annex_title": null,
+    "annex_units": [
+     "heading"
+    ],
+    "editions": {
+     "dict": {
+      "\"en\"": {
+       "dataclass": "Edition",
+       "fields": {
+        "divisions": [
+         [
+          "PART",
+          0,
+          "part",
+          "part"
+         ],
+         [
+          "TITLE",
+          1,
+          "title",
+          "title"
+         ],
+         [
+          "CHAPTER",
+          2,
+          "chapter",
+          "chap"
+         ],
+         [
+          "SECTION",
+          3,
+          "division",
+          "dvs"
+         ],
+         [
+          "SUB-SECTION",
+          4,
+          "division",
+          "subdvs"
+         ]
+        ],
+        "provision": "article",
+        "words": [
+         "ARTICLE",
+         "Article",
+         "Art."
+        ]
+       }
+      },
+      "\"fr\"": {
+       "dataclass": "Edition",
+       "fields": {
+        "divisions": [
+         [
+          "LIVRE",
+          0,
+          "part",
+          "book"
+         ],
+         [
+          "PARTIE",
+          0,
+          "part",
+          "part"
+         ],
+         [
+          "TITRE",
+          1,
+          "title",
+          "title"
+         ],
+         [
+          "CHAPITRE",
+          2,
+          "chapter",
+          "chap"
+         ],
+         [
+          "SECTION",
+          3,
+          "division",
+          "dvs"
+         ],
+         [
+          "SOUS-SECTION",
+          4,
+          "division",
+          "subdvs"
+         ],
+         [
+          "PARAGRAPHE",
+          5,
+          "division",
+          "subdvs"
+         ]
+        ],
+        "provision": "article",
+        "words": [
+         "ARTICLE",
+         "Article",
+         "Art."
+        ]
+       }
+      }
+     }
+    },
+    "family": "aa-cemac",
+    "next_act": null,
+    "ordinal_opens": false,
+    "paragraph": {
+     "flags": 32,
+     "re": "^(\\d{1,2})\\.(?=\\s)"
+    },
+    "quotations": true,
+    "rules_id": "aa-cemac-1",
+    "running_head": null,
+    "signature": {
+     "flags": 34,
+     "re": "^(?:fait\\s*(?:,|[àa]\\b|en\\s)|done\\s+(?:at|in|on)\\b|in\\s+(?:witness|faith)\\s+whereof\\b|en\\s+foi\\s+de\\s+quoi\\b|(?-i:[A-Z][A-Za-zÉÈé'’-]{2,24}),\\s*(?:le|the|on)\\s+\\d{1,2}(?:er|st|nd|rd|th)?\\s+\\w+\\.?\\s+(?:19|20)\\d\\d\\b)"
+    },
+    "title": {
+     "flags": 34,
+     "re": "^(?:r[èe]glement|directive|acte\\s+additionnel|regulation|additional\\s+act)\\s+n\\s*[°ºo]"
+    },
+    "title_units": [
+     "heading"
+    ],
+    "unnumbered_divisions": false
+   }
+  },
+  "aa-cima-1": {
+   "dataclass": "ArticleStyle",
+   "fields": {
+    "alineas": true,
+    "annex": {
+     "flags": 50,
+     "re": "^(?:annexe?s?|appendice|appendix)(?:\\s+(?:n\\s*[°ºo]\\s*)?((?:[IVXLC]{1,6}|\\d{1,2})(?:[.-]\\d{1,2}){0,2}|[A-H](?=\\s*(?:[:.–-]|$))))?(?![\\w'’])\\s*[-–—:.]?\\s*(.*)$"
+    },
+    "annex_articles": false,
+    "annex_title": null,
+    "annex_units": [
+     "heading"
+    ],
+    "editions": {
+     "dict": {
+      "\"fr\"": {
+       "dataclass": "Edition",
+       "fields": {
+        "divisions": [
+         [
+          "LIVRE",
+          0,
+          "part",
+          "book"
+         ],
+         [
+          "PARTIE",
+          0,
+          "part",
+          "part"
+         ],
+         [
+          "TITRE",
+          1,
+          "title",
+          "title"
+         ],
+         [
+          "CHAPITRE",
+          2,
+          "chapter",
+          "chap"
+         ],
+         [
+          "SECTION",
+          3,
+          "division",
+          "dvs"
+         ],
+         [
+          "SOUS-SECTION",
+          4,
+          "division",
+          "subdvs"
+         ],
+         [
+          "PARAGRAPHE",
+          5,
+          "division",
+          "subdvs"
+         ]
+        ],
+        "provision": "article",
+        "words": [
+         "ARTICLE",
+         "Article",
+         "Art."
+        ]
+       }
+      }
+     }
+    },
+    "family": "aa-cima",
+    "next_act": null,
+    "ordinal_opens": false,
+    "paragraph": {
+     "flags": 32,
+     "re": "^(\\d{1,2})\\.(?=\\s)"
+    },
+    "quotations": true,
+    "rules_id": "aa-cima-1",
+    "running_head": null,
+    "signature": {
+     "flags": 34,
+     "re": "^(?:fait\\s*(?:,|[àa]\\b|en\\s)|done\\s+(?:at|in|on)\\b|in\\s+(?:witness|faith)\\s+whereof\\b|en\\s+foi\\s+de\\s+quoi\\b|(?-i:[A-Z][A-Za-zÉÈé'’-]{2,24}),\\s*(?:le|the|on)\\s+\\d{1,2}(?:er|st|nd|rd|th)?\\s+\\w+\\.?\\s+(?:19|20)\\d\\d\\b)"
+    },
+    "title": {
+     "flags": 34,
+     "re": "^(?:r[èe]glement|circulaire|d[ée]cision)\\s+n\\s*[°ºo]"
+    },
+    "title_units": [
+     "heading"
+    ],
+    "unnumbered_divisions": false
+   }
+  },
+  "aa-treaty-1": {
+   "dataclass": "ArticleStyle",
+   "fields": {
+    "alineas": true,
+    "annex": {
+     "flags": 50,
+     "re": "^(?:annexe?s?|appendice|appendix)(?:\\s+(?:n\\s*[°ºo]\\s*)?((?:[IVXLC]{1,6}|\\d{1,2})(?:[.-]\\d{1,2}){0,2}|[A-H](?=\\s*(?:[:.–-]|$))))?(?![\\w'’])\\s*[-–—:.]?\\s*(.*)$"
+    },
+    "annex_articles": true,
+    "annex_title": null,
+    "annex_units": [
+     "heading"
+    ],
+    "editions": {
+     "dict": {
+      "\"en\"": {
+       "dataclass": "Edition",
+       "fields": {
+        "divisions": [
+         [
+          "PART",
+          0,
+          "part",
+          "part"
+         ],
+         [
+          "TITLE",
+          1,
+          "title",
+          "title"
+         ],
+         [
+          "CHAPTER",
+          2,
+          "chapter",
+          "chap"
+         ],
+         [
+          "SECTION",
+          3,
+          "division",
+          "dvs"
+         ],
+         [
+          "SUB-SECTION",
+          4,
+          "division",
+          "subdvs"
+         ]
+        ],
+        "provision": "article",
+        "words": [
+         "ARTICLE",
+         "Article",
+         "Art."
+        ]
+       }
+      },
+      "\"fr\"": {
+       "dataclass": "Edition",
+       "fields": {
+        "divisions": [
+         [
+          "LIVRE",
+          0,
+          "part",
+          "book"
+         ],
+         [
+          "PARTIE",
+          0,
+          "part",
+          "part"
+         ],
+         [
+          "TITRE",
+          1,
+          "title",
+          "title"
+         ],
+         [
+          "CHAPITRE",
+          2,
+          "chapter",
+          "chap"
+         ],
+         [
+          "SECTION",
+          3,
+          "division",
+          "dvs"
+         ],
+         [
+          "SOUS-SECTION",
+          4,
+          "division",
+          "subdvs"
+         ],
+         [
+          "PARAGRAPHE",
+          5,
+          "division",
+          "subdvs"
+         ]
+        ],
+        "provision": "article",
+        "words": [
+         "ARTICLE",
+         "Article",
+         "Art."
+        ]
+       }
+      }
+     }
+    },
+    "family": "aa-uemoa or aa-oapi/treaty, agreement or charter",
+    "next_act": null,
+    "ordinal_opens": false,
+    "paragraph": {
+     "flags": 32,
+     "re": "^(\\d{1,2})\\.(?=\\s)"
+    },
+    "quotations": false,
+    "rules_id": "aa-treaty-1",
+    "running_head": null,
+    "signature": {
+     "flags": 34,
+     "re": "^(?:fait\\s*(?:,|[àa]\\b|en\\s)|done\\s+(?:at|in|on)\\b|in\\s+(?:witness|faith)\\s+whereof\\b|en\\s+foi\\s+de\\s+quoi\\b|(?-i:[A-Z][A-Za-zÉÈé'’-]{2,24}),\\s*(?:le|the|on)\\s+\\d{1,2}(?:er|st|nd|rd|th)?\\s+\\w+\\.?\\s+(?:19|20)\\d\\d\\b)"
+    },
+    "title": {
+     "flags": 34,
+     "re": "^(?:trait[ée]\\b|accord\\s+de\\b|convention\\b|statuts\\b|annexe\\s+[àa]\\s+la\\s+convention\\b|bangui\\s+agreement\\b|agreement\\b|treaty\\b)"
+    },
+    "title_units": [
+     "heading"
+    ],
+    "unnumbered_divisions": false
+   }
+  },
+  "aa-uemoa-1": {
+   "dataclass": "ArticleStyle",
+   "fields": {
+    "alineas": true,
+    "annex": {
+     "flags": 50,
+     "re": "^(?:annexe?s?|appendice|appendix)(?:\\s+(?:n\\s*[°ºo]\\s*)?((?:[IVXLC]{1,6}|\\d{1,2})(?:[.-]\\d{1,2}){0,2}|[A-H](?=\\s*(?:[:.–-]|$))))?(?![\\w'’])\\s*[-–—:.]?\\s*(.*)$"
+    },
+    "annex_articles": true,
+    "annex_title": null,
+    "annex_units": [
+     "heading"
+    ],
+    "editions": {
+     "dict": {
+      "\"fr\"": {
+       "dataclass": "Edition",
+       "fields": {
+        "divisions": [
+         [
+          "LIVRE",
+          0,
+          "part",
+          "book"
+         ],
+         [
+          "PARTIE",
+          0,
+          "part",
+          "part"
+         ],
+         [
+          "TITRE",
+          1,
+          "title",
+          "title"
+         ],
+         [
+          "CHAPITRE",
+          2,
+          "chapter",
+          "chap"
+         ],
+         [
+          "SECTION",
+          3,
+          "division",
+          "dvs"
+         ],
+         [
+          "SOUS-SECTION",
+          4,
+          "division",
+          "subdvs"
+         ],
+         [
+          "PARAGRAPHE",
+          5,
+          "division",
+          "subdvs"
+         ]
+        ],
+        "provision": "article",
+        "words": [
+         "ARTICLE",
+         "Article",
+         "Art."
+        ]
+       }
+      }
+     }
+    },
+    "family": "aa-uemoa",
+    "next_act": null,
+    "ordinal_opens": false,
+    "paragraph": {
+     "flags": 32,
+     "re": "^(\\d{1,2})\\.(?=\\s)"
+    },
+    "quotations": true,
+    "rules_id": "aa-uemoa-1",
+    "running_head": null,
+    "signature": {
+     "flags": 34,
+     "re": "^(?:fait\\s*(?:,|[àa]\\b|en\\s)|done\\s+(?:at|in|on)\\b|in\\s+(?:witness|faith)\\s+whereof\\b|en\\s+foi\\s+de\\s+quoi\\b|(?-i:[A-Z][A-Za-zÉÈé'’-]{2,24}),\\s*(?:le|the|on)\\s+\\d{1,2}(?:er|st|nd|rd|th)?\\s+\\w+\\.?\\s+(?:19|20)\\d\\d\\b)"
+    },
+    "title": {
+     "flags": 34,
+     "re": "^(?:(?:instruction|d[ée]cision|directive|r[èe]glement|avis|circulaire|arr[êe]t[ée])\\s+n\\s*[°ºo]|loi(?:-cadre|\\s+cadre|\\s+uniforme)?[\\s¹\\d]+(?:portant|relative|sur)\\b|loi\\s+uniforme\\b)"
+    },
+    "title_units": [
+     "heading"
+    ],
+    "unnumbered_divisions": false
+   }
+  },
   "ao-lei-1": {
    "dataclass": "ArticleStyle",
    "fields": {

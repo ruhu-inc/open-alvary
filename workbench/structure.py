@@ -122,6 +122,18 @@ structure rules for the document's jurisdiction and type (RULES):
                      first heading printed only once, an article's heading on the line after its number,
                      "IN WITNESS WHEREOF" and "EN FOI DE QUOI" with the signatures, and the annexes
                      after them, whose articles restart (annex_i__art_1)
+  aa-uemoa-1         The West African monetary union's directives, regulations, instructions, uniform laws,
+                     decisions, notices and circulars in French: the SOMMAIRE in lines or a table, LIVRE,
+                     PARTIE, TITRE, CHAPITRE, Section and Sous-section, articles with their alinéas, "Fait à
+                     …" a notice, and the annexes after it, whose articles restart (annex_i__art_1). A
+                     number the articles skip, and a second text after the closing words, are reported; a
+                     letter or notice without articles is one document
+  aa-cima-1          The insurance conference's regulations and circulars: as aa-uemoa-1, with the articles
+                     of the insurance code a regulation replaces quoted, to its own next article
+  aa-cemac-1         CEMAC's regulations, directives and additional acts, in French or English: as
+                     aa-uemoa-1, with the manual annexed to a regulation and the manual's own annexes
+  aa-treaty-1        The monetary union's treaty, convention and statutes and the Bangui Agreement, in French
+                     or English: as aa-uemoa-1, with the Agreement's annexes, each a law of its own
   judgment-paragraphs-1
                      Nigerian judgments and rulings: the header, each opinion with its numbered
                      paragraphs (each one a retrieval unit, cited "[2019] NGSC 4 [12]"), and the orders
@@ -182,6 +194,12 @@ GUIDANCE = (UG_GUIDANCE, ZA_GUIDANCE, TZ_GUIDANCE, RW_GUIDANCE)
 UG_GUIDANCE_TYPES = ("guideline", "directive", "circular", "regulatory_notice")
 ZA_GUIDANCE_TYPES = ("guideline", "directive", "circular", "notice")
 TZ_GUIDANCE_TYPES = ("guideline", "rules")
+AA_UEMOA = "aa-uemoa-1"
+AA_CIMA = "aa-cima-1"
+AA_CEMAC = "aa-cemac-1"
+AA_TREATY = "aa-treaty-1"
+REGIONAL = (AA_UEMOA, AA_CIMA, AA_CEMAC, AA_TREATY)  # read by RegionalBuilder
+UEMOA_TYPES = ("directive", "regulation", "instructions", "law", "order", "regulatory_notice", "circular")
 OHADA_UNIFORM_ACT = "ohada-uniform-act-1"
 RW_LAW = "rw-law-1"
 RW_TREATY = "rw-treaty-1"
@@ -255,6 +273,11 @@ RULES = {
     ("ug", "constitutional_amendment"): UG_ACT,
     **{("ug", kind): UG_INSTRUMENT for kind in UG_INSTRUMENT_TYPES},
     ("tz", "regulation"): TZ_INSTRUMENT,
+    **{("aa-uemoa", kind): AA_UEMOA for kind in UEMOA_TYPES},
+    **{("aa-uemoa", kind): AA_TREATY for kind in ("treaty", "agreement", "charter")},
+    **{("aa-cima", kind): AA_CIMA for kind in ("regulation", "circular")},
+    **{("aa-cemac", kind): AA_CEMAC for kind in ("regulation", "directive", "treaty")},
+    ("aa-oapi", "agreement"): AA_TREATY,
     ("gh", "decree"): GH_DECREE,
     **{("gh", kind): GH_INSTRUMENT for kind in GH_INSTRUMENT_TYPES},
     **{("gh", kind): GH_GUIDANCE for kind in GH_GUIDANCE_TYPES},
@@ -1079,6 +1102,8 @@ def derive(
         builder = ActBuilder(serialized, units, DRAFTING[rules_id])
     elif rules_id == OHADA_UNIFORM_ACT:
         builder = UniformActBuilder(language, serialized, units)
+    elif rules_id in REGIONAL:
+        builder = RegionalBuilder(ARTICLE_STYLES[rules_id], language, serialized, units)
     elif rules_id in ARTICLE_STYLES:
         builder = ArticleBuilder(ARTICLE_STYLES[rules_id], language, serialized, units)
     else:
@@ -3994,6 +4019,11 @@ class ArticleBuilder(Builder):
             or self.style.signature.match(text)
         )
 
+    def annex_locator(self, index: int, number: str) -> str:
+        """An annex by its printed number, or by its place where it prints none."""
+        number = number or str(self.counts.get("annex", 0) + 1)
+        return f"annex_{number if number.isdigit() else slug(number)}"
+
     def titles(self, awaiting: Node | None, text: str, unit: dict) -> bool:
         """Whether a unit is the title of the annex just named: a heading ("Anexo I" then "Glossário"), or
         the law it republishes ("REPUBLICAÇÃO" then "Lei nº 42/VIII/2013, de 17 de setembro"), never the
@@ -4045,9 +4075,8 @@ class ArticleBuilder(Builder):
         notice of its own, and nothing after it is the law's."""
         unit = self.unit(leaf)
         if found := self.annex_name(text, unit):
-            number = found.group(1) or str(self.counts.get("annex", 0) + 1)
+            own = self.annex_locator(index, found.group(1) or "")
             self.next_number("annex")
-            own = f"annex_{number if number.isdigit() else slug(number)}"
             label = text[: len(text) - len(found.group(2))].strip(" :.-–—")
             node = self.add(self.root, "annex", own, leaf, label=label, heading=found.group(2).strip())
             self.region_node, self.awaiting = node, None if node.heading else node
@@ -4291,6 +4320,343 @@ class ArticleBuilder(Builder):
                 f"{len(leaves)} item{'s' if len(leaves) > 1 else ''} of {where} {'have' if len(leaves) > 1 else 'has'} "
                 "no printed letter in the reading: if the page prints (a), (b) …, set each one's number",
             )
+
+
+# The regional bodies (RegionalBuilder): their divisions in French, and in English where an edition prints them.
+REGIONAL_FRENCH = (
+    ("LIVRE", 0, "part", "book"),
+    ("PARTIE", 0, "part", "part"),
+    ("TITRE", 1, "title", "title"),
+    ("CHAPITRE", 2, "chapter", "chap"),
+    ("SECTION", 3, "division", "dvs"),
+    ("SOUS-SECTION", 4, "division", "subdvs"),
+    ("PARAGRAPHE", 5, "division", "subdvs"),
+)
+REGIONAL_ENGLISH = (
+    ("PART", 0, "part", "part"),
+    ("TITLE", 1, "title", "title"),
+    ("CHAPTER", 2, "chapter", "chap"),
+    ("SECTION", 3, "division", "dvs"),
+    ("SUB-SECTION", 4, "division", "subdvs"),
+)
+# "Fait à Dakar, le 24 juin 2016 …", "Fait, le …", "N'DJAMENA, le …", "Done in Yaoundé, on …".
+REGIONAL_SIGNATURE = re.compile(
+    r"^(?:fait\s*(?:,|[àa]\b|en\s)|done\s+(?:at|in|on)\b|in\s+(?:witness|faith)\s+whereof\b|en\s+foi\s+de\s+quoi\b"
+    r"|(?-i:[A-Z][A-Za-zÉÈé'’-]{2,24}),\s*(?:le|the|on)\s+\d{1,2}(?:er|st|nd|rd|th)?\s+\w+\.?\s+(?:19|20)\d\d\b)",
+    re.I,
+)
+# "ANNEXE I : LISTE DES TEXTES", "Annexe 1.2", "ANNEXE VIII-3", "Annexe n°5", "ANNEXE A L'INSTRUCTION N° …".
+REGIONAL_ANNEX = re.compile(
+    r"^(?:annexe?s?|appendice|appendix)(?:\s+(?:n\s*[°ºo]\s*)?((?:[IVXLC]{1,6}|\d{1,2})(?:[.-]\d{1,2}){0,2}|[A-H](?=\s*(?:[:.–-]|$))))?"
+    r"(?![\w'’])\s*[-–—:.]?\s*(.*)$",
+    re.I | re.S,
+)
+ARTICLE_STYLES |= {
+    AA_UEMOA: ArticleStyle(
+        AA_UEMOA,
+        "aa-uemoa",
+        {"fr": Edition(REGIONAL_FRENCH)},
+        title=re.compile(
+            r"^(?:(?:instruction|d[ée]cision|directive|r[èe]glement|avis|circulaire|arr[êe]t[ée])\s+n\s*[°ºo]"
+            r"|loi(?:-cadre|\s+cadre|\s+uniforme)?[\s¹\d]+(?:portant|relative|sur)\b|loi\s+uniforme\b)",
+            re.I,
+        ),
+        signature=REGIONAL_SIGNATURE,
+        alineas=True,
+        annex=REGIONAL_ANNEX,
+        annex_articles=True,
+        quotations=True,
+    ),
+    AA_CIMA: ArticleStyle(
+        AA_CIMA,
+        "aa-cima",
+        {"fr": Edition(REGIONAL_FRENCH)},
+        title=re.compile(r"^(?:r[èe]glement|circulaire|d[ée]cision)\s+n\s*[°ºo]", re.I),
+        signature=REGIONAL_SIGNATURE,
+        alineas=True,
+        annex=REGIONAL_ANNEX,
+        quotations=True,
+    ),
+    AA_CEMAC: ArticleStyle(
+        AA_CEMAC,
+        "aa-cemac",
+        {"fr": Edition(REGIONAL_FRENCH), "en": Edition(REGIONAL_ENGLISH)},
+        title=re.compile(
+            r"^(?:r[èe]glement|directive|acte\s+additionnel|regulation|additional\s+act)\s+n\s*[°ºo]", re.I
+        ),
+        signature=REGIONAL_SIGNATURE,
+        alineas=True,
+        annex=REGIONAL_ANNEX,
+        annex_articles=True,
+        quotations=True,
+    ),
+    AA_TREATY: ArticleStyle(
+        AA_TREATY,
+        "aa-uemoa or aa-oapi/treaty, agreement or charter",
+        {"fr": Edition(REGIONAL_FRENCH), "en": Edition(REGIONAL_ENGLISH)},
+        title=re.compile(
+            r"^(?:trait[ée]\b|accord\s+de\b|convention\b|statuts\b|annexe\s+[àa]\s+la\s+convention\b"
+            r"|bangui\s+agreement\b|agreement\b|treaty\b)",
+            re.I,
+        ),
+        signature=REGIONAL_SIGNATURE,
+        alineas=True,
+        annex=REGIONAL_ANNEX,
+        annex_articles=True,
+    ),
+}
+REGIONAL_CONTENTS = re.compile(
+    r"^(?:s\s?o\s?m\s?m\s?a\s?i\s?r\s?e|table\s+des\s+mati[èe]res|(?:table\s+of\s+)?contents|summary)\s*[.:]?$", re.I
+)
+REGIONAL_OWN = re.compile(r"^(?:le|la)\s+pr[ée]sente?\s+(?:r[èe]glement|instruction|d[ée]cision|directive)\b", re.I)
+REGIONAL_ANNEXED = re.compile(
+    r"^annexe?\s+(?:au\s+r[èe]glement|[àa]\s+(?:la\s+(?:directive|d[ée]cision|circulaire)|l['’]instruction)"
+    r"|to\s+(?:the\s+)?(?:regulation|directive))\b",
+    re.I,
+)
+RULE_LINE = re.compile(r"^[*_\-–—.\s]{3,}$")
+REGIONAL_PREAMBLE = re.compile(r"^pr[ée]ambule?\b", re.I)
+# The words before a text that amends another quotes its articles: "L'article 12 est modifié comme suit :", "Le
+# Code des assurances est modifié et complété par les dispositions suivantes :".
+REGIONAL_AMENDS = re.compile(
+    r"\b(?:modifi|compl[ée]t|remplac|r[ée]dig|abrog|ins[ée]r|ajout|libell)\w*\b.{0,400}?[:.–—-]?\s*:\s*[«“\"]?\s*$", re.I | re.S
+)
+
+
+class RegionalBuilder(ArticleBuilder):
+    """The regional bodies' texts of articles, which print besides ArticleBuilder's shapes: a "SOMMAIRE" before the
+    body; an article whose colon the reading lost, where its number is the one expected next; annexes in the
+    body's own place, before or without closing words; and the articles of the Code or instruction a text amends,
+    quoted to its own next article. A letter or notice that prints no article is one document."""
+
+    def __init__(self, style: ArticleStyle, language: str | None, *args):
+        super().__init__(style, language, *args)
+        # "Sous-section 2.2. - Secret professionnel" as well as "Section 2-1".
+        self.division_pattern = re.compile(
+            self.division_pattern.pattern.replace(r"(?:-\d{1,2})?|[IVXLC]", r"(?:[-.]\d{1,2})?|[IVXLC]"),
+            self.division_pattern.flags,
+        )
+        self.plural = re.compile(
+            self.provision_pattern.pattern.replace(r")\s*(\d", r")s\s*(\d", 1), self.provision_pattern.flags
+        )
+        self.titled: tuple[Node, int] | None = None  # the division the line before titled, and that line
+        self.contents_start, self.contents_end = self.contents_run()
+
+    def key(self, index: int) -> tuple | None:
+        """What a line opens, as the contents and the body both print it."""
+        leaf = self.leaves[index]
+        if leaf.role != "text":
+            return None
+        text, heading = clean(leaf.text), self.unit(leaf).get("kind") == "heading"
+        if division := self.division_of(text, True):
+            return division[2], slug(division[3])
+        found = super().provision_of(text, heading)
+        return ("art", folded(found.group(1))) if found else None
+
+    def contents_run(self) -> tuple[int, int]:
+        """Where the contents open and end: at the body's own first division or article, which is the second line
+        naming it where the contents list it in lines, and the first where they are a table."""
+        start = next(
+            (i for i, f in enumerate(self.leaves) if f.role == "text" and REGIONAL_CONTENTS.match(clean(f.text))), -1
+        )
+        if start < 0 or any(self.key(i) for i in range(start) if self.key(i) and self.key(i)[0] == "art"):
+            return -1, -1
+        first = next((i for i in range(start + 1, len(self.leaves)) if self.key(i)), None)
+        if first is None:
+            return start, len(self.leaves)
+        for index in range(first + 1, len(self.leaves)):
+            leaf = self.leaves[index]
+            words = leaf.role == "text" and len(leaf.text) > WORDS and not self.key(index)
+            if words and not re.search(r"(?:\.\s?){4}", leaf.text):
+                break  # a provision's words: the line before them was already the body's
+            if self.key(index) == self.key(first) or (
+                leaf.role == "text" and REGIONAL_PREAMBLE.match(clean(leaf.text)) and index - first >= 2
+            ):
+                return start, index
+        return start, first
+
+    def provision_of(self, text: str, heading_unit: bool) -> re.Match | None:
+        found = super().provision_of(text, heading_unit)
+        if found or self.region != "body" or not self.last:
+            return found
+        # "Article 4 Les modalités …" in a paragraph, or a heading misprinted "Articles 6 : …", after article 3 or 5.
+        found = (self.plural if heading_unit else self.provision_pattern).match(text)
+        expected = found and found.group(1) == str(self.last[0][0] + 1) and found.group(3)[:1].isupper()
+        return found if expected else None
+
+    def place(self, index: int, leaf: Leaf) -> None:
+        if self.contents_start <= index < self.contents_end:
+            if index == self.contents_start:
+                self.region_node = self.add(self.root, "contents", "contents", leaf)
+                self.region_node.heading = clean(leaf.text)
+            if leaf.role == "text":
+                self.put(self.region_node, index)
+            else:
+                self.table(index, leaf)
+            if index == self.contents_end - 1:
+                self.region_node = None
+            return
+        super().place(index, leaf)
+        opens = self.style.quotations and self.quotation is None and self.provision is not None
+        self.introduces = self.owner() if opens and REGIONAL_AMENDS.search(clean(leaf.text)) else None
+
+    def read(self, index: int, leaf: Leaf) -> None:
+        unit, text = self.unit(leaf), clean(leaf.text)
+        heading = unit.get("kind") == "heading"
+        if leaf.role == "text" and self.introduces is not None and self.quotation is None:
+            own = self.own_next(text, heading)
+            if not own and (text[:1] in "«“\"" or self.division_of(text, heading) or self.provision_of(text, heading)):
+                parent, self.introduces = self.introduces, None
+                self.open_quotation(index, text, parent)
+                return
+            if own:
+                self.introduces = None
+        annex = self.annex_name(text, unit) if leaf.role == "text" and self.quotation is None else None
+        if annex and self.region == "body" and self.heading_due is None:  # "Article 6" then "Annexes" names the article
+            self.region, self.provision, self.levels, self.open = "endmatter", None, [], []
+        titled, self.titled = self.titled, None
+        annexed = self.base is not self.root and not self.style.signature.match(text)
+        within = (self.open or annexed) and (annexed or self.region != "endmatter")
+        if leaf.role == "text" and self.provision is None and self.quotation is None and within and not annex:
+            if not (
+                self.division_of(text, heading)
+                or self.provision_of(text, heading)
+                or self.titles(self.awaiting, text, unit)
+            ):
+                last = self.open[-1][1] if self.open else self.base
+                if titled and titled == (last, index - 1) and heading and len(text) < WORDS:
+                    last.heading = f"{last.heading} {text}"  # a title printed over several lines
+                    self.titled = (last, index)
+                    self.put(last, index)
+                    return
+                if RULE_LINE.match(text) or (annexed and (self.awaiting is None or self.awaiting is self.base)):
+                    self.put(last, index)  # a line of asterisks; an annexed manual's words in no article
+                    return
+        awaiting = self.awaiting
+        super().read(index, leaf)
+        if heading and awaiting is not None and awaiting.kind != "annex" and awaiting.heading == text:
+            self.titled = (awaiting, index)
+
+    def division(self, index: int, leaf: Leaf, found: tuple[int, str, str, str, str]) -> None:
+        """A division's heading printed again at the head of a later page is a running head the reading kept."""
+        rank, _, token, number, title = found
+        if title and leaf.unit == 0:
+            for depth, node in self.open:
+                same = node.locator.rsplit("__", 1)[-1] == f"{token}_{self.numbered_division(number)}"
+                if depth == rank and same and folded(node.heading) == folded(title):
+                    self.issue(
+                        "warning",
+                        "running_head",
+                        leaf,
+                        f"“{clean(leaf.text)[:60]}” is printed again at the head of this page: remove it",
+                    )
+                    self.put(self.owner(), index)
+                    return
+        super().division(index, leaf, found)
+
+    @staticmethod
+    def numbered_division(number: str) -> str:
+        return number if re.fullmatch(r"[\d-]+", number) else slug(number)
+
+    def own_next(self, text: str, heading: bool) -> bool:
+        """Whether a line is the amending text's own next article: the next number, or one of those after it whose
+        words are the text's own ("ARTICLE 3 : Le présent règlement sera publié …", where no article 2 is printed)."""
+        found = self.provision_of(text, heading)
+        if not (found and self.last and found.group(1).isdigit()):
+            return False
+        ahead = int(found.group(1)) - self.last[0][0]
+        return ahead == 1 or (1 < ahead <= 3 and REGIONAL_OWN.match(found.group(3)) is not None)
+
+    def quoted(self, index: int, leaf: Leaf, text: str, heading_unit: bool) -> bool:
+        if self.style.signature.match(text) or self.own_next(text, heading_unit):
+            self.quotation = None
+            return False
+        self.hold_quoted(index, text)
+        return True
+
+    def hold_quoted(self, index: int, text: str) -> None:
+        """The Code's quoted articles go on to the regulation's own next article, whatever marks they print; others
+        end at the mark that closes their own."""
+        if self.style.rules_id == AA_CIMA or self.marks is None:
+            self.put(self.quotation, index)
+            return
+        super().hold_quoted(index, text)
+
+    def next_act(self, index: int, text: str, unit: dict) -> bool:
+        return False  # each of these texts is published alone: a title among its annexes is the annex's
+
+    def endmatter(self, index: int, leaf: Leaf, text: str, heading_unit: bool, awaiting: Node | None) -> None:
+        """The annex's name printed again at the head of its next page goes on with it; "ANNEXES" over them all is
+        their heading."""
+        found = self.annex_name(text, self.unit(leaf))
+        node = self.region_node
+        if found and node is not None and node.kind == "annex" and found.group(1):
+            if node.locator == self.annex_locator(index, found.group(1)):
+                self.put(node, index)
+                return
+        super().endmatter(index, leaf, text, heading_unit, awaiting)
+
+    def annex_locator(self, index: int, number: str) -> str:
+        """The unnumbered "ANNEXES" over them all, or the manual annexed to a regulation, printed before its own
+        "ANNEXE 1" is "annex"."""
+        if number or self.counts.get("annex"):
+            return super().annex_locator(index, number)
+        later = (self.leaves[i] for i in range(index + 1, len(self.leaves)))
+        names = (self.annex_name(clean(leaf.text), self.unit(leaf)) for leaf in later if leaf.role == "text")
+        first = any(found and found.group(1) == "1" for found in names)
+        return "annex" if first else super().annex_locator(index, number)
+
+    def annex_name(self, text: str, unit: dict) -> re.Match | None:
+        """After the closing words a paragraph names the annex too: "Annexe au Règlement N° 03/24 portant …"."""
+        found = super().annex_name(text, unit)
+        unnamed = self.region == "endmatter" and not self.counts.get("annex")
+        if found or not unnamed or not REGIONAL_ANNEXED.match(text):
+            return found
+        return self.style.annex.match(text)
+
+    def build(self) -> None:
+        super().build()
+        words = "|".join(re.escape(w) for w in self.edition.words)
+        opens = re.compile(rf"^(?:{words})\s*(?:\d{{1,3}}|premier|1er)\b", re.I)
+        for notice in (node for node in self.root.children if node.kind == "notice"):
+            held = [self.leaves[i] for i in notice.leaves if self.leaves[i].role == "text"]
+            articles = [leaf for leaf in held if opens.match(clean(leaf.text))]
+            if len(articles) >= 2:
+                self.issue(
+                    "warning",
+                    "another_text",
+                    articles[0],
+                    f"{len(articles)} articles are printed after the closing words (“{clean(articles[0].text)[:40]}”): "
+                    "another text, or an annex whose name was not read",
+                )
+        if any(node.kind == self.edition.provision for node in self.root.walk()):
+            self.missing_articles()
+            return
+        lines = [leaf for leaf in self.leaves if leaf.role == "text" and opens.match(clean(leaf.text))]
+        if len(lines) >= 2:
+            self.issue(
+                "error",
+                "provisions_missing",
+                lines[0],
+                f"No article was found, though {len(lines)} lines open with one's number (“{lines[0].text[:24]}…”)",
+            )
+
+    def missing_articles(self) -> None:
+        """Numbers the body's articles skip ("Article 25" then "Article 29"): a page or a heading the reading lost, or
+        a misprint. A text amending the insurance code prints only the articles it changes."""
+        if self.style.rules_id == AA_CIMA:
+            return
+        before = 0
+        for node in self.root.walk():
+            found = re.search(r"(?:^|__)art_(\d+)$", node.locator) if node.kind == "article" else None
+            if not found or node.locator.startswith("annex"):
+                continue
+            number = int(found.group(1))
+            if 1 < number - before <= 20 and before:
+                skipped = f"{before + 1}" if number - before == 2 else f"{before + 1} to {number - 1}"
+                leaf = self.leaves[node.leaves[0]] if node.leaves else None
+                self.issue("warning", "missing_article", leaf, f"{node.label} follows {before}: {skipped} not found")
+            before = max(before, number)
 
 
 # --- judgment-paragraphs-1 ---------------------------------------------------------------------------
