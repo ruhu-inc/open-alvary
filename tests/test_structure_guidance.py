@@ -289,3 +289,20 @@ def test_a_letter_is_one_document_but_numbers_with_no_section_are_an_error():
 def test_guidance_is_read_in_english_only():
     _, result = build(LISTS, rules=structure.TZ_GUIDANCE, language="sw")
     assert codes(result) == [structure.NO_RULES]
+
+
+def test_a_second_subsection_after_the_firsts_items_is_beside_the_first():
+    _, result = build(
+        [
+            [
+                head("ZORBEL GUIDELINES, 2032"),
+                para("1. (1) A zorbel keeps—"),
+                item("(a) quibbles; and"),
+                item("(b) lists."),
+                item("(2) The lists are in ink."),
+                para("2.(1) " + WORDS),
+            ]
+        ],
+        structure.UG_GUIDANCE,
+    )
+    assert {"sec_1__subsec_1__para_b", "sec_1__subsec_2", "sec_2__subsec_1"} <= set(by_locator(result))
