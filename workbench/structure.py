@@ -461,6 +461,9 @@ class Drafting:
     # A text that numbers no section is one section: the first heading after the long title is its heading
     # (Uganda's single-section amending Acts: "Amendment of Judicature Act, Cap. 13", unnumbered).
     lone_section: bool = False
+    # "(i)", "(v)" and "(x)" are told apart as letters or roman numerals by the items around them too (roman_items):
+    # "(h) … including—" then "(i)", "(ii)", then the letter "(i)" and "(j)". False: "(i)" after "(h)" is a letter.
+    romans_by_neighbours: bool = False
     # A text in which no section was found is an error, not a text without provisions (G5): for families whose
     # texts always print them.
     provisions_required: bool = False
@@ -476,11 +479,11 @@ ACT_TITLE = re.compile(r"^the\s+.+\bact(?:,?\s+\d{4})?$", re.I | re.S)
 # the term in ‘‘ ’’ too, "mean" after two terms ("“approved place of loading” and “approved place of
 # unloading” mean"), and a term's scope before its meaning however long ("‘‘de-identify’’, in relation to
 # personal information of a data subject, means", "“owner” in respect of—" before its paragraphs).
-DEFINITIONS = re.compile(
-    r"^(?:‘‘|''|[“\"‘'])([^”\"’']{1,120})(?:’’|''|[”\"’'])"
+DEFINES = (  # what follows the term
     r"(?:\s+(?:[^\s.;:]+\s+){0,5}?(?:means?|includes?|has|shall\s+have|refers)\b"
     r"|[^;]{0,120}?\bin\s+(?:relation\s+to|respect\s+of)\b[^;]{0,200}?(?:\b(?:means?|includes?)\b|[—–]$))"
 )
+DEFINITIONS = re.compile(r"^(?:‘‘|''|[“\"‘'])([^”\"’']{1,120})(?:’’|''|[”\"’'])" + DEFINES)
 NG = Drafting(quotations=True, preamble=NG_PREAMBLE, bare_numbers=True)
 EAC = Drafting(
     preamble=re.compile(
@@ -579,9 +582,14 @@ UG_SCHEDULE_CONTINUED = re.compile(
 UG_SCHEDULE_REFERENCE = re.compile(
     r"^(?:ss?\.|sections?)\s*\d+[A-Z]?(?:\(\w+\))*(?:\s*(?:,|and)\s*\d+[A-Z]?(?:\(\w+\))*)*\.?$", re.I
 )
+# A term between double marks may hold an apostrophe: "“voters' register” means …", "“voters' roll” means …".
+UG_DEFINITION = re.compile(
+    r"^(?:‘‘|''|[“\"‘'])((?<=[“\"])[^”\"]{1,120}|[^”\"’']{1,120})(?:’’|''|[”\"’'])" + DEFINES
+)
 UG = Drafting(
     title=UG_TITLE,
     part=UG_PART,
+    definition=UG_DEFINITION,
     title_chapter_follows=UG_TITLE,
     notices=(MEMORANDUM, UG_ASSENT, UG_LIBRARY, UG_VOLUME_HEAD),
     certificate=UG_CERTIFICATE,
@@ -599,6 +607,7 @@ UG = Drafting(
     amends_inline=UG_AMENDS_INLINE,
     schedules_after_close=True,
     lone_section=True,
+    romans_by_neighbours=True,
     provisions_required=True,
     languages=("en",),
 )
@@ -726,6 +735,7 @@ UG_SUPPLEMENT = re.compile(r"^STATUTORY\s+INSTRUMENTS\s+SUPPLEMENT\b", re.I)
 UG_INSTRUMENT_DRAFTING = replace(
     NG_INSTRUMENT,
     title=UG_INSTRUMENT_TITLE,
+    definition=UG_DEFINITION,
     preamble=UG_INSTRUMENT_PREAMBLE,
     notices=(MEMORANDUM, UG_SUPPLEMENT, UG_LIBRARY),
     certificate=UG_SIGNER,
@@ -737,6 +747,7 @@ UG_INSTRUMENT_DRAFTING = replace(
     long_entry_ends_contents=False,
     recent_repeat_continues=3,
     unheaded_contents=True,
+    romans_by_neighbours=True,
     provisions_required=True,
     languages=("en",),
 )
@@ -1182,6 +1193,67 @@ def number_of(label: str) -> str:
 # --- ng-federal-act-1 and the other Commonwealth families ---------------------------------------------
 
 
+SINGLE_ROMANS = ("i", "v", "x")  # the letters that are also roman numerals
+INTRODUCES_ITEMS = re.compile(r"[—–:-]\s*$")  # "(h) fail to disclose …, including—"
+ROMAN_NUMERALS = ("i ii iii iv v vi vii viii ix x xi xii xiii xiv xv xvi xvii xviii xix xx").split()
+
+
+def item_number(text: str) -> str | None:
+    """The number a unit opens with, for telling its items apart: "(i)" gives "i", a section or subsection "",
+    which ends the lists before it, and other words None."""
+    found = LETTER.match(text) or ROMAN.match(text)
+    if found and found.group(1):
+        return found.group(1)
+    return "" if SECTION.match(text) or SUBSECTION.match(text) else None
+
+
+def roman_items(texts: list[str]) -> set[int]:
+    """Of a document's units in order (an empty string for a note or a table), which units opening with "(i)", "(v)" or "(x)" print a roman numeral, the others being letters. One that
+    cannot continue the letters before it is roman. Where it can ("(i)" after "(h)", "(v)" after "(u)" and
+    "(iv)"), the next item decides, "(ii)" or "(j)"; where that does not either, the line before: one ending in a
+    dash or a colon introduces a list within its own item."""
+    numbers = [item_number(text) for text in texts]
+    romans: set[int] = set()
+    letter = roman = ""  # the last item read at each level
+    for index, number in enumerate(numbers):
+        if number is None:
+            continue
+        if not number:
+            letter = roman = ""
+            continue
+        continues_letter = bool(letter) and letter_after(letter) == number
+        if number not in SINGLE_ROMANS:
+            if number in ROMAN_NUMERALS and not continues_letter:
+                roman = number
+            else:
+                letter, roman = number, ""
+            continue
+        place = ROMAN_NUMERALS.index(number)
+        continues_roman = place == 0 or roman == ROMAN_NUMERALS[place - 1]
+        if continues_letter and continues_roman:
+            following = next((n for n in numbers[index + 1 :] if n is not None), "")
+            if following == number:  # "(i) … as follows—", "(i)"; or "(v)", the list's last, then the letter
+                is_roman = not INTRODUCES_ITEMS.search(texts[index])
+            elif following in (ROMAN_NUMERALS[place + 1], letter_after(number)):
+                is_roman = following == ROMAN_NUMERALS[place + 1]
+            else:
+                before = next((text for text in reversed(texts[:index]) if text), "")
+                is_roman = bool(INTRODUCES_ITEMS.search(before))
+        else:
+            is_roman = not continues_letter
+        if is_roman:
+            romans.add(index)
+            roman = number
+        else:
+            letter, roman = number, ""
+    return romans
+
+
+def letter_after(letter: str) -> str:
+    """The letter printed after this one in a list: "i" after "h", "ab" after "aa"."""
+    return letter[:-1] + chr(ord(letter[-1]) + 1)
+
+
 class ActBuilder(Builder):
     def __init__(self, serialized: Serialized, units: dict, drafting: Drafting = NG):
         super().__init__(serialized, units)
@@ -1213,6 +1285,7 @@ class ActBuilder(Builder):
         self.contents_start = self.first_contents() if drafting.front_until_contents else -1
         self.unheaded = self.unheaded_contents() if drafting.unheaded_contents else -1
         self._numbers_sections: bool | None = None  # see lone_section
+        self.romans: set[int] | None = None  # see letter_or_roman
 
     def first_contents(self) -> int:
         """The leaf the contents open with, where it comes before any provision; else -1."""
@@ -1934,7 +2007,7 @@ class ActBuilder(Builder):
             depth, label = SUBSECTION_DEPTH, SUBSECTION.match(text).group(0)
             printed = len(label)
         elif LETTER.match(text) or (self.roman(text) and self.roman(text).group(1)):
-            depth, label = self.letter_or_roman(text)
+            depth, label = self.letter_or_roman(text, index)
             printed = len(label)
         else:
             depth, label, printed = None, "", 0
@@ -2120,9 +2193,16 @@ class ActBuilder(Builder):
         first = self.leaves[part.leaves[0]] if part is not None and part.leaves else None
         return first is not None and first.page != leaf.page and clean(first.text).casefold() == printed
 
-    def letter_or_roman(self, text: str) -> tuple[int, str]:
-        """(i), (v) and (x) are letters only when they continue a run of letters: (h) then (i)."""
+    def letter_or_roman(self, text: str, index: int) -> tuple[int, str]:
+        """(i), (v) and (x) are letters only when they continue a run of letters: (h) then (i); and, where the
+        family reads them so (Drafting.romans_by_neighbours), when the items around them say so too."""
         letter, roman = LETTER.match(text), self.roman(text)
+        if self.drafting.romans_by_neighbours and letter and letter.group(1) in SINGLE_ROMANS:
+            if self.romans is None:
+                self.romans = roman_items([leaf.text if leaf.role == "text" else "" for leaf in self.leaves])
+            if index in self.romans:
+                return SUBPARAGRAPH_DEPTH, letter.group(0)
+            return PARAGRAPH_DEPTH, letter.group(0)
         if not (roman and roman.group(1)):
             return PARAGRAPH_DEPTH, letter.group(0)
         if letter:

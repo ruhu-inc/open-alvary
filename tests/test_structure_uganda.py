@@ -485,3 +485,50 @@ def test_ugandas_instruments_have_these_rules_and_are_guarded():
     assert structure.UG_INSTRUMENT in structure.GUARDED
     # Nigeria's instruments keep theirs.
     assert structure.RULES[("ng", "regulation")] == structure.NG_SUBSIDIARY
+
+
+# --- letters that are also roman numerals ----------------------------------------------------------------
+
+
+def lettered(*lines):
+    """Which of "(i)", "(v)" and "(x)" read as roman numerals, by position among the lines."""
+    return sorted(structure.roman_items(list(lines)))
+
+
+def test_a_roman_numeral_after_h_is_told_from_the_letter_i_by_the_items_around_it():
+    assert lettered(
+        "(h) keep a road, including—", "(i) a side road;", "(ii) a back road;", "(i) sell a road;"
+    ) == [1]
+    assert lettered("(h) keep a road;", "(i) sell a road;", "(j) lend a road.") == []
+    assert lettered("(a) keep—", "(i) a side road;", "(ii) a back road;", "(b) sell.") == [1]
+    assert lettered("(h) keep a road, including—", "(i) a side road.") == [1]
+    assert lettered("(h) keep a road; and", "(i) sell a road.") == []
+
+
+def test_a_roman_five_after_u_is_told_from_the_letter_v():
+    four = ["(i) one;", "(ii) two;", "(iii) three;", "(iv) four;"]
+    assert lettered("(u) the following—", *four, "(v) five;", "(vi) six;") == [1, 5]
+    assert lettered("(t) lend;", "(u) sell;", "(v) keep;", "(w) close.") == []
+
+
+def test_a_list_under_h_is_its_own_under_the_ugandan_rules_and_no_others():
+    page = [
+        head("THE QUIBBLE ROADS ACT, 2021"),
+        para("An Act to provide for quibble roads."),
+        para("BE IT ENACTED by Parliament as follows:"),
+        head("1. Offences"),
+        para("A zorbel shall not—"),
+        *[para(f"({letter}) close a road;") for letter in "abcdefg"],
+        para("(h) neglect a road, including—"),
+        para("(i) a side road; or"),
+        para("(ii) a back road;"),
+        para("(i) sell a road; or"),
+        para("(j) lend a road."),
+    ]
+    _, result = build([page], rules=structure.UG_ACT)
+    nodes = by_locator(result)
+    assert {"sec_1__para_h__subpara_i", "sec_1__para_h__subpara_ii", "sec_1__para_i", "sec_1__para_j"} <= set(
+        nodes
+    )
+    assert "repeated_locator" not in codes(result)
+    assert not structure.DRAFTING[structure.NG_FEDERAL_ACT].romans_by_neighbours

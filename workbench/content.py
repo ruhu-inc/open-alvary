@@ -6,6 +6,7 @@ is one and otherwise the machine reading. Flags come from the reconciled reading
 identified by page, position and text, so a resolution survives reloads.
 """
 
+import copy
 import hashlib
 import json
 import os
@@ -370,10 +371,11 @@ class Library:
 
     def reading(self, act_id: str) -> dict:
         """The reconciled reading, each page with its text-layer evidence as page["native"] where
-        <id>.native.json holds evidence still bound to it (ingestion/native.py)."""
-        self.act(act_id)
+        <id>.native.json holds evidence still bound to it (ingestion/native.py), and its units as
+        page["units"] where the document's rules lay them out (workbench/page_layout.py)."""
+        act = self.act(act_id)
         found = json.loads(self._here(act_id, ".reading.json").read_text())
-        return native.attach(found, self.native_evidence(act_id))
+        return lay_out(act, native.attach(found, self.native_evidence(act_id)))
 
     def native_evidence(self, act_id: str) -> dict | None:
         """The text-layer evidence beside a document's reading, if it has been assessed."""
@@ -728,7 +730,24 @@ def table_grid(cells_by_row: list[list[dict]]) -> tuple[list[list[str]], list[li
 HEADING_RANK = re.compile(r"heading-([1-6])")
 
 
+def lay_out(document: dict, reading: dict) -> dict:
+    """The reading, each page with its units laid out as the document's rules have them, where they do."""
+    from workbench import page_layout  # it reads the structure, which other callers of this module need not
+
+    if page_layout.structure.rules_for(document) not in page_layout.FAMILIES:
+        return reading
+    pages = [{"page": page["page"], "units": read_units(page)} for page in reading["pages"]]
+    laid = page_layout.laid_out(document, pages)
+    both = zip(reading["pages"], laid, strict=True)
+    return {**reading, "pages": [{**page, "units": out["units"]} for page, out in both]}
+
+
 def units_from(page: dict) -> list[dict]:
+    """Editable units of a page no one has reviewed: as its rules lay them out (lay_out), else as read."""
+    return copy.deepcopy(page["units"]) if "units" in page else read_units(page)
+
+
+def read_units(page: dict) -> list[dict]:
     """Editable units from a reconciled page, in reading order. A heading the reading ranks
     ("heading-1" to "heading-6") keeps its rank. A "subheading" (Document AI) stays unranked: a rank
     inferred from the other headings on its page would differ from page to page for the same

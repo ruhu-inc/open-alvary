@@ -1047,6 +1047,7 @@
    "flags": 32,
    "re": "\\s*[—–-]?\\s*(\\((?:[a-z]{1,2}|\\d{1,3})\\))(?=\\s)"
   },
+  "DEFINES": "(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))",
   "DEFINITION": {
    "flags": 32,
    "re": "^[“\\\"‘']([^”\\\"’']{1,120})[”\\\"’']\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means|includes|has|shall\\s+have|refers)\\b"
@@ -1131,6 +1132,7 @@
       },
       "reference_any_unit": false,
       "restarting": null,
+      "romans_by_neighbours": false,
       "running_heads": false,
       "schedule": {
        "flags": 34,
@@ -1223,6 +1225,7 @@
       "reference": null,
       "reference_any_unit": false,
       "restarting": null,
+      "romans_by_neighbours": false,
       "running_heads": false,
       "schedule": {
        "flags": 34,
@@ -1321,6 +1324,7 @@
        "flags": 32,
        "re": "^(?:ORDER|Order)\\s"
       },
+      "romans_by_neighbours": false,
       "running_heads": true,
       "schedule": {
        "flags": 34,
@@ -1419,6 +1423,7 @@
        "flags": 32,
        "re": "^(?:ORDER|Order)\\s"
       },
+      "romans_by_neighbours": false,
       "running_heads": true,
       "schedule": {
        "flags": 34,
@@ -1517,6 +1522,7 @@
        "flags": 32,
        "re": "^(?:ORDER|Order)\\s"
       },
+      "romans_by_neighbours": false,
       "running_heads": true,
       "schedule": {
        "flags": 34,
@@ -1606,6 +1612,7 @@
       "reference": null,
       "reference_any_unit": false,
       "restarting": null,
+      "romans_by_neighbours": false,
       "running_heads": false,
       "schedule": {
        "flags": 34,
@@ -1705,6 +1712,7 @@
        "flags": 32,
        "re": "^(?:ORDER|Order)\\s"
       },
+      "romans_by_neighbours": false,
       "running_heads": true,
       "schedule": {
        "flags": 34,
@@ -1794,6 +1802,7 @@
       "reference": null,
       "reference_any_unit": false,
       "restarting": null,
+      "romans_by_neighbours": false,
       "running_heads": false,
       "schedule": {
        "flags": 34,
@@ -1890,6 +1899,7 @@
        "flags": 32,
        "re": "^(?:ORDER|Order)\\s"
       },
+      "romans_by_neighbours": false,
       "running_heads": true,
       "schedule": {
        "flags": 34,
@@ -1989,6 +1999,7 @@
        "flags": 32,
        "re": "^(?:ORDER|Order)\\s"
       },
+      "romans_by_neighbours": false,
       "running_heads": true,
       "schedule": {
        "flags": 34,
@@ -2045,7 +2056,7 @@
       "decimal": false,
       "definition": {
        "flags": 32,
-       "re": "^[“\\\"‘']([^”\\\"’']{1,120})[”\\\"’']\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means|includes|has|shall\\s+have|refers)\\b"
+       "re": "^(?:‘‘|''|[“\\\"‘'])((?<=[“\\\"])[^”\\\"]{1,120}|[^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
       },
       "dotted_romans": false,
       "enacting": null,
@@ -2098,6 +2109,7 @@
       "reference": null,
       "reference_any_unit": false,
       "restarting": null,
+      "romans_by_neighbours": true,
       "running_heads": true,
       "schedule": {
        "flags": 34,
@@ -2163,7 +2175,7 @@
       "decimal": true,
       "definition": {
        "flags": 32,
-       "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
+       "re": "^(?:‘‘|''|[“\\\"‘'])((?<=[“\\\"])[^”\\\"]{1,120}|[^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
       },
       "dotted_romans": false,
       "enacting": null,
@@ -2218,6 +2230,7 @@
        "flags": 32,
        "re": "^(?:ORDER|Order)\\s"
       },
+      "romans_by_neighbours": true,
       "running_heads": true,
       "schedule": {
        "flags": 34,
@@ -2312,6 +2325,7 @@
       "reference": null,
       "reference_any_unit": false,
       "restarting": null,
+      "romans_by_neighbours": false,
       "running_heads": false,
       "schedule": {
        "flags": 34,
@@ -2403,6 +2417,7 @@
     },
     "reference_any_unit": false,
     "restarting": null,
+    "romans_by_neighbours": false,
     "running_heads": false,
     "schedule": {
      "flags": 34,
@@ -2513,6 +2528,7 @@
     "reference": null,
     "reference_any_unit": false,
     "restarting": null,
+    "romans_by_neighbours": false,
     "running_heads": false,
     "schedule": {
      "flags": 34,
@@ -2614,6 +2630,7 @@
      "flags": 32,
      "re": "^(?:ORDER|Order)\\s"
     },
+    "romans_by_neighbours": false,
     "running_heads": true,
     "schedule": {
      "flags": 34,
@@ -2720,6 +2737,7 @@
      "flags": 32,
      "re": "^(?:ORDER|Order)\\s"
     },
+    "romans_by_neighbours": false,
     "running_heads": true,
     "schedule": {
      "flags": 34,
@@ -2815,6 +2833,10 @@
    "flags": 32,
    "re": "^(?!(?:PART|CHAPTER|ORDER|ARRANGEMENT|SCHEDULE|TABLE)\\b)(?:[A-Z0-9][A-Z0-9 ,.'’()&/-]*\\s(?:REGULATIONS?|RULES|ORDER|DIRECTIONS?|GUIDELINES?)(?:,?\\s*\\d{4})?\\.?|(?:REGULATIONS?|RULES|GUIDELINES?|DIRECTIONS?)\\s(?:ON|FOR|OF)\\s[A-Z0-9 ,.'’()&/-]+)$"
   },
+  "INTRODUCES_ITEMS": {
+   "flags": 32,
+   "re": "[—–:-]\\s*$"
+  },
   "INTRODUCES_QUOTATION": {
    "flags": 34,
    "re": "\\bredac?[çc][ãa]o\\s*:\\s*$"
@@ -2880,6 +2902,7 @@
     "reference": null,
     "reference_any_unit": false,
     "restarting": null,
+    "romans_by_neighbours": false,
     "running_heads": false,
     "schedule": {
      "flags": 34,
@@ -3001,6 +3024,7 @@
     "reference": null,
     "reference_any_unit": false,
     "restarting": null,
+    "romans_by_neighbours": false,
     "running_heads": false,
     "schedule": {
      "flags": 34,
@@ -3098,6 +3122,7 @@
      "flags": 32,
      "re": "^(?:ORDER|Order)\\s"
     },
+    "romans_by_neighbours": false,
     "running_heads": true,
     "schedule": {
      "flags": 34,
@@ -3212,6 +3237,7 @@
      "flags": 32,
      "re": "^(?:ORDER|Order)\\s"
     },
+    "romans_by_neighbours": false,
     "running_heads": true,
     "schedule": {
      "flags": 34,
@@ -3436,6 +3462,28 @@
    "flags": 32,
    "re": "^\\(?((?:x{0,3})(?:ix|iv|v?i{1,3}|v))[.)](?=\\s)"
   },
+  "ROMAN_NUMERALS": [
+   "i",
+   "ii",
+   "iii",
+   "iv",
+   "v",
+   "vi",
+   "vii",
+   "viii",
+   "ix",
+   "x",
+   "xi",
+   "xii",
+   "xiii",
+   "xiv",
+   "xv",
+   "xvi",
+   "xvii",
+   "xviii",
+   "xix",
+   "xx"
+  ],
   "RULES": {
    "dict": {
     "[\"aa-au\", \"charter\"]": "au-treaty-1",
@@ -3546,6 +3594,11 @@
    "re": "^(\\d{1,3}[A-Z]{0,2})\\.(?=\\s|$|[—–-])\\s*(?:[—–-]\\s*)?(?:(\\((\\d{1,3}[A-Z]?)\\))(?=\\s|$))?"
   },
   "SECTION_DEPTH": 0,
+  "SINGLE_ROMANS": [
+   "i",
+   "v",
+   "x"
+  ],
   "SN_LAW": "sn-loi-1",
   "SUBPARAGRAPH_DEPTH": 3,
   "SUBSECTION": {
@@ -3574,7 +3627,7 @@
     "decimal": false,
     "definition": {
      "flags": 32,
-     "re": "^[“\\\"‘']([^”\\\"’']{1,120})[”\\\"’']\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means|includes|has|shall\\s+have|refers)\\b"
+     "re": "^(?:‘‘|''|[“\\\"‘'])((?<=[“\\\"])[^”\\\"]{1,120}|[^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
     },
     "dotted_romans": false,
     "enacting": null,
@@ -3627,6 +3680,7 @@
     "reference": null,
     "reference_any_unit": false,
     "restarting": null,
+    "romans_by_neighbours": true,
     "running_heads": true,
     "schedule": {
      "flags": 34,
@@ -3684,6 +3738,10 @@
    "flags": 50,
    "re": "^(?:I,?\\s+certify\\b|(?:FOR\\s+GOD\\s+AND\\s+MY\\s+COUNTRY\\b.*?)?This\\s+printed\\s+impression\\b)"
   },
+  "UG_DEFINITION": {
+   "flags": 32,
+   "re": "^(?:‘‘|''|[“\\\"‘'])((?<=[“\\\"])[^”\\\"]{1,120}|[^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
+  },
   "UG_ENDNOTES": {
    "flags": 34,
    "re": "^(?:cross\\s+references?\\b|history\\s*:)"
@@ -3710,7 +3768,7 @@
     "decimal": true,
     "definition": {
      "flags": 32,
-     "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
+     "re": "^(?:‘‘|''|[“\\\"‘'])((?<=[“\\\"])[^”\\\"]{1,120}|[^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
     },
     "dotted_romans": false,
     "enacting": null,
@@ -3765,6 +3823,7 @@
      "flags": 32,
      "re": "^(?:ORDER|Order)\\s"
     },
+    "romans_by_neighbours": true,
     "running_heads": true,
     "schedule": {
      "flags": 34,
@@ -3918,6 +3977,7 @@
     "reference": null,
     "reference_any_unit": false,
     "restarting": null,
+    "romans_by_neighbours": false,
     "running_heads": false,
     "schedule": {
      "flags": 34,
@@ -4528,6 +4588,7 @@
     },
     "reference_any_unit": false,
     "restarting": null,
+    "romans_by_neighbours": false,
     "running_heads": false,
     "schedule": {
      "flags": 34,
@@ -4868,6 +4929,7 @@
     "reference": null,
     "reference_any_unit": false,
     "restarting": null,
+    "romans_by_neighbours": false,
     "running_heads": false,
     "schedule": {
      "flags": 34,
@@ -4966,6 +5028,7 @@
      "flags": 32,
      "re": "^(?:ORDER|Order)\\s"
     },
+    "romans_by_neighbours": false,
     "running_heads": true,
     "schedule": {
      "flags": 34,
@@ -5064,6 +5127,7 @@
      "flags": 32,
      "re": "^(?:ORDER|Order)\\s"
     },
+    "romans_by_neighbours": false,
     "running_heads": true,
     "schedule": {
      "flags": 34,
@@ -5162,6 +5226,7 @@
      "flags": 32,
      "re": "^(?:ORDER|Order)\\s"
     },
+    "romans_by_neighbours": false,
     "running_heads": true,
     "schedule": {
      "flags": 34,
@@ -5251,6 +5316,7 @@
     "reference": null,
     "reference_any_unit": false,
     "restarting": null,
+    "romans_by_neighbours": false,
     "running_heads": false,
     "schedule": {
      "flags": 34,
@@ -5429,6 +5495,7 @@
      "flags": 32,
      "re": "^(?:ORDER|Order)\\s"
     },
+    "romans_by_neighbours": false,
     "running_heads": true,
     "schedule": {
      "flags": 34,
@@ -5518,6 +5585,7 @@
     "reference": null,
     "reference_any_unit": false,
     "restarting": null,
+    "romans_by_neighbours": false,
     "running_heads": false,
     "schedule": {
      "flags": 34,
@@ -5614,6 +5682,7 @@
      "flags": 32,
      "re": "^(?:ORDER|Order)\\s"
     },
+    "romans_by_neighbours": false,
     "running_heads": true,
     "schedule": {
      "flags": 34,
@@ -5713,6 +5782,7 @@
      "flags": 32,
      "re": "^(?:ORDER|Order)\\s"
     },
+    "romans_by_neighbours": false,
     "running_heads": true,
     "schedule": {
      "flags": 34,
@@ -5838,7 +5908,7 @@
     "decimal": false,
     "definition": {
      "flags": 32,
-     "re": "^[“\\\"‘']([^”\\\"’']{1,120})[”\\\"’']\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means|includes|has|shall\\s+have|refers)\\b"
+     "re": "^(?:‘‘|''|[“\\\"‘'])((?<=[“\\\"])[^”\\\"]{1,120}|[^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
     },
     "dotted_romans": false,
     "enacting": null,
@@ -5891,6 +5961,7 @@
     "reference": null,
     "reference_any_unit": false,
     "restarting": null,
+    "romans_by_neighbours": true,
     "running_heads": true,
     "schedule": {
      "flags": 34,
@@ -5956,7 +6027,7 @@
     "decimal": true,
     "definition": {
      "flags": 32,
-     "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
+     "re": "^(?:‘‘|''|[“\\\"‘'])((?<=[“\\\"])[^”\\\"]{1,120}|[^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
     },
     "dotted_romans": false,
     "enacting": null,
@@ -6011,6 +6082,7 @@
      "flags": 32,
      "re": "^(?:ORDER|Order)\\s"
     },
+    "romans_by_neighbours": true,
     "running_heads": true,
     "schedule": {
      "flags": 34,
@@ -6105,6 +6177,7 @@
     "reference": null,
     "reference_any_unit": false,
     "restarting": null,
+    "romans_by_neighbours": false,
     "running_heads": false,
     "schedule": {
      "flags": 34,

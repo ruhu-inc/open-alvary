@@ -202,6 +202,7 @@ def build(folder: Path) -> Iterator[dict]:
                 continue
             name = entry["id"].replace(":", "--")
             reading = json.loads((folder / "readings" / f"{name}.reading.json").read_text())
+            reading = content.lay_out(entry["document"], reading)
             built = publication.build(entry["document"], content.final_pages(reading, {}), reading)
             yield row_of(entry["id"], built.serialized, built.structure, built.issues)
         except Exception as error:  # noqa: BLE001 - a text that cannot be built is a finding
