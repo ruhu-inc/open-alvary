@@ -4,6 +4,7 @@ in units of their own, roman numerals at their level, headings ranked and placed
 The excerpts are invented: each keeps the shape of a real text with its words replaced. Add only invented text."""
 
 import copy
+import time
 
 import pytest
 
@@ -179,3 +180,118 @@ def test_other_jurisdictions_readings_are_not_laid_out(jurisdiction):
     document = {**ACT, "jurisdiction": jurisdiction}
     assert structure.rules_for(document) not in page_layout.FAMILIES
     assert content.lay_out(document, made) is made
+
+
+# --- a heading's number put in front of the item before it ---------------------------------------------
+
+
+def claims_page(marker="9. (3)", below="9. Compensatory claims", flags=()):
+    page = {"page": 1, "checks": {}, "flags": list(flags)}
+    page["nodes"] = [
+        node("A zorbel shall furnish a claim", "list_item", marker="(2)"),
+        node("A claim shall contain a name.", "list_item", marker=marker, marker_source=["docai-ocr"]),
+        heading(below),
+        node("The Authority may ask for more."),
+    ]
+    return {"pages": [page]}
+
+
+def high(start, end, words):
+    return {
+        "severity": "high",
+        "kind": "only_in_primary",
+        "primary": words,
+        "checks": {"docai-ocr": ""},
+        "tokens": [start, end],
+        "readers_disagreeing": ["docai-ocr"],
+    }
+
+
+def test_a_number_the_next_heading_prints_is_not_repeated_on_the_item_before_it():
+    laid = content.lay_out(RULES, claims_page())
+    assert content.units_from(laid["pages"][0])[1]["marker"] == "(3)"
+
+
+@pytest.mark.parametrize(
+    "marker, below",
+    [
+        ("8. (3)", "9. Compensatory claims"),  # not the number the heading prints
+        ("9. (3)", "Compensatory claims"),  # no heading prints it: "9. (3)" may be printed so
+        ("(3)", "9. Compensatory claims"),
+        ("8. 9.", "9. Compensatory claims"),  # two entries of a list of sections, another fault
+    ],
+)
+def test_any_other_number_stays_as_it_was_read(marker, below):
+    laid = content.lay_out(RULES, claims_page(marker, below))
+    assert content.units_from(laid["pages"][0])[1]["marker"] == marker
+
+
+def test_a_flag_after_the_number_left_out_stays_on_its_words_and_keeps_its_id():
+    # "(2) A zorbel shall furnish a claim 9. (3) A claim shall contain a name. 9. Compensatory …"
+    read = claims_page(flags=[high(15, 16, "9.")])
+    laid = content.lay_out(RULES, read)
+    (before,), (after,) = (content.page_flags(r["pages"][0]) for r in (read, laid))
+    words = " ".join(
+        f"{unit.get('marker') or ''} {unit['text']}" for unit in content.units_from(laid["pages"][0])
+    ).split()
+    assert words[slice(*after["tokens"])] == ["9."]
+    assert after["id"] == before["id"] and after["severity"] == "high"
+    assert content.reading_sha256(read["pages"][0]) == content.reading_sha256(laid["pages"][0])
+
+
+def test_a_number_a_flag_is_about_stays_for_the_reviewer():
+    laid = content.lay_out(RULES, claims_page(flags=[high(7, 8, "9.")]))
+    assert content.units_from(laid["pages"][0])[1]["marker"] == "9. (3)"
+
+
+# --- other lines run together --------------------------------------------------------------------------
+
+
+def test_the_powers_an_instrument_is_made_under_stand_apart_from_its_enabling_words():
+    under = "(Under section 9(1) of the Quibble Act, Cap. 999)"
+    enabling = "IN EXERCISE of the powers conferred upon the Minister, these Regulations are made."
+    title = heading("The Quibble Regulations, 2021")
+    *_, first, second = units(RULES, [title, node(f"{under} {enabling}")])
+    assert (first["text"], first["align"]) == (under, "center")
+    assert second["text"] == enabling and "align" not in second
+
+
+@pytest.mark.parametrize(
+    "before, name, office",
+    [
+        ("A person shall keep a road.", "HON. ADA ZORBEL (MP),", "Minister of Quibble Roads."),
+        ("", "B. ZORBEL-QUIBBLE", "Deputy Governor, Quibble Bank"),
+        ("The Quibble Act, Act 99 of 2099", "ADA BO ZORBEL,", "Chairperson, Quibble Authority."),
+    ],
+)
+def test_the_signers_name_and_office_are_two_lines_at_the_right(before, name, office):
+    found = units(
+        RULES,
+        [
+            heading("The Quibble Regulations, 2021"),
+            heading("1. Roads"),
+            node(f"{before} {name} {office}".strip()),
+        ],
+    )
+    assert [(unit["text"], unit["align"]) for unit in found[-2:]] == [(name, "right"), (office, "right")]
+    assert not before or found[-3]["text"] == before
+
+
+def test_a_long_line_of_capitals_is_searched_for_a_signature_only_at_its_end():
+    began = time.perf_counter()
+    for text in ("HON. " * 4000, "ZORBEL " * 4000 + "Minister", "A.B " * 4000):
+        page_layout.paragraphs_in(text)
+    assert time.perf_counter() - began < 2  # 30 seconds when the whole line was searched
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "SWORN at Quibble BEFORE ME Commissioner for Oaths",
+        "The ZORBEL QUIBBLE Minister shall keep the register.",
+        "QUIBBLE FORM Minister of Roads",
+        "The Commission may, in exercise of its powers, keep a road.",
+    ],
+)
+def test_words_that_are_no_signature_or_enabling_words_stay_whole(text):
+    assert page_layout.paragraphs_in(text) == {}

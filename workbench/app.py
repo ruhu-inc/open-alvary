@@ -79,6 +79,7 @@ from workbench.store import said as error_said
 STATIC = Path(__file__).with_name("static")
 DECISIONS = {"keep", "use_check", "edited", "dismissed"}
 SENTENCE_END = re.compile(r"[.;:!?—–]['’”\")\]]*$")  # a page ending here finishes its paragraph
+CLAUSE_END = re.compile(r"[;:—–]['’”\")\]]*$")  # or a clause: an item follows, or the same paragraph
 JSON_BODY = Body(...)
 OPTIONAL_JSON_BODY = Body(default=None)
 # In place of a page image for a document published as a web page (a National Industrial Court judgment),
@@ -329,6 +330,7 @@ def create_app(
                         "text": words[-160:],
                         "hyphen": words.endswith("-"),
                         "ends_sentence": bool(SENTENCE_END.search(words)),
+                        "ends_clause": bool(CLAUSE_END.search(words)),
                     }
         return None
 

@@ -397,7 +397,8 @@ def check_instrument(text, result):
     assert "Dated this" in span(text, nodes["sch_2"])
     notices = [span(text, node) for node in kinds(result, "notice")]
     assert notices[0].startswith("STATUTORY INSTRUMENTS SUPPLEMENT No. 9")
-    assert notices[1].startswith("STATUTORY INSTRUMENTS SUPPLEMENT to The Uganda Gazette")
+    # The masthead's second line opens with the same words: one notice, not two.
+    assert "STATUTORY INSTRUMENTS SUPPLEMENT to The Uganda Gazette" in notices[0] and len(notices) == 3
     assert notices[-2] == "HON. ZEBULON QUARTZ, Minister of Zorbel Affairs."
     assert notices[-1].startswith("Cross References")
     assert not codes(result)
@@ -426,6 +427,31 @@ def test_under_the_nigerian_rules_the_same_instrument_reads_as_before():
     _, result = build(SI_UNHEADED, rules=structure.NG_SUBSIDIARY)
     assert not kinds(result, "contents_entry")
     assert "repeated_locator" in codes(result)
+
+
+def test_the_masthead_printed_again_on_a_later_page_is_a_notice_of_its_own():
+    _, result = build([SI_COVER[:2], SI_COVER], rules=structure.UG_INSTRUMENT)
+    assert [n.locator for n in kinds(result, "notice")] == ["notice_1", "notice_2"]
+
+
+def test_a_signature_on_two_lines_closes_the_text_as_one_line_does():
+    lines = [para("HON. ZEBULON QUARTZ (MP)"), para("Minister of Zorbel Affairs.")]
+    text, result = build([SI_AMENDING[0][:-1] + lines], rules=structure.UG_INSTRUMENT)
+    (notice,) = kinds(result, "notice")
+    assert span(text, notice).split("\n")[0] == "HON. ZEBULON QUARTZ (MP)"
+    assert "Minister of Zorbel Affairs." in span(text, notice)
+    assert "QUARTZ" not in span(text, kinds(result, "quotation")[0])
+    spans_nest(text, result)
+
+
+def test_a_name_without_an_office_or_a_forms_oath_closes_nothing():
+    for lines in (
+        [para("ZORBEL QUIBBLE"), para("A currency point is twenty thousand shillings.")],
+        [para("BEFORE ME"), para("Commissioner for Oaths")],
+        [para("ZORBEL QUIBBLE")],
+    ):
+        _, result = build([SI_AMENDING[0][:5] + lines], rules=structure.UG_INSTRUMENT)
+        assert not kinds(result, "notice")
 
 
 def test_a_title_printed_once_with_numbered_lines_under_it_opens_no_contents():

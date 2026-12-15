@@ -736,9 +736,12 @@ def lay_out(document: dict, reading: dict) -> dict:
 
     if page_layout.structure.rules_for(document) not in page_layout.FAMILIES:
         return reading
-    pages = [{"page": page["page"], "units": read_units(page)} for page in reading["pages"]]
-    laid = page_layout.laid_out(document, pages)
-    both = zip(reading["pages"], laid, strict=True)
+    pages = []
+    for page in reading["pages"]:
+        units, moved = page_layout.numbers_in_place(read_units(page), page.get("flags") or [])
+        pages.append({**page, "units": units, "moved_words": moved})
+    laid = page_layout.laid_out(document, [{"page": page["page"], "units": page["units"]} for page in pages])
+    both = zip(pages, laid, strict=True)
     return {**reading, "pages": [{**page, "units": out["units"]} for page, out in both]}
 
 
@@ -802,7 +805,9 @@ def flag_id(page: int, flag: dict) -> str:
 def page_flags(page: dict) -> list[dict]:
     """A page's flags with their ids. Flags that would share one (eleven articles missing from one
     version all flagged at the same place, with no words of their own) are told apart by what they
-    report: otherwise moving to the next flag, or resolving one, would act on all of them."""
+    report: otherwise moving to the next flag, or resolving one, would act on all of them. An id is made
+    from the place the reading gives; the place shown counts the words without the repeated numbers that
+    page_layout.numbers_in_place left out."""
     ids = [flag_id(page["page"], flag) for flag in page["flags"]]
     shared = {i for i in ids if ids.count(i) > 1}
     out = []
@@ -811,6 +816,8 @@ def page_flags(page: dict) -> list[dict]:
             raw = f"{base}:{canonical_json(flag.get('checks') or flag.get('others') or {})}"
             base = hashlib.sha256(raw.encode()).hexdigest()[:16]
         out.append({**flag, "id": base})
+        if moved := page.get("moved_words"):
+            out[-1]["tokens"] = [at - sum(word < at for word in moved) for at in flag["tokens"]]
     return out
 
 

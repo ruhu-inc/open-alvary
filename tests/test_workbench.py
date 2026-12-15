@@ -2422,10 +2422,16 @@ def test_a_page_says_how_the_page_before_it_ends(world):
         "text": "1. Accounts prepared under section 198 of this Act.",
         "hyphen": False,
         "ends_sentence": True,
+        "ends_clause": False,
     }
     save(reviewer, units=[{"kind": "paragraph", "text": "1. Accounts prepared under sec-"}])
     before = reviewer.get(f"/api/documents/{ACT}/pages/2").json()["previous_end"]
-    assert before["hyphen"] and not before["ends_sentence"]
+    assert before["hyphen"] and not before["ends_sentence"] and not before["ends_clause"]
+    for revision, end in enumerate((";", ":", "—", ";”"), 1):
+        units = [{"kind": "paragraph", "text": f"1. Accounts prepared under an agreement{end}"}]
+        save(reviewer, expected=revision, units=units)
+        before = reviewer.get(f"/api/documents/{ACT}/pages/2").json()["previous_end"]
+        assert before["ends_sentence"] and before["ends_clause"], end
 
 
 def test_a_paragraph_can_be_joined_across_a_page_with_no_words(tmp_path, monkeypatch):
@@ -2450,6 +2456,7 @@ def test_a_paragraph_can_be_joined_across_a_page_with_no_words(tmp_path, monkeyp
         "text": "The appeal was heard and the court then",
         "hyphen": False,
         "ends_sentence": False,
+        "ends_clause": False,
     }
     joined = [{"kind": "paragraph", "text": "dismissed it with costs.", "continues_previous": True}]
     assert save(reviewer, page=3, units=joined).status_code == 200

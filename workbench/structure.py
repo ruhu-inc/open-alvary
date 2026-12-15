@@ -345,6 +345,11 @@ class Drafting:
     definition: re.Pattern = DEFINITION
     notices: tuple[re.Pattern, ...] = (MEMORANDUM,)  # front matter that opens a notice
     certificate: re.Pattern | None = CERTIFICATE  # after the body, opens a notice
+    # A masthead whose lines each open with its words ("STATUTORY INSTRUMENTS SUPPLEMENT", then "STATUTORY
+    # INSTRUMENTS SUPPLEMENT to The Uganda Gazette …"): on one page they are one notice.
+    masthead: re.Pattern | None = None
+    # The signer's name and the office on the line under it, which close the text as `certificate` does.
+    signed_lines: tuple[re.Pattern, re.Pattern] | None = None
     # The Act's title, wherever it is printed before the body ("THE DATA PROTECTION ACT", on a
     # gazette's cover or again before the long title); without it, the first heading is the title.
     title: re.Pattern | None = None
@@ -729,6 +734,24 @@ UG_SIGNER = re.compile(
     r"|Director|Commissioner|Registrar|Chief\s+Justice|Secretary|Attorney|Speaker)\b",
     re.I,
 )
+# The same on two lines, as the gazette prints them: the name in capitals, then the office and nothing more.
+UG_SIGNER_NAME = (
+    r"(?:(?:HON|RT|DR|PROF(?:ESSOR)?|ENG|MAJ|GEN|COL|LT|MR|MRS|MS)\b\.?\s+|\((?:DR|PROF|ENG)\.?\)\s*){0,3}"
+    r"(?:(?!(?:CHIEF|EXECUTIVE|OFFICER|DIRECTOR|MINISTER|CHAIRPERSON|CHAIRMAN|GOVERNOR|SECRETARY|REGISTRAR"
+    r"|COMMISSIONER|BEFORE|THE|OF|AND|FOR|ACT|SCHEDULES?|REGULATIONS?|RULES?|FORM|PART)\b)[A-Z][A-Z.'’-]*\s+){1,5}"
+    r"(?!(?:OFFICER|DIRECTOR|ACT|SCHEDULES?|REGULATIONS?|RULES?|FORM|PART)\b)[A-Z][A-Z'’-]+"
+    r"(?:\s*\(M\.?P\.?\))?[,.]?"
+)
+UG_SIGNER_OFFICE = (
+    r"(?:Hon\.\s*)?(?:(?:Deputy|Acting|Ag\.|Vice)[\s-]+)?(?:(?:State\s+)?Minister|Chairperson|Chairman|Governor"
+    r"|(?:Chief\s+)?Executive\s+Director|Chief\s+Executive|Director|Commissioner(?!\s+for\s+Oaths)|Registrar"
+    r"|Chief\s+Justice|Secretary|Attorney|Speaker)\b(?!\s+(?:shall|may|is|means|has|must)\b)[^.;:“”\"]{0,120}\.?"
+)
+UG_SIGNED = re.compile(
+    rf"(?:^|(?<=[.;:”\"’)*_])\s*|(?<=[a-z0-9])\s+|\s+(?=HON\b|\(DR\b))"
+    rf"(?P<name>{UG_SIGNER_NAME})\s+(?P<office>{UG_SIGNER_OFFICE})\s*$"
+)
+UG_SIGNED_LINES = (re.compile(rf"^{UG_SIGNER_NAME}$"), re.compile(rf"^{UG_SIGNER_OFFICE}$"))
 # The Statutory Instruments Supplement's masthead: "STATUTORY INSTRUMENTS SUPPLEMENT No. 21 … to The Uganda
 # Gazette No. 47, …".
 UG_SUPPLEMENT = re.compile(r"^STATUTORY\s+INSTRUMENTS\s+SUPPLEMENT\b", re.I)
@@ -738,7 +761,9 @@ UG_INSTRUMENT_DRAFTING = replace(
     definition=UG_DEFINITION,
     preamble=UG_INSTRUMENT_PREAMBLE,
     notices=(MEMORANDUM, UG_SUPPLEMENT, UG_LIBRARY),
+    masthead=UG_SUPPLEMENT,
     certificate=UG_SIGNER,
+    signed_lines=UG_SIGNED_LINES,
     endnotes=UG_ENDNOTES,
     schedule=UG_INSTRUMENT_SCHEDULE,
     schedules_heading=UG_SCHEDULES,
@@ -1331,6 +1356,28 @@ class ActBuilder(Builder):
             listed |= {node.leaves[0] for node in self.root.walk() if node.kind == "part" and node.leaves}
         return listed
 
+    def signed_here(self, index: int) -> bool:
+        """Whether this line is the signer's name and the next the office (Drafting.signed_lines)."""
+        if not self.drafting.signed_lines or index + 1 >= len(self.leaves):
+            return False
+        lines = self.leaves[index : index + 2]
+        if lines[0].page != lines[1].page or any(line.role != "text" for line in lines):
+            return False
+        name, office = self.drafting.signed_lines
+        return bool(name.match(lines[0].text) and office.match(lines[1].text))
+
+    def masthead_goes_on(self, leaf: Leaf) -> bool:
+        """Whether this line repeats the masthead of the notice open on the same page (Drafting.masthead)."""
+        masthead, notice = self.drafting.masthead, self.region_node
+        return bool(
+            masthead
+            and masthead.match(leaf.text)
+            and notice is not None
+            and notice.kind == "notice"
+            and masthead.match(notice.heading or "")
+            and self.leaves[notice.leaves[0]].page == leaf.page
+        )
+
     def place(self, index: int, leaf: Leaf) -> None:
         unit, text, drafting = self.unit(leaf), leaf.text, self.drafting
         heading_unit = unit.get("kind") == "heading"
@@ -1339,6 +1386,7 @@ class ActBuilder(Builder):
             self.table(index, leaf)
             return
         certificate = drafting.certificate.match(text) if drafting.certificate else None
+        certificate = certificate or self.signed_here(index)
         endnote = drafting.endnotes.match(text) if drafting.endnotes else None
         if (certificate or endnote) and self.region in ("body", "schedules", "endmatter"):
             self.notes_to(
@@ -1378,7 +1426,7 @@ class ActBuilder(Builder):
                 self.notes_to(self.root, False)
                 self.hold(self.root, index)
                 return
-            if any(pattern.match(text) for pattern in drafting.notices):
+            if any(pattern.match(text) for pattern in drafting.notices) and not self.masthead_goes_on(leaf):
                 node = self.open_region("front", "notice", f"notice_{self.next_number('notice')}", leaf)
                 node.heading = text
                 self.notes_to(node, False)

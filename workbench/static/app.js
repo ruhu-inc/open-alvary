@@ -3468,10 +3468,14 @@ function refreshJoin(view) {
       el("button", { class: "small", text: "Keep separate", on: { click: () => set(null) } })));
   }
   const text = (first.text || "").trim();
+  const lower = /^\p{Ll}/u.test(text);
+  // After ";", ":" or a dash the next page usually starts a new item, so the join is offered only before lower
+  // case, and never as the likely answer.
+  const afterClause = before.ends_clause && lower;
   const joinableKind = first.kind === "paragraph" || first.kind === "list_item";
   const hasNotes = Array.isArray(first.notes) && first.notes.some((n) => String(n || "").trim());
   if (
-    before.ends_sentence
+    (before.ends_sentence && !afterClause)
     || view.joinDismissed
     || !joinableKind
     || first.marker
@@ -3479,14 +3483,15 @@ function refreshJoin(view) {
     || NUMBERED_START.test(text)
     || hasNotes
   ) return view.joinSlot.replaceChildren();
-  const lower = /^\p{Ll}/u.test(text);
   const head = `“${text.length > 60 ? `${text.slice(0, 60).trimEnd()}…` : text}”`;
-  const prompt = lower
+  const prompt = afterClause
+    ? `Page ${before.page} ends ${tail} and this page starts ${head}. Join them only if they are printed as one paragraph, not if this is a new item.`
+    : lower
     ? `Page ${before.page} ends mid-sentence (${tail}) and this page starts in lower case. The same paragraph?`
     : `Page ${before.page} ends mid-sentence (${tail}). This page starts ${head}. The same paragraph?`;
   view.joinSlot.replaceChildren(el("div", { class: "joinbar" },
     el("span", { text: prompt }),
-    el("button", { class: lower ? "small primary" : "small", text: "Join with a space", on: { click: () => set("space") } }),
+    el("button", { class: lower && !afterClause ? "small primary" : "small", text: "Join with a space", on: { click: () => set("space") } }),
     before.hyphen ? el("button", { class: "small", text: "Join, removing the hyphen", on: { click: () => set("dehyphenate") } }) : null,
     before.hyphen ? el("button", { class: "small", text: "Join, keeping the hyphen", on: { click: () => set("keep_hyphen") } }) : null,
     el("button", { class: "small", text: "Keep separate", on: { click: () => { view.joinDismissed = true; refreshJoin(view); } } })));

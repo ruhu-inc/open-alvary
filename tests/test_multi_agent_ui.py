@@ -251,6 +251,9 @@ const heading = runCase({ kind: "heading", text: "continuation title" });
 const listItem = runCase({ kind: "list_item", text: "continuation item" });
 const marked = runCase({ kind: "paragraph", marker: "(1)", text: "continuation marked" });
 const endsSentence = runCase({ kind: "paragraph", text: "continuing" }, { ends_sentence: true });
+const clause = { text: "a person who signs the agreement;", ends_sentence: true, ends_clause: true };
+const afterClause = runCase({ kind: "paragraph", text: "and keeps a copy of it." }, clause);
+const afterClauseUpper = runCase({ kind: "paragraph", text: "Every person shall sign." }, clause);
 
 // Clicking "Join with a space" sets view.join only after reviewer clicks.
 const clickBtn = upperAscii.slot.findButtons().find((b) => b.textContent === "Join with a space");
@@ -266,12 +269,24 @@ console.log(JSON.stringify({
   listItem: listItem.text,
   marked: marked.text,
   endsSentence: endsSentence.text,
+  afterClause: {
+    text: afterClause.text,
+    classes: afterClause.slot.findButtons().map((b) => b.className || b.class || (b.attributes || {}).class || ""),
+    buttons: afterClause.buttons,
+    join: afterClause.joinAfterRender,
+  },
+  afterClauseUpper: afterClauseUpper.text,
 }));
 """
     )
     assert "Join with a space" in result["lowerAscii"]["buttons"]
     assert result["lowerAscii"]["join"] is None
     assert "Join with a space" in result["lowerAccent"]["buttons"]
+    # After ";", ":" or a dash the next page may go on with the paragraph or start an item: offered, not urged.
+    assert result["afterClause"]["buttons"] == ["Join with a space", "Keep separate"]
+    assert "not if this is a new item" in result["afterClause"]["text"]
+    assert not any("primary" in name for name in result["afterClause"]["classes"])
+    assert result["afterClause"]["join"] is None and result["afterClauseUpper"] == ""
     assert result["lowerAccent"]["join"] is None
 
     assert "The same paragraph?" in result["upperAscii"]["text"]
