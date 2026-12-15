@@ -8,7 +8,6 @@ import {
   BookOpen,
   Check,
   ChevronsUpDown,
-  FolderKanban,
   Gauge,
   Globe,
   KeyRound,
@@ -19,7 +18,6 @@ import {
   Plug,
   Plus,
   Settings,
-  ShieldCheck,
   Users,
   Webhook,
   X,
@@ -30,40 +28,24 @@ import "./console.css";
 import { RootBoundary, safeDecode } from "../safe";
 import { ApiError, api, go, setCsrf, signOut, type Me, type Organisation } from "./api";
 import { Consent } from "./consent";
-import { AccessPage, Apps, Connect, Keys, MembersPage, Overview, Security, Settings as Settings_, Usage } from "./pages";
+import { AccessPage, Apps, Connect, Keys, Overview, Usage } from "./pages";
+import { currentPath, heldBack, isSettings, pageBehind } from "./route";
+import { SETTINGS_TITLES, SettingsDialog, manages } from "./settings";
 import { Dialog, External, Loading, Mark, Problem, useAsync } from "./ui";
-import { AdminKeysPage } from "./admin-keys";
 import { ProjectSwitcher, ProjectsPage, rememberProject, rememberedProject, type Project } from "./projects";
-import { OrganisationData, YourData } from "./privacy";
-import { DigestSettings, Unsubscribe, WatchesPage } from "./watches";
+import { Unsubscribe, WatchesPage } from "./watches";
 import { WebhooksPage } from "./webhooks";
 
-// managers: shown to owners and admins only.
-type NavItem = { to: string; label: string; icon: LucideIcon; managers?: boolean };
-const NAV: { group?: string; items: NavItem[] }[] = [
-  {
-    items: [
-      { to: "/console", label: "Dashboard", icon: LayoutDashboard },
-      { to: "/console/monitor", label: "Monitor", icon: Bell },
-      { to: "/console/keys", label: "API keys", icon: KeyRound },
-      { to: "/console/apps", label: "Connected apps", icon: Plug },
-      { to: "/console/webhooks", label: "Webhooks", icon: Webhook },
-      { to: "/console/usage", label: "Usage", icon: BarChart3 },
-    ],
-  },
-  {
-    group: "Organisation",
-    items: [
-      { to: "/console/projects", label: "Projects", icon: FolderKanban },
-      { to: "/console/members", label: "Members", icon: Users },
-      { to: "/console/admin-keys", label: "Admin keys", icon: KeySquare, managers: true },
-      { to: "/console/access", label: "Plan and limits", icon: Gauge },
-      { to: "/console/settings", label: "Settings", icon: Settings },
-    ],
-  },
+// The daily work. The organisation's settings are under your name (AccountMenu), its projects under the
+// project switcher.
+const NAV: { to: string; label: string; icon: LucideIcon }[] = [
+  { to: "/console", label: "Dashboard", icon: LayoutDashboard },
+  { to: "/console/monitor", label: "Monitor", icon: Bell },
+  { to: "/console/keys", label: "API keys", icon: KeyRound },
+  { to: "/console/apps", label: "Connected apps", icon: Plug },
+  { to: "/console/webhooks", label: "Webhooks", icon: Webhook },
+  { to: "/console/usage", label: "Usage", icon: BarChart3 },
 ];
-
-const MANAGES = new Set(["owner", "admin"]);
 
 const TITLES: Record<string, string> = {
   "/console": "Dashboard",
@@ -75,31 +57,41 @@ const TITLES: Record<string, string> = {
   "/console/connect": "Connect an app",
   "/console/usage": "Usage",
   "/console/projects": "Projects",
-  "/console/members": "Members",
-  "/console/admin-keys": "Admin keys",
   "/console/access": "Plan and limits",
-  "/console/settings": "Settings",
-  "/console/security": "Security",
   "/console/sign-in": "Sign in",
   "/console/welcome": "Welcome",
+  ...SETTINGS_TITLES,
 };
 
+// path: the address. page: the page that shows, which is the one behind settings while settings is open.
 function usePath() {
-  const [path, setPath] = useState(location.pathname.replace(/\/$/, "") || "/console");
+  const [at, setAt] = useState(() => {
+    const path = currentPath();
+    return { path, page: isSettings(path) ? (pageBehind() ?? "/console") : path };
+  });
+  const last = useRef({ path: at.path, entry: history.state as unknown });
   useEffect(() => {
-    const update = () => setPath(location.pathname.replace(/\/$/, "") || "/console");
+    const update = () => {
+      if (heldBack(last.current.path, last.current.entry)) return;
+      const path = currentPath();
+      last.current = { path, entry: history.state };
+      setAt((was) => ({ path, page: isSettings(path) ? (pageBehind() ?? was.page) : path }));
+    };
     window.addEventListener("popstate", update);
     return () => window.removeEventListener("popstate", update);
   }, []);
   useEffect(() => {
-    document.title = `${TITLES[path] ?? "Console"} · Open Alvary`;
-    document.querySelector<HTMLElement>("main")?.focus({ preventScroll: true });
-  }, [path]);
-  return path;
+    document.title = `${TITLES[at.path] ?? "Console"} · Open Alvary`;
+  }, [at.path]);
+  useEffect(() => {
+    // Settings takes the focus itself.
+    if (!isSettings(currentPath())) document.querySelector<HTMLElement>("main")?.focus({ preventScroll: true });
+  }, [at.page]);
+  return at;
 }
 
 function App() {
-  const path = usePath();
+  const { path, page } = usePath();
   const [me, setMe] = useState<Me | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [version, setVersion] = useState(0);
@@ -137,10 +129,10 @@ function App() {
   if (!me) return <Loading />;
   const refresh = () => setVersion((v) => v + 1);
   if (path === "/console/welcome") return <Welcome me={me} onDone={() => (refresh(), go("/console"))} />;
-  return <Shell me={me} path={path} refresh={refresh} />;
+  return <Shell me={me} path={path} page={page} refresh={refresh} />;
 }
 
-function Shell({ me, path, refresh }: { me: Me; path: string; refresh: () => void }) {
+function Shell({ me, path, page: shown, refresh }: { me: Me; path: string; page: string; refresh: () => void }) {
   const [orgId, setOrgId] = useState(() => {
     // Back from Stripe: the organisation that paid, even if another was chosen meanwhile.
     const returned = new URLSearchParams(location.search).get("organisation");
@@ -152,6 +144,7 @@ function Shell({ me, path, refresh }: { me: Me; path: string; refresh: () => voi
     }
   });
   const [menu, setMenu] = useState(false);
+  const [listFirst, setListFirst] = useState(false);
   const org: Organisation | undefined = me.organisations.find((o) => o.id === orgId) ?? me.organisations[0];
   // The organisation's projects, and the one chosen in it (null: all of them).
   const projectList = useAsync(
@@ -178,7 +171,7 @@ function Shell({ me, path, refresh }: { me: Me; path: string; refresh: () => voi
   }
   const props = { me, org, refresh, project, projects, reloadProjects: projectList.reload };
   const page = (() => {
-    switch (path) {
+    switch (shown) {
       case "/console":
         return <Overview {...props} />;
       case "/console/keys":
@@ -200,31 +193,12 @@ function Shell({ me, path, refresh }: { me: Me; path: string; refresh: () => voi
             onOpen={(id) => (chooseProject(id), go("/console/keys"))}
           />
         );
-      case "/console/members":
-        return <MembersPage {...props} />;
-      case "/console/admin-keys":
-        return <AdminKeysPage org={org} />;
       case "/console/access":
         return <AccessPage {...props} />;
-      case "/console/settings":
-        return (
-          <>
-            <Settings_ {...props} />
-            <OrganisationData org={org} />
-          </>
-        );
       case "/console/monitor":
         return <WatchesPage {...props} />;
       case "/console/webhooks":
         return <WebhooksPage {...props} />;
-      case "/console/security":
-        return (
-          <>
-            <Security me={me} refresh={refresh} />
-            <DigestSettings />
-            <YourData me={me} />
-          </>
-        );
       default:
         return (
           <div className="page-head">
@@ -236,7 +210,7 @@ function Shell({ me, path, refresh }: { me: Me; path: string; refresh: () => voi
         );
     }
   })();
-  const current = (to: string) => path === to || (path === "/console/connect" && to === "/console/apps");
+  const current = (to: string) => shown === to || (shown === "/console/connect" && to === "/console/apps");
   return (
     <div className="shell">
       <a className="skip" href="#main">
@@ -267,26 +241,23 @@ function Shell({ me, path, refresh }: { me: Me; path: string; refresh: () => voi
             <ProjectSwitcher projects={projects} project={project} onChoose={(id) => (chooseProject(id), setMenu(false))} />
           ) : null}
           <nav className="nav" aria-label="Console">
-            {NAV.map((section, i) => (
-              <div key={i} className="nav-section">
-                {section.group ? <div className="nav-group">{section.group}</div> : null}
-                {section.items.filter((item) => !item.managers || MANAGES.has(org?.role ?? "")).map(({ to, label, icon: Icon }) => (
-                  <a
-                    key={to}
-                    href={to}
-                    aria-current={current(to) ? "page" : undefined}
-                    onClick={(e) => {
-                      e.preventDefault();
-                      setMenu(false);
-                      go(to);
-                    }}
-                  >
-                    <Icon size={17} strokeWidth={1.8} aria-hidden="true" />
-                    {label}
-                  </a>
-                ))}
-              </div>
-            ))}
+            <div className="nav-section">
+              {NAV.map(({ to, label, icon: Icon }) => (
+                <a
+                  key={to}
+                  href={to}
+                  aria-current={current(to) ? "page" : undefined}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    setMenu(false);
+                    go(to);
+                  }}
+                >
+                  <Icon size={17} strokeWidth={1.8} aria-hidden="true" />
+                  {label}
+                </a>
+              ))}
+            </div>
           </nav>
           <div className="side-foot">
             <External href="/docs" className="foot-link">
@@ -297,16 +268,24 @@ function Shell({ me, path, refresh }: { me: Me; path: string; refresh: () => voi
               <Globe size={17} strokeWidth={1.8} aria-hidden="true" />
               Open Alvary website
             </External>
-            <AccountMenu me={me} active={path === "/console/security"} />
+            <AccountMenu
+              me={me}
+              org={org}
+              onOpen={(to, list) => {
+                setMenu(false);
+                setListFirst(list);
+                go(to);
+              }}
+            />
           </div>
         </div>
       </aside>
       <div className="main-column">
         <header className="topbar">
           <nav className="crumbs" aria-label="You are here">
-            <span>{path === "/console/security" ? "Your account" : org.name}</span>
+            <span>{org.name}</span>
             <span aria-hidden="true">/</span>
-            <b>{TITLES[path] ?? "Console"}</b>
+            <b>{TITLES[shown] ?? "Console"}</b>
           </nav>
           <div className="topbar-links">
             <External href="/docs">Docs</External>
@@ -318,6 +297,7 @@ function Shell({ me, path, refresh }: { me: Me; path: string; refresh: () => voi
           <React.Fragment key={org.id}>{page}</React.Fragment>
         </main>
       </div>
+      {isSettings(path) ? <SettingsDialog key={org.id} {...props} path={path} list={listFirst} /> : null}
     </div>
   );
 }
@@ -455,26 +435,41 @@ function CreateOrganisation({ onClose, onCreated }: { onClose: () => void; onCre
   );
 }
 
-// The account menu at the foot of the sidebar: who is signed in, security, sign out.
-function AccountMenu({ me, active }: { me: Me; active: boolean }) {
+// The account menu at the foot of the sidebar: your settings, the organisation's, and sign out.
+// list: Settings itself, which a phone opens at its list of sections.
+function AccountMenu({ me, org, onOpen }: { me: Me; org: Organisation; onOpen: (to: string, list: boolean) => void }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
     const close = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
+    const key = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
     document.addEventListener("mousedown", close);
-    return () => document.removeEventListener("mousedown", close);
+    document.addEventListener("keydown", key);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", key);
+    };
   }, [open]);
   const name = me.person.display_name ?? me.person.email;
+  const item = (to: string, label: string, Icon: LucideIcon, list = false) => (
+    <button role="menuitem" type="button" onClick={() => (setOpen(false), onOpen(to, list))}>
+      <Icon size={16} aria-hidden="true" />
+      {label}
+    </button>
+  );
   return (
     <div className="account" ref={ref}>
       {open ? (
         <div className="popover up" role="menu">
           <div className="popover-label">{me.person.email}</div>
-          <button role="menuitem" type="button" onClick={() => (setOpen(false), go("/console/security"))}>
-            <ShieldCheck size={16} aria-hidden="true" />
-            Security and profile
-          </button>
+          {item("/console/profile", "Settings", Settings, true)}
+          <div className="popover-rule" />
+          <div className="popover-label">{org.name}</div>
+          {item("/console/members", "Members", Users)}
+          {manages(org.role) ? item("/console/admin-keys", "Admin keys", KeySquare) : null}
+          {item("/console/access", "Plan and limits", Gauge)}
+          <div className="popover-rule" />
           <button role="menuitem" type="button" onClick={signOut}>
             <LogOut size={16} aria-hidden="true" />
             Sign out
@@ -482,7 +477,7 @@ function AccountMenu({ me, active }: { me: Me; active: boolean }) {
         </div>
       ) : null}
       <button
-        className={"account-button" + (active ? " current" : "")}
+        className="account-button"
         type="button"
         aria-expanded={open}
         aria-haspopup="menu"

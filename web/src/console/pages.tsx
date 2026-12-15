@@ -2,7 +2,7 @@
 
 import { AboutCard, AboutFields, aboutOf, saveAbout, type About } from "./about";
 import React, { useEffect, useRef, useState } from "react";
-import { Ban, BarChart3, BookOpen, ExternalLink, KeyRound, MoreHorizontal, PauseCircle, Plug, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { Ban, BarChart3, BookOpen, ExternalLink, KeyRound, MoreHorizontal, PauseCircle, Plug, Plus, RefreshCw, Trash2, UserPlus } from "lucide-react";
 import {
   ApiError,
   STEP_UP,
@@ -32,7 +32,9 @@ import {
   useAsync,
   when,
 } from "./ui";
+import { setUnsaved } from "./route";
 import { AI_HOSTS, formatCommand, hostListText, mcpUrl, verifiedHosts } from "../ai-hosts";
+import { OrganisationData } from "./privacy";
 import { ProjectField, ProjectLimits, buildable, mayBuild, projectName, roleIn, type Project } from "./projects";
 
 // project: the project chosen in the switcher, or null for all of them (projects plan, phase 4).
@@ -139,6 +141,8 @@ export function Overview({ me, org, refresh, projects }: PageProps) {
   const todayRequests = (usage.data?.days ?? []).filter((d) => d.day === today).reduce((a, d) => a + d.requests, 0);
   const firstName = (me.person.display_name ?? "").split(" ")[0];
   const limits = org.access.tier?.allowance ?? {};
+  // Members is under your name now, so whoever can invite is shown the way while the plan has room.
+  const room = org.seats ? org.seats.limit - org.seats.active : 0;
   return (
     <>
       <Heading
@@ -164,6 +168,15 @@ export function Overview({ me, org, refresh, projects }: PageProps) {
             <b>Connect {hostListText(verifiedHosts(), "or")}</b>
             <span>Ask questions over the corpus from your AI tools.</span>
           </button>
+          {MANAGERS.has(org.role) && room > 0 ? (
+            <button className="quick-card" type="button" onClick={() => go("/console/members")}>
+              <UserPlus size={18} strokeWidth={1.7} aria-hidden="true" />
+              <b>Invite people</b>
+              <span>
+                {org.seats!.active} of your plan's {org.seats!.limit} seats taken.
+              </span>
+            </button>
+          ) : null}
           <External className="quick-card" href="/docs" icon={false}>
             <BookOpen size={18} strokeWidth={1.7} aria-hidden="true" />
             <b>
@@ -2625,7 +2638,7 @@ export function MembersPage({ org, refresh }: PageProps) {
         </div>
       </div>
       <Problem error={error} onDismiss={() => setError(null)} />
-      <div className="table-wrap">
+      <div className="table-wrap keys-table people">
         <table>
           <thead>
             <tr>
@@ -2640,12 +2653,12 @@ export function MembersPage({ org, refresh }: PageProps) {
           <tbody>
             {members.map((m) => (
               <tr key={m.id}>
-                <td>
+                <td className="key-name">
                   {m.display_name ?? "—"}
                   {m.you ? " (you)" : ""}
                   {m.email ? <small>{m.email}</small> : null}
                 </td>
-                <td>
+                <td data-label="Role">
                   {canChange(org.role, m) ? (
                     <select
                       aria-label={`Role of ${m.display_name ?? "member"}`}
@@ -2663,7 +2676,7 @@ export function MembersPage({ org, refresh }: PageProps) {
                   )}
                 </td>
                 {manager ? (
-                  <td>
+                  <td data-label="Second factor">
                     {m.second_factor !== "none" ? (
                       <Pill tone="good">On</Pill>
                     ) : ["owner", "admin"].includes(m.role) && !org.access.starter ? (
@@ -2705,12 +2718,12 @@ export function MembersPage({ org, refresh }: PageProps) {
             ))}
             {invitations.map((i) => (
               <tr key={i.id} className="dim">
-                <td>
+                <td className="key-name">
                   {i.email}
                   <small>Invited {when(i.created_at)} · expires {when(i.expires_at)}</small>
                 </td>
-                <td>{ROLE_NAMES[i.role]}</td>
-                {manager ? <td>—</td> : null}
+                <td data-label="Role">{ROLE_NAMES[i.role]}</td>
+                {manager ? <td data-label="Second factor">—</td> : null}
                 <td className="actions">
                   <button
                     className="link danger"
@@ -2939,10 +2952,6 @@ const ACTIONS: Record<string, string> = {
 export function Settings({ org, refresh }: PageProps) {
   const details = useAsync(() => api<Organisation>(`/organisations/${org.id}`), [org.id]);
   const manager = MANAGERS.has(org.role);
-  const audit = useAsync(
-    () => (manager ? api<{ events: AuditEvent[] }>(`/organisations/${org.id}/audit`) : Promise.resolve({ events: [] })),
-    [org.id, manager],
-  );
   const [error, setError] = useState<unknown>(null);
   const [saved, setSaved] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -2966,6 +2975,7 @@ export function Settings({ org, refresh }: PageProps) {
         },
       });
       setSaved(true);
+      setUnsaved(false);
       details.reload();
       refresh();
     } catch (e) {
@@ -2984,10 +2994,17 @@ export function Settings({ org, refresh }: PageProps) {
   }
   return (
     <>
-      <Heading title="Settings" org={org} description="This organisation's details, its audit log, and deleting it." />
+      <Heading title="General" org={org} description={`${o.name}'s details, its records, and deleting it.`} />
       <Problem error={error} onDismiss={() => setError(null)} />
-      <form className="card form" onSubmit={save}>
-        <h2>Organisation</h2>
+      <form
+        className="card form"
+        onSubmit={save}
+        onChange={() => {
+          setUnsaved(true);
+          setSaved(false);
+        }}
+      >
+        <h2>Details</h2>
         <fieldset disabled={!manager} className="plain">
           <div className="grid2">
             <div className="field">
@@ -3035,43 +3052,7 @@ export function Settings({ org, refresh }: PageProps) {
           <p className="fine">Owners and admins change these details.</p>
         )}
       </form>
-      {manager ? (
-        <div className="card">
-          <h2>Audit log</h2>
-          <p className="fine">Every access change in this organisation. Owners and admins see it.</p>
-          {audit.data?.events.length ? (
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th scope="col">When (UTC)</th>
-                    <th scope="col">Who</th>
-                    <th scope="col">What</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {audit.data.events.map((e) => (
-                    <tr key={e.seq}>
-                      <td>{when(e.at, true)}</td>
-                      <td>{e.actor}</td>
-                      <td>
-                        {ACTIONS[e.action] ?? e.action}
-                        {e.target_id?.startsWith("key_") ? (
-                          <small className="mono" dir="ltr">
-                            {maskedKey(e.target_id)}
-                          </small>
-                        ) : null}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <Loading />
-          )}
-        </div>
-      ) : null}
+      <OrganisationData org={org} />
       {org.role === "owner" ? (
         <div className="card">
           <h2>Delete this organisation</h2>
@@ -3102,6 +3083,48 @@ export function Settings({ org, refresh }: PageProps) {
   );
 }
 
+// ---------- Audit log ----------
+export function AuditLog({ org }: PageProps) {
+  const audit = useAsync(() => api<{ events: AuditEvent[] }>(`/organisations/${org.id}/audit`), [org.id]);
+  return (
+    <>
+      <Heading title="Audit log" description="Every access change in this organisation. Owners and admins see it." />
+      <Problem error={audit.error} />
+      {audit.data ? (
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">When (UTC)</th>
+                <th scope="col">Who</th>
+                <th scope="col">What</th>
+              </tr>
+            </thead>
+            <tbody>
+              {audit.data.events.map((e) => (
+                <tr key={e.seq}>
+                  <td>{when(e.at, true)}</td>
+                  <td>{e.actor}</td>
+                  <td>
+                    {ACTIONS[e.action] ?? e.action}
+                    {e.target_id?.startsWith("key_") ? (
+                      <small className="mono" dir="ltr">
+                        {maskedKey(e.target_id)}
+                      </small>
+                    ) : null}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : audit.error ? null : (
+        <Loading />
+      )}
+    </>
+  );
+}
+
 // ---------- Security ----------
 type Identity = {
   id: string;
@@ -3121,14 +3144,11 @@ type Session = {
 type Linking = { method: "google" | "email"; at: number };
 const LINK_WAIT = 10 * 60 * 1000; // a sign-in flow lasts 10 minutes
 
-export function Security({ me, refresh }: { me: Me; refresh: () => void }) {
+export function Security({ me }: { me: Me }) {
   const identities = useAsync(() => api<{ identities: Identity[] }>("/me/identities"), []);
   const sessions = useAsync(() => api<{ sessions: Session[] }>("/me/sessions"), []);
   const [error, setError] = useState<unknown>(null);
   const [sessionsError, setSessionsError] = useState<unknown>(null);
-  const [name, setName] = useState(me.person.display_name ?? "");
-  const [about, setAbout] = useState<About>(() => aboutOf(me));
-  const [saved, setSaved] = useState(false);
   const factorSeen = me.person.second_factor !== "none" || !!me.second_factor_until;
   async function unlink(identity: Identity) {
     try {
@@ -3163,7 +3183,7 @@ export function Security({ me, refresh }: { me: Me; refresh: () => void }) {
   }, []);
   return (
     <>
-      <Heading title="Security" description="How you sign in, your second factor, your profile and where you're signed in." />
+      <Heading title="Security" description="How you sign in, your second factor, and where you're signed in." />
       <Problem error={error} onDismiss={() => setError(null)} />
       <div className="card">
         <h2>Second factor</h2>
@@ -3220,37 +3240,6 @@ export function Security({ me, refresh }: { me: Me; refresh: () => void }) {
           </span>
         </div>
       </div>
-      <form
-        className="card form"
-        onSubmit={async (e) => {
-          e.preventDefault();
-          setSaved(false);
-          try {
-            await api("/me", { method: "PATCH", body: { display_name: name } });
-            await saveAbout(about);
-            setSaved(true);
-            refresh();
-          } catch (err) {
-            setError(err);
-          }
-        }}
-      >
-        <h2>Profile</h2>
-        <div className="field">
-          <label htmlFor="profile-name">Full name</label>
-          <input id="profile-name" type="text" autoComplete="name" required maxLength={100} value={name} onChange={(e) => setName(e.target.value)} />
-          <small>Members of your organisations see it. Your email ({me.person.email}) is shown only to their owners and admins.</small>
-        </div>
-        <AboutFields value={about} onChange={setAbout} />
-        <div className="row">
-          <button className="btn secondary" type="submit">
-            Save
-          </button>
-          <span className="fine" aria-live="polite">
-            {saved ? "Saved." : ""}
-          </span>
-        </div>
-      </form>
       <div className="card">
         <h2>Sessions</h2>
         {sessions.data ? (
@@ -3292,6 +3281,55 @@ export function Security({ me, refresh }: { me: Me; refresh: () => void }) {
           <span className="fine">It also disconnects every app you connected. Keys keep working.</span>
         </div>
       </div>
+    </>
+  );
+}
+
+// ---------- Profile ----------
+export function Profile({ me, refresh }: { me: Me; refresh: () => void }) {
+  const [error, setError] = useState<unknown>(null);
+  const [name, setName] = useState(me.person.display_name ?? "");
+  const [about, setAbout] = useState<About>(() => aboutOf(me));
+  const [saved, setSaved] = useState(false);
+  return (
+    <>
+      <Heading title="Profile" description="Your name, and what you use Open Alvary for." />
+      <Problem error={error} onDismiss={() => setError(null)} />
+      <form
+        className="card form"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          setSaved(false);
+          try {
+            await api("/me", { method: "PATCH", body: { display_name: name } });
+            await saveAbout(about);
+            setSaved(true);
+            setUnsaved(false);
+            refresh();
+          } catch (err) {
+            setError(err);
+          }
+        }}
+        onChange={() => {
+          setUnsaved(true);
+          setSaved(false);
+        }}
+      >
+        <div className="field">
+          <label htmlFor="profile-name">Full name</label>
+          <input id="profile-name" type="text" autoComplete="name" required maxLength={100} value={name} onChange={(e) => setName(e.target.value)} />
+          <small>Members of your organisations see it. Your email ({me.person.email}) is shown only to their owners and admins.</small>
+        </div>
+        <AboutFields value={about} onChange={setAbout} />
+        <div className="row">
+          <button className="btn secondary" type="submit">
+            Save
+          </button>
+          <span className="fine" aria-live="polite">
+            {saved ? "Saved." : ""}
+          </span>
+        </div>
+      </form>
     </>
   );
 }

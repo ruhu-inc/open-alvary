@@ -139,7 +139,7 @@ export function AboutCard({ me, refresh }: { me: Me; refresh: () => void }) {
       }}
     >
       <h2>Tell us who you are</h2>
-      <p className="fine">Optional. You can change it in Security, under Profile.</p>
+      <p className="fine">Optional. You can change it in Settings, under Profile.</p>
       <AboutFields value={value} onChange={setValue} />
       {error ? (
         <p className="fine" role="alert">

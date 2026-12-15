@@ -79,12 +79,7 @@ export async function download(path: string): Promise<void> {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-// Moves the console to another page without reloading it.
-export function go(to: string) {
-  history.pushState(null, "", to);
-  window.dispatchEvent(new PopStateEvent("popstate"));
-  window.scrollTo(0, 0);
-}
+export { go } from "./route";
 
 // Ends the console's session, then the sign-in provider's (its logout page comes back to the sign-in page),
 // so the next person on this computer is not offered the account.

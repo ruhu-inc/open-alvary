@@ -96,26 +96,26 @@ export function Problem({ error, onDismiss }: { error: unknown; onDismiss?: () =
   );
 }
 
-export function Dialog({
-  title,
-  onClose,
-  children,
-  closable = true,
-}: {
-  title: string;
-  onClose: () => void;
-  children: React.ReactNode;
-  closable?: boolean;
-}) {
-  const ref = useRef<HTMLDivElement>(null);
-  const id = useId();
+// What every dialog needs of the keyboard: focus moves in when it opens and back when it closes, Tab stays
+// inside, Escape closes. With a dialog open over another (a confirmation in Settings), only the top one answers.
+export function useModal(
+  ref: React.RefObject<HTMLElement | null>,
+  onClose: () => void,
+  { closable = true, focus, back }: { closable?: boolean; focus: string; back?: string },
+) {
+  const latest = useRef({ onClose, closable });
+  latest.current = { onClose, closable };
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null;
-    ref.current?.querySelector<HTMLElement>("input, select, textarea, button")?.focus();
+    ref.current?.querySelector<HTMLElement>(focus)?.focus({ preventScroll: true });
     const key = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && closable) onClose();
+      if (event.defaultPrevented || !ref.current || ref.current.querySelector('[role="dialog"]')) return;
+      if (event.key === "Escape" && latest.current.closable) {
+        event.preventDefault();
+        latest.current.onClose();
+      }
       // Tab and Shift+Tab go round the dialog's own controls, never to the page behind it.
-      if (event.key !== "Tab" || !ref.current) return;
+      if (event.key !== "Tab") return;
       const controls = Array.from(
         ref.current.querySelectorAll<HTMLElement>(
           'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
@@ -136,9 +136,28 @@ export function Dialog({
     document.addEventListener("keydown", key);
     return () => {
       document.removeEventListener("keydown", key);
-      opener?.focus();
+      // Opened from a menu that has closed since: the menu's own button (back) takes the focus.
+      if (opener && opener !== document.body && opener.isConnected) opener.focus({ preventScroll: true });
+      else if (back) document.querySelector<HTMLElement>(back)?.focus({ preventScroll: true });
     };
-  }, [onClose, closable]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+}
+
+export function Dialog({
+  title,
+  onClose,
+  children,
+  closable = true,
+}: {
+  title: string;
+  onClose: () => void;
+  children: React.ReactNode;
+  closable?: boolean;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const id = useId();
+  useModal(ref, onClose, { closable, focus: "input, select, textarea, button" });
   return (
     <div className="scrim">
       <div className="dialog" role="dialog" aria-modal="true" aria-labelledby={id} ref={ref}>

@@ -35,8 +35,7 @@ export function YourData({ me }: { me: Me }) {
   }
   return (
     <div className="card">
-      <h2>Your data</h2>
-      <p className="lede">
+      <p>
         Download what Open Alvary holds about you, or delete your account. See the{" "}
         <a href="/privacy" target="_blank" rel="noopener noreferrer">
           privacy notice
@@ -78,8 +77,8 @@ function DeleteAccount({ me, plan, onClose }: { me: Me; plan: Plan; onClose: () 
       <Dialog title="Your account can't be deleted yet" onClose={onClose}>
         <p>
           You're the only owner of {plan.blocking.map((o) => o.name).join(", ")}, which{" "}
-          {plan.blocking.length === 1 ? "has" : "have"} other members. Make someone else an owner (Members), or delete{" "}
-          {plan.blocking.length === 1 ? "it" : "them"} (Settings), then come back.
+          {plan.blocking.length === 1 ? "has" : "have"} other members. Make someone else an owner (under Members), or delete{" "}
+          {plan.blocking.length === 1 ? "it" : "them"} (under General), then come back.
         </p>
         <div className="dialog-actions">
           <button className="btn" type="button" onClick={onClose}>

@@ -5,6 +5,7 @@ import { Bell, Check, Pause, Pencil, Play, Plus, Trash2 } from "lucide-react";
 import { ApiError, api, go } from "./api";
 import { Dialog, External, Loading, Mark, Pill, Problem, useAsync, when } from "./ui";
 import { Heading, type PageProps } from "./pages";
+import { setUnsaved } from "./route";
 
 type Filters = { jurisdiction: string[]; work: string[]; type: string[]; class: string[]; language: string[]; q: string | null };
 type Watch = {
@@ -483,7 +484,7 @@ function WatchDialog({
   );
 }
 
-// ---------- the person's digest settings (on Security) ----------
+// ---------- the person's digest settings (in Settings, under Preferences) ----------
 type Prefs = { timezone: string; daily_time: string; weekly_day: number; email_on: boolean; bounced: boolean };
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
@@ -507,13 +508,14 @@ export function DigestSettings() {
     try {
       setForm(await api<Prefs>("/me/notifications", { method: "PATCH", body: form }));
       setSaved(true);
+      setUnsaved(false);
     } catch (e) {
       setError(e);
     }
   }
   const zones = timeZones();
   return (
-    <form className="card form" onSubmit={save} onChange={() => setSaved(false)}>
+    <form className="card form" onSubmit={save} onChange={() => (setSaved(false), setUnsaved(true))}>
       <h2>Email digests</h2>
       <p className="lede">When your monitors' digests arrive. Each monitor chooses daily, weekly or no email.</p>
       {form.bounced ? (
@@ -583,7 +585,7 @@ export function Unsubscribe({ token }: { token: string }) {
         {state.error ? (
           <>
             <p className="lede">{state.error}</p>
-            <a className="btn" href="/console/security">
+            <a className="btn" href="/console/preferences">
               Sign in to email settings
             </a>
           </>

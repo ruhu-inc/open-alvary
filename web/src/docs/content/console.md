@@ -35,6 +35,8 @@ The dashboard is the starting point. It shows your plan, today's requests and wh
 
 Every new organisation starts on **Starter**: free, with no card, and ready at once. It reads the law of one jurisdiction of your choice through the REST API and MCP, at 60 requests a minute. A jurisdiction is the country whose law you want to read, with its states and local law; it is not where you are based. It is Nigeria to begin with; an owner can change it with **Change jurisdiction** on this page, once a month. The other plans raise the limits and add jurisdictions ([compare plans](/docs/plans)).
 
+Choose your name at the bottom left of the console, then **Plan and limits**.
+
 - {1} Your current plan and its limits.
 - {2} **Request upgrade** on Pro or Team. For Enterprise, choose **Contact us**.
 
@@ -57,7 +59,7 @@ Your request shows as **Being reviewed**, and we reply by email. Prices for paid
 
 A key lets your code call the REST API and MCP. Claude, Claude Code, Codex and Antigravity don't need one: they sign in themselves ([below](#apps)).
 
-> Note: A second factor protects your sign-in. Set one up under [Security and profile](#security); it's recommended for owners and admins above all.
+> Note: A second factor protects your sign-in. Set one up under [Security](#security); it's recommended for owners and admins above all.
 
 - {1} Open **API keys** and choose **Create key**.
 
@@ -167,7 +169,7 @@ You can also start from any record on this website: under **Changes to this reco
 
 ![A record page's Changes to this record panel with Monitor this record](/guide/record-monitor.webp)
 
-Choose when digests arrive in **Email digests**, under **Security and profile** (your name, at the bottom left).
+Choose when digests arrive in **Email digests**: choose your name at the bottom left, then **Settings**, then **Preferences**.
 
 - {1} Turn digest emails on or off. Matches always stay in your inbox.
 - {2} Your time zone, the time of day, and the day for weekly digests.
@@ -204,11 +206,11 @@ Each endpoint has **Verify**, **Send test**, **Deliveries** (what was sent and h
 
 ## Projects {#projects}
 
-Projects divide your keys, connected apps and usage, for example one for production and one for testing. Every organisation has a **Default** project. Owners and admins create and archive projects under **Projects**; the switcher under your organisation chooses the project the other pages show, or **All projects**. A new key goes into the project you choose when you create it. You see the projects you're in, with your role in each. **Members** on a project shows who is in it; its admins add people from the organisation there, change their project role, or remove them. **Admin keys** (owners and admins) lists the organisation's keys for the [management API](/docs/management-api), with which your own tools manage projects, keys and connected apps. Owners make them; the secret is shown once. **Restrictions** narrows the kinds of request, jurisdictions and AI-tool settings of a project's keys and apps. **Limits** shows what applies to a project now; its admins can set lower limits of its own, and **Plan and limits** lists the projects that have them. See [Projects](/docs/authentication#projects) for the roles, the limits and what archiving does.
+Projects divide your keys, connected apps and usage, for example one for production and one for testing. Every organisation has a **Default** project. The switcher under your organisation chooses the project the other pages show, or **All projects**. Owners and admins create and archive projects under **Manage projects**, at the foot of that switcher. A new key goes into the project you choose when you create it. You see the projects you're in, with your role in each. **Members** on a project shows who is in it; its admins add people from the organisation there, change their project role, or remove them. **Admin keys** (owners and admins; choose your name at the bottom left) lists the organisation's keys for the [management API](/docs/management-api), with which your own tools manage projects, keys and connected apps. Owners make them; the secret is shown once. **Restrictions** narrows the kinds of request, jurisdictions and AI-tool settings of a project's keys and apps. **Limits** shows what applies to a project now; its admins can set lower limits of its own, and **Plan and limits** lists the projects that have them. See [Projects](/docs/authentication#projects) for the roles, the limits and what archiving does.
 
 ## Members {#members}
 
-Invite colleagues to your organisation from **Members**. Each member takes a seat: Starter and Pro include 1, so they have no room for a colleague; Team includes 5.
+Invite colleagues to your organisation from **Members**: choose your name at the bottom left of the console. Each member takes a seat: Starter and Pro include 1, so they have no room for a colleague; Team includes 5.
 
 - {1} Their email address.
 - {2} Their role. **Admin** manages members and shared keys; **Member** creates their own keys and connects apps; **Viewer** sees access and usage only. The **Owner** also manages access and can delete the organisation.
@@ -218,13 +220,15 @@ Invite colleagues to your organisation from **Members**. Each member takes a sea
 
 ## Security and your data {#security}
 
-Choose your name at the bottom left of the console, then **Security and profile**.
+Choose your name at the bottom left of the console, then **Settings**. It opens over the page you were on, with your account's settings first and your organisation's below. **Security** has:
 
 - {1} **Set up a second factor**: Touch ID, a security key or an authenticator app. You set it up on the sign-in page and come back. Keep the recovery code it shows.
 
 ![The Security page: Second factor with Set up a second factor, and sign-in methods](/guide/security.webp)
 
-Below that you can add a sign-in method (Google or an email code), change your name, and see and end the places you are signed in. At the bottom, under Your data:
+Below that you can add a sign-in method (Google or an email code), and see and end the places you are signed in. **Profile** has your name. **Preferences** has the console's theme (your device's, light or dark) and your email digests.
+
+Under **Your data**:
 
 - {1} **Download my data**: everything Open Alvary holds about you.
 - {2} **Delete my account**. The console first tells you what follows: your keys and connected apps stop, and an organisation where you are the only member is deleted with it.

@@ -4,7 +4,7 @@
 import React, { useState } from "react";
 import { Plus } from "lucide-react";
 import { api, type Organisation } from "./api";
-import { CopyField, Dialog, Loading, Pill, Problem, useAsync, when } from "./ui";
+import { CopyField, Dialog, Loading, Pill, Problem, ago, useAsync, when } from "./ui";
 
 type AdminKey = {
   id: string;
@@ -65,8 +65,6 @@ export function AdminKeysPage({ org }: { org: Organisation }) {
               <tr>
                 <th scope="col">Name</th>
                 <th scope="col">Key</th>
-                <th scope="col">Created by</th>
-                <th scope="col">Created</th>
                 <th scope="col">Expires</th>
                 <th scope="col">Last used</th>
                 <th scope="col">
@@ -77,12 +75,16 @@ export function AdminKeysPage({ org }: { org: Organisation }) {
             <tbody>
               {keys.map((k) => (
                 <tr key={k.id} className={k.state === "active" ? "" : "dim"}>
-                  <td className="key-name">{k.name}</td>
+                  <td className="key-name">
+                    {k.name}
+                    <small>
+                      Created {when(k.created_at)}
+                      {k.created_by ? ` by ${k.created_by}` : ""}
+                    </small>
+                  </td>
                   <td data-label="Key">
                     <code>oa_admin_…{k.last_four}</code>
                   </td>
-                  <td data-label="Created by">{k.created_by ?? "—"}</td>
-                  <td data-label="Created">{when(k.created_at)}</td>
                   <td data-label="Expires">
                     {k.state === "revoked" ? (
                       <Pill tone="bad">Revoked</Pill>
@@ -92,7 +94,7 @@ export function AdminKeysPage({ org }: { org: Organisation }) {
                       when(k.expires_at)
                     )}
                   </td>
-                  <td data-label="Last used">{k.last_used_at ? when(k.last_used_at, true) : "Never"}</td>
+                  <td data-label="Last used">{ago(k.last_used_at)}</td>
                   <td className="actions">
                     <div className="row">
                       {k.state === "active" ? (
