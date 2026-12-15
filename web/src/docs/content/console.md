@@ -14,22 +14,33 @@ Open [the console](/console). There is no separate sign-up: the first time you s
 
 ![The console's sign-in page, with Continue with Google and Continue with email](/guide/sign-in.webp)
 
-The first time, the console asks two things before you start.
+The first time, the console asks for a few details before you start.
 
 - {1} Your full name, as colleagues will see it.
 - {2} A name for your organisation, such as your company's. Leave it blank to use your own name. Access, keys and usage belong to an organisation; this one is yours, and you can rename it or invite colleagues later.
 - {3} Agree to the [terms of service](/terms) and [acceptable use policy](/acceptable-use), and confirm you have read the [privacy notice](/privacy).
 - {4} **Continue to the console**.
 
-![The welcome form: full name, organisation name, two agreement boxes and Continue to the console](/guide/welcome.webp)
+What best describes you, and the country you mainly work in, are optional. They are shown only as totals, never by name.
+
+![The welcome form: full name, organisation name, two optional questions, two agreement boxes and Continue to the console](/guide/welcome.webp)
 
 The dashboard is the starting point. It shows your plan, today's requests and what is in use.
 
 - {1} **Create an API key** to call the API from your own code ([below](#keys)).
-- {2} **Connect Claude or Codex** to ask questions over the corpus from an AI tool ([below](#apps)).
+- {2} **Connect Claude, Claude Code, Codex or Antigravity** to ask questions over the corpus from an AI tool ([below](#apps)).
 - {3} **Read the docs**: these pages.
 
-![The dashboard: three cards to create an API key, connect Claude or Codex, and read the docs](/guide/dashboard.webp)
+![The dashboard: three cards to create an API key, connect an AI tool, and read the docs](/guide/dashboard.webp)
+
+While your plan has a free seat, owners and admins also see **Invite people** here.
+
+Settings, your organisation's members and its plan are under your name.
+
+- {1} Choose your name at the bottom left of the console.
+- {2} **Settings** has your profile, security and preferences, and your organisation's settings. The menu also goes straight to **Members**, **Admin keys** (owners and admins) and **Plan and limits**, and has **Sign out**.
+
+![The menu under your name: Settings, Members, Admin keys, Plan and limits, and Sign out](/guide/account-menu.webp)
 
 ## Choose a plan {#plan}
 
@@ -49,7 +60,7 @@ The request form asks how you will use the corpus. Only owners can request a pla
 - {3} Roughly how many requests a day you expect.
 - {4} **Send request**.
 
-![The upgrade request form: how you will use it, countries, expected requests a day and Send request](/guide/plan-request.webp)
+![The upgrade request form: how you will use it, jurisdiction, expected requests a day and Send request](/guide/plan-request.webp)
 
 Your request shows as **Being reviewed**, and we reply by email. Prices for paid plans are coming; until then, we confirm each upgrade by email. You can withdraw the request while it is open.
 
@@ -66,7 +77,7 @@ A key lets your code call the REST API and MCP. Claude, Claude Code, Codex and A
 ![The API keys page with no keys yet and the Create key button](/guide/keys-empty.webp)
 
 - {1} A name, so you can tell keys apart later.
-- {2} **Personal** for your own scripts: it stops working if you leave the organisation. **Shared, for servers** belongs to the organisation and survives people leaving (owners and admins).
+- {2} **Personal** for your own scripts: it stops working if you leave the organisation or the project. **Shared, for servers** belongs to the organisation and survives people leaving (owners and admins).
 - {3} When it expires. A key can read the published corpus within the organisation's access; nothing else.
 - {4} **Create key**.
 
@@ -85,9 +96,9 @@ curl "https://api.open.alvary.ai/api/v1/search?q=constitution" \
   -H "Authorization: Bearer $OPEN_ALVARY_KEY"
 ```
 
-The list shows each key's visible part, its type, who made it, when it was made, when it expires and when it was last used. The menu (**⋯**) on each key has **Rotate** and **Revoke**. **Rotate** gives a new key in its place, even when you have as many keys as allowed. The old one keeps working for 24 hours, marked **Replaced**, and isn't counted meanwhile. **Revoke** stops a key at once.
+The list shows each key's visible part, its type, who made it, when it was made, when it expires and when it was last used. The menu (**⋯**) on each key has **Rotate**, **Revoke** and **Delete**. **Rotate** gives a new key in its place, even when you have as many keys as allowed. The old one keeps working for 24 hours, marked **Replaced**, and isn't counted meanwhile. **Revoke** stops a key at once. **Delete** takes a key off the list; one that still works is revoked first.
 
-![The API keys list with two personal keys, and the menu on one of them open with Rotate and Revoke](/guide/keys-list.webp)
+![The API keys list with two personal keys, and the menu on one of them open with Rotate, Revoke and Delete](/guide/keys-list.webp)
 
 ## Connect an AI tool {#apps}
 
@@ -100,7 +111,7 @@ AI tools that speak MCP sign in with your Open Alvary account and read the corpu
 - {1} Choose the tab for your tool.
 - {2} Copy the address, `https://api.open.alvary.ai/mcp`.
 
-In Claude, open **Settings → Connectors**, choose **Add custom connector**, paste the address and add it. Then choose **Connect**: Claude sends you to Open Alvary to sign in and approve.
+In Claude, open **Settings → Plugins → Browse plugins** (or **Customize → Connectors**), choose **Add custom connector**, paste the address and add it. Then choose **Connect**: Claude sends you to Open Alvary to sign in and approve.
 
 ![Connect an app, Claude tab: the steps and the MCP address with a Copy button](/guide/connect-claude.webp)
 
@@ -148,7 +159,7 @@ A monitor watches for changes to the records you care about: laws added, catalog
 
 - {1} A name, such as "Nigeria: new and corrected laws".
 - {2} Countries to follow. A country includes its states and local law.
-- {3} Kinds of change: **Added**, **Corrected**, **Text published**, **Withdrawn**, **Coverage**, **Membership**, **Suspension**, **Treatment** and **Rights**.
+- {3} Kinds of change: **Added**, **Corrected**, **Text published**, **Legal effect**, **Withdrawn**, **Coverage**, **Membership**, **Suspension**, **Treatment** and **Rights**.
 - {4} Optionally, a keyword from the title or citation.
 - {5} Email: **No email, inbox only**, a **Weekly digest**, or a **Daily digest** on every plan except Starter. On Team and above you can also share a monitor with your organisation.
 - {6} **Create monitor**.
@@ -165,9 +176,11 @@ Matches arrive in the **Inbox**, newest first, with the kind of change, the date
 
 ![The Monitor inbox with one new match: a corrected record](/guide/monitor-inbox.webp)
 
-You can also start from any record on this website: under **Changes to this record**, choose **Monitor this record**. The console opens a new monitor for that record.
+You can also start from any record on this website:
 
-![A record page's Changes to this record panel with Monitor this record](/guide/record-monitor.webp)
+- {1} Choose **Monitor this record**, below the record's title and status. The console opens a new monitor for that record.
+
+![A record page, the Investments and Securities Act, 2025, with Monitor this record under its title and status](/guide/record-monitor.webp)
 
 Choose when digests arrive in **Email digests**: choose your name at the bottom left, then **Settings**, then **Preferences**.
 
@@ -175,7 +188,7 @@ Choose when digests arrive in **Email digests**: choose your name at the bottom 
 - {2} Your time zone, the time of day, and the day for weekly digests.
 - {3} **Save**.
 
-![Email digests settings: send digest emails, time zone, time, weekly day and Save](/guide/monitor-digest.webp)
+![Preferences in Settings: the theme, and email digests with send digest emails, time zone, time, weekly day and Save](/guide/monitor-digest.webp)
 
 Every digest email has a link to stop it, without signing in.
 
@@ -216,7 +229,7 @@ Invite colleagues to your organisation from **Members**: choose your name at the
 - {2} Their role. **Admin** manages members and shared keys; **Member** creates their own keys and connects apps; **Viewer** sees access and usage only. The **Owner** also manages access and can delete the organisation.
 - {3} **Send invitation**. They accept by signing in with that address within 7 days.
 
-![The Members page: the owner, and the Invite someone form with email, role and Send invitation](/guide/members.webp)
+![Members in Settings: the seats used, the owner, and the Invite someone form with email, role and Send invitation](/guide/members.webp)
 
 ## Security and your data {#security}
 
@@ -224,7 +237,7 @@ Choose your name at the bottom left of the console, then **Settings**. It opens 
 
 - {1} **Set up a second factor**: Touch ID, a security key or an authenticator app. You set it up on the sign-in page and come back. Keep the recovery code it shows.
 
-![The Security page: Second factor with Set up a second factor, and sign-in methods](/guide/security.webp)
+![Security in Settings: Second factor with Set up a second factor, and sign-in methods](/guide/security.webp)
 
 Below that you can add a sign-in method (Google or an email code), and see and end the places you are signed in. **Profile** has your name. **Preferences** has the console's theme (your device's, light or dark) and your email digests.
 
@@ -233,6 +246,6 @@ Under **Your data**:
 - {1} **Download my data**: everything Open Alvary holds about you.
 - {2} **Delete my account**. The console first tells you what follows: your keys and connected apps stop, and an organisation where you are the only member is deleted with it.
 
-![Your data: Download my data and Delete my account](/guide/your-data.webp)
+![Your data in Settings: Download my data and Delete my account](/guide/your-data.webp)
 
 See the [privacy notice](/privacy) for how long things are kept, and the [security page](/security) for how accounts and keys are protected.
