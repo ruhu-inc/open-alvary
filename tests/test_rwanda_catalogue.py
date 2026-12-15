@@ -1520,3 +1520,53 @@ def test_rlrc_bis_separation_and_collision_disambiguation():
     ]
     linked = {d["id"]: d.get("relations") for d in rwanda.link_works(docs)}
     assert "target_id" not in linked["rw-law-007-2023-en"][0]
+
+
+def test_an_issue_that_is_one_unnumbered_text_is_prepared_whole_with_its_title_page(tmp_path, monkeypatch):
+    """A Gazette issue named in WHOLE_ISSUES opens no instrument: it is one text, its title page of few
+    words, told in no language, included; an issue not named there still gives no document."""
+    named, other = next(iter(rwanda.WHOLE_ISSUES)), "cd" * 32
+    monkeypatch.setattr(rwanda, "STAGING", tmp_path)
+    ledger = Ledger(tmp_path / "sync-ledger.json")
+    for sha in (named, other):
+        url = f"https://www.minijust.gov.rw/{sha[:6]}.pdf"
+        ledger.data["items"][f"minijust-gazette:{url}"] = {
+            "source": "minijust-gazette",
+            "url": url,
+            "listed": {"name": "29bis_of_16.07.2018.pdf"},
+            "sha256": sha,
+            "stored": f"gs://bucket/sources/rw/minijust-gazette/{sha}.pdf",
+        }
+        folder = tmp_path / "sources" / "minijust-gazette"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f"{sha}.pdf").write_bytes(b"%PDF-1.4")
+        (folder / f"{sha}.json").write_text('{"retrieved_at": "2026-01-01T00:00:00Z", "bytes": 8}')
+    ledger.save()
+
+    def line(text, y):
+        return {"text": text, "x0": 70.0, "x1": 500.0, "y0": y, "y1": y + 11}
+
+    def split_page(number, language, texts):
+        lines = [line(text, 100.0 + 20 * n) for n, text in enumerate(texts)]
+        return {
+            "page": number,
+            "width": 595.0,
+            "height": 842.0,
+            "layout": "single",
+            "columns": [{"language": language, "x0": 60.0, "x1": 530.0, "lines": lines}],
+            "furniture": [],
+        }
+
+    body = ["A widget is made by its maker and is kept in the register that the maker keeps for it."] * 4
+    pages = lambda *a: [split_page(1, None, ["Widget Guidelines"]), split_page(2, "en", body)]  # noqa: E731
+    monkeypatch.setattr(rwanda.gazette_layout, "text_layer", lambda pdf: [])
+    monkeypatch.setattr(rwanda.ruled_tables, "document_tables", lambda *a: {})
+    monkeypatch.setattr(rwanda.ruled_tables, "image_pages", lambda pdf: set())
+    monkeypatch.setattr(rwanda.rw_gazette, "split_issue", pages)
+    collection = rwanda.LocalCollection(tmp_path / "collection")
+    rwanda.prepare_selection(
+        {"items": list(ledger.data["items"])}, log=lambda m: None, collection=collection, store=None
+    )
+    (document,) = collection.manifest()["documents"]
+    assert document["id"] == "rw-guideline-public-private-partnership-2018-en"
+    assert document["type"] == "guideline" and document["pages"] == [1, 2]

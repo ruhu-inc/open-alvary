@@ -707,6 +707,19 @@ DETAILS = (
 )
 
 
+# Gazette issues that are one text with no number and none of the headings instruments open with, by file:
+# what each is, as its first page prints it (owner, 2026-12-16: every fetched file into staging).
+WHOLE_ISSUES: dict[str, dict] = {
+    # Official Gazette n° 29bis of 16/07/2018
+    "f65a97c6a6d7dfc843ed2f483114928bccb00197f6d8bcb3aabda54e511a42f1": {
+        "kind": "guideline",
+        "language": "en",
+        "number": "public-private-partnership-2018",
+        "title": "Public Private Partnership Guidelines",
+    },
+}
+
+
 def split_entry(document: dict) -> tuple[dict, dict]:
     """A document's manifest entry (with its page and flag counts) and its details."""
     entry = {k: v for k, v in document.items() if k not in DETAILS and k != "summary"}
@@ -1267,8 +1280,11 @@ def prepare_selection(
         cover_pages = {page["page"] for page in split if page["layout"] == "cover"}
         # A Gazette issue's front page (its masthead and contents, shared by its instruments) is the issue's
         # own front matter: recorded, and kept out of the instruments' text, where its contents would read
-        # as their headings. An RLRC file's cover is its one text's own (below).
-        front_pages = cover_pages if record["source"] == "minijust-gazette" else set()
+        # as their headings. An RLRC file's cover is its one text's own (below), as is a whole issue's.
+        whole = WHOLE_ISSUES.get(sha)
+        front_pages = cover_pages if record["source"] == "minijust-gazette" and not whole else set()
+        for column in (column for page in split if whole for column in page["columns"]):
+            column["language"] = column["language"] or whole["language"]  # a title page of few words
         streams = rw_gazette.streams(split, skip=set(roles) | front_pages)
         furniture = {page["page"]: [line["text"] for line in page["furniture"]] for page in split}
 
@@ -1329,6 +1345,10 @@ def prepare_selection(
             )
             for entry in found:  # a number made from the file's fingerprint names nothing printed
                 entry["number_made"] = not listed.get("number")
+        if not found and whole:
+            found = rw_gazette.whole_file(streams, whole["kind"], whole["number"], None, whole["title"])
+            for entry in found:  # it prints no number of its own
+                entry["number_made"] = True
         if found:  # a language whose heading was not recognised, found by the pages it shares (flagged)
             rw_gazette.cut_runons(streams, found)
             rw_gazette.fill_by_page(streams, found)
