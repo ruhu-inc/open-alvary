@@ -31,6 +31,11 @@ collection reviewers see is never written over (docs/architecture/multi-country-
 4.2). PREPARE_REBUILD_MANIFEST=1 writes no document: it rebuilds only the manifest of a folder that is
 not live, from its indexes, in one task.
 
+PREPARE_FILES=<bucket path> prepares only the files that JSON list of sha256s names. It is how files are
+added to a collection without touching what is live: the live folder is copied to a new one, without its
+manifest.json; only the new files are prepared there; the manifest is built from every index. Every
+document already live keeps its text, byte for byte (owner, 2026-12-16: every fetched file into staging).
+
 The sync ledger and the catalogues come from the bucket (state/<country>/, written by mirror_state
 on the operator's machine). The PDF's text layer is read by pdftotext inside this container, which
 is the sandbox (ALVARY_TEXT_LAYER=direct); nothing here holds a key.
@@ -58,6 +63,26 @@ def collections() -> str:
 
 def share(items: list[str], task: int, tasks: int) -> list[str]:
     return [item for k, item in enumerate(items) if k % tasks == task]
+
+
+def only_files(store, items: dict, stored: list[str]) -> list[str]:
+    """The files to prepare: all of them, or only those PREPARE_FILES names (the bucket path of a JSON
+    list of sha256s). A listed file that is not stored, or not of the chosen sources, is refused before
+    anything is written."""
+    name = os.environ.get("PREPARE_FILES")
+    if not name:
+        return stored
+    wanted = set(json.loads(store.get(name)))
+    chosen = [i for i in stored if items[i].get("sha256") in wanted]
+    unknown = sorted(wanted - {items[i]["sha256"] for i in chosen})
+    if unknown:
+        raise SystemExit(f"{name} lists {len(unknown)} file(s) not stored or not read here: {unknown[:5]}")
+    return chosen
+
+
+def listed_only() -> str:
+    name = os.environ.get("PREPARE_FILES")
+    return f", of those {name} lists" if name else ""
 
 
 def fetch_state(store, staging: Path, country: str = rwanda.COUNTRY) -> None:
@@ -123,10 +148,10 @@ def prepare_nigeria(store, task: int, tasks: int) -> dict:
     National Industrial Court's pages by their reader (ingestion.nicn); the PDF sources' files whose
     Layout Parser reading has arrived (ingestion.ng_documents), the rest waiting. A source with no
     reader here is refused."""
-    from ingestion import ng_documents, nicn
+    from ingestion import ng_documents, ng_web, nicn
 
     sources = [s for s in os.environ.get("PREPARE_SOURCES", nicn.SOURCE).split(",") if s]
-    unready = sorted(set(sources) - {nicn.SOURCE} - ng_documents.PDF_SOURCES)
+    unready = sorted(set(sources) - {nicn.SOURCE} - ng_documents.PDF_SOURCES - ng_web.SOURCES)
     if unready:
         raise SystemExit(f"no review-document reader yet for {', '.join(unready)}")
     items = json.loads(store.get("state/ng/sync-ledger.json"))["items"]
@@ -136,11 +161,11 @@ def prepare_nigeria(store, task: int, tasks: int) -> dict:
     stored = rwanda.one_per_file(
         items, sorted(i for i, r in items.items() if r.get("stored") and r.get("source") in sources)
     )
-    mine = share(stored, task, tasks)
+    mine = share(only_files(store, items, stored), task, tasks)
     if os.environ.get("PREPARE_LIMIT"):  # a trial: the first few of this task's share
         mine = mine[: int(os.environ["PREPARE_LIMIT"])]
     print(
-        f"task {task + 1} of {tasks}: {len(mine)} of {len(stored)} stored files ({', '.join(sources)})",
+        f"task {task + 1} of {tasks}: {len(mine)} of {len(stored)} stored files{listed_only()} ({', '.join(sources)})",
         flush=True,
     )
 
@@ -148,7 +173,8 @@ def prepare_nigeria(store, task: int, tasks: int) -> dict:
         print(message, flush=True)
 
     pages = [i for i in mine if items[i]["source"] == nicn.SOURCE]
-    pdfs = [i for i in mine if items[i]["source"] != nicn.SOURCE]
+    web = [i for i in mine if items[i].get("sha256") in ng_web.FILES]
+    pdfs = [i for i in mine if items[i]["source"] != nicn.SOURCE and i not in web]
     counts: dict = {"files": len(mine)}
     prefix = f"{collections()}/ng/"
     if pages:
@@ -157,6 +183,9 @@ def prepare_nigeria(store, task: int, tasks: int) -> dict:
     if pdfs:
         collection = nicn.BucketCollection(store, prefix=prefix, pipeline=ng_documents.PIPELINE)
         counts["pdf"] = ng_documents.prepare_pdfs(store, items, pdfs, collection, log=log)
+    if web:
+        collection = nicn.BucketCollection(store, prefix=prefix, pipeline=ng_web.PIPELINE)
+        counts["web"] = ng_web.prepare(store, items, web, collection, log=log)
     if last_to_finish(store, "ng", task, tasks):
         nicn.BucketCollection(store, prefix=prefix).save_manifest()
     return counts
@@ -179,10 +208,10 @@ def prepare_ghana(store, task: int, tasks: int) -> dict:
     stored = rwanda.one_per_file(
         items, sorted(i for i, r in items.items() if r.get("stored") and r.get("source") in sources)
     )
-    mine = share(stored, task, tasks)
+    mine = share(only_files(store, items, stored), task, tasks)
     if os.environ.get("PREPARE_LIMIT"):  # a trial: the first few of this task's share
         mine = mine[: int(os.environ["PREPARE_LIMIT"])]
-    print(f"task {task + 1} of {tasks}: {len(mine)} of {len(stored)} stored files", flush=True)
+    print(f"task {task + 1} of {tasks}: {len(mine)} of {len(stored)} stored files{listed_only()}", flush=True)
 
     def log(message: str) -> None:
         print(message, flush=True)
@@ -207,13 +236,15 @@ def prepare_one_file(store, country: str, task: int, tasks: int) -> dict:
     items = json.loads(store.get(f"state/{country}/sync-ledger.json"))["items"]
     wanted = rules.sources
     chosen = sorted(
-        i for i, r in items.items() if one_file.stored_object(r) and (wanted is None or r.get("source") in wanted)
+        i
+        for i, r in items.items()
+        if one_file.stored_text(r) and (wanted is None or r.get("source") in wanted)
     )
     stored = rwanda.one_per_file(items, chosen)
-    mine = share(stored, task, tasks)
+    mine = share(only_files(store, items, stored), task, tasks)
     if os.environ.get("PREPARE_LIMIT"):  # a trial: the first few of this task's share
         mine = mine[: int(os.environ["PREPARE_LIMIT"])]
-    print(f"task {task + 1} of {tasks}: {len(mine)} of {len(stored)} stored files", flush=True)
+    print(f"task {task + 1} of {tasks}: {len(mine)} of {len(stored)} stored files{listed_only()}", flush=True)
 
     def log(message: str) -> None:
         print(message, flush=True)
@@ -430,6 +461,7 @@ def main() -> int:
         # Each stored file once, before the files are shared out: a file listed twice must not be
         # prepared by two tasks at once (rwanda.one_per_file).
         items = rwanda.one_per_file(ledger, sorted(i for i, record in ledger.items() if record.get("stored")))
+        items = only_files(store, ledger, items)
         mine = share(items, task, tasks)
         if os.environ.get("PREPARE_LIMIT"):  # a trial: the first few of this task's share
             mine = mine[: int(os.environ["PREPARE_LIMIT"])]

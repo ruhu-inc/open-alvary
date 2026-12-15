@@ -9,8 +9,16 @@ prefix, the listing's type and its official number and year ("Act 56 of 1991" ->
 its title; its details are suggested from the listing, the catalogue's words as their evidence, for a
 reviewer to confirm from the printed text.
 
+Three kinds of file are not one document (owner, 2026-12-16: every fetched file into staging, ready for
+review). A gazette issue or a compilation named in its collection's cuts.json is cut into the instruments
+listed there, each opening at the top of its first page and ending on its last, found offline and checked
+by eye; the rest of the issue stays held, with the reason the list gives. A notice printed in two official
+languages one after the other (South Africa's) is cut by language (ingestion.page_language), the English
+keeping the file's id; one that prints both on a page stays whole, and says which pages. And a source's
+text published only as a web page is read from the page (ingestion.web_files), where WEB_FILES names it.
+
 Held, each with its reason, and not listed for review: a whole gazette or journal issue and a compilation
-of several instruments (until each is cut into them), and a file the Layout Parser read only in part.
+of several instruments not cut, and a file the Layout Parser read only in part.
 
 Owner, 2026-12-12: "Let's work on making these prepared in staging workbench: ... 3. Banking regulators:
 Ghana, Uganda, South Africa, Tanzania, OHADA, Rwanda; 4. South Africa, Uganda, OHADA laws (outside
@@ -21,13 +29,15 @@ provenance,document}.json, issues/<sha256>.json, manifest.json), into a new fold
 import json
 import re
 from dataclasses import dataclass, field
+from functools import cache
+from pathlib import Path
 
-from ingestion import id_ledger
-from ingestion.ng_documents import cloud_reading, fill_from_ocr, mark_one_reading
+from ingestion import id_ledger, page_language, web_files
+from ingestion.ng_documents import cloud_reading, fill_from_ocr, mark_one_reading, part
 from schema.kinds import record_kind
 
 # The version of this preparation: a file prepared by an earlier one is prepared again.
-PIPELINE = "one-file-2026-12-12.1"
+PIPELINE = "one-file-2026-12-16.1"
 
 PRIVATE = (
     "Private review only: not reviewed for publication until the owner approves the rights rows for "
@@ -35,6 +45,38 @@ PRIVATE = (
 )
 WHOLE_ISSUE = "a whole gazette or journal issue of many instruments: held until it is cut into them"
 COMPILATION = "a compilation of several instruments: held until it is cut into them"
+
+# Official texts published as a web page and in no PDF of their own, by file: OHADA's Treaty as signed in
+# 1993 and the Treaty of Quebec that revised it in 2008, on ohada.org. A source's other pages are not texts.
+WEB_FILES = frozenset(
+    {
+        "b5b534bb877d19e70674204d8387b91e8f431e416408f994c095f6ef8f5d7989",
+        "98da232b148764275c69096f74def29894efb24df8d83dd1a217968462674e8e",
+    }
+)
+# A file the Layout Parser refuses whole, on every try ("400 ... could not be processed" or "500 Internal
+# error"), whose words are the OCR's alone, every page flagged as read once: the owner's answer for pages it
+# refuses (2026-12-07, 2026-12-12), here for all of a file's.
+OCR_ONLY = frozenset(
+    {
+        # Uganda: National Environment (Oil Spill Prevention, Preparedness and Response) Regulations, 2020
+        "8c35595d262c442bac0b97fc794d5090efa04caf49e9cb8d57d4cb7a3899d4ba",
+    }
+)
+# The languages a listing puts after a notice's title ("(English/ Afrikaans)", "[English / isiZulu]"): of
+# the file, and no longer true of one of its parts.
+TITLE_LANGUAGES = re.compile(
+    r"[\s:]*(?:[(\[]\s*English[a-z]?\b(?:\s*/|\s+and\b|\s)|\bEnglish\s*/)\s*[^\W\d_]+\s*(?:[)\]]|$)", re.I
+)
+# Notices wholly in Afrikaans whose listing gives no language, prepared as English on 2026-12-12 before
+# languages were told: their ids are recorded under that language, and stay so until a reviewer says.
+LISTED_AS_MAIN = frozenset(
+    {
+        "edeebf9fe55d00d83287fe44777c3b1f620b47165891628fc53883f7296ec71d",  # GoN 7300 of 2026
+        "48aafe4eb358d65f34f8ddb6a969769a19757ebfb9b249586232e96743c01fe2",  # GoN 5130 of 2024
+        "0478a68f9770803d0b0cb412c8c0e8fdfc4a2d65376f5f1acf957cd4f8f30eaf",  # GoN 6550 of 2025
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -56,6 +98,8 @@ class Collection:
     source_prefix: dict[str, str] = field(default_factory=dict)
     source_jurisdiction: dict[str, str] = field(default_factory=dict)
     held_types: dict[str, str] = field(default_factory=dict)
+    # Sources whose files print one text in two or more official languages, one after the other.
+    split_languages: frozenset[str] = frozenset()
 
 
 COLLECTIONS: dict[str, Collection] = {
@@ -80,6 +124,7 @@ COLLECTIONS: dict[str, Collection] = {
             "ncr": "National Credit Regulator",
         },
         held_types={"compilation": COMPILATION, "gazette": WHOLE_ISSUE},
+        split_languages=frozenset({"govza-notices"}),
     ),
     "ug": Collection(
         name="ug",
@@ -315,8 +360,26 @@ def suggested(collection: Collection, record: dict, title: str) -> tuple[dict, d
     return values, evidence
 
 
+@cache
+def cuts(country: str) -> dict[str, dict]:
+    """The collection's issues and compilations to cut, by file: {"documents": [{"pages", "type", "title",
+    "id_words", "year", "language"}], "rest": the reason the remainder stays held}, "rest" absent where the
+    instruments are the whole issue."""
+    listed = Path(__file__).parent / country / "cuts.json"
+    return json.loads(listed.read_text(encoding="utf-8")) if listed.exists() else {}
+
+
 def documents(collection: Collection, reading: dict, record: dict) -> list[tuple[dict, dict]]:
-    """The file's one document and its reading: (manifest document, reading)."""
+    """The file's documents, each with its reading: (manifest document, reading)."""
+    cut = cuts(collection.name).get(record.get("sha256") or "")
+    if cut and cut["documents"]:
+        return _instruments(collection, reading, record, cut["documents"])
+    if record.get("source") in collection.split_languages and record.get("sha256") not in LISTED_AS_MAIN:
+        return _by_language(collection, reading, record)
+    return [(_document(collection, reading, record), reading)]
+
+
+def _document(collection: Collection, reading: dict, record: dict) -> dict:
     listed = record.get("listed") or {}
     language = language_of(collection, listed)
     title = title_of(listed, reading, language)
@@ -339,7 +402,103 @@ def documents(collection: Collection, reading: dict, record: dict) -> list[tuple
     number = listed.get("citation") or listed.get("number")
     if number:
         document["number"] = number
-    return [(document, reading)]
+    return document
+
+
+def _instruments(
+    collection: Collection, reading: dict, record: dict, listed_cuts: list[dict]
+) -> list[tuple[dict, dict]]:
+    """An issue's instruments, each from the pages its cut gives, its details from the cut's own words."""
+    issue_title = " ".join(str((record.get("listed") or {}).get("title") or "").split())
+    out = []
+    for one in listed_cuts:
+        first, last = one["pages"]
+        portion = part(reading, list(range(first, last + 1)))
+        if [page["page"] for page in portion["pages"]] != list(range(first, last + 1)):
+            raise ValueError(f"the issue has no pages {first}-{last}")
+        listed = {
+            "title": one["title"],
+            "number": one.get("id_words"),  # its number as the id writes it: "002 cm" for 002/2009/CM/OHADA
+            "year": one.get("year"),
+            "language": one.get("language"),
+            "publisher": (record.get("listed") or {}).get("publisher"),
+        }
+        document = _document(collection, portion, {**record, "type": one["type"], "listed": listed})
+        document["listed_title"] = issue_title
+        evidence = f"Pages {first}-{last} of {issue_title or 'the issue'}, as it was cut into its instruments"
+        values, why = document["suggested"], document["suggested_evidence"]
+        for key in ("identity.title", "identity.year", "expressions"):
+            if key in why:
+                why[key] = {**why[key], "page": first, "evidence": evidence}
+        # The number is left to the reviewer, from the page: the cut's is only the id's words.
+        document.pop("number", None)
+        values.pop("identity.number.value", None)
+        why.pop("identity.number.value", None)
+        if record.get("type") == "gazette":
+            own = {"publication.kind": "journal_officiel", "text.form": "gazette_publication"}
+            if issue_title:
+                own["publication.name"] = issue_title
+            for key, value in own.items():
+                values[key] = value
+                why[key] = {"value": value, "page": first, "evidence": evidence}
+        out.append((document, portion))
+    ids = [document["id"] for document, _ in out]
+    if len(set(ids)) != len(ids):
+        raise ValueError(f"two instruments of the issue come to one id: {sorted(ids)}")
+    return out
+
+
+def _by_language(collection: Collection, reading: dict, record: dict) -> list[tuple[dict, dict]]:
+    """A notice cut into its languages. The collection's own language keeps the file's id; each other one
+    takes that id with its code after it, and each names the others as versions of one work. A notice
+    with both languages on one page, where no cut falls between pages, stays one document."""
+    document = _document(collection, reading, record)
+    if document["language"] != collection.language:  # the listing says whose language it is
+        return [(document, reading)]
+    found = page_language.find(reading["pages"], collection.language)
+    if found.mixed:
+        document["two_language_pages"] = found.mixed
+        return [(document, reading)]
+    order = list(dict.fromkeys(found.pages[page["page"]] for page in reading["pages"]))
+    if order == [collection.language] or not order:
+        return [(document, reading)]
+    work = document["id"]
+    ids = {code: work if code == collection.language else f"{work}-{code}" for code in order}
+    out = []
+    for code in order:
+        numbers = [page["page"] for page in reading["pages"] if found.pages[page["page"]] == code]
+        portion = part(reading, numbers)
+        title = " ".join(TITLE_LANGUAGES.sub("", document["title"]).split())
+        if code != collection.language:
+            title = f"{title} ({page_language.NAMES[code]})"
+        expressions = [
+            {
+                "language": other,
+                "script": "Latn",
+                "direction": "ltr",
+                "this_text": "yes" if other == code else "no",
+            }
+            for other in order
+        ]
+        told = {"value": expressions, "page": numbers[0], "evidence": "The words of the file's pages"}
+        version = {
+            **document,
+            "id": ids[code],
+            "title": title,
+            "language": code,
+            "pages": [numbers[0], numbers[-1]],
+            "suggested": {**document["suggested"], "identity.title": title, "expressions": expressions},
+            "suggested_evidence": {
+                **document["suggested_evidence"],
+                "identity.title": {**document["suggested_evidence"]["identity.title"], "value": title},
+                "expressions": told,
+            },
+        }
+        if len(order) > 1:
+            version["work"] = work
+            version["versions"] = ids
+        out.append((version, portion))
+    return out
 
 
 # --- the collection ------------------------------------------------------------------------------------
@@ -415,12 +574,14 @@ class BucketCollection:
             for document in index.get("documents") or []:
                 by_id.setdefault(document["id"], []).append(document)
         chosen: list[dict] = []
+        apart: dict[tuple[str, str], str] = {}  # (a file, an id it gave) -> the id it is kept under
         for doc_id, group in sorted(by_id.items()):
             group.sort(key=lambda d: d["objects"])
             chosen.append(group[0])
             for other in group[1:]:
                 sha8 = other["objects"].strip("/").rsplit("/", 1)[-1][:8]
                 new_id = f"{doc_id}-{sha8}"
+                apart[(other["objects"], doc_id)] = new_id
                 for suffix in (".reading.json", ".provenance.json", ".document.json"):
                     old = f"{self.prefix}{other['objects']}{doc_id}{suffix}"
                     if self.store.exists(old):
@@ -431,9 +592,18 @@ class BucketCollection:
                             replace=True,
                         )
                 chosen.append({**other, "id": new_id, "kept_apart_from": doc_id})
+        for document in chosen:  # language versions name each other by id
+            if isinstance(document.get("versions"), dict):
+                document["versions"] = {
+                    code: apart.get((document["objects"], i), i) for code, i in document["versions"].items()
+                }
         chosen = id_ledger.apply(
             self.store, self.collection.name, self.prefix, sorted(chosen, key=lambda d: d["id"]), log=log
         )
+        for document in chosen:  # and share the work of the collection's own language, whatever its id became
+            versions = document.get("versions")
+            if isinstance(versions, dict):
+                document["work"] = versions.get(self.collection.language) or next(iter(versions.values()))
         manifest = {
             **new_manifest(self.collection),
             "documents": sorted(chosen, key=lambda d: d["id"]),
@@ -455,53 +625,79 @@ def stored_object(record: dict) -> str | None:
     return re.sub(r"^gs://[^/]+/", "", stored)
 
 
+def stored_text(record: dict) -> str | None:
+    """The stored file this preparer reads: a PDF, or a web page named in WEB_FILES; else None."""
+    stored = str(record.get("stored") or "")
+    if record.get("sha256") in WEB_FILES and stored.endswith(".html"):
+        return re.sub(r"^gs://[^/]+/", "", stored)
+    return stored_object(record)
+
+
+def read_web(store, source_object: str, record: dict) -> dict:
+    """The reading of a web page's own text (ingestion.web_files)."""
+    raw = store.get(source_object)
+    return web_files.read(raw, ".html", record["source"], record["sha256"])
+
+
 def prepare_pdfs(store, items: dict, chosen: list[str], collection: BucketCollection, log=print) -> dict:
-    """Each chosen stored PDF whose Layout Parser reading is in the bucket, into the collection. A file
-    not yet read waits; one read only in part, a whole issue and a compilation are held; one that fails
-    is noted and the rest go on."""
+    """Each chosen stored file whose reading is at hand, into the collection: a PDF once the Layout
+    Parser's is in the bucket, a web page named in WEB_FILES from its own words. A PDF not yet read waits;
+    one read only in part, and a whole issue and a compilation no list cuts, are held; one that fails is
+    noted and the rest go on."""
     rules = collection.collection
     counts = {"prepared": 0, "documents": 0, "waiting": 0, "skipped_done": 0, "held": 0, "failed": 0}
     for item_id in chosen:
         record = items[item_id]
         sha = record.get("sha256")
-        source_object = stored_object(record)
+        source_object = stored_text(record)
         if not sha or not source_object:
             continue
+        web = not source_object.endswith(".pdf")
         layout = f"readings/{rules.store_country}/docai/{sha}.json"
         check = f"readings/{rules.store_country}/ocr/{sha}.json"
-        if not store.exists(layout):
+        if web:
+            used: dict = {"web": web_files.READER}
+        elif store.exists(layout):
+            used = {"docai": True, "ocr": store.exists(check)}
+        elif sha in OCR_ONLY and store.exists(check):
+            used = {"docai": False, "ocr": True}
+        else:
             counts["waiting"] += 1
             continue
-        used = {"docai": True, "ocr": store.exists(check)}
         if collection.done(sha, used):
             counts["skipped_done"] += 1
             continue
         try:
-            docai = json.loads(store.get(layout))
-            ocr = json.loads(store.get(check)) if used["ocr"] else None
-            read, whole = len(docai["pages"]), len(ocr["pages"]) if ocr else 0
             listed = record.get("listed") or {}
-            docai, filled = fill_from_ocr(docai, ocr)
-            reason = rules.held_types.get(record.get("type") or "") or (
-                f"the Layout Parser read only {read} of its {whole} pages"
-                if whole > len(docai["pages"])
-                else None
-            )
-            if reason:
-                title = " ".join(str(listed.get("title") or "").split())
-                entry = {
-                    "id": document_id(rules, record, title),
-                    "title": title,
-                    "type": record.get("type"),
-                    "url": record.get("url"),
-                    "source_object": source_object,
-                    "reason": reason,
-                }
-                collection.finish(sha, [], record["source"], {**used, "docai_pages": read}, held=[entry])
-                counts["held"] += 1
-                continue
-            reading = mark_one_reading(cloud_reading(docai, ocr), filled)
-            sidecar_name = source_object[: -len(".pdf")] + ".json"
+            cut = cuts(rules.name).get(sha) or {}
+            filled: list[int] = []
+            if web:
+                reading, reason = read_web(store, source_object, record), None
+            else:
+                ocr = json.loads(store.get(check)) if used["ocr"] else None
+                docai = (
+                    json.loads(store.get(layout))
+                    if used["docai"]
+                    else {"sha256": sha, "version": ocr["version"], "pages": []}
+                )
+                read, whole = len(docai["pages"]), len(ocr["pages"]) if ocr else 0
+                docai, filled = fill_from_ocr(docai, ocr)
+                reason = (
+                    f"the Layout Parser read only {read} of its {whole} pages"
+                    if whole > len(docai["pages"])
+                    else None
+                )
+                if not cut.get("documents"):
+                    reason = cut.get("rest") or rules.held_types.get(record.get("type") or "") or reason
+                if reason:
+                    entry = held_entry(rules, record, source_object, reason)
+                    collection.finish(sha, [], record["source"], {**used, "docai_pages": read}, held=[entry])
+                    counts["held"] += 1
+                    continue
+                reading = mark_one_reading(cloud_reading(docai, ocr), filled)
+                if not used["docai"]:
+                    reading["primary"]["reader"] = "docai-ocr"
+            sidecar_name = source_object.rsplit(".", 1)[0] + ".json"
             sidecar = json.loads(store.get(sidecar_name)) if store.exists(sidecar_name) else {}
             entries = []
             for document, part_reading in documents(rules, reading, record):
@@ -518,9 +714,17 @@ def prepare_pdfs(store, items: dict, chosen: list[str], collection: BucketCollec
                     "pages": document.get("pages"),
                 }
                 document = {**document, "summary": part_reading["summary"], "source_object": source_object}
+                if web:
+                    provenance["media_type"] = document["media_type"] = web_files.HTML
                 entries.append(collection.write(document, part_reading, provenance, sha))
+            # What an issue's cuts leave is still held, and named.
+            rest = [held_entry(rules, record, source_object, cut["rest"])] if cut.get("rest") else None
             collection.finish(
-                sha, entries, record["source"], {**used, "ocr_only_pages": filled} if filled else used
+                sha,
+                entries,
+                record["source"],
+                {**used, "ocr_only_pages": filled} if filled else used,
+                held=rest,
             )
             counts["prepared"] += 1
             counts["documents"] += len(entries)
@@ -528,3 +732,15 @@ def prepare_pdfs(store, items: dict, chosen: list[str], collection: BucketCollec
             counts["failed"] += 1
             log(f"failed {item_id}: {type(error).__name__}: {str(error)[:300]}")
     return counts
+
+
+def held_entry(rules: Collection, record: dict, source_object: str, reason: str) -> dict:
+    title = " ".join(str((record.get("listed") or {}).get("title") or "").split())
+    return {
+        "id": document_id(rules, record, title),
+        "title": title,
+        "type": record.get("type"),
+        "url": record.get("url"),
+        "source_object": source_object,
+        "reason": reason,
+    }

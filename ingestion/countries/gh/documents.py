@@ -7,6 +7,9 @@ the official number the listing gives ("Act 1038" -> gh-act-1038-2020, "L.I. 241
 "PNDCL 138" -> gh-pndcl-138-1986), else from its type and title. Its details are suggested from the
 listing, the catalogue's words as their evidence; a reviewer confirms them from the printed text.
 
+One Act the repository keeps only as a Word file is read from its own words (WORD_FILES, owner, 2026-12-16:
+every fetched file into staging, ready for review).
+
 The collection is written in Nigeria's and Rwanda's layout (files/<sha256>/<id>.{reading,provenance,
 document}.json, issues/<sha256>.json, manifest.json), by this module's own BucketCollection: a plain
 module, so nothing in Nigeria's or Rwanda's preparation changes for Ghana.
@@ -15,7 +18,7 @@ module, so nothing in Nigeria's or Rwanda's preparation changes for Ghana.
 import json
 import re
 
-from ingestion import id_ledger
+from ingestion import id_ledger, web_files
 from ingestion.ng_documents import (  # noqa: F401 - the fill's names, kept here for Ghana's callers
     ONE_READING,
     cloud_reading,
@@ -70,6 +73,13 @@ PUBLISHERS = {
     "petrocom": "Petroleum Commission",
     "nic": "National Insurance Commission",
 }
+# Acts the repository keeps as a Word file and in no PDF, read by ingestion.web_files.
+WORD_FILES = frozenset(
+    {
+        # Judiciary (Retention of Revenue) Act, 2003 (Act 661)
+        "6c36407db75b4ab6331d3823b160dcfa7d9ded86f09e506199d3a647967fbd7d",
+    }
+)
 HELD_TYPES = {"compilation": "a compilation of several laws: held until it is cut into its laws"}
 
 
@@ -306,39 +316,48 @@ class BucketCollection:
 
 
 def prepare_pdfs(store, items: dict, chosen: list[str], collection: BucketCollection, log=print) -> dict:
-    """Each chosen stored PDF whose Layout Parser reading is in the bucket, into the collection. A file
-    not yet read waits; one read only in part, and a compilation, are held; one that fails is noted and
+    """Each chosen stored PDF whose Layout Parser reading is in the bucket, and each Word file named in
+    WORD_FILES, into the collection. A PDF not yet read waits; one read only in part, and a compilation, are held; one that fails is noted and
     the rest go on."""
     counts = {"prepared": 0, "documents": 0, "waiting": 0, "skipped_done": 0, "held": 0, "failed": 0}
     for item_id in chosen:
         record = items[item_id]
         sha = record.get("sha256")
-        if (
-            not sha
-            or record.get("format", "pdf") != "pdf"
-            or not str(record.get("stored", "")).endswith(".pdf")
-        ):
+        stored = str(record.get("stored") or "")
+        word = sha in WORD_FILES and stored.endswith(".docx")
+        if not word and (not sha or record.get("format", "pdf") != "pdf" or not stored.endswith(".pdf")):
             continue
         layout, check = f"readings/{COUNTRY}/docai/{sha}.json", f"readings/{COUNTRY}/ocr/{sha}.json"
-        if not store.exists(layout):
+        if word:
+            used: dict = {"word": web_files.READER}
+        elif not store.exists(layout):
             counts["waiting"] += 1
             continue
-        used = {"docai": True, "ocr": store.exists(check)}
+        else:
+            used = {"docai": True, "ocr": store.exists(check)}
         if collection.done(sha, used):
             counts["skipped_done"] += 1
             continue
         try:
-            docai = json.loads(store.get(layout))
-            ocr = json.loads(store.get(check)) if used["ocr"] else None
-            source_object = f"sources/{COUNTRY}/{record['source']}/{sha}.pdf"
-            read, whole = len(docai["pages"]), len(ocr["pages"]) if ocr else 0
+            suffix = ".docx" if word else ".pdf"
+            source_object = f"sources/{COUNTRY}/{record['source']}/{sha}{suffix}"
             listed = record.get("listed") or {}
-            docai, filled = fill_from_ocr(docai, ocr)
-            reason = HELD_TYPES.get(record.get("type") or "") or (
-                f"the Layout Parser read only {read} of its {whole} pages"
-                if whole > len(docai["pages"])
-                else None
-            )
+            filled: list[int] = []
+            if word:
+                reading, reason = (
+                    web_files.read(store.get(source_object), suffix, record["source"], sha),
+                    None,
+                )
+            else:
+                docai = json.loads(store.get(layout))
+                ocr = json.loads(store.get(check)) if used["ocr"] else None
+                read, whole = len(docai["pages"]), len(ocr["pages"]) if ocr else 0
+                docai, filled = fill_from_ocr(docai, ocr)
+                reason = HELD_TYPES.get(record.get("type") or "") or (
+                    f"the Layout Parser read only {read} of its {whole} pages"
+                    if whole > len(docai["pages"])
+                    else None
+                )
             if reason:
                 title = " ".join(str(listed.get("title") or "").split())
                 entry = {
@@ -352,8 +371,9 @@ def prepare_pdfs(store, items: dict, chosen: list[str], collection: BucketCollec
                 collection.finish(sha, [], record["source"], {**used, "docai_pages": read}, held=[entry])
                 counts["held"] += 1
                 continue
-            reading = mark_one_reading(cloud_reading(docai, ocr), filled)
-            sidecar_name = source_object[: -len(".pdf")] + ".json"
+            if not word:
+                reading = mark_one_reading(cloud_reading(docai, ocr), filled)
+            sidecar_name = source_object[: -len(suffix)] + ".json"
             sidecar = json.loads(store.get(sidecar_name)) if store.exists(sidecar_name) else {}
             entries = []
             for document, part_reading in documents(reading, record):
@@ -370,6 +390,8 @@ def prepare_pdfs(store, items: dict, chosen: list[str], collection: BucketCollec
                     "pages": document.get("pages"),
                 }
                 document = {**document, "summary": part_reading["summary"], "source_object": source_object}
+                if word:
+                    provenance["media_type"] = document["media_type"] = web_files.DOCX
                 entries.append(collection.write(document, part_reading, provenance, sha))
             collection.finish(
                 sha, entries, record["source"], {**used, "ocr_only_pages": filled} if filled else used

@@ -578,8 +578,8 @@ def test_the_cloud_job_prepares_nigerias_court_pages_in_its_share(monkeypatch):
     with pytest.raises(SystemExit, match="already prepared"):
         prepare_job.main()
     monkeypatch.setenv("PREPARE_COLLECTIONS", "collections-other")
-    monkeypatch.setenv("PREPARE_SOURCES", "nicn-judgments,statehouse")
-    with pytest.raises(SystemExit, match="no review-document reader yet for statehouse"):
+    monkeypatch.setenv("PREPARE_SOURCES", "nicn-judgments,ncc-news")
+    with pytest.raises(SystemExit, match="no review-document reader yet for ncc-news"):
         prepare_job.main()
 
 

@@ -7,6 +7,8 @@ fields. No official text is quoted.
 
 import json
 
+import pytest
+
 from ingestion import prepare_job, registry
 from ingestion.countries import one_file as of
 
@@ -182,3 +184,238 @@ def test_every_one_file_collection_may_be_prepared_and_only_into_its_own_branch(
     for name in of.COLLECTIONS:
         assert registry.require(name, "prepare") == name
     assert prepare_job.one_file_collections() == frozenset(of.COLLECTIONS)
+
+
+# --- an issue cut into its instruments ---------------------------------------------------------------
+
+
+def cut_store(monkeypatch, sha, cut, pages):
+    monkeypatch.setattr(of, "cuts", lambda country: {sha: cut} if country == "ohada" else {})
+    store = MemoryStore()
+    store.objects[f"readings/ohada/docai/{sha}.json"] = json.dumps(docai(sha, pages)).encode()
+    store.objects[f"readings/ohada/ocr/{sha}.json"] = json.dumps(ocr(pages)).encode()
+    listed = {"title": "Journal Officiel N° 10", "language": "fr"}
+    items = {"r:1": record(sha, listed, country="ohada", source="ohada-jo", kind="gazette")}
+    return store, items, of.BucketCollection(store, of.COLLECTIONS["ohada"], "collections-x/ohada/")
+
+
+def test_an_issue_on_the_cut_list_gives_its_instruments_and_holds_the_rest(monkeypatch):
+    sha = "b" * 64
+    cut = {
+        "documents": [
+            {
+                "pages": [2, 3],
+                "type": "regulation",
+                "title": "Règlement des widgets",
+                "id_words": "002 cm",
+                "year": 2009,
+            },
+            {
+                "pages": [4, 4],
+                "type": "order",
+                "title": "Décision des widgets",
+                "id_words": "3",
+                "year": 2009,
+            },
+        ],
+        "rest": "the issue's contents and notices of appointment",
+    }
+    store, items, collection = cut_store(monkeypatch, sha, cut, [1, 2, 3, 4, 5])
+    counts = of.prepare_pdfs(store, items, list(items), collection)
+    assert (counts["prepared"], counts["documents"], counts["failed"]) == (1, 2, 0)
+    collection.save_manifest(log=lambda m: None)
+    manifest = json.loads(store.objects["collections-x/ohada/manifest.json"])
+    found = {d["id"]: d for d in manifest["documents"]}
+    assert {i: d["pages"] for i, d in found.items()} == {
+        "aa-ohada-regulation-002-cm-2009": [2, 3],
+        "aa-ohada-order-3-2009": [4, 4],
+    }
+    regulation = found["aa-ohada-regulation-002-cm-2009"]
+    # Its number is left to the reviewer: the cut's words make the id, and are no official number.
+    assert regulation["listed_title"] == "Journal Officiel N° 10" and "number" not in regulation
+    folder = f"collections-x/ohada/files/{sha}/aa-ohada-regulation-002-cm-2009"
+    reading = json.loads(store.objects[f"{folder}.reading.json"])
+    assert [p["page"] for p in reading["pages"]] == [2, 3]
+    details = json.loads(store.objects[f"{folder}.document.json"])
+    assert "identity.number.value" not in details["suggested"]
+    assert details["suggested"]["publication.kind"] == "journal_officiel"
+    assert details["suggested_evidence"]["identity.title"]["page"] == 2
+    (held,) = manifest["held"]
+    assert held["reason"] == cut["rest"]
+
+
+def test_an_issue_the_list_leaves_whole_is_held_for_the_list_s_reason(monkeypatch):
+    sha = "b" * 64
+    store, items, collection = cut_store(monkeypatch, sha, {"documents": [], "rest": "minutes only"}, [1])
+    assert of.prepare_pdfs(store, items, list(items), collection)["held"] == 1
+    collection.save_manifest(log=lambda m: None)
+    (held,) = json.loads(store.objects["collections-x/ohada/manifest.json"])["held"]
+    assert held["reason"] == "minutes only"
+
+
+def test_two_cuts_of_one_issue_never_come_to_one_id_and_a_cut_never_names_a_page_it_lacks(monkeypatch):
+    sha = "b" * 64
+    one = {"pages": [1, 1], "type": "regulation", "title": "Règlement", "id_words": "1", "year": 2009}
+    for documents in ([one, {**one, "pages": [2, 2]}], [{**one, "pages": [2, 9]}]):
+        store, items, collection = cut_store(monkeypatch, sha, {"documents": documents}, [1, 2])
+        counts = of.prepare_pdfs(store, items, list(items), collection, log=lambda m: None)
+        assert (counts["failed"], counts["prepared"]) == (1, 0)
+        assert not store.list("collections-x/ohada/files/")
+
+
+def test_the_cut_list_names_whole_pages_in_order_each_instrument_once():
+    listed = of.cuts("ohada")
+    assert listed and not of.cuts("ug")
+    for sha, cut in listed.items():
+        assert len(sha) == 64 and (cut["documents"] or cut["rest"])
+        at = 0
+        for one in cut["documents"]:
+            first, last = one["pages"]
+            assert at < first <= last, (sha, one["title"])
+            at = last
+            assert one["title"] and one["type"]
+
+
+# --- a notice printed in two languages ---------------------------------------------------------------
+
+ENGLISH = (
+    "The Minister of Widgets hereby makes the regulations in the schedule, and every person who makes or "
+    "sells widgets must keep a register of the widgets which that person has made, and must show the "
+    "register to the inspector when the inspector asks for it. No person may sell a widget without a licence."
+)
+AFRIKAANS = (
+    "Die Minister van Goed maak hierby die regulasies in die bylae, en elke persoon wat goedere maak of "
+    "verkoop moet 'n register hou van die goedere wat daardie persoon gemaak het, en moet die register aan "
+    "die inspekteur toon wanneer die inspekteur daarvoor vra. Niemand mag sonder 'n lisensie verkoop nie."
+)
+
+
+def notice_store(sha, texts):
+    store = MemoryStore()
+    reading = {"sha256": sha, "reader": "docai", "version": {}, "pages": [page(n, t) for n, t in texts]}
+    store.objects[f"readings/za/docai/{sha}.json"] = json.dumps(reading).encode()
+    listed = {
+        "title": "Widget Act: Regulations (English/ Afrikaans)",
+        "notice_kind": "GN",
+        "notice_number": "12",
+        "year": 2021,
+    }
+    items = {"r:1": record(sha, listed, source="govza-notices", kind="regulation")}
+    collection = of.BucketCollection(store, of.COLLECTIONS["za"], "collections-x/za/")
+    of.prepare_pdfs(store, items, list(items), collection)
+    collection.save_manifest(log=lambda m: None)
+    return store, json.loads(store.objects["collections-x/za/manifest.json"])["documents"]
+
+
+def test_a_notice_in_two_languages_is_two_versions_of_one_work_the_english_keeping_the_id():
+    sha = "a" * 64
+    store, found = notice_store(sha, [(1, ENGLISH * 2), (2, ENGLISH * 2), (3, AFRIKAANS * 2)])
+    english, afrikaans = found
+    assert (english["id"], english["language"], english["pages"]) == (
+        "za-regulation-gn-12-2021",
+        "en",
+        [1, 2],
+    )
+    assert (afrikaans["id"], afrikaans["language"], afrikaans["pages"]) == (
+        "za-regulation-gn-12-2021-af",
+        "af",
+        [3, 3],
+    )
+    assert english["title"] == "Widget Act: Regulations"
+    assert afrikaans["title"] == "Widget Act: Regulations (Afrikaans)"
+    assert english["work"] == afrikaans["work"] == english["id"]
+    assert english["versions"] == afrikaans["versions"] == {"en": english["id"], "af": afrikaans["id"]}
+    folder = f"collections-x/za/files/{sha}/za-regulation-gn-12-2021-af"
+    reading = json.loads(store.objects[f"{folder}.reading.json"])
+    assert [p["page"] for p in reading["pages"]] == [3]
+    told = json.loads(store.objects[f"{folder}.document.json"])["suggested"]["expressions"]
+    assert [(e["language"], e["this_text"]) for e in told] == [("en", "no"), ("af", "yes")]
+
+
+def test_a_notice_with_both_languages_on_a_page_stays_whole_and_names_the_page():
+    _, (document,) = notice_store("a" * 64, [(1, ENGLISH * 3 + " " + AFRIKAANS * 3)])
+    assert document["id"] == "za-regulation-gn-12-2021" and document["two_language_pages"] == [1]
+    assert "versions" not in document
+
+
+def test_a_notice_in_english_alone_is_one_document_as_before():
+    _, (document,) = notice_store("a" * 64, [(1, ENGLISH * 2), (2, ENGLISH * 2)])
+    assert document["language"] == "en" and "versions" not in document and "work" not in document
+
+
+@pytest.mark.parametrize(
+    "listed, plain",
+    [
+        ("Widget Act: Rules (English / isiZulu)", "Widget Act: Rules"),
+        ("Widget Act: Rules [English/ Afrikaans]", "Widget Act: Rules"),
+        ("Widget Act: Rules (No. 4) English/Afrikaans)", "Widget Act: Rules (No. 4)"),
+        ("Widget Act: Rules: English/Afrikaans", "Widget Act: Rules"),
+        (
+            "Widget Act: English Language Rules (KwaZulu-Natal)",
+            "Widget Act: English Language Rules (KwaZulu-Natal)",
+        ),
+    ],
+)
+def test_a_part_s_title_drops_the_languages_the_listing_gives_the_file(listed, plain):
+    assert of.TITLE_LANGUAGES.sub("", listed) == plain
+
+
+# --- files with no Layout Parser reading -------------------------------------------------------------
+
+
+def test_a_file_the_layout_parser_refuses_whole_is_read_from_the_ocr_where_it_is_named():
+    (sha,) = of.OCR_ONLY
+    other = "9" * 64
+    store = MemoryStore()
+    for each in (sha, other):
+        store.objects[f"readings/ug/ocr/{each}.json"] = json.dumps(ocr([1, 2])).encode()
+    items = {
+        f"r:{n}": record(each, {"title": f"Widget {n} Regulations"}, country="ug", source="nema")
+        for n, each in enumerate((sha, other))
+    }
+    collection = of.BucketCollection(store, of.COLLECTIONS["ug"], "collections-x/ug/")
+    counts = of.prepare_pdfs(store, items, list(items), collection)
+    assert (counts["prepared"], counts["waiting"]) == (1, 1)
+    (name,) = [n for n in store.list(f"collections-x/ug/files/{sha}/") if n.endswith(".reading.json")]
+    reading = json.loads(store.objects[name])
+    assert reading["primary"]["reader"] == "docai-ocr" and reading["summary"]["ocr_only_pages"] == [1, 2]
+    assert all(p["flags"][0]["kind"] == "one_reading" for p in reading["pages"])
+
+
+def test_a_text_published_as_a_web_page_is_read_from_the_page_and_says_what_it_is():
+    sha = sorted(of.WEB_FILES)[0]
+    store = MemoryStore()
+    stored = f"sources/ohada/ohada-treaties/{sha}.html"
+    store.objects[stored] = (
+        "<html><body><nav>Menu</nav><div class='elementor-widget-theme-post-content'>"
+        "<p><strong>Article 1</strong></p><p>Le Traité des widgets.</p></div></body></html>"
+    ).encode()
+    item = {
+        **record(sha, {"title": "Traité des widgets", "language": "fr"}, "ohada", "ohada-treaties", "treaty"),
+        "stored": f"gs://b/{stored}",
+    }
+    news = {**item, "sha256": "8" * 64, "stored": f"gs://b/sources/ohada/ohada-treaties/{'8' * 64}.html"}
+    items = {"r:1": item, "r:2": news}
+    collection = of.BucketCollection(store, of.COLLECTIONS["ohada"], "collections-x/ohada/")
+    assert of.prepare_pdfs(store, items, list(items), collection)["prepared"] == 1
+    collection.save_manifest(log=lambda m: None)
+    (document,) = json.loads(store.objects["collections-x/ohada/manifest.json"])["documents"]
+    assert document["media_type"] == "text/html" and document["language"] == "fr"
+    (name,) = [n for n in store.list("collections-x/ohada/files/") if n.endswith(".reading.json")]
+    text = json.dumps(json.loads(store.objects[name]), ensure_ascii=False)
+    assert "Le Traité des widgets." in text and "Menu" not in text
+
+
+# --- preparing only named files ----------------------------------------------------------------------
+
+
+def test_only_the_files_a_list_names_are_prepared_and_an_unknown_one_is_refused(monkeypatch):
+    store = MemoryStore()
+    items = {"a": {"sha256": "1"}, "b": {"sha256": "2"}}
+    assert prepare_job.only_files(store, items, ["a", "b"]) == ["a", "b"]
+    monkeypatch.setenv("PREPARE_FILES", "work/za/new.json")
+    store.objects["work/za/new.json"] = b'["2"]'
+    assert prepare_job.only_files(store, items, ["a", "b"]) == ["b"]
+    store.objects["work/za/new.json"] = b'["2", "3"]'
+    with pytest.raises(SystemExit):
+        prepare_job.only_files(store, items, ["a", "b"])
