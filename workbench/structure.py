@@ -67,6 +67,12 @@ structure rules for the document's jurisdiction and type (RULES):
                      under the Governor's name and style, "Enacted by the Governor", "BE IT ENACTED" and
                      "DATE OF COMMENCEMENT" opening the preamble, a part titled after its separators
                      ("PART I.—INTRODUCTORY"), and the Clerk's certificate after a Law a notice
+  ug-guidance-1, za-guidance-1, tz-guidance-1, rw-guidance-1
+                     the guidelines, directives, circulars and notices of Uganda's, South Africa's,
+                     Tanzania's and Rwanda's regulators: numbered as gh-guidance-1, with the lists inside a
+                     section apart from the sections, contents ended by the text that follows them, a
+                     covering letter before them, sections numbered in roman numerals, and guidance printed
+                     in articles read as rw-law-1 reads them
   ohada-uniform-act-1
                      OHADA Uniform Acts in French, as the Journal officiel prints them: the
                      SOMMAIRE, the Council of Ministers' preamble, PARTIE, LIVRE, TITRE, SOUS-TITRE,
@@ -163,6 +169,16 @@ UG_INSTRUMENT_TYPES = ("regulation", "statutory_instrument", "rules")
 GH_INSTRUMENT = "gh-instrument-1"
 GH_DECREE = "gh-decree-1"
 GH_GUIDANCE = "gh-guidance-1"
+# The guidelines, directives, circulars and notices of four countries' regulators, calibrated on the texts of these
+# kinds in the collections of 2026-12-12 on 2026-12-16 (176 Ugandan, 104 South African, 29 Tanzanian, 26 Rwandan).
+UG_GUIDANCE = "ug-guidance-1"
+ZA_GUIDANCE = "za-guidance-1"
+TZ_GUIDANCE = "tz-guidance-1"
+RW_GUIDANCE = "rw-guidance-1"
+GUIDANCE = (UG_GUIDANCE, ZA_GUIDANCE, TZ_GUIDANCE, RW_GUIDANCE)
+UG_GUIDANCE_TYPES = ("guideline", "directive", "circular", "regulatory_notice")
+ZA_GUIDANCE_TYPES = ("guideline", "directive", "circular", "notice")
+TZ_GUIDANCE_TYPES = ("guideline", "rules")
 OHADA_UNIFORM_ACT = "ohada-uniform-act-1"
 RW_LAW = "rw-law-1"
 RW_TREATY = "rw-treaty-1"
@@ -258,6 +274,10 @@ RULES = {
     **{("ng", kind): NG_GUIDANCE for kind in NG_GUIDANCE_TYPES},
     **{("ng", kind): NG_COLONIAL for kind in NG_COLONIAL_TYPES},
     **{("rw", kind): RW_LAW for kind in RW_INSTRUMENTS},
+    **{("ug", kind): UG_GUIDANCE for kind in UG_GUIDANCE_TYPES},
+    **{("za", kind): ZA_GUIDANCE for kind in ZA_GUIDANCE_TYPES},
+    **{("tz", kind): TZ_GUIDANCE for kind in TZ_GUIDANCE_TYPES},
+    ("rw", "guideline"): RW_GUIDANCE,
     ("rw", "directive"): RW_LAW,  # the National Bank's, in articles: 37 texts, 2026-12-15
     **{("rw", kind): RW_TREATY for kind in RW_TREATIES},
 }
@@ -854,7 +874,26 @@ GH_GUIDANCE_DRAFTING = replace(
     lettered_parts=True,
     dotted_romans=True,
 )
+GUIDANCE_CONTENTS = re.compile(
+    r"^(?:(?:arrangement|table|list)\s+of\s+(?:contents?|guidelines?|directives?|paragraphs|parts|sections|clauses"
+    r"|articles|rules)\b|(?:arrangement|contents?)\s*[.:]?$)",
+    re.I,
+)
+# Ghana's part, and "PART1-PRELIMINARY" with no space.
+GUIDANCE_PART = re.compile(
+    rf"^(?:PART|Part)(?:\s+|(?=\d))([IVXLC]+|\d+|{GH_PART_NUMBERS})\b(?!\s+[a-z(])\s*[—–:.-]?\s*(.*)$", re.S
+)
+# The four countries' guidance (GuidanceBuilder): Ghana's, whose contents the builder ends itself, in English only.
+GUIDANCE_DRAFTING = replace(
+    GH_GUIDANCE_DRAFTING,
+    contents=GUIDANCE_CONTENTS,
+    part=GUIDANCE_PART,
+    restarting=None,
+    schedule_titles_inline=True,
+    languages=("en",),
+)
 DRAFTING = {
+    **{rules: GUIDANCE_DRAFTING for rules in GUIDANCE},
     NG_FEDERAL_ACT: NG,
     EAC_ACT: EAC,
     KE_ACT: KE,
@@ -984,6 +1023,16 @@ def refused_language(rules_id: str, language: str | None) -> str | None:
     return f"No structure rules for {rules_id} in {language}: this layout is not supported yet"
 
 
+# "Article One: Purpose of these Guidelines", "ARTICLE 2": guidance printed in articles, as Rwanda's National Bank
+# and the East African Community's directives are. Never a reference ("Article 5 of the Law provides …").
+ARTICLE_LINE = re.compile(r"^(?:Article|ARTICLE)\s+(?:\d{1,3}|(?i:one))\s*(?::|$|(?-i:\s[A-Z]{3}))")
+
+
+def prints_articles(leaves: list[Leaf]) -> bool:
+    """Whether a regulator's guidance is in articles (rw-law-1's reading) rather than numbered sections."""
+    return sum(1 for leaf in leaves if leaf.role == "text" and ARTICLE_LINE.match(leaf.text)) >= 2
+
+
 def derive(
     serialized: Serialized, pages: list[dict], rules_id: str, language: str | None = None
 ) -> Structure:
@@ -1001,6 +1050,10 @@ def derive(
         builder = TreatyBuilder(language or "en", serialized, units)
     elif rules_id == JUDGMENT:
         builder = JudgmentBuilder(serialized, units)
+    elif rules_id in GUIDANCE and prints_articles(serialized.leaves):
+        builder = RwandaBuilder("en", serialized, units)
+    elif rules_id in GUIDANCE:
+        builder = GuidanceBuilder(serialized, units, DRAFTING[rules_id])
     elif rules_id in DRAFTING:
         builder = ActBuilder(serialized, units, DRAFTING[rules_id])
     elif rules_id == OHADA_UNIFORM_ACT:
@@ -1028,7 +1081,7 @@ UNMATCHED_AT_LEAST, UNMATCHED_SHARE = 3, 0.10
 PROVISION_KINDS = ("section", "article")
 # The rules it was calibrated on. Ghana's readings (1,275, unreviewed) would have 604 blocked: its Acts' "Section
 # 1—Application" headings are not read yet, and its decrees and guidance number again in ways not yet studied.
-GUARDED = (NG_FEDERAL_ACT, NG_COLONIAL, RW_LAW, UG_ACT, UG_INSTRUMENT)
+GUARDED = (NG_FEDERAL_ACT, NG_COLONIAL, RW_LAW, UG_ACT, UG_INSTRUMENT, *GUIDANCE)
 
 
 def guard(builder: "Builder") -> None:
@@ -1616,7 +1669,7 @@ class ActBuilder(Builder):
             return entry is not None and any(e.target == entry[1] for e in self.region_node.children)
         if not self.drafting.contents_after_preamble:
             return False
-        chapter, part = CHAPTER.match(leaf.text), self.drafting.part.match(leaf.text)
+        chapter, part = self.chapter_match(leaf.text), self.drafting.part.match(leaf.text)
         if chapter:
             target = f"chap_{chapter.group(1)}"
         elif part:
@@ -1634,7 +1687,7 @@ class ActBuilder(Builder):
             or (drafting.worded is not None and drafting.worded.match(text))  # "Section 1—Application"
             or self.decimal(text)
             or self.part_match(text, heading_unit)
-            or CHAPTER.match(text)
+            or self.chapter_match(text)
         )
 
     def roman(self, text: str) -> re.Match | None:
@@ -1661,7 +1714,7 @@ class ActBuilder(Builder):
                 if found and after_letter:
                     ones += found.group(1) == "1"
                     after_letter = False
-            parts = any(self.drafting.part.match(text) or CHAPTER.match(text) for text in texts)
+            parts = any(self.drafting.part.match(text) or self.chapter_match(text) for text in texts)
             letters = [found.group(1) for text in texts if (found := LETTERED_PART.match(text))]
             distinct = len(letters) == len(set(letters))  # "A." printed twice is a list, not the divisions
             self.lettered_restarts = ones >= 2 and not parts and distinct
@@ -1674,6 +1727,9 @@ class ActBuilder(Builder):
         if found is None and lettered and self.lettered_restart():
             found = LETTERED_PART.match(text)
         return found
+
+    def chapter_match(self, text: str) -> re.Match | None:
+        return CHAPTER.match(text)
 
     def decimal(self, text: str) -> re.Match | None:
         """A decimal provision's number ("19.6.1."), where the family numbers so."""
@@ -1722,7 +1778,7 @@ class ActBuilder(Builder):
                 self.part_locator(found.group(1), self.listed_chapter, word),
                 "part",
             )
-        if found := CHAPTER.match(text):
+        if found := self.chapter_match(text):
             return f"CHAPTER {found.group(1)}", f"chap_{found.group(1)}", "chapter"
         if found := drafting.schedule.match(text):
             return found.group(0), f"sch_{self.schedule_number(found)}", "schedule"
@@ -1852,7 +1908,7 @@ class ActBuilder(Builder):
             self.notes_to(self.root, False)
             self.hold(self.root, index)
             return
-        part, chapter = self.part_match(text, heading_unit), CHAPTER.match(text)
+        part, chapter = self.part_match(text, heading_unit), self.chapter_match(text)
         if chapter and self.region == "body":
             self.stack, self.restart = [], None
             self.chapter = self.container = self.add(self.root, "chapter", f"chap_{chapter.group(1)}", leaf)
@@ -1916,21 +1972,25 @@ class ActBuilder(Builder):
             )  # "1. Purpose", "19.1. APPLICABILITY", "(d) Surfaces"
             return
         if heading_unit:
-            following = self.depth_of(self.next_text(index))
-            if self.drafting.headings_above and self.region == "body" and following == SECTION_DEPTH:
-                self.pending_notes.append(index)  # the section's heading, held by it as a margin note is
-                return
-            if self.stack and following is not None and following > SECTION_DEPTH:
-                # A heading inside a provision ("Committees" before "(7)"): the provision goes on.
-                while self.stack and self.stack[-1].depth >= following:
-                    self.stack.pop()
-                owner = self.stack[-1] if self.stack else self.container
-            else:
-                self.stack, owner = [], self.container  # a cross-heading groups the provisions after it
-            self.notes_to(owner, False)
-            self.hold(owner, index)
+            self.plain_heading(index, leaf)
             return
         self.provision(index, leaf, unit)
+
+    def plain_heading(self, index: int, leaf: Leaf) -> None:
+        """A heading in the body that numbers nothing: a section's own, one inside a provision, or a cross-heading."""
+        following = self.depth_of(self.next_text(index))
+        if self.drafting.headings_above and self.region == "body" and following == SECTION_DEPTH:
+            self.pending_notes.append(index)  # the section's heading, held by it as a margin note is
+            return
+        if self.stack and following is not None and following > SECTION_DEPTH:
+            # A heading inside a provision ("Committees" before "(7)"): the provision goes on.
+            while self.stack and self.stack[-1].depth >= following:
+                self.stack.pop()
+            owner = self.stack[-1] if self.stack else self.container
+        else:
+            self.stack, owner = [], self.container  # a cross-heading groups the provisions after it
+        self.notes_to(owner, False)
+        self.hold(owner, index)
 
     def worded_provision(self, index: int, leaf: Leaf, found: re.Match) -> None:
         """A provision whose number follows a word, its heading after a dash (GH_WORDED). Where the reading ran
@@ -2325,6 +2385,382 @@ class ActBuilder(Builder):
                 "warning", "section_order", leaf, f"Section {label} follows section {self.last_section[1]}"
             )
         self.last_section = current
+
+
+# --- regulators' guidance: ug-guidance-1, za-guidance-1, tz-guidance-1, rw-guidance-1 ------------------
+
+# "CHAPTER ONE", "Chapter 2:", beside "CHAPTER II".
+GUIDANCE_CHAPTER = re.compile(
+    rf"^(?:CHAPTER|Chapter)\s+([IVXLC]+|\d+|(?i:{GH_PART_NUMBERS}))\b(?!\s+[a-z(])\s*[—–:.-]?\s*(.*)$", re.S
+)
+# An item's label, in any of the ways guidance prints it: "1.", "1)", "(1)", "a)", "(a)", "a.", "ii.", "(ii)".
+GUIDANCE_ITEM = re.compile(r"^(?P<open>\()?(?P<n>\d{1,3}|[a-z]{1,2}|[ivx]{1,5})(?P<close>[.)])(?=\s)")
+# "IV. APPLICATION AND PROPORTIONALITY", "A. Board Charter": headings that number sections in roman numerals, and
+# the items under them in capital letters.
+GUIDANCE_ROMAN = re.compile(r"^([IVXL]{1,6})\.\s+(?=\S)")
+GUIDANCE_DASHED = re.compile(r"^(\d{1,3})\s?[-–—]\s+(?=\S)")  # "81- The Board shall receive …", under them
+GUIDANCE_CAPITAL = re.compile(r"^([A-Z])\.\s+(?=\S)")
+# A contents line's leaders to its page number, never a blank to fill ("on the ......... 2021.").
+DOTS = re.compile(r"(?:\.{4,}|…{2,}|(?:\. ){4,})[.\s]*(?:\d{1,3}|[ivxl]{1,6})?\s*$")
+ENTRIES = re.compile(r"(?:^|\s)\d{1,2}(?:\.\d{1,2})*\.?\s+[A-Z]")  # "1. Introduction 1 2. Records of … 2 3. Duties …"
+WORDS = 150  # more characters than a contents entry prints
+
+
+class GuidanceBuilder(ActBuilder):
+    """Guidelines, directives and circulars. They number as Ghana's guidance does, and print besides: lists numbered
+    "1.", "2." inside a section whose own number is in its heading; a list's items in any style, nested by the
+    style alone; contents with no heading, or after a covering letter; and contents read as a table or as one
+    paragraph, which only the text after them ends. The text itself says which of these it prints."""
+
+    def __init__(self, serialized: Serialized, units: dict, drafting: Drafting):
+        super().__init__(serialized, units, drafting)
+        self.styles: dict[int, tuple[str, str]] = {}  # an open item's style, by id
+        # How many lists of each class a provision has printed, by its id.
+        self.lists: dict[tuple[int, str], int] = {}
+        self.at = -1
+        texts = [leaf.text if leaf.role == "text" else "" for leaf in self.leaves]
+        headings = [text for text, leaf in zip(texts, self.leaves, strict=True) if text and self.is_heading(leaf)]
+        numbered = sum(1 for text in headings if drafting.section.match(text) or self.decimal(text))
+        self.roman_sections = self.sections_in_romans(headings)
+        self.last_roman = 0
+        self.numbers_in_headings = numbered >= 3 or self.roman_sections
+        self.contents_start = self.contents_heading(texts)
+        self.unheaded, self.unheaded_end = (-1, -1) if self.contents_start >= 0 else self.unheaded_run(texts)
+
+    def is_heading(self, leaf: Leaf) -> bool:
+        return self.unit(leaf).get("kind") == "heading"
+
+    def chapter_match(self, text: str) -> re.Match | None:
+        return GUIDANCE_CHAPTER.match(text)
+
+    @staticmethod
+    def sections_in_romans(headings: list[str]) -> bool:
+        """Whether the headings number the sections "I.", "II.", "III.", "IV." in order, and no part does."""
+        expected = 1
+        for text in headings:
+            found = GUIDANCE_ROMAN.match(text)
+            if found and expected <= len(ROMAN_NUMERALS) and found.group(1).casefold() == ROMAN_NUMERALS[expected - 1]:
+                expected += 1
+        return expected > 4
+
+    def roman_section(self, text: str) -> re.Match | None:
+        """The next section of a text that numbers them in roman numerals; "I." after "H." is a letter."""
+        found = GUIDANCE_ROMAN.match(text) if self.roman_sections and self.is_heading(self.leaves[self.at]) else None
+        if found and found.group(1).casefold() in ROMAN_NUMERALS[self.last_roman : self.last_roman + 2]:
+            return found
+        return None
+
+    def body_starts(self, text: str, heading_unit: bool) -> bool:
+        if self.roman_sections:
+            return bool(
+                self.roman_section(text) or self.part_match(text, heading_unit) or self.chapter_match(text)
+            )
+        return super().body_starts(text, heading_unit)
+
+    def entry_of(self, text: str) -> tuple[str, str, str] | None:
+        if roman := self.roman_section(text):
+            return f"{roman.group(1)}.", f"sec_{slug(roman.group(1))}", "section"
+        return super().entry_of(text)
+
+    # The contents.
+
+    def contents_heading(self, texts: list[str]) -> int:
+        """The leaf the contents' heading is, within the text's first third or first twelve pages; else -1. What is
+        printed before it, a covering letter's numbered paragraphs too, is front matter."""
+        last = max((leaf.page for leaf in self.leaves), default=0)
+        for index, text in enumerate(texts):
+            if self.leaves[index].page > max(6, min(12, last // 3)):
+                return -1
+            if text and self.drafting.contents.match(text):
+                before = sum(1 for t in texts[:index] if self.drafting.section.match(t) or self.decimal(t))
+                return index if before <= 15 else -1
+        return -1
+
+    def unheaded_run(self, texts: list[str]) -> tuple[int, int]:
+        """Where contents with no heading begin and end: at least three short numbered lines, after which the title or
+        a part they list is printed again, with no line as long as a provision's words among them."""
+        first = next((i for i, text in enumerate(texts) if text and self.entry_of(text)), None)
+        if first is None:
+            return -1, -1
+        known = {clean(text).casefold() for text in texts[:first] if text and len(text) > 8}
+        numbered = 0
+        for index in range(first, len(texts)):
+            text, printed = texts[index], clean(texts[index]).casefold()
+            if len(text) > WORDS and not DOTS.search(text):
+                return -1, -1
+            if numbered >= 3 and printed in known:
+                return first, index
+            entry = self.entry_of(text) if text else None
+            if entry:
+                numbered += entry[2] == "section"
+                if entry[2] in ("part", "chapter"):
+                    known.add(printed)
+        return -1, -1
+
+    def leaders_near(self, index: int) -> bool:
+        """Whether this line or one of the next five prints a contents entry's leaders ("Scope ........ 4")."""
+        return any(DOTS.search(leaf.text) for leaf in self.leaves[index : index + 6] if leaf.role == "text")
+
+    def words_follow(self, index: int) -> bool:
+        """Whether the next line is a provision's words: long, with no contents leaders, and no entry itself."""
+        following = self.next_text(index)
+        return (
+            following is not None and len(following.text) > WORDS and not DOTS.search(following.text)
+            and not self.entry_of(following.text) and not self.is_heading(following)
+        )  # fmt: skip
+
+    def contents_ends(self, leaf: Leaf, unit: dict) -> bool:
+        text, heading = leaf.text, self.is_heading(leaf)
+        if self.unheaded_end >= 0 or self.leaders_near(self.at):
+            return False
+        entry, contents = self.entry_of(text), self.region_node
+        held = [self.leaves[i] for i in contents.leaves]
+        # Contents read as a table or as one paragraph, which list no entry of their own.
+        whole = any(child.kind == "table" for child in contents.children) or any(len(h.text) > WORDS for h in held)
+        if entry is None:  # "FOREWORD", "ACRONYMS"
+            return heading and (
+                (whole and leaf.page > held[0].page)
+                or (len(held) + len(contents.children) > 1 and self.words_follow(self.at))
+            )
+        listed = [child for child in contents.children if child.kind == "contents_entry"]
+        targets = [child.target for child in listed]
+        if entry[1] in targets and (heading or entry[1] not in targets[-3:]):
+            return True
+        if len(contents.leaves) == 1 and not listed and len(ENTRIES.findall(text)) >= 3:
+            return False  # every entry in one paragraph, under the contents' heading
+        if len(text) > WORDS or self.words_follow(self.at):
+            return True
+        leaders = any(DOTS.search(self.leaves[child.leaves[0]].text) for child in listed)
+        if heading and leaders:  # the contents print leaders to the page numbers, and this heading none
+            return True
+        # After contents read whole, the first numbered heading is the body's, unless the text prints it again
+        # ("PART I—PRELIMINARY", then the entries whose numbers the reading kept).
+        again = any(
+            later.role == "text" and (found := self.entry_of(later.text)) and found[1] == entry[1]
+            and (entry[2] != "section" or slug(later.text) == slug(text))
+            for later in self.leaves[self.at + 1 :]
+        )  # fmt: skip
+        return heading and not listed and not again and whole
+
+    def place(self, index: int, leaf: Leaf) -> None:
+        self.at = index
+        if leaf.role == "text":
+            if self.region == "front" and index < self.contents_start:
+                if not self.root.heading and self.is_heading(leaf):
+                    self.root.heading = leaf.text
+                self.notes_to(self.root, False)
+                self.hold(self.root, index)
+                return
+            ends = index == self.unheaded_end or (
+                self.region == "contents" and self.contents_ends(leaf, self.unit(leaf))
+            )
+            if self.region == "contents" and ends:
+                self.region, self.region_node = "front", None
+                self.contents_start = self.unheaded = self.unheaded_end = -1
+        super().place(index, leaf)
+
+    # Sections and the items inside them.
+
+    def label_of(self, text: str) -> tuple[str, str, str] | None:
+        """An item's label as printed, its number, and its punctuation ("(" ")", ")" or ".")."""
+        if self.roman_sections and (capital := GUIDANCE_CAPITAL.match(text)):
+            return capital.group(0).rstrip(), capital.group(1), "A."
+        if self.roman_sections and (dashed := GUIDANCE_DASHED.match(text)):
+            return dashed.group(0).rstrip(), dashed.group(1), "-"
+        found = GUIDANCE_ITEM.match(text)
+        if not found or (found["open"] and found["close"] == "."):
+            return None
+        return found.group(0), found["n"], f"{found['open'] or ''}{found['close']}"
+
+    def numbered_heading(self, text: str) -> bool:
+        return (
+            super().numbered_heading(text)
+            or self.label_of(text) is not None
+            or (self.region == "body" and self.roman_section(text) is not None)
+        )
+
+    def plain_heading(self, index: int, leaf: Leaf) -> None:
+        """Where the sections' numbers are in their headings, a heading without one is inside the open section."""
+        if self.numbers_in_headings and self.region == "body" and self.stack:
+            while self.stack and id(self.stack[-1]) in self.styles:
+                self.stack.pop()
+            if self.stack:
+                self.notes_to(self.stack[-1], False)
+                self.hold(self.stack[-1], index)
+                return
+        super().plain_heading(index, leaf)
+
+    def provision(self, index: int, leaf: Leaf, unit: dict, heading: bool = False) -> None:
+        roman = self.roman_section(leaf.text) if heading and self.region == "body" else None
+        if roman:
+            self.last_roman = ROMAN_NUMERALS.index(roman.group(1).casefold()) + 1
+            node = self.open_provision(SECTION_DEPTH, f"{roman.group(1)}.", leaf, False)
+            node.heading = leaf.text[roman.end() :].strip()
+            self.notes_to(node, heading=False)
+            self.hold(node, index)
+            return
+        label = self.label_of(leaf.text)
+        item = (
+            label is not None
+            and self.region == "body"
+            and unit.get("level") in (None, 0)
+            and not self.lettered_restart()
+            and bool(self.stack or not self.drafting.section.match(leaf.text))
+            and (not self.drafting.section.match(leaf.text) or self.listed_here(index, leaf.text, heading))
+        )
+        if not item:
+            super().provision(index, leaf, unit, heading)
+            return
+        node = self.open_listed(index, leaf, *label)
+        if heading:
+            node.heading = leaf.text[len(label[0]) :].strip()
+        self.notes_to(node, heading=False)
+        self.hold(node, index)
+
+    def listed_here(self, index: int, text: str, heading: bool) -> bool:
+        """Whether a line opening with "3." is an item of the open section, not section 3."""
+        found = self.drafting.section.match(text)
+        if found.group(2) or not found.group(1).isdigit():
+            return False
+        if self.roman_sections:
+            return True
+        number = int(found.group(1))
+        items = [node for node in self.stack if self.styles.get(id(node)) == ("number", ".")]
+        continues = bool(items) and number == int(number_of(items[-1].label)) + 1
+        decimal = next((node for node in reversed(self.stack) if id(node) in self.decimals), None)
+        if decimal is not None:
+            # Under "1.7", the next decimal says whose number this is: "1.8" goes on within 1, "2.1" opens 2.
+            top = int(number_of(decimal.label).split(".")[0])
+            if number == top + 1 and not (number == 1):
+                for later in self.leaves[index + 1 :]:
+                    if later.role == "text" and (next_ := self.decimal(later.text)):
+                        return int(next_.group(1).split(".")[0]) == top
+                return continues and not heading
+            return number == 1 or continues or (not heading and number <= top)
+        last = self.last_section[0] if self.last_section else 0
+        if heading:
+            return False
+        if self.numbers_in_headings:
+            return number != last + 1 or continues or len(text) > 100 or self.item_after(index, number)
+        if number == 1:
+            before = next((leaf.text for leaf in reversed(self.leaves[:index]) if leaf.role == "text"), "")
+            return bool(INTRODUCES_ITEMS.search(before))
+        if not continues:
+            return False
+        if number != last + 1:
+            return True
+        before = next((leaf.text for leaf in reversed(self.leaves[:index]) if leaf.role == "text"), "")
+        return bool(re.search(r"(?:[;,]|\band|\bor)\s*$", before))
+
+    def item_after(self, index: int, number: int) -> bool:
+        following = self.next_text(index)
+        found = self.drafting.section.match(following.text) if following is not None else None
+        return bool(found) and found.group(1) == str(number + 1) and not self.is_heading(following)
+
+    def item_class(self, index: int, number: str, marks: str) -> str:
+        """Whether an item's number is a number, a letter or a roman numeral: "i", "v" and "x" are what the open
+        lists or, where those do not say, the next item make them."""
+        if number.isdigit():
+            return "number"
+        if marks == "A.":
+            return "capital"
+        if number not in ROMAN_NUMERALS:
+            return "letter"
+        if number not in SINGLE_ROMANS:
+            return "roman"
+        last = {self.styles[id(n)]: number_of(n.label) for n in self.stack if id(n) in self.styles}
+        letter, roman = last.get(("letter", marks)), last.get(("roman", marks))
+        place = ROMAN_NUMERALS.index(number)
+        as_letter = letter is not None and letter_after(letter) == number
+        as_roman = roman == ROMAN_NUMERALS[place - 1] if place else True
+        if as_letter != as_roman:
+            return "letter" if as_letter else "roman"
+        for later in self.leaves[index + 1 : index + 12]:
+            label = self.label_of(later.text) if later.role == "text" else None
+            if label and label[2] == marks and label[1] in (letter_after(number), ROMAN_NUMERALS[place + 1]):
+                return "letter" if label[1] == letter_after(number) else "roman"
+        return "roman"
+
+    def open_listed(self, index: int, leaf: Leaf, label: str, number: str, marks: str) -> Node:
+        """An item, beside the open one of its style; else inside the innermost open provision, where it begins its
+        list, or the section, where its list's first items were lost."""
+        style = (self.item_class(index, number, marks), marks)
+        at = next((n for n, node in enumerate(self.stack) if self.styles.get(id(node)) == style), None)
+        begins = number in ("1", "a", "i", "A")
+        if at is not None and not (begins and number_of(self.stack[-1].label) != number and at < len(self.stack) - 1):
+            del self.stack[at:]
+        elif at is not None:  # "(i) … (a) … (i)": the list begins again inside the innermost item
+            pass
+        elif not begins:
+            over = ("capital",) if marks == "-" else ()  # its numbers run on through the capital letters
+            while self.stack and self.styles.get(id(self.stack[-1]), over)[:1] != over:
+                self.stack.pop()
+        parent = self.stack[-1] if self.stack else self.container
+        section = parent.kind in ("section", "document", "part", "chapter")
+        kind = {"number": "subsection" if section else "subparagraph", "letter": "paragraph", "capital": "paragraph"}.get(
+            style[0], "subparagraph"
+        )
+        own = f"{BODY_TOKENS[kind]}_{slug(number)}"
+        locator = own if parent is self.root else f"{parent.locator}__{own}"
+        again = (id(parent), style[0])
+        if begins and self.introduced_here(index):
+            self.lists[again] = self.lists.get(again, 0) + 1
+        if self.lists.get(again, 0) > 1:  # a provision's second list, numbered again: no misread number
+            count = 2
+            while locator in self.locators:
+                locator = f"{parent.locator}__{own}_{count}"
+                count += 1
+        depth = min(max(parent.depth, 0) + 1, SUBPARAGRAPH_DEPTH)
+        node = self.add(parent, kind, locator, leaf, label=label, depth=depth)
+        self.stack.append(node)
+        self.styles[id(node)] = style
+        return node
+
+    def introduced_here(self, index: int) -> bool:
+        """Whether the line before opens a list: it ends with a colon or a dash, or is a heading."""
+        before = next((leaf for leaf in reversed(self.leaves[:index]) if leaf.role == "text"), None)
+        return before is not None and (self.is_heading(before) or bool(INTRODUCES_ITEMS.search(before.text)))
+
+    def check_provisions(self) -> None:
+        super().check_provisions()
+        if any(node.kind == "section" for node in self.root.walk()):
+            return
+        lines = [
+            leaf for leaf in self.leaves
+            if leaf.role == "text" and (self.drafting.section.match(leaf.text) or self.decimal(leaf.text))
+        ]  # fmt: skip
+        if len(lines) >= 2:
+            self.issue(
+                "error",
+                "provisions_missing",
+                lines[0],
+                f"No section was found, though {len(lines)} lines open with one's number (“{lines[0].text[:24]}…”): the "
+                "contents may have no end, or a page's layout is misread",
+            )
+
+    @staticmethod
+    def plain_locator(locator: str) -> str:
+        """A locator with its number in figures: part_1 for part_I, part_ONE and part_1; sec_1 for sec_1.0."""
+        token, _, number = locator.partition("_")
+        if token == "sec":
+            return locator.removesuffix(".0")
+        words, number = GH_PART_NUMBERS.casefold().split("|"), number.casefold()
+        values = ROMAN_NUMERALS if number in ROMAN_NUMERALS else words
+        return f"{token}_{values.index(number) + 1}" if token in ("part", "chap") and number in values else locator
+
+    def build(self) -> None:
+        super().build()
+        # Contents that list "1." where the text prints "1.0", or "PART I" where it prints "PART 1" or "PART ONE".
+        resolved, known = set(), {self.plain_locator(locator): locator for locator in reversed(self.locators)}
+        for node in self.root.walk():
+            if node.kind == "contents_entry" and node.target not in self.locators:
+                if target := known.get(self.plain_locator(node.target)):
+                    node.target = target
+                    resolved.add(node.leaves[0])
+        at = {(self.leaves[i].page, self.leaves[i].unit) for i in resolved}
+        self.issues = [
+            i for i in self.issues if not (i.code == "contents_unmatched" and (i.page, i.unit) in at)
+        ]
 
 
 # --- rw-law-1 ----------------------------------------------------------------------------------------
