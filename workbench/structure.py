@@ -230,6 +230,7 @@ RULES = {
     ("aa-eac", "act"): EAC_ACT,
     ("ke", "act"): KE_ACT,
     ("za", "act"): ZA_ACT,
+    ("za", "constitutional_amendment"): ZA_ACT,  # 31 texts, 2026-12-15
     ("gh", "act"): GH_ACT,
     ("ug", "act"): UG_ACT,
     ("ug", "constitutional_amendment"): UG_ACT,
@@ -238,6 +239,7 @@ RULES = {
     **{("gh", kind): GH_INSTRUMENT for kind in GH_INSTRUMENT_TYPES},
     **{("gh", kind): GH_GUIDANCE for kind in GH_GUIDANCE_TYPES},
     ("aa-ohada", "uniform_act"): OHADA_UNIFORM_ACT,
+    ("aa-ohada", "act"): OHADA_UNIFORM_ACT,  # ohada.org's copies, filed as Acts: 13 texts, 2026-12-15
     ("aa-au", "charter"): AU_TREATY,
     ("aa-au", "protocol"): AU_TREATY,
     ("aa-au", "convention"): AU_TREATY,
@@ -256,6 +258,7 @@ RULES = {
     **{("ng", kind): NG_GUIDANCE for kind in NG_GUIDANCE_TYPES},
     **{("ng", kind): NG_COLONIAL for kind in NG_COLONIAL_TYPES},
     **{("rw", kind): RW_LAW for kind in RW_INSTRUMENTS},
+    ("rw", "directive"): RW_LAW,  # the National Bank's, in articles: 37 texts, 2026-12-15
     **{("rw", kind): RW_TREATY for kind in RW_TREATIES},
 }
 NO_RULES = "no_structure_rules"

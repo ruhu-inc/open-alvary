@@ -3547,6 +3547,7 @@
     "[\"aa-ecowas\", \"directive\"]": "ecowas-directive-1",
     "[\"aa-ecowas\", \"regulation\"]": "ecowas-regulation-1",
     "[\"aa-ecowas\", \"supplementary_act\"]": "ecowas-act-1",
+    "[\"aa-ohada\", \"act\"]": "ohada-uniform-act-1",
     "[\"aa-ohada\", \"uniform_act\"]": "ohada-uniform-act-1",
     "[\"ao\", \"law\"]": "ao-lei-1",
     "[\"bf\", \"law\"]": "bf-loi-1",
@@ -3590,6 +3591,7 @@
     "[\"rw\", \"convention\"]": "rw-treaty-1",
     "[\"rw\", \"decree\"]": "rw-law-1",
     "[\"rw\", \"decree_law\"]": "rw-law-1",
+    "[\"rw\", \"directive\"]": "rw-law-1",
     "[\"rw\", \"instructions\"]": "rw-law-1",
     "[\"rw\", \"law\"]": "rw-law-1",
     "[\"rw\", \"ministerial_order\"]": "rw-law-1",
@@ -3608,7 +3610,8 @@
     "[\"ug\", \"regulation\"]": "ug-instrument-1",
     "[\"ug\", \"rules\"]": "ug-instrument-1",
     "[\"ug\", \"statutory_instrument\"]": "ug-instrument-1",
-    "[\"za\", \"act\"]": "za-act-1"
+    "[\"za\", \"act\"]": "za-act-1",
+    "[\"za\", \"constitutional_amendment\"]": "za-act-1"
    }
   },
   "RW_INSTRUMENTS": [
