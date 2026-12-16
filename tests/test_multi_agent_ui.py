@@ -918,6 +918,51 @@ console.log(JSON.stringify({ panel: panel.allText(), checklist: checklist.allTex
 
 
 @pytest.mark.skipif(NODE is None, reason="node not installed")
+def test_the_queue_says_it_is_loading_and_why_and_says_so_when_it_fails():
+    """After a release the queue's first answer took minutes, with an empty table meanwhile."""
+    result = _run_node(
+        _harness_preamble()
+        + """
+(async () => {
+  sandbox.app.me = { email: "ada@example.org", roles: ["reviewer"], claims: "off" };
+  const timers = [];
+  sandbox.setTimeout = (run, ms) => { timers.push({ run, ms, on: true }); return timers.length; };
+  sandbox.clearTimeout = (id) => { if (timers[id - 1]) timers[id - 1].on = false; };
+  const pending = [];
+  fetchHandler = (path) => new Promise((resolve) => pending.push({ path, resolve }));
+  const answer = (title) => ({ ok: true, status: 200, json: async () => ({ counts: {}, offset: 0, total: 1, tasks: [
+    { id: "rw-1", title, priority: "full", kind: "review", started: true, pages: [1], count: 1 }] }) });
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+  const view = sandbox.queueView();
+  const atOnce = mainEl.allText();
+  timers.filter((t) => t.on).sort((a, b) => a.ms - b.ms).forEach((t) => t.run());
+  const later = mainEl.allText();
+  pending.shift().resolve({ ok: false, status: 504, json: async () => { throw new Error("not JSON"); } });
+  await view;
+  const failed = mainEl.allText();
+  const left = timers.filter((t) => t.on).length;
+
+  const again = mainEl.findButtons().find((b) => b.textContent === "Try again");
+  const click = again.listeners.click[0]; click(); click();  // the later answer stands, whichever comes last
+  const [one, two] = pending.splice(0);
+  two.resolve(answer("The later answer"));
+  await settle();
+  one.resolve(answer("The earlier answer"));
+  await settle();
+  console.log(JSON.stringify({ atOnce, later, failed, left, shown: mainEl.allText() }));
+})();
+"""
+    )
+    assert "Loading the work queue" in result["atOnce"] and "After a release" not in result["atOnce"]
+    assert "After a release" in result["later"]
+    assert "could not be loaded" in result["failed"] and "Loading" not in result["failed"]
+    assert result["left"] == 0
+    assert "The later answer" in result["shown"] and "The earlier answer" not in result["shown"]
+    assert "could not be loaded" not in result["shown"]
+
+
+@pytest.mark.skipif(NODE is None, reason="node not installed")
 def test_a_ready_document_is_ticked_and_only_warnings_nobody_looked_at_are_counted():
     """The review test of 2026-12-08: "Ready for approval" had an empty circle, as if it were not ready, and a
     warning already looked at stayed "to look at" for good."""

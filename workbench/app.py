@@ -652,8 +652,8 @@ def create_app(
 
     _UNSET = object()
 
-    def document_summary(document: dict, *, prefetched: dict | None = None, last_event=_UNSET) -> dict:
-        now = state(library.act(document["id"]), prefetched=prefetched)
+    def document_summary(document: dict, *, now: dict | None = None, last_event=_UNSET) -> dict:
+        now = now or state(library.act(document["id"]))
         reading, latest, ready, head = now["reading"], now["latest"], now["readiness"], now["head"]
         if last_event is _UNSET:
             events = store.events(act_id=document["id"], limit=1)
@@ -775,46 +775,66 @@ def create_app(
                 out.extend(one(document) for document in chunk)
         return out
 
-    # Each worked-on document's summary, kept until its latest event or details revision changes.
-    summary_cache: dict[str, tuple[tuple, dict]] = {}
-    summary_lock = threading.Lock()
+    # Each worked-on document's summary (the home page and the list) and page tasks (the work queue),
+    # from one reading of it, kept until its latest event or details revision changes.
+    kept: dict[str, tuple[tuple, dict, list[dict]]] = {}
+    kept_lock = threading.Lock()
+
+    def worked_on() -> list[tuple[dict, tuple[dict, list[dict]] | None]]:
+        """Every document with its summary and page tasks, or None for one nobody has worked on: the
+        worked-on ones built in batches and kept until they change. One request builds at a time;
+        another waits and then finds them kept."""
+        with kept_lock:
+            activity, saved = store.activity_stamps(), store.detail_stamps()
+            components, began = store.component_detail_stamps(), store.activity_began()
+            found: list[tuple[dict, tuple[dict, list[dict]] | None]] = []
+            to_build: list[tuple[int, dict, tuple]] = []
+            for index, document in enumerate(library.documents()):
+                doc_id = document["id"]
+                stamp = (activity.get(doc_id), saved.get(details_key(document)), components.get(doc_id))
+                untouched_yet = stamp == (None, None, None)
+                before = None if untouched_yet else kept.get(doc_id)
+                if before is not None and before[0] == stamp:
+                    found.append((document, before[1:]))
+                    continue
+                found.append((document, None))
+                if not untouched_yet or document.get("page_count") is None:
+                    to_build.append((index, document, stamp))
+
+            def build(document: dict, prefetched: dict, last_event) -> tuple[dict, list[dict]]:
+                now = state(library.act(document["id"]), prefetched=prefetched)
+                row = document_summary(document, now=now, last_event=last_event)
+                tasks = queue.page_tasks(
+                    listed(document), now["readiness"], now["latest"], began.get(document["id"])
+                )
+                started = (activity.get(document["id"]), saved.get(details_key(document))) != (None, None)
+                return (
+                    {k: v for k, v in row.items() if not k.startswith("_")},
+                    [{**t, "started": started} for t in tasks],
+                )
+
+            built_now = in_batches([document for _, document, _ in to_build], build, events=True)
+            for (index, document, stamp), (row, tasks) in zip(to_build, built_now, strict=True):
+                kept[document["id"]] = (stamp, row, tasks)
+                found[index] = (document, (row, tasks))
+            return found
 
     def summaries() -> list[dict]:
-        with summary_lock:
-            acts = store.activity_stamps()
-            details = store.detail_stamps()
-            comp_stamps = store.component_detail_stamps()
-            docs = library.documents()
-            to_compute: list[tuple[int, dict, tuple]] = []
-            rows: list[dict | None] = [None] * len(docs)
-            for idx, document in enumerate(docs):
-                doc_id = document["id"]
-                stamp = (acts.get(doc_id), details.get(details_key(document)), comp_stamps.get(doc_id))
-                if stamp == (None, None, None) and document.get("page_count") is not None:
-                    rows[idx] = untouched(document)
-                    continue
-                cached = summary_cache.get(doc_id)
-                if cached is not None and cached[0] == stamp and stamp != (None, None, None):
-                    rows[idx] = cached[1]
-                else:
-                    to_compute.append((idx, document, stamp))
+        return [both[0] if both else untouched(document) for document, both in worked_on()]
 
-            def build(document: dict, prefetched: dict, last_event) -> dict:
-                row = document_summary(document, prefetched=prefetched, last_event=last_event)
-                return {k: v for k, v in row.items() if not k.startswith("_")}
-
-            built_rows = in_batches([document for _, document, _ in to_compute], build, events=True)
-            for (idx, document, stamp), clean in zip(to_compute, built_rows, strict=True):
-                summary_cache[document["id"]] = (stamp, clean)
-                rows[idx] = clean
-            return rows  # type: ignore[return-value]
+    def all_page_tasks() -> list[dict]:
+        """Every document's page tasks or, untouched, its place as not started."""
+        out: list[dict] = []
+        for document, both in worked_on():
+            out.extend(both[1] if both else [queue.not_started({**document, **listed(document)})])
+        return out
 
     async def warm_summaries():
-        """Build every worked-on document's summary before this copy takes visitors: the home page and
-        the list wait for them, and on a fresh copy (after a release, or a second copy under load) the
-        first visitor otherwise waited 1 to 3 minutes. Waits at most ALVARY_REVIEW_WARM_SECONDS (0, the
-        default, is off), so a slow build never stops a copy from starting; the build then finishes in
-        the background, and a visitor waits only for what is left."""
+        """Build every worked-on document's summary and page tasks before this copy takes visitors: the
+        home page, the list and the work queue wait for them, and on a fresh copy (after a release, or a
+        second copy under load) the first visitor otherwise waited 1 to 3 minutes. Waits at most
+        ALVARY_REVIEW_WARM_SECONDS (0, the default, is off), so a slow build never stops a copy from
+        starting; the build then finishes in the background, and a visitor waits only for what is left."""
         seconds = float(os.environ.get("ALVARY_REVIEW_WARM_SECONDS", "0") or 0)
         if seconds <= 0:
             return
@@ -903,52 +923,12 @@ def create_app(
             ),
         }
 
-    # Each worked-on document's page tasks, kept until its latest event or details revision changes.
-    task_cache: dict[str, tuple[tuple, list[dict]]] = {}
-    task_lock = threading.Lock()
-
-    def page_tasks_of(documents: list[dict]) -> list[dict]:
-        """Every document's page tasks (or, untouched, its place as not started), the worked-on ones
-        built in batches and kept until they change. One request builds at a time; another waits and
-        then finds them kept."""
-        with task_lock:
-            activity, saved = store.activity_stamps(), store.detail_stamps()
-            components, began = store.component_detail_stamps(), store.activity_began()
-            per_document: list[list[dict]] = []
-            to_build: list[tuple[int, dict, tuple]] = []
-            for index, document in enumerate(documents):
-                doc_id = document["id"]
-                stamp = (activity.get(doc_id), saved.get(details_key(document)), components.get(doc_id))
-                if stamp == (None, None, None) and document.get("page_count") is not None:
-                    per_document.append([queue.not_started({**document, **listed(document)})])
-                    continue
-                cached = task_cache.get(doc_id)
-                if cached is not None and cached[0] == stamp and stamp != (None, None, None):
-                    per_document.append(cached[1])
-                else:
-                    per_document.append([])
-                    to_build.append((index, document, stamp))
-
-            def build(document: dict, prefetched: dict, _last_event) -> list[dict]:
-                now = state(library.act(document["id"]), prefetched=prefetched)
-                found = queue.page_tasks(
-                    listed(document), now["readiness"], now["latest"], began.get(document["id"])
-                )
-                started = (activity.get(document["id"]), saved.get(details_key(document))) != (None, None)
-                return [{**t, "started": started} for t in found]
-
-            found_all = in_batches([document for _, document, _ in to_build], build)
-            for (index, document, stamp), found in zip(to_build, found_all, strict=True):
-                task_cache[document["id"]] = (stamp, found)
-                per_document[index] = found
-            return [t for found in per_document for t in found]
-
     @app.get("/api/queue")
     def work_queue(request: Request, kind: str = "", offset: int = 0, limit: int = 100):
         """The work waiting across documents (workbench.queue): pages to review, flags to resolve and
         proposals to review, each with its document, kind, priority and age; optionally of one kind."""
         auth.current(request, store)
-        tasks = page_tasks_of(library.documents())
+        tasks = all_page_tasks()
 
         def document_of(act_id: str) -> dict:
             return listed(library.listed(act_id)) if library.has(act_id) else {"id": act_id, "title": act_id}

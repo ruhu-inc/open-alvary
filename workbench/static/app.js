@@ -2549,9 +2549,36 @@ async function queueView() {
   const summary = el("p", { class: "muted", text: "Work in documents already started first, the pages with high flags at the top, then pages to review, flags to resolve, and proposals to review; within each, what has waited longest." });
   const PAGE = 100;
   let offset = 0;
+  let asked = 0;
+  const inPlace = (...children) => rows.replaceChildren(el("tr", {}, el("td", { colspan: 4 }, ...children)));
   const load = async () => {
     remember("queue-kind", kind.value);
-    const { data } = await api(`/api/queue?${new URLSearchParams({ kind: kind.value, offset: String(offset), limit: String(PAGE) })}`);
+    const turn = ++asked;
+    // Says it is loading, at once the first time and otherwise only if the answer takes a moment; then
+    // why, if it takes long: a copy of the workbench that has just started may still be reading.
+    const waiting = (text) => inPlace(el("div", { class: "loading", role: "status" }, el("span", { class: "spinner" }), text));
+    if (turn === 1) waiting("Loading the work queue…");
+    const timers = [
+      setTimeout(() => waiting("Loading the work queue…"), 400),
+      setTimeout(() => waiting("Still loading. After a release the workbench first reads every document in progress, which can take a few minutes. The queue will appear here by itself."), 6000),
+    ];
+    let result;
+    try {
+      result = await api(`/api/queue?${new URLSearchParams({ kind: kind.value, offset: String(offset), limit: String(PAGE) })}`);
+    } catch (error) {
+      if (error.message === "signed out") throw error;
+      result = { ok: false, data: { message: error.message } };
+    } finally {
+      timers.forEach(clearTimeout);
+    }
+    if (turn !== asked) return; // another kind or page was asked for meanwhile
+    if (!result.ok) {
+      pager.replaceChildren();
+      inPlace(el("p", { role: "alert", text: `The work queue could not be loaded. ${message(result)}` }),
+        el("button", { class: "small", text: "Try again", on: { click: () => load() } }));
+      return;
+    }
+    const { data } = result;
     const c = data.counts;
     for (const option of kind.options) option.textContent = `${TASK_KINDS.find(([v]) => v === option.value)[1]}${option.value ? ` (${c[option.value]})` : ""}`;
     rows.replaceChildren(...(data.tasks.length ? data.tasks.map((t) => {

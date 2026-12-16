@@ -85,3 +85,53 @@ def test_the_queue_built_in_batches_is_the_queue_built_one_by_one(tmp_path):
     after = client.get("/api/queue", params={"limit": 500}).json()
     assert sorted(_shown(after)) == sorted(t for t in _one_by_one(store, library) if t[1] != "details")
     assert _shown(after) != _shown(first)  # the changed document was built again
+
+
+def test_the_queue_is_ready_when_a_new_copy_takes_visitors(tmp_path, monkeypatch, capsys):
+    """The first visit to the queue after a release read every worked-on document again and took two and a
+    half minutes: the summaries built at start now give the queue's tasks from the same reading."""
+    store = Store(connect(f"sqlite:///{tmp_path / 'review.db'}"))
+    library = _MiniLibrary(DOCS, {d["id"]: _make_reading(pages=3) for d in DOCS})
+    store.add_operator(REVIEWER, "Reviewer", {"reviewer"})
+    page = {"kind": "paragraph", "text": "Article 1. Purpose."}
+    for document in DOCS[:3]:
+        store.save_page(
+            document["id"],
+            1,
+            0,
+            REVIEWER,
+            reading_sha256="a" * 64,
+            units=[page],
+            status="checked",
+            resolutions={},
+        )
+    built: list[str] = []
+    page_tasks = queue.page_tasks
+
+    def counted(document, *rest):
+        built.append(document["id"])
+        return page_tasks(document, *rest)
+
+    monkeypatch.setattr(queue, "page_tasks", counted)
+    monkeypatch.setenv("ALVARY_REVIEW_WARM_SECONDS", "30")
+    app = wb_app.create_app(store=store, library=library, dev_login=True)
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        assert "Summaries ready: 7 documents" in capsys.readouterr().out
+        at_start = list(built)
+        assert {d["id"] for d in DOCS[:3]} <= set(at_start)
+        worked_on = {d["id"] for d in DOCS[:3]}
+        built.clear()
+        assert client.post("/auth/dev", json={"email": REVIEWER}).status_code == 200
+        found = client.get("/api/queue", params={"limit": 500}).json()
+        assert {t["id"] for t in found["tasks"] if t.get("started")} == worked_on
+        assert not worked_on & set(built)  # not read again
+
+        # A saved page is read once, for the home page and the queue alike.
+        built.clear()
+        store.save_page(
+            DOCS[0]["id"], 2, 0, REVIEWER, reading_sha256="a" * 64, units=[page], status="checked", resolutions={}
+        )  # fmt: skip
+        rows = client.get("/api/documents").json()["documents"]
+        assert next(r["checked"] for r in rows if r["id"] == DOCS[0]["id"]) == 2
+        client.get("/api/queue")
+        assert built.count(DOCS[0]["id"]) == 1
