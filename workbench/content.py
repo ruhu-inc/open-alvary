@@ -1085,6 +1085,8 @@ READERS = {
     "mineru": "MinerU, an open-source reader run offline",
     "azure": "Azure AI Document Intelligence (layout)",
     "web-page": "the court's own web page of the judgment, its text exactly as published",
+    "official-web-page": "the official web page itself, its text exactly as published",
+    "official-word-file": "the official Word file's own text, exactly as published",
     "docai-ocr": "Google Document AI OCR",
 }
 

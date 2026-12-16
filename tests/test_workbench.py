@@ -1970,6 +1970,16 @@ def test_a_scanned_document_says_it_was_read_by_ocr_and_checked_by_a_second_read
     assert born_digital["primary"] == "the PDF's own text" and len(born_digital["notes"]) == 2
 
 
+def test_a_text_taken_from_an_official_web_page_or_word_file_names_it():
+    from workbench import content as wb_content
+
+    def primary(reader):
+        return wb_content.reader_names({"primary": {"reader": reader}, "pages": [{"page": 1}]})["primary"]
+
+    assert primary("official-web-page") == "the official web page itself, its text exactly as published"
+    assert primary("official-word-file") == "the official Word file's own text, exactly as published"
+
+
 def test_the_document_list_is_searched_filtered_and_paged_on_the_server(tmp_path, monkeypatch):
     """A corpus collection lists tens of thousands of documents: an untouched one is summarised from
     its manifest entry alone (no reading opened), and the list comes a page at a time."""
