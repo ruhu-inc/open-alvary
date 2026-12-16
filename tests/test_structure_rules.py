@@ -101,7 +101,10 @@ def test_rules_are_chosen_by_jurisdiction_and_type(document, rules):
     "document, named",
     [
         # An OHADA Act has rules since 2026-12-15 (its uniform Acts' own); its implementing regulation has none.
-        ({"id": "aa-ohada-reglement-2014-fr", "jurisdiction": "aa-ohada", "type": "regulation"}, "aa-ohada/regulation"),
+        (
+            {"id": "aa-ohada-reglement-2014-fr", "jurisdiction": "aa-ohada", "type": "regulation"},
+            "aa-ohada/regulation",
+        ),
         # A Nigerian order has rules since 2026-11-06 (ng-subsidiary-1); a bill still has none.
         ({"id": "ng-example-bill-2024", "jurisdiction": "ng", "type": "bill"}, "ng/bill"),
         ({"id": "ng-example-2024", "jurisdiction": "ng"}, "ng/(no type)"),

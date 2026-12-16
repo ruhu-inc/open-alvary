@@ -207,7 +207,9 @@ def prepare_one_file(store, country: str, task: int, tasks: int) -> dict:
     items = json.loads(store.get(f"state/{country}/sync-ledger.json"))["items"]
     wanted = rules.sources
     chosen = sorted(
-        i for i, r in items.items() if one_file.stored_object(r) and (wanted is None or r.get("source") in wanted)
+        i
+        for i, r in items.items()
+        if one_file.stored_object(r) and (wanted is None or r.get("source") in wanted)
     )
     stored = rwanda.one_per_file(items, chosen)
     mine = share(stored, task, tasks)

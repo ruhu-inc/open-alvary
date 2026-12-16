@@ -125,7 +125,12 @@ def test_a_title_over_several_lines_and_a_division_printed_again_at_the_head_of_
             head("Article 2"),
             para("Les zorbels sont contrôlés."),
         ],
-        [head("CHAPITRE II : CONTROLE"), para("Le contrôle est annuel."), head("Article 3"), para("Il est gratuit.")],
+        [
+            head("CHAPITRE II : CONTROLE"),
+            para("Le contrôle est annuel."),
+            head("Article 3"),
+            para("Il est gratuit."),
+        ],
         kind="directive",
     )
     chapters = kinds(result, "chapter")
@@ -188,7 +193,9 @@ def test_the_codes_quoted_articles_run_to_the_regulations_own_next_article():
                 head("REGLEMENT N° 009/CIMA/ZORBEL/2032"),
                 head("MODIFIANT LE CODE DES ZORBELS"),
                 head("DECIDE :"),
-                para("ARTICLE 1ER : Les articles 329-3 et 330-2 du Code sont modifiés et complétés comme suit :"),
+                para(
+                    "ARTICLE 1ER : Les articles 329-3 et 330-2 du Code sont modifiés et complétés comme suit :"
+                ),
                 head("Article 329-3 : Capital"),
                 para("Le capital est de « neuf » zorbels."),
                 head("Article 330-2 : Fonds"),
@@ -296,7 +303,7 @@ def test_numbers_the_articles_skip_and_a_second_text_are_reported():
 
 
 def test_a_skipped_number_is_noted_at_an_article_whose_words_all_stand_in_its_alineas():
-    """"Article 4 : Les zorbels …" on one line: the article holds nothing itself. The note once had nowhere to go, and
+    """ "Article 4 : Les zorbels …" on one line: the article holds nothing itself. The note once had nowhere to go, and
     the whole text failed (G3, 2026-12-16)."""
     result = uemoa(
         [
@@ -340,5 +347,7 @@ def test_a_letter_without_articles_is_one_document_and_lost_articles_are_an_erro
 
 
 def test_another_languages_edition_is_refused():
-    result = read([[head("INSTRUCTION No. 9"), para("Article 1: Zorbels.")]], "aa-uemoa", "instructions", "en")
+    result = read(
+        [[head("INSTRUCTION No. 9"), para("Article 1: Zorbels.")]], "aa-uemoa", "instructions", "en"
+    )
     assert codes(result, "error") == ["no_structure_rules"]

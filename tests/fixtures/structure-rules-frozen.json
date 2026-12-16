@@ -30,7 +30,7 @@
     "class: re.compile(r\"^(?:(?:ORGANIC\\s+)?LAW|ITEGEKO(?:\\s+NGENGA)?|LOI(?:\\s+ORGANIQUE)?)\\s+N\\s*[°ºo]\")",
     "class: re.compile( r\"^(?:(?:ANNEX(?:URE|E)?|UMUGEREKA)\\b.*|(?:[A-Z][A-Z ,.'’()&-]{0,80}\\s)?(?:AGREEMENT|CONVENTION|PROTOCOL|ACCORD)S?)$\", re.S, )"
    ],
-   "source_sha256": "61a3d1592f44c392e1e425bdc540d688fac3d3ab4fe03d1a6187d2d5a111f91c"
+   "source_sha256": "208a2fcc19f2fd75112f8aac45f5d449e60ed22beefb5b01e1e8f19e8dbb5a7c"
   },
   "rw-treaty-1": {
    "class": "TreatyBuilder",

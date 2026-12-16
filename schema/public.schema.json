@@ -182,6 +182,48 @@
         "text": {
           "title": "Text",
           "type": "string"
+        },
+        "unapplied_changes": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/UnappliedChange"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unapplied Changes"
+        },
+        "unapplied_changes_total": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unapplied Changes Total"
+        },
+        "warnings": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Warnings"
         }
       },
       "required": [
@@ -546,6 +588,42 @@
         "kind"
       ],
       "title": "BasisView",
+      "type": "object"
+    },
+    "ChangesSummary": {
+      "additionalProperties": false,
+      "description": "What later laws did to a record's words, before any part is read (legal-status plan, Phase 2B):\nhow many reviewed changes, the parts they touch, and how many no public text includes.",
+      "properties": {
+        "total": {
+          "minimum": 1,
+          "title": "Total",
+          "type": "integer"
+        },
+        "affected": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Affected",
+          "type": "array"
+        },
+        "affected_more": {
+          "minimum": 0,
+          "title": "Affected More",
+          "type": "integer"
+        },
+        "not_in_text": {
+          "minimum": 0,
+          "title": "Not In Text",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "total",
+        "affected",
+        "affected_more",
+        "not_in_text"
+      ],
+      "title": "ChangesSummary",
       "type": "object"
     },
     "CitationView": {
@@ -2565,6 +2643,17 @@
         "has_full_text": {
           "title": "Has Full Text",
           "type": "boolean"
+        },
+        "changes_summary": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChangesSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -3030,6 +3119,18 @@
             }
           ],
           "default": null
+        },
+        "unapplied_changes_total": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unapplied Changes Total"
         }
       },
       "required": [
@@ -3358,6 +3459,186 @@
         }
       },
       "title": "TreatyView",
+      "type": "object"
+    },
+    "UnappliedChange": {
+      "additionalProperties": false,
+      "description": "A reviewed change by a later law to the part read that the text served may not include (legal-status\nplan, Phase 2B): the part is in force as ``currentness`` says, but its words may not be current. Fetch\nthe amending words (``amending_anchor_id``) or every change (get_legal_changes) before relying on them,\nand tell the user.",
+      "properties": {
+        "event_id": {
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
+          "title": "Event Id",
+          "type": "string"
+        },
+        "effect": {
+          "enum": [
+            "substituted",
+            "inserted",
+            "repealed",
+            "words_amended",
+            "renumbered"
+          ],
+          "title": "Effect",
+          "type": "string"
+        },
+        "affected": {
+          "title": "Affected",
+          "type": "string"
+        },
+        "affected_locators": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Affected Locators",
+          "type": "array"
+        },
+        "inserted": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Inserted"
+        },
+        "insert_after": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Insert After"
+        },
+        "amending_citation": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Amending Citation"
+        },
+        "amending_provision": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Amending Provision"
+        },
+        "amending_work_id": {
+          "anyOf": [
+            {
+              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Amending Work Id"
+        },
+        "amending_anchor_id": {
+          "anyOf": [
+            {
+              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Amending Anchor Id"
+        },
+        "effective_from": {
+          "anyOf": [
+            {
+              "format": "date",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Effective From"
+        },
+        "precision": {
+          "enum": [
+            "day",
+            "month",
+            "year",
+            "unknown"
+          ],
+          "title": "Precision",
+          "type": "string"
+        },
+        "timing": {
+          "enum": [
+            "in_effect",
+            "prospective",
+            "uncertain"
+          ],
+          "title": "Timing",
+          "type": "string"
+        },
+        "in_this_text": {
+          "enum": [
+            "no",
+            "partly",
+            "unknown",
+            "yes"
+          ],
+          "title": "In This Text",
+          "type": "string"
+        },
+        "evidence_url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Evidence Url"
+        },
+        "statement": {
+          "title": "Statement",
+          "type": "string"
+        }
+      },
+      "required": [
+        "event_id",
+        "effect",
+        "affected",
+        "precision",
+        "timing",
+        "in_this_text",
+        "statement"
+      ],
+      "title": "UnappliedChange",
       "type": "object"
     },
     "VersionPage": {

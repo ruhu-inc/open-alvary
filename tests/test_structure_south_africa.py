@@ -70,7 +70,9 @@ def test_a_notice_with_its_schedule_of_regulations_and_an_annexure():
     assert locators["sec_1"].heading == "Definitions"
     assert "sec_2__subsec_1__para_b" in locators and "sec_2__subsec_2" in locators
     assert locators["sch_A"].heading == "FORM OF THE LIST"
-    assert [node.kind for node in result.nodes].count("schedule") == 1  # the SCHEDULE is the body, no schedule
+    assert [node.kind for node in result.nodes].count(
+        "schedule"
+    ) == 1  # the SCHEDULE is the body, no schedule
     assert codes(result, "error") == codes(result, "warning") == []
 
 
@@ -262,7 +264,9 @@ def test_a_tariff_notice_is_one_document():
 
 @pytest.mark.parametrize("kind", ["regulation", "constitution"])
 def test_an_edition_in_another_language_is_refused(kind):
-    text, result = build([[head("BYLAE"), para("1. In hierdie Regulasies …")]], structure.RULES[("za", kind)], "af")
+    text, result = build(
+        [[head("BYLAE"), para("1. In hierdie Regulasies …")]], structure.RULES[("za", kind)], "af"
+    )
     assert codes(result, "error") == ["no_structure_rules"]
 
 
@@ -308,7 +312,9 @@ def test_the_constitution_with_its_preamble_chapters_and_lettered_schedules():
 
 
 def test_a_constitution_without_provisions_cannot_be_approved():
-    result = read([head("CONSTITUTION OF ZORBELIA"), para("A booklet about the Constitution.")], kind="constitution")
+    result = read(
+        [head("CONSTITUTION OF ZORBELIA"), para("A booklet about the Constitution.")], kind="constitution"
+    )
     assert "provisions_missing" in codes(result, "error")
 
 
@@ -319,11 +325,16 @@ def act(*pages):
     return read(*pages, kind="act")
 
 
-LONG_TITLE = [head("ACT"), para("To regulate the keeping of quibbles; and to provide for matters connected therewith.")]
+LONG_TITLE = [
+    head("ACT"),
+    para("To regulate the keeping of quibbles; and to provide for matters connected therewith."),
+]
 WORDS = "1. In this Act, unless the context indicates otherwise, “zorbel” means a keeper of quibbles."
 
 
-@pytest.mark.parametrize("name", ["ARRANGEMENT OF ACT", "CONTENT OF ACT", "TABLE OF CONTENTS", "INDEX", "CONTENTS"])
+@pytest.mark.parametrize(
+    "name", ["ARRANGEMENT OF ACT", "CONTENT OF ACT", "TABLE OF CONTENTS", "INDEX", "CONTENTS"]
+)
 def test_an_acts_contents_go_by_several_names(name):
     result = act(
         [

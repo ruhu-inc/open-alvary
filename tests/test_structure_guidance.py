@@ -235,7 +235,10 @@ def test_sections_numbered_in_roman_numerals_hold_their_capital_letters():
         [
             [
                 head("CONSOLIDATED ZORBEL GUIDELINES"),
-                *(head(f"{n}. {words}") for n, words in (("I", "GLOSSARY"), ("II", "OBJECTIVES"), ("III", "RATIONALE"))),
+                *(
+                    head(f"{n}. {words}")
+                    for n, words in (("I", "GLOSSARY"), ("II", "OBJECTIVES"), ("III", "RATIONALE"))
+                ),
                 para("Words."),
                 head("IV. TRANSPARENCY"),
                 head("A. Charter"),
@@ -271,13 +274,23 @@ def test_guidance_printed_in_articles_is_read_as_articles():
     assert [n.locator for n in kinds(result, "article")] == ["art_1", "art_2"]
     assert result.rules_id == "rw-guidance-1"
     # A reference at the start of a line is no article.
-    pages = [[head("ZORBEL GUIDELINE"), head("1. Scope"), para("Article 5 of the Law applies."), para("Article 6 too.")]]
+    pages = [
+        [
+            head("ZORBEL GUIDELINE"),
+            head("1. Scope"),
+            para("Article 5 of the Law applies."),
+            para("Article 6 too."),
+        ]
+    ]
     _, result = build(pages, rules=structure.RW_GUIDANCE)
     assert not kinds(result, "article") and kinds(result, "section")
 
 
 def test_a_letter_is_one_document_but_numbers_with_no_section_are_an_error():
-    _, result = build([[head("RE: ZORBELS"), para("Kindly note the new account."), para("Yours")]], rules=structure.UG_GUIDANCE)
+    _, result = build(
+        [[head("RE: ZORBELS"), para("Kindly note the new account."), para("Yours")]],
+        rules=structure.UG_GUIDANCE,
+    )
     assert [n.kind for n in result.nodes] == ["document"] and not result.issues
     # Contents that never end hold the whole text: refused, not published without sections.
     _, result = build(

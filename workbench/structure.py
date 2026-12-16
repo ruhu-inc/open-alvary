@@ -332,7 +332,9 @@ NOT_OPERATIVE = ("notice", "contents")  # a marked cell in a table inside one do
 
 # A section's number, before a space or before a dash, as the Gazette prints a section of several subsections
 # ("3.—(1) A person …"): without the dash, every such section was read into the one before it (ng-isa-2025).
-SECTION = re.compile(r"^(\d{1,3}[A-Z]{0,2})\.(?=\s|$|[—–-])\s*(?:[—–-]\s*)?(?:(\((\d{1,3}[A-Z]?)\))(?=\s|$))?")
+SECTION = re.compile(
+    r"^(\d{1,3}[A-Z]{0,2})\.(?=\s|$|[—–-])\s*(?:[—–-]\s*)?(?:(\((\d{1,3}[A-Z]?)\))(?=\s|$))?"
+)
 SUBSECTION = re.compile(r"^\((\d{1,3}[A-Z]?)\)(?=\s|$)")
 LETTER = re.compile(r"^\(([a-z]{1,2})\)(?=\s|$)")
 ROMAN = re.compile(r"^\((x{0,3}(?:ix|iv|v?i{0,3}))\)(?=\s|$)")
@@ -852,7 +854,8 @@ UG_INSTRUMENT_DRAFTING = replace(
 # which stand above the arrangement as well as over the body; the signer's office under the place and date
 # ("Dodoma, 2nd June, 2022"), and "Minister for Finance" for "Minister of".
 TZ_CLOSING = re.compile(
-    r"^(?:dodoma|dar[\s-]+es[\s-]+salaam|zanzibar|arusha)\s*[,.:]?\s*(?:(?:\d|\.{2,}|…|_{2,})|this\b|date|$)", re.I
+    r"^(?:dodoma|dar[\s-]+es[\s-]+salaam|zanzibar|arusha)\s*[,.:]?\s*(?:(?:\d|\.{2,}|…|_{2,})|this\b|date|$)",
+    re.I,
 )
 TZ_INSTRUMENT_DRAFTING = replace(
     UG_INSTRUMENT_DRAFTING,
@@ -980,7 +983,8 @@ ZA_AMENDS = re.compile(
 )
 # An amending notice's own clause, never the words it quotes: "(a) by the substitution for …", "(b) the insertion of …".
 ZA_CLAUSE = re.compile(
-    r"^\W{0,3}(?:\w{1,4}[.)]\s*)*(?:by\s+)?(?:the\s+)?(?:substitut|insert|delet|add|replac|renumber)\w*\b", re.I
+    r"^\W{0,3}(?:\w{1,4}[.)]\s*)*(?:by\s+)?(?:the\s+)?(?:substitut|insert|delet|add|replac|renumber)\w*\b",
+    re.I,
 )
 # The margin heading over the next amending clause, which ends a quotation whose closing mark was lost.
 ZA_AMENDING_HEADING = re.compile(
@@ -989,7 +993,9 @@ ZA_AMENDING_HEADING = re.compile(
     re.I,
 )
 ZA_SCHEDULE = re.compile(
-    r"^(?:(" + "|".join(ORDINALS) + r")\s+(?:schedule|appendix|annex)|(?:schedule|appendix|annexure|annex|bylae)"
+    r"^(?:("
+    + "|".join(ORDINALS)
+    + r")\s+(?:schedule|appendix|annex)|(?:schedule|appendix|annexure|annex|bylae)"
     r"(?:(?:\s*[:.—–-]\s*|\s+|(?=[\"“'‘]))[\"“'‘]?([ivxlc]+|\d+(?-i:[A-Z])?|(?-i:[A-Z]\d{0,2}))(?![\w])[\"”'’]?)?)(?!\w)(?!\s+to\s+the\b)",
     re.I,
 )
@@ -1000,7 +1006,9 @@ ZA_INSTRUMENT_CONTENTS = re.compile(
     re.I,
 )
 # A bargaining council's agreement: "CLAUSE 1 - SCOPE OF APPLICATION".
-ZA_WORDED = re.compile(r"^(?:Clause|CLAUSE|Regulation|REGULATION|Rule|RULE)\s+(\d{1,3}[A-Z]{0,2})\s*[—–:-]\s*(\S.*)$", re.S)
+ZA_WORDED = re.compile(
+    r"^(?:Clause|CLAUSE|Regulation|REGULATION|Rule|RULE)\s+(\d{1,3}[A-Z]{0,2})\s*[—–:-]\s*(\S.*)$", re.S
+)
 ZA_INSTRUMENT_DRAFTING = replace(
     GUIDANCE_DRAFTING,
     contents=ZA_INSTRUMENT_CONTENTS,
@@ -1022,7 +1030,9 @@ ZA_ACT_AMENDS_INLINE = re.compile(
     re.I | re.S,
 )
 # "(a) by the deletion at the end of paragraph (a) …", and a section by which an amending Act speaks for itself.
-ZA_LETTERED_CLAUSE = re.compile(r"^\W?\w{1,3}\)\s+by\s+the\s+(?:substitution|insertion|deletion|addition|omission)\b", re.I)
+ZA_LETTERED_CLAUSE = re.compile(
+    r"^\W?\w{1,3}\)\s+by\s+the\s+(?:substitution|insertion|deletion|addition|omission)\b", re.I
+)
 ZA_AMENDING_SECTION = re.compile(
     r"^(\d{1,3})\.\s*(?:\(1\)\s*)?(?:(?:Sections?|Chapter|Part|Schedules?|Item|The\s+(?:long\s+title|Schedule))\b.{0,260}?"
     r"\b(?:is|are)\s+hereby\b|The\s+following\b.{0,160}?\b(?:is|are)\s+hereby\b|This\s+Act\s+(?:shall|is|may)\b"
@@ -1054,7 +1064,9 @@ ZA_CONSTITUTION_DRAFTING = replace(
     languages=("en",),
 )
 # Uganda's Constitution (ug-constitution-1), as the Law Reform Commission prints it (ConstitutionBuilder).
-UG_CONSTITUTION_CHAPTER = re.compile(r"^(?:CHAPTER|Chapter)\s+([A-Z][A-Za-z]{2,10})\b(?:\s*[—–]\s*|\s*$)(.*)$", re.S)
+UG_CONSTITUTION_CHAPTER = re.compile(
+    r"^(?:CHAPTER|Chapter)\s+([A-Z][A-Za-z]{2,10})\b(?:\s*[—–]\s*|\s*$)(.*)$", re.S
+)
 UG_OBJECTIVES = re.compile(r"^national\s+objectives\s+and\s+directive\s+principles\b", re.I)
 UG_OBJECTIVE = re.compile(r"^([IVX]{1,6})\.\s+(\S.*)$", re.S)
 UG_CONSTITUTION_HISTORY = re.compile(r"^history\s*:\s", re.I)
@@ -1541,12 +1553,18 @@ class ActBuilder(Builder):
         self.last_section: tuple[int, str] | None = None
         self.counts: dict[str, int] = {}
         self.introduced: Node | None = None  # the provision whose words end by introducing a quotation
-        self.introduced_by_dash = False  # those words end with a colon or dash: the quotation needs no opening mark
+        self.introduced_by_dash = (
+            False  # those words end with a colon or dash: the quotation needs no opening mark
+        )
         self.quotation: Node | None = None  # the text it quotes, while it is open
         self.quotation_marked = False  # it opened with a quotation mark
-        self.quoted_last: int | None = None  # the last number the quoted text printed ("3." of a quoted schedule)
+        self.quoted_last: int | None = (
+            None  # the last number the quoted text printed ("3." of a quoted schedule)
+        )
         self.quotation_marks = 0  # the double quotation marks it has printed so far, opening one included
-        self.inline_marks = 0  # the marks the introducing line printed after its words (Drafting.amends_inline)
+        self.inline_marks = (
+            0  # the marks the introducing line printed after its words (Drafting.amends_inline)
+        )
         self.enacted = False  # the preamble holds the enacting words (Drafting.enacting)
         self.listed_chapter: str | None = None  # the chapter the contents list parts under
         self.listed_part: str | None = None  # the Order the contents list rules under (Drafting.restarting)
@@ -1740,11 +1758,18 @@ class ActBuilder(Builder):
         if self.region == "body" and self.quoting(index, leaf):
             return
         self.body(index, leaf, unit, heading_unit, awaiting)
-        if self.region == "body" and self.drafting.quotations and self.stack and self.drafting.amends.search(text):
+        if (
+            self.region == "body"
+            and self.drafting.quotations
+            and self.stack
+            and self.drafting.amends.search(text)
+        ):
             self.introduced = self.stack[-1]
             self.introduced_by_dash = bool(re.search(r"[:—–-]\s*$", text))
             self.inline_marks = 0
-        elif self.region == "body" and self.drafting.quotations and self.stack and self.drafting.amends_inline:
+        elif (
+            self.region == "body" and self.drafting.quotations and self.stack and self.drafting.amends_inline
+        ):
             marks = self.left_open(text)
             if marks:  # "… the following— “(4) Where a person …" with no closing mark: the quotation goes on
                 self.introduced, self.introduced_by_dash, self.inline_marks = self.stack[-1], True, marks
@@ -1762,8 +1787,14 @@ class ActBuilder(Builder):
         if follows and self.quotation is not None and self.quoted_last is not None:
             follows = number != self.quoted_last + 1  # the quoted schedule's own next paragraph ("4.—(1)")
         marked = text.startswith(OPENING_MARKS)
-        if self.quotation is not None and self.drafting.amends_inline and self.drafting.amends_inline.search(text):
-            self.quotation = None  # "(b) by inserting … the following— “(viii) …": the last one's closing mark was lost
+        if (
+            self.quotation is not None
+            and self.drafting.amends_inline
+            and self.drafting.amends_inline.search(text)
+        ):
+            self.quotation = (
+                None  # "(b) by inserting … the following— “(viii) …": the last one's closing mark was lost
+            )
             return False
         if self.quotation is None:
             if introduced is None or (follows and not marked):
@@ -2086,7 +2117,12 @@ class ActBuilder(Builder):
             self.hold(owner, index)
             return
         reference = self.drafting.schedule_reference
-        if self.region == "schedules" and self.schedule is None and reference is not None and reference.match(text):
+        if (
+            self.region == "schedules"
+            and self.schedule is None
+            and reference is not None
+            and reference.match(text)
+        ):
             self.notes_to(self.root, False)
             self.hold(self.root, index)
             return
@@ -2598,7 +2634,9 @@ GUIDANCE_DASHED = re.compile(r"^(\d{1,3})\s?[-–—]\s+(?=\S)")  # "81- The Boa
 GUIDANCE_CAPITAL = re.compile(r"^([A-Z])\.\s+(?=\S)")
 # A contents line's leaders to its page number, never a blank to fill ("on the ......... 2021.").
 DOTS = re.compile(r"(?:\.{4,}|…{2,}|(?:\. ){4,})[.\s]*(?:\d{1,3}|[ivxl]{1,6})?\s*$")
-ENTRIES = re.compile(r"(?:^|\s)\d{1,2}(?:\.\d{1,2})*\.?\s+[A-Z]")  # "1. Introduction 1 2. Records of … 2 3. Duties …"
+ENTRIES = re.compile(
+    r"(?:^|\s)\d{1,2}(?:\.\d{1,2})*\.?\s+[A-Z]"
+)  # "1. Introduction 1 2. Records of … 2 3. Duties …"
 WORDS = 150  # more characters than a contents entry prints
 
 
@@ -2624,7 +2662,9 @@ class TanzaniaBuilder(ActBuilder):
         self.first_powers = -1
         if len(powers) < 2:
             return super().unheaded_contents()
-        between = [(i, self.leaves[i].text) for i in range(powers[0] + 1, powers[1]) if self.leaves[i].role == "text"]
+        between = [
+            (i, self.leaves[i].text) for i in range(powers[0] + 1, powers[1]) if self.leaves[i].role == "text"
+        ]
         opens = (self.drafting.section, self.drafting.part)
         entries = [i for i, text in between if any(pattern.match(text) for pattern in opens)]
         if len(entries) < 3 or any(len(text) > 300 for _, text in between):
@@ -2664,7 +2704,9 @@ class GuidanceBuilder(ActBuilder):
         self.lists: dict[tuple[int, str], int] = {}
         self.at = -1
         texts = [leaf.text if leaf.role == "text" else "" for leaf in self.leaves]
-        headings = [text for text, leaf in zip(texts, self.leaves, strict=True) if text and self.is_heading(leaf)]
+        headings = [
+            text for text, leaf in zip(texts, self.leaves, strict=True) if text and self.is_heading(leaf)
+        ]
         numbered = sum(1 for text in headings if drafting.section.match(text) or self.decimal(text))
         self.roman_sections = self.sections_in_romans(headings)
         self.last_roman = 0
@@ -2684,13 +2726,21 @@ class GuidanceBuilder(ActBuilder):
         expected = 1
         for text in headings:
             found = GUIDANCE_ROMAN.match(text)
-            if found and expected <= len(ROMAN_NUMERALS) and found.group(1).casefold() == ROMAN_NUMERALS[expected - 1]:
+            if (
+                found
+                and expected <= len(ROMAN_NUMERALS)
+                and found.group(1).casefold() == ROMAN_NUMERALS[expected - 1]
+            ):
                 expected += 1
         return expected > 4
 
     def roman_section(self, text: str) -> re.Match | None:
         """The next section of a text that numbers them in roman numerals; "I." after "H." is a letter."""
-        found = GUIDANCE_ROMAN.match(text) if self.roman_sections and self.is_heading(self.leaves[self.at]) else None
+        found = (
+            GUIDANCE_ROMAN.match(text)
+            if self.roman_sections and self.is_heading(self.leaves[self.at])
+            else None
+        )
         if found and found.group(1).casefold() in ROMAN_NUMERALS[self.last_roman : self.last_roman + 2]:
             return found
         return None
@@ -2761,7 +2811,9 @@ class GuidanceBuilder(ActBuilder):
         entry, contents = self.entry_of(text), self.region_node
         held = [self.leaves[i] for i in contents.leaves]
         # Contents read as a table or as one paragraph, which list no entry of their own.
-        whole = any(child.kind == "table" for child in contents.children) or any(len(h.text) > WORDS for h in held)
+        whole = any(child.kind == "table" for child in contents.children) or any(
+            len(h.text) > WORDS for h in held
+        )
         if entry is None:  # "FOREWORD", "ACRONYMS"
             return heading and (
                 (whole and leaf.page > held[0].page)
@@ -2935,7 +2987,9 @@ class GuidanceBuilder(ActBuilder):
         style = (self.item_class(index, number, marks), marks)
         at = next((n for n, node in enumerate(self.stack) if self.styles.get(id(node)) == style), None)
         begins = number in ("1", "a", "i", "A")
-        if at is not None and not (begins and number_of(self.stack[-1].label) != number and at < len(self.stack) - 1):
+        if at is not None and not (
+            begins and number_of(self.stack[-1].label) != number and at < len(self.stack) - 1
+        ):
             del self.stack[at:]
         elif at is not None:  # "(i) … (a) … (i)": the list begins again inside the innermost item
             pass
@@ -2945,9 +2999,11 @@ class GuidanceBuilder(ActBuilder):
                 self.stack.pop()
         parent = self.stack[-1] if self.stack else self.container
         section = parent.kind in ("section", "document", "part", "chapter")
-        kind = {"number": "subsection" if section else "subparagraph", "letter": "paragraph", "capital": "paragraph"}.get(
-            style[0], "subparagraph"
-        )
+        kind = {
+            "number": "subsection" if section else "subparagraph",
+            "letter": "paragraph",
+            "capital": "paragraph",
+        }.get(style[0], "subparagraph")
         own = f"{BODY_TOKENS[kind]}_{slug(number)}"
         locator = own if parent is self.root else f"{parent.locator}__{own}"
         again = (id(parent), style[0])
@@ -2994,7 +3050,11 @@ class GuidanceBuilder(ActBuilder):
             return locator.removesuffix(".0")
         words, number = GH_PART_NUMBERS.casefold().split("|"), number.casefold()
         values = ROMAN_NUMERALS if number in ROMAN_NUMERALS else words
-        return f"{token}_{values.index(number) + 1}" if token in ("part", "chap") and number in values else locator
+        return (
+            f"{token}_{values.index(number) + 1}"
+            if token in ("part", "chap") and number in values
+            else locator
+        )
 
     def build(self) -> None:
         super().build()
@@ -3018,7 +3078,11 @@ class ConstitutionBuilder(ActBuilder):
 
     def __init__(self, serialized: Serialized, units: dict, drafting: Drafting):
         super().__init__(serialized, units, drafting)
-        heads = [(i, leaf.text) for i, leaf in enumerate(self.leaves) if leaf.role == "text" and self.is_heading(leaf)]
+        heads = [
+            (i, leaf.text)
+            for i, leaf in enumerate(self.leaves)
+            if leaf.role == "text" and self.is_heading(leaf)
+        ]
 
         def first(pattern: str, after: int = -1) -> int:
             return next((i for i, text in heads if i > after and re.match(pattern, text, re.I)), -1)
@@ -3043,8 +3107,14 @@ class ConstitutionBuilder(ActBuilder):
             if index == self.body_at:
                 self.region, self.region_node, self.stack, self.container = "body", None, [], self.root
             named = self.schedule if self.awaiting_heading is self.schedule else None
-            if named is not None and leaf.role == "text" and self.drafting.schedule_reference.match(leaf.text):
-                self.hold(named, index)  # "Articles 5, 178." under "First Schedule.", whose heading comes next
+            if (
+                named is not None
+                and leaf.role == "text"
+                and self.drafting.schedule_reference.match(leaf.text)
+            ):
+                self.hold(
+                    named, index
+                )  # "Articles 5, 178." under "First Schedule.", whose heading comes next
                 return
             super().place(index, leaf)
             return
@@ -3072,7 +3142,13 @@ class ConstitutionBuilder(ActBuilder):
         item = re.match(r"^\((\w{1,5})\)(?=\s)", leaf.text)
         part = self.container
         if numbered:
-            node = self.add(part, "paragraph", f"{part.locator}__para_{numbered.group(1)}", leaf, label=f"{numbered.group(1)}.")
+            node = self.add(
+                part,
+                "paragraph",
+                f"{part.locator}__para_{numbered.group(1)}",
+                leaf,
+                label=f"{numbered.group(1)}.",
+            )
             node.heading, self.stack = numbered.group(2).strip(), [node]
         elif self.is_heading(leaf):
             self.stack = []
@@ -3133,7 +3209,9 @@ class ActOfParliamentBuilder(AmendingClauses, ActBuilder):
         for … of the following paragraph:", "6. Section 4 of the principal Act is hereby amended …"."""
         text = leaf.text
         if self.quotation is not None and not text.startswith(OPENING_MARKS):
-            clause = ZA_CLAUSE.match(text) and (self.drafting.amends.search(text) or ZA_LETTERED_CLAUSE.match(text))
+            clause = ZA_CLAUSE.match(text) and (
+                self.drafting.amends.search(text) or ZA_LETTERED_CLAUSE.match(text)
+            )
             section = ZA_AMENDING_SECTION.match(text)
             last = self.last_section[0] if self.last_section else 0
             if clause or (section and last < int(section.group(1)) <= last + 4):
@@ -3189,7 +3267,11 @@ class ActOfParliamentBuilder(AmendingClauses, ActBuilder):
         start = index
         for at in range(index - 1, max(after, index - 8), -1):
             leaf = self.leaves[at]
-            if leaf.role != "text" or self.drafting.contents.match(leaf.text) or self.drafting.preamble.match(leaf.text):
+            if (
+                leaf.role != "text"
+                or self.drafting.contents.match(leaf.text)
+                or self.drafting.preamble.match(leaf.text)
+            ):
                 break
             entry = self.entry_of(leaf.text)
             if entry is None and self.is_heading(leaf):
@@ -3252,7 +3334,9 @@ class NoticeBuilder(AmendingClauses, GuidanceBuilder):
         super().__init__(serialized, units, drafting)
         self.body_at = self.body_schedule()
         listed = [at for at in (self.contents_start, self.unheaded) if at >= 0]
-        if listed and min(listed) < self.body_at:  # the Schedule's name among the regulations its contents list
+        if (
+            listed and min(listed) < self.body_at
+        ):  # the Schedule's name among the regulations its contents list
             self.body_at = -1
         self.bare_at = self.bare_body()
         if self.contents_start >= 0 and self.unheaded_end < 0:
@@ -3272,7 +3356,12 @@ class NoticeBuilder(AmendingClauses, GuidanceBuilder):
                 break
             if self.drafting.section.match(leaf.text) or self.decimal(leaf.text):
                 inside += heading
-                under += not heading and before is not None and self.is_heading(before) and not self.opening_number(before)
+                under += (
+                    not heading
+                    and before is not None
+                    and self.is_heading(before)
+                    and not self.opening_number(before)
+                )
             before = leaf
         return inside >= 3 and inside >= under
 
@@ -3288,7 +3377,10 @@ class NoticeBuilder(AmendingClauses, GuidanceBuilder):
             if found and len(leaf.text) < 40 and self.is_heading(leaf):
                 if numbered and any(found.groups()):
                     return -1
-                opens = next((n for later in self.leaves[index + 1 : index + 40] if (n := self.opening_number(later))), None)
+                opens = next(
+                    (n for later in self.leaves[index + 1 : index + 40] if (n := self.opening_number(later))),
+                    None,
+                )
                 return index if opens == "1" else -1
             if self.opening_number(leaf):
                 numbered += 1
@@ -3331,7 +3423,12 @@ class NoticeBuilder(AmendingClauses, GuidanceBuilder):
     def heads_first(self, index: int, leaf: Leaf) -> bool:
         """Whether this is the first regulation's heading: "Definitions" over "1. In these Regulations …"; a title over
         it is in capitals."""
-        if leaf.role != "text" or not self.is_heading(leaf) or self.opening_number(leaf) or index < self.contents_start:
+        if (
+            leaf.role != "text"
+            or not self.is_heading(leaf)
+            or self.opening_number(leaf)
+            or index < self.contents_start
+        ):
             return False
         letters = [c for c in leaf.text if c.isalpha()]
         if 2 * sum(c.isupper() for c in letters) > len(letters) and len(letters) > 20:
@@ -3351,7 +3448,11 @@ class NoticeBuilder(AmendingClauses, GuidanceBuilder):
             if leaf.role != "text":
                 continue
             found = BARE_SECTION.match(leaf.text)
-            if found and len(leaf.text) < 200 and (found.group(1) == "2" if opened >= 0 else found.group(1) == "1"):
+            if (
+                found
+                and len(leaf.text) < 200
+                and (found.group(1) == "2" if opened >= 0 else found.group(1) == "1")
+            ):
                 if opened >= 0:
                     return opened
                 opened = index
@@ -3388,14 +3489,17 @@ class NoticeBuilder(AmendingClauses, GuidanceBuilder):
         if index == self.bare_at and self.region != "body":
             self.contents_start = self.unheaded = self.unheaded_end = -1
             self.region, self.region_node = "body", None
-        recital = leaf.role == "text" and self.region in ("front", "contents") and self.drafting.preamble.match(leaf.text)
+        recital = (
+            leaf.role == "text"
+            and self.region in ("front", "contents")
+            and self.drafting.preamble.match(leaf.text)
+        )
         if recital and "preamble" in self.locators:  # "PREAMBLE" and its recitals, after the Minister's words
             self.region, self.region_node = "front", None
             self.notes_to(self.root, False)
             self.hold(self.root, index)
             return
         super().place(index, leaf)
-
 
 
 # --- rw-law-1 ----------------------------------------------------------------------------------------
@@ -3450,7 +3554,9 @@ class RwandaBuilder(Builder):
             return False
         for leaf in self.leaves[index + 1 :]:
             if leaf.role == "text":
-                return self.unit(leaf).get("kind") == "heading" or bool(self.LAW_TITLE.match(clean(leaf.text)))
+                return self.unit(leaf).get("kind") == "heading" or bool(
+                    self.LAW_TITLE.match(clean(leaf.text))
+                )
         return True
 
     # The law's title printed again over its body, after the contents: "LAW Nº 037/2026 OF …", "ITEGEKO Nº …".
@@ -4942,9 +5048,12 @@ ARTICLE_STYLES |= {
     ),
 }
 REGIONAL_CONTENTS = re.compile(
-    r"^(?:s\s?o\s?m\s?m\s?a\s?i\s?r\s?e|table\s+des\s+mati[èe]res|(?:table\s+of\s+)?contents|summary)\s*[.:]?$", re.I
+    r"^(?:s\s?o\s?m\s?m\s?a\s?i\s?r\s?e|table\s+des\s+mati[èe]res|(?:table\s+of\s+)?contents|summary)\s*[.:]?$",
+    re.I,
 )
-REGIONAL_OWN = re.compile(r"^(?:le|la)\s+pr[ée]sente?\s+(?:r[èe]glement|instruction|d[ée]cision|directive)\b", re.I)
+REGIONAL_OWN = re.compile(
+    r"^(?:le|la)\s+pr[ée]sente?\s+(?:r[èe]glement|instruction|d[ée]cision|directive)\b", re.I
+)
 REGIONAL_ANNEXED = re.compile(
     r"^annexe?\s+(?:au\s+r[èe]glement|[àa]\s+(?:la\s+(?:directive|d[ée]cision|circulaire)|l['’]instruction)"
     r"|to\s+(?:the\s+)?(?:regulation|directive))\b",
@@ -4955,7 +5064,8 @@ REGIONAL_PREAMBLE = re.compile(r"^pr[ée]ambule?\b", re.I)
 # The words before a text that amends another quotes its articles: "L'article 12 est modifié comme suit :", "Le
 # Code des assurances est modifié et complété par les dispositions suivantes :".
 REGIONAL_AMENDS = re.compile(
-    r"\b(?:modifi|compl[ée]t|remplac|r[ée]dig|abrog|ins[ée]r|ajout|libell)\w*\b.{0,400}?[:.–—-]?\s*:\s*[«“\"]?\s*$", re.I | re.S
+    r"\b(?:modifi|compl[ée]t|remplac|r[ée]dig|abrog|ins[ée]r|ajout|libell)\w*\b.{0,400}?[:.–—-]?\s*:\s*[«“\"]?\s*$",
+    re.I | re.S,
 )
 
 
@@ -4993,7 +5103,12 @@ class RegionalBuilder(ArticleBuilder):
         """Where the contents open and end: at the body's own first division or article, which is the second line
         naming it where the contents list it in lines, and the first where they are a table."""
         start = next(
-            (i for i, f in enumerate(self.leaves) if f.role == "text" and REGIONAL_CONTENTS.match(clean(f.text))), -1
+            (
+                i
+                for i, f in enumerate(self.leaves)
+                if f.role == "text" and REGIONAL_CONTENTS.match(clean(f.text))
+            ),
+            -1,
         )
         if start < 0 or any(self.key(i) for i in range(start) if self.key(i) and self.key(i)[0] == "art"):
             return -1, -1
@@ -5041,14 +5156,18 @@ class RegionalBuilder(ArticleBuilder):
         heading = unit.get("kind") == "heading"
         if leaf.role == "text" and self.introduces is not None and self.quotation is None:
             own = self.own_next(text, heading)
-            if not own and (text[:1] in "«“\"" or self.division_of(text, heading) or self.provision_of(text, heading)):
+            if not own and (
+                text[:1] in '«“"' or self.division_of(text, heading) or self.provision_of(text, heading)
+            ):
                 parent, self.introduces = self.introduces, None
                 self.open_quotation(index, text, parent)
                 return
             if own:
                 self.introduces = None
         annex = self.annex_name(text, unit) if leaf.role == "text" and self.quotation is None else None
-        if annex and self.region == "body" and self.heading_due is None:  # "Article 6" then "Annexes" names the article
+        if (
+            annex and self.region == "body" and self.heading_due is None
+        ):  # "Article 6" then "Annexes" names the article
             self.region, self.provision, self.levels, self.open = "endmatter", None, [], []
         titled, self.titled = self.titled, None
         annexed = self.base is not self.root and not self.style.signature.match(text)
@@ -5065,7 +5184,9 @@ class RegionalBuilder(ArticleBuilder):
                     self.titled = (last, index)
                     self.put(last, index)
                     return
-                if RULE_LINE.match(text) or (annexed and (self.awaiting is None or self.awaiting is self.base)):
+                if RULE_LINE.match(text) or (
+                    annexed and (self.awaiting is None or self.awaiting is self.base)
+                ):
                     self.put(last, index)  # a line of asterisks; an annexed manual's words in no article
                     return
         awaiting = self.awaiting
@@ -5193,7 +5314,9 @@ class RegionalBuilder(ArticleBuilder):
                 # An article whose words all stand in its points holds none itself: the note goes to the first of those.
                 held = next((index for inner in node.walk() for index in inner.leaves), None)
                 leaf = self.leaves[held] if held is not None else self.leaves[0]
-                self.issue("warning", "missing_article", leaf, f"{node.label} follows {before}: {skipped} not found")
+                self.issue(
+                    "warning", "missing_article", leaf, f"{node.label} follows {before}: {skipped} not found"
+                )
             before = max(before, number)
 
 

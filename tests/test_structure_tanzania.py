@@ -60,7 +60,14 @@ BODY = [
 def check(result):
     nodes = by_locator(result)
     assert [n.locator for n in kinds(result, "section")] == ["sec_1", "sec_2", "sec_8"]
-    assert [n.target for n in kinds(result, "contents_entry")] == ["part_I", "sec_1", "sec_2", "part_II", "sec_8", "sch_1"]
+    assert [n.target for n in kinds(result, "contents_entry")] == [
+        "part_I",
+        "sec_1",
+        "sec_2",
+        "part_II",
+        "sec_8",
+        "sch_1",
+    ]
     assert [n.page_start for n in kinds(result, "preamble")] == [2]
     assert nodes["sec_8"].parent.locator == "part_II" and nodes["sec_8"].heading == "Keeping records"
     assert nodes["sec_8__subsec_2"].label == "(2)"
@@ -70,7 +77,9 @@ def check(result):
 
 
 def test_the_powers_printed_twice_leave_the_arrangement_before_the_body():
-    text, result = build([[*COVER, head("ARRANGEMENT OF REGULATIONS"), *LIST], BODY], rules=structure.TZ_INSTRUMENT)
+    text, result = build(
+        [[*COVER, head("ARRANGEMENT OF REGULATIONS"), *LIST], BODY], rules=structure.TZ_INSTRUMENT
+    )
     nodes = check(result)
     assert span(text, nodes["notice_1"]).startswith("Dodoma, 2nd June")
     assert "margin_note_in_words" in codes(result)  # a reviewer moves each note beside its regulation
@@ -87,8 +96,12 @@ def test_an_amendments_margin_notes_carry_numbers_of_their_own():
         [
             [
                 *COVER,
-                para("Citation GN. No. 777 of 2030 1. These Regulations may be cited as the Zorbel Regulations, 2032."),
-                para("Amendment of regulation 10 2. The principal Regulations are amended in regulation 10, by-"),
+                para(
+                    "Citation GN. No. 777 of 2030 1. These Regulations may be cited as the Zorbel Regulations, 2032."
+                ),
+                para(
+                    "Amendment of regulation 10 2. The principal Regulations are amended in regulation 10, by-"
+                ),
                 item("(a) deleting the word “zorbel”; and"),
                 item("(b) deleting paragraph (c)."),
                 para("Amendment of regulation 15 4. Regulation 15 is revoked."),
