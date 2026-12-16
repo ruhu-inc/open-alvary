@@ -310,3 +310,109 @@ def test_the_constitution_with_its_preamble_chapters_and_lettered_schedules():
 def test_a_constitution_without_provisions_cannot_be_approved():
     result = read([head("CONSTITUTION OF ZORBELIA"), para("A booklet about the Constitution.")], kind="constitution")
     assert "provisions_missing" in codes(result, "error")
+
+
+# --- za-act-1: contents and quoted sections ------------------------------------------------------------
+
+
+def act(*pages):
+    return read(*pages, kind="act")
+
+
+LONG_TITLE = [head("ACT"), para("To regulate the keeping of quibbles; and to provide for matters connected therewith.")]
+WORDS = "1. In this Act, unless the context indicates otherwise, “zorbel” means a keeper of quibbles."
+
+
+@pytest.mark.parametrize("name", ["ARRANGEMENT OF ACT", "CONTENT OF ACT", "TABLE OF CONTENTS", "INDEX", "CONTENTS"])
+def test_an_acts_contents_go_by_several_names(name):
+    result = act(
+        [
+            *LONG_TITLE,
+            head(name),
+            item("1. Definitions"),
+            item("2. Duties of zorbels"),
+            item("3. Short title"),
+            head("SCHEDULE 1"),
+            item("1. Definitions"),
+            item("2. Transitional zorbels"),
+            head("Definitions"),
+            para(WORDS),
+            head("Duties of zorbels"),
+            para("2. A zorbel must keep every quibble."),
+            head("Short title"),
+            para("3. This Act is called the Quibbles Act, 2032."),
+        ]
+    )
+    assert [n.locator for n in kinds(result, "section")] == ["sec_1", "sec_2", "sec_3"]
+    assert by_locator(result)["sec_1"].heading == "Definitions"
+    assert not kinds(result, "schedule")  # the one the contents list, with its own "1.", is an entry
+
+
+def test_every_chapter_listed_may_have_its_own_part_1():
+    contents = [head("CHAPTER 1"), head("Part 1"), item("1. Definitions"), head("CHAPTER 2"), head("Part 1")]
+    result = act(
+        [*LONG_TITLE, head("TABLE OF CONTENTS"), *contents, item("2. Duties of zorbels")],
+        [
+            head("CHAPTER 1"),
+            head("Part 1"),
+            para(WORDS),
+            head("CHAPTER 2"),
+            head("Part 1"),
+            para("2. A zorbel must keep every quibble."),
+        ],
+    )
+    assert [n.locator for n in kinds(result, "section")] == ["sec_1", "sec_2"]
+    assert [n.locator for n in kinds(result, "chapter")] == ["chap_1", "chap_2"]
+
+
+def test_a_consolidated_act_prints_a_sections_number_in_its_heading():
+    result = act(
+        [
+            *LONG_TITLE,
+            head("CHAPTER I"),
+            head("1. Purpose of this Act"),
+            para("The purpose of this Act is to advance the keeping of quibbles."),
+            head("2. Duties of zorbels"),
+            para("(1) A zorbel must keep every quibble."),
+            para("(2) The list is kept for five years."),
+        ]
+    )
+    locators = by_locator(result)
+    assert locators["sec_1"].heading == "Purpose of this Act"
+    assert "sec_2__subsec_2" in locators
+
+
+def test_an_amending_act_quotes_the_sections_it_inserts():
+    result = act(
+        [
+            *LONG_TITLE,
+            head("Insertion of sections 4A and 4B in Act 12 of 2032"),
+            para("1. The following sections are hereby inserted in the Quibbles Act, 2032, after section 4:"),
+            head("“Register of zorbels"),
+            para("4A. (1) The Minister must keep a register of zorbels."),
+            para("4B. A zorbel may inspect the register.”."),
+            head("Amendment of section 7 of Act 12 of 2032"),
+            para("2. Section 7 of the Quibbles Act, 2032, is hereby amended—"),
+            item("(a) by the substitution for subsection (1) of the following subsection: “(1) A zorbel may"),
+            para("keep seven quibbles"),  # its closing mark was lost
+            item("(b) by the deletion of subsection (2)."),
+            head("Short title"),
+            para("3. This Act is called the Quibbles Amendment Act, 2033."),
+        ]
+    )
+    locators = by_locator(result)
+    assert [n.locator for n in kinds(result, "section")] == ["sec_1", "sec_2", "sec_3"]  # no sec_4A
+    assert len(kinds(result, "quotation")) == 2 and "sec_2__para_b" in locators
+
+
+def test_the_acts_own_next_section_ends_a_quotation_whose_mark_was_lost():
+    result = act(
+        [
+            *LONG_TITLE,
+            para("1. The following section is hereby substituted for section 3 of the principal Act:"),
+            para("“3. A zorbel must keep every quibble."),
+            para("3. Section 4 of the principal Act is hereby repealed."),  # its section 2 was not read
+            para("4. This Act shall be called the Quibbles Amendment Act, 2033."),
+        ]
+    )
+    assert [n.locator for n in kinds(result, "section")] == ["sec_1", "sec_3", "sec_4"]

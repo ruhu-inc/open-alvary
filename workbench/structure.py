@@ -1014,6 +1014,35 @@ ZA_INSTRUMENT_DRAFTING = replace(
     amends=ZA_AMENDS,
     amends_inline=UG_AMENDS_INLINE,
 )
+# "The following sections are hereby inserted in the … Act, 1955, after section 12: “Reportable …", beside Uganda's order
+# of the words ("… by inserting … the following— “").
+ZA_ACT_AMENDS_INLINE = re.compile(
+    UG_AMENDS_INLINE.pattern
+    + r"|\bthe\s+following\b.{0,160}?\b(?:is|are)\s+(?:hereby\s+)?(?:substituted|inserted|added)\b[^:“\"]{0,200}?[:—–-]\s*[“\"]",
+    re.I | re.S,
+)
+# "(a) by the deletion at the end of paragraph (a) …", and a section by which an amending Act speaks for itself.
+ZA_LETTERED_CLAUSE = re.compile(r"^\W?\w{1,3}\)\s+by\s+the\s+(?:substitution|insertion|deletion|addition|omission)\b", re.I)
+ZA_AMENDING_SECTION = re.compile(
+    r"^(\d{1,3})\.\s*(?:\(1\)\s*)?(?:(?:Sections?|Chapter|Part|Schedules?|Item|The\s+(?:long\s+title|Schedule))\b.{0,260}?"
+    r"\b(?:is|are)\s+hereby\b|The\s+following\b.{0,160}?\b(?:is|are)\s+hereby\b|This\s+Act\s+(?:shall|is|may)\b"
+    r"|The\s+laws\s+mentioned\b)",
+    re.S,
+)
+ZA_PREAMBLE_HEADING = re.compile(r"^preamble\W*$", re.I)
+# South Africa's Acts (za-act-1): their contents by every name the Gazette gives them, and the text an amending Act
+# quotes (ZA_AMENDS).
+ZA_ACT_DRAFTING = replace(
+    ZA,
+    contents=re.compile(
+        r"^(?:[“\"]?(?:contents?\s+of\s+(?:the\s+)?act|arrangement\s+of\s+(?:the\s+)?(?:sections?|act|provisions)|table\s+of\s+(?:contents|sections))\b"
+        r"|(?:contents?|index)(?:\s+(?:of|to)\s+(?:sections|act))?\s*[.:]?$)",
+        re.I,
+    ),
+    quotations=True,
+    amends=ZA_AMENDS,
+    amends_inline=ZA_ACT_AMENDS_INLINE,
+)
 # South Africa's Constitution (za-constitution-1), in English: the Acts' drafting, with its own Preamble, the contents
 # headed "CONTENTS", Schedules 1A, 6A and 6B, and Schedule 6's Annexures A to D.
 ZA_CONSTITUTION_DRAFTING = replace(
@@ -1049,7 +1078,7 @@ DRAFTING = {
     NG_FEDERAL_ACT: NG,
     EAC_ACT: EAC,
     KE_ACT: KE,
-    ZA_ACT: ZA,
+    ZA_ACT: ZA_ACT_DRAFTING,
     GH_ACT: GH,
     UG_ACT: UG,
     UG_INSTRUMENT: UG_INSTRUMENT_DRAFTING,
@@ -1209,6 +1238,8 @@ def derive(
         builder = GuidanceBuilder(serialized, units, DRAFTING[rules_id])
     elif rules_id == UG_CONSTITUTION:
         builder = ConstitutionBuilder(serialized, units, DRAFTING[rules_id])
+    elif rules_id == ZA_ACT:
+        builder = ActOfParliamentBuilder(serialized, units, DRAFTING[rules_id])
     elif rules_id == ZA_INSTRUMENT:
         builder = NoticeBuilder(serialized, units, DRAFTING[rules_id])
     elif rules_id == TZ_INSTRUMENT:
@@ -3066,7 +3097,153 @@ class ConstitutionBuilder(ActBuilder):
         return re.sub(r"\bchap_[A-Z][A-Za-z]+", lambda found: found.group(0).lower(), text)
 
 
-class NoticeBuilder(GuidanceBuilder):
+class AmendingClauses:
+    """How South Africa's amending laws quote: "… is hereby amended by the following-" then "(a) by the substitution
+    …" introduces clauses, not a quotation, and the margin heading over the next clause ends one whose closing mark
+    was lost."""
+
+    def quoting(self, index: int, leaf: Leaf) -> bool:
+        text = leaf.text
+        if self.quotation is None and self.introduced is not None and ZA_CLAUSE.match(text):
+            self.introduced = None  # "… is hereby amended by the following-" then "(a) by the substitution …"
+        elif self.quotation is not None and self.is_heading(leaf) and ZA_AMENDING_HEADING.match(text):
+            following = self.next_text(index)
+            found = self.drafting.section.match(following.text) if following is not None else None
+            if found and self.last_section and found.group(1) == str(self.last_section[0] + 1):
+                self.quotation = None
+                return False
+        return super().quoting(index, leaf)
+
+
+class ActOfParliamentBuilder(AmendingClauses, ActBuilder):
+    """A South African Act (za-act-1). Its contents go by several names ("CONTENT OF ACT", "INDEX") and come before or
+    after the enacting words; they end where the Act prints again the first chapter, part or section they list, or at
+    the heading over it. An amending Act quotes the sections it changes: they are that section's words."""
+
+    def __init__(self, serialized: Serialized, units: dict, drafting: Drafting):
+        super().__init__(serialized, units, drafting)
+        self.body_at = self.body_after_contents()
+        self.before_body = False  # the line is before the body found after the contents
+
+    def is_heading(self, leaf: Leaf) -> bool:
+        return self.unit(leaf).get("kind") == "heading"
+
+    def quoting(self, index: int, leaf: Leaf) -> bool:
+        """The Act's own next clause or section ends a quotation whose closing mark was lost: "(b) by the substitution
+        for … of the following paragraph:", "6. Section 4 of the principal Act is hereby amended …"."""
+        text = leaf.text
+        if self.quotation is not None and not text.startswith(OPENING_MARKS):
+            clause = ZA_CLAUSE.match(text) and (self.drafting.amends.search(text) or ZA_LETTERED_CLAUSE.match(text))
+            section = ZA_AMENDING_SECTION.match(text)
+            last = self.last_section[0] if self.last_section else 0
+            if clause or (section and last < int(section.group(1)) <= last + 4):
+                self.quotation = None
+                return False
+        return super().quoting(index, leaf)
+
+    def body_after_contents(self) -> int:
+        """The line the body opens with after the contents: section 1, or the first chapter or part they list, printed
+        with the section's words after it, or the heading over it; else -1. The contents list a schedule's own "1."
+        too, with its "2." straight after it."""
+        opened, listed, titles = -1, [], set()
+        for index, leaf in enumerate(self.leaves):
+            if leaf.role != "text":
+                continue
+            if opened < 0:
+                if self.drafting.contents.match(leaf.text):
+                    opened = index
+                elif self.drafting.section.match(leaf.text):
+                    return -1
+                continue
+            entry = self.entry_of(leaf.text)
+            if entry is None and clean(leaf.text).casefold() in titles and self.is_heading(leaf):
+                return index  # "Definitions" over a section 1 that lost its number
+            if entry is None or entry[2] == "schedule":
+                continue
+            if entry[1] == "sec_1" and not titles and len(leaf.text) < 100:
+                titles.add(clean(self.drafting.section.sub("", leaf.text)).casefold())
+            if entry[2] != "section":
+                parted = entry[2] == "part" and any(name.startswith("chap") for name in listed)
+                if entry[1] in listed[:2] and not parted:  # every chapter listed may have its own "Part 1"
+                    return index
+            elif entry[1] == "sec_1" or entry[1] in listed[:3]:
+                if self.says_words(index):
+                    return self.headed_from(index, opened)
+            listed.append(entry[1])
+        return -1
+
+    def says_words(self, index: int) -> bool:
+        """Whether a numbered line is a section's words rather than an entry of the contents, which is short and has
+        the next entry after it."""
+        text, following = self.leaves[index].text, self.next_text(index)
+        if len(text) > 150:
+            return True
+        if following is None or self.entry_of(following.text):
+            return bool(re.search(r"[.:;—–]\W*$", text)) and len(text) > 60
+        words = not self.is_heading(following) and len(following.text) > 60  # under "1. Purpose of this Act"
+        return words or not following.text[:1].isalnum() or bool(re.search(r"[.:;,—–-]\W*$", text))
+
+    def headed_from(self, index: int, after: int) -> int:
+        """The first chapter or part printed over this line, with the headings between; else the heading over it
+        ("Definitions" over "1. In this Act …"), or the line itself."""
+        start = index
+        for at in range(index - 1, max(after, index - 8), -1):
+            leaf = self.leaves[at]
+            if leaf.role != "text" or self.drafting.contents.match(leaf.text) or self.drafting.preamble.match(leaf.text):
+                break
+            entry = self.entry_of(leaf.text)
+            if entry is None and self.is_heading(leaf):
+                start = at if start == index and at == index - 1 else start
+            elif entry and re.search(r"(?:chap|part)_(?:1|I|A)$", entry[1]):
+                start = at
+            else:
+                break
+        return start
+
+    def plain_heading(self, index: int, leaf: Leaf) -> None:
+        """The next section's number and heading on a line of their own open the section: "1. Purpose of this Act",
+        then its words, as a consolidated Act prints them. Where the words repeat the number, they open it."""
+        found = self.drafting.section.match(leaf.text) if self.region == "body" else None
+        if found:
+            number, last = int(re.match(r"\d+", found.group(1)).group(0)), self.last_section
+            following = self.next_text(index)
+            again = following is not None and (same := self.drafting.section.match(following.text))
+            repeated = bool(again) and same.group(1) == found.group(1)
+            if not repeated and (0 <= number - last[0] <= AHEAD if last else number == 1):
+                self.provision(index, leaf, self.unit(leaf), heading=True)
+                return
+        super().plain_heading(index, leaf)
+
+    def preamble_begins(self, index: int) -> bool:
+        """The heading "PREAMBLE" over its words, never the entry for a schedule's own."""
+        following = self.next_text(index)
+        own = following is not None and self.entry_of(following.text) is None
+        return own and bool(ZA_PREAMBLE_HEADING.match(self.leaves[index].text))
+
+    def body_starts(self, text: str, heading_unit: bool) -> bool:
+        return not self.before_body and super().body_starts(text, heading_unit)
+
+    def contents_ends(self, leaf: Leaf, unit: dict) -> bool:
+        return self.body_at < 0 and super().contents_ends(leaf, unit)
+
+    def place(self, index: int, leaf: Leaf) -> None:
+        if index == self.body_at and self.region in ("front", "contents", "preamble"):
+            self.region, self.region_node = "body", None
+        self.before_body = index < self.body_at
+        if self.region == "contents" and leaf.role == "text" and self.preamble_begins(index):
+            if "preamble" in self.locators:  # after the long title and the contents: the document's own words
+                self.region, self.region_node = "front", None
+                self.notes_to(self.root, False)
+                self.hold(self.root, index)
+            else:
+                node = self.open_region("preamble", "preamble", "preamble", leaf)
+                self.notes_to(node, False)
+                self.hold(node, index)
+            return
+        super().place(index, leaf)
+
+
+class NoticeBuilder(AmendingClauses, GuidanceBuilder):
     """South Africa's Government, General and Board Notices. The Schedule that holds the regulations is the body: what
     the notice says over it, numbered or not, is front matter; a schedule after the regulations is a schedule. An
     amending notice quotes the regulations it changes. A notice that numbers nothing is one document."""
@@ -3218,18 +3395,6 @@ class NoticeBuilder(GuidanceBuilder):
             self.hold(self.root, index)
             return
         super().place(index, leaf)
-
-    def quoting(self, index: int, leaf: Leaf) -> bool:
-        text = leaf.text
-        if self.quotation is None and self.introduced is not None and ZA_CLAUSE.match(text):
-            self.introduced = None  # "… is hereby amended by the following-" then "(a) by the substitution …"
-        elif self.quotation is not None and self.is_heading(leaf) and ZA_AMENDING_HEADING.match(text):
-            following = self.next_text(index)
-            found = self.drafting.section.match(following.text) if following is not None else None
-            if found and self.last_section and found.group(1) == str(self.last_section[0] + 1):
-                self.quotation = None
-                return False
-        return super().quoting(index, leaf)
 
 
 
