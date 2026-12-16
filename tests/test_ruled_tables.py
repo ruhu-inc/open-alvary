@@ -1,5 +1,7 @@
 """Tables rebuilt from the ruling lines a PDF draws and the words of its text layer."""
 
+import hashlib
+
 from pypdf import PdfReader, PdfWriter
 from pypdf.generic import DecodedStreamObject, NameObject
 
@@ -130,3 +132,18 @@ def test_a_scan_wrapped_in_a_form_object_counts_as_a_scan(tmp_path):
         writer.write(handle)
     assert ruled_tables.image_coverage(PdfReader(path).pages[0]) == 1.0
     assert ruled_tables.image_pages(path) == {1}
+
+
+def test_a_file_whose_words_are_small_pictures_is_a_scan_on_every_page(tmp_path, monkeypatch):
+    """The National Bank of Rwanda's directive on micro-insurance: each run of words is its own picture, so
+    no page is one picture and only the page number is text. The file is named by its fingerprint."""
+    writer = PdfWriter()
+    for _ in range(2):
+        writer.add_blank_page(width=200, height=200)
+    path = tmp_path / "strips.pdf"
+    with open(path, "wb") as handle:
+        writer.write(handle)
+    assert ruled_tables.image_pages(path) == set()
+    name = hashlib.sha256(path.read_bytes()).hexdigest()
+    monkeypatch.setattr(ruled_tables, "WORDS_AS_PICTURES", {name})
+    assert ruled_tables.image_pages(path) == {1, 2}

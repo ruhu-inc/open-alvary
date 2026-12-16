@@ -11,6 +11,7 @@ Rules are read from the page's content stream with pypdf: the operators that bui
 clipping paths ("W n") ignored. Rules drawn inside form XObjects are not yet followed.
 """
 
+import hashlib
 from pathlib import Path
 
 from pypdf import PdfReader
@@ -302,6 +303,15 @@ def _image_area(contents, images, pdf, matrix: list[float], depth: int) -> float
     return area
 
 
+# Files whose words are drawn as many small pictures: no page is one picture, and the text layer holds only
+# the page number, so without this their pages would be neither scans nor text. The National Bank of Rwanda's
+# Directive 3160/2021-00026 [613] on the definition of micro-insurance.
+WORDS_AS_PICTURES = {"be8d04a9e47a1bb3d0daaf5a9fdcd1adf7f4f8f20dcebaad3260bbf469b2963e"}
+
+
 def image_pages(pdf: Path, threshold: float = 0.6) -> set[int]:
     """Pages of a PDF that are pictures of a page (scans), numbered from 1."""
-    return {n for n, page in enumerate(PdfReader(str(pdf)).pages, 1) if image_coverage(page) > threshold}
+    pages = PdfReader(str(pdf)).pages
+    if hashlib.sha256(Path(pdf).read_bytes()).hexdigest() in WORDS_AS_PICTURES:
+        return set(range(1, len(pages) + 1))
+    return {n for n, page in enumerate(pages, 1) if image_coverage(page) > threshold}
