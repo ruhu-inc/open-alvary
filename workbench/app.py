@@ -54,6 +54,7 @@ from workbench import (
     serialize,
 )
 from workbench import audit as audit_mod
+from workbench import looks as warning_looks
 from workbench import operators as operators_section
 from workbench import publishing as publishing_section
 from workbench import reader_reports as reader_reports_section
@@ -1110,7 +1111,7 @@ def create_app(
             "source": source_info,
             "publication_url_missing": not bool((values.get("publication.url") or "").strip()),
             "readiness": blind(now["readiness"]),
-            "text_check": publication.summary(now["text"]),
+            "text_check": warning_looks.summary(now["text"], store, act_id),
             "content_sha256": now["content_sha256"],
             "details_sha256": now["details_sha256"],
             "approved": now["approved"],
@@ -2771,6 +2772,7 @@ def create_app(
         }
 
     legal_status.install(app, store, library, review, leads=status_leads)
+    warning_looks.install(app, store, library, review, siblings=sibling_act_ids, evict=_evict_work)
     citations.install(app, store, library, review)
     privileged.install(app, store, relying)
     access_section.install(app, store, access, relying)

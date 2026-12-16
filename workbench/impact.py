@@ -47,6 +47,7 @@ from workbench.store import (
     page_revision,
     publication_status,
     review_audit,
+    warning_look,
     work_claim,
     work_release,
     work_status_revision,
@@ -142,7 +143,7 @@ def report(store, current: content.Library, new: content.Library, profiles) -> d
 
 
 # Every column of the review database that holds a document or work key, and the keys held inside JSON:
-# the twelve tables of design 3.1. A table or key added to workbench.store that holds an id belongs here.
+# the twelve tables of design 3.1, and those since. A table or key added to workbench.store that holds an id belongs here.
 KEY_COLUMNS = {
     "page_revision": (page_revision, ("act_id",)),
     "detail_revision": (detail_revision, ("act_id",)),
@@ -156,6 +157,7 @@ KEY_COLUMNS = {
     "work_release": (work_release, ("work_id",)),
     "review_audit": (review_audit, ("work_id", "act_id")),
     "publication_status": (publication_status, ("document_id", "work")),
+    "warning_look": (warning_look, ("act_id",)),
     "work_status_revision": (work_status_revision, ("work", "act_id")),
 }
 KEYS_IN_JSON = {

@@ -419,6 +419,8 @@ table.operators tr.inactive td { opacity: .6; }
 .checklist li { display: flex; align-items: baseline; gap: .55rem; }
 .checklist .tick { flex: none; width: 1.15rem; height: 1.15rem; border-radius: 50%; border: 1.5px solid var(--line); display: inline-grid; place-items: center; font-size: 12px; font-weight: 700; transform: translateY(.15rem); }
 .checklist li.done .tick { background: var(--ok); border-color: var(--ok); color: #fff; }
+.checklist li.ready .tick { background: var(--ok); border-color: var(--ok); color: #fff; }
+.checklist li.ready > span:last-child { font-weight: 600; }
 .checklist li.warn .tick { background: var(--warn-bg); border-color: var(--medium); color: var(--medium); }
 .checklist li.done > span:last-child { color: var(--muted); }
 
