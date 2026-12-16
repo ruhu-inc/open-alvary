@@ -5025,7 +5025,9 @@ class RegionalBuilder(ArticleBuilder):
             number = int(found.group(1))
             if 1 < number - before <= 20 and before:
                 skipped = f"{before + 1}" if number - before == 2 else f"{before + 1} to {number - 1}"
-                leaf = self.leaves[node.leaves[0]] if node.leaves else None
+                # An article whose words all stand in its points holds none itself: the note goes to the first of those.
+                held = next((index for inner in node.walk() for index in inner.leaves), None)
+                leaf = self.leaves[held] if held is not None else self.leaves[0]
                 self.issue("warning", "missing_article", leaf, f"{node.label} follows {before}: {skipped} not found")
             before = max(before, number)
 

@@ -295,6 +295,24 @@ def test_numbers_the_articles_skip_and_a_second_text_are_reported():
     assert "3 to 4 not found" in gap.message
 
 
+def test_a_skipped_number_is_noted_at_an_article_whose_words_all_stand_in_its_alineas():
+    """"Article 4 : Les zorbels …" on one line: the article holds nothing itself. The note once had nowhere to go, and
+    the whole text failed (G3, 2026-12-16)."""
+    result = uemoa(
+        [
+            head("INSTRUCTION N°008-09-2032 RELATIVE AUX ZORBELS"),
+            *PREAMBLE,
+            para("Article 1 : Les zorbels sont régis."),
+            para("Article 2 : Les zorbels sont suivis."),
+            para("Article 4 : La présente instruction entre en vigueur."),
+            para("Elle est publiée."),
+            CLOSING,
+        ]
+    )
+    (gap,) = [i for i in result.issues if i.code == "missing_article"]
+    assert (gap.page, gap.message) == (1, "Article 4 follows 2: 3 not found")
+
+
 def test_words_before_a_date_do_not_close_an_instruction():
     result = uemoa(
         [
