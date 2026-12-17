@@ -110,8 +110,9 @@ export function LawChanges({ changes, contentHash }: { changes: LegalChangePage;
     <section className="law-changes" id="law-changes" aria-labelledby="law-changes-h">
       <h2 id="law-changes-h">Changes to this law</h2>
       <p className="law-changes-intro">
-        What later laws did to its words, as reviewers recorded them. A changed part stays in force; its words
-        here may not be current. None listed for a part doesn't mean it was never amended.
+        What later laws did to this law, as reviewers recorded it. A repealed part may no longer be in force, and
+        the words of any other changed part may not be current here. None listed for a part doesn't mean it was
+        never amended.
       </p>
       {items.length > SHOWN ? (
         <label className="law-changes-filter">

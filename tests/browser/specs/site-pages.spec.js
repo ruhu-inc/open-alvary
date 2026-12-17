@@ -1,0 +1,55 @@
+// The catalogue, coverage and record pages where the site knows less than it seems to, on the local
+// site (scripts/record_page_local.py): the built website, with the few answers a test needs changed on
+// their way to it. No key, no secret and no outside call.
+import AxeBuilder from "@axe-core/playwright";
+import { expect, test } from "@playwright/test";
+
+const SITE = `http://127.0.0.1:${Number(process.env.RECORD_PAGE_PORT || 8774)}`;
+const LAW = "ng-foi-act-2011";
+
+test.use({ baseURL: SITE });
+test.beforeEach(async ({ page }) => {
+  page.outside = [];
+  await page.route("**/*", (route) => {
+    const url = route.request().url();
+    if (url.startsWith(SITE) || url.startsWith("data:") || url.startsWith("blob:")) return route.continue();
+    page.outside.push(url);
+    return route.abort();
+  });
+});
+test.afterEach(async ({ page }) => {
+  expect(page.outside).toEqual([]);
+});
+
+const BUILDING =
+  "Published texts were not searched: the section index is being built. Records were matched by their title, citation and summary only; try again in a few minutes.";
+
+/** The site's own answer at `path`, with `change` made to it. */
+const changed = (page, path, change) =>
+  page.route(path, async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    await route.fulfill({ response, json: change(body) });
+  });
+/** Faults axe finds in the page's headings and in names that differ from the words shown. */
+const named = async (page) =>
+  (await new AxeBuilder({ page }).withRules(["label-content-name-mismatch", "heading-order"]).analyze()).violations.map(
+    (violation) => violation.id,
+  );
+
+test("a law's changes never say that a repealed part is in force", async ({ page }) => {
+  const changes = {
+    source_id: LAW,
+    total: 1,
+    items: [
+      { event_id: "e1", effect: "repealed", affected: "s. 2", precision: "unknown", texts: [], amending_citation: "An invented Act 2099" },
+    ],
+  };
+  await changed(page, `**/site/v1/sources/${LAW}`, (body) => ({ ...body, changes_summary: { total: 1, not_in_text: 1 } }));
+  await page.route(`**/site/v1/sources/${LAW}/legal-changes*`, (route) => route.fulfill({ json: changes }));
+  await page.goto(`/sources/${LAW}`);
+  const section = page.locator("#law-changes");
+  await expect(section.getByRole("row", { name: /s\. 2/ })).toContainText("Repealed");
+  await expect(section).toContainText("A repealed part may no longer be in force");
+  await expect(section).not.toContainText("stays in force");
+});
