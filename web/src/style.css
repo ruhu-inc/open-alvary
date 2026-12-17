@@ -794,6 +794,11 @@ h2 {
 .empty h3 {
   color: #3a3a3a;
 }
+/* A search's empty result: a heading under the page's own, at the size of a card's. */
+.empty h2.empty-title {
+  color: #3a3a3a;
+  font-size: 1.17em;
+}
 .notice {
   background: #f5f5f5;
   border: 1px solid #e5e5e5;

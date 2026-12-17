@@ -528,6 +528,7 @@ type BrowseResult = {
   last_page: number;
   sort: string;
   facets: Record<string, Facet[]>;
+  notices?: string[]; // what the search could not look in, or why it found nothing
 };
 // The catalogue's filters, in the order a reader narrows a search.
 const FILTERS: [string, string][] = [
@@ -594,8 +595,14 @@ function SourceList({
     resultsRef.current?.focus();
   };
   const allKinds = kinds.current.reduce((n, f) => n + f.count, 0);
+  const notices = data.notices ?? [];
   const list = (
     <>
+      {notices.map((text) => (
+        <div className="notice" role="status" key={text}>
+          {text}
+        </div>
+      ))}
       <div
         ref={resultsRef}
         tabIndex={-1}
@@ -616,7 +623,7 @@ function SourceList({
       {!items.length && (
         <div className="empty">
           <BookOpen size={30} aria-hidden="true" />
-          <h3>No sources found</h3>
+          <h2 className="empty-title">{notices.length ? "No results from this search" : "No sources found"}</h2>
           <p>Try other words, or clear the filters.</p>
           <Link to="/browse">Start again</Link>
         </div>

@@ -37,6 +37,31 @@ const named = async (page) =>
     (violation) => violation.id,
   );
 
+test.describe("a catalogue search", () => {
+  test("that found nothing says what it could not search", async ({ page }) => {
+    await changed(page, "**/site/v1/search?*", (body) => ({ ...body, items: [], total: 0, notices: [BUILDING] }));
+    await page.goto("/browse?q=schools");
+    await expect(page.locator(".notice")).toHaveText(BUILDING);
+    await expect(page.locator(".empty").getByRole("heading")).toHaveText("No results from this search");
+    await expect(page.getByText("No sources found")).toHaveCount(0);
+    expect(await named(page)).toEqual([]);
+  });
+
+  test("that found some records says so too, above them", async ({ page }) => {
+    await changed(page, "**/site/v1/search?*", (body) => ({ ...body, notices: [BUILDING] }));
+    await page.goto("/browse?q=information");
+    await expect(page.locator(".notice")).toHaveText(BUILDING);
+    await expect(page.locator(".source-list a").first()).toBeVisible();
+  });
+
+  test("that searched everything and found nothing has no notice", async ({ page }) => {
+    await changed(page, "**/site/v1/search?*", (body) => ({ ...body, items: [], total: 0, notices: [] }));
+    await page.goto("/browse?q=schools");
+    await expect(page.locator(".empty").getByRole("heading")).toHaveText("No sources found");
+    await expect(page.locator(".notice")).toHaveCount(0);
+  });
+});
+
 test("a law's changes never say that a repealed part is in force", async ({ page }) => {
   const changes = {
     source_id: LAW,
