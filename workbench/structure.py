@@ -373,6 +373,8 @@ AMENDS_WITH = re.compile(
     re.I | re.S,
 )
 OPENING_MARKS = ('"', "“", "‘", "'", "«")
+# A closing single mark at a line's end, a double one or a full stop after it: "1963.'", "operation.'"", "Act';".
+SINGLE_QUOTATION_ENDS = re.compile(r"['’][\"”]?\s*[.;,]?\s*$")
 DOUBLE_MARKS = re.compile(r'["“”]')
 SCHEDULES = re.compile(r"^SCHEDULES\s*$", re.I)
 ORDINALS = ("first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth").split()
@@ -436,6 +438,10 @@ class Drafting:
     quotations: bool = False
     # What those words are, where a family's amendments are worded otherwise than Nigeria's and Uganda's.
     amends: re.Pattern = AMENDS_WITH
+    # A quotation that opened with a single mark ends at a line closing with one ("… the Rent Act, 1963.'",
+    # "… operation.'""), as Ghana's Acts quote: otherwise it would run on to the next section that follows
+    # (gh-act-220-1963-rev's section 7).
+    single_marks: bool = False
     # A provision's number printed after a word and before its heading, a dash between ("Section 1—Application",
     # "Regulation 4—Nomination of Candidates."), as Ghana's re-typeset texts print them: it opens that provision.
     worded: re.Pattern | None = None
@@ -605,7 +611,21 @@ ZA = Drafting(
 # 61 of Act 815 amended", a margin note, nor "Section 1: Title", a directive's heading. Without it, the 208 Acts
 # printed so (Act 947) had no sections and an empty Contents.
 GH_WORDED = re.compile(r"^(?:Section|Regulation|Rule)\s+(\d{1,3}[A-Z]{0,2})\s*[—–]\s*(\S.*)$", re.S)
+# A Ghanaian amending section's words before the text it quotes: "… is amended by the substitution for section 3,
+# of" then “Rate of the tax / 3. The rate …”.", "… by the insertion after section 30 of", "… by the insertion of a
+# new subsection (1A) as follows:", "… by the substitution for section 4 (a) (i) of the following—". The quoted
+# "3." is the provision's words, never the Act's own section 3 (gh-act-998-2019 had two sections 3 and a section 5
+# it never enacted). Only an amendment's own words: Nigeria's AMENDS_WITH also takes "… substitute … a new finding
+# of guilty … if—" and "… in addition to the following:", which in Ghana's Acts open lists, not quotations.
+GH_AMENDS = re.compile(
+    r"\bamended\b[^.]{0,240}?\bby\s+(?:the\s+)?(?:substitution|insertion|addition|replacement)\b[^.]{0,240}?"
+    r"(?:,?\s+of|\bas\s+follows\s*:|\bthe\s+following\b[^.:;—–]{0,60}?\s*[.:;]?\s*[-—–]*)\s*$",
+    re.I | re.S,
+)
 GH = Drafting(
+    quotations=True,
+    amends=GH_AMENDS,
+    single_marks=True,
     worded=GH_WORDED,
     definition=DEFINITIONS,
     certificate=re.compile(r"^date\s+of\s+gazette\s+notification\b", re.I),
@@ -915,6 +935,11 @@ GH_PART = re.compile(
 )
 GH_INSTRUMENT_DRAFTING = replace(
     GH,
+    # Not calibrated for instruments, decrees or guidance: in decimal-numbered guidance an unclosed quotation
+    # took the last sections (Drafting.quotations).
+    quotations=False,
+    amends=AMENDS_WITH,
+    single_marks=False,
     preamble=INSTRUMENT_PREAMBLE,
     enacting=INSTRUMENT_PREAMBLE,  # its one paragraph "IN exercise of the powers …", then the first group heading
     contents=INSTRUMENT_CONTENTS,
@@ -1558,6 +1583,7 @@ class ActBuilder(Builder):
         )
         self.quotation: Node | None = None  # the text it quotes, while it is open
         self.quotation_marked = False  # it opened with a quotation mark
+        self.quotation_single = False  # it opened with a single mark (Drafting.single_marks)
         self.quoted_last: int | None = (
             None  # the last number the quoted text printed ("3." of a quoted schedule)
         )
@@ -1804,6 +1830,7 @@ class ActBuilder(Builder):
             count = sum(1 for child in introduced.children if child.kind == "quotation") + 1
             self.quotation = self.add(introduced, "quotation", f"{introduced.locator}__quot_{count}", leaf)
             self.quotation_marked, self.quotation_marks, self.quoted_last = marked, 0, None
+            self.quotation_single = text.startswith(("'", "‘"))
             if self.inline_marks:  # opened on the line that introduced it, its mark counted there
                 self.quotation_marked, self.quotation_marks = True, self.inline_marks
             self.inline_marks = 0
@@ -1817,6 +1844,8 @@ class ActBuilder(Builder):
             self.quoted_last = number
         paired = self.quotation_marks % 2 == (0 if self.quotation_marked else 1)
         if QUOTATION_ENDS.search(text) and paired:
+            self.quotation = None
+        elif self.drafting.single_marks and self.quotation_single and SINGLE_QUOTATION_ENDS.search(text):
             self.quotation = None
         return True
 

@@ -560,6 +560,115 @@ def test_ghanaian_pinpoint_resolves():
     assert resolve(result, "section 96, “kesofesf”").locator == "sec_96__def_kesofesf"
 
 
+# An amending Act as Ghana's Parliament prints one (the Communications Service Tax (Amendment) Act, 2019 (Act 998)):
+# each section's heading above it, "… is amended by the substitution for section 3, of" and then the new section
+# in quotation marks, its own heading first. The quoted "3." and "5." are the words of sections 1 and 2.
+GH_AMENDING = [
+    [
+        head("ZORBEL LEVY (AMENDMENT) ACT, 2031"),
+        head("ARRANGEMENT OF SECTIONS", align="center"),
+        para("Section"),
+        para("1. Section 3 of Act 901 amended"),
+        para("2. Section 5 of Act 901 amended"),
+        para("3. Section 16 of Act 901 amended"),
+        para("AN ACT to amend the Zorbel Levy Act, 2029 (Act 901) to raise the rate of the levy."),
+        para("PASSED by Parliament and assented to by the President:"),
+        head("Section 3 of Act 901 amended"),
+        para(
+            '1. The Zorbel Levy Act, 2029 (Act 901), referred to in this Act as the "principal enactment", is '
+            "amended by the substitution for section 3, of"
+        ),
+        head('"Rate of the levy'),
+        para('3. The rate of the levy is nine per cent of the charge for a quibble.".'),
+        head("Section 5 of Act 901 amended"),
+        para("2. The principal enactment is amended by the substitution for section 5, of"),
+        head('"Use of the levy'),
+        para('5. At least one fifth of the levy shall be used to train zorbels.".'),
+        head("Section 16 of Act 901 amended"),
+        para(
+            '3. The principal enactment is amended in section 16 by the deletion of the definition of "quib".'
+        ),
+    ],
+]
+
+
+def test_a_ghanaian_amending_acts_quoted_sections_are_its_sections_words():
+    text, result = build(GH_AMENDING, rules=structure.GH_ACT)
+    nodes = by_locator(result)
+    assert [n.locator for n in result.nodes if n.kind == "section"] == ["sec_1", "sec_2", "sec_3"]
+    assert [n.locator for n in result.nodes if n.kind == "quotation"] == ["sec_1__quot_1", "sec_2__quot_1"]
+    assert span(text, nodes["sec_1__quot_1"]).startswith('"Rate of the levy')
+    assert span(text, nodes["sec_2__quot_1"]).endswith('train zorbels.".')
+    # s. 3 is the Act's own section 3; the Act has no section 5.
+    assert resolve(result, "s. 3").locator == "sec_3"
+    assert not [n for n in result.nodes if (pinpoint.cite(chain(n)) or (None,))[0] == pinpoint.read("s. 5")]
+    assert codes(result) == []
+    spans_nest(text, result)
+
+
+def test_a_ghanaian_quotation_whose_closing_mark_was_lost_ends_at_the_acts_next_section():
+    pages = [[*GH_AMENDING[0][:15], para("5. At least one fifth of the levy shall be used to train zorbels."),
+              *GH_AMENDING[0][16:]]]  # fmt: skip
+    text, result = build(pages, rules=structure.GH_ACT)
+    assert [n.locator for n in result.nodes if n.kind == "section"] == ["sec_1", "sec_2", "sec_3"]
+    assert "train zorbels" in span(text, by_locator(result)["sec_2__quot_1"])
+    assert resolve(result, "s. 3").locator == "sec_3"
+
+
+# A revised edition's note quoting a spent section, in single marks inside double ones (the Rent Act, 1963
+# (Act 220)): the single mark that closes "(e)" ends that quotation, so the Act's own section 7 after the note,
+# which follows no section the Act printed just before it, stays the Act's.
+GH_REVISED_NOTE = [
+    [
+        head("RENT OF QUIBBLES ACT, 1963"),
+        para("PASSED by Parliament and assented to by the President:"),
+        para("5. A zorbel shall keep a rent book."),
+        para("6. [Spent.] The section provided that,"),
+        para('"(1) The Quibbles Ordinance, 1955 (No. 31) is hereby amended by the repeal of section 19.'),
+        para(
+            "(2) The Courts Act, 1960 (Act 9) is hereby further amended in section 2, by the addition at the end "
+            "thereof, of the following:"
+        ),
+        para(
+            "'(e) in all civil matters relating to the rent of a quibble under the Rent of Quibbles Act, 1963.'"
+        ),
+        para('(3) The Rent Ordinance, 1952 (No. 2) is hereby repealed."'),
+        para("8. The section provided that the Act shall come into force on a date fixed by the Minister."),
+    ],
+]
+
+
+def test_a_ghanaian_quotation_in_single_marks_ends_at_its_own_closing_mark():
+    text, result = build(GH_REVISED_NOTE, rules=structure.GH_ACT)
+    nodes = by_locator(result)
+    quotations = [n for n in result.nodes if n.kind == "quotation"]
+    assert len(quotations) == 1 and span(text, quotations[0]).endswith("Rent of Quibbles Act, 1963.'")
+    assert "sec_8" in nodes and nodes["sec_8"].parent is result.root
+
+
+def test_an_ordinary_ghanaian_act_quotes_nothing():
+    # Definitions in quotation marks, a list after "the following:" and a section that substitutes something
+    # without amending another Act: none of them is a quotation.
+    text, result = build(GH_843, rules=structure.GH_ACT)
+    assert not [n for n in result.nodes if n.kind == "quotation"]
+    pages = [[
+        head("ZORBELS ACT, 2031"),
+        para("PASSED by Parliament and assented to by the President:"),
+        para("1. (1) The Board may request information from a zorbel on the following:"),
+        para("(a) the quibbles it keeps;"),
+        para("(b) the rent it charges."),
+        para("2. Each force shall consist of— [As substituted by the Zorbels (Amendment) Decree, 1972 (NRCD 1), s.1]"),
+        para("3. The Minister may substitute for a finding of guilt a new finding of guilt of some other offence if—"),
+        para("(a) the tribunal could have found the offender guilty of it;"),
+        para("4. In this Act, unless the context otherwise requires,"),
+        para("\"quibble\" means a small thing kept by a zorbel;"),
+        para("\"zorbel\" includes a keeper of quibbles."),
+    ]]  # fmt: skip
+    text, result = build(pages, rules=structure.GH_ACT)
+    assert not [n for n in result.nodes if n.kind == "quotation"]
+    assert [n.locator for n in result.nodes if n.kind == "section"] == ["sec_1", "sec_2", "sec_3", "sec_4"]
+
+
 # --- the table of rules -------------------------------------------------------------------------------
 
 
