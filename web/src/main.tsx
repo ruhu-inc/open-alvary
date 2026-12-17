@@ -924,10 +924,10 @@ function Reader({ id }: { id: string }) {
     </ReportProvider>
   );
 }
-// What each jurisdiction's coverage does and does not include.
+// What a reader should know of one jurisdiction's sources. Never how many there are, or of which kinds: the
+// page counts them live, and a number written here goes out of date.
 const JURISDICTION_NOTES: Record<string, string[]> = {
   ng: [
-    "Five federal instruments, with details and official links. Not yet covered: state law, judgments, regulations, translations and later amendments.",
     "The Investments and Securities Act 2007 is kept for historical reference: the Investments and Securities Act 2025 repealed it.",
   ],
 };
@@ -963,6 +963,7 @@ function CoveragePage() {
                 {jurisdictionName(jurisdiction)}{" "}
                 <span className="badge">{plural(count, "source", "sources")}</span>
               </h2>
+              <p>The sources verified so far, not all of this jurisdiction's law.</p>
               {(JURISDICTION_NOTES[jurisdiction] ?? []).map((note) => (
                 <p key={note}>{note}</p>
               ))}

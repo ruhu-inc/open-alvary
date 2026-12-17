@@ -62,6 +62,16 @@ test.describe("a catalogue search", () => {
   });
 });
 
+test("the coverage page gives no count of a country's sources but the live one", async ({ page }) => {
+  await changed(page, "**/site/v1/coverage", (body) => ({ ...body, jurisdictions: { ng: 71 } }));
+  await page.goto("/coverage");
+  const nigeria = page.locator(".info-panel");
+  await expect(nigeria).toContainText("71 sources");
+  await expect(nigeria).toContainText("not all of this jurisdiction's law");
+  await expect(nigeria).not.toContainText(/five|not yet covered/i);
+  expect(await named(page)).toEqual([]);
+});
+
 test("a law's changes never say that a repealed part is in force", async ({ page }) => {
   const changes = {
     source_id: LAW,
