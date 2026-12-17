@@ -39,6 +39,10 @@ import {
   replyText,
   stretched,
   tidyAnswer,
+  countriesForQuestion,
+  countriesNamed,
+  scopeNote,
+  runDeviceTurn,
 } from "../web/public/agents/runtime/device-pipeline.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -829,5 +833,71 @@ describe("Gemini Nano on this computer: sections and quotations", () => {
     const notice = providerErrorNotice(cloudExampleError(new Error("AppCheck: 400 error")));
     assert.doesNotMatch(notice.text, /key and model/);
     assert.equal(notice.detail, "");
+  });
+});
+
+describe("Ask AI searches only the countries a question names", () => {
+  const SITE = ["ng", "rw"];
+  // A stand-in for the site's search and the model, which keeps what each was asked.
+  const turn = async (question) => {
+    const scopes = [];
+    let prompts = 0;
+    const result = await runDeviceTurn({
+      question,
+      jurisdictions: SITE,
+      mcp: {
+        callTool: async (_name, args) => {
+          scopes.push(args.jurisdictions);
+          return JSON.stringify({ status: "ok", evidence: [] });
+        },
+      },
+      model: { generateJson: async () => { prompts += 1; return { covered: false, quotes: [], answer: "" }; } },
+    });
+    return { ...result, scopes, prompts };
+  };
+
+  it("never answers about a country it does not search with another country's law", async () => {
+    for (const [question, country] of [
+      ["How long can police hold someone in Ghana?", "Ghana"],
+      ["What notice must a Ugandan landlord give?", "Uganda"],
+      ["Can I register a company in Nairobi?", "Kenya"],
+      ["Quel est le droit applicable en Côte d’Ivoire ?", "Côte d'Ivoire"],
+    ]) {
+      const { text, scopes, prompts } = await turn(question);
+      assert.deepEqual(scopes, [], question);
+      assert.equal(prompts, 0, question);
+      assert.ok(text.includes(`about ${country}`) && text.includes("Nigeria and Rwanda only"), text);
+    }
+  });
+
+  it("searches each country named, and says which named one it did not", async () => {
+    assert.deepEqual((await turn("Compare bail in Nigeria and Rwanda")).scopes.map(String).sort(), ["ng", "rw"]);
+    assert.equal(scopeNote("Compare bail in Nigeria and Rwanda", SITE), "");
+    const mixed = await turn("Can a Ghanaian open a company in Nigeria?");
+    assert.deepEqual(mixed.scopes, [["ng"]]);
+    assert.match(mixed.text, /searched the laws of Nigeria only, not Ghana\./);
+  });
+
+  it("says whose law it searched when the question names no country", async () => {
+    const { text, scopes } = await turn("How long can the police hold someone?");
+    assert.deepEqual(scopes, [["ng"]]);
+    assert.match(text, /searched the laws of Nigeria\. For Rwanda, name the country/);
+  });
+
+  it("tells apart countries whose names share words", () => {
+    const named = (q) => countriesNamed(q).sort();
+    assert.deepEqual(named("the Niger Delta and Benin City"), ["ng"]);
+    assert.deepEqual(named("Niger"), ["ne"]);
+    assert.deepEqual(named("South Sudan"), ["ss"]);
+    assert.deepEqual(named("Guinea-Bissau and Equatorial Guinea"), ["gq", "gw"]);
+    assert.deepEqual(named("Democratic Republic of the Congo"), ["cd"]);
+    assert.deepEqual(named("Can my landlord evict me? Is bail a right?"), []);
+    assert.deepEqual(named("anomaly, Malice, chador"), []);
+  });
+
+  it("a site that lists another country searches it", () => {
+    assert.deepEqual(countriesForQuestion("bail in Ghana", ["ng", "gh"]), ["gh"]);
+    assert.equal(scopeNote("bail in Ghana", ["ng", "gh"]), "");
+    assert.equal(scopeNote("bail in Ghana", []), "");
   });
 });

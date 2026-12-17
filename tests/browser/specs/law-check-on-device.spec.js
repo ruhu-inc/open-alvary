@@ -97,6 +97,18 @@ async function ask(page, question) {
 }
 
 test.describe("Ask AI with Gemini Nano on this computer", () => {
+  test("a question about a country Ask AI does not search gets no other country's law", async ({ page }) => {
+    await installFakeNano(page);
+    await stubSearch(page);
+    await page.goto("/agents/#ask");
+    await expect(page.locator("#provider-pill-label")).toHaveText("Gemini Nano · on this computer");
+    await ask(page, "How long can the police hold someone in Ghana?");
+    await expect(page.locator(".lc-msg-ai .lc-ai-text")).toContainText("did not look for an answer about Ghana");
+    await expect(bands(page)).toHaveCount(0);
+    expect(await page.evaluate(() => globalThis.__searchScopes || [])).toEqual([]);
+    expect(page.outside).toEqual([]);
+  });
+
   test("with no key, Ask AI uses the on-device model and every quotation gets a receipt @smoke", async ({ page }) => {
     await installFakeNano(page);
     await stubSearch(page);

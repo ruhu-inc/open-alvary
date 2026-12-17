@@ -6,7 +6,8 @@
 // checked against the published text.
 //
 //   1. Find: the site's MCP search tool, with no model, returns candidate sections and their words
-//      for each country. If they do not answer the question, the model turns it into the words a
+//      for each country the question names. One that names only countries the site does not search
+//      stops here and says so. If they do not answer the question, the model turns it into the words a
 //      law would use and the search runs once more.
 //   2. Explain: the on-device model writes a short plain answer from those sections only,
 //      with the section number and exact words of each quotation, as JSON.
@@ -261,15 +262,86 @@ export async function callWithRetry(call, { onWait, wait = sleep, random = Math.
   }
 }
 
-// Which countries to search: those the question names, or else the first the site lists. One search
-// per country keeps each question within Open Alvary's limits for one connection.
-const COUNTRY_WORDS = {
-  ng: /\b(nigeria|nigerian|lagos|abuja|kano|ibadan|port harcourt)\b/i,
-  rw: /\b(rwanda|rwandan|kigali)\b/i,
+// The countries a question can name: each one's words, by jurisdiction. The site searches only those it
+// lists; the rest are known so that a question about Ghana is never answered with Nigeria's law.
+const AFRICA = {
+  ng: ["Nigeria", "nigerians?|lagos|abuja|kano|ibadan|port harcourt|benin city|niger (?:delta|state)"],
+  rw: ["Rwanda", "rwandans?|rwandese|kigali"],
+  gh: ["Ghana", "ghanaians?|accra|kumasi"],
+  ke: ["Kenya", "kenyans?|nairobi|mombasa"],
+  za: ["South Africa", "south africans?|johannesburg|cape town|pretoria|durban"],
+  ug: ["Uganda", "ugandans?|kampala"],
+  tz: ["Tanzania", "tanzanians?|dar es salaam|zanzibar"],
+  dz: ["Algeria", "algerians?"], ao: ["Angola", "angolans?"],
+  bj: ["Benin", "beninese|cotonou"], bw: ["Botswana", "gaborone"],
+  bf: ["Burkina Faso", "burkinab[eè]|ouagadougou"], bi: ["Burundi", "burundians?|bujumbura"],
+  cv: ["Cabo Verde", "cape verde"], cm: ["Cameroon", "cameroonians?|yaound[eé]|douala"],
+  cf: ["the Central African Republic", "central african republic|bangui"], td: ["Chad", "chadians?"],
+  km: ["Comoros", "comorians?"], cg: ["Congo", "congolese|brazzaville"],
+  cd: ["the Democratic Republic of the Congo", "democratic republic of (?:the )?congo|DRC|kinshasa"],
+  ci: ["Côte d'Ivoire", "c[oô]te d['’]ivoire|ivory coast|ivorians?|abidjan"],
+  dj: ["Djibouti", "djiboutians?"], eg: ["Egypt", "egyptians?|cairo"],
+  gq: ["Equatorial Guinea", "malabo"], er: ["Eritrea", "eritreans?|asmara"],
+  sz: ["Eswatini", "swaziland"], et: ["Ethiopia", "ethiopians?|addis ababa"],
+  ga: ["Gabon", "gabonese|libreville"], gm: ["The Gambia", "gambia|gambians?|banjul"],
+  gn: ["Guinea", "conakry"], gw: ["Guinea-Bissau", "guinea[- ]bissau"],
+  ls: ["Lesotho", "maseru"], lr: ["Liberia", "liberians?|monrovia"],
+  ly: ["Libya", "libyans?"], mg: ["Madagascar", "malagasy|antananarivo"],
+  mw: ["Malawi", "malawians?|lilongwe"], ml: ["Mali", "malians?|bamako"],
+  mr: ["Mauritania", "mauritanians?|nouakchott"], mu: ["Mauritius", "mauritians?"],
+  ma: ["Morocco", "moroccans?|rabat"], mz: ["Mozambique", "mozambicans?|maputo"],
+  na: ["Namibia", "namibians?|windhoek"], ne: ["Niger", "nigeriens?|niamey"],
+  st: ["São Tomé and Príncipe", "s[aã]o tom[eé]"], sn: ["Senegal", "senegalese|dakar"],
+  sc: ["Seychelles", "seychellois"], sl: ["Sierra Leone", "sierra leoneans?|freetown"],
+  so: ["Somalia", "somalis?|mogadishu"], ss: ["South Sudan", "south sudanese|juba"],
+  sd: ["Sudan", "sudanese|khartoum"], tg: ["Togo", "togolese|lom[eé]"],
+  tn: ["Tunisia", "tunisians?|tunis"], zm: ["Zambia", "zambians?|lusaka"],
+  zw: ["Zimbabwe", "zimbabweans?|harare"],
 };
+// Longest words first, so "South Sudan" is not Sudan, "Niger Delta" not Niger, "Benin City" not Benin.
+const NAMED = Object.entries(AFRICA)
+  .flatMap(([id, [name, words]]) => [name, ...words.split(/\|(?![^(]*\))/)].map((word) => [id, word]))
+  .sort((a, b) => b[1].length - a[1].length)
+  .map(([id, word]) => [id, new RegExp(`(?<![\\p{L}\\p{N}])${word}(?![\\p{L}\\p{N}])`, "giu")]);
+
+export function countriesNamed(question) {
+  let rest = String(question || "");
+  const named = new Set();
+  for (const [id, words] of NAMED) {
+    rest = rest.replace(words, () => {
+      named.add(id);
+      return " · ";
+    });
+  }
+  return [...named];
+}
+
+// Which countries to search: those the question names and the site lists, or else, where it names none
+// at all, the first listed. None where it names only countries the site does not list. One search per
+// country keeps each question within Open Alvary's limits for one connection.
 export function countriesForQuestion(question, jurisdictions) {
-  const named = jurisdictions.filter((j) => COUNTRY_WORDS[j]?.test(question));
-  return named.length ? named : jurisdictions.slice(0, 1);
+  const named = countriesNamed(question);
+  return named.length ? jurisdictions.filter((j) => named.includes(j)) : jurisdictions.slice(0, 1);
+}
+
+const countryNames = (ids, join) => {
+  const names = ids.map((id) => AFRICA[id]?.[0] || id.toUpperCase());
+  return names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} ${join} ${names.at(-1)}`;
+};
+
+// What the visitor is told of the countries searched: nothing where the question named them all.
+export function scopeNote(question, jurisdictions) {
+  if (!jurisdictions.length) return "";
+  const named = countriesNamed(question);
+  const searched = countriesForQuestion(question, jurisdictions);
+  const missing = named.filter((id) => !jurisdictions.includes(id));
+  if (!searched.length) {
+    return `Ask AI can search the laws of ${countryNames(jurisdictions, "and")} only, so it did not look for an answer about ${countryNames(missing, "or")}. Other countries' laws may be in the catalogue: try Explore.`;
+  }
+  if (missing.length) return `This searched the laws of ${countryNames(searched, "and")} only, not ${countryNames(missing, "or")}.`;
+  const others = jurisdictions.filter((id) => !searched.includes(id));
+  if (named.length || !others.length) return "";
+  return `This searched the laws of ${countryNames(searched, "and")}. For ${countryNames(others, "or")}, name the country in your question.`;
 }
 
 const FOUND = new Set(["exact", "normalised", "with_omissions"]);
@@ -406,7 +478,10 @@ export async function runDeviceTurn({ mcp, model, question, parentSpan, onStatus
       notify?.(name, line);
     },
   }));
+  const note = scopeNote(question, jurisdictions);
   const scopes = jurisdictions.length ? countriesForQuestion(question, jurisdictions).map((j) => [j]) : [null];
+  // Only countries the site does not search: say so, with no search and no model.
+  if (!scopes.length) return { text: note, sections: [], answer: null, checked: [] };
   const search = async (query) => {
     const lists = [];
     for (const scope of scopes) {
@@ -468,5 +543,6 @@ export async function runDeviceTurn({ mcp, model, question, parentSpan, onStatus
   // Nothing the model says about the law is shown unless a quotation of it was checked.
   if (answer && !answer.covered) answer = { ...answer, answer: NOT_ANSWERED, quotes: [] };
   else if (answer) answer = { ...answer, answer: tidyAnswer(answer.answer) };
-  return { text: replyText({ answer, checked, where }), sections, answer, checked };
+  const text = replyText({ answer, checked, where });
+  return { text: note ? `${text}\n\n${note}` : text, sections, answer, checked };
 }
