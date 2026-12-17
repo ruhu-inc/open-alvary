@@ -206,8 +206,8 @@ OPERATIONS: dict[str, dict] = {
         "description": "What later laws did to the record's words, newest first, a page at a time: the "
         "parts they substituted, repealed, amended in their words or renumbered, and the parts they "
         "inserted, each with the amending law and provision, the dates, and whether each published text of "
-        "the record includes it. A changed part stays in force (Check cited parts says whether it applies); "
-        "its published words may not be current. Only changes a reviewer has checked against the official "
+        "the record includes it. A repealed part may no longer be in force, and the published words of any "
+        "other changed part may not be current: Check cited parts says whether a part applies. Only changes a reviewer has checked against the official "
         "text: none listed does not prove the law was never amended.",
         "parameters": {
             "source_id": "The record's ID.",
@@ -1034,8 +1034,8 @@ FIELDS: dict[str, dict[str, str]] = {
     "EvidenceUnit": {
         "unapplied_changes": "Later changes to these words that this text may not include, newest first, at most "
         "five: a part a later law substituted, repealed, amended in its words or renumbered, or a part inserted "
-        "next to it. The part stays in force as `currentness` says; its words may not be current. Absent when "
-        "none is recorded. Every change: Get a record's changes.",
+        "next to it. A repealed part may no longer be in force, and the words of any other changed part may not be "
+        "current: Check cited parts says whether a part applies. Absent when none is recorded. Every change: Get a record's changes.",
         "unapplied_changes_total": "How many such changes there are in all, when there are any.",
         "anchor_id": "The part: `/anchors/{anchor_id}` gives it whole; quote it with this ID.",
         "source_id": "The record.",
@@ -1347,8 +1347,8 @@ FIELDS: dict[str, dict[str, str]] = {
     "CheckResult": {
         "unapplied_changes": "Later changes to these words that this text may not include, newest first, at most "
         "five: a part a later law substituted, repealed, amended in its words or renumbered, or a part inserted "
-        "next to it. The part stays in force as `currentness` says; its words may not be current. Absent when "
-        "none is recorded. Every change: Get a record's changes.",
+        "next to it. A repealed part may no longer be in force, and the words of any other changed part may not be "
+        "current: Check cited parts says whether a part applies. Absent when none is recorded. Every change: Get a record's changes.",
         "unapplied_changes_total": "How many such changes there are in all, when there are any.",
         "index": "The item's position in the request, from 0.",
         "result": "`unchanged`; `newer_version` (a later text of the same edition exists); `span_mismatch` "
@@ -1480,8 +1480,8 @@ FIELDS: dict[str, dict[str, str]] = {
     "AnchorView": {
         "unapplied_changes": "Later changes to these words that this text may not include, newest first, at most "
         "five: a part a later law substituted, repealed, amended in its words or renumbered, or a part inserted "
-        "next to it. The part stays in force as `currentness` says; its words may not be current. Absent when "
-        "none is recorded. Every change: Get a record's changes.",
+        "next to it. A repealed part may no longer be in force, and the words of any other changed part may not be "
+        "current: Check cited parts says whether a part applies. Absent when none is recorded. Every change: Get a record's changes.",
         "unapplied_changes_total": "How many such changes there are in all, when there are any.",
         "warnings": "What to know before relying on these words, such as a later change this text may not include.",
         "anchor_id": "The part's ID.",

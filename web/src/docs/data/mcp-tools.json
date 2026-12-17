@@ -2762,7 +2762,7 @@
   {
     "name": "get_legal_changes",
     "title": "Get a source's changes",
-    "description": "What later laws did to a source's words, newest first: the parts they substituted, repealed, amended in their words or renumbered, and parts they inserted, with the amending law and provision, the date, and whether each published text of the source includes the change. A changed part stays in force (check_currentness); its published words may not be current. With locator, only the changes that reach that part. Only changes a reviewer has checked; none listed does not prove a law was never amended. A page at a time.",
+    "description": "What later laws did to a source's words, newest first: the parts they substituted, repealed, amended in their words or renumbered, and parts they inserted, with the amending law and provision, the date, and whether each published text of the source includes the change. A repealed part may no longer be in force, and the published words of any other changed part may not be current: check_currentness says whether a part applies. With locator, only the changes that reach that part. Only changes a reviewer has checked; none listed does not prove a law was never amended. A page at a time.",
     "inputSchema": {
       "type": "object",
       "properties": {

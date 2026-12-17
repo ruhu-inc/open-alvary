@@ -114,7 +114,7 @@ Each change says what was done (`effect`), to which parts (`affected`), by which
 
 A change reaches the part it names, the parts inside it and the parts that hold it: a change to s. 5(2) is reported when you read s. 5. A section inserted after s. 41 is reported when you read s. 41. A text recorded as including a change isn't reported for it, except when you ask about a date before the change took effect.
 
-> Note: A changed part is still in force: `currentness` says whether a part applies, and changes to its words never alter it. When `unapplied_changes` is present, don't present the words as the current law: read the amending provision, and tell your users.
+> Note: A repealed part may no longer be in force, and the words of any other changed part may not be current. [Check cited parts](/docs/api/check-currentness) says whether a part applies, in `currentness`. When `unapplied_changes` is present, don't present the words as the current law: read the amending provision, and tell your users.
 
 ## Case law: citations and treatment
 

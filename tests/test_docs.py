@@ -157,6 +157,18 @@ def test_mcp_tools_json_matches_api_mcp():
     assert (DOCS / "data" / "mcp-tools.json").read_text() == documents()["mcp-tools.json"]
 
 
+def test_no_description_says_a_changed_part_stays_in_force():
+    """A repeal is a change too: what the API, the AI tools and these pages say of changed parts must not
+    claim they stay in force (the record page was corrected in 2b4c2e80)."""
+    from scripts.docs_reference import documents
+
+    said = [documents()["openapi.json"], documents()["mcp-tools.json"], *CONTENT.values()]
+    for text in said:
+        assert not re.search(r"changed part (?:stays|is still) in force|part stays in force", text)
+    changes = next(t for t in TOOLS if t["name"] == "get_legal_changes")["description"]
+    assert "A repealed part may no longer be in force" in changes and "check_currentness" in changes
+
+
 def test_ai_tools_doc_links_and_host_include():
     ai_tools = CONTENT["ai-tools"]
     assert "{{ai-hosts}}" in ai_tools
