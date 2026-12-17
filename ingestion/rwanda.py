@@ -2193,6 +2193,91 @@ def read_scans(
     return {"pages_read": pages_read, "failed": failed, "left": len(queue), "stopped": stop}
 
 
+def read_listed(
+    store, kind: str, files: list[dict], max_pages: int, log=print, reader=None, group_size: int = 25
+) -> dict:
+    """The pages a work list names, and no others, read by one of the services and added to each file's
+    stored reading (readings/rw/<ocr|docai>/<sha256>.json, its pages by number). read_scans reads whole
+    files, skips a file already read in part, and takes a page for a scan only where pictures cover most
+    of it: 507 pages with words were left unread so (the list of 2026-12-17). A page already stored is
+    never read again or replaced; a stored reading that cannot be read fails its file. Each group of
+    pages is saved before the next is read, so a run again resumes; no group is sent that would take the
+    pages past `max_pages`."""
+    import tempfile
+    from io import BytesIO
+
+    import google.api_core.exceptions
+    from pypdf import PdfReader, PdfWriter
+
+    from ingestion import readers
+
+    if reader is None:
+        reader = readers.DocAIReader() if kind == "layout" else readers.DocOCRReader()
+        reader.preflight()
+    stopping = (
+        google.api_core.exceptions.PermissionDenied,
+        google.api_core.exceptions.Unauthenticated,
+        google.api_core.exceptions.Forbidden,
+    )
+    folder = {"layout": "docai", "ocr": "ocr"}[kind]
+    sent = read = 0
+    failed, stop = [], None
+    for item in files:
+        sha = item["sha256"]
+        name = f"readings/{COUNTRY}/{folder}/{sha}.json"
+        try:
+            kept = (
+                json.loads(store.get(name))
+                if store.exists(name)
+                else {"sha256": sha, "reader": kind, "version": reader.version(), "pages": {}}
+            )
+            if not isinstance(kept["pages"], dict):
+                raise ValueError("a stored reading of another form")
+            left = [n for n in item["pages"] if str(n) not in kept["pages"]]
+            if not left:
+                continue
+            source = PdfReader(BytesIO(store.get(corpus_store.source_name(COUNTRY, item["source"], sha))))
+            if not 1 <= min(left) <= max(left) <= len(source.pages):
+                raise ValueError(f"a listed page is not in the file's {len(source.pages)}")
+            for at in range(0, len(left), group_size):
+                group = left[at : at + group_size]
+                if sent + len(group) > max_pages:
+                    stop = f"stopped at the approved budget of {max_pages} pages"
+                    break
+                sent += len(group)
+                with tempfile.TemporaryDirectory() as scratch:
+                    writer = PdfWriter()
+                    for number in group:
+                        writer.add_page(source.pages[number - 1])
+                    part = Path(scratch) / "pages.pdf"
+                    with part.open("wb") as out:
+                        writer.write(out)
+                    reading = reader.read(part)
+                pages = {
+                    str(number): {k: v for k, v in page.items() if k != "page"}
+                    for number, page in zip(group, reading.pages, strict=True)
+                }
+                run = {"pages": group, "read_at": stamp(now()), "version": reader.version()}
+                if (getattr(reading, "raw", None) or {}).get("layout"):
+                    run["layout"] = reading.raw["layout"]
+                kept["pages"].update(pages)
+                kept["runs"] = [*kept.get("runs", []), run]
+                kept.setdefault("read_at", run["read_at"])
+                body = json.dumps(kept, ensure_ascii=False).encode()
+                store.put(name, body, "application/json", replace=True)
+                read += len(group)
+                log(f"{sha[:12]}: {len(group)} listed pages read by {kind} ({read} in all)")
+        except stopping as error:
+            stop = f"stopped: Document AI refused ({type(error).__name__}: {str(error)[:200]})"
+        except Exception as error:  # noqa: BLE001 - one file's failure is noted; what it read is kept
+            failed.append({"sha256": sha, "error": f"{type(error).__name__}: {str(error)[:300]}"})
+            log(f"{sha[:12]}: failed ({failed[-1]['error']})")
+        if stop:
+            log(stop)
+            break
+    return {"pages_read": read, "pages_sent": sent, "failed": failed, "stopped": stop}
+
+
 def survey_file(pdf: Path) -> dict:
     """What one file holds, measured as the pipeline would read it (free: no OCR service)."""
     from pypdf import PdfReader
