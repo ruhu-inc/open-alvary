@@ -62,3 +62,41 @@ def test_ordinary_text_with_a_number_at_a_line_end_is_not_a_table():
             100 + 12 * k, (60, "The"), (90, "fine"), (120, "is"), (140, "not"), (170, "less"), (200, "than")
         )
     assert aligned_tables.page_table(words, 612) is None
+
+
+def lines_of_text(*texts, left=60.0, right=550.0):
+    """Lines of running text set flush to both margins, 12 pt apart, as a Gazette's column is."""
+    words = []
+    for k, text in enumerate(texts):
+        tokens = text.split()
+        gap = (right - left - sum(5.0 * len(t) for t in tokens)) / (len(tokens) - 1)
+        x = left
+        for token in tokens:
+            width = 5.0 * len(token)
+            words.append(
+                {"xmin": x, "xmax": x + width, "ymin": 100 + 12 * k, "ymax": 109 + 12 * k, "text": token}
+            )
+            x += width + gap
+    return words
+
+
+# Invented, set as the older laws set their articles: some lines happen to end in a figure.
+LAW_TEXT = (
+    "The territory of the Republic is divided into ten provinces covering 4.385",
+    "square kilometres, each with a prefect appointed by the President, who",
+    "shall hold office for the term provided by the law of 12 March of 1.962",
+    "and may be removed for the causes given there. The council of each of them",
+    "meets four times a year and its members are elected by the people in 14.300",
+    "places of vote set out in the annex, the list of which is closed on the",
+    "first day of the month before the vote. No member may hold two of those",
+    "offices named above at once, and none is paid for the sittings held.",
+    "The council may be dissolved by a decree given in the council of ministers",
+    "where a third of its members ask for it, which are for the first one 1.200",
+)
+
+
+def test_amounts_line_up_in_a_table_and_not_in_lines_of_text_that_end_in_figures():
+    assert aligned_tables.lined_up(aligned_tables.page_table(budget_page(ROWS), 612))
+    text = aligned_tables.page_table(lines_of_text(*LAW_TEXT), 612)
+    assert text is not None  # four lines end in a figure: page_table takes the page for a table
+    assert not aligned_tables.lined_up(text)

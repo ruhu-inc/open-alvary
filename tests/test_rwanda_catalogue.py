@@ -1570,3 +1570,103 @@ def test_an_issue_that_is_one_unnumbered_text_is_prepared_whole_with_its_title_p
     (document,) = collection.manifest()["documents"]
     assert document["id"] == "rw-guideline-public-private-partnership-2018-en"
     assert document["type"] == "guideline" and document["pages"] == [1, 2]
+
+
+def test_no_page_with_words_leaves_an_issue_unseen(tmp_path, monkeypatch):
+    """A law of four pages: page 2 is text four of whose lines end in a figure, which was taken for a table
+    holding the whole page, and reached no document; page 3 is set sideways, which the layout cannot read."""
+    import json
+
+    from pypdf import PdfWriter
+    from test_aligned_tables import LAW_TEXT, lines_of_text
+
+    from ingestion import gazette_layout, rw_gazette
+
+    monkeypatch.setattr(rwanda, "STAGING", tmp_path)
+    monkeypatch.setattr(rwanda, "rlrc_index", lambda: ({}, None))
+
+    def page(*texts):
+        words = []
+        for k, text in enumerate(texts):
+            x = 60.0
+            for token in text.split():
+                width = 5.0 * len(token)
+                words.append(
+                    {"xmin": x, "xmax": x + width, "ymin": 90 + 24 * k, "ymax": 99 + 24 * k, "text": token}
+                )
+                x += width + 4
+        return {"width": 612.0, "height": 800.0, "words": words}
+
+    sideways = [
+        {"xmin": x, "xmax": x + 10, "ymin": 100 + 60 * k, "ymax": 150 + 60 * k, "text": token}
+        for x, text in (
+            (100.0, "Seen and sealed with the Seal"),
+            (200.0, "The Minister of Justice"),
+            (500, "3"),
+        )
+        for k, token in enumerate(text.split())
+    ]
+    pages = [
+        page(
+            "LAW N° 5/1999 OF 12/03/1999 ON THE PROVINCES OF THE REPUBLIC",
+            "Article 1: Purpose of this Law",
+            "This Law governs the provinces of the Republic and the councils of the people.",
+            "Article 2: The provinces",
+        ),
+        {"width": 612.0, "height": 800.0, "words": lines_of_text(*LAW_TEXT)},
+        {"width": 612.0, "height": 800.0, "words": sideways},
+        page("Article 3: Commencement", "This Law shall come into force on the day of its publication."),
+    ]
+    sha = "cd" * 32
+    folder = tmp_path / "sources" / "rlrc-laws"
+    folder.mkdir(parents=True)
+    writer = PdfWriter()
+    for _ in pages:
+        writer.add_blank_page(612, 800)
+    writer.write(folder / f"{sha}.pdf")
+    (folder / f"{sha}.json").write_text(json.dumps({"retrieved_at": "2026-12-17T00:00:00Z", "bytes": 1}))
+    monkeypatch.setattr(gazette_layout, "text_layer", lambda pdf: [dict(p) for p in pages])
+    item = "rlrc-laws:https://www.rlrc.gov.rw/x/law-5-1999.pdf"
+    ledger = Ledger(tmp_path / "sync-ledger.json")
+    ledger.data["items"][item] = {
+        "source": "rlrc-laws",
+        "url": "https://www.rlrc.gov.rw/x/law-5-1999.pdf",
+        "listed": {"name": "Law 5/1999.pdf"},
+        "sha256": sha,
+    }
+    ledger.save()
+
+    class Store:
+        objects = {}
+
+        def exists(self, name):
+            return name in self.objects
+
+        def get(self, name):
+            return self.objects[name]
+
+        def get_optional(self, name):
+            return self.objects.get(name)
+
+        def put(self, name, data, content_type, replace=False):
+            self.objects[name] = data
+
+        def list(self, prefix):
+            return sorted(n for n in self.objects if n.startswith(prefix))
+
+    store, said = Store(), []
+    collection = rwanda.BucketCollection(store)
+    rwanda.prepare_selection({"items": [item]}, log=said.append, collection=collection, store=store)
+    index = json.loads(store.objects[f"collections/rw/issues/{sha}.json"])
+    assert index["pipeline"] == rw_gazette.PIPELINE
+    (document,) = index["documents"]
+    reading = json.loads(store.objects[f"collections/rw/files/{sha}/{document['id']}.reading.json"])
+    text = {p["page"]: p["text"] for p in reading["pages"]}
+    assert "ten provinces covering 4.385 square kilometres" in " ".join(text[2].split())
+    assert 3 not in text  # still lost, and said so wherever someone would look
+    assert [(p["page"], p["reason"]) for p in index["left_out"]] == [(3, "lost_in_layout")]
+    assert "Pages in no document (lost_in_layout): 3" in said
+    flags = [(p["page"], f["kind"]) for p in reading["pages"] for f in p["flags"] if f["severity"] == "high"]
+    assert flags == [(2, "page_lost")]
+    manifest = json.loads(store.objects["collections/rw/manifest.json"])
+    assert manifest["left_out"] == {"lost_in_layout": {sha: [3]}}

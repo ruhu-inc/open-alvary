@@ -147,3 +147,51 @@ def test_a_file_whose_words_are_small_pictures_is_a_scan_on_every_page(tmp_path,
     name = hashlib.sha256(path.read_bytes()).hexdigest()
     monkeypatch.setattr(ruled_tables, "WORDS_AS_PICTURES", {name})
     assert ruled_tables.image_pages(path) == {1, 2}
+
+
+def a_file(tmp_path, *contents, size=(600, 800)):
+    """A PDF of one page per content stream."""
+    writer = PdfWriter()
+    for content in contents:
+        page = writer.add_blank_page(*size)
+        stream = DecodedStreamObject()
+        stream.set_data(content.encode())
+        page[NameObject("/Contents")] = writer._add_object(stream)
+    path = tmp_path / "file.pdf"
+    with open(path, "wb") as handle:
+        writer.write(handle)
+    return path
+
+
+def printed(*texts, y=60):
+    words = []
+    for k, text in enumerate(texts):
+        x = 60
+        for token in text.split():
+            words.append(word(token, x, y + 14 * k))
+            x += 5 * len(token) + 4
+    return {"width": 600.0, "height": 800.0, "words": words}
+
+
+def test_a_frame_round_a_whole_page_is_not_a_table_and_a_note_in_a_box_still_is(tmp_path):
+    # A constitution printed with a border round each page, its right side drawn twice: a row of two cells,
+    # one of them holding all the page's words.
+    sides = [f"{x} 40 0.5 720 re f" for x in (40, 552, 560)]
+    frame = " ".join(["40 40 520 0.5 re f", "40 760 520 0.5 re f", *sides])
+    text = ["Article 7 The Assembly meets once a year", "Article 8 The Bureau has a President"]
+    page = printed(*text)
+    found = ruled_tables.page_tables(PdfReader(a_file(tmp_path, frame)).pages[0], page["words"], 800)
+    assert len(found) == 1 and len(found[0]["words"]) == len(page["words"])  # the frame reads as a table
+    assert ruled_tables.document_tables(a_file(tmp_path, frame), [page], [1]) == {}
+    # The same frame on a page with text outside it stays as it was: nothing is lost there.
+    with_text = {**page, "words": page["words"] + printed("The rest of the page, outside it", y=775)["words"]}
+    assert 1 in ruled_tables.document_tables(a_file(tmp_path, frame), [with_text], [1])
+
+
+def test_lines_of_text_holding_a_whole_page_are_not_a_table_and_a_real_table_is(tmp_path):
+    from test_aligned_tables import LAW_TEXT, ROWS, budget_page, lines_of_text
+
+    text = {"width": 612.0, "height": 800.0, "words": lines_of_text(*LAW_TEXT)}
+    assert ruled_tables.document_tables(a_file(tmp_path, ""), [text], [1]) == {}
+    budget = {"width": 612.0, "height": 800.0, "words": budget_page(ROWS)}
+    assert len(ruled_tables.document_tables(a_file(tmp_path, ""), [budget], [1])[1]) == 1

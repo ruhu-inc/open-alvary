@@ -149,4 +149,18 @@ def page_table(words: list[dict], width: float, code_columns: list[float] | None
         "body_rows": [[cell(t) for t in row] for row in table_rows],
         "words": [w for line in rows for w in line if id(w) in used],
         "columns": len(header),
+        "amount_columns": len(rights),
     }
+
+
+def lined_up(table: dict) -> bool:
+    """Whether the amounts of a page_table really stand in columns: at least half of its filled amount cells
+    hold an amount and nothing else. Where a page of text has four lines ending in a figure ("… 4.385", "Art.
+    56. (56)", "134%"), page_table reads all its lines from the first to the last as rows, the ends of the
+    other lines falling in the amount columns ("Republika.", "by the"). Measured on 2026-12-17 on the 72
+    Rwandan scanned pages such a table covered whole: 0 to 0.4 on the pages of law text, 0.5 to 1 on tables
+    and contents lists."""
+    count = table.get("amount_columns") or 0
+    cells = [cell["text"] for row in table["body_rows"] for cell in row[-count:]] if count else []
+    filled = [text for text in cells if text.strip()]
+    return bool(filled) and 2 * sum(bool(AMOUNT.match(text.strip())) for text in filled) >= len(filled)

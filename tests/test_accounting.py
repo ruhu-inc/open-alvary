@@ -167,3 +167,30 @@ def test_a_gazette_notice_is_counted_as_a_notice_not_a_loss():
     notices = [{"kind": "name_change", "language": "rw", "start": 2, "end": 4}]
     report = accounting.rwanda_issue([BODY, notice], {}, found, set(), page_count=2, notices=notices)
     assert report["lines"]["notice"] == 2 and "after_last_instrument" not in report["unplaced"]
+
+
+def test_a_page_whose_words_no_column_holds_is_lost_and_a_blank_or_running_header_page_is_not():
+    printed = [
+        {"words": [{"text": t} for t in text.split()]}
+        for text in ("Art. 54. Le Président est élu", "", "JO n° 5 12", "Law", "558 558 A .")
+    ]
+    split = [page(1, []), page(2, []), page(3, [column("fr")], furniture=["JO n° 5", "12"]), BODY]
+    split = [*split[:3], {**BODY, "page": 4}, page(5, [])]  # page 5: its own number and a speck
+    assert accounting.lost_pages(printed, split) == {1: 6}
+
+
+def test_a_lost_page_is_counted_with_the_pages_that_are_in_no_document():
+    lost = page(3, [])
+    found = [{"number": "x", "kind": "agreement", "versions": versions()}]
+    report = accounting.rwanda_issue([COVER, BODY, lost], {}, found, set(), page_count=3, lost={3: 212})
+    assert report["unplaced"]["lost_in_layout"]["pages"] == [3]
+    assert report["pages_unplaced"] == [1, 3] and report["pages_without_words"] == []
+    assert [(p["page"], p["reason"]) for p in report["pages_left_out"]] == [
+        (1, "no_language"),
+        (3, "lost_in_layout"),
+    ]
+    assert report["pages_left_out"][1]["words"] == 212
+    assert report["pages_left_out"][0]["text"].startswith("TREATY OF THE AFRICAN")
+    # A page a document holds in part is not one left out.
+    half = [{"number": "x", "kind": "law", "versions": {"en": {"start": 1, "end": 2, "pages": [2, 2]}}}]
+    assert accounting.rwanda_issue([BODY], {}, half, set(), page_count=1)["pages_left_out"] == []

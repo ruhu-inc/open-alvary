@@ -18,6 +18,7 @@ const KIND_LABEL = {
   title_from_listing: "no title in the text was recognised: the title is the source's file name; check it against the page",
   version_by_page: "this language's heading was not recognised: its text was found by the pages the other languages share; check where it begins and ends",
   version_cut_by_page: "this version ran on past its end: it was cut where the next text begins in the other languages; check its last page",
+  page_lost: "a page of this file has printed words that are in no document: read it in the official copy and add its text",
   unsure_words_dropped: "words the OCR was unsure of and the second reading did not see (often the other side of the sheet showing through) were left out",
   number_differs: "the number is printed differently in two places",
   reading_differs: "scanned page: Document AI read words differently from the OCR layer; Document AI's are shown",

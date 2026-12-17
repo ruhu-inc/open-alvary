@@ -22,6 +22,8 @@ The reasons a line can reach no document:
   language_without_version    a language printed in the file for which no version was made
   no_instrument_found         the file gave no instrument at all
   annex_without_instrument    Rwanda: an annex whose instrument was not found
+  lost_in_layout              Rwanda: a page with printed words that came out of the layout with none in any
+                              column (lost_pages), so no later step could see it
   not_in_any_document         Nigeria's PDFs: a page no instrument's pages include
   front_page                  the same, for page 1 (a Gazette's masthead and contents)
   dropped_within_page         words of a page that is in a document but did not reach it
@@ -34,6 +36,7 @@ import re
 from collections import Counter
 
 WORD = re.compile(r"[^\W_]+")
+PRINTED = re.compile(r"[^\W\d_]{2}")  # a word, not a figure or a speck: two letters running
 SAMPLES_PER_REASON = 3
 SAMPLE_CHARS = 160
 
@@ -72,6 +75,9 @@ class Ledger:
         self.unplaced: dict[str, dict] = {}
         self.placed_pages: set[int] = set()
         self.content_pages: set[int] = set()
+        # Each page's words that went nowhere, by reason, and the first of them printed there.
+        self.page_unplaced: dict[int, Counter] = {}
+        self.page_sample: dict[int, str] = {}
 
     def add(self, where: str, line, page: int | None, reason: str | None = None) -> None:
         n = count(line)
@@ -88,6 +94,7 @@ class Ledger:
             if page is not None:
                 entry["pages"].add(page)
             text = " ".join(texts(line)).strip()
+            self._on_page(page, reason, n, text)
             if text and len(entry["samples"]) < SAMPLES_PER_REASON:
                 entry["samples"].append({"page": page, "text": text[:SAMPLE_CHARS]})
 
@@ -101,8 +108,31 @@ class Ledger:
             entry["words"] += n
             if page is not None:
                 entry["pages"].add(page)
+            self._on_page(page, reason, n, sample)
             if sample and len(entry["samples"]) < SAMPLES_PER_REASON:
                 entry["samples"].append({"page": page, "text": sample[:SAMPLE_CHARS]})
+
+    def _on_page(self, page: int | None, reason: str | None, n: int, text: str | None) -> None:
+        if page is None or not n:
+            return
+        self.page_unplaced.setdefault(page, Counter())[reason] += n
+        if text:
+            self.page_sample.setdefault(page, text[:SAMPLE_CHARS])
+
+    def left_out(self) -> list[dict]:
+        """The pages none of whose words reached a document or an annex, each with its words that went
+        nowhere, the reason most of them did, and the first of them. A page that is all the Gazette's
+        notices is recorded as such, not here."""
+        return [
+            {
+                "page": page,
+                "reason": reasons.most_common(1)[0][0],
+                "words": sum(reasons.values()),
+                "text": self.page_sample.get(page, ""),
+            }
+            for page, reasons in sorted(self.page_unplaced.items())
+            if page not in self.placed_pages
+        ]
 
     def report(self, **more) -> dict:
         unplaced_pages = sorted(self.content_pages - self.placed_pages)
@@ -124,6 +154,24 @@ class Ledger:
 # --- Rwanda: the Gazette's and the RLRC's PDFs (ingestion.rwanda, ingestion.rw_gazette) ---------------
 
 
+def lost_pages(pages: list[dict], split: list[dict]) -> dict[int, int]:
+    """The pages the layout lost, each with its printed words: `pages` as read from the file (pdftotext's
+    words, or our OCR's), `split` the same pages in columns (rw_gazette.split_issue, correct_page). A page is
+    lost when words are printed on it outside its running headers and no column holds any. Found from the
+    two ends, whatever the reason, because a page without columns looks like a blank one to every later
+    step: before 2026-12-17 some 600 such pages of 84 files were in no document and in no report. A page of
+    figures and marks alone (its own number, specks read as letters) has no words to lose."""
+    lost = {}
+    for page, columns in zip(pages, split, strict=True):
+        if any(PRINTED.search(text) for text in texts(page["words"])) and not count(
+            [column["lines"] for column in columns["columns"]]
+        ):
+            left = count(page["words"]) - count(columns.get("furniture", []))
+            if left > 0:
+                lost[columns["page"]] = left
+    return lost
+
+
 def rwanda_issue(
     split: list[dict],
     roles: dict[int, int],
@@ -133,12 +181,13 @@ def rwanda_issue(
     languages: tuple[str, ...] = ("rw", "en", "fr"),
     notices: list[dict] | None = None,
     front_pages: set[int] | frozenset = frozenset(),
+    lost: dict[int, int] | None = None,
 ) -> dict:
     """One Rwandan file's account. `split` is its pages as rw_gazette.split_issue gives them (columns
     with their language and lines, furniture apart), `roles` its annex pages (rw_gazette.annex_pages),
     `found` its instruments with each language version's range in that language's stream
     (rw_gazette.streams, which leaves annex pages out), `written_annexes` the annexes that became
-    documents (those whose instrument was found)."""
+    documents (those whose instrument was found), `lost` the pages the layout lost (lost_pages)."""
     ledger = Ledger(page_count)
     # Each language's stream, position by position, as rw_gazette.streams builds it.
     position: dict[str, list[tuple[int, int, int]]] = {language: [] for language in languages}
@@ -198,8 +247,15 @@ def rwanda_issue(
                     ledger.add("notice", line, number)
                 else:
                     ledger.add("unplaced", line, number, why(key, column))
+    for number, n in (lost or {}).items():
+        ledger.content_pages.add(number)  # unseen by the lines above: no column holds any of it
+        ledger.add_words("unplaced", n, number, "lost_in_layout")
     without_words = [
-        p["page"] for p in split if not p.get("furniture") and not any(c["lines"] for c in p["columns"])
+        p["page"]
+        for p in split
+        if not p.get("furniture")
+        and not any(c["lines"] for c in p["columns"])
+        and p["page"] not in (lost or {})
     ]
     starts = [
         version["pages"][0]
@@ -208,6 +264,7 @@ def rwanda_issue(
         if version.get("pages")
     ]
     return ledger.report(
+        pages_left_out=ledger.left_out(),
         pages_without_words=without_words,
         instruments=len(found),
         first_document_page=min(starts) if starts else None,

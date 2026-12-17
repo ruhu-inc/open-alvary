@@ -3230,3 +3230,41 @@ def test_a_page_s_own_gutter_no_plainer_than_the_borrowed_one_leaves_the_borrowe
     own = RG._own_gutter(pages[1]["words"], pages[1]["height"])
     assert own[1] == own[2]((fitted[0][1] + fitted[1][0]) / 2) and own[0] != (fitted[0][1] + fitted[1][0]) / 2
     assert [(c["x0"], c["x1"]) for c in last["columns"]] == fitted
+
+
+def _table(words, *rows):
+    xs, ys = [w["xmin"] for w in words], [w["ymin"] for w in words]
+    cells = [[{"text": text, "row_span": 1, "col_span": 1} for text in row] for row in rows]
+    box = (min(xs), min(ys), max(w["xmax"] for w in words), max(w["ymax"] for w in words))
+    return {"header_rows": cells[:1], "body_rows": cells[1:], "words": words, "box": box}
+
+
+def test_a_page_held_whole_by_a_table_keeps_its_table_and_the_language_of_its_text():
+    # Before 2026-12-17 such a page had no column and its table reached no document. Its language is the text's
+    # unless its cells clearly say another: a budget names its programmes in both.
+    page = _two_columns(["Programme of the Ministry 12"], ["Gahunda ya Minisiteri 14"])
+    table = _table(
+        page["words"],
+        ["Gahunda ya Minisiteri ya Leta mu gihugu", "12"],
+        ["The fees of the Ministry and the State", "14"],
+    )
+    split = RG.split_page(page, 337, carried="en", tables=[table])
+    assert split["layout"] == "single"
+    assert [bool(line.get("table")) for line in split["columns"][0]["lines"]].count(True) == 1
+    assert split["columns"][0]["language"] == "en"
+    plain = _table(
+        page["words"], ["Article of the law", "12"], ["The fees of the Ministry and the State", "14"]
+    )
+    assert RG.split_page(page, 337, carried="fr", tables=[plain])["columns"][0]["language"] == "en"
+
+
+def test_a_lost_page_is_flagged_on_the_last_unit_before_it_in_each_document_it_belongs_to():
+    nodes = [{"page": 4, "text": "a"}, {"page": 6, "text": "b"}, {"page": 9, "text": "c"}]
+    RG.flag_lost_pages(nodes, [4, 9], {2: 80, 7: 91, 10: 40, 11: 12, 14: 5})
+    flagged = [[f["primary"] for f in n.get("flags", [])] for n in nodes]
+    assert flagged == [
+        [],
+        ["Page 7: 91 printed words are in no document"],
+        ["Page 10: 40 printed words are in no document", "Page 11: 12 printed words are in no document"],
+    ]
+    assert nodes[1]["flags"][0]["severity"] == "high" and nodes[1]["flags"][0]["kind"] == "page_lost"

@@ -261,7 +261,33 @@ def document_tables(pdf: Path, pages: list[dict], layouts: list[int]) -> dict[in
         table = aligned_tables.page_table(rest[number], width, columns.get(heading[0]) if heading else None)
         if table:
             found.setdefault(number, []).append(table)
+    for number, tables in list(found.items()):
+        if takes_whole_page(tables, pages[number - 1]):
+            found[number] = [t for t in tables if not _is_text(t)]
+            if not found[number]:
+                del found[number]
     return found
+
+
+def takes_whole_page(tables: list[dict], page: dict) -> bool:
+    """Whether tables hold all of a page's words, but for a mark or a page number too narrow to be a column."""
+    from ingestion import gazette_layout
+
+    inside = {id(w) for table in tables for w in table["words"]}
+    return not gazette_layout.columns({**page, "words": [w for w in page["words"] if id(w) not in inside]})
+
+
+def _is_text(table: dict) -> bool:
+    """Whether a "table" holding a whole page is the page's text: a frame drawn around it, all its words in
+    one cell (the African Civil Aviation Commission's constitution, each page in a double border), or lines
+    of text of which a few end in a figure (aligned_tables.lined_up). Read as a table, the text's articles
+    and its two languages side by side would be lost in the cells."""
+    from ingestion import aligned_tables
+
+    if "amount_columns" in table:
+        return not aligned_tables.lined_up(table)
+    cells = [cell for row in table["header_rows"] + table["body_rows"] for cell in row]
+    return sum(bool(cell["text"].strip()) for cell in cells) <= 1
 
 
 def image_coverage(page) -> float:

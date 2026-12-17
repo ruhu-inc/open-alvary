@@ -1025,7 +1025,12 @@ class LocalCollection:
         )
 
     def finish_issue(
-        self, sha: str, documents: list[dict], readings: dict | None = None, notices: list | None = None
+        self,
+        sha: str,
+        documents: list[dict],
+        readings: dict | None = None,
+        notices: list | None = None,
+        left_out: list | None = None,
     ) -> None:
         pass
 
@@ -1092,7 +1097,12 @@ class BucketCollection:
         )
 
     def finish_issue(
-        self, sha: str, documents: list[dict], readings: dict | None = None, notices: list | None = None
+        self,
+        sha: str,
+        documents: list[dict],
+        readings: dict | None = None,
+        notices: list | None = None,
+        left_out: list | None = None,
     ) -> None:
         light = []
         for document in documents:
@@ -1108,6 +1118,8 @@ class BucketCollection:
         index = {"pipeline": rw_gazette.PIPELINE, "readings": readings or {}, "documents": light}
         if notices:  # the Gazette's notices, recorded but not prepared for review (owner, 2026-10-29)
             index["notices"] = notices
+        if left_out:  # the file's pages that are in no document, and why (accounting.Ledger.left_out)
+            index["left_out"] = left_out
         self.store.put(
             f"{self.prefix}issues/{sha}.json",
             json.dumps(index, ensure_ascii=False).encode(),
@@ -1116,11 +1128,14 @@ class BucketCollection:
         )
 
     def save_manifest(self, manifest: dict) -> None:
-        documents, notices = [], []
+        documents, notices, left_out = [], [], {}
         for name in self.store.list(f"{self.prefix}issues/"):
             index = json.loads(self.store.get(name))
             documents += index["documents"] if isinstance(index, dict) else index  # older: a bare list
             notices += index.get("notices", []) if isinstance(index, dict) else []
+            for page in index.get("left_out", []) if isinstance(index, dict) else []:
+                sha = name.rsplit("/", 1)[-1].removesuffix(".json")
+                left_out.setdefault(page["reason"], {}).setdefault(sha, []).append(page["page"])
         documents, renamed = separate_instruments(documents)
         for document in documents:
             stored = renamed.get(document["id"])
@@ -1138,6 +1153,8 @@ class BucketCollection:
         chosen = id_ledger.apply(self.store, COUNTRY, self.prefix, one_per_id(documents), documents)
         manifest["documents"] = link_works(chosen)
         manifest["notices"] = notices
+        # Every page that is in no document, by reason and file; each file's index says how many words.
+        manifest["left_out"] = left_out
         self.store.put(
             f"{self.prefix}manifest.json",
             json.dumps(manifest, ensure_ascii=False).encode(),
@@ -1166,7 +1183,12 @@ class AuditCollection:
         pass
 
     def finish_issue(
-        self, sha: str, documents: list[dict], readings: dict | None = None, notices: list | None = None
+        self,
+        sha: str,
+        documents: list[dict],
+        readings: dict | None = None,
+        notices: list | None = None,
+        left_out: list | None = None,
     ) -> None:
         for report in self.reports:
             if report["sha"] == sha:
@@ -1276,6 +1298,7 @@ def prepare_selection(
         read_pages = {page["page"] for page in split if page.get("read_by") == "docai"}
         one_reading = (ocr_pages & scanned) - read_pages
         scanned = scanned - read_pages - ocr_pages
+        lost = accounting.lost_pages(words, split)
         roles = rw_gazette.annex_pages(split)
         cover_pages = {page["page"] for page in split if page["layout"] == "cover"}
         # A Gazette issue's front page (its masthead and contents, shared by its instruments) is the issue's
@@ -1419,6 +1442,7 @@ def prepare_selection(
                             },
                         }
                     )
+                rw_gazette.flag_lost_pages(nodes, entry["versions"][language]["pages"], lost)
             if entry.get("title_from_listing"):
                 for nodes in versions.values():
                     if nodes:
@@ -1588,6 +1612,7 @@ def prepare_selection(
                 for language, lines in annex["versions"].items():
                     doc_id = f"{work}-{language}"
                     nodes = rw_gazette.structure(lines, language, part="body")
+                    rw_gazette.flag_lost_pages(nodes, [annex["pages"][0], annex["pages"][-1]], lost)
                     if nodes:
                         nodes[0].setdefault("flags", []).append(
                             {
@@ -1631,6 +1656,7 @@ def prepare_selection(
             for language, lines in annex["versions"].items():
                 doc_id = f"{work}-{part}-{language}"
                 nodes = rw_gazette.structure(lines, language, part="body")
+                rw_gazette.flag_lost_pages(nodes, [annex["pages"][0], annex["pages"][-1]], lost)
                 reading = rw_gazette.reading(
                     nodes, furniture, sha, {"annex_of": work}, sizes, scanned, one_reading
                 )
@@ -1670,20 +1696,18 @@ def prepare_selection(
                     "pages": [annex["pages"][0], annex["pages"][-1]],
                 }
             )
-        if hasattr(collection, "account"):  # an audit (AuditCollection): where every line went
-            collection.account(
-                sha,
-                record,
-                accounting.rwanda_issue(
-                    split,
-                    roles,
-                    found,
-                    written_annexes,
-                    page_count=len(words),
-                    notices=issue_notices,
-                    front_pages=front_pages,
-                ),
-            )
+        account = accounting.rwanda_issue(  # where every line went
+            split,
+            roles,
+            found,
+            written_annexes,
+            page_count=len(words),
+            notices=issue_notices,
+            front_pages=front_pages,
+            lost=lost,
+        )
+        if hasattr(collection, "account"):  # an audit (AuditCollection)
+            collection.account(sha, record, account)
         collection.finish_issue(
             sha,
             [d for d in documents.values() if d.get("url") == record["url"]],
@@ -1699,10 +1723,16 @@ def prepare_selection(
                 }
                 for n in issue_notices
             ],
+            left_out=account["pages_left_out"],
         )
         if pdf.parent == Path(scratch.name):
             pdf.unlink(missing_ok=True)
         log(f"{record['listed']['name']}: {len(found)} instruments, {len(set(roles.values()))} annexes")
+        by_reason: dict[str, list[int]] = {}
+        for page in account["pages_left_out"]:
+            by_reason.setdefault(page["reason"], []).append(page["page"])
+        for reason, numbers in by_reason.items():
+            log(f"Pages in no document ({reason}): {', '.join(map(str, numbers))}")
     scratch.cleanup()
     manifest["documents"] = sorted(documents.values(), key=lambda d: d["id"])
     enclosed = enclosed_works(manifest["documents"])

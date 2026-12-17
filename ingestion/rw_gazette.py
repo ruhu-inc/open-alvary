@@ -91,7 +91,13 @@ from schema.jurisdictions import registry
 # within 60 pt (_own_gutter; 17 recovered pages had theirs further off, up to about 145 pt).
 # 2026-12-12.3 (fourth review): the leading-nought match joins Kinyarwanda's regulations with the
 # instructions or practice direction English and French name, as the same number already did (_kinds_agree).
-PIPELINE = "2026-12-12.3"
+# 2026-12-17.1: a page whose words are all in tables is one column of them, and a "table" holding a whole page
+# that is a frame round its text, or lines of text a few of which end in a figure, is read as text
+# (ruled_tables.document_tables). Such a page had no column, and its words reached no document: some 600 pages
+# of 84 files, 11 of them scanned pages of law text (Articles 54-56 of the 1973 constitution). A page whose
+# words the layout still loses is recorded with its file and flagged on the document it belongs to
+# (accounting.lost_pages, flag_lost_pages).
+PIPELINE = "2026-12-17.1"
 LANGUAGES = ("rw", "en", "fr")
 
 # Running headers and page numbers: printed on every page, not part of any instrument.
@@ -475,10 +481,16 @@ def split_page(
     `spans` gives the columns instead of measuring them (split_issue: the page before's)."""
     # Columns are measured without the tables' words: a table's amount columns are not languages.
     in_tables = {id(w) for table in tables or [] for w in table["words"]}
+    all_tables = False
     if spans is None:
         spans = gazette_layout.columns(
             {**page, "words": [w for w in page["words"] if id(w) not in in_tables]}
         )
+        if not spans and in_tables:
+            # Tables hold the whole page: it is one column, as wide as its words. Before 2026-12-17 such a
+            # page had no column, so its tables had nowhere to stand and no document held a word of it.
+            spans = [(min(w["xmin"] for w in page["words"]), max(w["xmax"] for w in page["words"]))]
+            all_tables = True
     furniture, columns = [], []
     three = len(spans) == 3
     # Each word to the column it lies in, or the nearest: a word alone at a column's edge (an
@@ -527,7 +539,7 @@ def split_page(
         kept.sort(key=lambda line: line["y0"])
         # A column's language from all its words, its tables' included: a page of figures with a
         # line or two of text is still in the language of its headings and item names.
-        language, _ = gazette_layout.language(
+        language, marks = gazette_layout.language(
             [line["text"] for line in kept]
             + [
                 cell["text"]
@@ -544,6 +556,10 @@ def split_page(
                 for cell in row
             ]
         )
+        if all_tables and marks.get(carried) and marks.get(language, 0) < 2 * marks[carried]:
+            # Names and headings printed in two languages in a table's cells: the table goes on in the text's
+            # language (Law 15/2009's budget, page 337: 25 Kinyarwanda marks to 24 English, inside the English).
+            language = carried
         columns.append(
             {"language": language or carried, "x0": round(x0, 1), "x1": round(x1, 1), "lines": kept}
         )
@@ -879,6 +895,27 @@ def split_issue(pages: list[dict], tables: dict[int, list[dict]] | None = None) 
     _fewer_columns(pages, out, tables or {}, carried_at)
     _two_languages(pages, out, tables or {}, carried_at)
     return out
+
+
+def flag_lost_pages(nodes: list[dict], pages: list[int], lost: dict[int, int]) -> None:
+    """Tells the reviewer of a document which of its pages' words the layout lost (accounting.lost_pages:
+    each page, its printed words): a page within the document's `pages`, or following on its last one, is
+    flagged on the last unit printed before it."""
+    if not nodes:
+        return
+    last = pages[1]
+    while last + 1 in lost:
+        last += 1
+    for number in sorted(lost):
+        if pages[0] <= number <= last:
+            before = [node for node in nodes if node["page"] <= number]
+            (before or nodes)[-1 if before else 0].setdefault("flags", []).append(
+                {
+                    "severity": "high",
+                    "kind": "page_lost",
+                    "primary": f"Page {number}: {lost[number]} printed words are in no document",
+                }
+            )
 
 
 def _rows(words: list[dict]) -> list[list[dict]]:
