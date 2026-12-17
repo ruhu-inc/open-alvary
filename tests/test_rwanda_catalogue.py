@@ -1559,7 +1559,8 @@ def test_an_issue_that_is_one_unnumbered_text_is_prepared_whole_with_its_title_p
 
     body = ["A widget is made by its maker and is kept in the register that the maker keeps for it."] * 4
     pages = lambda *a: [split_page(1, None, ["Widget Guidelines"]), split_page(2, "en", body)]  # noqa: E731
-    monkeypatch.setattr(rwanda.gazette_layout, "text_layer", lambda pdf: [])
+    layer = [{"words": [], "width": 595.0, "height": 842.0} for _ in range(2)]
+    monkeypatch.setattr(rwanda.gazette_layout, "text_layer", lambda pdf: layer)
     monkeypatch.setattr(rwanda.ruled_tables, "document_tables", lambda *a: {})
     monkeypatch.setattr(rwanda.ruled_tables, "image_pages", lambda pdf: set())
     monkeypatch.setattr(rwanda.rw_gazette, "split_issue", pages)
