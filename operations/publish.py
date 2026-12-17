@@ -1686,6 +1686,11 @@ def publish_texts(store, jurisdiction: str, texts: Texts, decision: dict, dry_ru
     rights = {r.source_id: r for r in corpus.rights}
     report = {"published": [], "unchanged": [], "skipped": dict(texts.skipped)}
     named = set()  # works whose note must say a text is back or new
+    # Two approved files of one law can hold the same words on other pages. Its words are published once,
+    # with the structure of either: told apart, each run would replace one by the other, for ever.
+    structures: dict[tuple, list] = {}
+    for item in texts.approved:
+        structures.setdefault(_same_words(item), []).append(_canonical_nodes(item.text))
     for item in texts.approved:
         if item.document_type not in decision["document_types"]:
             report["skipped"][item.document_id] = f"the text decision does not cover {item.document_type}s"
@@ -1715,7 +1720,8 @@ def publish_texts(store, jurisdiction: str, texts: Texts, decision: dict, dry_ru
                 for v in mine
                 if v.content_hash == item.text.text_sha256
                 and v.serialization_profile == item.text.profile_id
-                and _structure_of(corpus, v) == _canonical_nodes(item.text)
+                and not _restructured(mine, v)
+                and _structure_of(corpus, v) in structures[_same_words(item)]
             ),
             None,
         )
@@ -2280,27 +2286,71 @@ def _served(versions: list[SourceVersion]) -> SourceVersion | None:
 
 
 def _canonical_nodes(text) -> list[tuple]:
+    """The structure a text would be stored with (version_from): all an approval binds of it but an
+    opinion's judge, which no stored node holds."""
+    nodes = text.structure.nodes
+    locators = {n.locator for n in nodes}
     return [
-        (n.kind, n.locator, _kept(n.label), _kept(n.heading), n.start, n.end, n.cell_states or None)
-        for n in text.structure.nodes
+        (
+            n.kind,
+            n.locator,
+            _kept(n.label),
+            _kept(n.heading),
+            n.start,
+            n.end,
+            n.cell_states or None,
+            n.parent.locator if n.parent else None,
+            n.page_start,
+            n.page_end,
+            n.target if n.target in locators else None,  # one naming no part is stored as none
+        )
+        for n in nodes
     ]
 
 
 def _structure_of(corpus: Corpus, version: SourceVersion) -> list[tuple]:
+    """A stored version's structure, as _canonical_nodes gives a built one's. Compared without the parent,
+    the pages and what a contents entry points to, an approved correction to one of those alone was taken
+    for the text already published and never reached readers (review of 2026-12-17, finding 4.3)."""
     rows = [n for n in corpus.structure if n.version_id == version.id]
-    by_id = {n.id: n for n in rows}
+    locator = {n.id: n.locator for n in rows}
+    children: dict[str | None, list] = {}
+    for n in sorted(rows, key=lambda n: n.order):
+        children.setdefault(n.parent_id if n.parent_id in locator else None, []).append(n)
 
     def depth_first(node):
         yield node
-        for child in sorted((n for n in rows if n.parent_id == node.id), key=lambda n: n.order):
+        for child in children.get(node.id, []):
             yield from depth_first(child)
 
-    roots = [n for n in rows if n.parent_id not in by_id]
-    ordered = [n for root in sorted(roots, key=lambda n: n.order) for n in depth_first(root)]
     return [
-        (n.kind, n.locator, _kept(n.label), _kept(n.heading), n.start_byte, n.end_byte, n.cell_states or None)
-        for n in ordered
+        (
+            n.kind,
+            n.locator,
+            _kept(n.label),
+            _kept(n.heading),
+            n.start_byte,
+            n.end_byte,
+            n.cell_states or None,
+            locator.get(n.parent_id),
+            n.page,
+            n.page_end,
+            locator.get(n.target_node_id),
+        )
+        for root in children.get(None, [])
+        for n in depth_first(root)
     ]
+
+
+def _same_words(item: ApprovedText) -> tuple:
+    """What approved texts that are published as one version share: the law's text, and its words."""
+    return (item.work, item.language, item.component_key, item.text.text_sha256, item.text.profile_id)
+
+
+def _restructured(versions: list[SourceVersion], version: SourceVersion) -> bool:
+    """Whether a later version of the same words replaced this one: a correction of the structure alone. If
+    the correction is undone, the earlier version is not what readers are given, so it is published again."""
+    return any(v.prior_version_id == version.id and v.content_hash == version.content_hash for v in versions)
 
 
 def records_only(

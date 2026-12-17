@@ -573,6 +573,89 @@ def test_a_label_or_heading_with_spaces_at_its_ends_is_still_the_same_text(decis
     assert again["unchanged"] == ["ng-example-act-2023"] and len(store.load().versions) == 1
 
 
+@pytest.mark.parametrize("change", ["target", "parent", "first page", "last page"])
+def test_a_correction_to_the_structure_alone_reaches_readers_once(decisions, store, change):
+    # Review of 2026-12-17, finding 4.3: the words, locators and spans were the same, so the version already
+    # published was taken for the corrected one, though the approval bound the correction.
+    from api.reader import reader_text
+    from rights.policy import public_corpus
+
+    catalogue_with_record(store)
+    decision = publish.decide_text("ng", "Ada Reviewer", 12, EVIDENCE, **TEXT_DECISION)
+
+    def corrected():
+        item = approved_text()
+        nodes = {n.locator: n for n in item.text.structure.nodes}
+        if change == "target":
+            nodes["contents__entry_1"].target = "sec_1__subsec_2"
+        elif change == "parent":
+            nodes["sec_1__subsec_2"].parent, nodes["sec_1__subsec_2"].order = nodes["document"], 99
+        elif change == "first page":
+            nodes["document"].page_end = nodes["sec_1"].page_start = nodes["sec_1"].page_end = 2
+        else:
+            nodes["document"].page_end = nodes["sec_1"].page_end = 2
+        return item
+
+    def run(item):
+        return publish.publish_texts(store, "ng", publish.Texts(approved=[item]), decision)
+
+    run(approved_text())
+    (first,) = store.load().versions
+    assert approved_text().text.structure_sha256 != corrected().text.structure_sha256
+    assert [entry["document"] for entry in run(corrected())["published"]] == ["ng-example-act-2023"]
+    second = next(v for v in store.load().versions if v.id != first.id)
+    assert second.prior_version_id == first.id and second.content_hash == first.content_hash
+    opened = reader_text(public_corpus(store.load()).versions, "en")[0]
+    assert opened.id == second.id  # the corrected one is what the record page opens
+    # Read back from the store it is the same text, so no further run publishes another copy.
+    for _ in range(2):
+        assert run(corrected())["unchanged"] == ["ng-example-act-2023"]
+    assert len(store.load().versions) == 2
+    # The correction undone: the first version was replaced, so the text is published again, once.
+    assert len(run(approved_text())["published"]) == 1
+    assert run(approved_text())["unchanged"] == ["ng-example-act-2023"]
+    versions = store.load().versions
+    assert len(versions) == 3
+    assert [v.prior_version_id for v in versions if v.id not in (first.id, second.id)] == [second.id]
+
+
+def test_two_files_of_one_text_on_other_pages_are_published_once(decisions, store):
+    # Each differs from the other's stored structure by its pages alone: compared one by one, every run
+    # would publish one in place of the other.
+    from dataclasses import replace
+
+    catalogue_with_record(store)
+    decision = publish.decide_text("ng", "Ada Reviewer", 12, EVIDENCE, **TEXT_DECISION)
+
+    def both():
+        other = replace(approved_text(), document_id="ng-example-act-2023-gazette")
+        for node in other.text.structure.nodes:
+            node.page_start, node.page_end = 7, 7
+        return publish.Texts(approved=[approved_text(), other])
+
+    first = publish.publish_texts(store, "ng", both(), decision)
+    assert len(first["published"]) == 1 and first["unchanged"] == ["ng-example-act-2023-gazette"]
+    for _ in range(2):
+        again = publish.publish_texts(store, "ng", both(), decision)
+        assert not again["published"] and len(again["unchanged"]) == 2
+    assert len(store.load().versions) == 1
+
+
+def test_a_contents_entry_naming_no_part_is_still_the_same_text(decisions, store):
+    # Stored as no target at all; compared as built, it would be published again by every run.
+    catalogue_with_record(store)
+    decision = publish.decide_text("ng", "Ada Reviewer", 12, EVIDENCE, **TEXT_DECISION)
+
+    def dangling():
+        item = approved_text()
+        next(n for n in item.text.structure.nodes if n.locator == "contents__entry_1").target = "sec_99"
+        return item
+
+    publish.publish_texts(store, "ng", publish.Texts(approved=[dangling()]), decision)
+    again = publish.publish_texts(store, "ng", publish.Texts(approved=[dangling()]), decision)
+    assert again["unchanged"] == ["ng-example-act-2023"] and len(store.load().versions) == 1
+
+
 def test_a_new_text_replaces_the_one_the_page_opens_among_copies_left_unreplaced(decisions, store):
     # Copies published before the fix above, of one reading and one approval time, each named an arbitrary
     # earlier one: several were left unreplaced. A new text replaces the one the page opens.

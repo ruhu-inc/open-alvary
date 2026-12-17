@@ -1702,6 +1702,30 @@ def test_a_table_with_merged_cells_lines_up_and_keeps_its_merges():
         content.validate_units([{**unit, "spans": [[1, 2, 3, 1]]}])  # runs past the last row
 
 
+def test_a_page_that_would_lose_words_is_refused_never_cut(world):
+    # Review of 2026-12-17, finding 4.1: a long caption or number was cut short, and words under a merged
+    # cell were left out of the text, each without the reviewer being told.
+    browser = signed_in(world, "reviewer@example.org")
+    table = {"kind": "table", "caption": "c" * 2000, "header_rows": 0, "rows": [["a", ""], ["b", "c"]]}
+    numbered = {"kind": "paragraph", "text": "Words", "marker": "9" * 40}
+    spanned = {**table, "spans": [[0, 0, 1, 2]]}
+    assert content.validate_units([spanned, numbered]) == [spanned, numbered]
+    blank = {**spanned, "rows": [["a", " \t"], ["b", "c"]]}
+    assert content.validate_units([blank]) == [blank]  # spaces are no words
+    before = browser.get(f"/api/documents/{ACT}/pages/1").json()
+    for unit, why in (
+        ({**table, "caption": "c" * 2001}, "at most 2,000 characters"),
+        ({**numbered, "marker": "9" * 41}, "at most 40 characters"),
+        ({**table, "spans": [[0, 0, 2, 1]]}, "row 2, column 1 of a table is covered"),
+        ({**table, "rows": [["a", "b"], ["c"]], "spans": [[0, 0, 2, 2]]}, "row 1, column 2"),
+    ):
+        with pytest.raises(ValueError, match=why):
+            content.validate_units([unit])
+        refused = save(browser, units=[unit], status="edited")
+        assert refused.status_code == 422 and why in refused.text
+    assert browser.get(f"/api/documents/{ACT}/pages/1").json() == before  # nothing was saved
+
+
 def test_a_merged_cell_is_exported_once_with_its_rowspan_and_colspan():
     from workbench import akn
 

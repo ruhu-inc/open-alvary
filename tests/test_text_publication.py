@@ -84,7 +84,8 @@ def test_table_block_and_merged_cells():
     }
     text, _ = build([[table]])
     assert text.text == "Rates\n\nBand\tRate\t\nA\t5%\t\n"
-    assert codes(text) == ["covered_cell_text"]
+    # Its words would go missing, so it stops approval; saving such a table is refused (validate_units).
+    assert [issue.code for issue in text.errors] == ["covered_cell_text"]
 
 
 def test_a_marked_cell_is_an_empty_field_under_workbench_units_2():
