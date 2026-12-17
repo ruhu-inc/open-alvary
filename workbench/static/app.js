@@ -4433,6 +4433,9 @@ function runWords(run) {
     if (skipped.length) bits.push(`not published: ${skipped.map(([work, why]) => `${work} (${why})`).join("; ")}`);
     if (t.published) bits.push(`${n(t.published, "text", "texts")} published`);
     if (t.blocked) bits.push("no text decision");
+    // Files of one law with the same words, read differently: the latest approval is published, and a person is told.
+    const differ = Object.entries(country.texts_disagree || {});
+    if (differ.length) bits.push(`read differently in two approved files: ${differ.map(([document, why]) => `${document} (${why})`).join("; ")}`);
     bits.push(...tooLarge);
     parts.push(`${code.toUpperCase()}: ${bits.join(", ")}`);
   }
