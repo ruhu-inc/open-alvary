@@ -719,6 +719,14 @@ WHOLE_ISSUES: dict[str, dict] = {
     },
 }
 
+# RLRC files whose listed text is their first pages, its heading not one the openings know, with another
+# text they do know printed after it: the last page of the listed text, by file. Found 2026-12-17, when the
+# second text's pages were first read and the first, until then the whole file, reached no document.
+LISTED_TEXT_ENDS: dict[str, int] = {
+    # Ordinance 21/130 of 5/9/1949 (one page, French and Dutch side by side), then Ordinance 21/164
+    "85a7f10ed2e24bf445d3b77413cc12e483688c85ea24cde114a479b87159aa73": 1,
+}
+
 
 def split_entry(document: dict) -> tuple[dict, dict]:
     """A document's manifest entry (with its page and flag counts) and its details."""
@@ -1352,12 +1360,13 @@ def prepare_selection(
         printed = None if record["source"] == "minijust-gazette" else printed_issue_date(split)
         sizes = {page["page"]: (page["width"], page["height"]) for page in split}
         found = rw_gazette.instruments(streams)
-        if not found and record["source"] == "rlrc-laws":
+        ends = LISTED_TEXT_ENDS.get(sha)
+        if record["source"] == "rlrc-laws" and (ends or not found):
             # An RLRC file is one text; where its heading is not one the openings know (an older
             # law, a treaty), the whole file is that text, named as RLRC lists it.
             listed = parse_item(record["source"], {**record["listed"], "url": record["url"]})
-            found = rw_gazette.whole_file(
-                streams,
+            as_listed = rw_gazette.whole_file(
+                {k: [line for line in v if not ends or line["page"] <= ends] for k, v in streams.items()},
                 kind=listed.get("kind") or "other",
                 # Named by its year alone, many files would share one name: the file's own fingerprint
                 # tells them apart.
@@ -1366,8 +1375,9 @@ def prepare_selection(
                 date=listed.get("date"),
                 title=listing_title(record["listed"]["name"]),
             )
-            for entry in found:  # a number made from the file's fingerprint names nothing printed
+            for entry in as_listed:  # a number made from the file's fingerprint names nothing printed
                 entry["number_made"] = not listed.get("number")
+            found = as_listed + found
         if not found and whole:
             found = rw_gazette.whole_file(streams, whole["kind"], whole["number"], None, whole["title"])
             for entry in found:  # it prints no number of its own

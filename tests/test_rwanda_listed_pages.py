@@ -61,3 +61,73 @@ def test_the_job_reads_a_list_of_pages_only_within_its_approved_budget(monkeypat
     store.objects[rwanda.WORKLIST] = json.dumps({**work, "pages": 1}).encode()
     with pytest.raises(SystemExit):
         scan_job.main()
+
+
+def test_a_listed_text_whose_heading_is_not_known_keeps_its_page_before_the_next_text(tmp_path, monkeypatch):
+    """An RLRC file named in LISTED_TEXT_ENDS: its listed text (a heading the openings do not know) is its
+    first page, and the ordinance whose heading they know follows; both are documents."""
+    sha = next(iter(rwanda.LISTED_TEXT_ENDS))
+    url = "https://www.rlrc.gov.rw/4.1.11._ORDONNANCE_NO_21_130_DU_05_9_1949_SUR_LES_WIDGETS.pdf"
+    monkeypatch.setattr(rwanda, "STAGING", tmp_path)
+    ledger = rwanda.Ledger(tmp_path / "sync-ledger.json")
+    ledger.data["items"][f"rlrc-laws:{url}"] = {
+        "source": "rlrc-laws",
+        "url": url,
+        "listed": {"name": url.rsplit("/", 1)[-1], "folder": "Domestic_laws/Repealed_laws/4._Criminal"},
+        "sha256": sha,
+        "stored": "gs://bucket/x.pdf",
+    }
+    ledger.save()
+    folder = tmp_path / "sources" / "rlrc-laws"
+    folder.mkdir(parents=True)
+    (folder / f"{sha}.pdf").write_bytes(b"%PDF-1.4")
+    (folder / f"{sha}.json").write_text('{"retrieved_at": "2026-01-01T00:00:00Z", "bytes": 8}')
+    body = "Le fabricant tient le registre des objets et le garde pour les agents de la commune du lieu."
+    texts = {
+        1: [
+            "Ordonnance n\u00b0 21/130 du 5 septembre n\u00ba van 5 1949 sur les objets",
+            "Article 1.",
+            body,
+            body,
+        ],
+        2: [
+            "ORDONNANCE N\u00b0 21/164 DU 16 MAI 1949 SUR LES REGISTRES.",
+            "Vu la loi ;",
+            "Article 1.",
+            body,
+            body,
+        ],
+    }
+    split = [
+        {
+            "page": number,
+            "width": 595.0,
+            "height": 842.0,
+            "layout": "single",
+            "columns": [
+                {
+                    "language": "fr",
+                    "x0": 60.0,
+                    "x1": 530.0,
+                    "lines": [
+                        {"text": text, "x0": 70.0, "x1": 500.0, "y0": 100.0 + 20 * n, "y1": 111.0 + 20 * n}
+                        for n, text in enumerate(lines)
+                    ],
+                }
+            ],
+            "furniture": [],
+        }
+        for number, lines in texts.items()
+    ]
+    layer = [{"words": [], "width": 595.0, "height": 842.0} for _ in split]
+    monkeypatch.setattr(rwanda.gazette_layout, "text_layer", lambda p: layer)
+    monkeypatch.setattr(rwanda.ruled_tables, "document_tables", lambda *a: {})
+    monkeypatch.setattr(rwanda.ruled_tables, "image_pages", lambda p: set())
+    monkeypatch.setattr(rwanda.rw_gazette, "split_issue", lambda *a: split)
+    monkeypatch.setattr(rwanda, "rlrc_index", lambda: ({}, None))
+    collection = rwanda.LocalCollection(tmp_path / "collection")
+    rwanda.prepare_selection(
+        {"items": list(ledger.data["items"])}, log=lambda m: None, collection=collection, store=None
+    )
+    found = {d["id"]: d["pages"] for d in collection.manifest()["documents"]}
+    assert sorted(found.values()) == [[1, 1], [2, 2]] and "rw-ordinance-21-164-1949-fr" in found
