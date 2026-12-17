@@ -26,6 +26,7 @@ import {
   recordLinesForReceipt,
 } from "./receipt-card.js";
 import { renderReceiptPanel } from "./receipt-panel.js";
+import { otherCountryNote } from "./runtime/device-pipeline.js";
 
 const STORAGE_KEY = "oa_law_check_thread_v2";
 // The most steps listed under one answer; a longer turn is cut at this many.
@@ -2983,7 +2984,7 @@ class LawCheckController {
       // so a wrong quote of theirs gets its own card and not only the AI's correction.
       await this._checkVisitorQuotes(text, turn);
       const answer = cleanAnswerText(result.text) || "The AI gave no written answer.";
-      this._appendAi(answer, this._answerSummary(turn, answer), { steps: turn.steps, quotes: turn.quotes });
+      this._appendAi(answer, this._answerSummary(turn, answer, text), { steps: turn.steps, quotes: turn.quotes });
       this._announce(
         turn.checked > 0
           ? `Answer ready. ${turn.checked} ${turn.checked === 1 ? "quote" : "quotes"} checked: ${turn.found} found, ${turn.notFound} not found.`
@@ -3059,7 +3060,7 @@ class LawCheckController {
     }
   }
 
-  _answerSummary(turn, answer = "") {
+  _answerSummary(turn, answer = "", question = "") {
     if (turn.checked === 0 && turn.failed === 0) {
       // A reply that quotes no law (a greeting, a question back) has nothing to check: said plainly,
       // not as a warning. One that quotes a law unchecked is the warning.
@@ -3071,7 +3072,10 @@ class LawCheckController {
     const parts = [`This answer: ${turn.checked} ${turn.checked === 1 ? "quote" : "quotes"} checked`];
     if (turn.checked > 0) parts.push(`${turn.found} found, ${turn.notFound} not found`);
     if (turn.failed > 0) parts.push(`${turn.failed} could not be checked`);
-    return { text: `${parts.join(", ")}. Sentences without a result card were not checked.`, tone: "" };
+    const summary = `${parts.join(", ")}. Sentences without a result card were not checked.`;
+    // A question about Ghana answered from Nigeria's law is told so, never left to the card's small print.
+    const other = otherCountryNote(question, turn.parts.map((part) => part.source_id));
+    return other ? { text: `${summary} ${other}`, tone: "amber" } : { text: summary, tone: "" };
   }
 
   async _handleInterceptedAgentReceipt(envelope, args) {
@@ -3095,7 +3099,11 @@ class LawCheckController {
       const found = isFoundStatus(status);
       const part = envelope.receipt.part;
       if (part?.anchor_id) {
-        this.activeAgentTurn.parts.push({ anchor_id: part.anchor_id, jurisdiction: envelope.receipt.claim?.jurisdiction });
+        this.activeAgentTurn.parts.push({
+          anchor_id: part.anchor_id,
+          source_id: part.source_id,
+          jurisdiction: envelope.receipt.claim?.jurisdiction,
+        });
       }
       if (found) this.activeAgentTurn.found += 1;
       else this.activeAgentTurn.notFound += 1;

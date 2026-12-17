@@ -868,6 +868,10 @@ main:focus {
   background: #f6f6f5;
   color: var(--grey-fg);
 }
+.lc-ai-summary[data-tone="amber"] {
+  background: var(--amber-bg);
+  color: var(--amber-fg);
+}
 .lc-ai-summary[data-tone="red"] {
   background: var(--alert-bg);
   color: var(--alert-fg);

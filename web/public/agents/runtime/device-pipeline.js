@@ -344,6 +344,22 @@ export function scopeNote(question, jurisdictions) {
   return `This searched the laws of ${countryNames(searched, "and")}. For ${countryNames(others, "or")}, name the country in your question.`;
 }
 
+// Whose law a record is, from its ID: Open Alvary's IDs begin with the record's jurisdiction, such as
+// gh-act-… for Ghana. A regional or international record (ecowas-…, aa-…) names no country here.
+export function countryOfSource(sourceId) {
+  const code = /^([a-z]{2})-/.exec(String(sourceId || ""))?.[1];
+  return code && AFRICA[code] ? code : null;
+}
+
+// For an answer by the visitor's own AI, which may search any country's law: where the question names
+// countries and no section checked is the law of any of them, whose law was checked instead.
+export function otherCountryNote(question, sourceIds) {
+  const named = countriesNamed(question);
+  const checked = [...new Set((sourceIds || []).map(countryOfSource).filter(Boolean))];
+  if (!named.length || !checked.length || checked.some((id) => named.includes(id))) return "";
+  return `The sections checked are the law of ${countryNames(checked, "and")}, not of ${countryNames(named, "or")}.`;
+}
+
 const FOUND = new Set(["exact", "normalised", "with_omissions"]);
 
 // A small model sometimes marks an answer covered and then says itself that its section does not

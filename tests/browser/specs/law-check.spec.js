@@ -568,6 +568,29 @@ test.describe("asking the AI, on the challenge runtime with a scripted model", (
     );
   });
 
+  test("an answer about Ghana from Nigeria's law says so under the answer", async ({ page }) => {
+    // The scripted model checks Nigeria's Freedom of Information Act whatever it is asked.
+    await useScriptedProvider(page);
+    await ask(page, "In Ghana, who can ask a public body for information?");
+    const summary = page.locator(".lc-ai-summary");
+    await expect(summary).toContainText("1 quote checked, 1 found");
+    await expect(summary).toContainText("The sections checked are the law of Nigeria, not of Ghana.");
+    await expect(summary).toHaveAttribute("data-tone", "amber");
+    // It stays after a reload, with the answer.
+    await page.reload();
+    await expect(page.locator(".lc-ai-summary")).toContainText("not of Ghana.");
+    expect(page.outside).toEqual([]);
+  });
+
+  test("an answer about the country it checked adds nothing about countries", async ({ page }) => {
+    await useScriptedProvider(page);
+    await ask(page, "In Nigeria, who can ask a public body for information?");
+    const summary = page.locator(".lc-ai-summary");
+    await expect(summary).toContainText("1 quote checked, 1 found");
+    await expect(summary).not.toContainText("The sections checked are");
+    await expect(summary).not.toHaveAttribute("data-tone", "amber");
+  });
+
   test("an answer with no check says so in red", async ({ page }) => {
     await useScriptedProvider(page);
     await ask(page, "What does section 1(1) say? [plain]");

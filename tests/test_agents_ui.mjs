@@ -41,6 +41,8 @@ import {
   tidyAnswer,
   countriesForQuestion,
   countriesNamed,
+  countryOfSource,
+  otherCountryNote,
   scopeNote,
   runDeviceTurn,
 } from "../web/public/agents/runtime/device-pipeline.js";
@@ -893,6 +895,24 @@ describe("Ask AI searches only the countries a question names", () => {
     assert.deepEqual(named("Democratic Republic of the Congo"), ["cd"]);
     assert.deepEqual(named("Can my landlord evict me? Is bail a right?"), []);
     assert.deepEqual(named("anomaly, Malice, chador"), []);
+  });
+
+  it("says when the sections an own-key answer checked are another country's law", () => {
+    assert.equal(
+      otherCountryNote("In Ghana, who can ask for information?", ["ng-foi-act-2011"]),
+      "The sections checked are the law of Nigeria, not of Ghana.",
+    );
+    assert.equal(
+      otherCountryNote("Bail in Uganda or Ghana", ["ng-acja-2015", "rw-law-1-2099", "ng-acja-2015"]),
+      "The sections checked are the law of Nigeria and Rwanda, not of Uganda or Ghana.",
+    );
+    // A question naming the country checked, or none, and a regional text, get no note.
+    assert.equal(otherCountryNote("Bail in Ghana and Nigeria", ["ng-acja-2015"]), "");
+    assert.equal(otherCountryNote("Can my landlord evict me?", ["ng-foi-act-2011"]), "");
+    assert.equal(otherCountryNote("Trade rules in Ghana", ["ecowas-treaty-1993", "aa-ua-commercial"]), "");
+    assert.equal(otherCountryNote("Bail in Ghana", []), "");
+    assert.equal(countryOfSource("gh-act-998-2019-7a02c57e"), "gh");
+    assert.equal(countryOfSource("ecowas-treaty-1993"), null);
   });
 
   it("a site that lists another country searches it", () => {
