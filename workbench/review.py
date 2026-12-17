@@ -3,6 +3,7 @@
 the latest approval still covers both exactly."""
 
 import os
+from datetime import UTC, datetime
 
 from pydantic import ValidationError
 
@@ -152,6 +153,19 @@ class Review:
                 comment=component_record.get("comment", ""),
             )
         return out
+
+    def role_when_approved(self, act: dict, head: dict) -> str:
+        """Whether a document was the main text or a component (annex, opinion) when `head` approved it,
+        whatever was saved since: its component details as they then stood."""
+
+        def aware(when) -> datetime:
+            when = when if isinstance(when, datetime) else datetime.fromisoformat(str(when))
+            return when if when.tzinfo else when.replace(tzinfo=UTC)
+
+        then = aware(head["created_at"])
+        saved = self.store.component_detail_history(act["id"])
+        record = next((r for r in saved if aware(r["created_at"]) <= then), None)
+        return self.component_info(act, record)["values"]["component_role"]
 
     def shown_title(self, act: dict, *, record: dict | None = None, component: dict | None = None) -> str:
         """A document's title as the workbench heads and lists it: for non-main components (annexes,

@@ -83,32 +83,46 @@ def standing(
 ) -> dict:
     """Where one document stands in public view, and what the next run will do with it, in words:
     {"state", "words", "text"}. `now` is its review state (workbench.review), `status` what the latest
-    run recorded, `decided` its country's decisions. A run takes down what no current approval binds
-    before it looks at a decision (operations.publish), so a lapsed decision never keeps anything up."""
+    run recorded, `decided` its country's decisions. A run takes down what was revoked, or now withholds
+    names, before it looks at a decision (operations.publish), so a lapsed decision never keeps anything up.
+    A change made after an approval takes nothing down: what is public stays until it is approved again."""
     head = now.get("head") or {}
     approved = bool(now.get("approved"))
     public = bool(status and status["details"] == "public")
     since = status and status.get("details_since")
     if not approved:
+        if public and edited(now):
+            has_text = status["text"] == "public"
+            return {
+                "state": "public_edited",
+                "words": f"Public since {_day(since)}, as it was last approved. It was changed after that "
+                "approval: readers keep the approved version until this one is approved. To take it down "
+                "instead, revoke the approval.",
+                "text": f"Text public since {_day(status.get('text_since'))}, as approved."
+                if has_text
+                else None,
+            }
         if public and status["text"] == "withdrawn":
             return {
                 "state": "text_withdrawn",
-                "words": "Text withdrawn: its approval lapsed or was revoked. The work's record stays public "
-                "because another version of the work is approved. Approve this one again to publish its text.",
+                "words": "Text withdrawn: its approval was revoked, or its names are withheld. The work's "
+                "record stays public because another version of the work is approved. Approve this one "
+                "again to publish its text.",
                 "text": None,
             }
         if public:
             return {
                 "state": "taken_down_next",
-                "words": f"Public since {_day(since)}. Its approval is no longer current: the next run takes down "
-                "its text, and the work's record unless another version of the work stays approved, whatever "
-                "the owner's decisions say. Approve it again before then to keep it public.",
+                "words": f"Public since {_day(since)}. Its approval was revoked, or its details now withhold "
+                "names: the next run takes down its text, and the work's record unless another version of "
+                "the work stays approved, whatever the owner's decisions say.",
                 "text": None,
             }
         if status and status["details"] == "taken_down":
             return {
                 "state": "taken_down",
-                "words": "Taken down: its approval lapsed or was revoked.",
+                "words": "Taken down: its approval was revoked, its names are withheld, or it left the "
+                "collection. Approve it again to publish it.",
                 "text": None,
             }
         return {"state": "not_approved", "words": "", "text": None}
@@ -194,16 +208,28 @@ def _too_large(status: dict) -> str:
     return f" Too large for the record page ({measured}): the page links the official copy instead."
 
 
+def edited(now: dict) -> bool:
+    """Whether a document was changed after an approval that still keeps it public (operations.publish,
+    stays_public): approved last, no longer exactly as approved, and no names withheld now."""
+    from operations import publish
+
+    return publish.edit_waits({"head": now.get("head"), "approved": now.get("approved")}) and not (
+        publish.names_withheld(now)
+    )
+
+
 def short(row_approval: str | None, status: dict | None, decided: dict) -> str | None:
-    """A document's publication in one word for the list: public, next_run, blocked, taken_down_next,
-    text_withdrawn."""
+    """A document's publication in one word for the list: public, next_run, blocked, public_edited (changed
+    after its approval, which the list reads from "out_of_date"), taken_down_next, text_withdrawn."""
     public = bool(status and status["details"] == "public")
     if row_approval == "approved":
         if "refused" in decided["catalogue"] or (status and status["details"] == "blocked"):
             return "blocked"
         return "public" if public else "next_run"
+    if public and status["text"] == "withdrawn":
+        return "text_withdrawn"
     if public:
-        return "text_withdrawn" if status["text"] == "withdrawn" else "taken_down_next"
+        return "public_edited" if row_approval == "out_of_date" else "taken_down_next"
     return None
 
 
@@ -331,6 +357,11 @@ def install(app: FastAPI, store, library, state, relying) -> None:
                             "view": {
                                 "family": (now.get("view") or {}).get("family"),
                                 "kind": (now.get("view") or {}).get("kind"),
+                                "values": {
+                                    "profile.anonymisation": (
+                                        (now.get("view") or {}).get("values") or {}
+                                    ).get("profile.anonymisation")
+                                },
                             },
                         }
                         entry = (act_id, slim_act, slim_now)

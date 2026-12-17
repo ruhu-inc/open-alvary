@@ -653,7 +653,7 @@ const TYPE_LABEL = {
   ruling: "Ruling",
 };
 // A document's place in public view, in the list (workbench/publishing.py: short).
-const PUBLICATION_PILL = { public: ["ok", "public"], next_run: ["medium", "public at next run"], blocked: ["warn", "not publishable"], taken_down_next: ["warn", "comes down at next run"], text_withdrawn: ["warn", "text withdrawn"] };
+const PUBLICATION_PILL = { public: ["ok", "public"], next_run: ["medium", "public at next run"], blocked: ["warn", "not publishable"], public_edited: ["medium", "public, change not approved"], taken_down_next: ["warn", "comes down at next run"], text_withdrawn: ["warn", "text withdrawn"] };
 const ACTION_LABEL = { page_saved: "saved", details_saved: "saved the details of", act_approved: "approved", act_revoked: "revoked approval of", signed_in: "signed in", signed_out: "signed out", operator_saved: "updated operator", sign_in_refused: "was refused sign-in", warning_looked_at: "looked at a warning in", warning_shown_again: "put back a warning in" };
 
 const STATUS_CLASS = { "Approved": "ok", "Approval out of date": "warn", "Ready for approval": "ok", "Not started": "medium", "In review": "medium" };
@@ -1185,8 +1185,8 @@ function standingPanel(standing) {
 // Where the document stands in public view: published, waiting for the next run, or why not.
 function publicationLine(where, { link = true } = {}) {
   if (!where || where.state === "not_approved") return null;
-  const tone = { public: "ok", next_run: "medium", waiting_main: "medium", blocked: "warn", taken_down_next: "warn", taken_down: "warn", text_withdrawn: "warn" }[where.state] || "medium";
-  const label = { public: "Public", next_run: "Next run", waiting_main: "Waiting for Main Law", blocked: "Not publishable", taken_down_next: "Comes down", taken_down: "Taken down", text_withdrawn: "Text withdrawn" }[where.state] || where.state;
+  const tone = { public: "ok", public_edited: "medium", next_run: "medium", waiting_main: "medium", blocked: "warn", taken_down_next: "warn", taken_down: "warn", text_withdrawn: "warn" }[where.state] || "medium";
+  const label = { public: "Public", public_edited: "Public as approved", next_run: "Next run", waiting_main: "Waiting for Main Law", blocked: "Not publishable", taken_down_next: "Comes down", taken_down: "Taken down", text_withdrawn: "Text withdrawn" }[where.state] || where.state;
   return el("div", { class: "publication-line" },
     pill(tone, label), " ", el("span", { text: where.words }),
     where.text ? el("div", { class: "muted small", text: where.text }) : null,
@@ -1227,7 +1227,7 @@ function approvalChecklist(actId, data, current, head) {
       detailsStep(),
       statusStep(),
       current ? step(true, "Details approved", null)
-        : head && head.decision === "approved" ? step(false, "Approval out of date: the details changed after they were approved", toApproval, "warn")
+        : head && head.decision === "approved" ? step(false, "Approval out of date: the details changed after they were approved. What is public stays as approved until you approve again", toApproval, "warn")
         : step(false, ready.ready ? "Ready to approve the details" : "Approval of the details", ready.ready ? toApproval : el("span", { text: "after the details are confirmed" }), ready.ready ? "ready" : ""));
   }
   const steps = [
@@ -1252,7 +1252,7 @@ function approvalChecklist(actId, data, current, head) {
     detailsStep(),
     statusStep(),
     current ? step(true, "Approved", null)
-      : head && head.decision === "approved" ? step(false, "Approval out of date: the text or details changed after it was approved", toApproval, "warn")
+      : head && head.decision === "approved" ? step(false, "Approval out of date: the text or details changed after it was approved. What is public stays as approved until you approve again", toApproval, "warn")
       : step(false, ready.ready ? "Ready for approval" : "Approval", ready.ready ? toApproval : el("span", { text: "after the steps above" }), ready.ready ? "ready" : ""),
   ];
   return el("ol", { class: "checklist", "aria-label": "Steps to approval" }, steps);
@@ -1613,7 +1613,9 @@ function approvalPanel(actId, data, current) {
       note,
       el("p", {},
         el("button", { class: "primary", text: "Approve this document", disabled: !ready.ready, on: { click: () => send("approved") } }), " ",
-        current ? el("button", { text: "Revoke approval", on: { click: () => confirm("Revoke the approval of this document?") && send("revoked") } }) : null),
+        // Offered while an approval stands, current or not: a document changed after its approval stays
+        // public as approved, and revoking is how it is taken down.
+        current || (data.approvals[0] && data.approvals[0].decision === "approved") ? el("button", { text: "Revoke approval", on: { click: () => confirm(current ? "Revoke the approval of this document?" : "Revoke the approval of this document? What is public of it comes down at the next run.") && send("revoked") } }) : null),
     );
   } else {
     panel.append(el("p", { class: "muted", text: "Approval needs the approver role." }));
@@ -2278,7 +2280,7 @@ function relationsEditor(standard, links, onChange, related = {}) {
         // A later law that changed this one is recorded on Status and changes, outside the approval: in the
         // Details it would put an approved law's approval out of date (status-and-changes plan, part 2).
         const later = el("p", { class: "warn small" });
-        const warnLater = () => { later.textContent = LATER_KINDS.has(kind.value) ? "A later law that amends, repeals, replaces or commences this one: record its changes on Status and changes instead. In the Details of an approved law it puts the approval out of date." : ""; };
+        const warnLater = () => { later.textContent = LATER_KINDS.has(kind.value) ? "A later law that amends, repeals, replaces or commences this one: record its changes on Status and changes instead. In the Details of an approved law it puts the approval out of date, and the change waits for a new approval." : ""; };
         const kind = el("select", { "aria-label": "How the two documents are related", on: { change: () => { link.kind = kind.value; warnLater(); onChange(links); } } }, standard.relations.map((r) => el("option", { value: r.value, text: r.label })));
         kind.value = link.kind;
         warnLater();

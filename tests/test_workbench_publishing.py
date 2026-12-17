@@ -79,8 +79,12 @@ DECIDED = {
 NOW = datetime(2026, 10, 26, 12, tzinfo=UTC)
 
 
-def state(approved=True, at=NOW, family="legislation"):
-    return {"approved": approved, "head": {"created_at": at}, "view": {"family": family}}
+def state(approved=True, at=NOW, family="legislation", decision="approved", anonymisation="none"):
+    return {
+        "approved": approved and decision == "approved",
+        "head": {"created_at": at, "decision": decision},
+        "view": {"family": family, "values": {"profile.anonymisation": anonymisation}},
+    }
 
 
 def row(details="public", text="no_decision", updated=NOW + timedelta(hours=1), **more):
@@ -104,11 +108,18 @@ def test_where_a_document_stands_is_said_in_words():
     # Approved again after the latest run: the change goes public at the next one.
     changed = publishing.standing(act, state(at=NOW + timedelta(hours=2)), row(), DECIDED)
     assert changed["state"] == "next_run"
-    lapsed = publishing.standing(act, state(approved=False), row(), DECIDED)
-    assert lapsed["state"] == "taken_down_next"
-    assert "takes down its text" in lapsed["words"] and "another version" in lapsed["words"]
+    # Changed after its approval: it stays public as approved, and the page says how to take it down.
+    edited = publishing.standing(act, state(approved=False), row(text="public", text_since=NOW), DECIDED)
+    assert edited["state"] == "public_edited" and "readers keep the approved version" in edited["words"]
+    assert "revoke the approval" in edited["words"] and edited["text"].startswith("Text public since")
+    assert publishing.standing(act, state(approved=False), row(), DECIDED)["text"] is None
+    # Revoked, or an edit that withholds names: it comes down at the next run.
+    for gone in (state(decision="revoked"), state(approved=False, anonymisation="partial")):
+        lapsed = publishing.standing(act, gone, row(), DECIDED)
+        assert lapsed["state"] == "taken_down_next"
+        assert "takes down its text" in lapsed["words"] and "another version" in lapsed["words"]
     # Its text is down; the record stays because a sibling language is approved. It says so, and goes on.
-    sibling = publishing.standing(act, state(approved=False), row(text="withdrawn"), DECIDED)
+    sibling = publishing.standing(act, state(decision="revoked"), row(text="withdrawn"), DECIDED)
     assert sibling["state"] == "text_withdrawn" and "stays public" in sibling["words"]
     assert publishing.short("out_of_date", row(text="withdrawn"), DECIDED) == "text_withdrawn"
     assert publishing.standing(act, state(approved=False), None, DECIDED)["state"] == "not_approved"
@@ -148,7 +159,8 @@ def test_where_a_document_stands_is_said_in_words():
     assert publishing.short("approved", skipped, DECIDED) == "blocked"
     assert publishing.short("approved", row(), DECIDED) == "public"
     assert publishing.short("approved", None, DECIDED) == "next_run"
-    assert publishing.short("out_of_date", row(), DECIDED) == "taken_down_next"
+    assert publishing.short("out_of_date", row(), DECIDED) == "public_edited"
+    assert publishing.short(None, row(), DECIDED) == "taken_down_next"  # revoked
     assert publishing.short(None, None, DECIDED) is None
 
 

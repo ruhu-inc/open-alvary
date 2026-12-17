@@ -18,9 +18,12 @@ Texts follow their records under a separate decision (ingestion/decisions/<juris
 TXP-07): the reviewed text of each approved language version, its legal structure and its rights,
 exactly as its approval bound them, or nothing.
 
-What comes down. Each run works out, for each document, what its current approval binds (Bound), and takes
-down every reviewed text no current approval binds and every work with no current approval (take_down),
-before it looks at a decision: a missing or expired decision stops new publication, never a take-down.
+What comes down. Each run works out, for each document, what its approval binds (Bound), and takes down
+every reviewed text and every work that none stands for any more (take_down): revoked, held, or its
+document gone. It does so before it looks at a decision: a missing or expired decision stops new
+publication, never a take-down. An edit takes nothing down (owner, 2026-12-17): a document changed after
+its approval keeps what was public of it, as it was, until it is approved again (edit_waits), and only its
+checked legal status still follows.
 A correction read from the same official file replaces the text it corrects. A text read from an earlier
 official file stays as history for citations to it (TXP-04) while its document has a current approval.
 Names withheld in a sensitive case take down every text of the work, for a reason that is not told, and
@@ -281,7 +284,9 @@ def from_workbench(
     review, library, store, jurisdiction: str, only=None, into=None
 ) -> tuple[list[Approved], set[str]]:
     """Works with at least one approved language version (details confirmed and covered), and the
-    works present in the collection that are not approved; of the documents in `only` when given (a
+    works present in the collection that nothing approved stands for: those to take down. A work whose
+    approval is only out of date is in neither, and what is public of it stays (`into.edited`,
+    stays_public). Of the documents in `only` when given (a
     run looks only at documents an approval names: a work never approved was never published). What each
     document's approvals bind goes `into` the Texts given, without building a text."""
     works: dict[str, list[dict]] = {}
@@ -314,9 +319,11 @@ def from_workbench(
             if into is not None:
                 read_approvals(into, act, now, library)
             if not now["approved"]:
+                if into is not None and stays_public(review, act, now):
+                    into.edited.setdefault(work, set()).add(listed["id"])
                 continue
             # Only a main document's approval makes the work public (owner, Option A): an approved opinion
-            # or annex waits for its lead judgment or main law, and holds no record up when that lapses.
+            # or annex waits for its lead judgment or main law, and holds no record up when that is revoked.
             # Annexes never reach here (`part`, above); a judgment's opinions share its work and do.
             if ((now.get("component") or {}).get("values") or {}).get("component_role", "main") != "main":
                 continue
@@ -339,8 +346,19 @@ def from_workbench(
             found["languages"].append(act.get("language") or record.expressions[0].language)
             if head["created_at"] > found["head"]["created_at"]:
                 found["head"] = head
+        checked = next(
+            (
+                (statuses.get(raw) or {}).get("checked")
+                for raw in sorted(raw_by_published.get(work, ()))
+                if (statuses.get(raw) or {}).get("checked")
+            ),
+            None,
+        )
         if found is None:
-            waiting.add(work)
+            if into is None or work not in into.edited:
+                waiting.add(work)
+            elif checked:
+                into.statuses[work] = checked
             continue
         author = found["head"]["author"]
         approver = store.names([author]).get(author.lower(), "Open Alvary reviewer")
@@ -354,17 +372,27 @@ def from_workbench(
                 when if isinstance(when, datetime) else datetime.fromisoformat(str(when)),
                 frozenset(found["confirmed"]),
                 found["has_publication_url"],
-                next(
-                    (
-                        (statuses.get(raw) or {}).get("checked")
-                        for raw in sorted(raw_by_published.get(work, ()))
-                        if (statuses.get(raw) or {}).get("checked")
-                    ),
-                    None,
-                ),
+                checked,
             )
         )
     return approved, waiting
+
+
+def edit_waits(now: dict) -> bool:
+    """Whether a document's latest approval was not revoked and no longer covers it: its pages or details
+    were changed, or read again, since. What was published under it stays until the document is approved
+    again (owner, 2026-12-17); nothing new is published from it."""
+    head = now["head"]
+    return bool(head and head["decision"] == "approved" and not now["approved"])
+
+
+def stays_public(review, act: dict, now: dict) -> bool:
+    """Whether a document whose approval is out of date keeps its work's record public as it stands. Never
+    one whose details now withhold names: what is public may name someone. And only a main text does, as its
+    approval found it: an annex edited does not hold up a record whose main text was revoked."""
+    return (
+        edit_waits(now) and not names_withheld(now) and review.role_when_approved(act, now["head"]) == "main"
+    )
 
 
 def published_status(record, checked: dict | None, withheld: bool) -> dict:
@@ -961,6 +989,30 @@ def publish_records(
     return report
 
 
+def publish_statuses(store, texts: "Texts", dry_run=False, untouched=frozenset()) -> list[str]:
+    """The checked legal status of each public work an edit waits on (Texts.statuses): a status is reviewed
+    outside the approval, so a law found repealed says so at once. Nothing else of the record changes, and
+    nothing at all of the works `untouched`."""
+    if not texts.statuses:
+        return []
+    corpus = store.load()
+    public = {r.source_id for r in corpus.rights if r.metadata_public} - privacy_holds(store) - untouched
+    changed = []
+    for source in list(corpus.sources):
+        checked = texts.statuses.get(source.id)
+        if not checked or source.id not in public:
+            continue
+        empty = dict.fromkeys(("legal_status_detail", "status_as_of", "status_note", "status_evidence"))
+        status = empty | published_status(None, checked, source.id in texts.withheld)
+        updated = Source.model_validate(source.model_dump() | status)
+        if updated != source:
+            _put(corpus, "sources", updated)
+            changed.append(source.id)
+    if changed and not dry_run:
+        store.save(corpus, confidential=texts.withheld)
+    return changed
+
+
 def _mask_old_aliases(corpus: Corpus, work: str, names: list[str], current: set[str]) -> None:
     """An alias the details no longer give stays (a save never deletes a row): with names withheld, it stops
     naming anyone, so nobody finds the record by a name it no longer shows."""
@@ -1175,6 +1227,11 @@ class Bound:
     # the approvals were not read: it then answers for every text of its language.
     past: set[str] | None = None
     why: str | None = None  # what someone recorded when nothing is bound: "revoked" or "held"
+    # Its approval is out of date and not revoked (edit_waits): `hashes` is then every text its approvals
+    # accept, so whichever of them is public stays.
+    edited: bool = False
+    revoked_at: datetime | None = None  # when an approval of it was last revoked
+    revoked: set[str] = field(default_factory=set)  # the texts it approved once and accepts no longer
 
 
 @dataclass
@@ -1184,6 +1241,10 @@ class Texts:
     # Each language version looked at, (work, language), and its documents.
     bound: dict[tuple[str, str], list[Bound]] = field(default_factory=dict)
     withheld: set[str] = field(default_factory=set)  # works with names withheld: no text of them is public
+    # Works whose record stays as it was published while an edit waits (stays_public), each with the documents
+    # that hold it up; and the checked legal status of those nothing else publishes.
+    edited: dict[str, set[str]] = field(default_factory=dict)
+    statuses: dict[str, dict] = field(default_factory=dict)
 
     def binding(self) -> dict[tuple[str, str], list[Bound]]:
         """What is known of each language version, texts named to publish with no approvals read included."""
@@ -1211,6 +1272,10 @@ def read_approvals(found: Texts, act: dict, now: dict, library) -> Bound:
     bound = Bound(act["id"])
     if approvals is not None:
         bound.past = accepted_history(approvals)
+        once = {a.get("text_sha256") for a in approvals if a["decision"] == "approved"} - {None}
+        bound.revoked = once - bound.past
+        revoked = [a["created_at"] for a in approvals if a["decision"] == "revoked" and a.get("created_at")]
+        bound.revoked_at = max(map(_aware, revoked), default=None)
     found.bound.setdefault((work, language_of(act.get("language"))), []).append(bound)
     if names_withheld(now):
         found.withheld.add(work)
@@ -1224,7 +1289,17 @@ def read_approvals(found: Texts, act: dict, now: dict, library) -> Bound:
         file = library.provenance(act["id"]).get("sha256")
         if file:
             bound.files.add(file)
+    elif edit_waits(now):
+        bound.edited = True
+        bound.hashes |= {head.get("text_sha256")} - {None} if bound.past is None else bound.past
+        if (head.get("materials") or {}).get("withheld_wording"):
+            found.withheld.add(work)  # withheld as approved: an edit that lifts it waits for approval too
     return bound
+
+
+def _aware(when: datetime | str) -> datetime:
+    when = when if isinstance(when, datetime) else datetime.fromisoformat(str(when))
+    return when if when.tzinfo else when.replace(tzinfo=UTC)
 
 
 def accepted_history(approvals: list[dict]) -> set[str]:
@@ -1484,7 +1559,8 @@ def _why_unbound(
         return None
     own = [d for d in documents if d.past is None or version.content_hash in d.past]
     if not own:
-        return "absent"
+        # A text its document's approval was revoked for is something recorded, never a guess from absence.
+        return "revoked" if any(version.content_hash in d.revoked for d in documents) else "absent"
     current = [d for d in own if d.hashes]
     if current:
         history = version.id not in corrected and all(
@@ -1928,6 +2004,19 @@ def account_for(corpus: Corpus, reading: Reading, previous: dict[str, dict], tol
                     reading.merges[status["work"]] = into[document]
                 else:
                     reading.waiting.add(status["work"])
+    # A revocation since the last run counts though the document was approved again, and then edited, before
+    # this one: what is public is what was revoked, the same words approved again included.
+    for work, documents in list(reading.texts.edited.items()):
+        for document in sorted(documents):
+            bound, status = reading.texts.of(document), previous.get(document)
+            if bound.revoked_at and status and bound.revoked_at > _aware(status["updated_at"]):
+                bound.why, bound.edited, bound.hashes = "revoked", False, set()
+                documents.discard(document)
+        if not documents:
+            del reading.texts.edited[work]
+            reading.texts.statuses.pop(work, None)
+            if work not in {item.work for item in reading.approved}:
+                reading.waiting.add(work)
     for work in still_naming(corpus, reading.approved, told):
         reading.waiting.add(work)
         reading.texts.withheld.add(work)
@@ -1973,6 +2062,10 @@ def told_by(store):
             return Feed(conn, None, keyed=True).told_of(works)
 
     return told
+
+
+NOT_CURRENT = "its approval is not current: approve it again"
+EDIT_WAITS = "it was changed after its approval: what was public stays as it was until it is approved again"
 
 
 def publish_country(
@@ -2021,6 +2114,9 @@ def publish_country(
         """Each row, with what is true of its text whatever this run could do: a text still public is
         public, and one public before that this run did not publish has been withdrawn."""
         for i, row in rows.items():
+            if reading.texts.of(i).edited and row["details"] in ("public", "waiting"):
+                stays = row["details"] == "public"
+                row["reason"] = row["reason"] or (EDIT_WAITS if stays else NOT_CURRENT)
             if row["text"] == "public":
                 continue
             if public_now(i):
@@ -2068,6 +2164,7 @@ def publish_country(
     held_back = set(taken["taken_down"]) | set(taken["in_confidence"])
     approved = [item for item in reading.approved if item.work not in held_back]
     records = publish_records(public_store, jurisdiction, approved, set(), decision)
+    publish_statuses(public_store, reading.texts, untouched=held_back)
     public = set(records["published"]) | set(records["updated"])
     for i, row in rows.items():
         work = reading.work(i)
@@ -2077,8 +2174,10 @@ def publish_country(
             row.update(details="blocked", reason=records["skipped"][work])
         elif work in taken["in_confidence"] and work in taken["records_public"]:
             row["details"] = "public"
+        elif work in reading.texts.edited and work in taken["records_public"]:
+            row["details"] = "public"
         elif work in reading.waiting and row["details"] != "taken_down":
-            row["reason"] = "its approval is not current: approve it again"
+            row["reason"] = NOT_CURRENT
     summary = {
         "decision_until": decision["expires_at"][:10],
         "records": _count(records) | done,
@@ -2092,7 +2191,7 @@ def publish_country(
                 continue
             if reading.documents[i].get("text_held"):
                 row["text"] = "held"
-            elif reading.texts.of(i).hashes:
+            elif reading.texts.of(i).hashes and not reading.texts.of(i).edited:
                 row.update(text="no_decision", reason=str(refused))
         summary["texts"] = {"blocked": str(refused)} | undone
         return name_too_large(summary), settled()
@@ -2605,6 +2704,7 @@ def records_only(
     report = publish_records(
         store, jurisdiction, approved, waiting, decision, dry_run, confidential=texts.withheld
     )
+    publish_statuses(store, texts, dry_run, untouched=set(taken["in_confidence"]))
     return report | {
         "taken_down": sorted({*taken["taken_down"], *report["taken_down"]}),
         "texts_taken_down": sorted(taken["withdrawn"]),

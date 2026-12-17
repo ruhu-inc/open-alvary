@@ -214,7 +214,7 @@ def stored(store):
 
 
 def test_every_take_down_a_run_makes_is_in_the_change_log(store, both_decisions, tmp_path):  # noqa: F811
-    """A lapsed language, a correction and a new official file, through the publish job's run: what the
+    """An edited and then a revoked language, a correction and a new official file, through the publish job's run: what the
     change log records of each, and what reading a text answers afterwards."""
     from test_publish import Collection
 
@@ -231,9 +231,14 @@ def test_every_take_down_a_run_makes_is_in_the_change_log(store, both_decisions,
     def readable(version):
         return bare.get(f"/versions/{version}/text").status_code == 200
 
-    # A language lapses, its sibling stays: the text is named as withdrawn, and may be told why.
+    # A language is edited after its approval: nothing is announced, and both stay readable.
     count = len(stored(store))
     collection.docs["rw-law-fr"]["approved"] = False
+    collection.run(store)
+    assert since(count) == [] and readable(versions["en"]) and readable(versions["fr"])
+
+    # Its approval is revoked, its sibling stays: the text is named as withdrawn, and may be told why.
+    collection.docs["rw-law-fr"]["decision"] = "revoked"
     collection.run(store)
     changes = stored(store)[count:]
     assert ("withdrawal", versions["fr"]) in [(e["event_type"], e["version_id"]) for e in changes]

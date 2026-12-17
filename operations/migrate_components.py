@@ -341,7 +341,7 @@ def analyze_migration(
             det = latest.get("details") or {}
             new_details = restored_details(det, plan["restore"])
             # Approvals that bind the work's Details as they stand now go stale when it is restored,
-            # and the 01:30 UTC run then takes those documents down until they are approved again.
+            # and what is public of those documents then stays as it was until they are approved again.
             stale = []
             for act_id, head in latest_approvals.items():
                 doc = by_id.get(act_id) or {"id": act_id}
