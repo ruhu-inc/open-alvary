@@ -1238,6 +1238,10 @@ def names_withheld(now: dict) -> bool:
 NAMES_WITHHELD = (
     "names are withheld in this case: its text is not published (names in a text are not yet masked)"
 )
+HELD_BEHIND_COPIES = (
+    "its corrected structure is held: this text was published more than once, and readers would go on "
+    "opening an earlier copy"
+)
 
 
 def texts_from_workbench(review, library, store, jurisdiction: str, only=None) -> Texts:
@@ -1686,11 +1690,7 @@ def publish_texts(store, jurisdiction: str, texts: Texts, decision: dict, dry_ru
     rights = {r.source_id: r for r in corpus.rights}
     report = {"published": [], "unchanged": [], "skipped": dict(texts.skipped)}
     named = set()  # works whose note must say a text is back or new
-    # Two approved files of one law can hold the same words on other pages. Its words are published once,
-    # with the structure of either: told apart, each run would replace one by the other, for ever.
-    structures: dict[tuple, list] = {}
-    for item in texts.approved:
-        structures.setdefault(_same_words(item), []).append(_canonical_nodes(item.text))
+    approved = []
     for item in texts.approved:
         if item.document_type not in decision["document_types"]:
             report["skipped"][item.document_id] = f"the text decision does not cover {item.document_type}s"
@@ -1707,24 +1707,30 @@ def publish_texts(store, jurisdiction: str, texts: Texts, decision: dict, dry_ru
                 "its record's privacy review is blocked: only an operator can clear it"
             )
             continue
+        approved.append(item)
+    # Files of one law can hold the same words and differ in their pages, or in a correction made to one of
+    # them. Its words are published once, as the file approved last has them: were each compared for itself,
+    # every run would replace one by the other, for ever.
+    deciding: dict[tuple, ApprovedText] = {}
+    for item in sorted(approved, key=lambda item: (item.approved_at, item.document_id)):
+        deciding[_same_words(item)] = item
+    for item in sorted(approved, key=lambda item: deciding[_same_words(item)] is not item):  # those first
         mine = [
             v
             for v in corpus.versions
             if v.source_id == item.work
             and v.language == item.language
-            and (v.component_key or None) == item.component_key
+            and (v.component_key or None) == (item.component_key or None)
         ]
-        same = next(
-            (
-                v
-                for v in mine
-                if v.content_hash == item.text.text_sha256
-                and v.serialization_profile == item.text.profile_id
-                and not _restructured(mine, v)
-                and _structure_of(corpus, v) in structures[_same_words(item)]
-            ),
-            None,
-        )
+        # Of the versions with these words, the one readers open: any other that matches helps nobody.
+        worded = [v for v in mine if v.content_hash == item.text.text_sha256]
+        same = _served(worded)
+        if deciding[_same_words(item)] is item and not (
+            same is not None
+            and same.serialization_profile == item.text.profile_id
+            and _structure_of(corpus, same) == _canonical_nodes(item.text)
+        ):
+            same = None
         record = rights[item.work]
         if same is not None:
             if same.content_hash not in record.approved_content_hashes:
@@ -1736,10 +1742,16 @@ def publish_texts(store, jurisdiction: str, texts: Texts, decision: dict, dry_ru
             continue
         # The text it replaces is its own document's: another document of the language is not an earlier text.
         own = [v for v in mine if item.past is None or v.content_hash in item.past]
-        prior = _served(own)
-        if record.privacy_status not in PRIVACY_CLEARED:
-            prior = None  # a text withdrawn for a reason not told is not linked to the work by its successor
-        version, nodes = version_from(item, sources[item.work], prior)
+        linked = record.privacy_status in PRIVACY_CLEARED
+        # (a text withdrawn for a reason not told is not linked to the work by its successor)
+        version, nodes = version_from(item, sources[item.work], _served(own) if linked else None)
+        if worded and _served([*worded, version]) is not version:
+            # Readers would go on opening the older structure: then in place of the one they open, or not at all.
+            if linked:
+                version = version.model_copy(update={"prior_version_id": _served(worded).id})
+            if _served([*worded, version]) is not version:
+                report["skipped"][item.document_id] = HELD_BEHIND_COPIES
+                continue
         corpus.versions.append(version)
         corpus.structure.extend(nodes)
         rights[item.work] = text_rights(
@@ -2286,71 +2298,63 @@ def _served(versions: list[SourceVersion]) -> SourceVersion | None:
 
 
 def _canonical_nodes(text) -> list[tuple]:
-    """The structure a text would be stored with (version_from): all an approval binds of it but an
-    opinion's judge, which no stored node holds."""
+    """The structure a text would be stored with (version_from), by locator: all an approval binds of it but
+    an opinion's judge, which no stored node holds."""
     nodes = text.structure.nodes
     locators = {n.locator for n in nodes}
-    return [
+    return sorted(
         (
-            n.kind,
-            n.locator,
-            _kept(n.label),
-            _kept(n.heading),
-            n.start,
-            n.end,
-            n.cell_states or None,
-            n.parent.locator if n.parent else None,
-            n.page_start,
-            n.page_end,
-            n.target if n.target in locators else None,  # one naming no part is stored as none
-        )
-        for n in nodes
-    ]
+            (
+                n.locator,
+                n.kind,
+                _kept(n.label),
+                _kept(n.heading),
+                n.start,
+                n.end,
+                n.cell_states or None,
+                n.parent.locator if n.parent else None,
+                n.order,
+                n.page_start,
+                n.page_end,
+                n.target if n.target in locators else None,  # one naming no part is stored as none
+            )
+            for n in nodes
+        ),
+        key=lambda row: row[0],  # no two parts share a locator
+    )
 
 
 def _structure_of(corpus: Corpus, version: SourceVersion) -> list[tuple]:
     """A stored version's structure, as _canonical_nodes gives a built one's. Compared without the parent,
-    the pages and what a contents entry points to, an approved correction to one of those alone was taken
-    for the text already published and never reached readers (review of 2026-12-17, finding 4.3)."""
+    the order, the pages and what a contents entry points to, an approved correction to one of those alone
+    was taken for the text already published and never reached readers (review of 2026-12-17, finding 4.3)."""
     rows = [n for n in corpus.structure if n.version_id == version.id]
     locator = {n.id: n.locator for n in rows}
-    children: dict[str | None, list] = {}
-    for n in sorted(rows, key=lambda n: n.order):
-        children.setdefault(n.parent_id if n.parent_id in locator else None, []).append(n)
-
-    def depth_first(node):
-        yield node
-        for child in children.get(node.id, []):
-            yield from depth_first(child)
-
-    return [
+    return sorted(
         (
-            n.kind,
-            n.locator,
-            _kept(n.label),
-            _kept(n.heading),
-            n.start_byte,
-            n.end_byte,
-            n.cell_states or None,
-            locator.get(n.parent_id),
-            n.page,
-            n.page_end,
-            locator.get(n.target_node_id),
-        )
-        for root in children.get(None, [])
-        for n in depth_first(root)
-    ]
+            (
+                n.locator,
+                n.kind,
+                _kept(n.label),
+                _kept(n.heading),
+                n.start_byte,
+                n.end_byte,
+                n.cell_states or None,
+                locator.get(n.parent_id),
+                n.order,
+                n.page,
+                n.page_end,
+                locator.get(n.target_node_id),
+            )
+            for n in rows
+        ),
+        key=lambda row: row[0],
+    )
 
 
 def _same_words(item: ApprovedText) -> tuple:
     """What approved texts that are published as one version share: the law's text, and its words."""
-    return (item.work, item.language, item.component_key, item.text.text_sha256, item.text.profile_id)
-
-
-def _restructured(versions: list[SourceVersion], version: SourceVersion) -> bool:
-    """Whether a later version of the same words replaced this one: a correction of the structure alone. If
-    the correction is undone, the earlier version is not what readers are given, so it is published again."""
-    return any(v.prior_version_id == version.id and v.content_hash == version.content_hash for v in versions)
+    return (item.work, item.language, item.component_key or None, item.text.text_sha256)
 
 
 def records_only(

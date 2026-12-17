@@ -1,5 +1,6 @@
 import base64
 import json
+import re
 import time
 from urllib.parse import parse_qs, urlsplit
 
@@ -1703,6 +1704,8 @@ def test_a_table_with_merged_cells_lines_up_and_keeps_its_merges():
 
 
 def test_a_page_that_would_lose_words_is_refused_never_cut(world):
+    from workbench import serialize
+
     # Review of 2026-12-17, finding 4.1: a long caption or number was cut short, and words under a merged
     # cell were left out of the text, each without the reviewer being told.
     browser = signed_in(world, "reviewer@example.org")
@@ -1710,11 +1713,14 @@ def test_a_page_that_would_lose_words_is_refused_never_cut(world):
     numbered = {"kind": "paragraph", "text": "Words", "marker": "9" * 40}
     spanned = {**table, "spans": [[0, 0, 1, 2]]}
     assert content.validate_units([spanned, numbered]) == [spanned, numbered]
-    blank = {**spanned, "rows": [["a", " \t"], ["b", "c"]]}
-    assert content.validate_units([blank]) == [blank]  # spaces are no words
+    for blank in (" \t", "\n", "\u00a0", "\u202f"):  # no words, as the editor has it
+        emptied = {**spanned, "rows": [["a", blank], ["b", "c"]]}
+        assert content.validate_units([emptied]) == [emptied]
+        built = serialize.serialize([{"page": 1, "units": [emptied]}])
+        assert not built.errors and "a\t\nb\tc" in built.text
     before = browser.get(f"/api/documents/{ACT}/pages/1").json()
     for unit, why in (
-        ({**table, "caption": "c" * 2001}, "at most 2,000 characters"),
+        ({**table, "caption": "c" * 2001}, "at most 2,000 characters.*move all of it"),
         ({**numbered, "marker": "9" * 41}, "at most 40 characters"),
         ({**table, "spans": [[0, 0, 2, 1]]}, "row 2, column 1 of a table is covered"),
         ({**table, "rows": [["a", "b"], ["c"]], "spans": [[0, 0, 2, 2]]}, "row 1, column 2"),
@@ -1722,7 +1728,7 @@ def test_a_page_that_would_lose_words_is_refused_never_cut(world):
         with pytest.raises(ValueError, match=why):
             content.validate_units([unit])
         refused = save(browser, units=[unit], status="edited")
-        assert refused.status_code == 422 and why in refused.text
+        assert refused.status_code == 422 and re.search(why, refused.json()["message"])
     assert browser.get(f"/api/documents/{ACT}/pages/1").json() == before  # nothing was saved
 
 

@@ -111,17 +111,18 @@ def table_block(unit: dict, page: int, index: int, issues: list[Issue]) -> str:
     for r, c, height, span in unit.get("spans") or []:
         for dr in range(height):
             for dc in range(span):
-                if (dr or dc) and r + dr < len(rows) and c + dc < width and rows[r + dr][c + dc]:
-                    issues.append(
-                        Issue(
-                            "error",
-                            "covered_cell_text",
-                            page,
-                            index,
-                            f"Words in a merged cell's covered position (row {r + dr + 1}, column "
-                            f"{c + dc + 1}) are left out: put them in the merged cell or split it",
+                if (dr or dc) and r + dr < len(rows) and c + dc < width:
+                    if rows[r + dr][c + dc].strip():  # spaces and line breaks alone are no words
+                        issues.append(
+                            Issue(
+                                "error",
+                                "covered_cell_text",
+                                page,
+                                index,
+                                f"Words in a merged cell's covered position (row {r + dr + 1}, column "
+                                f"{c + dc + 1}) are left out: put them in the merged cell or split it",
+                            )
                         )
-                    )
                     rows[r + dr][c + dc] = ""
     if not any(cell for row in rows for cell in row) and not cell_states(unit):
         issues.append(Issue("warning", "empty_table", page, index, "The table has no words"))

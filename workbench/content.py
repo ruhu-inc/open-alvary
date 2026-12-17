@@ -19,7 +19,6 @@ import time
 from pathlib import Path
 
 from ingestion import cited_names, first_collection, layout_parser, native, render
-from workbench import serialize
 from workbench.store import canonical_json
 
 KINDS = {"heading", "paragraph", "list_item", "table"}
@@ -933,7 +932,7 @@ def validate_units(units) -> list[dict]:
             if len(caption) > CAPTION_LIMIT:
                 raise ValueError(
                     f"a table's caption must be at most {CAPTION_LIMIT:,} characters (this one has "
-                    f"{len(caption):,}): put the rest in a paragraph before the table"
+                    f"{len(caption):,}): move all of it into paragraphs before the table"
                 )
             table = {
                 "kind": "table",
@@ -962,7 +961,7 @@ def validate_units(units) -> list[dict]:
                 for dr in range(height):
                     for dc in range(across):
                         cells = rows[r + dr]
-                        if (dr or dc) and c + dc < len(cells) and serialize.clean(cells[c + dc]):
+                        if (dr or dc) and c + dc < len(cells) and cells[c + dc].strip():
                             raise ValueError(
                                 f"row {r + dr + 1}, column {c + dc + 1} of a table is covered by a merged "
                                 "cell but has words, which would be left out: put them in the merged cell "
