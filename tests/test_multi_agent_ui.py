@@ -918,6 +918,93 @@ console.log(JSON.stringify({ panel: panel.allText(), checklist: checklist.allTex
 
 
 @pytest.mark.skipif(NODE is None, reason="node not installed")
+def test_the_queue_says_it_is_loading_and_why_and_says_so_when_it_fails():
+    """After a release the queue's first answer took minutes, with an empty table meanwhile."""
+    result = _run_node(
+        _harness_preamble()
+        + """
+(async () => {
+  sandbox.app.me = { email: "ada@example.org", roles: ["reviewer"], claims: "off" };
+  const timers = [];
+  sandbox.setTimeout = (run, ms) => { timers.push({ run, ms, on: true }); return timers.length; };
+  sandbox.clearTimeout = (id) => { if (timers[id - 1]) timers[id - 1].on = false; };
+  const pending = [];
+  fetchHandler = (path) => new Promise((resolve) => pending.push({ path, resolve }));
+  const answer = (title) => ({ ok: true, status: 200, json: async () => ({ counts: {}, offset: 0, total: 1, tasks: [
+    { id: "rw-1", title, priority: "full", kind: "review", started: true, pages: [1], count: 1 }] }) });
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+  const view = sandbox.queueView();
+  const atOnce = mainEl.allText();
+  timers.filter((t) => t.on).sort((a, b) => a.ms - b.ms).forEach((t) => t.run());
+  const later = mainEl.allText();
+  pending.shift().resolve({ ok: false, status: 504, json: async () => { throw new Error("not JSON"); } });
+  await view;
+  const failed = mainEl.allText();
+  const left = timers.filter((t) => t.on).length;
+
+  const again = mainEl.findButtons().find((b) => b.textContent === "Try again");
+  const click = again.listeners.click[0]; click(); click();  // the later answer stands, whichever comes last
+  const [one, two] = pending.splice(0);
+  two.resolve(answer("The later answer"));
+  await settle();
+  one.resolve(answer("The earlier answer"));
+  await settle();
+  console.log(JSON.stringify({ atOnce, later, failed, left, shown: mainEl.allText() }));
+})();
+"""
+    )
+    assert "Loading the work queue" in result["atOnce"] and "After a release" not in result["atOnce"]
+    assert "After a release" in result["later"]
+    assert "could not be loaded" in result["failed"] and "Loading" not in result["failed"]
+    assert result["left"] == 0
+    assert "The later answer" in result["shown"] and "The earlier answer" not in result["shown"]
+    assert "could not be loaded" not in result["shown"]
+
+
+@pytest.mark.skipif(NODE is None, reason="node not installed")
+def test_a_ready_document_is_ticked_and_only_warnings_nobody_looked_at_are_counted():
+    """The review test of 2026-12-08: "Ready for approval" had an empty circle, as if it were not ready, and a
+    warning already looked at stayed "to look at" for good."""
+    result = _run_node(
+        _harness_preamble()
+        + """
+sandbox.app.me = { email: "ada@example.org", roles: ["reviewer"], claims: "off" };
+const readiness = {
+  ready: true, routed: false, pages: 3, unchecked_pages: [], unresolved_flag_pages: [], open_high_flags: [],
+  stale_pages: [], missing_checks: [], details: { confirmed: true, status: "confirmed" }, text: { errors: 0 },
+};
+const warning = (key, looked) => ({ level: "warning", code: "two_numbers", page: 3, unit: 1, message: `Reg. ${key}`, key, looked });
+const seen = { by: "Ada", at: new Date().toISOString() };
+const text = (...warnings) => ({ rules: "gh-li-1", counts: { section: 2 }, bytes: 10, errors: [], warnings });
+const of = (ready, text_check) => sandbox.approvalChecklist("gh-1", {
+  readiness: { ...readiness, ready }, approvals: [], act: { type: "law" }, text_check }, false, null);
+const last = (list) => { const li = list.children[list.children.length - 1]; return [li.className, li.allText()]; };
+const card = (t) => sandbox.textCheckCard("gh-1", t);
+const buttons = (t) => card(t).findButtons().map((b) => b.textContent);
+console.log(JSON.stringify({
+  ready: last(of(true, text())), waiting: last(of(false, text())),
+  some: of(true, text(warning("1", seen), warning("2", null))).allText(),
+  all: of(true, text(warning("1", seen))).allText(),
+  cardSome: card(text(warning("1", seen), warning("2", null))).allText(),
+  cardAll: card(text(warning("1", seen))).allText(),
+  buttons: buttons(text(warning("1", seen), warning("2", null))),
+  onlyReads: (sandbox.app.me.roles = ["admin"], buttons(text(warning("2", null)))),
+}));
+"""
+    )
+    assert result["ready"][0] == "ready" and "✓" in result["ready"][1]
+    assert "Ready for approval" in result["ready"][1]
+    assert result["waiting"][0] == "todo" and "✓" not in result["waiting"][1]
+    assert "1 to look at" in result["some"]
+    assert "to look at" not in result["all"] and "1 warning looked at" in result["all"]
+    assert "Looked at (1)" in result["cardSome"] and "Nothing left" not in result["cardSome"]
+    assert "Nothing left to look at" in result["cardAll"]
+    assert result["buttons"] == ["Mark as looked at", "Show again"]
+    assert result["onlyReads"] == []
+
+
+@pytest.mark.skipif(NODE is None, reason="node not installed")
 def test_unclaimed_work_claim_this_work_button_and_guards():
     result = _run_node(
         _harness_preamble()

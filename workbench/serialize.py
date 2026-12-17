@@ -88,8 +88,9 @@ def unit_words(unit: dict) -> str:
 
 def table_block(unit: dict, page: int, index: int, issues: list[Issue]) -> str:
     """Row-major cells, TAB between columns, LF between rows (OA-text-1). A merged cell's words are
-    written once, at its top-left position; the positions it covers are empty fields. So is a marked
-    cell: words left in it contradict the mark and stop approval."""
+    written once, at its top-left position; the positions it covers are empty fields, and words left in
+    one stop approval, as they would go missing. So is a marked cell: words left in it contradict the mark
+    and stop approval."""
     rows = [[clean(cell) for cell in row] for row in unit.get("rows") or []]
     width = max((len(row) for row in rows), default=0)
     rows = [row + [""] * (width - len(row)) for row in rows]
@@ -110,17 +111,18 @@ def table_block(unit: dict, page: int, index: int, issues: list[Issue]) -> str:
     for r, c, height, span in unit.get("spans") or []:
         for dr in range(height):
             for dc in range(span):
-                if (dr or dc) and r + dr < len(rows) and c + dc < width and rows[r + dr][c + dc]:
-                    issues.append(
-                        Issue(
-                            "warning",
-                            "covered_cell_text",
-                            page,
-                            index,
-                            f"Words in a merged cell's covered position (row {r + dr + 1}, column "
-                            f"{c + dc + 1}) are left out",
+                if (dr or dc) and r + dr < len(rows) and c + dc < width:
+                    if rows[r + dr][c + dc].strip():  # spaces and line breaks alone are no words
+                        issues.append(
+                            Issue(
+                                "error",
+                                "covered_cell_text",
+                                page,
+                                index,
+                                f"Words in a merged cell's covered position (row {r + dr + 1}, column "
+                                f"{c + dc + 1}) are left out: put them in the merged cell or split it",
+                            )
                         )
-                    )
                     rows[r + dr][c + dc] = ""
     if not any(cell for row in rows for cell in row) and not cell_states(unit):
         issues.append(Issue("warning", "empty_table", page, index, "The table has no words"))

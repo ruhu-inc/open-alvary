@@ -2775,8 +2775,8 @@ def test_an_annex_in_one_column_gets_no_version_made_of_its_signatures_page_alon
 
 
 def _two_language_pages() -> tuple[list[dict], dict]:
-    """The last two pages of an RLRC copy of the 1966 cooperatives law, printed in French and
-    Kinyarwanda side by side: our OCR's words and places, and Document AI's reading of the last."""
+    """The last two pages of a law printed in French and Kinyarwanda side by side: our OCR's words and
+    places, and Document AI's reading of the last. The words are invented; places and lengths are real."""
     import json
     from pathlib import Path
 

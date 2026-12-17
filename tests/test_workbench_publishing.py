@@ -175,6 +175,31 @@ def test_a_public_text_too_large_for_the_record_page_is_said_beside_its_document
     assert fits["text"] == "Text public since 2026-10-26."
 
 
+def test_a_text_not_published_is_said_beside_the_one_before_it():
+    # "Text public since ..." alone hid, for as long as it lasted, that the correction approved was not out.
+    act = {"id": "ng-example", "jurisdiction": "ng"}
+    texts = {**DECIDED, "text": {"until": "2027-10-19", "by": "Owner", "types": ["act"]}}
+    stuck = row(text="public", text_since=NOW, reason="1 problem(s) in its text's structure")
+    assert publishing.standing(act, state(), stuck, texts)["text"] == (
+        "Text public since 2026-10-26. The text approved now is not published: "
+        "1 problem(s) in its text's structure"
+    )
+
+
+@pytest.mark.skipif(NODE is None, reason="node not installed")
+def test_the_runs_table_names_files_of_a_law_that_read_it_differently():
+    country = {"records": {"updated": 2}, "texts": {"published": 1}, "texts_disagree": {"ng-a": "its reason"}}
+    said = _run_node(
+        _harness_preamble()
+        + f"const runs = {json.dumps({'summary': {'countries': {'ng': country}}})};\n"
+        + "console.log(JSON.stringify(sandbox.runWords(runs)));"
+    )
+    assert said == (
+        "NG: 2 documents' details public, 1 text published, "
+        "read differently in two approved files: ng-a (its reason)"
+    )
+
+
 @pytest.mark.skipif(NODE is None, reason="node not installed")
 def test_the_runs_table_names_public_texts_too_large_for_the_record_page():
     why = "its answer is up to 2,150,000 bytes; the page reads at most 2,097,152"

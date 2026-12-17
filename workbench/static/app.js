@@ -654,7 +654,7 @@ const TYPE_LABEL = {
 };
 // A document's place in public view, in the list (workbench/publishing.py: short).
 const PUBLICATION_PILL = { public: ["ok", "public"], next_run: ["medium", "public at next run"], blocked: ["warn", "not publishable"], taken_down_next: ["warn", "comes down at next run"], text_withdrawn: ["warn", "text withdrawn"] };
-const ACTION_LABEL = { page_saved: "saved", details_saved: "saved the details of", act_approved: "approved", act_revoked: "revoked approval of", signed_in: "signed in", signed_out: "signed out", operator_saved: "updated operator", sign_in_refused: "was refused sign-in" };
+const ACTION_LABEL = { page_saved: "saved", details_saved: "saved the details of", act_approved: "approved", act_revoked: "revoked approval of", signed_in: "signed in", signed_out: "signed out", operator_saved: "updated operator", sign_in_refused: "was refused sign-in", warning_looked_at: "looked at a warning in", warning_shown_again: "put back a warning in" };
 
 const STATUS_CLASS = { "Approved": "ok", "Approval out of date": "warn", "Ready for approval": "ok", "Not started": "medium", "In review": "medium" };
 
@@ -1196,9 +1196,11 @@ function publicationLine(where, { link = true } = {}) {
 function approvalChecklist(actId, data, current, head) {
   const ready = data.readiness;
   const page = (n) => el("a", { href: `#/doc/${encodeURIComponent(actId)}/page/${n}`, text: `page ${n}` });
+  // "ready" (Ready for approval) is ticked green, as the Approval block's own pill is, but not dimmed as a
+  // finished step is: the one thing left is to approve.
   const step = (done, label, action, tone = "") =>
     el("li", { class: done ? "done" : tone || "todo" },
-      el("span", { class: "tick", "aria-hidden": "true", text: done ? "✓" : tone === "warn" ? "!" : "" }),
+      el("span", { class: "tick", "aria-hidden": "true", text: done || tone === "ready" ? "✓" : tone === "warn" ? "!" : "" }),
       el("span", {}, label, action ? el("span", { class: "muted" }, " · ", action) : null));
   // Confirmed, and making a valid record: the publishing run skips a document whose record does not build.
   const detailsStep = () => {
@@ -1212,6 +1214,8 @@ function approvalChecklist(actId, data, current, head) {
   const toApproval = el("button", { class: "small", text: "Go to approval", on: { click: () => document.getElementById("approval")?.scrollIntoView({ block: "start" }) } });
   const text = data.text_check;
   const toText = (label) => el("button", { class: "small", text: label, on: { click: () => document.getElementById("text-check")?.scrollIntoView({ block: "start" }) } });
+  const toLookAt = text ? text.warnings.filter((w) => !w.looked).length : 0;
+  const lookedAt = text ? text.warnings.length - toLookAt : 0;
   const toReview = ready.unchecked_pages, toResolve = ready.unresolved_flag_pages;
   // With the status gate on, a document may wait only for its legal status research.
   const statusStep = () => (ready.status_pending
@@ -1224,7 +1228,7 @@ function approvalChecklist(actId, data, current, head) {
       statusStep(),
       current ? step(true, "Details approved", null)
         : head && head.decision === "approved" ? step(false, "Approval out of date: the details changed after they were approved", toApproval, "warn")
-        : step(false, ready.ready ? "Ready to approve the details" : "Approval of the details", ready.ready ? toApproval : el("span", { text: "after the details are confirmed" })));
+        : step(false, ready.ready ? "Ready to approve the details" : "Approval of the details", ready.ready ? toApproval : el("span", { text: "after the details are confirmed" }), ready.ready ? "ready" : ""));
   }
   const steps = [
     ready.routed
@@ -1244,12 +1248,12 @@ function approvalChecklist(actId, data, current, head) {
     text ? step(!text.errors.length,
       !text.rules ? "No structure rules for this kind of document: it cannot be approved until they are written"
         : text.errors.length ? `${text.errors.length} problem${text.errors.length === 1 ? "" : "s"} in the text's structure to fix` : `Text and structure: ${describeCounts(text.counts)}`,
-      text.errors.length ? toText("See them") : text.warnings.length ? toText(`${text.warnings.length} to look at`) : null) : null,
+      text.errors.length ? toText("See them") : toLookAt ? toText(`${toLookAt} to look at`) : lookedAt ? `${plural(lookedAt, "warning", "warnings")} looked at` : null) : null,
     detailsStep(),
     statusStep(),
     current ? step(true, "Approved", null)
       : head && head.decision === "approved" ? step(false, "Approval out of date: the text or details changed after it was approved", toApproval, "warn")
-      : step(false, ready.ready ? "Ready for approval" : "Approval", ready.ready ? toApproval : el("span", { text: "after the steps above" })),
+      : step(false, ready.ready ? "Ready for approval" : "Approval", ready.ready ? toApproval : el("span", { text: "after the steps above" }), ready.ready ? "ready" : ""),
   ];
   return el("ol", { class: "checklist", "aria-label": "Steps to approval" }, steps);
 }
@@ -1286,23 +1290,54 @@ function describeCounts(counts) {
 function textCheckCard(actId, text) {
   if (!text) return null;
   const page = (n) => (n ? el("a", { href: `#/doc/${encodeURIComponent(actId)}/page/${n}`, text: `page ${n}` }) : null);
+  const canMark = app.me.roles.includes("reviewer") || app.me.roles.includes("approver");
+  // A warning someone looked at leaves the list, in their name; "Show again" puts it back. The server makes
+  // its key from the warning and the words it is about, so it comes back by itself when either changes.
+  const mark = (issue, looked) => (canMark && issue.key
+    ? el("button", { class: "small", type: "button", text: looked ? "Mark as looked at" : "Show again",
+      title: looked ? "The page prints it as the text has it: take this warning off the list" : "Put this warning back on the list",
+      "aria-label": `${looked ? "Mark as looked at" : "Show again"}: ${issue.page ? `page ${issue.page}, ` : ""}${issue.message}`,
+      on: { click: async (event) => {
+        const button = event.currentTarget, address = location.hash;
+        button.disabled = true;
+        let result;
+        try {
+          result = await api(`/api/documents/${encodeURIComponent(actId)}/warnings`, { method: "POST", body: { key: issue.key, looked } });
+        } catch (error) { button.disabled = false; return toast(error.message); }
+        if (!result.ok) { button.disabled = false; return toast(message(result)); }
+        toast(looked ? "Marked as looked at" : "Back on the list");
+        if (location.hash !== address) return; // gone to another page meanwhile
+        // The page is drawn again, with the same lists open and at the same place, so the next can be marked.
+        const at = window.scrollY, groups = () => [...document.querySelectorAll("#text-check details")];
+        const open = new Set(groups().filter((d) => d.open).map((d) => d.dataset.group));
+        await actView(actId);
+        for (const d of groups()) if (open.has(d.dataset.group)) d.open = true;
+        window.scrollTo(0, at);
+        const next = document.querySelector("#text-check details[open] button") || document.querySelector("#text-check summary");
+        if (next) next.focus({ preventScroll: true });
+      } } })
+    : null);
+  const toLookAt = text.warnings.filter((w) => !w.looked), lookedAt = text.warnings.filter((w) => w.looked);
   const grouped = (issues, tone) => {
     const byCode = new Map();
     for (const issue of issues) byCode.set(issue.code, [...(byCode.get(issue.code) || []), issue]);
     const rank = (code) => (ISSUE_ORDER.includes(code) ? ISSUE_ORDER.indexOf(code) : ISSUE_ORDER.length);
     const ordered = [...byCode].sort(([a], [b]) => rank(a) - rank(b));
     return el("ul", { class: "issues" }, ordered.map(([code, list]) => el("li", { class: tone },
-      el("details", { open: tone === "high" || undefined },
+      el("details", { open: tone === "high" || undefined, "data-group": code },
         el("summary", { text: `${ISSUES[code] || code} (${list.length})` }),
-        el("ul", {}, list.slice(0, 25).map((issue) => el("li", {}, page(issue.page), page(issue.page) ? " · " : "", issue.message))),
+        el("ul", {}, list.slice(0, 25).map((issue) => el("li", {}, page(issue.page), page(issue.page) ? " · " : "", issue.message, tone === "warn" ? " " : null, tone === "warn" ? mark(issue, true) : null))),
         list.length > 25 ? el("p", { class: "muted", text: `and ${list.length - 25} more` }) : null))));
   };
   return el("div", { class: "card", id: "text-check" },
     el("h3", { text: "Text and structure" }),
-    el("p", { class: "muted", text: "What publishing will write from the pages as they now stand. Errors must be fixed before approval; warnings are worth a look, because nobody reads the whole text." }),
+    el("p", { class: "muted", text: "What publishing will write from the pages as they now stand. Errors must be fixed before approval; warnings are worth a look, because nobody reads the whole text. Press “Mark as looked at” on a warning whose page prints it as the text has it: it leaves the list, and comes back if its words change." }),
     el("p", {}, `${describeCounts(text.counts)} · ${Math.max(1, Math.round(text.bytes / 1024))} KB of text · ${text.rules ? `rules ${text.rules}` : "no structure rules for this kind of document"}`),
     text.errors.length ? el("div", {}, el("h4", { text: "To fix before approval" }), grouped(text.errors, "high")) : null,
-    text.warnings.length ? el("div", {}, el("h4", { text: "To look at" }), grouped(text.warnings, "warn")) : el("p", {}, pill("ok", "Nothing to look at")),
+    toLookAt.length ? el("div", {}, el("h4", { text: "To look at" }), grouped(toLookAt, "warn")) : el("p", {}, pill("ok", lookedAt.length ? "Nothing left to look at" : "Nothing to look at")),
+    lookedAt.length ? el("details", { class: "looked", "data-group": "looked" }, el("summary", { text: `Looked at (${lookedAt.length})` }),
+      el("ul", { class: "issues" }, lookedAt.map((issue) => el("li", {}, page(issue.page), page(issue.page) ? " · " : "", issue.message,
+        el("span", { class: "muted small", text: ` · ${issue.looked.by}, ${ago(issue.looked.at)} ` }), mark(issue, false))))) : null,
     el("p", {}, el("a", { href: `/api/documents/${encodeURIComponent(actId)}/canonical`, target: "_blank", rel: "noopener", text: "The text and structure as they would be published (JSON)" })));
 }
 
@@ -2515,9 +2550,36 @@ async function queueView() {
   const summary = el("p", { class: "muted", text: "Work in documents already started first, the pages with high flags at the top, then pages to review, flags to resolve, and proposals to review; within each, what has waited longest." });
   const PAGE = 100;
   let offset = 0;
+  let asked = 0;
+  const inPlace = (...children) => rows.replaceChildren(el("tr", {}, el("td", { colspan: 4 }, ...children)));
   const load = async () => {
     remember("queue-kind", kind.value);
-    const { data } = await api(`/api/queue?${new URLSearchParams({ kind: kind.value, offset: String(offset), limit: String(PAGE) })}`);
+    const turn = ++asked;
+    // Says it is loading, at once the first time and otherwise only if the answer takes a moment; then
+    // why, if it takes long: a copy of the workbench that has just started may still be reading.
+    const waiting = (text) => inPlace(el("div", { class: "loading", role: "status" }, el("span", { class: "spinner" }), text));
+    if (turn === 1) waiting("Loading the work queue…");
+    const timers = [
+      setTimeout(() => waiting("Loading the work queue…"), 400),
+      setTimeout(() => waiting("Still loading. After a release the workbench first reads every document in progress, which can take a few minutes. The queue will appear here by itself."), 6000),
+    ];
+    let result;
+    try {
+      result = await api(`/api/queue?${new URLSearchParams({ kind: kind.value, offset: String(offset), limit: String(PAGE) })}`);
+    } catch (error) {
+      if (error.message === "signed out") throw error;
+      result = { ok: false, data: { message: error.message } };
+    } finally {
+      timers.forEach(clearTimeout);
+    }
+    if (turn !== asked) return; // another kind or page was asked for meanwhile
+    if (!result.ok) {
+      pager.replaceChildren();
+      inPlace(el("p", { role: "alert", text: `The work queue could not be loaded. ${message(result)}` }),
+        el("button", { class: "small", text: "Try again", on: { click: () => load() } }));
+      return;
+    }
+    const { data } = result;
     const c = data.counts;
     for (const option of kind.options) option.textContent = `${TASK_KINDS.find(([v]) => v === option.value)[1]}${option.value ? ` (${c[option.value]})` : ""}`;
     rows.replaceChildren(...(data.tasks.length ? data.tasks.map((t) => {
@@ -4372,6 +4434,9 @@ function runWords(run) {
     if (skipped.length) bits.push(`not published: ${skipped.map(([work, why]) => `${work} (${why})`).join("; ")}`);
     if (t.published) bits.push(`${n(t.published, "text", "texts")} published`);
     if (t.blocked) bits.push("no text decision");
+    // Files of one law with the same words, read differently: the latest approval is published, and a person is told.
+    const differ = Object.entries(country.texts_disagree || {});
+    if (differ.length) bits.push(`read differently in two approved files: ${differ.map(([document, why]) => `${document} (${why})`).join("; ")}`);
     bits.push(...tooLarge);
     parts.push(`${code.toUpperCase()}: ${bits.join(", ")}`);
   }

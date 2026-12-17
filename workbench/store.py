@@ -19,6 +19,7 @@ from sqlalchemy import (
     Boolean,
     Column,
     DateTime,
+    Index,
     Integer,
     MetaData,
     String,
@@ -278,6 +279,24 @@ audit = Table(
     Column("act_id", String(140)),
     Column("page", Integer),
     Column("detail", JSON, nullable=False),
+)
+
+# A warning about a document's text that someone looked at, or asked to see again (workbench.looks): the latest
+# row for a key says which. The key is made from the warning and the words it is about, so it answers for
+# those words only. No part of the text, the Details or the approval.
+warning_look = Table(
+    "warning_look",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("act_id", String(140), nullable=False),
+    Column("key", String(64), nullable=False),
+    Column("looked", Boolean, nullable=False),
+    Column("code", String(60), nullable=False),
+    Column("page", Integer),
+    Column("message", Text, nullable=False),  # as it read when it was looked at
+    Column("author", String(320), nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Index("warning_look_act_id_id_idx", "act_id", "id"),
 )
 
 # Multi-agent review claims, releases, blocked labels and page audits (docs/architecture/multi-agent-review-design.md).
@@ -1635,6 +1654,25 @@ class Store:
                         {"work": work, "revision": expected + 1, "status": values["status"],
                          "legal_status": values["legal_status"]})  # fmt: skip
         return expected + 1
+
+    def warning_looks(self, act_id: str) -> dict[str, dict]:
+        """The latest mark on each of the document's warnings, by the warning's key."""
+        t = warning_look
+        with self.engine.connect() as db:
+            rows = db.execute(select(t).where(t.c.act_id == act_id).order_by(t.c.id))
+            return {row.key: {**row._mapping, "created_at": _aware(row.created_at)} for row in rows}
+
+    def mark_warning(self, db, act_id: str, key: str, looked: bool, author: str, *, code: str,
+                     page: int | None, message: str) -> None:  # fmt: skip
+        """Mark a warning looked at, or to be shown again, inside the caller's transaction."""
+        db.execute(
+            insert(warning_look).values(
+                act_id=act_id, key=key, looked=looked, code=code, page=page, message=message,
+                author=author, created_at=now(),
+            )
+        )  # fmt: skip
+        self._audit(db, author, "warning_looked_at" if looked else "warning_shown_again", act_id, page,
+                    {"code": code, "message": message[:500]})  # fmt: skip
 
     def save_new_legal_events(self, items: list[dict], author: str) -> None:
         """New events (revision 1 each), all in one transaction: all are saved, or none."""

@@ -558,3 +558,90 @@ def test_a_list_under_h_is_its_own_under_the_ugandan_rules_and_no_others():
     )
     assert "repeated_locator" not in codes(result)
     assert not structure.DRAFTING[structure.NG_FEDERAL_ACT].romans_by_neighbours
+
+
+# Uganda's Constitution (ug-constitution-1), as the Law Reform Commission prints it.
+CONSTITUTION = [
+    [
+        para("FOR QUIBBLES AND MY COUNTRY REPUBLIC OF ZORBELIA"),
+        head("THE CONSTITUTION OF"),
+        head("THE REPUBLIC OF ZORBELIA"),
+        head("PREFACE"),
+        para("This is an updated Constitution."),
+        head("Summary of Amendments"),
+        item("The Constitution (Amendment) Act, 2000, Act 13 of 2000."),
+    ],
+    [
+        head("TABLE OF CONTENTS"),
+        {"kind": "table", "rows": [["Chapter One", "37"]]},
+        head("Arrangement of Articles."),
+        head("CHAPTER ONE—THE CONSTITUTION."),
+        item("Sovereignty of the people."),
+        item("2. Supremacy of the Constitution."),
+    ],
+    [
+        head("CONSTITUTION OF THE REPUBLIC OF ZORBELIA."),
+        para("Commencement: 8 October, 1995."),
+        head("The Preamble."),
+        para("WE THE PEOPLE OF ZORBELIA adopt this Constitution."),
+        head("National Objectives and Directive Principles of State Policy."),
+        head("Political objectives."),
+        head("II. Democratic principles."),
+        item("(i) The State rests on democratic principles."),
+        item("(ii) Every zorbel may lead."),
+    ],
+    [
+        head("Chapter One"),
+        head("The Constitution."),
+        head("1. Sovereignty of the people."),
+        para("(1) All power belongs to the people."),
+        para("(2) Subject to Chapter Four of this Constitution, they express their will by—"),
+        item("(a) elections; and"),
+        item("(b) referenda."),
+        head("Chapter Two"),
+        head("The Republic."),
+        head("8A. National interest."),
+        para("Zorbelia is governed in the common good."),
+        head("SCHEDULES"),
+        head("First Schedule."),
+        para("Articles 5, 178."),
+        head("Districts of Zorbelia."),
+        para("Zorville"),
+        para("History: Constitution of 1995; Act 13/2000."),
+        head("Cross References"),
+        para("Constitution of 1967."),
+    ],
+]
+
+
+def test_the_constitution_in_its_own_words():
+    text, result = build(CONSTITUTION, rules=structure.RULES[("ug", "constitution")])
+    spans_nest(text, result)
+    nodes = by_locator(result)
+    assert [node.locator for node in result.nodes if node.parent is nodes["document"]] == [
+        "notice_preface",
+        "contents",
+        "preamble",
+        "part_objectives",
+        "chap_one",
+        "chap_two",
+        "sch_1",
+        "notice_1",
+    ]
+    assert nodes["chap_one"].heading == "The Constitution."
+    assert nodes["art_1"].kind == "article" and nodes["art_1"].heading == "Sovereignty of the people."
+    assert {"art_1__subsec_2__para_b", "art_8a", "part_objectives__para_II__subpara_ii"} <= set(nodes)
+    assert nodes["part_objectives__para_II"].heading == "Democratic principles."
+    assert nodes["sch_1"].heading == "Districts of Zorbelia."
+    assert span(text, nodes["notice_preface"]).endswith("Act 13 of 2000.")
+    assert codes(result) == []
+
+
+def test_a_constitution_without_articles_cannot_be_approved():
+    _, result = build([[head("THE CONSTITUTION"), para("A booklet.")]], rules=structure.UG_CONSTITUTION)
+    assert "provisions_missing" in codes(result)
+
+
+def test_a_constitution_in_another_language_is_refused():
+    _, result = build([[head("KATIBA"), para("Sisi …")]], structure.UG_CONSTITUTION, "sw")
+    assert codes(result) == ["no_structure_rules"]

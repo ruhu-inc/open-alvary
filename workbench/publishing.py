@@ -170,10 +170,16 @@ def _text_words(act: dict, kind: str, status: dict | None, decided: dict, pendin
         covered = ", ".join(decided["text"]["types"])
         return f"Text not published: the text decision covers {covered} only."
     if public:
-        return f"Text public since {_day(status.get('text_since'))}.{_too_large(status)}"
+        return f"Text public since {_day(status.get('text_since'))}.{_too_large(status) or _not_replaced(status)}"
     if status and status["text"] in ("blocked", "not_covered") and status.get("reason") and not pending:
         return f"Text not published: {status['reason']}"
     return "Text goes public at the next run."
+
+
+def _not_replaced(status: dict) -> str:
+    """What to add when the latest run could not publish the text approved now, and one before it stays."""
+    reason = status.get("reason") or ""
+    return f" The text approved now is not published: {reason}" if reason else ""
 
 
 def _too_large(status: dict) -> str:

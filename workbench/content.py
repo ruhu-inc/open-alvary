@@ -896,6 +896,10 @@ def _clean_cell_states(cell_states, rows: list[list[str]], spans: list[list[int]
     return clean
 
 
+CAPTION_LIMIT = 2000  # characters of a table's caption
+MARKER_LIMIT = 40  # characters of a unit's number kept apart from its text
+
+
 def validate_units(units) -> list[dict]:
     """Accept only the unit shapes the corpus can hold; bounded so a request cannot balloon."""
     if not isinstance(units, list) or len(units) > 400:
@@ -923,9 +927,16 @@ def validate_units(units) -> list[dict]:
                 for r in rows
             ):
                 raise ValueError("table rows must be lists of at most 100 text cells")
+            # Refused, never cut: a page saved with words missing would be published without them.
+            caption = str(unit.get("caption", ""))
+            if len(caption) > CAPTION_LIMIT:
+                raise ValueError(
+                    f"a table's caption must be at most {CAPTION_LIMIT:,} characters (this one has "
+                    f"{len(caption):,}): move all of it into paragraphs before the table"
+                )
             table = {
                 "kind": "table",
-                "caption": str(unit.get("caption", ""))[:2000],
+                "caption": caption,
                 "header_rows": max(0, min(int(unit.get("header_rows", 0)), len(rows))),
                 "rows": rows,
             }
@@ -946,6 +957,16 @@ def validate_units(units) -> list[dict]:
                 )
             ):
                 raise ValueError("table spans must be [row, column, rows, columns] within the table")
+            for r, c, height, across in spans:
+                for dr in range(height):
+                    for dc in range(across):
+                        cells = rows[r + dr]
+                        if (dr or dc) and c + dc < len(cells) and cells[c + dc].strip():
+                            raise ValueError(
+                                f"row {r + dr + 1}, column {c + dc + 1} of a table is covered by a merged "
+                                "cell but has words, which would be left out: put them in the merged cell "
+                                "or split it"
+                            )
             if spans:
                 table["spans"] = spans
             caption_marks = _clean_marks(unit.get("caption_marks") or [], table["caption"])
@@ -979,7 +1000,13 @@ def validate_units(units) -> list[dict]:
                 raise ValueError("align must be left, center, right or justify")
             item["align"] = align
         if unit.get("marker"):
-            item["marker"] = str(unit["marker"])[:40]
+            marker = str(unit["marker"])
+            if len(marker) > MARKER_LIMIT:
+                raise ValueError(
+                    f"a unit's number must be at most {MARKER_LIMIT} characters (this one has "
+                    f"{len(marker)}): put its words in the unit's text"
+                )
+            item["marker"] = marker
             if unit.get("marker_source"):
                 item["marker_source"] = unit["marker_source"]
         notes = unit.get("notes") or []
@@ -1085,6 +1112,8 @@ READERS = {
     "mineru": "MinerU, an open-source reader run offline",
     "azure": "Azure AI Document Intelligence (layout)",
     "web-page": "the court's own web page of the judgment, its text exactly as published",
+    "official-web-page": "the official web page itself, its text exactly as published",
+    "official-word-file": "the official Word file's own text, exactly as published",
     "docai-ocr": "Google Document AI OCR",
 }
 

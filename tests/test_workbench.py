@@ -1,5 +1,6 @@
 import base64
 import json
+import re
 import time
 from urllib.parse import parse_qs, urlsplit
 
@@ -1702,6 +1703,35 @@ def test_a_table_with_merged_cells_lines_up_and_keeps_its_merges():
         content.validate_units([{**unit, "spans": [[1, 2, 3, 1]]}])  # runs past the last row
 
 
+def test_a_page_that_would_lose_words_is_refused_never_cut(world):
+    from workbench import serialize
+
+    # Review of 2026-12-17, finding 4.1: a long caption or number was cut short, and words under a merged
+    # cell were left out of the text, each without the reviewer being told.
+    browser = signed_in(world, "reviewer@example.org")
+    table = {"kind": "table", "caption": "c" * 2000, "header_rows": 0, "rows": [["a", ""], ["b", "c"]]}
+    numbered = {"kind": "paragraph", "text": "Words", "marker": "9" * 40}
+    spanned = {**table, "spans": [[0, 0, 1, 2]]}
+    assert content.validate_units([spanned, numbered]) == [spanned, numbered]
+    for blank in (" \t", "\n", "\u00a0", "\u202f"):  # no words, as the editor has it
+        emptied = {**spanned, "rows": [["a", blank], ["b", "c"]]}
+        assert content.validate_units([emptied]) == [emptied]
+        built = serialize.serialize([{"page": 1, "units": [emptied]}])
+        assert not built.errors and "a\t\nb\tc" in built.text
+    before = browser.get(f"/api/documents/{ACT}/pages/1").json()
+    for unit, why in (
+        ({**table, "caption": "c" * 2001}, "at most 2,000 characters.*move all of it"),
+        ({**numbered, "marker": "9" * 41}, "at most 40 characters"),
+        ({**table, "spans": [[0, 0, 2, 1]]}, "row 2, column 1 of a table is covered"),
+        ({**table, "rows": [["a", "b"], ["c"]], "spans": [[0, 0, 2, 2]]}, "row 1, column 2"),
+    ):
+        with pytest.raises(ValueError, match=why):
+            content.validate_units([unit])
+        refused = save(browser, units=[unit], status="edited")
+        assert refused.status_code == 422 and re.search(why, refused.json()["message"])
+    assert browser.get(f"/api/documents/{ACT}/pages/1").json() == before  # nothing was saved
+
+
 def test_a_merged_cell_is_exported_once_with_its_rowspan_and_colspan():
     from workbench import akn
 
@@ -1968,6 +1998,16 @@ def test_a_scanned_document_says_it_was_read_by_ocr_and_checked_by_a_second_read
     assert "is a scan" in scan["notes"][0] and "read a second time" in scan["notes"][-1]
     born_digital = named({"alignment": {"aligned": True}, "scans_read_by_ocr": [30]}, [9, 10])
     assert born_digital["primary"] == "the PDF's own text" and len(born_digital["notes"]) == 2
+
+
+def test_a_text_taken_from_an_official_web_page_or_word_file_names_it():
+    from workbench import content as wb_content
+
+    def primary(reader):
+        return wb_content.reader_names({"primary": {"reader": reader}, "pages": [{"page": 1}]})["primary"]
+
+    assert primary("official-web-page") == "the official web page itself, its text exactly as published"
+    assert primary("official-word-file") == "the official Word file's own text, exactly as published"
 
 
 def test_the_document_list_is_searched_filtered_and_paged_on_the_server(tmp_path, monkeypatch):

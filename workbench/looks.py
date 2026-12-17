@@ -1,0 +1,107 @@
+"""Warnings a person has looked at (the review test of 2026-12-08, point 3).
+
+A warning about a document's text ("Two numbers in a row") asks for a look and never blocks approval. Where
+the page prints what the text says, nothing on the page is to change, so the warning used to stay on the
+checklist for good. Here a reviewer or an approver marks it looked at, in their name, and may show it again.
+
+A mark holds for one warning on one text: its key is made from the warning's kind, page and words and from the
+words it points at (the whole text, for a warning about the document). Where any of them changes, the key does,
+and the warning is shown again. A mark is no part of the text, the Details or the approval, so marking one
+changes none of them, and pages are routed to review as before. An error cannot be marked: it is fixed.
+"""
+
+import hashlib
+import json
+from collections import Counter
+
+from fastapi import Body, FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
+
+from workbench import auth, claims, publication
+
+JSON_BODY = Body(...)
+
+
+def keys(text: publication.Text) -> list[str]:
+    """One key for each of the text's warnings, in their order."""
+    words: dict[tuple[int, int], list[str]] = {}
+    for leaf in text.serialized.leaves:
+        for place in [(leaf.page, leaf.unit), *leaf.joined]:
+            words.setdefault(place, []).append(leaf.text)
+    seen: Counter = Counter()
+    out = []
+    for issue in text.warnings:
+        at = (issue.page, issue.unit)
+        # With no page, the warning is about the whole text. An empty unit or table has no words: its page
+        # and the warning's own words say which it is.
+        about = words.get(at, []) if issue.page is not None else [text.text_sha256]
+        body = json.dumps([issue.code, issue.page, issue.message, about], ensure_ascii=False)
+        key = hashlib.sha256(body.encode()).hexdigest()
+        seen[key] += 1  # the same warning twice on the same words: each is marked by itself
+        out.append(key if seen[key] == 1 else hashlib.sha256(f"{key}:{seen[key]}".encode()).hexdigest())
+    return out
+
+
+def summary(text: publication.Text, store, act_id: str) -> dict:
+    """The text's check as the document page shows it: each warning with its key and, where someone looked
+    at it, who and when."""
+    out = publication.summary(text)
+    if not out["warnings"]:
+        return out
+    marks = store.warning_looks(act_id)
+    names = store.names({m["author"] for m in marks.values() if m["looked"]})
+    for warning, key in zip(out["warnings"], keys(text), strict=True):
+        warning["key"] = key
+        mark = marks.get(key)
+        warning["looked"] = (
+            {"by": names.get(mark["author"], mark["author"]), "at": mark["created_at"].isoformat()}
+            if mark and mark["looked"]
+            else None
+        )
+    return out
+
+
+def install(app: FastAPI, store, library, review, *, siblings, evict) -> None:
+    @app.post("/api/documents/{act_id}/warnings")
+    def look(request: Request, act_id: str, body: dict = JSON_BODY):
+        """Mark one of the document's present warnings looked at, or show it again."""
+        who = auth.current(request, store, write=True)
+        roles = set(who["operator"]["roles"])
+        if not roles & {"reviewer", "approver"}:
+            raise HTTPException(403, "This needs the reviewer or approver role")
+        key, looked = body.get("key"), body.get("looked")
+        if not isinstance(key, str) or not isinstance(looked, bool):
+            raise HTTPException(422, "Name the warning (key), and whether it was looked at (true or false)")
+        try:
+            act = library.act(act_id)
+        except KeyError as error:
+            raise HTTPException(404, "No such document") from error
+        text = review.state(act, text=True)["text"]
+        warning = dict(zip(keys(text), text.warnings, strict=True)).get(key)
+        if warning is None:
+            raise HTTPException(
+                409,
+                "This warning or the words it is about have changed. Reload the document to see it as it is.",
+            )
+        with store.engine.begin() as db:
+            # One agent per work at a time, as for the rest of the review. An approved document does not refuse
+            # it, since a mark is no part of what was approved; an approver marks in the approval pass, with no
+            # claim (as for a status it checks).
+            claim = claims.guard(db, act, who, token=request.headers.get("X-Claim-Token"), write=True,
+                                 act_id=act_id, approved_act_ids=[],
+                                 approver_action="approver" in roles)  # fmt: skip
+            store.mark_warning(db, act_id, key, looked, who["email"],
+                               code=warning.code, page=warning.page, message=warning.message)  # fmt: skip
+        out: dict = {"key": key, "looked": looked}
+        if claim and claim.get("implicit") and claim.get("claim_token"):
+            work = review.details_key(act)
+            evict(work)
+            out |= {
+                "claim_token": claim["claim_token"],
+                "claim_label": claim["label"],
+                "claim_expires_at": claim["claim_expires_at"],
+                "claim_work_id": work,
+                "claim_documents": sorted(siblings(act)),
+            }
+            return JSONResponse(out, headers={"X-Claim-Token": claim["claim_token"]})
+        return out

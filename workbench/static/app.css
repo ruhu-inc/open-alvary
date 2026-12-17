@@ -278,7 +278,7 @@ ul.plain li:first-child { border-top: 0; }
 .signin-facts { list-style: none; padding: 1.1rem 0 0; margin: 1.5rem 0 0; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted); display: grid; gap: .4rem; }
 .signin-facts li::before { content: "✓"; color: var(--ok); margin-right: .5rem; font-weight: 700; }
 .loading { display: flex; align-items: center; gap: .6rem; color: var(--muted); padding: 2rem 0; }
-.spinner { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--accent); animation: spin .8s linear infinite; }
+.spinner { flex: none; width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--accent); animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
 @media (max-width: 640px) {
@@ -419,6 +419,8 @@ table.operators tr.inactive td { opacity: .6; }
 .checklist li { display: flex; align-items: baseline; gap: .55rem; }
 .checklist .tick { flex: none; width: 1.15rem; height: 1.15rem; border-radius: 50%; border: 1.5px solid var(--line); display: inline-grid; place-items: center; font-size: 12px; font-weight: 700; transform: translateY(.15rem); }
 .checklist li.done .tick { background: var(--ok); border-color: var(--ok); color: #fff; }
+.checklist li.ready .tick { background: var(--ok); border-color: var(--ok); color: #fff; }
+.checklist li.ready > span:last-child { font-weight: 600; }
 .checklist li.warn .tick { background: var(--warn-bg); border-color: var(--medium); color: var(--medium); }
 .checklist li.done > span:last-child { color: var(--muted); }
 
@@ -452,7 +454,7 @@ table.operators tr.inactive td { opacity: .6; }
 
 /* The work queue (CPR-06) */
 table.queue td { vertical-align: top; }
-table.queue td:first-child { white-space: nowrap; }
+table.queue td:first-child:not([colspan]) { white-space: nowrap; }
 
 /* Legal events and amendment instructions (CPR-02, CPR-03) */
 .editor-card { border-left: 4px solid var(--line); }

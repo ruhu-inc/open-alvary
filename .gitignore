@@ -37,3 +37,12 @@ backups/
 # Browser tests
 tests/browser/test-results/
 tests/browser/playwright-report/
+
+# Agents' working files and the review skills
+.claude/
+.agents/
+
+# The legal corpus: documents as fetched and as read (scripts/public_tree.py refuses them too)
+*.pdf
+*.reading.json
+/collections*/

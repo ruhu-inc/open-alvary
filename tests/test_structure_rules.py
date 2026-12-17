@@ -71,10 +71,13 @@ def test_documents_with_rules_keep_exactly_the_structure_they_had(document, page
         ({"id": "aa-eac-act-2005-1", "jurisdiction": "aa-eac", "type": "act"}, "eac-act-1"),
         ({"id": "ke-act-2019-24", "type": "act"}, "ke-act-1"),
         ({"id": "za-act-2013-4", "jurisdiction": "za", "type": "act"}, "za-act-1"),
+        ({"id": "rw-bnr-directive-01-2026", "jurisdiction": "rw", "type": "directive"}, "rw-law-1"),
+        ({"id": "za-constitutional-amendment-18-2023", "jurisdiction": "za", "type": "constitutional_amendment"}, "za-act-1"),
         ({"id": "gh-act-2012-843", "jurisdiction": "gh", "type": "act"}, "gh-act-1"),
         ({"id": "ug-act-2009-6", "jurisdiction": "ug", "type": "act"}, "ug-act-1"),
         ({"id": "ug-constitution-amendment-2017", "jurisdiction": "ug", "type": "constitutional_amendment"}, "ug-act-1"),
         ({"id": "aa-ohada-auscgie-2014-fr", "jurisdiction": "aa-ohada", "type": "uniform_act"}, "ohada-uniform-act-1"),
+        ({"id": "aa-ohada-act-auscgie-2014", "jurisdiction": "aa-ohada", "type": "act"}, "ohada-uniform-act-1"),
         ({"id": "aa-au-charter-1981-en", "jurisdiction": "aa-au", "type": "charter"}, "au-treaty-1"),
         ({"id": "aa-au-protocol-1998-pt", "jurisdiction": "aa-au", "type": "protocol"}, "au-treaty-1"),
         ({"id": "aa-au-convention-2014-fr", "jurisdiction": "aa-au", "type": "convention"}, "au-treaty-1"),
@@ -97,7 +100,11 @@ def test_rules_are_chosen_by_jurisdiction_and_type(document, rules):
 @pytest.mark.parametrize(
     "document, named",
     [
-        ({"id": "aa-ohada-auscgie-2014-fr", "jurisdiction": "aa-ohada", "type": "act"}, "aa-ohada/act"),
+        # An OHADA Act has rules since 2026-12-15 (its uniform Acts' own); its implementing regulation has none.
+        (
+            {"id": "aa-ohada-reglement-2014-fr", "jurisdiction": "aa-ohada", "type": "regulation"},
+            "aa-ohada/regulation",
+        ),
         # A Nigerian order has rules since 2026-11-06 (ng-subsidiary-1); a bill still has none.
         ({"id": "ng-example-bill-2024", "jurisdiction": "ng", "type": "bill"}, "ng/bill"),
         ({"id": "ng-example-2024", "jurisdiction": "ng"}, "ng/(no type)"),
@@ -155,19 +162,20 @@ def test_a_french_uniform_act_is_read_by_its_own_rules_never_as_a_nigerian_act()
     # Read as a Nigerian Act it gave no error and no warning: it could have been approved.
     serialized = serialize.serialize(pages)
     assert not structure.derive(serialized, pages, structure.NG_FEDERAL_ACT).issues
-    # Typed "act", the OHADA row does not apply: refused.
+    # Typed "decision", no OHADA row applies: refused.
     built = publication.build(
-        {"id": "aa-ohada-auscgie-2014-fr", "jurisdiction": "aa-ohada", "type": "act"}, pages
+        {"id": "aa-ohada-auscgie-2014-fr", "jurisdiction": "aa-ohada", "type": "decision"}, pages
     )
     assert [i.code for i in built.issues] == ["no_structure_rules"]
-    # Typed "uniform_act", its articles and their alinéas.
-    built = publication.build(
-        {"id": "aa-ohada-auscgie-2014-fr", "jurisdiction": "aa-ohada", "type": "uniform_act"}, pages
-    )
-    nodes = {n.locator: n for n in built.structure.nodes}
-    assert built.rules_id == "ohada-uniform-act-1" and not built.issues
-    assert nodes["book_1"].heading == "DISPOSITIONS GÉNÉRALES"
-    assert [n.locator for n in nodes["art_10"].children] == ["art_10__al_1", "art_10__al_2"]
+    # Typed "uniform_act", or "act" as ohada.org's copies are filed, its articles and their alinéas.
+    for kind in ("uniform_act", "act"):
+        built = publication.build(
+            {"id": "aa-ohada-auscgie-2014-fr", "jurisdiction": "aa-ohada", "type": kind}, pages
+        )
+        nodes = {n.locator: n for n in built.structure.nodes}
+        assert built.rules_id == "ohada-uniform-act-1" and not built.issues
+        assert nodes["book_1"].heading == "DISPOSITIONS GÉNÉRALES"
+        assert [n.locator for n in nodes["art_10"].children] == ["art_10__al_1", "art_10__al_2"]
 
 
 def test_derive_names_only_rules_that_exist():

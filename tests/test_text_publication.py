@@ -84,7 +84,8 @@ def test_table_block_and_merged_cells():
     }
     text, _ = build([[table]])
     assert text.text == "Rates\n\nBand\tRate\t\nA\t5%\t\n"
-    assert codes(text) == ["covered_cell_text"]
+    # Its words would go missing, so it stops approval; saving such a table is refused (validate_units).
+    assert [issue.code for issue in text.errors] == ["covered_cell_text"]
 
 
 def test_a_marked_cell_is_an_empty_field_under_workbench_units_2():
@@ -517,7 +518,9 @@ def test_sections_printed_with_a_dash_open_their_own_section(in_marker):
     if in_marker:  # the number restored as the unit's marker: "1.—(1)" and the words
         pages = [
             [
-                {**u, "marker": u["text"][:6], "text": u["text"][7:]} if u["text"][:2] in ("1.", "3.") and "—" in u["text"][:4] else u
+                {**u, "marker": u["text"][:6], "text": u["text"][7:]}
+                if u["text"][:2] in ("1.", "3.") and "—" in u["text"][:4]
+                else u
                 for u in page
             ]
             for page in DASHED_ACT
@@ -682,13 +685,20 @@ AMENDING_LAW = [
     [
         head("EASTERN REGIONAL MARKETING BOARD (AMENDMENT) LAW, 1954"),
         para("BE IT ENACTED by the Legislature of the Eastern Region as follows:—"),
-        para("1. This Law may be cited as the Eastern Regional Marketing Board (Amendment) Law, 1954.",
-             notes=["Citation."]),
-        para("2. For section 1 of the Eastern Regional Marketing Board Law, 1954, there shall be substituted the "
-             "following section:-", notes=["Section 1 of Law No. E.R. 5 of 1954 replaced."]),
+        para(
+            "1. This Law may be cited as the Eastern Regional Marketing Board (Amendment) Law, 1954.",
+            notes=["Citation."],
+        ),
+        para(
+            "2. For section 1 of the Eastern Regional Marketing Board Law, 1954, there shall be substituted the "
+            "following section:-",
+            notes=["Section 1 of Law No. E.R. 5 of 1954 replaced."],
+        ),
         para('"Citation and date of commencement.'),
-        para('1. This Law may be cited as the Eastern Regional Marketing Board Law, 1954, and shall be deemed to '
-             'have come into operation on October the first, 1954."'),
+        para(
+            "1. This Law may be cited as the Eastern Regional Marketing Board Law, 1954, and shall be deemed to "
+            'have come into operation on October the first, 1954."'
+        ),
         para("3. Section 12 of the principal Law shall be repealed and replaced by the following :-"),
         para("12. (1) The Governor may appoint any person to be a Justice of the Peace."),
         para('(2) Every administrative officer shall ex-officio be a justice of the peace."'),
@@ -703,7 +713,13 @@ AMENDING_LAW = [
 def test_a_section_an_amending_law_quotes_is_its_words_not_its_own_section():
     text, result = build(AMENDING_LAW)
     nodes = by_locator(result)
-    assert [n.locator for n in result.nodes if n.kind == "section"] == ["sec_1", "sec_2", "sec_3", "sec_4", "sec_5"]
+    assert [n.locator for n in result.nodes if n.kind == "section"] == [
+        "sec_1",
+        "sec_2",
+        "sec_3",
+        "sec_4",
+        "sec_5",
+    ]
     assert span(text, nodes["sec_2__quot_1"]).startswith('"Citation and date of commencement.')
     assert span(text, nodes["sec_2__quot_1"]).endswith('October the first, 1954."')
     # Quoted without an opening mark: to the closing one.
@@ -722,11 +738,15 @@ def test_a_quotation_with_no_closing_mark_ends_at_the_amending_laws_next_section
         [
             [
                 para("AN ACT TO AMEND THE NIGERIA SECURITY AND CIVIL DEFENCE CORPS ACT."),
-                para('1. Section 3 of the Principal Act is amended by substituting for a new subsections "3 (1) and (3)"-'),
+                para(
+                    '1. Section 3 of the Principal Act is amended by substituting for a new subsections "3 (1) and (3)"-'
+                ),
                 para("(1) The Corps shall-"),
                 para("(a) assist in the maintenance of peace and order;"),
                 para("2. Section 4 is amended in sub-section (1) by deleting paragraph (b)."),
-                para("3. This Act may be cited as the Nigeria Security and Civil Defence Corps (Amendment) Act, 2007."),
+                para(
+                    "3. This Act may be cited as the Nigeria Security and Civil Defence Corps (Amendment) Act, 2007."
+                ),
             ]
         ]
     )
@@ -750,7 +770,9 @@ def test_a_quoted_schedule_keeps_its_own_numbering_to_its_closing_mark():
                 para("1. The customs value of goods shall be the transaction value."),
                 para('2. "Commercial level" means the step at which goods are sold.'),
                 para("3. Where the value cannot be determined, it is the value of identical goods."),
-                para("4.—(1) Where the customs value cannot be determined under paragraph 3, it is the deduced value."),
+                para(
+                    "4.—(1) Where the customs value cannot be determined under paragraph 3, it is the deduced value."
+                ),
                 para('(2) This paragraph applies to every import."'),
                 para("4. This Act may be cited as the Customs and Excise Management (Amendment) Act, 2003."),
             ]
@@ -816,7 +838,10 @@ def test_an_agreement_annexed_to_a_ratification_law_numbers_its_own_articles():
     )
     nodes = by_locator(result)
     assert [n.locator for n in result.nodes if n.kind == "article"] == [
-        "art_1", "art_2", "annex_1__art_1", "annex_1__art_2"
+        "art_1",
+        "art_2",
+        "annex_1__art_1",
+        "annex_1__art_2",
     ]
     assert nodes["annex_1"].kind == "annex" and nodes["annex_1"].heading == "LOAN AGREEMENT"
     assert not codes(result)
@@ -881,7 +906,15 @@ def test_contents_the_text_does_not_match_block_approval():
 
 def test_a_section_numbered_twice_is_the_first_warning():
     _, result = build(
-        [[para("AN ACT TO PROVIDE"), para("1. First."), para("2. Second."), para("3. Third."), para("3. In this Act -")]]
+        [
+            [
+                para("AN ACT TO PROVIDE"),
+                para("1. First."),
+                para("2. Second."),
+                para("3. Third."),
+                para("3. In this Act -"),
+            ]
+        ]
     )
     assert not result.errors
     repeated = [i for i in result.issues if i.code == "repeated_provision"]
@@ -889,7 +922,15 @@ def test_a_section_numbered_twice_is_the_first_warning():
     assert "sec_3 is numbered again (published as sec_3_2)" in repeated[0].message
     # Numbers that restart in a schedule are the schedule's own.
     _, result = build(
-        [[para("AN ACT TO PROVIDE"), para("1. First."), para("2. Second."), head("FIRST SCHEDULE"), para("1. One.")]]
+        [
+            [
+                para("AN ACT TO PROVIDE"),
+                para("1. First."),
+                para("2. Second."),
+                head("FIRST SCHEDULE"),
+                para("1. One."),
+            ]
+        ]
     )
     assert not result.errors
 
