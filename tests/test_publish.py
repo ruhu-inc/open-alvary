@@ -657,26 +657,45 @@ def files(decisions, store):
             node(item, "contents__entry_1").target = target
         return item
 
-    def run(*items):
-        report = publish.publish_texts(store, "ng", publish.Texts(approved=list(items)), decision)
+    def run(*items, texts=None):
+        report = publish.publish_texts(store, "ng", texts or publish.Texts(approved=list(items)), decision)
         run.report = report
         return len(report["published"])
 
     return file, run
 
 
-def test_two_files_of_one_text_are_published_once_as_the_file_approved_last_has_them(files, store):
+def test_two_files_that_differ_in_their_pages_are_one_text_and_a_page_corrected_is_published(files, store):
     file, run = files
     first, other = file(), on_page(file("ng-gazette", raw="8" * 64, hour=9), 7)
     assert [run(first, other), run(other, first), run(first, other)] == [1, 0, 0]
     assert run.report["unchanged"] and not run.report["skipped"]
     assert {n.page for n in store.load().structure} == {7}
-    # A correction to either file is its latest approval, so it is never hidden behind the other's.
-    corrected = file(hour=10, target="sec_1__subsec_2")
-    assert [run(corrected, other), run(other, corrected)] == [1, 0]
-    assert target_opened(store) == "sec_1__subsec_2" and len(store.load().versions) == 2
-    again = on_page(file("ng-gazette", raw="8" * 64, hour=11), 7)
-    assert [run(corrected, again), run(again, corrected)] == [1, 0] and target_opened(store) == "sec_1"
+    # Approving the other file again changes nothing; a page corrected in the file published does.
+    assert run(file(hour=10), other) == 0
+    corrected = on_page(file("ng-gazette", raw="8" * 64, hour=11), 8)
+    assert [run(first, corrected), run(corrected, first)] == [1, 0]
+    # Once its approval is withdrawn, the text is the other file's, with that file's pages and address.
+    assert [run(first), run(first)] == [1, 0]
+    from api.reader import reader_text
+    from rights.policy import public_corpus
+
+    assert reader_text(public_corpus(store.load()).versions, "en")[0].raw_hash == first.provenance["sha256"]
+
+
+@pytest.mark.parametrize("hour", [7, 10])
+def test_files_whose_structures_disagree_wait_for_a_person_and_say_so(files, store, hour):
+    # Neither approval says which is right: the latest can be a correction, or an old file approved again.
+    file, run = files
+    assert run(file()) == 1
+    corrected = file("ng-gazette", raw="8" * 64, hour=hour, target="sec_1__subsec_2")
+    assert [run(file(), corrected), run(corrected, file())] == [0, 0]
+    assert run.report["unchanged"] == ["ng-example-act-2023"] and target_opened(store) == "sec_1"
+    assert "(ng-example-act-2023) has the same words" in run.report["skipped"]["ng-gazette"]
+    # Settled by correcting the other too, or by withdrawing its approval.
+    both = file(hour=11, target="sec_1__subsec_2")
+    assert [run(both, corrected), run(corrected, both)] == [1, 0] and not run.report["skipped"]
+    assert target_opened(store) == "sec_1__subsec_2"
 
 
 def test_two_files_one_with_a_marked_cell_do_not_replace_each_other_for_ever(files, store):
@@ -691,17 +710,71 @@ def test_two_files_one_with_a_marked_cell_do_not_replace_each_other_for_ever(fil
     )
     assert plain.text.text_sha256 == marked.text.text_sha256
     assert plain.text.profile_id != marked.text.profile_id
-    assert [run(plain, marked), run(marked, plain), run(plain, marked), run(plain, marked)] == [1, 0, 0, 0]
+    assert run(plain, marked) == 0 and len(run.report["skipped"]) == 2  # nothing public yet, and no guess
+    assert [run(plain), run(marked, plain), run(plain, marked)] == [1, 0, 0]
+    assert list(run.report["skipped"]) == ["ng-gazette"]
 
 
-def test_a_file_that_cannot_be_published_does_not_decide_for_one_that_can(files, store):
-    file, run = files
-    report = [run(file(), file("ng-gazette", hour=9, target="sec_1__subsec_2"))]
+def test_a_file_that_cannot_be_published_does_not_stand_in_the_way_of_one_that_can(files, store):
     from dataclasses import replace
 
-    other_type = replace(file("ng-gazette", hour=10), document_type="judgment")
-    report.append(run(file(), other_type))
-    assert report == [1, 1] and "ng-gazette" in run.report["skipped"] and target_opened(store) == "sec_1"
+    file, run = files
+    other_type = replace(file("ng-gazette", hour=10, target="sec_1__subsec_2"), document_type="judgment")
+    assert run(file(), other_type) == 1 and target_opened(store) == "sec_1"
+    assert "does not cover" in run.report["skipped"]["ng-gazette"]
+
+
+def test_a_language_or_part_with_spaces_at_its_ends_is_the_one_stored(files, store):
+    from dataclasses import replace
+
+    file, run = files
+    padded = replace(file(), language="en ")
+    assert [run(padded) for _ in range(3)] == [1, 0, 0] and run(file()) == 0
+    annex = replace(file("ng-annex"), component_role="annex", component_key=" annex-1 ")
+    assert [run(file(), annex) for _ in range(3)] == [1, 0, 0]
+
+
+def test_a_text_that_would_not_be_stored_as_approved_is_held_never_added_every_night(
+    files, store, monkeypatch
+):
+    # Whatever the next difference between what is built and what is stored turns out to be.
+    file, run = files
+    written = publish.version_from
+
+    def altered(*args):
+        version, rows = written(*args)
+        return version, [n.model_copy(update={"page": 99}) for n in rows]
+
+    monkeypatch.setattr(publish, "version_from", altered)
+    assert [run(file()) for _ in range(3)] == [0, 0, 0] and not store.load().versions
+    assert run.report["skipped"] == {"ng-example-act-2023": publish.HELD_BEHIND_COPIES}
+
+
+@pytest.mark.parametrize("year", [2023, 2024, 2026])
+def test_a_text_that_returns_to_its_earlier_words_is_the_one_readers_open(files, store, year):
+    # Three official files in turn: words A, words B, and words A again. B stays public, as history; finding A
+    # published before, runs said "unchanged" while readers opened B.
+    from dataclasses import replace
+
+    from api.reader import reader_text
+    from rights.policy import public_corpus
+
+    file, run = files
+
+    def of(raw, hour, retrieved, **given):
+        item = file(raw=raw * 64, hour=hour, **given)
+        item.provenance["retrieved_at"] = f"{retrieved}-01-01T00:00:00+00:00"
+        return item
+
+    first, second = of("7", 8, 2024), of("8", 9, 2025, words="Other words.")
+    again = of("9", 10, year)
+    past = {first.text.text_sha256, second.text.text_sha256}
+    for item in (first, second, again):
+        item = replace(item, past=past)
+        assert [run(item), run(item)] == [1, 0]
+        version = reader_text(public_corpus(store.load()).versions, "en")[0]
+        assert version.raw_hash == item.provenance["sha256"]
+        assert version.content_hash == item.text.text_sha256
 
 
 @pytest.mark.parametrize("approved_again", [False, True])
@@ -729,20 +802,18 @@ def test_a_correction_readers_would_not_see_is_held_and_said(files, store, appro
 
 
 @pytest.mark.parametrize("missing", ["page", "page_end", "label", "target_node_id", "serialization_profile"])
-def test_a_text_stored_before_a_field_was_is_published_again_once(files, store, monkeypatch, missing):
+def test_a_text_stored_before_a_field_was_is_published_again_once(files, store, missing):
     file, run = files
-    written = publish.version_from
-
-    def earlier(*args):
-        version, rows = written(*args)
-        if missing == "serialization_profile":
-            return version.model_copy(update={missing: None}), rows
-        return version, [n.model_copy(update={missing: None}) for n in rows]
-
-    with monkeypatch.context() as patch:
-        patch.setattr(publish, "version_from", earlier)
-        assert run(file()) == 1
-    assert [run(file()) for _ in range(3)] == [1, 0, 0]
+    corpus = store.load()
+    version, rows = publish.version_from(file(), corpus.sources[0], None)
+    if missing == "serialization_profile":
+        version = version.model_copy(update={missing: None})
+    else:
+        rows = [n.model_copy(update={missing: None}) for n in rows]
+    corpus.versions.append(version)
+    corpus.structure.extend(rows)
+    store.save(corpus)
+    assert [run(file(hour=9)) for _ in range(3)] == [1, 0, 0]
 
 
 def test_the_order_of_parts_is_compared_and_never_left_to_chance(files, store):
@@ -751,6 +822,93 @@ def test_the_order_of_parts_is_compared_and_never_left_to_chance(files, store):
     node(tied, "sec_1__subsec_2").order = node(tied, "sec_1__subsec_1").order
     assert [run(tied) for _ in range(4)] == [1, 0, 0, 0]
     assert [run(file(hour=9)), run(file(hour=9))] == [1, 0]
+
+
+@pytest.mark.parametrize("names", ["a", "abc"])
+@pytest.mark.parametrize("seed", range(40))
+def test_whatever_is_approved_a_second_run_adds_nothing_and_readers_open_it(
+    files, store, monkeypatch, seed, names
+):
+    """Random histories of three files of one law: words, structure, pages, dates and approval times change,
+    approvals are withdrawn and given again, and copies are left as the fault of December 2026 left them."""
+    import random
+
+    from api.reader import reader_text
+    from rights.policy import public_corpus
+
+    class Checked(publish.Line):
+        def next_version(self, item, source, record, opened, linked):
+            made = super().next_version(item, source, record, opened, linked)
+            for prior in [] if made or not linked else [None, *self.work]:  # held: no link would have done
+                version = publish.version_from(item, source, prior)[0]
+                assert self.opened(record, version) is not version
+            return made
+
+    monkeypatch.setattr(publish, "Line", Checked)
+    rng = random.Random(seed)
+    file, run = files
+    past = {name: set() for name in names}
+    current = {}
+    for step in range(7):
+        for name in rng.sample(names, min(len(names), rng.choice([1, 1, 2]))):
+            if name in current and rng.random() < 0.25:
+                del current[name]
+                continue
+            given = {"words": "Other words."} if rng.random() < 0.4 else {}
+            item = file(
+                name,
+                hour=rng.choice([6, 7, 8, 8 + step]),
+                target=rng.choice([None, "sec_1__subsec_2"]),
+                raw=rng.choice(["7", "8", "9"]) * 64,
+                **given,
+            )
+            on_page(item, rng.choice([1, 1, 2]))
+            item.provenance["retrieved_at"] = f"202{rng.randint(3, 6)}-01-01T00:00:00+00:00"
+            item.effective_from = rng.choice([None, None, date(2024, 1, 1), date(2025, 1, 1)])
+            past[name].add(item.text.text_sha256)
+            current[name] = item
+        if rng.random() < 0.3 and (corpus := store.load()).versions:
+            version = rng.choice(corpus.versions)
+            copy = version.model_copy(
+                update={"id": f"ver_{rng.getrandbits(32):08x}-ffff-4fff-bfff-{step:012x}"}
+            )
+            rows = [n for n in corpus.structure if n.version_id == version.id]
+            ids = {n.id: f"nod_{rng.getrandbits(48):012x}-{i}" for i, n in enumerate(rows)}
+            for n in rows:
+                links = {k: ids.get(getattr(n, k)) for k in ("parent_id", "target_node_id")}
+                corpus.structure.append(
+                    n.model_copy(update={"id": ids[n.id], "version_id": copy.id, **links})
+                )
+            corpus.versions.append(copy)
+            store.save(corpus)
+        bound = [
+            publish.Bound(
+                name,
+                {current[name].text.text_sha256} if name in current else set(),
+                {current[name].provenance["sha256"]} if name in current else set(),
+                past[name],
+                None if name in current else "revoked",
+            )
+            for name in names
+            if past[name]
+        ]
+        items = list(current.values())
+        for item in items:
+            item.past = past[item.document_id]
+        for again in range(3):
+            rng.shuffle(items)
+            texts = publish.Texts(approved=items, bound={("ng-example-act-2023", "en"): bound})
+            added = run(*items, texts=texts)
+            assert not (again and added), (step, again)
+        report = run.report
+        assert set(report["unchanged"]) | set(report["skipped"]) == set(
+            current
+        )  # none passed over in silence
+        version = reader_text(public_corpus(store.load()).versions, "en")[0]
+        if len(current) == 1 and not report["skipped"]:
+            (item,) = items
+            rows = [n for n in store.load().structure if n.version_id == version.id]
+            assert publish._as_approved(item, version, rows)
 
 
 def test_a_contents_entry_naming_no_part_is_still_the_same_text(decisions, store):

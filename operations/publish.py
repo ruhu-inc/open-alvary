@@ -63,6 +63,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import unquote_plus, urlsplit
 
 from sqlalchemy import create_engine, insert, select, update
@@ -1142,6 +1143,16 @@ class ApprovedText:
     component_status_note: str | None = None
     official_copy_url: str | None = None
 
+    def __post_init__(self):
+        # As a stored version keeps them (schema.models.Model strips strings), so that it is found again.
+        self.language = language_of(self.language)
+        self.component_key = (self.component_key or "").strip() or None
+
+
+def language_of(tag: str | None) -> str:
+    """A document's language as it is stored: "en " was published again every night, stored as "en"."""
+    return (tag or "").strip() or "en"
+
 
 @dataclass
 class Bound:
@@ -1193,7 +1204,7 @@ def read_approvals(found: Texts, act: dict, now: dict, library) -> Bound:
     bound = Bound(act["id"])
     if approvals is not None:
         bound.past = accepted_history(approvals)
-    found.bound.setdefault((work, act.get("language") or "en"), []).append(bound)
+    found.bound.setdefault((work, language_of(act.get("language"))), []).append(bound)
     if names_withheld(now):
         found.withheld.add(work)
     if act.get("text_held"):  # approved on its details alone (owner, 2026-10-25)
@@ -1239,8 +1250,11 @@ NAMES_WITHHELD = (
     "names are withheld in this case: its text is not published (names in a text are not yet masked)"
 )
 HELD_BEHIND_COPIES = (
-    "its corrected structure is held: this text was published more than once, and readers would go on "
-    "opening an earlier copy"
+    "its corrected text is held: it can replace one earlier text, and readers would go on opening another"
+)
+FILES_DISAGREE = (
+    "another approved file of this law ({others}) has the same words with a different structure: "
+    "correct one of them, or withdraw its approval"
 )
 
 
@@ -1265,7 +1279,7 @@ def texts_from_workbench(review, library, store, jurisdiction: str, only=None) -
             raise Refused(f"Distinct workbench works ({clash}) share published work id {work!r}")
         now = review.state(act, text=True)
         head, built = now["head"], now["text"]
-        language = act.get("language") or "en"
+        language = language_of(act.get("language"))
         approvals = read_approvals(found, act, now, library)
         if not now["approved"]:
             continue
@@ -1708,57 +1722,45 @@ def publish_texts(store, jurisdiction: str, texts: Texts, decision: dict, dry_ru
             )
             continue
         approved.append(item)
-    # Files of one law can hold the same words and differ in their pages, or in a correction made to one of
-    # them. Its words are published once, as the file approved last has them: were each compared for itself,
-    # every run would replace one by the other, for ever.
-    deciding: dict[tuple, ApprovedText] = {}
-    for item in sorted(approved, key=lambda item: (item.approved_at, item.document_id)):
-        deciding[_same_words(item)] = item
-    for item in sorted(approved, key=lambda item: deciding[_same_words(item)] is not item):  # those first
-        mine = [
-            v
-            for v in corpus.versions
-            if v.source_id == item.work
-            and v.language == item.language
-            and (v.component_key or None) == (item.component_key or None)
-        ]
-        # Of the versions with these words, the one readers open: any other that matches helps nobody.
-        worded = [v for v in mine if v.content_hash == item.text.text_sha256]
-        same = _served(worded)
-        if deciding[_same_words(item)] is item and not (
-            same is not None
-            and same.serialization_profile == item.text.profile_id
-            and _structure_of(corpus, same) == _canonical_nodes(item.text)
-        ):
-            same = None
-        record = rights[item.work]
-        if same is not None:
-            if same.content_hash not in record.approved_content_hashes:
-                named.add(item.work)
-            rights[item.work] = text_rights(
-                record, decision, [*record.approved_content_hashes, same.content_hash]
-            )
-            report["unchanged"].append(item.document_id)
-            continue
-        # The text it replaces is its own document's: another document of the language is not an earlier text.
-        own = [v for v in mine if item.past is None or v.content_hash in item.past]
-        linked = record.privacy_status in PRIVACY_CLEARED
-        # (a text withdrawn for a reason not told is not linked to the work by its successor)
-        version, nodes = version_from(item, sources[item.work], _served(own) if linked else None)
-        if worded and _served([*worded, version]) is not version:
-            # Readers would go on opening the older structure: then in place of the one they open, or not at all.
-            if linked:
-                version = version.model_copy(update={"prior_version_id": _served(worded).id})
-            if _served([*worded, version]) is not version:
-                report["skipped"][item.document_id] = HELD_BEHIND_COPIES
-                continue
-        corpus.versions.append(version)
-        corpus.structure.extend(nodes)
-        rights[item.work] = text_rights(
-            record, decision, [*record.approved_content_hashes, version.content_hash]
+    stored: dict[str, list] = {}
+    for node in corpus.structure:
+        stored.setdefault(node.version_id, []).append(node)
+    groups: dict[tuple, list[ApprovedText]] = {}  # the files that hold one text's words
+    for item in approved:
+        key = (item.work, item.language, item.component_key, item.text.text_sha256)
+        groups.setdefault(key, []).append(item)
+    for items in groups.values():
+        work = items[0].work
+        line = Line(corpus, texts, items)
+        record = text_rights(
+            rights[work], decision, [*rights[work].approved_content_hashes, items[0].text.text_sha256]
         )
-        named.add(item.work)
-        report["published"].append({"document": item.document_id, "version": version.id, "nodes": len(nodes)})
+        opened = line.opened(record)
+        chosen, disagreeing = _file_to_publish(items, opened, stored)
+        if chosen is not None:
+            linked = rights[work].privacy_status in PRIVACY_CLEARED
+            # (a text withdrawn for a reason not told is not linked to the work by its successor)
+            made = line.next_version(chosen, sources[work], record, opened, linked)
+            if made is None:
+                report["skipped"].update({item.document_id: HELD_BEHIND_COPIES for item in items})
+                continue
+            version, nodes = made
+            corpus.versions.append(version)
+            corpus.structure.extend(nodes)
+            stored[version.id] = nodes
+            report["published"].append(
+                {"document": chosen.document_id, "version": version.id, "nodes": len(nodes)}
+            )
+        for item in disagreeing:
+            others = sorted({other.document_id for other in items} - {item.document_id})
+            report["skipped"][item.document_id] = FILES_DISAGREE.format(others=", ".join(others))
+        settled = [item for item in items if item is not chosen and item not in disagreeing]
+        report["unchanged"].extend(item.document_id for item in settled)
+        if chosen is None and not settled:
+            continue
+        if chosen is not None or items[0].text.text_sha256 not in rights[work].approved_content_hashes:
+            named.add(work)
+        rights[work] = record
     for record in rights.values():
         _put(corpus, "rights", record)
     for work in sorted(named):
@@ -1893,7 +1895,7 @@ class Reading:
         return published_work_id(self.documents[document])
 
     def key(self, document: str) -> tuple[str, str]:
-        return self.work(document), self.documents[document].get("language") or "en"
+        return self.work(document), language_of(self.documents[document].get("language"))
 
 
 def read_country(review, library, review_store, jurisdiction: str, ids: set[str]) -> Reading:
@@ -2289,12 +2291,125 @@ def _kept(words: str | None) -> str | None:
     return (words or "").strip() or None
 
 
-def _served(versions: list[SourceVersion]) -> SourceVersion | None:
-    """The one of a document's texts that the record page opens (api.reader.reader_text): the latest not
-    replaced by another. A new text replaces that one, so the texts stay one line. Copies of one reading share
-    its retrieval time and could share an approval time, and naming any of them left several unreplaced."""
-    replaced = {v.prior_version_id for v in versions if v.prior_version_id}
+def _served(versions: list[SourceVersion], among: list[SourceVersion] | None = None) -> SourceVersion | None:
+    """The one of `versions` that the record page opens (api.reader.reader_text), all the texts it chooses
+    from being `among`: the latest not replaced by another. A new text replaces that one, so the texts stay
+    one line. Copies of one reading share its retrieval time and could share an approval time, and naming any
+    of them left several unreplaced."""
+    replaced = {v.prior_version_id for v in among or versions if v.prior_version_id}
     return max([v for v in versions if v.id not in replaced] or versions, key=reader.age, default=None)
+
+
+class Line:
+    """The versions of one approved text: those with its words and those its documents had before, but none
+    that another document's approval binds now, which is a text of its own.
+
+    Publishing asks one question of it: which would readers open once this run's take-downs are made? If
+    that is the approved text, nothing is done. If not, a version is stored only when it would be the one
+    opened. So the next run, asking the same question, always finds nothing to do: no difference between
+    what is approved and what is stored can make runs add copies for ever (as from 1 to 11 December 2026)."""
+
+    def __init__(self, corpus: Corpus, texts: Texts, items: list[ApprovedText]):
+        first = items[0]
+        self.sha = first.text.text_sha256
+        self.work = [v for v in corpus.versions if v.source_id == first.work]
+        self.place = (first.language, first.component_key)
+        self.texts = Texts(
+            approved=[item for item in texts.approved if item.work == first.work],
+            bound={key: documents for key, documents in texts.bound.items() if key[0] == first.work},
+            withheld=texts.withheld & {first.work},
+        )
+        bound = [
+            d for key, documents in self.texts.binding().items() for d in documents if key[0] == first.work
+        ]
+        self.others = {sha for document in bound for sha in document.hashes} - {self.sha}
+        # None where a document's approvals were not read: it answers for every text of its language.
+        pasts = [item.past for item in items]
+        self.past = None if None in pasts else set().union(*pasts)
+
+    def _mine(self, versions: list[SourceVersion]) -> list[SourceVersion]:
+        return [
+            v
+            for v in versions
+            if (v.language, v.component_key or None) == self.place
+            and (
+                v.content_hash == self.sha
+                or ((self.past is None or v.content_hash in self.past) and v.content_hash not in self.others)
+            )
+        ]
+
+    def opened(self, record: RightsRecord, new: SourceVersion | None = None) -> SourceVersion | None:
+        """The version readers open after this run, with `new` stored; None when it is `new` only by its ID."""
+        after = SimpleNamespace(versions=[*self.work, *([new] if new else [])], rights=[record])
+        take_down_texts(after, self.texts)
+        hashes = set(after.rights[0].approved_content_hashes)
+        public = [
+            v for v in after.versions if v.content_hash in hashes and v.verification_status == "verified"
+        ]
+        among = [v for v in public if (v.language, v.component_key or None) == self.place]
+        mine = self._mine(among)
+        best = _served(mine, among)
+        if new is not None and best is new:
+            replaced = {v.prior_version_id for v in among if v.prior_version_id}
+            rivals = [v for v in mine if v is not new and v.id not in replaced]
+            if any(reader.age(v)[:-1] == reader.age(new)[:-1] for v in rivals):
+                return None  # its ID is minted by chance: the same approval is held every night, or never
+        return best
+
+    def next_version(self, item, source, record, opened, linked: bool) -> tuple | None:
+        """The text as a new version with its nodes, in place of the one its documents had last, or else of
+        the one readers open; None when neither would make it the one they open, as it was approved."""
+        priors = [_served(self._mine(self.work)), opened] if linked else [None]
+        version, nodes = version_from(item, source, None)
+        if not _as_approved(item, version, nodes):
+            return None
+        for prior in priors:
+            candidate = version.model_copy(update={"prior_version_id": prior.id if prior else None})
+            if self.opened(record, candidate) is candidate:
+                return candidate, nodes
+        return None
+
+
+def _as_approved(item: ApprovedText, version: SourceVersion, nodes: list) -> bool:
+    return (
+        version.content_hash == item.text.text_sha256
+        and version.serialization_profile == item.text.profile_id
+        and version.raw_hash == item.provenance["sha256"]
+        and _structure_of(nodes) == _canonical_nodes(item.text)
+    )
+
+
+def _file_to_publish(items: list[ApprovedText], opened, stored: dict) -> tuple:
+    """Which of the files of one text to publish, if any, and those that cannot be, as they disagree.
+
+    Files may differ in their pages: each has its own, and the one published stays while it is approved. If
+    they differ in more, no approval says which is right, so the one readers open stays and the others are
+    reported: the latest approval can be a correction, or an old file approved again."""
+    built = {id(item): _canonical_nodes(item.text) for item in items}
+
+    def unpaged(item):
+        return item.text.profile_id, [(*row[:PAGES], *row[PAGES + 2 :]) for row in built[id(item)]]
+
+    ours = None
+    if opened is not None and opened.content_hash == items[0].text.text_sha256:
+        there = stored.get(opened.id, [])
+        ours = next((item for item in items if _as_approved(item, opened, there)), None)
+    rank = sorted(items, key=lambda item: (item.approved_at, item.document_id), reverse=True)
+    first = ours or rank[0]
+    disagreeing = [
+        item
+        for item in items
+        if unpaged(item) != unpaged(first)
+        or (item.provenance["sha256"] == first.provenance["sha256"] and built[id(item)] != built[id(first)])
+    ]
+    if ours is not None:
+        return None, disagreeing
+    if disagreeing:
+        return None, items
+    return next((item for item in rank if opened and item.provenance["sha256"] == opened.raw_hash), first), []
+
+
+PAGES = 9  # where a row of _canonical_nodes has the part's first page, and then its last
 
 
 def _canonical_nodes(text) -> list[tuple]:
@@ -2324,11 +2439,10 @@ def _canonical_nodes(text) -> list[tuple]:
     )
 
 
-def _structure_of(corpus: Corpus, version: SourceVersion) -> list[tuple]:
+def _structure_of(rows: list[StructureNode]) -> list[tuple]:
     """A stored version's structure, as _canonical_nodes gives a built one's. Compared without the parent,
     the order, the pages and what a contents entry points to, an approved correction to one of those alone
     was taken for the text already published and never reached readers (review of 2026-12-17, finding 4.3)."""
-    rows = [n for n in corpus.structure if n.version_id == version.id]
     locator = {n.id: n.locator for n in rows}
     return sorted(
         (
@@ -2350,11 +2464,6 @@ def _structure_of(corpus: Corpus, version: SourceVersion) -> list[tuple]:
         ),
         key=lambda row: row[0],
     )
-
-
-def _same_words(item: ApprovedText) -> tuple:
-    """What approved texts that are published as one version share: the law's text, and its words."""
-    return (item.work, item.language, item.component_key or None, item.text.text_sha256)
 
 
 def records_only(
