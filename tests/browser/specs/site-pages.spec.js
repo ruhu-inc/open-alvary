@@ -72,6 +72,11 @@ test("the coverage page gives no count of a country's sources but the live one",
   expect(await named(page)).toEqual([]);
 });
 
+test("the home link is named by the words it shows", async ({ page }) => {
+  await page.goto("/coverage");
+  await expect(page.getByRole("banner").getByRole("link", { name: "openalvary home", exact: true })).toBeVisible();
+});
+
 test("a law's changes never say that a repealed part is in force", async ({ page }) => {
   const changes = {
     source_id: LAW,

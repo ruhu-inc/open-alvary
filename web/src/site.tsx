@@ -250,7 +250,7 @@ export function SiteHeader({
 }) {
   return (
     <header>
-      <Link className="brand" to="/" aria-label="Open Alvary home">
+      <Link className="brand" to="/" aria-label="openalvary home">
         <BrandMark size={40} />
         <span>
           open<span className="brand-light">alvary</span>
