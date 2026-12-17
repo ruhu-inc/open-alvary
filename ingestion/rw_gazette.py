@@ -96,7 +96,7 @@ from schema.jurisdictions import registry
 # (ruled_tables.document_tables). Such a page had no column, and its words reached no document: some 600 pages
 # of 84 files, 11 of them scanned pages of law text (Articles 54-56 of the 1973 constitution). A page whose
 # words the layout still loses is recorded with its file and flagged on the document it belongs to
-# (accounting.lost_pages, flag_lost_pages).
+# (accounting.lost_pages, flag_lost_pages). An annex keeps a language printed in it as a table alone (annexes).
 PIPELINE = "2026-12-17.1"
 LANGUAGES = ("rw", "en", "fr")
 
@@ -1258,7 +1258,8 @@ def annexes(split: list[dict], roles: dict[int, int]) -> list[dict]:
     for annex in found.values():
         # Its signatures page, after the page that says it is annexed, gives it no language of its own: an
         # annex printed in one column (three languages in it, or one) would otherwise have a version in
-        # each other language holding that page alone (2026-12-05: seven such documents).
+        # each other language holding that page alone (2026-12-05: seven such documents). A table is the
+        # annex's text: an annex headed in Kinyarwanda and French whose salary table is in English keeps it.
         closed = [
             n for n in annex["pages"] if any(ANNEXED.search(line["text"]) for line in _page_lines(split, n))
         ]
@@ -1266,7 +1267,10 @@ def annexes(split: list[dict], roles: dict[int, int]) -> list[dict]:
             text_languages = {
                 language
                 for language, lines in annex["versions"].items()
-                if any(line["page"] <= closed[-1] and line["text"].strip() for line in lines)
+                if any(
+                    line["page"] <= closed[-1] and (line["text"].strip() or line.get("table"))
+                    for line in lines
+                )
             }
             if text_languages:
                 annex["versions"] = {k: v for k, v in annex["versions"].items() if k in text_languages}

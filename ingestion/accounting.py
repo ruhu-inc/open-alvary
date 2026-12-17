@@ -182,12 +182,14 @@ def rwanda_issue(
     notices: list[dict] | None = None,
     front_pages: set[int] | frozenset = frozenset(),
     lost: dict[int, int] | None = None,
+    annex_languages: dict[int, set[str]] | None = None,
 ) -> dict:
     """One Rwandan file's account. `split` is its pages as rw_gazette.split_issue gives them (columns
     with their language and lines, furniture apart), `roles` its annex pages (rw_gazette.annex_pages),
     `found` its instruments with each language version's range in that language's stream
     (rw_gazette.streams, which leaves annex pages out), `written_annexes` the annexes that became
-    documents (those whose instrument was found), `lost` the pages the layout lost (lost_pages)."""
+    documents (those whose instrument was found), `lost` the pages the layout lost (lost_pages),
+    `annex_languages` the languages each annex was written in (a column of it in another reached nothing)."""
     ledger = Ledger(page_count)
     # Each language's stream, position by position, as rw_gazette.streams builds it.
     position: dict[str, list[tuple[int, int, int]]] = {language: [] for language in languages}
@@ -237,7 +239,10 @@ def rwanda_issue(
                 if number in front_pages:  # a Gazette issue's front page: its own front matter, recorded
                     ledger.add("notice", line, number)
                 elif number in roles:
-                    if roles[number] in written_annexes:
+                    written = (annex_languages or {}).get(roles[number])
+                    if written is not None and (column["language"] or "en") not in written:
+                        ledger.add("unplaced", line, number, "language_without_version")
+                    elif roles[number] in written_annexes:
                         ledger.add("annex", line, number)
                     else:
                         ledger.add("unplaced", line, number, "annex_without_instrument")

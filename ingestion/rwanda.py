@@ -1592,6 +1592,7 @@ def prepare_selection(
                 }
             )
         written_annexes: set[int] = set()
+        annex_languages: dict[int, set[str]] = {}
         for annex in rw_gazette.annexes(split, roles):
             parent = next(
                 (e for e in found if annex["refers_to"] and e["number"] == annex["refers_to"]), None
@@ -1609,6 +1610,7 @@ def prepare_selection(
                 # words reach a reviewer (before 2026-10-29 it was dropped, unseen).
                 work = f"rw-annex-{sha[:12]}-{annex['annex']}"
                 written_annexes.add(annex["annex"])
+                annex_languages[annex["annex"]] = set(annex["versions"])
                 for language, lines in annex["versions"].items():
                     doc_id = f"{work}-{language}"
                     nodes = rw_gazette.structure(lines, language, part="body")
@@ -1644,6 +1646,7 @@ def prepare_selection(
                     }
                 continue
             written_annexes.add(annex["annex"])
+            annex_languages[annex["annex"]] = set(annex["versions"])
             number = (
                 constitution_date(issue, parent, record["listed"]["name"], printed)
                 if parent["number"] == "constitution"
@@ -1705,6 +1708,7 @@ def prepare_selection(
             notices=issue_notices,
             front_pages=front_pages,
             lost=lost,
+            annex_languages=annex_languages,
         )
         if hasattr(collection, "account"):  # an audit (AuditCollection)
             collection.account(sha, record, account)

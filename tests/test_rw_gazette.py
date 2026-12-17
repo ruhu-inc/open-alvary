@@ -3268,3 +3268,33 @@ def test_a_lost_page_is_flagged_on_the_last_unit_before_it_in_each_document_it_b
         ["Page 10: 40 printed words are in no document", "Page 11: 12 printed words are in no document"],
     ]
     assert nodes[1]["flags"][0]["severity"] == "high" and nodes[1]["flags"][0]["kind"] == "page_lost"
+
+
+def test_an_annex_keeps_the_language_printed_in_it_as_a_table_alone():
+    # Prime Minister's Order 63/03 of 2015, annex 3: headed in Kinyarwanda and French, its salary table in
+    # English, then the page that says it is annexed. The English, a table and no line of text, was dropped.
+    def page(number, **columns):
+        return {
+            "page": number,
+            "columns": [
+                {"language": language, "x0": 0, "x1": 100, "lines": lines}
+                for language, lines in columns.items()
+            ],
+        }
+
+    def lines(text):
+        return [{"text": text, "x0": 0, "y0": 0, "x1": 100, "y1": 10}]
+
+    cells = {"header_rows": [[{"text": "Post"}]], "body_rows": [[{"text": "Director General"}]]}
+    split = [
+        page(1, rw=lines("UMUGEREKA WA III"), fr=lines("ANNEXE III")),
+        page(2, en=[{**lines("")[0], "table": cells}]),
+        page(
+            3,
+            rw=lines("Bibonywe kugira ngo byomekwe ku Iteka"),
+            fr=lines("Vu pour être annexé à l’Arrêté"),
+        ),
+        page(4, rw=lines("Kigali"), fr=lines("Kigali")),
+    ]
+    (annex,) = RG.annexes(split, {1: 1, 2: 1, 3: 1, 4: 1})
+    assert [line["page"] for line in annex["versions"]["en"]] == [2]

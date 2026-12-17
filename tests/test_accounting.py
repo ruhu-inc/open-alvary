@@ -194,3 +194,16 @@ def test_a_lost_page_is_counted_with_the_pages_that_are_in_no_document():
     # A page a document holds in part is not one left out.
     half = [{"number": "x", "kind": "law", "versions": {"en": {"start": 1, "end": 2, "pages": [2, 2]}}}]
     assert accounting.rwanda_issue([BODY], {}, half, set(), page_count=1)["pages_left_out"] == []
+
+
+def test_a_language_an_annex_was_not_written_in_is_not_counted_as_placed():
+    annex = page(3, [column("en", "SALARY STRUCTURE", "Director General 1,613,167")])
+    found = [{"number": "1", "kind": "law", "versions": versions()}]
+    report = accounting.rwanda_issue(
+        [BODY, annex], {3: 1}, found, {1}, page_count=2, annex_languages={1: {"rw", "fr"}}
+    )
+    assert [(p["page"], p["reason"]) for p in report["pages_left_out"]] == [(3, "language_without_version")]
+    whole = accounting.rwanda_issue(
+        [BODY, annex], {3: 1}, found, {1}, page_count=2, annex_languages={1: {"en"}}
+    )
+    assert whole["pages_left_out"] == [] and whole["lines"]["annex"] == 2
