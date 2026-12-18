@@ -33,9 +33,11 @@ def _times(m: list[float], n: list[float]) -> list[float]:
     ]
 
 
-def rules(page) -> list[tuple[float, float, float, float]]:
+def rules(page, upright: int = 0) -> list[tuple[float, float, float, float]]:
     """Every ruling line drawn on a pypdf page, as (x0, y0, x1, y1) with the origin at top left.
-    The content stream is read directly (pypdf's text extraction skips pages without fonts)."""
+    The content stream is read directly (pypdf's text extraction skips pages without fonts). A page
+    whose text layer was turned to read its sideways text (gazette_layout.upright) has its lines turned
+    as far again."""
     height = float(page.mediabox.height)
     contents = page.get_contents()
     if contents is None:
@@ -81,7 +83,7 @@ def rules(page) -> list[tuple[float, float, float, float]]:
             pending.clear()
         elif operator == b"n":  # a clipping path, or one never painted
             pending.clear()
-    return [turned(rule, page.rotation, float(page.mediabox.width), height) for rule in found]
+    return [turned(rule, page.rotation + upright, float(page.mediabox.width), height) for rule in found]
 
 
 def turned(rule: tuple, rotation: int, width: float, height: float) -> tuple:
@@ -207,11 +209,13 @@ def table(frame: list[tuple], words: list[dict]) -> dict | None:
     }
 
 
-def page_tables(page, words: list[dict], width: float, language_columns: int = 1) -> list[dict]:
+def page_tables(
+    page, words: list[dict], width: float, language_columns: int = 1, upright: int = 0
+) -> list[dict]:
     """The content tables on one page. On a page printed in language columns, a frame as wide as
     the page is the frame of the columns themselves, not a table in the law."""
     out = []
-    for frame in frames(rules(page)):
+    for frame in frames(rules(page, upright)):
         found = table(frame, words)
         if not found:
             continue
@@ -237,7 +241,9 @@ def document_tables(pdf: Path, pages: list[dict], layouts: list[int]) -> dict[in
     found: dict[int, list[dict]] = {}
     rest: dict[int, list[dict]] = {}
     for number, (page, words) in enumerate(zip(reader.pages, pages, strict=False), 1):
-        tables = page_tables(page, words["words"], words["width"], layouts[number - 1])
+        tables = page_tables(
+            page, words["words"], words["width"], layouts[number - 1], words.get("upright", 0)
+        )
         if layouts[number - 1] != 3 and tables:
             # A small ruled box over the heading of a table drawn without lines is that table's
             # heading ("Domestically financed / Externally financed"), not a table of its own.

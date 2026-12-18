@@ -97,7 +97,13 @@ from schema.jurisdictions import registry
 # of 84 files, 11 of them scanned pages of law text (Articles 54-56 of the 1973 constitution). A page whose
 # words the layout still loses is recorded with its file and flagged on the document it belongs to
 # (accounting.lost_pages, flag_lost_pages). An annex keeps a language printed in it as a table alone (annexes).
-PIPELINE = "2026-12-17.1"
+# 2026-12-18.1: a page whose text is printed sideways on a page that is not turned (pdfinfo's rot 0) is turned
+# upright, either way, before its columns are measured (gazette_layout.upright); its ruling lines turn with it
+# (ruled_tables.rules) and its lines are placed on the page image turned back (_box). Each printed line had been
+# read as slivers one word wide, in no column or the wrong order: Law 09/2015 (Official Gazette no 16 of
+# 20/04/2015, pages 1-15) reached no document, and Law 46/2015 and a signatures page in the Special issue of
+# 09/12/2015 (pages 2-5, 35) came out as one annex.
+PIPELINE = "2026-12-18.1"
 LANGUAGES = ("rw", "en", "fr")
 
 # Running headers and page numbers: printed on every page, not part of any instrument.
@@ -2207,14 +2213,21 @@ def _tokens(text: str | None) -> int:
     return len((text or "").split())
 
 
-def _box(lines: list[dict], size: tuple[float, float]) -> list[float]:
-    width, height = size
-    return [
+def _box(lines: list[dict], size: tuple) -> list[float]:
+    """Where lines sit on the page image, in fractions of the page. A size may carry, third, the turn its
+    page was given to read sideways text (gazette_layout.upright): the box is turned back by as much,
+    onto the page as its image shows it."""
+    width, height = size[:2]
+    box = [
         round(min(line["x0"] for line in lines) / width, 4),
         round(min(line["y0"] for line in lines) / height, 4),
         round(max(line["x1"] for line in lines) / width, 4),
         round(max(line["y1"] for line in lines) / height, 4),
     ]
+    turn = size[2] if len(size) > 2 else 0
+    if turn:
+        box = [round(v, 4) for v in gazette_layout.turn_box(box, 360 - turn)]
+    return box
 
 
 # The same printed sign read as two characters ("nº", "n°"; the apostrophe of "n’amategeko" read as the
@@ -2247,6 +2260,17 @@ def _checked_words(text: str) -> list[str]:
     return words(ORDINAL.sub(r"\1°", NUMBER_SIGN.sub(r"\1°", text.translate(LOOK_ALIKE))))
 
 
+def _upright_words(words: list[dict], turn: int) -> list[dict]:
+    """The OCR's words (fractions of the page image) placed on the page turned upright by `turn`."""
+    if not turn:
+        return words
+    out = []
+    for w in words:
+        x0, y0, x1, y1 = gazette_layout.turn_box((w["x0"], w["y0"], w["x1"], w["y1"]), turn)
+        out.append({**w, "x0": x0, "y0": y0, "x1": x1, "y1": y1})
+    return out
+
+
 def check_text_layer(
     nodes: list[dict], ocr_pages: dict[int, dict], sizes: dict[int, tuple[float, float]]
 ) -> set[int]:
@@ -2271,11 +2295,12 @@ def check_text_layer(
             if page is None or line.get("table"):
                 continue
             checked.add(line["page"])
-            x0, y0, x1, y1 = _box([line], sizes[line["page"]])
+            size = sizes[line["page"]]
+            x0, y0, x1, y1 = _box([line], size[:2])  # on the page as it reads, turned upright
             pad = (y1 - y0) * 0.3
             found = [
                 w
-                for w in page["words"]
+                for w in _upright_words(page["words"], size[2] if len(size) > 2 else 0)
                 if x0 - 0.003 <= (w["x0"] + w["x1"]) / 2 <= x1 + 0.003
                 and y0 - pad <= (w["y0"] + w["y1"]) / 2 <= y1 + pad
             ]

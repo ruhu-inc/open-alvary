@@ -1573,9 +1573,62 @@ def test_an_issue_that_is_one_unnumbered_text_is_prepared_whole_with_its_title_p
     assert document["type"] == "guideline" and document["pages"] == [1, 2]
 
 
+def test_an_audit_names_the_pages_turned_upright_to_be_read(tmp_path, monkeypatch):
+    """The audit run (AuditCollection) counts, file by file, the pages printed sideways on a page that is
+    not turned, which were turned upright before their columns were measured (gazette_layout.upright)."""
+    sha = next(iter(rwanda.WHOLE_ISSUES))
+    monkeypatch.setattr(rwanda, "STAGING", tmp_path)
+    ledger = Ledger(tmp_path / "sync-ledger.json")
+    url = "https://www.minijust.gov.rw/turned.pdf"
+    ledger.data["items"][f"minijust-gazette:{url}"] = {
+        "source": "minijust-gazette",
+        "url": url,
+        "listed": {"name": "29bis_of_16.07.2018.pdf"},
+        "sha256": sha,
+        "stored": f"gs://bucket/sources/rw/minijust-gazette/{sha}.pdf",
+    }
+    folder = tmp_path / "sources" / "minijust-gazette"
+    folder.mkdir(parents=True)
+    (folder / f"{sha}.pdf").write_bytes(b"%PDF-1.4")
+    (folder / f"{sha}.json").write_text('{"retrieved_at": "2026-01-01T00:00:00Z", "bytes": 8}')
+    ledger.save()
+
+    def split_page(number, language, texts):
+        lines = [
+            {"text": t, "x0": 70.0, "x1": 500.0, "y0": 100.0 + 20 * n, "y1": 111.0 + 20 * n}
+            for n, t in enumerate(texts)
+        ]
+        return {
+            "page": number,
+            "width": 595.0,
+            "height": 842.0,
+            "layout": "single",
+            "columns": [{"language": language, "x0": 60.0, "x1": 530.0, "lines": lines}],
+            "furniture": [],
+        }
+
+    body = ["A widget is made by its maker and is kept in the register that the maker keeps for it."] * 4
+    pages = lambda *a: [split_page(1, None, ["Widget Guidelines"]), split_page(2, "en", body)]  # noqa: E731
+    layer = [
+        {"words": [], "width": 595.0, "height": 842.0},
+        {"words": [], "width": 842.0, "height": 595.0, "upright": 90},
+    ]
+    monkeypatch.setattr(rwanda.gazette_layout, "text_layer", lambda pdf: layer)
+    monkeypatch.setattr(rwanda.ruled_tables, "document_tables", lambda *a: {})
+    monkeypatch.setattr(rwanda.ruled_tables, "image_pages", lambda pdf: set())
+    monkeypatch.setattr(rwanda.rw_gazette, "split_issue", pages)
+    collection = rwanda.AuditCollection()
+    rwanda.prepare_selection(
+        {"items": list(ledger.data["items"])}, log=lambda m: None, collection=collection, store=None
+    )
+    (report,) = collection.reports
+    assert report["pages_turned"] == [2]
+
+
 def test_no_page_with_words_leaves_an_issue_unseen(tmp_path, monkeypatch):
     """A law of four pages: page 2 is text four of whose lines end in a figure, which was taken for a table
-    holding the whole page, and reached no document; page 3 is set sideways, which the layout cannot read."""
+    holding the whole page, and reached no document; page 3 holds words one under another that the layout
+    places in no column (as a page printed sideways was read before gazette_layout.upright)."""
     import json
 
     from pypdf import PdfWriter

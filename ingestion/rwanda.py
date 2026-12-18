@@ -1358,7 +1358,11 @@ def prepare_selection(
             issue = parse_gazette(headers.most_common(1)[0][0]) if headers else {"parsed": False}
         # The issue an RLRC extract reproduces, as it prints it, names a constitution (constitution_date).
         printed = None if record["source"] == "minijust-gazette" else printed_issue_date(split)
-        sizes = {page["page"]: (page["width"], page["height"]) for page in split}
+        # A page turned to read its sideways text (gazette_layout.upright) is placed on its image turned back.
+        sizes = {
+            page["page"]: (page["width"], page["height"], words[page["page"] - 1].get("upright", 0))
+            for page in split
+        }
         found = rw_gazette.instruments(streams)
         ends = LISTED_TEXT_ENDS.get(sha)
         if record["source"] == "rlrc-laws" and (ends or not found):
@@ -1721,7 +1725,9 @@ def prepare_selection(
             annex_languages=annex_languages,
         )
         if hasattr(collection, "account"):  # an audit (AuditCollection)
-            collection.account(sha, record, account)
+            # With the pages printed sideways that were turned upright to be read (gazette_layout.upright).
+            turned = [n for n, page in enumerate(words, 1) if page.get("upright")]
+            collection.account(sha, record, {**account, "pages_turned": turned})
         collection.finish_issue(
             sha,
             [d for d in documents.values() if d.get("url") == record["url"]],
