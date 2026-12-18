@@ -1148,7 +1148,8 @@ class Collection:
         self.docs[doc] = {
             "work": work, "language": language, "built": built, "raw": raw, "bound": built, "earlier": [],
             "approved": True, "decision": "approved", "anonymisation": "none", "text_held": None,
-            "jurisdiction": self.jurisdiction, "record": None, **state,
+            "jurisdiction": self.jurisdiction, "record": None,
+            "approved_at": datetime.now(UTC) - timedelta(minutes=5), **state,
         }  # fmt: skip
 
     def approve(self, doc, words, raw=None):
@@ -1157,6 +1158,7 @@ class Collection:
         built = approved_text(words).text
         found["earlier"].append(found["bound"].text_sha256)
         found.update(built=built, bound=built, raw=raw or found["raw"], approved=True, decision="approved")
+        found["approved_at"] = datetime.now(UTC)
 
     # the library
     def documents(self):
@@ -1187,7 +1189,7 @@ class Collection:
         return {
             "head": {
                 "decision": found["decision"], "author": "ada@example.org",
-                "created_at": datetime.now(UTC) - timedelta(minutes=5), "text_sha256": bound.text_sha256,
+                "created_at": found["approved_at"], "text_sha256": bound.text_sha256,
                 "structure_sha256": bound.structure_sha256, "serialization_profile": bound.profile_id,
                 "structure_rules": bound.rules_id,
                 # With names withheld, the approver confirmed the wording as published (workbench), unless a
@@ -1201,6 +1203,9 @@ class Collection:
             "approved": found["approved"] and found["decision"] == "approved",
             "text": found["built"] if text else None,
             "view": {"values": {"profile.anonymisation": found["anonymisation"]}},
+            # A component's own details, as the workbench gives them: what makes its text an annex's.
+            **({"component": {"values": {"component_role": found["role"], "component_key": act["id"]}}}
+               if found.get("role") else {}),
         }  # fmt: skip
 
     def built(self, act, view):
@@ -1466,15 +1471,249 @@ def test_a_revoked_text_comes_down_in_a_run_refused_for_missing_documents(both_d
     assert len(public_records(store)) == 13  # nothing that only went missing came down
 
 
-def test_every_approval_out_of_date_at_once_takes_nothing_down(both_decisions, store, tmp_path):
+def test_every_approval_out_of_date_at_once_is_refused_as_a_wrong_collection_and_takes_nothing_down(
+    both_decisions, store, tmp_path
+):
+    """Codex, 18 December 2026: approvals out of date took nothing down, so a wrong collection or review
+    database no longer stopped a run, which went on to publish and to change statuses from it."""
     collection = Collection(tmp_path)
     many(collection, 12)
     collection.run(store)
+    before = snapshot(store)
     for doc in collection.docs:
         edit(collection, doc)
+        collection.docs[doc]["status"] = {
+            "legal_status": "repealed", "as_of": "2026-12-01", "note": None, "evidence_url": None,
+        }  # fmt: skip
     collection.add("rw-new", "rw-new", words="New.", raw="e" * 64)
-    collection.run(store)  # not refused: nothing would come down
+    with pytest.raises(publish.Refused, match="12 have an approval that went out of date") as refused:
+        collection.run(store)
+    assert "--allow-take-downs 12" in str(refused.value)
+    assert snapshot(store) == before  # nothing down, nothing published, no status changed
+    # An operator who has looked lets it through: everything stays, and the next run asks nothing.
+    collection.run(store, allow_take_downs=12)
     assert len(public_records(store)) == 13 and len(public_texts(store)) == 13
+    assert {s.legal_status for s in store.load().sources if s.id != "rw-new"} == {"repealed"}
+    collection.run(store)
+
+
+def test_a_few_edits_in_a_day_stop_no_run(both_decisions, store, tmp_path):
+    collection = Collection(tmp_path)
+    many(collection, 12)
+    collection.run(store)
+    for doc in list(collection.docs)[:5]:
+        edit(collection, doc)
+    collection.add("rw-new", "rw-new", words="New.", raw="e" * 64)
+    collection.run(store)
+    assert len(public_records(store)) == 13 and len(public_texts(store)) == 13
+
+
+# --- what an out-of-date approval can no longer keep (Codex's review, 18 December 2026) ----------------
+
+
+def decided(collection, doc, *history):
+    """The document's decisions as the workbench keeps them, oldest first: (decision, text, minutes after
+    its first approval)."""
+    start = collection.docs[doc]["approved_at"]
+    collection.docs[doc]["approvals"] = [
+        {"decision": decision, "text_sha256": sha, "created_at": start + timedelta(minutes=after)}
+        for decision, sha, after in reversed(history)
+    ]
+    last = [after for decision, _sha, after in history if decision == "approved"][-1]
+    collection.docs[doc]["approved_at"] = start + timedelta(minutes=last)
+
+
+def revoked_approved_again_and_edited(collection, doc):
+    """Between two runs: the approval is revoked, the same words are approved again, and then edited."""
+    sha = collection.docs[doc]["bound"].text_sha256
+    decided(collection, doc, ("approved", sha, 0), ("revoked", sha, 1), ("approved", sha, 2))
+    edit(collection, doc)
+
+
+def public_components(store):
+    from rights.policy import public_corpus
+
+    return sorted((v.language, v.component_role or "main") for v in public_corpus(store.load()).versions)
+
+
+def test_names_withheld_by_an_approval_never_published_take_the_named_record_down(
+    both_decisions, store, tmp_path
+):
+    """The record is public with a party's name. An approval withholds the name; before any run, an edit
+    lifts the withholding and waits. What is public is from before the withholding: it comes down."""
+    collection = Collection(tmp_path)
+    collection.add("rw-case", "rw-case", record=named_judgment(), unconfirmed=True)
+    collection.run(store)
+    assert [s.title for s in store.load().sources] == ["Ada Bello v Example Services Limited"]
+    collection.docs["rw-case"].update(
+        record=named_judgment(names_withheld=True, title="A.B. v Example Services Limited"),
+        anonymisation="partial", unconfirmed=False, approved_at=datetime.now(UTC),
+    )  # fmt: skip
+    edit(collection, "rw-case")
+    collection.docs["rw-case"]["anonymisation"] = "none"
+    collection.run(store)
+    assert public_records(store) == [] and public_texts(store) == []
+
+
+@pytest.mark.parametrize("approved", [True, False])
+def test_a_status_link_is_not_published_where_names_are_withheld(both_decisions, store, tmp_path, approved):
+    """A checked status's evidence link can name a party in its path, as its note can."""
+    collection = Collection(tmp_path)
+    collection.add(
+        "rw-case", "rw-case", record=named_judgment(names_withheld=True, title="A.B. v Example Services Limited"),
+        anonymisation="partial",
+    )  # fmt: skip
+    collection.run(store)
+    if not approved:  # an edit lifts the withholding and waits: the record is still the one withheld
+        edit(collection, "rw-case")
+        collection.docs["rw-case"]["anonymisation"] = "none"
+    collection.docs["rw-case"]["status"] = {
+        "legal_status": "decided", "as_of": "2026-12-01", "note": "Ada Bello appealed.",
+        "evidence_url": "https://example.org/ada-bello",
+    }  # fmt: skip
+    collection.run(store)
+    (source,) = store.load().sources
+    assert source.status_as_of is not None  # the status itself is published
+    assert source.status_note is None and source.status_evidence is None
+
+
+def test_a_revocation_is_honoured_for_an_annex_though_its_main_text_waits_on_an_edit(
+    both_decisions, store, tmp_path
+):
+    collection = Collection(tmp_path)
+    collection.add("rw-law", "rw-law")
+    collection.add("rw-annex", "rw-law", words="An annex.", raw="8" * 64, role="annex")
+    collection.run(store)
+    assert public_components(store) == [("en", "annex"), ("en", "main")]
+    edit(collection, "rw-law")
+    revoked_approved_again_and_edited(collection, "rw-annex")
+    collection.run(store)
+    assert public_components(store) == [("en", "main")] and public_records(store) == ["rw-law"]
+
+
+def test_a_revocation_is_honoured_by_records_and_texts_run_alone(both_decisions, store, tmp_path):
+    collection = Collection(tmp_path)
+    collection.add("rw-law", "rw-law")
+    collection.run(store)
+    revoked_approved_again_and_edited(collection, "rw-law")
+    before = snapshot(store)
+    texts = publish.texts_from_workbench(collection, collection, collection, "rw")
+    publish.settle_edits(texts, collection.statuses(), set(), set())
+    publish.publish_texts(store, "rw", texts, publish.current_text_decision("rw"))
+    assert public_texts(store) == [] and public_records(store) == ["rw-law"]
+    store.save(publish.Corpus.model_validate(before))
+    publish.records_only(
+        collection, collection, collection, store, "rw", publish.current_decision("rw"),
+        previous=collection.statuses(),
+    )  # fmt: skip
+    assert public_texts(store) == [] and public_records(store) == []
+
+
+def test_a_revocation_recorded_while_a_run_was_finishing_is_not_missed(both_decisions, store, tmp_path):
+    """The run read the approval, and before it recorded its end the approval was revoked, the same words
+    approved again and edited. The next run compared the revocation with when that run ended, and kept the
+    revoked text for good."""
+    collection = Collection(tmp_path)
+    collection.add("rw-law", "rw-law")
+    collection.run(store)
+    recorded = publish._aware(collection.statuses()["rw-law"]["updated_at"])
+    sha = collection.docs["rw-law"]["bound"].text_sha256
+    decided(collection, "rw-law", ("approved", sha, 0), ("revoked", sha, 1), ("approved", sha, 2))
+    assert max(a["created_at"] for a in collection.docs["rw-law"]["approvals"]) < recorded
+    edit(collection, "rw-law")
+    collection.run(store)
+    assert public_texts(store) == [] and public_records(store) == []
+
+
+def test_an_approval_edited_before_any_run_holds_up_nothing_another_document_published(
+    both_decisions, store, tmp_path
+):
+    """English alone was public and is revoked. A French text is approved and edited before a run ever
+    published it: it kept the record public with no text left."""
+    collection = Collection(tmp_path)
+    collection.add("rw-law-en", "rw-law", "en")
+    collection.run(store)
+    collection.docs["rw-law-en"]["decision"] = "revoked"
+    collection.add("rw-law-fr", "rw-law", "fr", words="Le Fonds prête.", raw="9" * 64)
+    edit(collection, "rw-law-fr")
+    collection.run(store)
+    assert public_texts(store) == [] and public_records(store) == []
+
+
+@pytest.mark.parametrize("english_edited", [True, False])
+def test_a_revoked_language_comes_down_though_another_has_the_same_words(
+    both_decisions, store, tmp_path, english_edited
+):
+    """Two languages filed with the same words share one hash, and the work's rights record lists hashes:
+    the revoked one stayed readable for as long as the other was public."""
+    collection = Collection(tmp_path)
+    collection.add("rw-law-en", "rw-law", "en", raw="7" * 64)
+    collection.add("rw-law-fr", "rw-law", "fr", raw="9" * 64)
+    collection.run(store)
+    assert public_texts(store) == [("rw-law", "en"), ("rw-law", "fr")]
+    if english_edited:
+        edit(collection, "rw-law-en")
+    sha = collection.docs["rw-law-fr"]["bound"].text_sha256
+    collection.docs["rw-law-fr"]["decision"] = "revoked"
+    decided(collection, "rw-law-fr", ("approved", sha, 0), ("revoked", sha, 1))
+    summary = collection.run(store)
+    assert public_texts(store) == [("rw-law", "en")] and public_records(store) == ["rw-law"]
+    assert summary["countries"]["rw"]["texts"]["withdrawn"] == 1
+    assert collection.statuses()["rw-law-fr"]["text"] == "withdrawn"
+    assert collection.run(store)["countries"]["rw"]["texts"]["withdrawn"] == 0  # and nothing more to do
+    # Approved again, it is public again, beside the English that never left.
+    collection.docs["rw-law-fr"].update(decision="approved", approvals=None, approved_at=datetime.now(UTC))
+    collection.run(store)
+    assert public_texts(store) == [("rw-law", "en"), ("rw-law", "fr")]
+
+
+def test_an_annex_revoked_comes_down_though_its_main_text_has_the_same_words(both_decisions, store, tmp_path):
+    collection = Collection(tmp_path)
+    collection.add("rw-law", "rw-law", raw="7" * 64)
+    collection.add("rw-annex", "rw-law", raw="8" * 64, role="annex")
+    collection.run(store)
+    assert public_components(store) == [("en", "annex"), ("en", "main")]
+    sha = collection.docs["rw-annex"]["bound"].text_sha256
+    collection.docs["rw-annex"]["decision"] = "revoked"
+    decided(collection, "rw-annex", ("approved", sha, 0), ("revoked", sha, 1))
+    collection.run(store)
+    assert public_components(store) == [("en", "main")]
+
+
+def test_a_correction_never_takes_down_the_text_it_corrects_before_it_is_public(
+    both_decisions, store, tmp_path
+):
+    """A is public; B is approved in its place, and this run cannot publish texts: A came down as replaced
+    and the law had no text at all."""
+    collection = Collection(tmp_path)
+    collection.add("rw-law", "rw-law")
+    collection.run(store)
+    (first,) = [v.content_hash for v in store.load().versions]
+    collection.approve("rw-law", "The Fund lends.")
+    decision = (both_decisions / "rw-text.json").read_text()
+    (both_decisions / "rw-text.json").unlink()
+    collection.run(store)
+    from rights.policy import public_corpus
+
+    assert [v.content_hash for v in public_corpus(store.load()).versions] == [first]
+    (both_decisions / "rw-text.json").write_text(decision)
+    collection.run(store)
+    (now,) = public_corpus(store.load()).versions
+    assert now.content_hash != first and "The Fund lends." in now.canonical_text
+
+
+def test_a_checked_status_that_waits_for_a_catalogue_decision_is_said(both_decisions, store, tmp_path):
+    collection = Collection(tmp_path)
+    collection.add("rw-law", "rw-law")
+    collection.run(store)
+    edit(collection, "rw-law")
+    collection.docs["rw-law"]["status"] = {
+        "legal_status": "repealed", "as_of": "2026-12-01", "note": None, "evidence_url": None,
+    }  # fmt: skip
+    (both_decisions / "rw-catalogue.json").unlink()
+    summary = collection.run(store)["countries"]["rw"]
+    assert summary["statuses_waiting"] == ["rw-law"]
+    assert store.load().sources[0].legal_status == "current"  # published under a decision, as a record is
 
 
 @pytest.mark.parametrize("decision_state", ["missing", "expired"])

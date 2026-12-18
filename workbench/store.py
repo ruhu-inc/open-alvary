@@ -419,6 +419,10 @@ publication_status = Table(
     Column("text_since", DateTime(timezone=True)),
     Column("run_id", Integer, nullable=False),
     Column("updated_at", DateTime(timezone=True), nullable=False),
+    # When the approval was given that what is public of it stands under: the one the run read. While an
+    # edit waits, what is public stays only if no revocation is later than this (operations.publish,
+    # settle_edits). Null where a run has not found it public under an approval.
+    Column("approved_at", DateTime(timezone=True)),
 )
 PUBLISHER = "review_publisher"
 PUBLISHER_READS = (
@@ -591,6 +595,7 @@ def _upgrade(engine: Engine) -> None:
     a transaction and waits five seconds for its lock at most: a start that cannot get it fails, and is
     tried again, rather than hold the others up."""
     added = {
+        "publication_status": {"approved_at": "TIMESTAMP WITH TIME ZONE"},
         "approval": {
             "details_sha256": "VARCHAR(64)",
             "text_sha256": "VARCHAR(64)",
