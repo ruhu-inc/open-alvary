@@ -607,6 +607,29 @@ def test_a_scanned_page_keeps_its_layout_and_takes_document_ais_words_with_diffe
     assert kept[0]["text"] == "a) les aéronefs"
 
 
+def test_document_ais_words_of_a_table_are_not_added_again_to_the_text_beside_it():
+    # Invented: a contents page whose list is a table; Document AI reads the whole page, the table included.
+    cell = lambda text: {"text": text, "row_span": 1, "col_span": 1}  # noqa: E731
+    table = {
+        "header_rows": [[cell(""), cell("Page")]],
+        "body_rows": [[cell("Preamble"), cell("1")], [cell("Art. 1. Composition of the Union"), cell("1")]],
+    }
+    lines = [
+        {"text": "TABLE OF CONTENTS", "page": 5, "x0": 0, "y0": 10, "x1": 1, "y1": 18},
+        {"text": "", "table": table, "page": 5, "x0": 0, "y0": 20, "x1": 1, "y1": 60},
+        {"text": "SECOND PART", "page": 5, "x0": 0, "y0": 70, "x1": 1, "y1": 78},
+    ]
+    better = "TABLE OF CONTENTS Page Preamble 1 Art. 1. Composition of the Union 1 SECOND PART"
+    fixed = RG.correct_lines(lines, better)
+    assert [line["text"] for line in fixed] == ["TABLE OF CONTENTS", "", "SECOND PART"]
+    assert fixed[1] == lines[1]  # the table as it was read
+    # Words Document AI has and our lines have not are still added where they stand.
+    fixed = RG.correct_lines(
+        lines, "TABLE OF CONTENTS Page Preamble 1 Art. 1. Composition of the Union 1 SECOND PART ends"
+    )
+    assert fixed[2]["text"] == "SECOND PART ends"
+
+
 def test_a_scan_read_by_our_ocr_is_laid_out_like_a_text_layer_and_flagged_until_checked():
     from ingestion import gazette_layout
 
@@ -2916,7 +2939,7 @@ def test_a_two_language_scan_takes_document_ai_s_words_column_by_column_and_lose
         assert _words(new) >= 0.8 * _words(old)
     french, kinyarwanda = (" ".join(line["text"] for line in c["lines"]) for c in fixed["columns"])
     assert "Ingingo" not in french and "Art. 51." not in kinyarwanda
-    # Read as the one text it is, as before, the columns' words moved and some were lost.
+    # Read as the one text it is, as before, the columns' words move from one language to the other.
     old = RG.correct_lines(
         [line for c in last["columns"] for line in c["lines"]],
         " ".join(
@@ -2925,7 +2948,9 @@ def test_a_two_language_scan_takes_document_ai_s_words_column_by_column_and_lose
             if n.get("kind") != "furniture"
         ),
     )
-    assert sum(len(line["text"].split()) for line in old) < 0.8 * sum(_words(c) for c in last["columns"])
+    old_french = " ".join(line["text"] for line in old[: len(last["columns"][0]["lines"])])
+    old_kinyarwanda = " ".join(line["text"] for line in old[len(last["columns"][0]["lines"]) :])
+    assert "Ingingo" in old_french or "Art. 51." in old_kinyarwanda
 
 
 def test_a_paragraph_read_across_both_languages_starts_in_the_language_it_opens_with():

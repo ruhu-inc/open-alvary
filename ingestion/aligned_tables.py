@@ -164,3 +164,24 @@ def lined_up(table: dict) -> bool:
     cells = [cell["text"] for row in table["body_rows"] for cell in row[-count:]] if count else []
     filled = [text for text in cells if text.strip()]
     return bool(filled) and 2 * sum(bool(AMOUNT.match(text.strip())) for text in filled) >= len(filled)
+
+
+def set_in_cells(table: dict, columns: int = 1) -> float:
+    """The share of a page_table's printed lines set in cells: in at least three more runs of words than the
+    page has columns of text, the runs apart by more than two and a half times the height of a word. A table
+    whose cells hold words as well as figures (a regulation's parameters and their ranges, a list of treaties
+    and their sources) has few lines whose amounts stand alone, but most of its lines run in four, five or six
+    pieces; a line of text runs in one per column, two where it ends in a figure set apart. Measured on
+    2026-12-18 on pages of 299 Rwandan files looked at: 0 to 0.12 on law text, contents and indexes (but 0.34
+    on a page of French text whose sub-paragraphs are set far in), 0.25 to 0.5 on tables drawn without rules."""
+    words = table["words"]
+    if not words:
+        return 0.0
+    heights = sorted(w["ymax"] - w["ymin"] for w in words)
+    gap = 2.5 * heights[len(heights) // 2]
+    lines = _row_words(words)
+    runs = [
+        1 + sum(1 for a, b in zip(line, line[1:], strict=False) if b["xmin"] - a["xmax"] > gap)
+        for line in lines
+    ]
+    return sum(1 for n in runs if n >= max(1, columns) + 3) / len(lines)

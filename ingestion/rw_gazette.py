@@ -103,7 +103,14 @@ from schema.jurisdictions import registry
 # read as slivers one word wide, in no column or the wrong order: Law 09/2015 (Official Gazette no 16 of
 # 20/04/2015, pages 1-15) reached no document, and Law 46/2015 and a signatures page in the Special issue of
 # 09/12/2015 (pages 2-5, 35) came out as one annex.
-PIPELINE = "2026-12-18.1"
+# 2026-12-18.2: lines of text a few of which end in a figure are text in part of a page too, not only when they
+# fill it (ruled_tables._a_table): page_table took every line from the first to the last of them, and its rows
+# held the words of two languages side by side (the 1963 territorial law, pages 5-10: the French document had
+# the Kinyarwanda in its cells, the Kinyarwanda document none of those pages). Such a "table" stays one where
+# its amounts line up, rules cross it both ways, or its lines are set in cells. And Document AI's words of a
+# table on a scanned page are matched with the table, not added again to the text beside it (correct_lines: a
+# 1982 convention's contents and index printed twice).
+PIPELINE = "2026-12-18.2"
 LANGUAGES = ("rw", "en", "fr")
 
 # Running headers and page numbers: printed on every page, not part of any instrument.
@@ -1916,7 +1923,14 @@ def structure(lines: list[dict], language: str, part: str = "heading") -> list[d
     for at, line in enumerate(lines):
         if line.get("table"):
             nodes.append(
-                {"kind": "table", "caption": "", **line["table"], "page": line["page"], "lines": [line]}
+                {
+                    "kind": "table",
+                    "caption": "",
+                    **line["table"],
+                    "page": line["page"],
+                    "lines": [line],
+                    "differences": list(line.get("differences", [])),
+                }
             )
             previous = line
             continue
@@ -3993,14 +4007,24 @@ def correct_lines(lines: list[dict], better: str) -> list[dict]:
     Which word is kept: on lines our OCR read, its words stand where it was sure of them, so the
     page reads as printed (the Gazette's own slips, its numbering); where it was unsure (broken or
     faint type), the second reading's words are taken. On lines of someone else's OCR layer, the
-    second reading's words are taken, the apostrophes and numbering as printed kept."""
+    second reading's words are taken, the apostrophes and numbering as printed kept.
+
+    A table's words take part in the alignment, but its cells are left as they are: the second reading
+    holds them too, and without them to match they were added to the nearest line of text, so the table
+    was printed twice (a convention's contents, its page numbers in a table and again in the text)."""
     import difflib
 
     owner, borrowed = [], []
     for k, line in enumerate(lines):
         if line.get("table"):
-            continue
-        for word in line["text"].split():
+            cells = [
+                cell["text"]
+                for row in line["table"]["header_rows"] + line["table"]["body_rows"]
+                for cell in row
+            ]
+        else:
+            cells = [line["text"]]
+        for word in " ".join(cells).split():
             owner.append(k)
             borrowed.append(word)
     good = better.split()
