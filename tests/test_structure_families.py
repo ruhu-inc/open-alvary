@@ -593,7 +593,7 @@ GH_AMENDING = [
 
 
 def test_a_ghanaian_amending_acts_quoted_sections_are_its_sections_words():
-    text, result = build(GH_AMENDING, rules=structure.GH_ACT)
+    text, result = build(GH_AMENDING, rules=structure.GH_ACT_2)
     nodes = by_locator(result)
     assert [n.locator for n in result.nodes if n.kind == "section"] == ["sec_1", "sec_2", "sec_3"]
     assert [n.locator for n in result.nodes if n.kind == "quotation"] == ["sec_1__quot_1", "sec_2__quot_1"]
@@ -609,7 +609,7 @@ def test_a_ghanaian_amending_acts_quoted_sections_are_its_sections_words():
 def test_a_ghanaian_quotation_whose_closing_mark_was_lost_ends_at_the_acts_next_section():
     pages = [[*GH_AMENDING[0][:15], para("5. At least one fifth of the levy shall be used to train zorbels."),
               *GH_AMENDING[0][16:]]]  # fmt: skip
-    text, result = build(pages, rules=structure.GH_ACT)
+    text, result = build(pages, rules=structure.GH_ACT_2)
     assert [n.locator for n in result.nodes if n.kind == "section"] == ["sec_1", "sec_2", "sec_3"]
     assert "train zorbels" in span(text, by_locator(result)["sec_2__quot_1"])
     assert resolve(result, "s. 3").locator == "sec_3"
@@ -639,17 +639,18 @@ GH_REVISED_NOTE = [
 
 
 def test_a_ghanaian_quotation_in_single_marks_ends_at_its_own_closing_mark():
-    text, result = build(GH_REVISED_NOTE, rules=structure.GH_ACT)
+    text, result = build(GH_REVISED_NOTE, rules=structure.GH_ACT_2)
     nodes = by_locator(result)
     quotations = [n for n in result.nodes if n.kind == "quotation"]
     assert len(quotations) == 1 and span(text, quotations[0]).endswith("Rent of Quibbles Act, 1963.'")
     assert "sec_8" in nodes and nodes["sec_8"].parent is result.root
 
 
-def test_an_ordinary_ghanaian_act_quotes_nothing():
+@pytest.mark.parametrize("rules", [structure.GH_ACT, structure.GH_ACT_2])
+def test_an_ordinary_ghanaian_act_quotes_nothing(rules):
     # Definitions in quotation marks, a list after "the following:" and a section that substitutes something
     # without amending another Act: none of them is a quotation.
-    text, result = build(GH_843, rules=structure.GH_ACT)
+    text, result = build(GH_843, rules=rules)
     assert not [n for n in result.nodes if n.kind == "quotation"]
     pages = [[
         head("ZORBELS ACT, 2031"),
@@ -664,9 +665,250 @@ def test_an_ordinary_ghanaian_act_quotes_nothing():
         para("\"quibble\" means a small thing kept by a zorbel;"),
         para("\"zorbel\" includes a keeper of quibbles."),
     ]]  # fmt: skip
-    text, result = build(pages, rules=structure.GH_ACT)
+    text, result = build(pages, rules=rules)
     assert not [n for n in result.nodes if n.kind == "quotation"]
     assert [n.locator for n in result.nodes if n.kind == "section"] == ["sec_1", "sec_2", "sec_3", "sec_4"]
+
+
+# --- gh-act-1 stays as its approvals read it; gh-act-2 carries the quotations --------------------------
+
+
+def test_ghanas_acts_are_still_read_by_the_rules_their_approvals_were_given_under():
+    # The reading of every Ghanaian Act already approved came from gh-act-1. An existing rules id never changes
+    # what it reads (G1), so the quotation rules are a new id, and no document type is routed to it yet: the
+    # cutover is the owner's decision.
+    assert structure.RULES[("gh", "act")] == structure.GH_ACT == "gh-act-1"
+    assert structure.GH_ACT_2 == "gh-act-2" and structure.GH_ACT_2 in structure.DRAFTING
+    assert structure.GH_ACT_2 not in structure.RULES.values()
+    assert not structure.DRAFTING[structure.GH_ACT].quotations
+    ghanaian = [rules for rules in structure.DRAFTING if rules.startswith("gh-")]
+    assert [rules for rules in ghanaian if structure.DRAFTING[rules].quotations] == [structure.GH_ACT_2]
+
+
+def test_gh_act_1_reads_an_amending_act_as_it_did_before_the_quotation_rules():
+    text, result = build(GH_AMENDING, rules=structure.GH_ACT)
+    assert not [n for n in result.nodes if n.kind == "quotation"]
+    assert [n.locator for n in result.nodes if n.kind == "section"] == [
+        "sec_1", "sec_3", "sec_2", "sec_5", "sec_3_2",
+    ]  # fmt: skip
+
+
+def quoted(result):
+    return [n.locator for n in result.nodes if n.kind == "quotation"]
+
+
+def own(result):
+    return [n.locator for n in result.nodes if n.kind == "section"]
+
+
+GH_OPENING = [
+    head("ZORBEL LEVY (AMENDMENT) ACT, 2031"),
+    para("AN ACT to amend the Zorbel Levy Act, 2029 (Act 901) to raise the rate of the levy."),
+    para("PASSED by Parliament and assented to by the President:"),
+]
+
+
+def test_a_quotation_that_closes_inside_a_line_ends_there_and_the_schedule_after_it_is_the_acts():
+    # The Akenten Appiah-Menka University Act, 2020 (Act 1026), s. 42: the quoted section closes in the middle of
+    # a line the reader ran together with the Act's next words, and the Act's own subsections and its Schedule
+    # follow. The quotation ended at the end of the text and held the Schedule.
+    pages = [[
+        *GH_OPENING,
+        para("1. A zorbel shall keep a register of quibbles."),
+        head("Section 2—Section 5 of Act 901 amended"),
+        para("The Zorbel Levy Act, 2029 (Act 901) is amended by the substitution for section 5 of"),
+        para(
+            '"5. The Board shall have a campus at Quibbleton.". Section 3—Transitional provisions (1) There is '
+            "established an Interim Board which shall function for one year."
+        ),
+        para("(2) The President shall appoint the members of the Interim Board."),
+        head("SCHEDULE"),
+        para("OFFICIAL OATHS"),
+        para("I swear that I will keep the quibbles of the Board."),
+    ]]  # fmt: skip
+    text, result = build(pages, rules=structure.GH_ACT_2)
+    nodes = by_locator(result)
+    assert quoted(result) == ["sec_2__quot_1"]
+    assert span(text, nodes["sec_2__quot_1"]).startswith('"5. The Board shall have a campus')
+    assert "(2) The President" not in span(text, nodes["sec_2__quot_1"])
+    assert "sch_1" in nodes and nodes["sch_1"].parent is result.root
+    assert "OFFICIAL OATHS" in span(text, nodes["sch_1"])
+    assert "quotation_closed_inside" in codes(result)
+    spans_nest(text, result)
+
+
+def test_a_quoted_section_with_a_lettered_number_is_not_the_acts_next_section():
+    # The Bank of Ghana (Amendment) Act, 2016 (Act 918), s. 1 inserts section 2A; the Electronic Transfer Levy
+    # (Amendment) Act, 2022 (Act 1089) inserts 3A and 3B. With the closing mark lost, "2A." after the Act's
+    # section 1 was taken for the Act's own next section.
+    pages = [[
+        *GH_OPENING,
+        head("Section 2A inserted"),
+        para("1. The principal enactment is amended by the insertion after section 2 of"),
+        head('"Establishment of departments'),
+        para("2A. The Board may establish departments for a zorbel."),
+        head("Section 3 of Act 901 amended"),
+        para('2. The principal enactment is amended in section 3 by the deletion of "quib".'),
+    ]]  # fmt: skip
+    text, result = build(pages, rules=structure.GH_ACT_2)
+    assert own(result) == ["sec_1", "sec_2"]
+    assert quoted(result) == ["sec_1__quot_1"]
+    assert "2A. The Board" in span(text, by_locator(result)["sec_1__quot_1"])
+
+
+def test_introducing_words_with_no_mark_after_them_open_no_quotation():
+    # "… is amended by the addition of the following:" and a list of the Act's own after it, no quotation mark
+    # anywhere: the list and the sections after it are the Act's.
+    pages = [[
+        *GH_OPENING,
+        para("1. The First Schedule to the principal enactment is amended by the addition of the following:"),
+        para("(a) quibbles kept by a zorbel;"),
+        para("(b) quibbles kept for a zorbel."),
+        para("2. The principal enactment is amended by the insertion of a new section 57."),
+        para("3. This Act comes into force on the first day of the year."),
+    ]]  # fmt: skip
+    text, result = build(pages, rules=structure.GH_ACT_2)
+    assert quoted(result) == []
+    assert own(result) == ["sec_1", "sec_2", "sec_3"]
+    assert "sec_1__para_a" in by_locator(result) and "sec_1__para_b" in by_locator(result)
+
+
+def test_unmarked_quoted_text_is_a_quotation_when_its_closing_mark_follows():
+    # The opening mark lost, the closing one kept: the Act's next section follows the closing mark.
+    pages = [[
+        *GH_OPENING,
+        para("1. The principal enactment is amended in section 4 by the addition of the following:"),
+        para("(3) A zorbel shall pay the levy each month."),
+        para('(4) The levy is paid to the Board.".'),
+        para("2. This Act comes into force on the first day of the year."),
+    ]]  # fmt: skip
+    text, result = build(pages, rules=structure.GH_ACT_2)
+    assert quoted(result) == ["sec_1__quot_1"]
+    assert own(result) == ["sec_1", "sec_2"]
+    assert span(text, by_locator(result)["sec_1__quot_1"]).startswith("(3) A zorbel")
+
+
+def test_a_quotation_opened_on_the_introducing_line_holds_the_lines_after_it():
+    # "… by the substitution for subsection (2) of "(2) Without limiting subsection (1), the Bank shall" and its
+    # paragraphs on the lines after (Act 918, s. 2); the mark alone at the end of the introducing line, the
+    # quoted heading after it (Act 1045, s. 25; the Criminal Offences (Amendment) Act, 2012 (Act 849), s. 1).
+    pages = [[
+        *GH_OPENING,
+        para(
+            "1. The principal enactment is amended in section 3 by the substitution for subsection (2) of "
+            '"(2) Without limiting subsection (1), the Board shall'
+        ),
+        para("(a) keep the quibbles; and"),
+        para('(b) count the zorbels.".'),
+        para('2. The principal enactment is amended by the insertion after section 69A of section 69 B: "Use of quibbles'),
+        para("69B. A person who uses a quibble without authority commits an offence."),
+        para('(2) For the purposes of subsection (1), "quibble" includes a part of a quibble”.'),
+        para("3. This Act comes into force on the first day of the year."),
+    ]]  # fmt: skip
+    text, result = build(pages, rules=structure.GH_ACT_2)
+    nodes = by_locator(result)
+    assert own(result) == ["sec_1", "sec_2", "sec_3"]
+    assert quoted(result) == ["sec_1__quot_1", "sec_2__quot_1"]
+    assert span(text, nodes["sec_1__quot_1"]).endswith('count the zorbels.".')
+    assert span(text, nodes["sec_2__quot_1"]).startswith("69B. A person")
+
+
+def test_a_quotation_closed_on_the_line_that_opens_it_takes_nothing_after_it():
+    pages = [[
+        *GH_OPENING,
+        para(
+            "1. The principal enactment is amended in section 3 by the substitution for subsection (2) of "
+            '"(2) The Board shall keep the quibbles.".'
+        ),
+        para("(2) Subsection (1) applies from the first day of the year."),
+        para("2. This Act comes into force on the first day of the year."),
+    ]]  # fmt: skip
+    text, result = build(pages, rules=structure.GH_ACT_2)
+    assert quoted(result) == []
+    assert own(result) == ["sec_1", "sec_2"]
+    assert "sec_1__subsec_2" in by_locator(result)
+
+
+def test_the_heading_over_the_acts_next_section_is_that_sections_not_the_quotations():
+    # The Petroleum Revenue Management (Amendment) Act, 2015 (Act 893), s. 13: the quoted section's closing mark
+    # lost, and the heading printed over the Act's section 14 stayed inside the quotation.
+    pages = [[
+        *GH_OPENING,
+        head("Section 57 of Act 901 amended"),
+        para("1. The principal enactment is amended by the substitution for section 57 of"),
+        head('"Funding and allowances'),
+        para("57. (1) The Board shall submit a budget to the Minister."),
+        para("(2) The budget is a charge on the levy."),
+        head("Section 60 of Act 901 amended"),
+        para('2. The principal enactment is amended in section 60 by the deletion of "quib".'),
+    ]]  # fmt: skip
+    text, result = build(pages, rules=structure.GH_ACT_2)
+    nodes = by_locator(result)
+    assert own(result) == ["sec_1", "sec_2"]
+    assert span(text, nodes["sec_1__quot_1"]).rstrip().endswith("charge on the levy.")
+    assert span(text, nodes["sec_2"]).startswith("Section 60 of Act 901 amended")
+
+
+def test_a_worded_section_of_the_act_ends_a_quotation_whose_closing_mark_was_lost():
+    # The Energy Sector Levies (Amendment) Act, 2021 (Act 1064) numbers its own sections in words, "Section 2—…".
+    pages = [[
+        *GH_OPENING,
+        head("Section 1—Section 5A inserted"),
+        para("The principal enactment is amended by the insertion after section 5 of"),
+        head('"Recovery Levy'),
+        para("5A. (1) There is imposed by this Act a Recovery Levy."),
+        para("(2) The Minister shall open a Recovery Account."),
+        head("Section 2—Section 6 of Act 901 amended"),
+        para('The principal enactment is amended in section 6 by the deletion of "quib".'),
+    ]]  # fmt: skip
+    text, result = build(pages, rules=structure.GH_ACT_2)
+    assert own(result) == ["sec_1", "sec_2"]
+    assert quoted(result) == ["sec_1__quot_1"]
+    assert "Section 2—" not in span(text, by_locator(result)["sec_1__quot_1"])
+
+
+def test_a_new_section_named_at_the_end_of_the_introducing_words_is_quoted():
+    # The Anti-Terrorism (Amendment) Act, 2012 (Act 842), s. 1: "… by the insertion after section 37 of a new
+    # section 37A", then the section in quotation marks. 37A was read as a section of the amending Act.
+    pages = [[
+        *GH_OPENING,
+        head("Section 37A of Act 901 inserted"),
+        para("1. The principal enactment is amended by the insertion after section 37 of a new section 37A"),
+        head('"Instructions'),
+        para("37A. (1) The Minister may issue instructions to a zorbel."),
+        para('(2) A zorbel who disobeys an instruction commits an offence."'),
+        head("Section 39 of Act 901 amended"),
+        para("2. The principal enactment is amended by the substitution for section 39 of"),
+        head('"Regulations'),
+        para('39. The Minister may make Regulations on quibbles".'),
+    ]]  # fmt: skip
+    text, result = build(pages, rules=structure.GH_ACT_2)
+    assert own(result) == ["sec_1", "sec_2"]
+    assert quoted(result) == ["sec_1__quot_1", "sec_2__quot_1"]
+
+
+def test_an_amending_sections_heading_that_names_a_schedule_opens_no_schedule():
+    # The Revenue Administration (Amendment) Act, 2022 (Act 1086): "Second Schedule to Act 915 amended" is the
+    # heading over the Act's section 2, which was read as paragraph 2 of a schedule.
+    pages = [[
+        *GH_OPENING,
+        head("Section 3 of Act 901 amended"),
+        para('1. The principal enactment is amended in section 3 by the deletion of "quib".'),
+        head("Second Schedule to Act 901 amended"),
+        para("2. The principal enactment is amended in the Second Schedule by the deletion of the fifth row."),
+        head("First Schedule inserted"),
+        para("3. The principal enactment is amended by the insertion of a First Schedule"),
+        head('"FIRST SCHEDULE'),
+        para('Quibbles that pay no levy.".'),
+        head("SCHEDULE"),
+        para("Zorbels to whom this Act applies."),
+    ]]  # fmt: skip
+    text, result = build(pages, rules=structure.GH_ACT_2)
+    nodes = by_locator(result)
+    assert own(result) == ["sec_1", "sec_2", "sec_3"]
+    assert quoted(result) == ["sec_3__quot_1"]
+    assert [n.locator for n in result.nodes if n.kind == "schedule"] == ["sch_1"]
+    assert "Zorbels to whom" in span(text, nodes["sch_1"])
 
 
 # --- the table of rules -------------------------------------------------------------------------------

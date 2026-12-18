@@ -1495,6 +1495,10 @@
    "re": "^CHAPTER\\s+([IVXLC]+|\\d+)\\b\\s*[—–:.-]?\\s*(.*)$"
   },
   "CI_LAW": "ci-loi-1",
+  "CLOSES_INSIDE": {
+   "flags": 48,
+   "re": "[.;,:]\\s*[\\\"”]\\s*[.;,]?\\s+(?P<after>[^\\\"“”]+)$"
+  },
   "CM_LAW": "cm-law-1",
   "COLONIAL_CLOSING": {
    "flags": 50,
@@ -1613,6 +1617,7 @@
       },
       "provisions_required": false,
       "quotations": false,
+      "quoted_strictly": false,
       "recent_repeat_continues": 0,
       "reference": {
        "flags": 32,
@@ -1663,7 +1668,7 @@
      "fields": {
       "amends": {
        "flags": 50,
-       "re": "\\bamended\\b[^.]{0,240}?\\bby\\s+(?:the\\s+)?(?:substitution|insertion|addition|replacement)\\b[^.]{0,240}?(?:,?\\s+of|\\bas\\s+follows\\s*:|\\bthe\\s+following\\b[^.:;—–]{0,60}?\\s*[.:;]?\\s*[-—–]*)\\s*$"
+       "re": "\\b(?:substitut|insert|replac|add|alter)\\w*\\b.{0,240}?(?:\\bthe\\s+following(?:\\s+new)?(?:\\s+(?:(?:sub-?)?sections?|paragraphs?|definitions?|schedules?)(?:\\s*\\(\\w{1,4}\\))?)?|\\ba\\s+new\\b[^.:;—–]{0,80}?)\\s*[.:;]?\\s*[-—–]*\\s*$"
       },
       "amends_inline": null,
       "bare_numbers": false,
@@ -1716,7 +1721,8 @@
        "re": "^(?:a\\s+bill\\b|an?\\s+act\\s+(?:to|for)\\b|(?:be\\s+it\\s+)?enacted\\b)"
       },
       "provisions_required": false,
-      "quotations": true,
+      "quotations": false,
+      "quoted_strictly": false,
       "recent_repeat_continues": 0,
       "reference": null,
       "reference_any_unit": false,
@@ -1726,6 +1732,111 @@
       "schedule": {
        "flags": 34,
        "re": "^(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\\s+schedule|schedule(?:\\s+([ivxlc]+|\\d+))?)\\b(?!\\s+to\\s+the\\b)"
+      },
+      "schedule_continued": null,
+      "schedule_line": null,
+      "schedule_reference": null,
+      "schedule_titles_inline": false,
+      "schedules_after_close": false,
+      "schedules_heading": {
+       "flags": 34,
+       "re": "^SCHEDULES\\s*$"
+      },
+      "section": {
+       "flags": 32,
+       "re": "^(\\d{1,3}[A-Z]{0,2})\\.(?=\\s|$|[—–-])\\s*(?:[—–-]\\s*)?(?:(\\((\\d{1,3}[A-Z]?)\\))(?=\\s|$))?"
+      },
+      "signed_lines": null,
+      "single_marks": false,
+      "subsection_ends_contents": false,
+      "title": null,
+      "title_chapter": {
+       "flags": 34,
+       "re": "^(?:CHAPTER|CAP\\.?)\\s+[A-Z]?\\d{1,3}[A-Z]?$"
+      },
+      "title_chapter_follows": {
+       "flags": 34,
+       "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
+      },
+      "unheaded_contents": false,
+      "worded": {
+       "flags": 48,
+       "re": "^(?:Section|Regulation|Rule)\\s+(\\d{1,3}[A-Z]{0,2})\\s*[—–]\\s*(\\S.*)$"
+      }
+     }
+    },
+    "\"gh-act-2\"": {
+     "dataclass": "Drafting",
+     "fields": {
+      "amends": {
+       "flags": 50,
+       "re": "\\bamended\\b[^.]{0,240}?\\bby\\s+(?:the\\s+)?(?:substitution|insertion|addition|replacement)\\b[^.]{0,240}?(?:,?\\s+of|\\bas\\s+follows\\s*:|\\bthe\\s+following\\b[^.:;—–]{0,60}?\\s*[.:;]?\\s*[-—–]*)\\s*$|\\bamended\\b[^.]{0,240}?\\bby\\s+(?:the\\s+)?(?:substitution|insertion|addition|replacement)\\b[^.]{0,240}\\.?\\s*$"
+      },
+      "amends_inline": {
+       "flags": 50,
+       "re": "\\bamended\\b[^.“\\\"]{0,240}?\\bby\\s+(?:the\\s+)?(?:substitution|insertion|addition|replacement)\\b[^.“\\\"]{0,240}?(?:,?\\s+of|\\bas\\s+follows\\s*:|\\bthe\\s+following\\b[^.:;—–“\\\"]{0,60}?\\s*[.:;]?\\s*[-—–]*|\\bsections?\\s+\\d{1,3}\\s?[A-Z]{0,2}(?:\\s+(?:and|to)\\s+\\d{1,3}\\s?[A-Z]{0,2})?\\s*[:.]?)\\s*[“\\\"]"
+      },
+      "bare_numbers": false,
+      "certificate": {
+       "flags": 34,
+       "re": "^date\\s+of\\s+gazette\\s+notification\\b"
+      },
+      "contents": {
+       "flags": 34,
+       "re": "^(?:arrange?ment\\s+of\\s+(?:sections|clauses|articles|paragraphs)|table\\s+of\\s+contents)\\b"
+      },
+      "contents_after_preamble": false,
+      "contents_end_on_repeat": false,
+      "decimal": false,
+      "definition": {
+       "flags": 32,
+       "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
+      },
+      "dotted_romans": false,
+      "enacting": {
+       "flags": 34,
+       "re": "^passed\\s+by\\s+parliament\\b"
+      },
+      "endnotes": null,
+      "front_until_contents": false,
+      "headings_above": true,
+      "languages": null,
+      "late_headings": false,
+      "lettered_parts": false,
+      "lone_section": false,
+      "long_decimal_ends_contents": false,
+      "long_entry_ends_contents": true,
+      "margin_words": false,
+      "margin_words_ahead": null,
+      "masthead": null,
+      "notices": [
+       {
+        "flags": 34,
+        "re": "^explanatory\\s+memorandum\\b"
+       }
+      ],
+      "numbered_headings": false,
+      "part": {
+       "flags": 48,
+       "re": "^PART\\s+([IVXLC]+|\\d+)\\b\\s*[—–:.-]?\\s*(.*)$"
+      },
+      "parts_in_chapters": false,
+      "preamble": {
+       "flags": 34,
+       "re": "^(?:a\\s+bill\\b|an?\\s+act\\s+(?:to|for)\\b|(?:be\\s+it\\s+)?enacted\\b)"
+      },
+      "provisions_required": false,
+      "quotations": true,
+      "quoted_strictly": true,
+      "recent_repeat_continues": 0,
+      "reference": null,
+      "reference_any_unit": false,
+      "restarting": null,
+      "romans_by_neighbours": false,
+      "running_heads": false,
+      "schedule": {
+       "flags": 34,
+       "re": "^(?!(?:(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\\s+)?schedules?(?:\\s+(?:to|of)\\s+[^.]{0,60}?)?\\s+(?:amended|inserted|substituted|repealed|revoked)\\.?\\s*$)(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\\s+schedule|schedule(?:\\s+([ivxlc]+|\\d+))?)\\b(?!\\s+to\\s+the\\b)"
       },
       "schedule_continued": null,
       "schedule_line": null,
@@ -1818,6 +1929,7 @@
       },
       "provisions_required": false,
       "quotations": false,
+      "quoted_strictly": false,
       "recent_repeat_continues": 0,
       "reference": {
        "flags": 50,
@@ -1925,6 +2037,7 @@
       },
       "provisions_required": false,
       "quotations": false,
+      "quoted_strictly": false,
       "recent_repeat_continues": 0,
       "reference": {
        "flags": 50,
@@ -2032,6 +2145,7 @@
       },
       "provisions_required": false,
       "quotations": false,
+      "quoted_strictly": false,
       "recent_repeat_continues": 0,
       "reference": {
        "flags": 50,
@@ -2136,6 +2250,7 @@
       },
       "provisions_required": false,
       "quotations": false,
+      "quoted_strictly": false,
       "recent_repeat_continues": 0,
       "reference": null,
       "reference_any_unit": false,
@@ -2238,6 +2353,7 @@
       },
       "provisions_required": false,
       "quotations": true,
+      "quoted_strictly": false,
       "recent_repeat_continues": 0,
       "reference": {
        "flags": 50,
@@ -2342,6 +2458,7 @@
       },
       "provisions_required": false,
       "quotations": true,
+      "quoted_strictly": false,
       "recent_repeat_continues": 0,
       "reference": null,
       "reference_any_unit": false,
@@ -2441,6 +2558,7 @@
       },
       "provisions_required": false,
       "quotations": false,
+      "quoted_strictly": false,
       "recent_repeat_continues": 0,
       "reference": {
        "flags": 50,
@@ -2549,6 +2667,7 @@
       },
       "provisions_required": false,
       "quotations": false,
+      "quoted_strictly": false,
       "recent_repeat_continues": 0,
       "reference": {
        "flags": 50,
@@ -2658,6 +2777,7 @@
       },
       "provisions_required": false,
       "quotations": false,
+      "quoted_strictly": false,
       "recent_repeat_continues": 0,
       "reference": {
        "flags": 50,
@@ -2764,6 +2884,7 @@
       },
       "provisions_required": false,
       "quotations": false,
+      "quoted_strictly": false,
       "recent_repeat_continues": 0,
       "reference": {
        "flags": 50,
@@ -2884,6 +3005,7 @@
       },
       "provisions_required": true,
       "quotations": true,
+      "quoted_strictly": false,
       "recent_repeat_continues": 3,
       "reference": {
        "flags": 50,
@@ -3017,6 +3139,7 @@
       },
       "provisions_required": true,
       "quotations": true,
+      "quoted_strictly": false,
       "recent_repeat_continues": 0,
       "reference": null,
       "reference_any_unit": false,
@@ -3124,6 +3247,7 @@
       },
       "provisions_required": true,
       "quotations": false,
+      "quoted_strictly": false,
       "recent_repeat_continues": 0,
       "reference": null,
       "reference_any_unit": false,
@@ -3230,6 +3354,7 @@
       },
       "provisions_required": false,
       "quotations": false,
+      "quoted_strictly": false,
       "recent_repeat_continues": 0,
       "reference": {
        "flags": 50,
@@ -3350,6 +3475,7 @@
       },
       "provisions_required": true,
       "quotations": true,
+      "quoted_strictly": false,
       "recent_repeat_continues": 3,
       "reference": {
        "flags": 50,
@@ -3471,6 +3597,7 @@
       },
       "provisions_required": false,
       "quotations": true,
+      "quoted_strictly": false,
       "recent_repeat_continues": 0,
       "reference": null,
       "reference_any_unit": false,
@@ -3573,6 +3700,7 @@
       },
       "provisions_required": true,
       "quotations": false,
+      "quoted_strictly": false,
       "recent_repeat_continues": 0,
       "reference": null,
       "reference_any_unit": false,
@@ -3673,6 +3801,7 @@
       },
       "provisions_required": false,
       "quotations": false,
+      "quoted_strictly": false,
       "recent_repeat_continues": 0,
       "reference": {
        "flags": 50,
@@ -3779,6 +3908,7 @@
       },
       "provisions_required": false,
       "quotations": true,
+      "quoted_strictly": false,
       "recent_repeat_continues": 0,
       "reference": {
        "flags": 50,
@@ -3882,6 +4012,7 @@
     },
     "provisions_required": false,
     "quotations": false,
+    "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": {
      "flags": 32,
@@ -3954,7 +4085,7 @@
    "fields": {
     "amends": {
      "flags": 50,
-     "re": "\\bamended\\b[^.]{0,240}?\\bby\\s+(?:the\\s+)?(?:substitution|insertion|addition|replacement)\\b[^.]{0,240}?(?:,?\\s+of|\\bas\\s+follows\\s*:|\\bthe\\s+following\\b[^.:;—–]{0,60}?\\s*[.:;]?\\s*[-—–]*)\\s*$"
+     "re": "\\b(?:substitut|insert|replac|add|alter)\\w*\\b.{0,240}?(?:\\bthe\\s+following(?:\\s+new)?(?:\\s+(?:(?:sub-?)?sections?|paragraphs?|definitions?|schedules?)(?:\\s*\\(\\w{1,4}\\))?)?|\\ba\\s+new\\b[^.:;—–]{0,80}?)\\s*[.:;]?\\s*[-—–]*\\s*$"
     },
     "amends_inline": null,
     "bare_numbers": false,
@@ -4007,7 +4138,8 @@
      "re": "^(?:a\\s+bill\\b|an?\\s+act\\s+(?:to|for)\\b|(?:be\\s+it\\s+)?enacted\\b)"
     },
     "provisions_required": false,
-    "quotations": true,
+    "quotations": false,
+    "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": null,
     "reference_any_unit": false,
@@ -4017,6 +4149,111 @@
     "schedule": {
      "flags": 34,
      "re": "^(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\\s+schedule|schedule(?:\\s+([ivxlc]+|\\d+))?)\\b(?!\\s+to\\s+the\\b)"
+    },
+    "schedule_continued": null,
+    "schedule_line": null,
+    "schedule_reference": null,
+    "schedule_titles_inline": false,
+    "schedules_after_close": false,
+    "schedules_heading": {
+     "flags": 34,
+     "re": "^SCHEDULES\\s*$"
+    },
+    "section": {
+     "flags": 32,
+     "re": "^(\\d{1,3}[A-Z]{0,2})\\.(?=\\s|$|[—–-])\\s*(?:[—–-]\\s*)?(?:(\\((\\d{1,3}[A-Z]?)\\))(?=\\s|$))?"
+    },
+    "signed_lines": null,
+    "single_marks": false,
+    "subsection_ends_contents": false,
+    "title": null,
+    "title_chapter": {
+     "flags": 34,
+     "re": "^(?:CHAPTER|CAP\\.?)\\s+[A-Z]?\\d{1,3}[A-Z]?$"
+    },
+    "title_chapter_follows": {
+     "flags": 34,
+     "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
+    },
+    "unheaded_contents": false,
+    "worded": {
+     "flags": 48,
+     "re": "^(?:Section|Regulation|Rule)\\s+(\\d{1,3}[A-Z]{0,2})\\s*[—–]\\s*(\\S.*)$"
+    }
+   }
+  },
+  "GH_2": {
+   "dataclass": "Drafting",
+   "fields": {
+    "amends": {
+     "flags": 50,
+     "re": "\\bamended\\b[^.]{0,240}?\\bby\\s+(?:the\\s+)?(?:substitution|insertion|addition|replacement)\\b[^.]{0,240}?(?:,?\\s+of|\\bas\\s+follows\\s*:|\\bthe\\s+following\\b[^.:;—–]{0,60}?\\s*[.:;]?\\s*[-—–]*)\\s*$|\\bamended\\b[^.]{0,240}?\\bby\\s+(?:the\\s+)?(?:substitution|insertion|addition|replacement)\\b[^.]{0,240}\\.?\\s*$"
+    },
+    "amends_inline": {
+     "flags": 50,
+     "re": "\\bamended\\b[^.“\\\"]{0,240}?\\bby\\s+(?:the\\s+)?(?:substitution|insertion|addition|replacement)\\b[^.“\\\"]{0,240}?(?:,?\\s+of|\\bas\\s+follows\\s*:|\\bthe\\s+following\\b[^.:;—–“\\\"]{0,60}?\\s*[.:;]?\\s*[-—–]*|\\bsections?\\s+\\d{1,3}\\s?[A-Z]{0,2}(?:\\s+(?:and|to)\\s+\\d{1,3}\\s?[A-Z]{0,2})?\\s*[:.]?)\\s*[“\\\"]"
+    },
+    "bare_numbers": false,
+    "certificate": {
+     "flags": 34,
+     "re": "^date\\s+of\\s+gazette\\s+notification\\b"
+    },
+    "contents": {
+     "flags": 34,
+     "re": "^(?:arrange?ment\\s+of\\s+(?:sections|clauses|articles|paragraphs)|table\\s+of\\s+contents)\\b"
+    },
+    "contents_after_preamble": false,
+    "contents_end_on_repeat": false,
+    "decimal": false,
+    "definition": {
+     "flags": 32,
+     "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
+    },
+    "dotted_romans": false,
+    "enacting": {
+     "flags": 34,
+     "re": "^passed\\s+by\\s+parliament\\b"
+    },
+    "endnotes": null,
+    "front_until_contents": false,
+    "headings_above": true,
+    "languages": null,
+    "late_headings": false,
+    "lettered_parts": false,
+    "lone_section": false,
+    "long_decimal_ends_contents": false,
+    "long_entry_ends_contents": true,
+    "margin_words": false,
+    "margin_words_ahead": null,
+    "masthead": null,
+    "notices": [
+     {
+      "flags": 34,
+      "re": "^explanatory\\s+memorandum\\b"
+     }
+    ],
+    "numbered_headings": false,
+    "part": {
+     "flags": 48,
+     "re": "^PART\\s+([IVXLC]+|\\d+)\\b\\s*[—–:.-]?\\s*(.*)$"
+    },
+    "parts_in_chapters": false,
+    "preamble": {
+     "flags": 34,
+     "re": "^(?:a\\s+bill\\b|an?\\s+act\\s+(?:to|for)\\b|(?:be\\s+it\\s+)?enacted\\b)"
+    },
+    "provisions_required": false,
+    "quotations": true,
+    "quoted_strictly": true,
+    "recent_repeat_continues": 0,
+    "reference": null,
+    "reference_any_unit": false,
+    "restarting": null,
+    "romans_by_neighbours": false,
+    "running_heads": false,
+    "schedule": {
+     "flags": 34,
+     "re": "^(?!(?:(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\\s+)?schedules?(?:\\s+(?:to|of)\\s+[^.]{0,60}?)?\\s+(?:amended|inserted|substituted|repealed|revoked)\\.?\\s*$)(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\\s+schedule|schedule(?:\\s+([ivxlc]+|\\d+))?)\\b(?!\\s+to\\s+the\\b)"
     },
     "schedule_continued": null,
     "schedule_line": null,
@@ -4051,9 +4288,18 @@
    }
   },
   "GH_ACT": "gh-act-1",
+  "GH_ACT_2": "gh-act-2",
   "GH_AMENDS": {
    "flags": 50,
    "re": "\\bamended\\b[^.]{0,240}?\\bby\\s+(?:the\\s+)?(?:substitution|insertion|addition|replacement)\\b[^.]{0,240}?(?:,?\\s+of|\\bas\\s+follows\\s*:|\\bthe\\s+following\\b[^.:;—–]{0,60}?\\s*[.:;]?\\s*[-—–]*)\\s*$"
+  },
+  "GH_AMENDS_2": {
+   "flags": 50,
+   "re": "\\bamended\\b[^.]{0,240}?\\bby\\s+(?:the\\s+)?(?:substitution|insertion|addition|replacement)\\b[^.]{0,240}?(?:,?\\s+of|\\bas\\s+follows\\s*:|\\bthe\\s+following\\b[^.:;—–]{0,60}?\\s*[.:;]?\\s*[-—–]*)\\s*$|\\bamended\\b[^.]{0,240}?\\bby\\s+(?:the\\s+)?(?:substitution|insertion|addition|replacement)\\b[^.]{0,240}\\.?\\s*$"
+  },
+  "GH_AMENDS_INLINE": {
+   "flags": 50,
+   "re": "\\bamended\\b[^.“\\\"]{0,240}?\\bby\\s+(?:the\\s+)?(?:substitution|insertion|addition|replacement)\\b[^.“\\\"]{0,240}?(?:,?\\s+of|\\bas\\s+follows\\s*:|\\bthe\\s+following\\b[^.:;—–“\\\"]{0,60}?\\s*[.:;]?\\s*[-—–]*|\\bsections?\\s+\\d{1,3}\\s?[A-Z]{0,2}(?:\\s+(?:and|to)\\s+\\d{1,3}\\s?[A-Z]{0,2})?\\s*[:.]?)\\s*[“\\\"]"
   },
   "GH_DECREE": "gh-decree-1",
   "GH_GUIDANCE": "gh-guidance-1",
@@ -4116,6 +4362,7 @@
     },
     "provisions_required": false,
     "quotations": false,
+    "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": {
      "flags": 50,
@@ -4231,6 +4478,7 @@
     },
     "provisions_required": false,
     "quotations": false,
+    "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": {
      "flags": 50,
@@ -4296,6 +4544,10 @@
    "re": "^(?:PART|Part|ORDER|Order)\\s+([IVXLC]+|\\d+|ONE|TWO|THREE|FOUR|FIVE|SIX|SEVEN|EIGHT|NINE|TEN|ELEVEN|TWELVE|THIRTEEN|FOURTEEN|FIFTEEN)\\b(?!\\s+[a-z(])\\s*[—–:.-]?\\s*(.*)$"
   },
   "GH_PART_NUMBERS": "ONE|TWO|THREE|FOUR|FIVE|SIX|SEVEN|EIGHT|NINE|TEN|ELEVEN|TWELVE|THIRTEEN|FOURTEEN|FIFTEEN",
+  "GH_SCHEDULE_2": {
+   "flags": 34,
+   "re": "^(?!(?:(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\\s+)?schedules?(?:\\s+(?:to|of)\\s+[^.]{0,60}?)?\\s+(?:amended|inserted|substituted|repealed|revoked)\\.?\\s*$)(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\\s+schedule|schedule(?:\\s+([ivxlc]+|\\d+))?)\\b(?!\\s+to\\s+the\\b)"
+  },
   "GH_WORDED": {
    "flags": 48,
    "re": "^(?:Section|Regulation|Rule)\\s+(\\d{1,3}[A-Z]{0,2})\\s*[—–]\\s*(\\S.*)$"
@@ -4395,6 +4647,7 @@
     },
     "provisions_required": false,
     "quotations": false,
+    "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": {
      "flags": 50,
@@ -4559,6 +4812,7 @@
     },
     "provisions_required": false,
     "quotations": false,
+    "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": null,
     "reference_any_unit": false,
@@ -4689,6 +4943,7 @@
     },
     "provisions_required": false,
     "quotations": true,
+    "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": null,
     "reference_any_unit": false,
@@ -4789,6 +5044,7 @@
     },
     "provisions_required": false,
     "quotations": true,
+    "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": {
      "flags": 50,
@@ -4912,6 +5168,7 @@
     },
     "provisions_required": false,
     "quotations": false,
+    "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": {
      "flags": 50,
@@ -5532,6 +5789,7 @@
     },
     "provisions_required": true,
     "quotations": true,
+    "quoted_strictly": false,
     "recent_repeat_continues": 3,
     "reference": {
      "flags": 50,
@@ -5678,6 +5936,7 @@
     },
     "provisions_required": true,
     "quotations": true,
+    "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": null,
     "reference_any_unit": false,
@@ -5803,6 +6062,7 @@
     },
     "provisions_required": true,
     "quotations": false,
+    "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": null,
     "reference_any_unit": false,
@@ -5943,6 +6203,7 @@
     },
     "provisions_required": true,
     "quotations": true,
+    "quoted_strictly": false,
     "recent_repeat_continues": 3,
     "reference": {
      "flags": 50,
@@ -6145,6 +6406,7 @@
     },
     "provisions_required": false,
     "quotations": false,
+    "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": null,
     "reference_any_unit": false,
@@ -6253,6 +6515,7 @@
     },
     "provisions_required": false,
     "quotations": true,
+    "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": null,
     "reference_any_unit": false,
@@ -6372,6 +6635,7 @@
     },
     "provisions_required": true,
     "quotations": false,
+    "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": null,
     "reference_any_unit": false,
@@ -6484,6 +6748,7 @@
     },
     "provisions_required": false,
     "quotations": true,
+    "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": {
      "flags": 50,
@@ -7595,6 +7860,7 @@
     },
     "provisions_required": false,
     "quotations": false,
+    "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": {
      "flags": 32,
@@ -7893,7 +8159,7 @@
    "fields": {
     "amends": {
      "flags": 50,
-     "re": "\\bamended\\b[^.]{0,240}?\\bby\\s+(?:the\\s+)?(?:substitution|insertion|addition|replacement)\\b[^.]{0,240}?(?:,?\\s+of|\\bas\\s+follows\\s*:|\\bthe\\s+following\\b[^.:;—–]{0,60}?\\s*[.:;]?\\s*[-—–]*)\\s*$"
+     "re": "\\b(?:substitut|insert|replac|add|alter)\\w*\\b.{0,240}?(?:\\bthe\\s+following(?:\\s+new)?(?:\\s+(?:(?:sub-?)?sections?|paragraphs?|definitions?|schedules?)(?:\\s*\\(\\w{1,4}\\))?)?|\\ba\\s+new\\b[^.:;—–]{0,80}?)\\s*[.:;]?\\s*[-—–]*\\s*$"
     },
     "amends_inline": null,
     "bare_numbers": false,
@@ -7946,7 +8212,8 @@
      "re": "^(?:a\\s+bill\\b|an?\\s+act\\s+(?:to|for)\\b|(?:be\\s+it\\s+)?enacted\\b)"
     },
     "provisions_required": false,
-    "quotations": true,
+    "quotations": false,
+    "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": null,
     "reference_any_unit": false,
@@ -7956,6 +8223,111 @@
     "schedule": {
      "flags": 34,
      "re": "^(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\\s+schedule|schedule(?:\\s+([ivxlc]+|\\d+))?)\\b(?!\\s+to\\s+the\\b)"
+    },
+    "schedule_continued": null,
+    "schedule_line": null,
+    "schedule_reference": null,
+    "schedule_titles_inline": false,
+    "schedules_after_close": false,
+    "schedules_heading": {
+     "flags": 34,
+     "re": "^SCHEDULES\\s*$"
+    },
+    "section": {
+     "flags": 32,
+     "re": "^(\\d{1,3}[A-Z]{0,2})\\.(?=\\s|$|[—–-])\\s*(?:[—–-]\\s*)?(?:(\\((\\d{1,3}[A-Z]?)\\))(?=\\s|$))?"
+    },
+    "signed_lines": null,
+    "single_marks": false,
+    "subsection_ends_contents": false,
+    "title": null,
+    "title_chapter": {
+     "flags": 34,
+     "re": "^(?:CHAPTER|CAP\\.?)\\s+[A-Z]?\\d{1,3}[A-Z]?$"
+    },
+    "title_chapter_follows": {
+     "flags": 34,
+     "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
+    },
+    "unheaded_contents": false,
+    "worded": {
+     "flags": 48,
+     "re": "^(?:Section|Regulation|Rule)\\s+(\\d{1,3}[A-Z]{0,2})\\s*[—–]\\s*(\\S.*)$"
+    }
+   }
+  },
+  "gh-act-2": {
+   "dataclass": "Drafting",
+   "fields": {
+    "amends": {
+     "flags": 50,
+     "re": "\\bamended\\b[^.]{0,240}?\\bby\\s+(?:the\\s+)?(?:substitution|insertion|addition|replacement)\\b[^.]{0,240}?(?:,?\\s+of|\\bas\\s+follows\\s*:|\\bthe\\s+following\\b[^.:;—–]{0,60}?\\s*[.:;]?\\s*[-—–]*)\\s*$|\\bamended\\b[^.]{0,240}?\\bby\\s+(?:the\\s+)?(?:substitution|insertion|addition|replacement)\\b[^.]{0,240}\\.?\\s*$"
+    },
+    "amends_inline": {
+     "flags": 50,
+     "re": "\\bamended\\b[^.“\\\"]{0,240}?\\bby\\s+(?:the\\s+)?(?:substitution|insertion|addition|replacement)\\b[^.“\\\"]{0,240}?(?:,?\\s+of|\\bas\\s+follows\\s*:|\\bthe\\s+following\\b[^.:;—–“\\\"]{0,60}?\\s*[.:;]?\\s*[-—–]*|\\bsections?\\s+\\d{1,3}\\s?[A-Z]{0,2}(?:\\s+(?:and|to)\\s+\\d{1,3}\\s?[A-Z]{0,2})?\\s*[:.]?)\\s*[“\\\"]"
+    },
+    "bare_numbers": false,
+    "certificate": {
+     "flags": 34,
+     "re": "^date\\s+of\\s+gazette\\s+notification\\b"
+    },
+    "contents": {
+     "flags": 34,
+     "re": "^(?:arrange?ment\\s+of\\s+(?:sections|clauses|articles|paragraphs)|table\\s+of\\s+contents)\\b"
+    },
+    "contents_after_preamble": false,
+    "contents_end_on_repeat": false,
+    "decimal": false,
+    "definition": {
+     "flags": 32,
+     "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
+    },
+    "dotted_romans": false,
+    "enacting": {
+     "flags": 34,
+     "re": "^passed\\s+by\\s+parliament\\b"
+    },
+    "endnotes": null,
+    "front_until_contents": false,
+    "headings_above": true,
+    "languages": null,
+    "late_headings": false,
+    "lettered_parts": false,
+    "lone_section": false,
+    "long_decimal_ends_contents": false,
+    "long_entry_ends_contents": true,
+    "margin_words": false,
+    "margin_words_ahead": null,
+    "masthead": null,
+    "notices": [
+     {
+      "flags": 34,
+      "re": "^explanatory\\s+memorandum\\b"
+     }
+    ],
+    "numbered_headings": false,
+    "part": {
+     "flags": 48,
+     "re": "^PART\\s+([IVXLC]+|\\d+)\\b\\s*[—–:.-]?\\s*(.*)$"
+    },
+    "parts_in_chapters": false,
+    "preamble": {
+     "flags": 34,
+     "re": "^(?:a\\s+bill\\b|an?\\s+act\\s+(?:to|for)\\b|(?:be\\s+it\\s+)?enacted\\b)"
+    },
+    "provisions_required": false,
+    "quotations": true,
+    "quoted_strictly": true,
+    "recent_repeat_continues": 0,
+    "reference": null,
+    "reference_any_unit": false,
+    "restarting": null,
+    "romans_by_neighbours": false,
+    "running_heads": false,
+    "schedule": {
+     "flags": 34,
+     "re": "^(?!(?:(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\\s+)?schedules?(?:\\s+(?:to|of)\\s+[^.]{0,60}?)?\\s+(?:amended|inserted|substituted|repealed|revoked)\\.?\\s*$)(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\\s+schedule|schedule(?:\\s+([ivxlc]+|\\d+))?)\\b(?!\\s+to\\s+the\\b)"
     },
     "schedule_continued": null,
     "schedule_line": null,
@@ -8048,6 +8420,7 @@
     },
     "provisions_required": false,
     "quotations": false,
+    "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": {
      "flags": 50,
@@ -8155,6 +8528,7 @@
     },
     "provisions_required": false,
     "quotations": false,
+    "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": {
      "flags": 50,
@@ -8262,6 +8636,7 @@
     },
     "provisions_required": false,
     "quotations": false,
+    "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": {
      "flags": 50,
@@ -8366,6 +8741,7 @@
     },
     "provisions_required": false,
     "quotations": false,
+    "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": null,
     "reference_any_unit": false,
@@ -8547,6 +8923,7 @@
     },
     "provisions_required": false,
     "quotations": true,
+    "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": {
      "flags": 50,
@@ -8651,6 +9028,7 @@
     },
     "provisions_required": false,
     "quotations": true,
+    "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": null,
     "reference_any_unit": false,
@@ -8750,6 +9128,7 @@
     },
     "provisions_required": false,
     "quotations": false,
+    "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": {
      "flags": 50,
@@ -8858,6 +9237,7 @@
     },
     "provisions_required": false,
     "quotations": false,
+    "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": {
      "flags": 50,
@@ -8967,6 +9347,7 @@
     },
     "provisions_required": false,
     "quotations": false,
+    "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": {
      "flags": 50,
@@ -9142,6 +9523,7 @@
     },
     "provisions_required": false,
     "quotations": false,
+    "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": {
      "flags": 50,
@@ -9262,6 +9644,7 @@
     },
     "provisions_required": true,
     "quotations": true,
+    "quoted_strictly": false,
     "recent_repeat_continues": 3,
     "reference": {
      "flags": 50,
@@ -9395,6 +9778,7 @@
     },
     "provisions_required": true,
     "quotations": true,
+    "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": null,
     "reference_any_unit": false,
@@ -9502,6 +9886,7 @@
     },
     "provisions_required": true,
     "quotations": false,
+    "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": null,
     "reference_any_unit": false,
@@ -9608,6 +9993,7 @@
     },
     "provisions_required": false,
     "quotations": false,
+    "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": {
      "flags": 50,
@@ -9728,6 +10114,7 @@
     },
     "provisions_required": true,
     "quotations": true,
+    "quoted_strictly": false,
     "recent_repeat_continues": 3,
     "reference": {
      "flags": 50,
@@ -9849,6 +10236,7 @@
     },
     "provisions_required": false,
     "quotations": true,
+    "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": null,
     "reference_any_unit": false,
@@ -9951,6 +10339,7 @@
     },
     "provisions_required": true,
     "quotations": false,
+    "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": null,
     "reference_any_unit": false,
@@ -10051,6 +10440,7 @@
     },
     "provisions_required": false,
     "quotations": false,
+    "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": {
      "flags": 50,
@@ -10157,6 +10547,7 @@
     },
     "provisions_required": false,
     "quotations": true,
+    "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": {
      "flags": 50,

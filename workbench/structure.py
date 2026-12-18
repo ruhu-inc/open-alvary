@@ -35,6 +35,9 @@ structure rules for the document's jurisdiction and type (RULES):
                      a text without sections is an error, and English only
   gh-act-1           Ghanaian Acts: unnumbered group headings, a section's heading printed above it,
                      and the first group heading after "PASSED by Parliament …" opening the body
+  gh-act-2           gh-act-1 with the text an amending section quotes held as that section's quotation,
+                     told from the Act's own words by its marks, and an amending section's heading that
+                     names a schedule left as a heading; no document is read by it yet (see GH_ACT_2)
   gh-instrument-1    Ghana's legislative, constitutional and executive instruments, regulations, rules
                      and a regulator's orders: gh-act-1's headings above their provisions, with the
                      arrangement of regulations or rules (on several pages, its title printed at each
@@ -186,6 +189,10 @@ EAC_ACT = "eac-act-1"
 KE_ACT = "ke-act-1"
 ZA_ACT = "za-act-1"
 GH_ACT = "gh-act-1"
+# Ghana's Acts with the text an amending section quotes held as a quotation (2026-12-18). No (jurisdiction,
+# type) in RULES names it yet: gh-act-1 reads every Ghanaian Act as it did, and its approvals stand, until the
+# owner decides the cutover (G1: an existing rules id never changes what it reads).
+GH_ACT_2 = "gh-act-2"
 UG_ACT = "ug-act-1"
 UG_INSTRUMENT = "ug-instrument-1"
 TZ_INSTRUMENT = "tz-instrument-1"
@@ -375,6 +382,9 @@ AMENDS_WITH = re.compile(
 OPENING_MARKS = ('"', "“", "‘", "'", "«")
 # A closing single mark at a line's end, a double one or a full stop after it: "1963.'", "operation.'"", "Act';".
 SINGLE_QUOTATION_ENDS = re.compile(r"['’][\"”]?\s*[.;,]?\s*$")
+# A quotation's closing mark inside a unit, after the quoted sentence's stop, and the words that follow it:
+# "… Mampong Ashanti.". Section 42—Transitional provisions …", "… the Circuit Court.". Date of Gazette …".
+CLOSES_INSIDE = re.compile(r"[.;,:]\s*[\"”]\s*[.;,]?\s+(?P<after>[^\"“”]+)$", re.S)
 DOUBLE_MARKS = re.compile(r'["“”]')
 SCHEDULES = re.compile(r"^SCHEDULES\s*$", re.I)
 ORDINALS = ("first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth").split()
@@ -540,6 +550,16 @@ class Drafting:
     # opening mark: where the line leaves the mark open, the lines after it are the quotation's. None: a quotation
     # opens only after a line ending with its introducing words (AMENDS_WITH).
     amends_inline: re.Pattern | None = None
+    # How firmly a quotation is told from the Act's own words (gh-act-2, after Codex's review of 2026-12-18):
+    # - a quoted provision numbered with a letter ("2A.", "11B.") never ends the quotation as the amending Act's
+    #   own next section: an amending Act numbers its own sections 1, 2, 3 (gh-act-918-2016's inserted 2A);
+    # - a quotation that opened without a mark needs a closing mark ahead of the Act's own next section, else the
+    #   lines after "… by the addition of the following:" are a list of the Act's own, not quoted text;
+    # - a closing mark inside a unit, with a provision's opening or the Gazette date after it ("… Mampong
+    #   Ashanti.". Section 42—Transitional provisions (1) Until …"), ends the quotation there, and the unit is
+    #   reported: the words after the mark are the Act's own, and the reading has to part them.
+    # False: a quotation is opened and closed as Nigeria's and Uganda's are.
+    quoted_strictly: bool = False
     # A line opening the notes printed after the Act's last provision, read as a notice after the text as the
     # certificate is (Uganda's "Cross References" and "History: Act 2/1969; …"). None: there are none.
     endnotes: re.Pattern | None = None
@@ -622,15 +642,57 @@ GH_AMENDS = re.compile(
     r"(?:,?\s+of|\bas\s+follows\s*:|\bthe\s+following\b[^.:;—–]{0,60}?\s*[.:;]?\s*[-—–]*)\s*$",
     re.I | re.S,
 )
+# gh-act-2's: those words, or any line that says the enactment is amended by a substitution, insertion, addition or
+# replacement and runs on to its end as one sentence: "… by the insertion after section 37 of a new section 37A"
+# (gh-act-842-2012), "… by the insertion of a Schedule", "… after section 95 of section 95A." (gh-act-849-2012). What tells quoted text from the Act's own is then the
+# line after it (Drafting.quoted_strictly): it opens with a quotation mark, or, after a colon or a dash, a closing
+# mark follows before the Act's next section. "… by the addition of the following:" before a list of the Act's own
+# opens nothing, nor does "… a new section 57." before the Act's own words.
+GH_AMENDS_2 = re.compile(
+    GH_AMENDS.pattern
+    + r"|\bamended\b[^.]{0,240}?\bby\s+(?:the\s+)?(?:substitution|insertion|addition|replacement)\b[^.]{0,240}"
+    r"\.?\s*$",
+    re.I | re.S,
+)
+# A line naming a schedule that is an amending section's heading, printed above it: "Second Schedule to Act 915
+# amended" above "2. The principal enactment is amended in the Second Schedule by …" (gh-act-1086-2022), "First
+# Schedule inserted" (gh-act-1136-2025). gh-act-1 opens a schedule there, and the Act's own sections from it on
+# are read as that schedule's paragraphs.
+GH_SCHEDULE_2 = re.compile(
+    r"^(?!(?:(?:" + "|".join(ORDINALS) + r")\s+)?schedules?(?:\s+(?:to|of)\s+[^.]{0,60}?)?"
+    r"\s+(?:amended|inserted|substituted|repealed|revoked)\.?\s*$)" + SCHEDULE.pattern[1:],
+    re.I,
+)
 GH = Drafting(
-    quotations=True,
-    amends=GH_AMENDS,
-    single_marks=True,
     worded=GH_WORDED,
     definition=DEFINITIONS,
     certificate=re.compile(r"^date\s+of\s+gazette\s+notification\b", re.I),
     headings_above=True,
     enacting=re.compile(r"^passed\s+by\s+parliament\b", re.I),
+)
+# The same words with the quotation's opening mark after them on the line, or at its end: "… by the insertion
+# after section 2, of "Application of Fiscal Responsibility Rules" (gh-act-1136-2025), "… by the substitution for
+# subsection (2) of "(2) Without limiting subsection (1), the Bank shall" (gh-act-918-2016), "… by the
+# substitution for section 25, of" with “ on the line's last row (gh-act-1045-2020-5e4f3d27), "… by the insertion
+# after section 69A of section 69 B:" then "Unlawful use of human parts on its last row (gh-act-849-2012).
+GH_AMENDS_INLINE = re.compile(
+    r"\bamended\b[^.“\"]{0,240}?\bby\s+(?:the\s+)?(?:substitution|insertion|addition|replacement)\b"
+    r"[^.“\"]{0,240}?(?:,?\s+of|\bas\s+follows\s*:|\bthe\s+following\b[^.:;—–“\"]{0,60}?\s*[.:;]?\s*[-—–]*"
+    r"|\bsections?\s+\d{1,3}\s?[A-Z]{0,2}(?:\s+(?:and|to)\s+\d{1,3}\s?[A-Z]{0,2})?\s*[:.]?)"
+    r"\s*[“\"]",
+    re.I | re.S,
+)
+# gh-act-2: gh-act-1 with the text an amending section quotes held as a quotation of that section, as Nigeria's
+# and Uganda's Acts are read. Instruments, decrees and guidance keep gh-act-1's reading (in decimal-numbered
+# guidance an unclosed quotation took the last sections).
+GH_2 = replace(
+    GH,
+    quotations=True,
+    amends=GH_AMENDS_2,
+    amends_inline=GH_AMENDS_INLINE,
+    schedule=GH_SCHEDULE_2,
+    single_marks=True,
+    quoted_strictly=True,
 )
 
 # Uganda's Acts (ug-act-1), calibrated on the 426 Acts and constitutional amendments in
@@ -935,11 +997,6 @@ GH_PART = re.compile(
 )
 GH_INSTRUMENT_DRAFTING = replace(
     GH,
-    # Not calibrated for instruments, decrees or guidance: in decimal-numbered guidance an unclosed quotation
-    # took the last sections (Drafting.quotations).
-    quotations=False,
-    amends=AMENDS_WITH,
-    single_marks=False,
     preamble=INSTRUMENT_PREAMBLE,
     enacting=INSTRUMENT_PREAMBLE,  # its one paragraph "IN exercise of the powers …", then the first group heading
     contents=INSTRUMENT_CONTENTS,
@@ -1117,6 +1174,7 @@ DRAFTING = {
     KE_ACT: KE,
     ZA_ACT: ZA_ACT_DRAFTING,
     GH_ACT: GH,
+    GH_ACT_2: GH_2,
     UG_ACT: UG,
     UG_INSTRUMENT: UG_INSTRUMENT_DRAFTING,
     TZ_INSTRUMENT: TZ_INSTRUMENT_DRAFTING,
@@ -1784,7 +1842,13 @@ class ActBuilder(Builder):
         if self.region == "body" and self.quoting(index, leaf):
             return
         self.body(index, leaf, unit, heading_unit, awaiting)
-        if (
+        quoting = self.region == "body" and self.drafting.quotations and bool(self.stack)
+        if quoting and self.drafting.quoted_strictly and self.left_open(text):
+            # The opening mark on the introducing line itself comes first: gh-act-2's introducing words take any
+            # ending, this line's included.
+            self.introduced, self.introduced_by_dash = self.stack[-1], True
+            self.inline_marks = self.left_open(text)
+        elif (
             self.region == "body"
             and self.drafting.quotations
             and self.stack
@@ -1808,8 +1872,16 @@ class ActBuilder(Builder):
         text, introduced, self.introduced = leaf.text, self.introduced, None
         bare = self.drafting.bare_numbers and not self.unit(leaf).get("level")
         found = self.drafting.section.match(text) or (BARE_SECTION.match(text) if bare else None)
+        if found is None and self.drafting.quoted_strictly and self.drafting.worded:
+            found = self.drafting.worded.match(
+                text
+            )  # "Section 2—Section 6 of Act 899 amended": the Act's own
         number = int(re.match(r"\d+", found.group(1)).group(0)) if found else None
         follows = number is not None and bool(self.last_section) and number == self.last_section[0] + 1
+        if follows and self.drafting.quoted_strictly and not found.group(1).rstrip(".").isdigit():
+            follows = (
+                False  # "2A." after the Act's own section 1: a provision it inserts, never its section 2
+            )
         if follows and self.quotation is not None and self.quoted_last is not None:
             follows = number != self.quoted_last + 1  # the quoted schedule's own next paragraph ("4.—(1)")
         marked = text.startswith(OPENING_MARKS)
@@ -1822,11 +1894,20 @@ class ActBuilder(Builder):
                 None  # "(b) by inserting … the following— “(viii) …": the last one's closing mark was lost
             )
             return False
+        if self.quotation is not None and found is None and self.heads_own_section(index, text):
+            self.quotation = (
+                None  # the closing mark was not printed, and this line heads the Act's next section
+            )
+            return False
         if self.quotation is None:
             if introduced is None or (follows and not marked):
                 return False
             if not (marked or self.introduced_by_dash):
                 return False  # "… a new Section 57." then words of its own
+            if self.drafting.quoted_strictly and not (
+                marked or self.inline_marks or self.closes_ahead(index)
+            ):
+                return False  # "… by the addition of the following:" then a list of the Act's own
             count = sum(1 for child in introduced.children if child.kind == "quotation") + 1
             self.quotation = self.add(introduced, "quotation", f"{introduced.locator}__quot_{count}", leaf)
             self.quotation_marked, self.quotation_marks, self.quoted_last = marked, 0, None
@@ -1847,7 +1928,58 @@ class ActBuilder(Builder):
             self.quotation = None
         elif self.drafting.single_marks and self.quotation_single and SINGLE_QUOTATION_ENDS.search(text):
             self.quotation = None
+        elif self.drafting.quoted_strictly and paired and self.closes_inside(text):
+            self.issue(
+                "warning",
+                "quotation_closed_inside",
+                leaf,
+                "The quoted text ends inside this unit, and the words after its closing mark are the Act's own: "
+                "part them into a unit of their own",
+            )
+            self.quotation = None
         return True
+
+    def heads_own_section(self, index: int, text: str) -> bool:
+        """Whether a line inside an open quotation is the heading printed above the Act's own next section
+        (Drafting.quoted_strictly, headings_above): a short line with no closing mark, the next line numbered next
+        after the Act's last section ("Section 60 of Act 815 amended" above "14. The principal enactment …"). The
+        number alone would end the quotation one line late, and leave the section's heading inside it."""
+        drafting = self.drafting
+        if not (drafting.quoted_strictly and drafting.headings_above and self.last_section):
+            return False
+        if len(text) > 120 or text.startswith(OPENING_MARKS) or QUOTATION_ENDS.search(text):
+            return False
+        following = self.next_text(index)
+        found = drafting.section.match(following.text) if following else None
+        own = found and found.group(1).isdigit() and int(found.group(1)) == self.last_section[0] + 1
+        return bool(own) and self.depth_of(self.leaves[index]) is None
+
+    def closes_inside(self, text: str) -> bool:
+        """Whether a quoted line closes its quotation before its end (CLOSES_INSIDE) and goes on with words that
+        are plainly the Act's own: a provision's opening, or the Gazette date."""
+        found = CLOSES_INSIDE.search(text)
+        if found is None:
+            return False
+        after, drafting = found.group("after").strip(), self.drafting
+        return bool(
+            (drafting.worded and drafting.worded.match(after))
+            or drafting.section.match(after)
+            or (drafting.certificate and drafting.certificate.match(after))
+        )
+
+    def closes_ahead(self, index: int) -> bool:
+        """Whether lines from this one on, before the Act's own next section, end with a closing mark that no
+        opening mark pairs: the mark of a quotation whose opening mark was not printed."""
+        marks = 0
+        for leaf in self.leaves[index : index + 400]:
+            found = self.drafting.section.match(leaf.text)
+            if found and self.last_section and found.group(1).rstrip(".").isdigit():
+                if int(found.group(1).rstrip(".")) == self.last_section[0] + 1:
+                    return False
+            marks += len(DOUBLE_MARKS.findall(leaf.text))
+            if marks % 2 and QUOTATION_ENDS.search(leaf.text):
+                return True
+        return False
 
     def left_open(self, text: str) -> int:
         """The double marks a line printed from the opening mark after its introducing words
