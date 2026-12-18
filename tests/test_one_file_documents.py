@@ -244,6 +244,63 @@ def test_an_issue_on_the_cut_list_gives_its_instruments_and_holds_the_rest(monke
     assert held["reason"] == cut["rest"]
 
 
+def test_the_rest_an_issue_s_cuts_leave_is_held_with_its_pages_and_no_page_is_left_unseen(monkeypatch):
+    sha = "b" * 64
+    one = {"pages": [2, 3], "type": "regulation", "title": "Règlement", "id_words": "1", "year": 2009}
+    store, items, collection = cut_store(
+        monkeypatch, sha, {"documents": [one], "rest": "notices"}, [1, 2, 3, 4]
+    )
+    of.prepare_pdfs(store, items, list(items), collection)
+    collection.save_manifest(log=lambda m: None)
+    manifest = json.loads(store.objects["collections-x/ohada/manifest.json"])
+    (held,) = manifest["held"]
+    assert (held["reason"], held["pages_held"]) == ("notices", [1, 4])
+    assert "left_out" not in manifest
+
+
+def test_an_issue_cut_without_a_rest_names_every_other_page_with_words(monkeypatch):
+    """OHADA's 2016 special edition in English is cut into its eleven instruments with no rest: its
+    cover, contents and printer's page were in no document, no held entry and no report."""
+    sha = "b" * 64
+    one = {"pages": [2, 3], "type": "regulation", "title": "Règlement", "id_words": "1", "year": 2009}
+    log = []
+    store, items, collection = cut_store(monkeypatch, sha, {"documents": [one]}, [1, 2, 3, 4, 5])
+    counts = of.prepare_pdfs(store, items, list(items), collection, log=log.append)
+    assert (counts["documents"], counts["pages_left_out"]) == (1, 3)
+    index = json.loads(store.objects[f"collections-x/ohada/issues/{sha}.json"])
+    assert [(p["page"], p["reason"], p["words"], p["text"]) for p in index["left_out"]] == [
+        (1, "before_first_instrument", 2, "words 1"),
+        (4, "after_last_instrument", 2, "words 4"),
+        (5, "after_last_instrument", 2, "words 5"),
+    ]
+    collection.save_manifest(log=lambda m: None)
+    manifest = json.loads(store.objects["collections-x/ohada/manifest.json"])
+    assert manifest["left_out"] == {
+        "before_first_instrument": {sha: [1]},
+        "after_last_instrument": {sha: [4, 5]},
+    }
+    assert "Journal Officiel N° 10: pages in no document (after_last_instrument): 4, 5" in log
+
+
+def test_a_page_the_layout_parser_read_as_empty_is_flagged_on_its_document():
+    sha = "c" * 64
+    store = MemoryStore()
+    read = docai(sha, [1, 2, 3])
+    read["pages"][1] = {"page": 2, "nodes": [], "text": "", "tables": [], "furniture": []}
+    store.objects[f"readings/za/docai/{sha}.json"] = json.dumps(read).encode()
+    checked = ocr([1, 2, 3])
+    checked["pages"][1]["text"] = "Schedule the fees payable for each licence"
+    store.objects[f"readings/za/ocr/{sha}.json"] = json.dumps(checked).encode()
+    items = {"r:1": record(sha, {"title": "Widgets Act", "act_number": "5", "year": "2020"})}
+    collection = of.BucketCollection(store, of.COLLECTIONS["za"], "collections-x/za/")
+    assert of.prepare_pdfs(store, items, list(items), collection)["pages_left_out"] == 1
+    reading = json.loads(store.objects[f"collections-x/za/files/{sha}/za-act-5-2020.reading.json"])
+    assert [f["kind"] for f in reading["pages"][1]["flags"]] == ["missing_from_primary", "page_lost"]
+    assert reading["summary"]["flags"]["high"] >= 1
+    index = json.loads(store.objects[f"collections-x/za/issues/{sha}.json"])
+    assert [(p["page"], p["reason"]) for p in index["left_out"]] == [(2, "lost_in_layout")]
+
+
 def test_an_issue_the_list_leaves_whole_is_held_for_the_list_s_reason(monkeypatch):
     sha = "b" * 64
     store, items, collection = cut_store(monkeypatch, sha, {"documents": [], "rest": "minutes only"}, [1])

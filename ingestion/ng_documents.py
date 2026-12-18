@@ -52,7 +52,7 @@ import copy
 import json
 import re
 
-from ingestion import cited_names, layout_parser, reconcile
+from ingestion import accounting, cited_names, layout_parser, reconcile
 
 COUNTRY = "ng"
 # The kinds of instrument the stored files hold (ledger types) and the document type each is reviewed as.
@@ -1049,6 +1049,18 @@ def prepare_pdfs(store, items: dict, chosen: list[str], collection, log=print) -
                 found, held, left = volume_documents(reading, record, sha, volume, max(0, whole - read))
             else:
                 found, held, left = documents(reading, record), [], []
+            # Every page with printed words in a document, or set apart with its reason; any other is named
+            # in the file's index and the manifest, and one the Layout Parser read as empty is flagged
+            # (accounting.cloud_file).
+            set_apart = accounting.held_pages(held) | accounting.held_pages(left)
+            set_apart |= accounting.held_pages(
+                [{"pages": d["pages"]} for d, _ in found if d["type"] == "gazette" and d.get("pages")]
+            )
+            account = accounting.cloud_file(
+                reading, [p for d, p in found if d["type"] != "gazette"], set_apart
+            )
+            for _, part_reading in found:
+                accounting.flag_lost_cloud_pages(part_reading, account["lost"])
             entries = []
             for document, part_reading in found:
                 if document["type"] == "gazette":
@@ -1087,8 +1099,18 @@ def prepare_pdfs(store, items: dict, chosen: list[str], collection, log=print) -
             if filled:
                 readings = {**readings, "ocr_only_pages": filled}
             collection.finish(
-                sha, entries, source=record["source"], readings=readings, held=held or None, left=left or None
+                sha,
+                entries,
+                source=record["source"],
+                readings=readings,
+                held=held or None,
+                left=left or None,
+                left_out=account["pages_left_out"] or None,
             )
+            for reason, numbers in accounting.by_reason(account["pages_left_out"]).items():
+                log(f"{title or sha[:12]}: pages in no document ({reason}): {', '.join(map(str, numbers))}")
+            if account["pages_left_out"]:
+                counts["pages_left_out"] = counts.get("pages_left_out", 0) + len(account["pages_left_out"])
             counts["prepared"] += 1
             counts["documents"] += len(entries)
             counts["held"] += len(held)

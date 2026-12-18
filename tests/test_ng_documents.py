@@ -984,3 +984,38 @@ def test_a_central_bank_circular_whose_heading_names_an_act_stays_a_circular():
     (document,) = manifest["documents"]
     assert document["type"] == "circular"
     assert document["id"] == "ng-circular-non-compliance-with-provisions-of-the-money-laundering-act"
+
+
+def test_a_page_the_layout_parser_read_as_empty_is_named_and_flagged_and_the_front_page_is_not():
+    """The Layout Parser read page 3 as empty where the OCR read the Act's section 1: the page is in the
+    first Act's range, so no later step saw that its words were missing (before 2026-12-18). The issue's
+    front page is held with its own reason and is not reported as left out."""
+    store = MemoryStore()
+    sha = "a" * 64
+    items = {
+        "nln:1": {
+            "source": "nln-repository",
+            "type": "gazette",
+            "sha256": sha,
+            "url": "https://x/gazette.pdf",
+            "stored": f"gs://b/sources/ng/nln-repository/{sha}.pdf",
+            "listed": {"title": "Gazette No. 12"},
+        }
+    }
+    read = gazette(TWO)
+    ocr = {"version": {}, "pages": [{"page": p["page"], "text": p["text"]} for p in read["pages"]]}
+    read["pages"][2] = {**read["pages"][2], "nodes": [], "text": ""}
+    store.objects[f"readings/ng/docai/{sha}.json"] = json.dumps(read).encode()
+    store.objects[f"readings/ng/ocr/{sha}.json"] = json.dumps(ocr).encode()
+    collection = nicn.BucketCollection(store, pipeline=ng_documents.PIPELINE)
+    log = []
+    counts = ng_documents.prepare_pdfs(store, items, list(items), collection, log=log.append)
+    assert (counts["documents"], counts["held"], counts["pages_left_out"]) == (2, 1, 1)
+    index = json.loads(store.objects[f"collections/ng/issues/{sha}.json"])
+    assert [(p["page"], p["reason"]) for p in index["left_out"]] == [(3, "lost_in_layout")]
+    reading = json.loads(store.objects[f"collections/ng/files/{sha}/ng-act-3-2024.reading.json"])
+    assert "page_lost" in [f["kind"] for f in reading["pages"][1]["flags"]]
+    assert log == ["Gazette No. 12: pages in no document (lost_in_layout): 3"]
+    collection.save_manifest()
+    manifest = json.loads(store.objects["collections/ng/manifest.json"])
+    assert manifest["left_out"] == {"lost_in_layout": {sha: [3]}}

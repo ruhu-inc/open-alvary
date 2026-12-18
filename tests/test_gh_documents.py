@@ -204,3 +204,39 @@ def test_two_different_files_that_come_to_one_id_are_both_kept():
     kept = manifest["documents"][1]
     assert kept["kept_apart_from"] == "gh-act-7-1999"
     assert f"collections-x/gh/files/{two}/gh-act-7-1999-{two[:8]}.reading.json" in store.objects
+
+
+def test_a_page_the_layout_parser_read_as_empty_is_named_and_flagged_on_its_document():
+    """Page 2's words are in the OCR and not in the Layout Parser's reading: before 2026-12-18 the document
+    showed an empty page and nothing said a page's words were missing but the OCR comparison."""
+    store = MemoryStore()
+    sha = "d" * 64
+    items = {"r:1": record(sha, {"title": "Widget Act, 2020", "number": "Act 1038", "year": 2020})}
+    read = docai(sha, [1, 2, 3])
+    read["pages"][1] = {"page": 2, "nodes": [], "text": "", "tables": [], "furniture": []}
+    store.objects[f"readings/gh/docai/{sha}.json"] = json.dumps(read).encode()
+    checked = ocr([1, 2, 3])
+    checked["pages"][1]["text"] = "Schedule the fees payable for each widget licence"
+    store.objects[f"readings/gh/ocr/{sha}.json"] = json.dumps(checked).encode()
+    collection = gh.BucketCollection(store, "collections-x/gh/")
+    log = []
+    assert gh.prepare_pdfs(store, items, list(items), collection, log=log.append)["pages_left_out"] == 1
+    reading = json.loads(store.objects[f"collections-x/gh/files/{sha}/gh-act-1038-2020.reading.json"])
+    assert "page_lost" in [f["kind"] for f in reading["pages"][1]["flags"]]
+    assert log == ["Widget Act, 2020: pages in no document (lost_in_layout): 2"]
+    collection.save_manifest(log=lambda m: None)
+    manifest = json.loads(store.objects["collections-x/gh/manifest.json"])
+    assert manifest["left_out"] == {"lost_in_layout": {sha: [2]}}
+
+
+def test_a_file_whose_every_page_reached_its_document_reports_nothing():
+    store = MemoryStore()
+    sha = "e" * 64
+    items = {"r:1": record(sha, {"title": "Widget Act, 2020", "number": "Act 1038", "year": 2020})}
+    store.objects[f"readings/gh/docai/{sha}.json"] = json.dumps(docai(sha, [1, 2])).encode()
+    store.objects[f"readings/gh/ocr/{sha}.json"] = json.dumps(ocr([1, 2])).encode()
+    collection = gh.BucketCollection(store, "collections-x/gh/")
+    assert "pages_left_out" not in gh.prepare_pdfs(store, items, list(items), collection)
+    assert "left_out" not in json.loads(store.objects[f"collections-x/gh/issues/{sha}.json"])
+    collection.save_manifest(log=lambda m: None)
+    assert "left_out" not in json.loads(store.objects["collections-x/gh/manifest.json"])

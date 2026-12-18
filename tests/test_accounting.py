@@ -207,3 +207,91 @@ def test_a_language_an_annex_was_not_written_in_is_not_counted_as_placed():
         [BODY, annex], {3: 1}, found, {1}, page_count=2, annex_languages={1: {"en"}}
     )
     assert whole["pages_left_out"] == [] and whole["lines"]["annex"] == 2
+
+
+# --- files the Layout Parser read (accounting.cloud_file) ---------------------------------------------
+
+
+def cloud_page(number, text, check=None, furniture=()):
+    """A reconciled page: the Layout Parser's text, the OCR's that checks it, running headers apart."""
+    return {
+        "page": number,
+        "nodes": [{"kind": "paragraph", "text": text, "page": number}] if text else [],
+        "text": text,
+        "tables": [],
+        "furniture": list(furniture),
+        "flags": [],
+        "checks": {"docai-ocr": text if check is None else check},
+    }
+
+
+def test_a_page_in_no_document_says_where_it_was_and_a_held_or_wordless_page_is_not_reported():
+    reading = {
+        "pages": [
+            cloud_page(1, "Official Bulletin special edition"),  # before the first document
+            cloud_page(2, "Article 1 widgets are regulated"),
+            cloud_page(3, "Table of contents of the issue"),  # between two documents
+            cloud_page(4, "Article 1 gadgets are regulated"),
+            cloud_page(5, "Printed by the national press"),  # after the last
+            cloud_page(6, "", check="12"),  # its number alone: no words to lose
+            cloud_page(7, "Notices of appointment"),  # held with its reason
+        ]
+    }
+    parts = [{"pages": [reading["pages"][1]]}, {"pages": [reading["pages"][3]]}]
+    account = accounting.cloud_file(reading, parts, held={7})
+    assert [(p["page"], p["reason"]) for p in account["pages_left_out"]] == [
+        (1, "before_first_instrument"),
+        (3, "between_instruments"),
+        (5, "after_last_instrument"),
+    ]
+    assert account["pages_left_out"][0]["words"] == 4
+    assert account["pages_left_out"][0]["text"] == "Official Bulletin special edition"
+    assert account["lost"] == {}
+    assert [p["reason"] for p in accounting.cloud_file(reading, [], held={7})["pages_left_out"]] == [
+        "no_instrument_found"
+    ] * 5
+
+
+def test_a_page_the_layout_parser_read_as_empty_is_lost_and_flagged_but_a_running_header_page_is_not():
+    """The Layout Parser gave page 2 no words where the OCR read a whole article: the page is in its
+    document's range but none of its words reach the document."""
+    lost_page = cloud_page(2, "", check="Article 2 the widget levy is five per cent of sales")
+    header_page = cloud_page(3, "", check="OFFICIAL GAZETTE 3", furniture=["OFFICIAL GAZETTE 3"])
+    part = {
+        "pages": [cloud_page(1, "Article 1 widgets are regulated"), lost_page, header_page],
+        "summary": {"pages": 3, "flags": {"high": 0, "medium": 0, "low": 0}},
+    }
+    account = accounting.cloud_file({"pages": part["pages"]}, [part])
+    assert [(p["page"], p["reason"], p["words"]) for p in account["pages_left_out"]] == [
+        (2, "lost_in_layout", 11)
+    ]
+    assert account["lost"] == {2: 11}
+    accounting.flag_lost_cloud_pages(part, account["lost"])
+    (flag,) = part["pages"][1]["flags"]
+    assert (flag["severity"], flag["kind"]) == ("high", "page_lost")
+    assert flag["primary"] == "Page 2: 11 printed words are in no document"
+    assert flag["checks"]["docai-ocr"].startswith("Article 2")
+    assert part["summary"]["flags"] == {"high": 1, "medium": 0, "low": 0}
+    assert not part["pages"][2]["flags"]
+
+
+def test_the_manifest_names_each_left_out_page_by_reason_and_file():
+    indexes = [
+        ("c/ohada/issues/aaa.json", {"left_out": [{"page": 1, "reason": "before_first_instrument"}]}),
+        ("c/ohada/issues/bbb.json", {"left_out": [{"page": 4, "reason": "lost_in_layout"}]}),
+        ("c/ohada/issues/ccc.json", {"documents": []}),
+    ]
+    assert accounting.manifest_left_out(indexes) == {
+        "before_first_instrument": {"aaa": [1]},
+        "lost_in_layout": {"bbb": [4]},
+    }
+    assert accounting.held_pages([{"pages": [2, 4]}, {"pages_held": [9]}, {"pages": None}]) == {2, 3, 4, 9}
+
+
+def test_a_page_read_in_a_later_group_of_fifty_is_placed_by_its_nodes_whatever_page_they_name():
+    """ingestion.cloud_read reads a large file 50 pages at a time, and the nodes of page 51 name page 1:
+    the page's "text" is empty, but the workbench makes its units of its nodes, so its words are placed."""
+    page = cloud_page(51, "", check="Article 90 the register is public")
+    page["nodes"] = [{"kind": "paragraph", "text": "Article 90 the register is public", "page": 1}]
+    account = accounting.cloud_file({"pages": [page]}, [{"pages": [page]}])
+    assert account == {"pages_left_out": [], "lost": {}}
