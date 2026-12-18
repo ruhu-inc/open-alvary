@@ -1000,7 +1000,14 @@ def create_app(
             {
                 **row,
                 "publication": publishing_section.short(
-                    row.get("approval"), statuses.get(row["id"]), decided[row.get("jurisdiction") or ""]
+                    row.get("approval"),
+                    statuses.get(row["id"]),
+                    decided[row.get("jurisdiction") or ""],
+                    # Whether a change made after its approval leaves it public is read from every decision
+                    # on it, as its own page reads it: asked only for the few rows shown that have one.
+                    publishing_section.edit(state(library.act(row["id"])))
+                    if row.get("approval") == "out_of_date"
+                    else None,
                 ),
             }
             for row in shown

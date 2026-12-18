@@ -89,6 +89,8 @@ def state(approved=True, at=NOW, family="legislation", decision="approved", anon
 
 def row(details="public", text="no_decision", updated=NOW + timedelta(hours=1), **more):
     return {
+        # The approval the run found it public under (operations.publish, stood_under): the one of state().
+        "approved_at": NOW if "public" in (details, text) else None,
         "details": details,
         "text": text,
         "details_since": NOW,
@@ -159,9 +161,94 @@ def test_where_a_document_stands_is_said_in_words():
     assert publishing.short("approved", skipped, DECIDED) == "blocked"
     assert publishing.short("approved", row(), DECIDED) == "public"
     assert publishing.short("approved", None, DECIDED) == "next_run"
-    assert publishing.short("out_of_date", row(), DECIDED) == "public_edited"
+    assert publishing.short("out_of_date", row(), DECIDED, publishing.edit(state(approved=False))) == (
+        "public_edited"
+    )
     assert publishing.short(None, row(), DECIDED) == "taken_down_next"  # revoked
     assert publishing.short(None, None, DECIDED) is None
+
+
+def test_a_database_from_before_gains_the_approval_a_document_stands_under(tmp_path):
+    """The publisher's login cannot alter a table: the workbench adds the column when it starts, and until
+    a run has written it nothing is taken to have been published under an approval."""
+    from sqlalchemy import inspect, text
+
+    from operations import publish
+    from workbench import store as workbench_store
+
+    engine = workbench_store.connect(f"sqlite:///{tmp_path / 'before.db'}")
+    with engine.begin() as db:
+        db.execute(text("ALTER TABLE publication_status DROP COLUMN approved_at"))
+    workbench_store._upgrade(engine)
+    assert "approved_at" in {c["name"] for c in inspect(engine).get_columns("publication_status")}
+    log = publish.PublicationLog(engine)
+    written = {"document_id": "rw-law-1", "work": "rw-law-1", "jurisdiction": "rw", "details": "public",
+               "text": "public", "reason": ""}  # fmt: skip
+    log.record(log.start()[0], [{**written, "approved_at": None}], {})
+    assert publish.stood_under(log.statuses()["rw-law-1"]) is None
+    log.record(log.start()[0], [{**written, "approved_at": NOW}], log.statuses())
+    assert publish.stood_under(log.statuses()["rw-law-1"]) == NOW
+
+
+def edited(*decisions, masked=False, anonymisation="none"):
+    """A review state changed after its approval: (decision, hours after NOW), oldest first; the last is
+    the approval now out of date."""
+    approvals = [
+        {"decision": decision, "created_at": NOW + timedelta(hours=hours)} for decision, hours in decisions
+    ][::-1]
+    return {
+        "approved": False,
+        "head": {**approvals[0], "materials": {"withheld_wording": {"title": "A.B."}} if masked else {}},
+        "approvals": approvals,
+        "view": {"family": "legislation", "values": {"profile.anonymisation": anonymisation}},
+    }
+
+
+def both(now, status, act=None):
+    """What the document's own page says and what the Documents list says, which never differ."""
+    act = act or {"id": "rw-law-1", "jurisdiction": "rw"}
+    found = publishing.edit(now)
+    return publishing.standing(act, now, status, DECIDED)["state"], publishing.short(
+        "out_of_date" if found else None, status, DECIDED, found
+    )
+
+
+def test_the_list_and_the_page_say_the_same_of_a_document_changed_after_its_approval():
+    """Codex, 18 December 2026: the list and the page each worked it out, and differed; both promised that
+    a text would stay which the publisher took down."""
+    public = row(text="public", text_since=NOW)
+    plain = edited(("approved", 0))
+    assert both(plain, public) == ("public_edited", "public_edited")
+    # A saved edit that withholds names: it comes down, and both say so.
+    assert both(edited(("approved", 0), anonymisation="partial"), public) == (
+        "taken_down_next", "taken_down_next",
+    )  # fmt: skip
+    # Revoked, approved again and then edited since the run that found it public: what is public is what
+    # was revoked. Before the run both say it comes down; after it, with another language keeping the
+    # record, both say its text was withdrawn.
+    again = edited(("approved", 0), ("revoked", 2), ("approved", 3))
+    assert both(again, public) == ("taken_down_next", "taken_down_next")
+    assert both(again, row(text="withdrawn", approved_at=None)) == ("text_withdrawn", "text_withdrawn")
+    # A revocation the run had already seen takes nothing more down.
+    assert both(again, row(text="public", approved_at=NOW + timedelta(hours=3))) == (
+        "public_edited", "public_edited",
+    )  # fmt: skip
+    # Approved with names withheld after the run, then edited: what is public is from before.
+    masked = edited(("approved", 0), ("approved", 2), masked=True)
+    assert both(masked, public) == ("taken_down_next", "taken_down_next")
+    assert both(masked, row(approved_at=NOW + timedelta(hours=2))) == ("public_edited", "public_edited")
+    # An approval no run ever published promises nothing: its work is public through another document.
+    assert both(plain, row(approved_at=None)) == ("taken_down_next", "taken_down_next")
+    assert both(plain, None) == ("not_approved", None)
+
+
+def test_a_held_text_is_never_said_to_stay_as_approved():
+    act = {"id": "rw-law-1", "jurisdiction": "rw", "text_held": {"note": "masked"}}
+    now = edited(("approved", 0))
+    gone = publishing.standing(act, now, row(), DECIDED)
+    assert gone["state"] == "public_edited" and gone["text"].startswith("Text held")
+    still = publishing.standing(act, now, row(text="public", text_since=NOW), DECIDED)
+    assert "comes down at the next run" in still["text"] and "as approved" not in still["text"]
 
 
 def test_a_public_text_too_large_for_the_record_page_is_said_beside_its_document():

@@ -91,14 +91,18 @@ def standing(
     public = bool(status and status["details"] == "public")
     since = status and status.get("details_since")
     if not approved:
-        if public and edited(now):
+        if public and kept(now, status):
             has_text = status["text"] == "public"
+            if act.get("text_held"):  # a held text never stays, whatever its approval keeps
+                held = _text_words(act, kind_of(now), status, decided, False)
             return {
                 "state": "public_edited",
                 "words": f"Public since {_day(since)}, as it was last approved. It was changed after that "
                 "approval: readers keep the approved version until this one is approved. To take it down "
                 "instead, revoke the approval.",
-                "text": f"Text public since {_day(status.get('text_since'))}, as approved."
+                "text": held
+                if act.get("text_held")
+                else f"Text public since {_day(status.get('text_since'))}, as approved."
                 if has_text
                 else None,
             }
@@ -113,9 +117,10 @@ def standing(
         if public:
             return {
                 "state": "taken_down_next",
-                "words": f"Public since {_day(since)}. Its approval was revoked, or its details now withhold "
-                "names: the next run takes down its text, and the work's record unless another version of "
-                "the work stays approved, whatever the owner's decisions say.",
+                "words": f"Public since {_day(since)}. Its approval was revoked, its details withhold names, "
+                "or it was changed before a run published it as approved: the next run takes down its text, "
+                "and the work's record unless another version of the work stays approved, whatever the "
+                "owner's decisions say.",
                 "text": None,
             }
         if status and status["details"] == "taken_down":
@@ -208,29 +213,58 @@ def _too_large(status: dict) -> str:
     return f" Too large for the record page ({measured}): the page links the official copy instead."
 
 
-def edited(now: dict) -> bool:
-    """Whether a document was changed after an approval that still keeps it public (operations.publish,
-    stays_public): approved last, no longer exactly as approved, and no names withheld now."""
+def edit(now: dict, history=None) -> dict | None:
+    """What of a review state says whether its document stays public while a change waits for approval:
+    small enough for the Documents list to carry for every row. None where no approval is out of date.
+    `history()` gives every decision on the document where `now` was built from its latest alone (the
+    lists): it is asked only for a document whose approval is out of date."""
     from operations import publish
 
-    return publish.edit_waits({"head": now.get("head"), "approved": now.get("approved")}) and not (
-        publish.names_withheld(now)
+    head = now.get("head")
+    if not publish.edit_waits({"head": head, "approved": now.get("approved")}):
+        return None
+    approvals = history() if history else now.get("approvals") or ()
+    revoked = [a["created_at"] for a in approvals if a["decision"] == "revoked"]
+    return {
+        "withheld": publish.names_withheld(now),
+        "approved_at": head.get("created_at"),
+        "revoked_at": max(map(publish._aware, revoked), default=None),
+        "masked": bool((head.get("materials") or {}).get("withheld_wording")),
+    }
+
+
+def kept(now: dict, status: dict | None, found: dict | None = None) -> bool:
+    """Whether a document changed after its approval stays public as approved at the next run: the
+    publisher's own rule (operations.publish, stays_public and why_not_kept), read from what the latest run
+    recorded. `found` is edit(now) where it was worked out before."""
+    from operations import publish
+
+    found = found or now.get("edit") or edit(now)
+    if not found or found["withheld"]:
+        return False
+    approved_at = publish._aware(found["approved_at"]) if found["approved_at"] else None
+    return (
+        publish.why_not_kept(publish.stood_under(status), approved_at, found["revoked_at"], found["masked"])
+        is None
     )
 
 
-def short(row_approval: str | None, status: dict | None, decided: dict) -> str | None:
+def short(
+    row_approval: str | None, status: dict | None, decided: dict, found: dict | None = None
+) -> str | None:
     """A document's publication in one word for the list: public, next_run, blocked, public_edited (changed
-    after its approval, which the list reads from "out_of_date"), taken_down_next, text_withdrawn."""
+    after its approval and kept: `found` is its edit(now)), taken_down_next, text_withdrawn. The same words
+    as the document's own page gives (standing)."""
     public = bool(status and status["details"] == "public")
     if row_approval == "approved":
         if "refused" in decided["catalogue"] or (status and status["details"] == "blocked"):
             return "blocked"
         return "public" if public else "next_run"
+    if public and row_approval == "out_of_date" and kept({}, status, found):
+        return "public_edited"
     if public and status["text"] == "withdrawn":
         return "text_withdrawn"
-    if public:
-        return "public_edited" if row_approval == "out_of_date" else "taken_down_next"
-    return None
+    return "taken_down_next" if public else None
 
 
 def _day(value) -> str:
@@ -351,6 +385,7 @@ def install(app: FastAPI, store, library, state, relying) -> None:
                             "text_held": act.get("text_held"),
                         }
                         slim_now = {
+                            "edit": edit(now, lambda: store.approvals(act_id)),
                             "head": now.get("head"),
                             "approved": now.get("approved"),
                             "component": now.get("component"),
