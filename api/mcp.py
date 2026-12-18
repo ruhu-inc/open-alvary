@@ -24,6 +24,7 @@ from fastapi.responses import JSONResponse, Response
 from api import text_index
 from api.catalogue import NO_WORDS
 from api.mcp_schemas import OUTPUT_SCHEMAS
+from api.openapi_docs import CHANGED_PART, CURRENTNESS_BASIS
 from api.reach import EVERYWHERE, OutsidePlan, OutsidePlanLimited, Reach, format_jurisdictions
 from api.repositories import EDGE_ORDER, ResultTooLarge
 from api.search import normalize_citation
@@ -74,12 +75,17 @@ SERVER_INFO = {
     ],
 }
 
+# The shared wording on later changes (api.openapi_docs), without the REST reference's code marks.
+CHANGED_PART = CHANGED_PART.replace("`", "")
+CURRENTNESS_BASIS = CURRENTNESS_BASIS.replace("`", "")
+
 INSTRUCTIONS = (
     "Read-only public legal catalogue for African jurisdictions. "
     "The official gazetted or court copy always prevails over any reproduced text. "
     "Check get_relationships and check_currentness before relying on a provision. "
-    "When a part carries unapplied_changes, a later law changed its words: do not present them as current "
-    "law; read the amending provision (amending_anchor_id) or get_legal_changes, and tell the user. "
+    f"When a part carries unapplied_changes: {CHANGED_PART} Where a change may have altered the words, do "
+    "not present them as current law; read the amending provision (amending_anchor_id) or "
+    f"get_legal_changes. Tell the user of every such change. {CURRENTNESS_BASIS} "
     "Distinguish records without a published text from cleared full text: a catalogue record does not "
     "grant reuse rights; check each source's rights status. "
     "Zero results or unavailable means Open Alvary does not hold or publish the text within your plan's "
@@ -192,7 +198,8 @@ TOOLS = [
         "withdrawn instead when its text was public and was withdrawn for a reason that may be told); whether it "
         "was in force on a date; and, given a jurisdiction, whether the record binds there on that date "
         "(applicability: bound, not_bound or unknown, with the memberships, legal effect or treaty party "
-        "entry it rests on). Absence of a recorded link or treatment does not prove none exists.",
+        "entry it rests on). Absence of a recorded link or treatment does not prove none exists. "
+        f"{CURRENTNESS_BASIS}",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -288,8 +295,8 @@ TOOLS = [
         "repealed, amended in their words or renumbered, and parts they inserted, with the amending law and "
         "provision, the date, and whether each published text of the source includes the change. A repealed "
         "part may no longer be in force, and the published words of any other changed part may not be "
-        "current: check_currentness says whether a part applies. With locator, only the changes that reach "
-        "that part. Only changes a reviewer has checked; none listed does not "
+        f"current. {CHANGED_PART} For one part, ask check_currentness. {CURRENTNESS_BASIS} With locator, "
+        "only the changes that reach that part. Only changes a reviewer has checked; none listed does not "
         "prove a law was never amended. A page at a time.",
         "inputSchema": {
             "type": "object",

@@ -93,3 +93,16 @@ test("a law's changes never say that a repealed part is in force", async ({ page
   await expect(section).toContainText("A repealed part may no longer be in force");
   await expect(section).not.toContainText("stays in force");
 });
+
+test("a change to part of an article is marked on the article as a change to that part", async ({ page }) => {
+  // Codex, 18 December 2026: a repeal of art. 2(1) was marked on Article 2 as "Repealed by …", as if all of it was.
+  const STRUCTURED = "rw-law-000-2099";
+  const part = { event_id: "e1", effect: "repealed", affected: "art. 2(1)", affected_locators: ["art_2__para_1"], precision: "unknown", texts: [], amending_citation: "An invented Law 2099" };
+  const whole = { event_id: "e2", effect: "substituted", affected: "art. 3", affected_locators: ["art_3"], precision: "unknown", texts: [], amending_citation: "An invented Law 2100" };
+  const changes = { source_id: STRUCTURED, total: 2, items: [part, whole] };
+  await changed(page, `**/site/v1/sources/${STRUCTURED}`, (body) => ({ ...body, changes_summary: { total: 2, not_in_text: 2 } }));
+  await page.route(`**/site/v1/sources/${STRUCTURED}/legal-changes*`, (route) => route.fulfill({ json: changes }));
+  await page.goto(`/sources/${STRUCTURED}`);
+  await expect(page.locator("#article-2 .change-mark")).toHaveAttribute("title", "art. 2(1): repealed by An invented Law 2099");
+  await expect(page.locator("#article-3 .change-mark")).toHaveAttribute("title", "Substituted by An invented Law 2100");
+});

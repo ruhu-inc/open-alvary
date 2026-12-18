@@ -162,11 +162,146 @@ def test_no_description_says_a_changed_part_stays_in_force():
     claim they stay in force (the record page was corrected in 2b4c2e80)."""
     from scripts.docs_reference import documents
 
-    said = [documents()["openapi.json"], documents()["mcp-tools.json"], *CONTENT.values()]
+    # The changelog keeps what its entry of 7 December 2026 said, marked as corrected: nowhere else.
+    assert len(CORRECTED.findall(CONTENT["changelog"])) == 1
+    pages = [CORRECTED.sub("", text) if name == "changelog" else text for name, text in CONTENT.items()]
+    said = [documents()["openapi.json"], documents()["mcp-tools.json"], *pages]
     for text in said:
         assert not re.search(r"changed part (?:stays|is still) in force|part stays in force", text)
     changes = next(t for t in TOOLS if t["name"] == "get_legal_changes")["description"]
     assert "A repealed part may no longer be in force" in changes and "check_currentness" in changes
+
+
+# The changelog's entry of 7 December 2026 as it was published, and the mark that it was wrong.
+CORRECTED = re.compile(
+    r"A changed part stays in force: `currentness` is unchanged\. \(Corrected on [^)]*: this sentence was "
+    r"wrong\. See that entry\.\)"
+)
+
+
+def _plain(text: str) -> str:
+    return text.replace("`", "")
+
+
+def _said_of_changes() -> dict[str, str]:
+    """Every place that tells a caller what `unapplied_changes` means or what later changes do to a part:
+    the server instructions, the tool and route that list changes, the three fields, and the Records
+    page's note."""
+    from api.mcp import INSTRUCTIONS
+    from scripts.docs_reference import documents
+
+    spec = json.loads(documents()["openapi.json"])
+    tools = json.loads(documents()["mcp-tools.json"])
+    said = {
+        "MCP instructions": INSTRUCTIONS,
+        "MCP get_legal_changes": next(t for t in tools if t["name"] == "get_legal_changes")["description"],
+        "Records page": next(
+            line for line in CONTENT["records"].splitlines() if line.startswith("> Note: A repealed part")
+        ),
+    }
+    for methods in spec["paths"].values():
+        for operation in methods.values():
+            if operation["operationId"] == "get_legal_changes":
+                said["REST get_legal_changes"] = operation["description"]
+    for name, schema in spec["components"]["schemas"].items():
+        field = schema.get("properties", {}).get("unapplied_changes")
+        if field is not None:
+            said[f"{name}.unapplied_changes"] = field["description"]
+    return said
+
+
+def test_every_description_of_later_changes_carries_the_shared_wording():
+    """One wording, wherever later changes to a part are described: true of a repeal, a substitution, an
+    amendment of words, a renumbering and an insertion next to the part."""
+    from api.openapi_docs import CHANGED_PART, CURRENTNESS_BASIS
+
+    said = _said_of_changes()
+    assert {"REST get_legal_changes", "EvidenceUnit.unapplied_changes", "CheckResult.unapplied_changes",
+            "AnchorView.unapplied_changes"} <= set(said)  # fmt: skip
+    for where, text in said.items():
+        assert _plain(CHANGED_PART) in _plain(text), where
+        assert _plain(CURRENTNESS_BASIS) in _plain(text), where
+    # The wording itself: it covers numbering and a neighbouring part, and asserts no change of words.
+    assert "may affect" in CHANGED_PART and "numbering" in CHANGED_PART and "next to it" in CHANGED_PART
+    assert "`basis` of `record`" in CURRENTNESS_BASIS and "does not establish" in CURRENTNESS_BASIS
+    # The names it uses are the response's own.
+    currentness = TypeAdapter(public.Currentness).json_schema()["properties"]
+    assert {"state", "basis"} <= set(currentness) and "record" in currentness["basis"]["enum"]
+
+
+def test_the_instructions_do_not_say_every_recorded_change_changed_the_words():
+    """`unapplied_changes` is also given for a renumbering and for a part inserted next to the part read,
+    which leave its words as they were (retrieval.qualifications.reaches)."""
+    from datetime import date
+
+    from api.mcp import INSTRUCTIONS
+    from retrieval.qualifications import Change, reaches
+
+    inserted = Change("e1", "inserted", "provision", (), date(2024, 3, 1), "day", None, ("s. 41A",), "sec_41")
+    renumbered = Change("e2", "renumbered", "provision", ("sec_6",), date(2024, 3, 1), "day", None)
+    assert reaches(inserted, "sec_41") and reaches(renumbered, "sec_6")
+    for text in _said_of_changes().values():
+        assert not re.search(r"a later law (?:has )?changed (?:its|the|their|these) words", text)
+        assert not re.search(r"unapplied_changes[^.]*\bchanged its words", text)
+    # What a client must still do, where words may have changed.
+    assert "do not present them as current law" in INSTRUCTIONS
+    assert "amending_anchor_id" in INSTRUCTIONS and "get_legal_changes" in INSTRUCTIONS
+
+
+def test_the_check_is_never_said_to_settle_whether_a_part_applies():
+    """With no reviewed event deciding a part, Check cited parts answers from the whole record (`basis`
+    `record`): nothing may say that it says whether a part applies, and its own descriptions say what a
+    record-level answer is worth."""
+    from datetime import date
+    from types import SimpleNamespace
+
+    from api.mcp import INSTRUCTIONS
+    from api.openapi_docs import CURRENTNESS_BASIS
+    from retrieval.legal_time import Event, provision_currentness, record_currentness
+    from scripts.docs_reference import documents
+
+    # A section of a law marked current, whose only reviewed event is an insertion after another section.
+    today = date(2026, 12, 18)
+    record = record_currentness(
+        "current", SimpleNamespace(effective_from=None, effective_until=None), None, today
+    )
+    events = [Event("e1", "inserted", "provision", ("sec_41",), date(2024, 3, 1), None, "day", None, None)]
+    answer = provision_currentness(events, None, "sec_5", [], None, today, record=record)
+    assert (answer.state, answer.basis) == ("in_force", "record")
+
+    spec = json.loads(documents()["openapi.json"])
+    tools = json.loads(documents()["mcp-tools.json"])
+    everything = [documents()["openapi.json"], documents()["mcp-tools.json"], INSTRUCTIONS, *CONTENT.values()]
+    for text in everything:
+        assert not re.search(r"says whether (?:a|the|that|each|this|one) part applies", text)
+        assert not re.search(r"says whether it applies", text)
+    checks = [next(t for t in tools if t["name"] == "check_currentness")["description"]]
+    checks += [
+        operation["description"]
+        for methods in spec["paths"].values()
+        for operation in methods.values()
+        if operation["operationId"] == "check_currentness"
+    ]
+    assert len(checks) == 2
+    for description in checks:
+        assert "in force on a date" in description
+        assert _plain(CURRENTNESS_BASIS) in _plain(description)
+
+
+def test_the_changelog_keeps_the_corrected_entry_and_says_what_changed():
+    """A client that followed the entry of 7 December 2026 finds a newer entry saying it was wrong, and the
+    old sentence is still there, marked."""
+    from api.openapi_docs import CHANGED_PART, CURRENTNESS_BASIS
+
+    entries = re.split(r"^## ", CONTENT["changelog"], flags=re.M)[1:]
+    older = next(e for e in entries if e.startswith("7 December 2026"))
+    assert CORRECTED.search(older)
+    correction = entries[: entries.index(older)]
+    correction = next(e for e in correction if "Correction to the entry of 7 December 2026" in e)
+    assert CHANGED_PART in correction and CURRENTNESS_BASIS in correction
+    assert "The response format is unchanged" in correction
+    # The date in the mark is the correction's own heading.
+    assert f"(Corrected on {correction.splitlines()[0]}:" in older
 
 
 def test_ai_tools_doc_links_and_host_include():

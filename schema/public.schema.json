@@ -3463,7 +3463,7 @@
     },
     "UnappliedChange": {
       "additionalProperties": false,
-      "description": "A reviewed change by a later law to the part read that the text served may not include (legal-status\nplan, Phase 2B): the part is in force as ``currentness`` says, but its words may not be current. Fetch\nthe amending words (``amending_anchor_id``) or every change (get_legal_changes) before relying on them,\nand tell the user.",
+      "description": "A reviewed change by a later law that reaches the part read and that the text served may not include\n(legal-status plan, Phase 2B): it may affect the part, a part inside it, its numbering or a part next to\nit. A repealed part may no longer be in force, and the words of any other changed part may not be\ncurrent. Read the amending words (``amending_anchor_id``) or every change (get_legal_changes) before\nrelying on the part, and tell the user.",
       "properties": {
         "event_id": {
           "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",

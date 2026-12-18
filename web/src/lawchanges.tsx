@@ -185,17 +185,22 @@ export function LawChanges({ changes, contentHash }: { changes: LegalChangePage;
 
 /** For the reader's markers: each changed provision's block id (its section or article: the first part of
  * its locator), with the sentences to show, for the changes this text does not include or may not. An
- * insertion marks the provision it follows. */
+ * insertion marks the provision it follows. A change to a part inside the block (s. 5(2)) names that part
+ * as cited, so the marker on s. 5 never reads as a change to the whole section. */
 export function changeMarks(changes: LegalChangePage | undefined, contentHash: string | undefined): Map<string, string[]> {
   const marks = new Map<string, string[]>();
   for (const c of live(changes)) {
     if (answer(c, contentHash) === "yes") continue;
     const targets = c.effect === "inserted" ? [c.insert_after ?? ""] : c.affected_locators ?? [];
-    const said =
-      c.effect === "inserted"
-        ? `${(c.inserted ?? []).join(", ")} inserted after it by ${c.amending_citation ?? "a later law"}`
-        : `${EFFECT[c.effect]} by ${c.amending_citation ?? "a later law"}`;
+    const by = c.amending_citation ?? "a later law";
     for (const locator of new Set(targets.filter(Boolean).map((l) => l.split("__")[0]))) {
+      const inside = targets.some((l) => l.startsWith(locator + "__"));
+      const said =
+        c.effect === "inserted"
+          ? `${(c.inserted ?? []).join(", ")} inserted after ${inside ? c.affected : "it"} by ${by}`
+          : inside
+            ? `${c.affected}: ${EFFECT[c.effect].toLowerCase()} by ${by}`
+            : `${EFFECT[c.effect]} by ${by}`;
       const id = anchorForLocator(locator);
       marks.set(id, [...(marks.get(id) ?? []), said]);
     }

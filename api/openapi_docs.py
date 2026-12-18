@@ -9,6 +9,28 @@ from copy import deepcopy
 
 PROBLEM = {"$ref": "#/components/schemas/Problem"}
 
+# What a reader is told wherever later changes to a part are described (the REST fields and route here, the
+# MCP tools and server instructions in api.mcp, and the Records page): one wording, true of a repeal, a
+# substitution, an amendment of words, a renumbering and an insertion next to the part alike. It asserts
+# neither that the part's words changed nor that the part stays in force, and says what `currentness` can
+# and cannot establish (retrieval.legal_time: with no reviewed event deciding a part, the answer is the
+# whole record's, `basis` `record`).
+CHANGED_PART = (
+    "A later law may affect the part read, a part inside it, its numbering or a part next to it. "
+    "Read each change's recorded effect, the parts it names, its date and whether the text read includes it."
+)
+CURRENTNESS_BASIS = (
+    "`currentness` gives a `state` and a `basis`: a `basis` of `record` is the status of the whole record, "
+    "and does not establish the status of one part."
+)
+UNAPPLIED_CHANGES = (
+    "Later changes that reach this part and that this text may not include, newest first, at most five: a "
+    "part a later law substituted, repealed, amended in its words or renumbered, or a part inserted next to "
+    "it. A repealed part may no longer be in force, and the words of any other changed part may not be "
+    f"current. {CHANGED_PART} {CURRENTNESS_BASIS} Absent when none is recorded. Every change: Get a "
+    "record's changes."
+)
+
 # Refusals any route can give through the credential gate and admission.
 GATE = {
     "401": "No key or token, or one that is unknown, revoked, expired or for another resource "
@@ -207,7 +229,8 @@ OPERATIONS: dict[str, dict] = {
         "parts they substituted, repealed, amended in their words or renumbered, and the parts they "
         "inserted, each with the amending law and provision, the dates, and whether each published text of "
         "the record includes it. A repealed part may no longer be in force, and the published words of any "
-        "other changed part may not be current: Check cited parts says whether a part applies. Only changes a reviewer has checked against the official "
+        f"other changed part may not be current. {CHANGED_PART} For one part, ask Check cited parts. "
+        f"{CURRENTNESS_BASIS} Only changes a reviewer has checked against the official "
         "text: none listed does not prove the law was never amended.",
         "parameters": {
             "source_id": "The record's ID.",
@@ -367,7 +390,7 @@ OPERATIONS: dict[str, dict] = {
         "instrument's legal effect, a treaty through the country's own ratification or accession. A part that "
         "is not public now and one that never was get the same answer, `unavailable`; only a part whose text "
         "was public and was withdrawn for a reason that may be told (its rights record changed or lapsed, or "
-        "its approval was withdrawn) is `withdrawn` instead, to a keyed caller.",
+        f"its approval was withdrawn) is `withdrawn` instead, to a keyed caller. {CURRENTNESS_BASIS}",
         "body": "The parts to check: `items`, each an `anchor_id`, or a `version_id` with a `locator`, "
         "with the `span_hash` you hold, an optional `as_of` date and an optional `jurisdiction`.",
         "errors": BAD,
@@ -1032,10 +1055,7 @@ FIELDS: dict[str, dict[str, str]] = {
         "notices": "Plain-language notes on the answer.",
     },
     "EvidenceUnit": {
-        "unapplied_changes": "Later changes to these words that this text may not include, newest first, at most "
-        "five: a part a later law substituted, repealed, amended in its words or renumbered, or a part inserted "
-        "next to it. A repealed part may no longer be in force, and the words of any other changed part may not be "
-        "current: Check cited parts says whether a part applies. Absent when none is recorded. Every change: Get a record's changes.",
+        "unapplied_changes": UNAPPLIED_CHANGES,
         "unapplied_changes_total": "How many such changes there are in all, when there are any.",
         "anchor_id": "The part: `/anchors/{anchor_id}` gives it whole; quote it with this ID.",
         "source_id": "The record.",
@@ -1345,10 +1365,7 @@ FIELDS: dict[str, dict[str, str]] = {
         "results": "One per item, in order.",
     },
     "CheckResult": {
-        "unapplied_changes": "Later changes to these words that this text may not include, newest first, at most "
-        "five: a part a later law substituted, repealed, amended in its words or renumbered, or a part inserted "
-        "next to it. A repealed part may no longer be in force, and the words of any other changed part may not be "
-        "current: Check cited parts says whether a part applies. Absent when none is recorded. Every change: Get a record's changes.",
+        "unapplied_changes": UNAPPLIED_CHANGES,
         "unapplied_changes_total": "How many such changes there are in all, when there are any.",
         "index": "The item's position in the request, from 0.",
         "result": "`unchanged`; `newer_version` (a later text of the same edition exists); `span_mismatch` "
@@ -1478,10 +1495,7 @@ FIELDS: dict[str, dict[str, str]] = {
         "next_cursor": "Pass as `cursor` for the next page; absent on the last page.",
     },
     "AnchorView": {
-        "unapplied_changes": "Later changes to these words that this text may not include, newest first, at most "
-        "five: a part a later law substituted, repealed, amended in its words or renumbered, or a part inserted "
-        "next to it. A repealed part may no longer be in force, and the words of any other changed part may not be "
-        "current: Check cited parts says whether a part applies. Absent when none is recorded. Every change: Get a record's changes.",
+        "unapplied_changes": UNAPPLIED_CHANGES,
         "unapplied_changes_total": "How many such changes there are in all, when there are any.",
         "warnings": "What to know before relying on these words, such as a later change this text may not include.",
         "anchor_id": "The part's ID.",

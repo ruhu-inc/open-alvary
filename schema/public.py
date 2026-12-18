@@ -661,10 +661,11 @@ class StructurePage(WireModel):
 
 
 class UnappliedChange(WireModel):
-    """A reviewed change by a later law to the part read that the text served may not include (legal-status
-    plan, Phase 2B): the part is in force as ``currentness`` says, but its words may not be current. Fetch
-    the amending words (``amending_anchor_id``) or every change (get_legal_changes) before relying on them,
-    and tell the user."""
+    """A reviewed change by a later law that reaches the part read and that the text served may not include
+    (legal-status plan, Phase 2B): it may affect the part, a part inside it, its numbering or a part next to
+    it. A repealed part may no longer be in force, and the words of any other changed part may not be
+    current. Read the amending words (``amending_anchor_id``) or every change (get_legal_changes) before
+    relying on the part, and tell the user."""
 
     event_id: ID
     effect: Literal["substituted", "inserted", "repealed", "words_amended", "renumbered"]

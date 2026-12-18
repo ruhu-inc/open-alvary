@@ -2803,7 +2803,7 @@
             }
           }
         },
-        "description": "What later laws did to the record's words, newest first, a page at a time: the parts they substituted, repealed, amended in their words or renumbered, and the parts they inserted, each with the amending law and provision, the dates, and whether each published text of the record includes it. A repealed part may no longer be in force, and the published words of any other changed part may not be current: Check cited parts says whether a part applies. Only changes a reviewer has checked against the official text: none listed does not prove the law was never amended.",
+        "description": "What later laws did to the record's words, newest first, a page at a time: the parts they substituted, repealed, amended in their words or renumbered, and the parts they inserted, each with the amending law and provision, the dates, and whether each published text of the record includes it. A repealed part may no longer be in force, and the published words of any other changed part may not be current. A later law may affect the part read, a part inside it, its numbering or a part next to it. Read each change's recorded effect, the parts it names, its date and whether the text read includes it. For one part, ask Check cited parts. `currentness` gives a `state` and a `basis`: a `basis` of `record` is the status of the whole record, and does not establish the status of one part. Only changes a reviewer has checked against the official text: none listed does not prove the law was never amended.",
         "tags": [
           "Catalogue"
         ]
@@ -5143,7 +5143,7 @@
             }
           }
         },
-        "description": "Before showing an answer that cites the corpus: for each cited part (up to 100), whether it is still published with the same words (`span_mismatch` when its words don't hash to the `span_hash` sent), whether a newer text of the same edition exists (with the same part's anchor there and whether its words changed), and whether it was in force on a date. Given a `jurisdiction`, also whether the record binds there on that date (`applicability`): a regional instrument through the country's reviewed membership and the instrument's legal effect, a treaty through the country's own ratification or accession. A part that is not public now and one that never was get the same answer, `unavailable`; only a part whose text was public and was withdrawn for a reason that may be told (its rights record changed or lapsed, or its approval was withdrawn) is `withdrawn` instead, to a keyed caller.",
+        "description": "Before showing an answer that cites the corpus: for each cited part (up to 100), whether it is still published with the same words (`span_mismatch` when its words don't hash to the `span_hash` sent), whether a newer text of the same edition exists (with the same part's anchor there and whether its words changed), and whether it was in force on a date. Given a `jurisdiction`, also whether the record binds there on that date (`applicability`): a regional instrument through the country's reviewed membership and the instrument's legal effect, a treaty through the country's own ratification or accession. A part that is not public now and one that never was get the same answer, `unavailable`; only a part whose text was public and was withdrawn for a reason that may be told (its rights record changed or lapsed, or its approval was withdrawn) is `withdrawn` instead, to a keyed caller. `currentness` gives a `state` and a `basis`: a `basis` of `record` is the status of the whole record, and does not establish the status of one part.",
         "tags": [
           "Retrieval"
         ]
@@ -6599,7 +6599,7 @@
               }
             ],
             "title": "Unapplied Changes",
-            "description": "Later changes to these words that this text may not include, newest first, at most five: a part a later law substituted, repealed, amended in its words or renumbered, or a part inserted next to it. A repealed part may no longer be in force, and the words of any other changed part may not be current: Check cited parts says whether a part applies. Absent when none is recorded. Every change: Get a record's changes."
+            "description": "Later changes that reach this part and that this text may not include, newest first, at most five: a part a later law substituted, repealed, amended in its words or renumbered, or a part inserted next to it. A repealed part may no longer be in force, and the words of any other changed part may not be current. A later law may affect the part read, a part inside it, its numbering or a part next to it. Read each change's recorded effect, the parts it names, its date and whether the text read includes it. `currentness` gives a `state` and a `basis`: a `basis` of `record` is the status of the whole record, and does not establish the status of one part. Absent when none is recorded. Every change: Get a record's changes."
           },
           "unapplied_changes_total": {
             "anyOf": [
@@ -7447,7 +7447,7 @@
               }
             ],
             "title": "Unapplied Changes",
-            "description": "Later changes to these words that this text may not include, newest first, at most five: a part a later law substituted, repealed, amended in its words or renumbered, or a part inserted next to it. A repealed part may no longer be in force, and the words of any other changed part may not be current: Check cited parts says whether a part applies. Absent when none is recorded. Every change: Get a record's changes."
+            "description": "Later changes that reach this part and that this text may not include, newest first, at most five: a part a later law substituted, repealed, amended in its words or renumbered, or a part inserted next to it. A repealed part may no longer be in force, and the words of any other changed part may not be current. A later law may affect the part read, a part inside it, its numbering or a part next to it. Read each change's recorded effect, the parts it names, its date and whether the text read includes it. `currentness` gives a `state` and a `basis`: a `basis` of `record` is the status of the whole record, and does not establish the status of one part. Absent when none is recorded. Every change: Get a record's changes."
           },
           "unapplied_changes_total": {
             "anyOf": [
@@ -10279,7 +10279,7 @@
               }
             ],
             "title": "Unapplied Changes",
-            "description": "Later changes to these words that this text may not include, newest first, at most five: a part a later law substituted, repealed, amended in its words or renumbered, or a part inserted next to it. A repealed part may no longer be in force, and the words of any other changed part may not be current: Check cited parts says whether a part applies. Absent when none is recorded. Every change: Get a record's changes."
+            "description": "Later changes that reach this part and that this text may not include, newest first, at most five: a part a later law substituted, repealed, amended in its words or renumbered, or a part inserted next to it. A repealed part may no longer be in force, and the words of any other changed part may not be current. A later law may affect the part read, a part inside it, its numbering or a part next to it. Read each change's recorded effect, the parts it names, its date and whether the text read includes it. `currentness` gives a `state` and a `basis`: a `basis` of `record` is the status of the whole record, and does not establish the status of one part. Absent when none is recorded. Every change: Get a record's changes."
           },
           "unapplied_changes_total": {
             "anyOf": [
@@ -14110,7 +14110,7 @@
           "statement"
         ],
         "title": "UnappliedChange",
-        "description": "A reviewed change by a later law to the part read that the text served may not include (legal-status\nplan, Phase 2B): the part is in force as ``currentness`` says, but its words may not be current. Fetch\nthe amending words (``amending_anchor_id``) or every change (get_legal_changes) before relying on them,\nand tell the user."
+        "description": "A reviewed change by a later law that reaches the part read and that the text served may not include\n(legal-status plan, Phase 2B): it may affect the part, a part inside it, its numbering or a part next to\nit. A repealed part may no longer be in force, and the words of any other changed part may not be\ncurrent. Read the amending words (``amending_anchor_id``) or every change (get_legal_changes) before\nrelying on the part, and tell the user."
       },
       "VersionPage": {
         "properties": {
