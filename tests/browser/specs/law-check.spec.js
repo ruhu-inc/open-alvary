@@ -541,7 +541,7 @@ test.describe("asking the AI, on the challenge runtime with a scripted model", (
     await expect(page.locator("#thread-list").getByText("Checked: found")).toHaveCount(0);
     await expect(page.locator(".ns-presentation")).toHaveCount(0);
     await expect(answer.locator(".lc-ai-summary")).toHaveText(
-      "This answer: 1 quote checked, 1 found, 0 not found. Sentences without a result card were not checked.",
+      "This answer: 1 quote checked, 1 found, 0 not found. Sentences without a result card were not checked. The quote found is from the law of Nigeria.",
     );
     await expect(page.locator("#agents-disclosure")).toBeVisible();
     // Under the answer, the agents' steps in order, named from Open Alvary's own network file.
@@ -574,21 +574,50 @@ test.describe("asking the AI, on the challenge runtime with a scripted model", (
     await ask(page, "In Ghana, who can ask a public body for information?");
     const summary = page.locator(".lc-ai-summary");
     await expect(summary).toContainText("1 quote checked, 1 found");
-    await expect(summary).toContainText("The sections checked are the law of Nigeria, not of Ghana.");
+    await expect(summary).toContainText("The quote found is from the law of Nigeria. No quote was found in the law of Ghana.");
     await expect(summary).toHaveAttribute("data-tone", "amber");
     // It stays after a reload, with the answer.
     await page.reload();
-    await expect(page.locator(".lc-ai-summary")).toContainText("not of Ghana.");
+    await expect(page.locator(".lc-ai-summary")).toContainText("No quote was found in the law of Ghana.");
+    await expect(page.locator(".lc-ai-summary")).toHaveAttribute("data-tone", "amber");
     expect(page.outside).toEqual([]);
   });
 
-  test("an answer about the country it checked adds nothing about countries", async ({ page }) => {
+  test("an answer about two countries warns of the one with no quote found", async ({ page }) => {
+    await useScriptedProvider(page);
+    await ask(page, "In Nigeria and Ghana, who can ask a public body for information?");
+    const summary = page.locator(".lc-ai-summary");
+    await expect(summary).toContainText("The quote found is from the law of Nigeria. No quote was found in the law of Ghana.");
+    await expect(summary).toHaveAttribute("data-tone", "amber");
+  });
+
+  test("an answer says whose law its quote is from, with no warning for the country asked about", async ({ page }) => {
     await useScriptedProvider(page);
     await ask(page, "In Nigeria, who can ask a public body for information?");
     const summary = page.locator(".lc-ai-summary");
     await expect(summary).toContainText("1 quote checked, 1 found");
-    await expect(summary).not.toContainText("The sections checked are");
+    await expect(summary).toContainText("The quote found is from the law of Nigeria.");
+    await expect(summary).not.toContainText("No quote was found in the law of");
     await expect(summary).not.toHaveAttribute("data-tone", "amber");
+    // The plain line stays after a reload too.
+    await page.reload();
+    await expect(page.locator(".lc-ai-summary")).toContainText("The quote found is from the law of Nigeria.");
+    await expect(page.locator(".lc-ai-summary")).not.toHaveAttribute("data-tone", "amber");
+  });
+
+  test("a question about a place the page does not know still shows whose law was checked", async ({ page }) => {
+    await useScriptedProvider(page);
+    await ask(page, "In Tamale, who can ask a public body for information?");
+    await expect(page.locator(".lc-ai-summary")).toContainText("The quote found is from the law of Nigeria.");
+  });
+
+  test("a quote that was not found is no proof of whose law was checked", async ({ page }) => {
+    await useScriptedProvider(page);
+    await ask(page, "In Ghana, what does section 1(1) say? [altered]");
+    await expect(bands(page).first()).toContainText("Quoted words not found");
+    await expect(page.locator(".lc-ai-summary")).toHaveText(
+      "This answer: 1 quote checked, 0 found, 1 not found. Sentences without a result card were not checked.",
+    );
   });
 
   test("an answer with no check says so in red", async ({ page }) => {
@@ -831,7 +860,7 @@ test.describe("when the AI provider has a bad moment (2026-11-28)", () => {
     await expect(page.locator("oa-receipt [data-ref='quote-label']").nth(1)).toHaveText("Quote sent (yours)");
     // The AI's own count stays about the AI's quotes.
     await expect(page.locator(".lc-ai-summary")).toHaveText(
-      "This answer: 1 quote checked, 1 found, 0 not found. Sentences without a result card were not checked.",
+      "This answer: 1 quote checked, 1 found, 0 not found. Sentences without a result card were not checked. The quote found is from the law of Nigeria.",
     );
   });
 });

@@ -42,7 +42,8 @@ import {
   countriesForQuestion,
   countriesNamed,
   countryOfSource,
-  otherCountryNote,
+  countryOfReceipt,
+  checkedLawNote,
   scopeNote,
   runDeviceTurn,
 } from "../web/public/agents/runtime/device-pipeline.js";
@@ -897,22 +898,114 @@ describe("Ask AI searches only the countries a question names", () => {
     assert.deepEqual(named("anomaly, Malice, chador"), []);
   });
 
-  it("says when the sections an own-key answer checked are another country's law", () => {
-    assert.equal(
-      otherCountryNote("In Ghana, who can ask for information?", ["ng-foi-act-2011"]),
-      "The sections checked are the law of Nigeria, not of Ghana.",
+  it("knows the countries by their French names and by what their people and laws are called", () => {
+    const named = (q) => countriesNamed(q).sort();
+    assert.deepEqual(named("Quel droit en Ouganda ?"), ["ug"]);
+    assert.deepEqual(named("Quelles lois ghanéennes ?"), ["gh"]);
+    assert.deepEqual(named("la loi nigériane, le droit rwandais et une société kényane"), ["ke", "ng", "rw"]);
+    assert.deepEqual(named("en Afrique du Sud, la loi sud-africaine"), ["za"]);
+    assert.deepEqual(named("les lois tanzaniennes et ougandaises"), ["tz", "ug"]);
+    assert.deepEqual(named("Nigerian, Kenyan, Ghanaian, Rwandan and Ugandan law"), ["gh", "ke", "ng", "rw", "ug"]);
+    // Niger's people are not Nigeria's, nor South Sudan's Sudan's, in French as in English.
+    assert.deepEqual(named("le droit nigérien"), ["ne"]);
+    assert.deepEqual(named("Soudan du Sud, un Sud-Soudanais"), ["ss"]);
+    assert.deepEqual(named("Guinée équatoriale et Guinée-Bissau"), ["gq", "gw"]);
+    assert.deepEqual(named("République démocratique du Congo"), ["cd"]);
+    // Words that only look like a country's: a benign case, a man called Maurice, and longer words.
+    assert.deepEqual(named("un cas bénin, Maurice a signé le bail"), []);
+    assert.deepEqual(named("ghanéennement, tchador, marocainerie, ougandaisement, genuine"), []);
+    // A town this page does not list and a misspelling name no country: the answer's own line says
+    // whose law was checked (checkedLawNote), so they are not guessed at here.
+    assert.deepEqual(named("Bail in Tamale? Bail in Gahna?"), []);
+  });
+
+  // The sections of an own-key answer whose quotes were found, by record ID, as the page keeps them.
+  const foundIn = (...ids) => ids.map((id) => ({ country: countryOfSource(id), found: true }));
+  const NG = "The quote found is from the law of Nigeria.";
+
+  it("says whose law an own-key answer's quotes are from, and warns for a country asked about and not found", () => {
+    const warns = (question, ids, text) => assert.deepEqual(checkedLawNote(question, foundIn(...ids)), { text, tone: "amber" });
+    const says = (question, ids, text) => assert.deepEqual(checkedLawNote(question, foundIn(...ids)), { text, tone: "" });
+    const noGhana = `${NG} No quote was found in the law of Ghana.`;
+    warns("In Ghana, who can ask for information?", ["ng-foi-act-2011"], noGhana);
+    warns("What does Ghanaian law say about bail?", ["ng-act"], noGhana);
+    warns("Bail in Accra?", ["ng-act"], noGhana);
+    warns("Quelle loi au Ghana ?", ["ng-act"], noGhana);
+    warns("Quelles lois ghanéennes ?", ["ng-act"], noGhana);
+    warns("Quel droit en Ouganda ?", ["ng-act"], `${NG} No quote was found in the law of Uganda.`);
+    warns("Bail in Uganda and Ghana?", ["ng-act"], `${NG} No quote was found in the law of Uganda or Ghana.`);
+    warns(
+      "Bail in Uganda or Ghana",
+      ["ng-acja-2015", "rw-law-1-2099", "ng-acja-2015"],
+      "The quotes found are from the law of Nigeria and Rwanda. No quote was found in the law of Uganda or Ghana.",
     );
-    assert.equal(
-      otherCountryNote("Bail in Uganda or Ghana", ["ng-acja-2015", "rw-law-1-2099", "ng-acja-2015"]),
-      "The sections checked are the law of Nigeria and Rwanda, not of Uganda or Ghana.",
+    // One country asked about and found does not answer for another asked about and not found.
+    warns("Bail in Nigeria and Ghana?", ["ng-acja-2015"], noGhana);
+    // A country the question did not name is shown, and is no fault while every country named has a quote.
+    says("Bail in Ghana?", ["gh-law", "ng-act"], "The quotes found are from the law of Ghana and Nigeria.");
+    says("Bail in Nigeria and Ghana?", ["ng-act", "gh-law"], "The quotes found are from the law of Nigeria and Ghana.");
+    // A town this page does not know, a misspelling and no country at all: the country checked is still said.
+    says("Bail in Tamale?", ["ng-act"], NG);
+    says("Bail in Gahna?", ["ng-act"], NG);
+    says("Can my landlord evict me?", ["ng-foi-act-2011"], NG);
+    says("Bail in Nigeria?", ["ng-acja-2015"], NG);
+  });
+
+  it("names a regional or international text apart, and never as a country's law", () => {
+    assert.deepEqual(checkedLawNote("Bail in Ghana?", foundIn("aa-unit", "ecowas-law", "xx-id")), {
+      text: "The quotes found are from a regional or international text. No quote was found in the law of Ghana.",
+      tone: "amber",
+    });
+    assert.deepEqual(checkedLawNote("Bail in Ghana?", foundIn("ng-act", "aa-ohada")), {
+      text: "The quotes found are from the law of Nigeria, and from a regional or international text. No quote was found in the law of Ghana.",
+      tone: "amber",
+    });
+    assert.deepEqual(checkedLawNote("Trade rules in Ghana", foundIn("gh-act-1", "ecowas-treaty-1993")), {
+      text: "The quotes found are from the law of Ghana, and from a regional or international text.",
+      tone: "",
+    });
+    assert.deepEqual(checkedLawNote("What does the treaty say?", foundIn("ecowas-treaty-1993")), {
+      text: "The quote found is from a regional or international text.",
+      tone: "",
+    });
+  });
+
+  it("counts only a quote that was found as a country's law checked", () => {
+    // Ghana's quote was not found and Nigeria's was: the failed one must not silence the warning.
+    assert.deepEqual(
+      checkedLawNote("Bail in Ghana?", [{ country: "gh", found: false }, { country: "ng", found: true }]),
+      { text: `${NG} No quote was found in the law of Ghana.`, tone: "amber" },
     );
-    // A question naming the country checked, or none, and a regional text, get no note.
-    assert.equal(otherCountryNote("Bail in Ghana and Nigeria", ["ng-acja-2015"]), "");
-    assert.equal(otherCountryNote("Can my landlord evict me?", ["ng-foi-act-2011"]), "");
-    assert.equal(otherCountryNote("Trade rules in Ghana", ["ecowas-treaty-1993", "aa-ua-commercial"]), "");
-    assert.equal(otherCountryNote("Bail in Ghana", []), "");
+    // Nothing found: no claim about any country. The counts above it already say nothing was found.
+    assert.deepEqual(checkedLawNote("Bail in Ghana?", [{ country: "ng", found: false }]), { text: "", tone: "" });
+    assert.deepEqual(checkedLawNote("Bail in Ghana?", []), { text: "", tone: "" });
+    assert.deepEqual(checkedLawNote("Bail in Ghana?", undefined), { text: "", tone: "" });
+  });
+
+  it("takes a section's country from Open Alvary's finding on the receipt before its ID", () => {
+    const receipt = (sourceId, jurisdiction, relation) => ({
+      claim: jurisdiction ? { jurisdiction } : {},
+      findings: relation ? { applicability: { binds: "bound", relation } } : {},
+      part: { source_id: sourceId },
+    });
+    // The check named Nigeria and Open Alvary found the section to be Nigeria's own law.
+    assert.equal(countryOfReceipt(receipt("ng-foi-act-2011", "ng", "national")), "ng");
+    assert.equal(countryOfReceipt(receipt("ng-foi-act-2011", "ng-la", "national")), "ng");
+    // A regional text is no country's, whatever its ID begins with and whichever country was asked for.
+    assert.equal(countryOfReceipt(receipt("za-regional", "gh", "regional_direct")), null);
+    assert.equal(countryOfReceipt(receipt("za-regional", "gh", "treaty_in_force_for_state")), null);
+    assert.equal(countryOfReceipt(receipt("ecowas-treaty-1993", "gh", "non_binding")), null);
+    // The country asked for is not the section's country: another country's law keeps its own.
+    assert.equal(countryOfReceipt(receipt("ng-foi-act-2011", "gh", "comparative")), "ng");
+    assert.equal(countryOfReceipt(receipt("ng-foi-act-2011", "gh", null)), "ng");
+    // No finding: the ID's prefix, and no country for a regional body's or an unknown one.
+    assert.equal(countryOfReceipt(receipt("gh-act-998-2019-7a02c57e", null, null)), "gh");
+    assert.equal(countryOfReceipt(receipt("aa-ua-commercial", null, null)), null);
+    assert.equal(countryOfReceipt(receipt("xx-id", null, null)), null);
+    assert.equal(countryOfReceipt({}), null);
     assert.equal(countryOfSource("gh-act-998-2019-7a02c57e"), "gh");
     assert.equal(countryOfSource("ecowas-treaty-1993"), null);
+    assert.equal(countryOfSource("xx-id"), null);
   });
 
   it("a site that lists another country searches it", () => {

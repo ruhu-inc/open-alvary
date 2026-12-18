@@ -262,41 +262,51 @@ export async function callWithRetry(call, { onWait, wait = sleep, random = Math.
   }
 }
 
-// The countries a question can name: each one's words, by jurisdiction. The site searches only those it
-// lists; the rest are known so that a question about Ghana is never answered with Nigeria's law.
+// The countries a question can name: each one's words, by jurisdiction, in English and French. The site
+// searches only those it lists; the rest are known so that a question about Ghana is never answered with
+// Nigeria's law. Towns beyond the few here and misspellings are not listed: no list of them would end.
+// An own-key answer says whose law its quotes are from in every case (checkedLawNote), which covers them.
 const AFRICA = {
-  ng: ["Nigeria", "nigerians?|lagos|abuja|kano|ibadan|port harcourt|benin city|niger (?:delta|state)"],
-  rw: ["Rwanda", "rwandans?|rwandese|kigali"],
-  gh: ["Ghana", "ghanaians?|accra|kumasi"],
-  ke: ["Kenya", "kenyans?|nairobi|mombasa"],
-  za: ["South Africa", "south africans?|johannesburg|cape town|pretoria|durban"],
-  ug: ["Uganda", "ugandans?|kampala"],
-  tz: ["Tanzania", "tanzanians?|dar es salaam|zanzibar"],
-  dz: ["Algeria", "algerians?"], ao: ["Angola", "angolans?"],
-  bj: ["Benin", "beninese|cotonou"], bw: ["Botswana", "gaborone"],
-  bf: ["Burkina Faso", "burkinab[eè]|ouagadougou"], bi: ["Burundi", "burundians?|bujumbura"],
-  cv: ["Cabo Verde", "cape verde"], cm: ["Cameroon", "cameroonians?|yaound[eé]|douala"],
-  cf: ["the Central African Republic", "central african republic|bangui"], td: ["Chad", "chadians?"],
-  km: ["Comoros", "comorians?"], cg: ["Congo", "congolese|brazzaville"],
-  cd: ["the Democratic Republic of the Congo", "democratic republic of (?:the )?congo|DRC|kinshasa"],
-  ci: ["Côte d'Ivoire", "c[oô]te d['’]ivoire|ivory coast|ivorians?|abidjan"],
-  dj: ["Djibouti", "djiboutians?"], eg: ["Egypt", "egyptians?|cairo"],
-  gq: ["Equatorial Guinea", "malabo"], er: ["Eritrea", "eritreans?|asmara"],
-  sz: ["Eswatini", "swaziland"], et: ["Ethiopia", "ethiopians?|addis ababa"],
-  ga: ["Gabon", "gabonese|libreville"], gm: ["The Gambia", "gambia|gambians?|banjul"],
-  gn: ["Guinea", "conakry"], gw: ["Guinea-Bissau", "guinea[- ]bissau"],
-  ls: ["Lesotho", "maseru"], lr: ["Liberia", "liberians?|monrovia"],
-  ly: ["Libya", "libyans?"], mg: ["Madagascar", "malagasy|antananarivo"],
-  mw: ["Malawi", "malawians?|lilongwe"], ml: ["Mali", "malians?|bamako"],
-  mr: ["Mauritania", "mauritanians?|nouakchott"], mu: ["Mauritius", "mauritians?"],
-  ma: ["Morocco", "moroccans?|rabat"], mz: ["Mozambique", "mozambicans?|maputo"],
-  na: ["Namibia", "namibians?|windhoek"], ne: ["Niger", "nigeriens?|niamey"],
-  st: ["São Tomé and Príncipe", "s[aã]o tom[eé]"], sn: ["Senegal", "senegalese|dakar"],
-  sc: ["Seychelles", "seychellois"], sl: ["Sierra Leone", "sierra leoneans?|freetown"],
-  so: ["Somalia", "somalis?|mogadishu"], ss: ["South Sudan", "south sudanese|juba"],
-  sd: ["Sudan", "sudanese|khartoum"], tg: ["Togo", "togolese|lom[eé]"],
-  tn: ["Tunisia", "tunisians?|tunis"], zm: ["Zambia", "zambians?|lusaka"],
-  zw: ["Zimbabwe", "zimbabweans?|harare"],
+  ng: ["Nigeria", "nig[eé]ria|nig[eé]rian(?:e)?s?|lagos|abuja|kano|ibadan|port harcourt|benin city|niger (?:delta|state)"],
+  rw: ["Rwanda", "rwandans?|rwandese|rwandais(?:e)?s?|kigali"],
+  gh: ["Ghana", "ghanaians?|ghan[eé]en(?:ne)?s?|accra|kumasi"],
+  ke: ["Kenya", "k[eé]nya|k[eé]nyan(?:e)?s?|nairobi|mombasa"],
+  za: ["South Africa", "south africans?|afrique du sud|sud[- ]africain(?:e)?s?|johannesburg|cape town|pretoria|durban"],
+  ug: ["Uganda", "ugandans?|ouganda|ougandais(?:e)?s?|kampala"],
+  tz: ["Tanzania", "tanzanians?|tanzanie|tanzanien(?:ne)?s?|dar es salaam|zanzibar"],
+  dz: ["Algeria", "algerians?|alg[eé]rie|alg[eé]rien(?:ne)?s?"], ao: ["Angola", "angolans?|angolais(?:e)?s?"],
+  bj: ["Benin", "beninese|b[eé]ninois(?:e)?s?|cotonou"], bw: ["Botswana", "batswana|motswana|gaborone"],
+  bf: ["Burkina Faso", "burkinab[eéè]s?|ouagadougou"], bi: ["Burundi", "burundians?|burundais(?:e)?s?|bujumbura"],
+  cv: ["Cabo Verde", "cape verde|cape verdeans?|cap[- ]vert"],
+  cm: ["Cameroon", "cameroonians?|cameroun|camerounais(?:e)?s?|yaound[eé]|douala"],
+  cf: ["the Central African Republic", "central african republic|r[eé]publique centrafricaine|centrafrique|bangui"],
+  td: ["Chad", "chadians?|tchad|tchadien(?:ne)?s?"],
+  km: ["Comoros", "comorians?|comores|comorien(?:ne)?s?"], cg: ["Congo", "congolese|congolais(?:e)?s?|brazzaville"],
+  cd: [
+    "the Democratic Republic of the Congo",
+    "democratic republic of (?:the )?congo|r[eé]publique d[eé]mocratique du congo|DRC|RDC|kinshasa",
+  ],
+  ci: ["Côte d'Ivoire", "c[oô]te d['’]ivoire|ivory coast|ivorians?|ivoirien(?:ne)?s?|abidjan"],
+  dj: ["Djibouti", "djiboutians?|djiboutien(?:ne)?s?"], eg: ["Egypt", "egyptians?|[eé]gypte|[eé]gyptien(?:ne)?s?|cairo"],
+  gq: ["Equatorial Guinea", "equatorial guineans?|guin[eé]e [eé]quatoriale|malabo"],
+  er: ["Eritrea", "eritreans?|[eé]rythr[eé]e|asmara"],
+  sz: ["Eswatini", "swaziland|swazis?|emaswati"], et: ["Ethiopia", "ethiopians?|[eé]thiopie|[eé]thiopien(?:ne)?s?|addis ababa"],
+  ga: ["Gabon", "gabonese|gabonais(?:e)?s?|libreville"], gm: ["The Gambia", "gambia|gambians?|gambie|gambien(?:ne)?s?|banjul"],
+  gn: ["Guinea", "guineans?|guin[eé]e|guin[eé]en(?:ne)?s?|conakry"],
+  gw: ["Guinea-Bissau", "guinea[- ]bissau|bissau[- ]guineans?|guin[eé]e[- ]bissau"],
+  ls: ["Lesotho", "basotho|mosotho|maseru"], lr: ["Liberia", "lib[eé]ria|liberians?|lib[eé]rien(?:ne)?s?|monrovia"],
+  ly: ["Libya", "libyans?|libye|libyen(?:ne)?s?"], mg: ["Madagascar", "malagasy|malgaches?|antananarivo"],
+  mw: ["Malawi", "malawians?|lilongwe"], ml: ["Mali", "malians?|malien(?:ne)?s?|bamako"],
+  mr: ["Mauritania", "mauritanians?|mauritanie|mauritanien(?:ne)?s?|nouakchott"], mu: ["Mauritius", "mauritians?|mauricien(?:ne)?s?"],
+  ma: ["Morocco", "moroccans?|maroc|marocain(?:e)?s?|rabat"], mz: ["Mozambique", "mozambicans?|mozambicain(?:e)?s?|maputo"],
+  na: ["Namibia", "namibians?|namibie|namibien(?:ne)?s?|windhoek"], ne: ["Niger", "nig[eé]rien(?:ne)?s?|niamey"],
+  st: ["São Tomé and Príncipe", "s[aã]o tom[eé]"], sn: ["Senegal", "s[eé]n[eé]gal|senegalese|s[eé]n[eé]galais(?:e)?s?|dakar"],
+  sc: ["Seychelles", "seychellois(?:e)?s?"], sl: ["Sierra Leone", "sierra leoneans?|freetown"],
+  so: ["Somalia", "somalis?|somalie|somalien(?:ne)?s?|mogadishu"],
+  ss: ["South Sudan", "south sudanese|soudan du sud|sud[- ]soudanais(?:e)?s?|juba"],
+  sd: ["Sudan", "sudanese|soudan|soudanais(?:e)?s?|khartoum"], tg: ["Togo", "togolese|togolais(?:e)?s?|lom[eé]"],
+  tn: ["Tunisia", "tunisians?|tunisie|tunisien(?:ne)?s?|tunis"], zm: ["Zambia", "zambians?|zambie|zambien(?:ne)?s?|lusaka"],
+  zw: ["Zimbabwe", "zimbabweans?|zimbabw[eé]en(?:ne)?s?|harare"],
 };
 // Longest words first, so "South Sudan" is not Sudan, "Niger Delta" not Niger, "Benin City" not Benin.
 const NAMED = Object.entries(AFRICA)
@@ -351,13 +361,38 @@ export function countryOfSource(sourceId) {
   return code && AFRICA[code] ? code : null;
 }
 
-// For an answer by the visitor's own AI, which may search any country's law: where the question names
-// countries and no section checked is the law of any of them, whose law was checked instead.
-export function otherCountryNote(question, sourceIds) {
-  const named = countriesNamed(question);
-  const checked = [...new Set((sourceIds || []).map(countryOfSource).filter(Boolean))];
-  if (!named.length || !checked.length || checked.some((id) => named.includes(id))) return "";
-  return `The sections checked are the law of ${countryNames(checked, "and")}, not of ${countryNames(named, "or")}.`;
+// Whose law a checked section is, from its signed receipt: a country's code, or null for a regional or
+// international text and for one whose country cannot be told. Where the check named a jurisdiction, Open
+// Alvary's own finding decides: "national" says the section is that country's law, and a regional or
+// treaty relation says it is no single country's. The jurisdiction asked for is never taken as the
+// section's country on its own word, and the question's country never is. Otherwise the ID's prefix.
+export function countryOfReceipt(receipt) {
+  const relation = String(receipt?.findings?.applicability?.relation || "");
+  const asked = /^[a-z]{2}(?=-|$)/.exec(String(receipt?.claim?.jurisdiction || "").toLowerCase())?.[0];
+  if (relation === "national" && asked && AFRICA[asked]) return asked;
+  if (/^(?:regional|treaty)_/.test(relation) || relation === "non_binding") return null;
+  return countryOfSource(receipt?.part?.source_id);
+}
+
+// For an answer by the visitor's own AI, which may search any country's law: whose law the quotes found
+// are from, said under every such answer, so a question about a country this page does not recognise
+// (a town, a misspelling) still shows the country checked. Only a quote that was found counts: one not
+// found proves nothing about a country. Each country the question names with no quote found in its law
+// is a warning, even where another country it names has one. A country it did not name is shown and
+// is not a fault by itself (a question may compare). A regional or international text is named apart
+// and stands for no country. Each part is { country: a code or null, found }.
+export function checkedLawNote(question, parts) {
+  const found = (parts || []).filter((part) => part?.found);
+  if (!found.length) return { text: "", tone: "" };
+  const countries = [...new Set(found.map((part) => part.country).filter((id) => AFRICA[id]))];
+  const from = [];
+  if (countries.length) from.push(`the law of ${countryNames(countries, "and")}`);
+  if (found.some((part) => !AFRICA[part.country])) from.push("a regional or international text");
+  const quotes = found.length === 1 ? "The quote found is" : "The quotes found are";
+  const text = `${quotes} from ${from.join(", and from ")}.`;
+  const missing = countriesNamed(question).filter((id) => !countries.includes(id));
+  if (!missing.length) return { text, tone: "" };
+  return { text: `${text} No quote was found in the law of ${countryNames(missing, "or")}.`, tone: "amber" };
 }
 
 const FOUND = new Set(["exact", "normalised", "with_omissions"]);

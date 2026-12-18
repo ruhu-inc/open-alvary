@@ -26,7 +26,7 @@ import {
   recordLinesForReceipt,
 } from "./receipt-card.js";
 import { renderReceiptPanel } from "./receipt-panel.js";
-import { otherCountryNote } from "./runtime/device-pipeline.js";
+import { checkedLawNote, countryOfReceipt } from "./runtime/device-pipeline.js";
 
 const STORAGE_KEY = "oa_law_check_thread_v2";
 // The most steps listed under one answer; a longer turn is cut at this many.
@@ -3073,9 +3073,10 @@ class LawCheckController {
     if (turn.checked > 0) parts.push(`${turn.found} found, ${turn.notFound} not found`);
     if (turn.failed > 0) parts.push(`${turn.failed} could not be checked`);
     const summary = `${parts.join(", ")}. Sentences without a result card were not checked.`;
-    // A question about Ghana answered from Nigeria's law is told so, never left to the card's small print.
-    const other = otherCountryNote(question, turn.parts.map((part) => part.source_id));
-    return other ? { text: `${summary} ${other}`, tone: "amber" } : { text: summary, tone: "" };
+    // Whose law the quotes found are from is said under every answer, never left to the card's small
+    // print: a question about Ghana answered from Nigeria's law is a warning.
+    const law = checkedLawNote(question, turn.parts);
+    return law.text ? { text: `${summary} ${law.text}`, tone: law.tone } : { text: summary, tone: "" };
   }
 
   async _handleInterceptedAgentReceipt(envelope, args) {
@@ -3103,6 +3104,10 @@ class LawCheckController {
           anchor_id: part.anchor_id,
           source_id: part.source_id,
           jurisdiction: envelope.receipt.claim?.jurisdiction,
+          // Whether the quote was found, and whose law the section is: a quote not found is no
+          // evidence that a country's law was checked.
+          found,
+          country: countryOfReceipt(envelope.receipt),
         });
       }
       if (found) this.activeAgentTurn.found += 1;
