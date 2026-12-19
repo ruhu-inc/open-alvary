@@ -3249,20 +3249,23 @@ def run(
                 heads = legal_changes.reviewed(review_store.legal_event_revisions())
                 names = review_store.names({h["author"] for h in heads.values()}) if heads else {}
                 held = privacy_holds(target_store) | {w for r in readings for w in r.texts.withheld}
-                return heads, names, held
+                decisions = review_store.inclusion_decisions(heads) if heads else []
+                return heads, names, held, decisions
 
-            def fingerprint(heads, names, held):
+            def fingerprint(heads, names, held, decisions):
                 return digest(
                     [
                         frozen,
                         json.dumps(
-                            [heads, names, sorted(held), PUBLISHED_WORK_ALIASES], sort_keys=True, default=str
+                            [heads, names, sorted(held), PUBLISHED_WORK_ALIASES, decisions],
+                            sort_keys=True,
+                            default=str,
                         ),
                     ]
                 )
 
-            heads, names, held = related_inputs()
-            inputs = fingerprint(heads, names, held)
+            heads, names, held, decisions = related_inputs()
+            inputs = fingerprint(heads, names, held, decisions)
 
         # Events may join works in different countries. Stage all positive
         # selections together, after the independently committed restrictions.
@@ -3297,9 +3300,13 @@ def run(
                     raise Refused("Reviewed events or privacy restrictions changed during activation")
 
             def related(connection):
-                result = legal_changes.publish(
-                    target_store.engine, heads, names, PUBLISHED_WORK_ALIASES, held, connection=connection
+                answers = inclusion_answers(
+                    heads, decisions, {**previous, **_by_document(rows)}, staged.load()
                 )
+                result = legal_changes.publish(
+                    target_store.engine, heads, names, PUBLISHED_WORK_ALIASES, held, connection=connection,
+                    answers=answers,
+                )  # fmt: skip
                 if "changes_table" in result:
                     raise Refused("Cannot publish without the legal changes table")
                 summary["legal_changes"] = result
@@ -3338,8 +3345,9 @@ def run(
                 summary["publication_versions_to_check"] = unresolved_versions
         if not protected:
             summary["legal_changes"] = publish_legal_changes(
-                review_store, target_store, readings, dry_run=dry_run
-            )
+                review_store, target_store, readings, dry_run=dry_run,
+                statuses={**previous, **_by_document(rows)},
+            )  # fmt: skip
         if not dry_run:
             log.record(number, rows, previous)
     except Exception as error:
@@ -3362,14 +3370,41 @@ def run(
     return {"run": number, **summary}
 
 
-def publish_legal_changes(review_store, target_store, readings, *, dry_run: bool = False) -> dict:
+def _by_document(rows: list[dict]) -> dict[str, dict]:
+    return {row["document_id"]: row for row in rows}
+
+
+def inclusion_answers(heads: dict, decisions: list[dict], statuses: dict[str, dict], corpus) -> dict:
+    """Each reviewed event's reviewed "in this text?" answers, by the published versions each answered
+    document served under its approval (publication_status.publication_evidence) with the words answered
+    for (S1 Q04.2; workbench.inclusion). A document without evidence of what it served answers for none."""
+    from workbench import inclusion
+
+    served = {
+        document: set(((row or {}).get("publication_evidence") or {}).get("versions") or {})
+        for document, row in statuses.items()
+    }
+    versions = {v.id: (v.source_id, v.content_hash) for v in corpus.versions}
+    affected = {
+        event_id: PUBLISHED_WORK_ALIASES.get(work, work)
+        for event_id, head in heads.items()
+        if (work := head["event"].get("affected_work"))
+    }
+    return inclusion.by_version(inclusion.reviewed(heads, decisions), served, versions, affected)
+
+
+def publish_legal_changes(
+    review_store, target_store, readings, *, dry_run: bool = False, statuses: dict[str, dict] | None = None
+) -> dict:
     """The reviewed legal events and changes, after the records and texts they belong to
     (operations.legal_changes; legal-status plan, Phase 2B). It never stops the run: an events table it
-    cannot read (a missing grant) leaves what is published as it is, and any other failure is reported."""
+    cannot read (a missing grant) leaves what is published as it is, and any other failure is reported.
+    ``statuses``: each document's standing after the run, for what its answers are published for."""
     from operations import legal_changes
 
     try:
         heads = legal_changes.reviewed(review_store.legal_event_revisions())
+        decisions = review_store.inclusion_decisions(heads) if heads else []
     except Exception as error:  # noqa: BLE001 - the run goes on; what is published stays
         print(
             f"Legal events not read ({type(error).__name__}): published events and changes are left as they are"
@@ -3378,8 +3413,9 @@ def publish_legal_changes(review_store, target_store, readings, *, dry_run: bool
     try:
         names = review_store.names({h["author"] for h in heads.values()}) if heads else {}
         held = privacy_holds(target_store) | {w for r in readings for w in r.texts.withheld}
+        answers = inclusion_answers(heads, decisions, statuses or {}, target_store.load()) if heads else {}
         return legal_changes.publish(
-            target_store.engine, heads, names, PUBLISHED_WORK_ALIASES, held, dry_run=dry_run
+            target_store.engine, heads, names, PUBLISHED_WORK_ALIASES, held, dry_run=dry_run, answers=answers
         )
     except Exception as error:  # noqa: BLE001 - reported on the run; records and texts are published
         print(f"Legal events and changes not published ({type(error).__name__}: {error})"[:500])

@@ -65,7 +65,11 @@ def legal_events(store):
         return {r.event_id: r for r in conn.execute(text(f"SELECT * FROM {table}"))}
 
 
-def publish(store, heads, held=(), aliases=None, dry_run=False):
+def publish(store, heads, held=(), aliases=None, dry_run=False, answers=None):
+    """Publish, with each event's answers by version as the caller works them out (operations.publish,
+    workbench.inclusion): here, what each test's change names in ``in_texts``."""
+    if answers is None:
+        answers = {i: dict((h["event"].get("change") or {}).get("in_texts") or {}) for i, h in heads.items()}
     return legal_changes.publish(
         store.engine,
         heads,
@@ -73,7 +77,21 @@ def publish(store, heads, held=(), aliases=None, dry_run=False):
         aliases or {},
         set(held),
         dry_run=dry_run,
+        answers=answers,
     )
+
+
+def test_an_answer_kept_in_the_event_is_not_published_and_a_hash_answer_already_public_is_replaced(store):
+    """S1 Q04.2: answers come from the per-edition decisions only; one left in an event (by hash, as
+    saved before) is never published, and a row published with one is rewritten without it."""
+    publish_act(store, UNITS, effective_from=date(2023, 6, 12))
+    legacy = head("substituted")
+    publish(store, dict([legacy]))  # as published before: by hash
+    assert rows(store)[legacy[0]].in_texts == {SHA: "no"}
+    moved = publish(store, dict([legacy]), answers={}, dry_run=True)
+    assert moved["changes"]["updated"] == 1 and rows(store)[legacy[0]].in_texts == {SHA: "no"}
+    publish(store, dict([legacy]), answers={})
+    assert rows(store)[legacy[0]].in_texts == {}
 
 
 def test_changes_and_events_are_published_and_kept_in_step(store):
@@ -166,3 +184,37 @@ def test_a_change_is_announced_with_its_amending_law_even_one_not_public(store, 
     feed = TestClient(create_v1_app(store, tmp_path, lambda: [])).get("/changes")
     told = [e for e in feed.json()["events"] if e["event_type"] == "legal_effect_recorded"]
     assert len(told) == 2 and all("by" not in (e.get("legal_effect") or {}) for e in told)
+
+
+def test_a_run_publishes_each_reviewed_edition_answer_for_the_versions_that_edition_served(store):
+    """S1 Q04.2, the unprotected run: answers by version id, from the documents' publication evidence."""
+    from operations.publish import publish_legal_changes
+    from workbench.inclusion import legal_digest
+
+    _, version, _ = publish_act(store, UNITS, effective_from=date(2023, 6, 12))
+    key, item = head("substituted")
+    item["event_id"] = key
+
+    class Review:
+        def legal_event_revisions(self):
+            return [item]
+
+        def inclusion_decisions(self, event_ids=None):
+            return [{"event_id": key, "document_id": "doc-a", "revision": 1, "work": WORK, "answer": "no",
+                     "text_sha256": version.content_hash, "content_digest": legal_digest(item["event"]),
+                     "origin": "direct", "status": "reviewed"}]  # fmt: skip
+
+        def names(self, emails):
+            return {}
+
+    served = {"doc-a": {"publication_evidence": {"versions": {version.id: {}}}},
+              "doc-b": {"publication_evidence": {"versions": {}}}}  # fmt: skip
+    assert publish_legal_changes(Review(), store, [], statuses=served, dry_run=True)["changes"]["added"] == 1
+    assert rows(store) == {}  # a dry run counts and writes nothing
+    report = publish_legal_changes(Review(), store, [], statuses=served)
+    assert report["changes"]["added"] == 1
+    assert rows(store)[key].in_texts == {version.id: "no"}
+    again = publish_legal_changes(Review(), store, [], statuses=served)
+    assert again["changes"] == {"added": 0, "updated": 0, "unchanged": 1, "removed": 0}  # nothing new written
+    publish_legal_changes(Review(), store, [], statuses={"doc-b": served["doc-b"]})
+    assert rows(store)[key].in_texts == {}  # its document no longer serves that version

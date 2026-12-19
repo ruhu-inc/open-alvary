@@ -59,14 +59,16 @@ def commenced(store):
 
 
 def record(store, *items):
-    report = legal_changes.publish(store.engine, dict(items), {}, {}, set())
+    """Publish reviewed changes, each with the answers by version id its change names (``in_texts``)."""
+    answers = {i: dict(h["event"]["change"].get("in_texts") or {}) for i, h in items}
+    report = legal_changes.publish(store.engine, dict(items), {}, {}, set(), answers=answers)
     assert not report["quarantined"], report
 
 
 def test_an_amended_section_is_in_force_and_qualified_alike_on_every_surface(store, tmp_path):
     _, version, nodes = publish_act(store, UNITS, effective_from=date(2023, 6, 12))
     commenced(store)
-    record(store, change("substituted", in_texts={version.content_hash: "no"}))
+    record(store, change("substituted", in_texts={version.id: "no"}))
     client = TestClient(create_v1_app(store, tmp_path, lambda: []))
     unit = client.get("/retrieve", params={"q": "levy payable monthly"}).json()["evidence"][0]
     assert (
@@ -99,7 +101,7 @@ def test_an_amended_section_is_in_force_and_qualified_alike_on_every_surface(sto
 
 def test_a_text_that_includes_the_change_is_not_qualified_except_for_an_earlier_date(store, tmp_path):
     _, version, nodes = publish_act(store, UNITS, effective_from=date(2023, 6, 12))
-    record(store, change("substituted", in_texts={version.content_hash: "yes"}))
+    record(store, change("substituted", in_texts={version.id: "yes"}))
     client = TestClient(create_v1_app(store, tmp_path, lambda: []))
     now = client.get(f"/anchors/{nodes['sec_2'].id}").json()
     assert "unapplied_changes" not in now
@@ -126,7 +128,7 @@ def test_reach_both_ways_insertions_and_uncertain_dates(store, tmp_path):
 
 def test_every_change_is_listed_newest_first_with_each_text(store, tmp_path):
     _, version, nodes = publish_act(store, UNITS, effective_from=date(2023, 6, 12))
-    first = change("substituted", in_texts={version.content_hash: "no"})
+    first = change("substituted", in_texts={version.id: "no"})
     second = change("repealed", locators=("sec_3",), date_from="2025-01-01")
     record(store, first, second)
     client = TestClient(create_v1_app(store, tmp_path, lambda: []))
@@ -162,7 +164,7 @@ def test_a_claim_quoting_a_qualified_passage_gets_an_oa_receipt_2(store, effect)
     _, version, nodes = publish_act(store, UNITS, effective_from=date(2023, 6, 12))
     commenced(store)
     scope = {"locators": (), "inserted": ["s. 2A"], "insert_after": "sec_2"} if effect == "inserted" else {}
-    record(store, change(effect, in_texts={version.content_hash: "no"}, **scope))
+    record(store, change(effect, in_texts={version.id: "no"}, **scope))
     pem = ec.generate_private_key(ec.SECP256R1()).private_bytes(
         serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
     )
@@ -202,8 +204,8 @@ def test_the_raw_text_and_structure_say_how_many_changes_they_do_not_include(sto
     _, version, _ = publish_act(store, UNITS, effective_from=date(2023, 6, 12))
     client = TestClient(create_v1_app(store, tmp_path, lambda: []))
     assert "X-Unapplied-Changes" not in client.get(f"/versions/{version.id}/text").headers
-    record(store, change("substituted", in_texts={version.content_hash: "no"}),
-           change("repealed", locators=("sec_3",), in_texts={version.content_hash: "yes"}))  # fmt: skip
+    record(store, change("substituted", in_texts={version.id: "no"}),
+           change("repealed", locators=("sec_3",), in_texts={version.id: "yes"}))  # fmt: skip
     assert client.get(f"/versions/{version.id}/text").headers["X-Unapplied-Changes"] == "1"
     assert client.get(f"/versions/{version.id}/structure").headers["X-Unapplied-Changes"] == "1"
 
@@ -215,7 +217,7 @@ def test_dated_provision_reader_matches_api_and_never_falls_back(store, tmp_path
     assert site_module.DATED_PASSAGES is False  # off until the dated-wording decision
     _, version, nodes = publish_act(store, UNITS, effective_from=date(2023, 6, 12))
     commenced(store)
-    record(store, change("substituted", in_texts={version.content_hash: "yes"}))
+    record(store, change("substituted", in_texts={version.id: "yes"}))
     client = TestClient(create_v1_app(store, tmp_path, lambda: []))
     site = TestClient(create_site_app(store, tmp_path))
     p = f"/sources/{WORK}/passage"
@@ -280,7 +282,7 @@ def test_history_source_pins_agree_across_all_three_dates(store, tmp_path, langu
             "substituted",
             locators=("sec_3",),
             date_from="2025-07-01",
-            in_texts={edition.content_hash: "no"},
+            in_texts={edition.id: "no"},
             asserting_citation="Amendment A",
         ),
     )
@@ -351,7 +353,7 @@ def test_site_counts_the_omitted_change_beyond_the_first_page(store, tmp_path):
     from api.site import create_site_app
 
     _, version, _ = publish_act(store, UNITS)
-    included = {version.content_hash: "yes"}
+    included = {version.id: "yes"}
     record(
         store,
         change("repealed", date_from="2023-10-01"),
@@ -365,14 +367,20 @@ def test_site_counts_the_omitted_change_beyond_the_first_page(store, tmp_path):
     ]
 
 
-def test_hash_only_decision_does_not_cross_editions(store, tmp_path):
+def test_an_answer_kept_only_by_hash_is_not_checked_and_an_answer_never_crosses_editions(store, tmp_path):
+    """S1 Q04.2: a hash names no edition, even while it is unique, so an answer kept by hash counts as not
+    checked; an answer for one version is never read for a twin with the same words."""
     from api.store import tables
 
     _, version, nodes = publish_act(store, UNITS)
-    record(store, change("substituted", in_texts={version.content_hash: "yes"}))
+    by_hash = change("substituted", in_texts={version.content_hash: "yes"})
+    record(store, by_hash)
     client = TestClient(create_v1_app(store, tmp_path, lambda: []))
     path = f"/anchors/{nodes['sec_2'].id}"
-    assert not client.get(path).json().get("unapplied_changes")
+    [warning] = client.get(path).json()["unapplied_changes"]
+    assert warning["in_this_text"] == "unknown"
+    record(store, by_hash, change("substituted", in_texts={version.id: "yes"}))
+    assert len(client.get(path).json()["unapplied_changes"]) == 1  # the hash-keyed one only
     other = version.model_copy(update={"id": "ver_" + "a" * 32})
     with store.engine.begin() as conn:
         conn.execute(
@@ -382,5 +390,5 @@ def test_hash_only_decision_does_not_cross_editions(store, tmp_path):
                 id=other.id, source_id=WORK, language=other.language, payload=other.model_dump(mode="json")
             )
         )
-    [warning] = client.get(path).json()["unapplied_changes"]
-    assert warning["in_this_text"] == "unknown"
+    assert client.get(f"/versions/{version.id}/text").headers.get("x-unapplied-changes") == "1"
+    assert client.get(f"/versions/{other.id}/text").headers.get("x-unapplied-changes") == "2"

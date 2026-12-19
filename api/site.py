@@ -703,7 +703,7 @@ def create_site_app(
                     "version_id": edition.version_id,
                     "language": edition.language,
                     "content_hash": edition.content_hash,
-                    "not_in_text": service.changes_not_in(page.source_id, edition.content_hash),
+                    "not_in_text": service.changes_not_in(page.source_id, edition.version_id),
                 }
                 for edition in (page.items[0].texts if page.items else ())
             ]

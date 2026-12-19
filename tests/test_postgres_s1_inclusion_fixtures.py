@@ -1,10 +1,9 @@
-"""Read-side regression guard for Q04.2 (AR05, D4-01): shared-hash answers count as unknown.
+"""Read-side guard for Q04.2 (AR05, D4-01): an answer kept by hash counts as unknown for every edition.
 
-Two published editions share identical bytes. A legacy answer keyed only by that hash cannot say
-which edition was reviewed, so every reader must count it as unknown for both, never as a yes
-borrowed from the twin. The catalogue does this today (retrieval/qualifications.py drops hashes
-held by more than one version). S1 changes the writer; these tests keep the readers honest while
-it does, and they must still pass after S1 migrates unattributed answers to unknown.
+Two published editions share identical bytes. A legacy answer keyed only by that hash cannot say which
+edition was reviewed, so every reader must count it as unknown for both, never as a yes borrowed from the
+twin. Readers now look answers up by version id (S1), so a hash key is never read; the shared-hash guard in
+retrieval/qualifications.py stays as a second line. These rows are what an older public checkpoint holds.
 """
 
 import pytest

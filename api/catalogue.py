@@ -538,7 +538,7 @@ class LegacyCatalogue:
                     conditions=c.conditions,
                     texts=tuple(
                         ChangeInText(version_id=v.id, language=v.language, content_hash=v.content_hash,
-                                     in_this_text=(c.in_texts or {}).get(v.content_hash, "unknown"))
+                                     in_this_text=(c.in_texts or {}).get(v.id, "unknown"))
                         for v in versions
                     ),
                     evidence_url=c.evidence_url, note=c.note, supersedes=c.supersedes,
@@ -551,12 +551,13 @@ class LegacyCatalogue:
             next_cursor=_cursor(start + limit, "changes") if more else None,
         )  # fmt: skip
 
-    def changes_not_in(self, source_id: str, content_hash: str) -> int:
-        """How many reviewed later changes (not corrected since) a text is not recorded as including."""
+    def changes_not_in(self, source_id: str, version_id: str) -> int:
+        """How many reviewed later changes (not corrected since) a text (a version) is not recorded as
+        including. An answer is for one version, never for its hash (S1 Q04.2)."""
         changes = self._changes_reader().of(source_id)
         later = {c.supersedes for c in changes if c.supersedes}
         return sum(
-            1 for c in changes if c.event_id not in later and (c.in_texts or {}).get(content_hash) != "yes"
+            1 for c in changes if c.event_id not in later and (c.in_texts or {}).get(version_id) != "yes"
         )
 
     def _changes_summary(self, source, rights):
@@ -568,7 +569,7 @@ class LegacyCatalogue:
             return None
         versions = list(self._approved(source, rights))
         nodes = self._ordered_nodes(versions[0]) if versions else []
-        found = summary(changes, [v.content_hash for v in versions], labeller(nodes, source.document_type))
+        found = summary(changes, [v.id for v in versions], labeller(nodes, source.document_type))
         return ChangesSummary(**found) if found else None
 
     def _access(self, access, jurisdiction):
@@ -1487,7 +1488,7 @@ class LegacyCatalogue:
         changes = self._changes_reader().of(source.id)
         if not changes:
             return None
-        return unapplied(changes, locator, (), (), None, self.now.date(), version.content_hash)[1] or None
+        return unapplied(changes, locator, (), (), None, self.now.date(), version.id)[1] or None
 
     def search_text(
         self,

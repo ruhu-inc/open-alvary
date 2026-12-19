@@ -1218,6 +1218,9 @@ class Collection:
     def legal_event_revisions(self):
         return []
 
+    def inclusion_decisions(self, event_ids=None):
+        return list(getattr(self, "decisions", ()))
+
     def latest_statuses(self, works):
         return {d["work"]: {"checked": d["status"]} for d in self.docs.values() if d.get("status")}
 

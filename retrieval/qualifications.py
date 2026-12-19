@@ -11,9 +11,9 @@ surfaces call ``unapplied``, so they cannot disagree.
 - Which changes reach a read (9.2): a change to the whole law, to the part read, to a part holding it, or to
   a part inside it (a change to s. 5(2) qualifies a read of s. 5 and of the Part holding it). An insertion
   reaches the provision it follows and what holds that.
-- Whether the text includes it (9.3): the reviewer's answer for this text (its content hash): "yes" leaves
-  the read unqualified, "no" and "partly" qualify it, and no answer for this text means it may not include
-  the change. A text that includes a change dated after the date asked is told so: historical reads never
+- Whether the text includes it (9.3): the reviewed answer for this text (its version id; S1 Q04.2): "yes"
+  leaves the read unqualified, "no" and "partly" qualify it, and no answer for this version means it may not
+  include the change. An answer kept only by content hash names no edition and counts as none. A text that includes a change dated after the date asked is told so: historical reads never
   get later words silently.
 - When (4.2): in effect on the date asked (today without one), prospective (certainly later) or uncertain
   (no certain date, or a condition).
@@ -137,11 +137,11 @@ def unapplied(
     outer: Iterable[str],
     as_of: date | None,
     today: date,
-    text_sha256: str,
+    version_id: str,
     label: Callable[[str], str] = lambda locator: locator,
     anchor_of: Callable[[str, str], str | None] = lambda work, locator: None,
 ) -> tuple[list[dict], int]:
-    """The changes a read of ``locator`` in the text ``text_sha256`` is qualified with, newest first, at
+    """The changes a read of ``locator`` in the text ``version_id`` is qualified with, newest first, at
     most MAX_ENTRIES, and how many there are in all. ``label``: a locator as it is cited ("s. 5(2)");
     ``anchor_of``: the anchor of the amending provision, where it is public."""
     inner, outer = list(inner), list(outer)
@@ -152,7 +152,7 @@ def unapplied(
         if change.event_id in superseded or not reaches(change, locator, inner, outer):
             continue
         when = timing(change, at)
-        answer = (change.in_texts or {}).get(text_sha256, "unknown")
+        answer = (change.in_texts or {}).get(version_id, "unknown")
         if answer == "yes":
             if as_of is None or when != "prospective":
                 continue  # the words served include it
@@ -187,7 +187,7 @@ def unapplied(
 
 
 def summary(
-    changes: list[Change], text_sha256s: Iterable[str], label: Callable[[str], str], limit=50
+    changes: list[Change], version_ids: Iterable[str], label: Callable[[str], str], limit=50
 ) -> dict | None:
     """What a record's reader should know before reading any part (4.2, get_source): how many reviewed
     changes there are, the parts they touch (up to ``limit``, then how many more), and how many no public
@@ -196,12 +196,12 @@ def summary(
     live = [c for c in changes if c.event_id not in superseded]
     if not live:
         return None
-    hashes = list(text_sha256s)
+    ids = list(version_ids)
     parts = list(dict.fromkeys(
         label(c.insert_after) if c.effect == "inserted" else ("whole" if c.scope == "whole" else label(x))
         for c in live for x in (c.locators or ("",)))
     )  # fmt: skip
-    missing = sum(1 for c in live if not any((c.in_texts or {}).get(h) == "yes" for h in hashes))
+    missing = sum(1 for c in live if not any((c.in_texts or {}).get(v) == "yes" for v in ids))
     return {
         "total": len(live),
         "affected": parts[:limit],
@@ -329,7 +329,7 @@ class Qualifier:
             return {}
         outer = containing(nodes, [locator]).get(locator, frozenset())
         entries, total = unapplied(
-            changes, locator, inner, outer, as_of, self.today, version.content_hash,
+            changes, locator, inner, outer, as_of, self.today, version.id,
             labeller(nodes, source.document_type), self.anchor_of,
         )  # fmt: skip
         if not total:
@@ -343,4 +343,4 @@ class Qualifier:
         changes = self.changes.of(source.id)
         if not changes:
             return None
-        return summary(changes, [v.content_hash for v in versions], labeller(nodes, source.document_type))
+        return summary(changes, [v.id for v in versions], labeller(nodes, source.document_type))

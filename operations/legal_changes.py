@@ -8,6 +8,11 @@ Each event the workbench holds as reviewed is published as it stands:
 - and, when it records what a later law does to the words of the law (its "change"), as a change
   (corpus.legal_change): what every read of an affected provision is qualified with.
 
+Whether a published text includes a change (``in_texts``) is keyed by version id: the workbench keeps
+the answer per edition (workbench.inclusion), and the caller gives each event's reviewed answers for the
+versions publishing served for that edition (``answers``). A text's hash never names the edition, so an
+answer kept only by hash, as before 19 December 2026, is not published: it reads as not checked.
+
 Works are named by their published ids (operations.publish's aliases). A work that is not public waits
 for its record. A work whose names a reviewer withheld, or that a privacy review holds, publishes no
 event and no change, and loses those it had. An event that no longer fits the published text (its
@@ -43,8 +48,11 @@ def _day(value) -> date | None:
     return value if isinstance(value, date) else date.fromisoformat(str(value))
 
 
-def change_row(event_id: str, head: dict, event: dict, reviewer: str, amending_public: bool) -> dict:
-    """The corpus.legal_change row for a reviewed event with a change (its fields already aliased)."""
+def change_row(
+    event_id: str, head: dict, event: dict, reviewer: str, amending_public: bool, in_texts: dict | None = None
+) -> dict:
+    """The corpus.legal_change row for a reviewed event with a change (its fields already aliased);
+    ``in_texts``: its answers by version id."""
     change = event["change"]
     evidence = event.get("evidence") or {}
     amending = event.get("asserting_work")
@@ -65,7 +73,7 @@ def change_row(event_id: str, head: dict, event: dict, reviewer: str, amending_p
         "date_to": _day(event.get("date_to")),
         "precision": event.get("precision") or ("day" if event.get("date_from") else "unknown"),
         "conditions": event.get("conditions"),
-        "in_texts": dict(change.get("in_texts") or {}),
+        "in_texts": dict(in_texts or {}),
         "evidence_url": evidence.get("url"),
         "evidence_quote": evidence.get("quote"),
         "note": change.get("note"),
@@ -113,10 +121,12 @@ def publish(
     *,
     dry_run: bool = False,
     connection=None,
+    answers: dict[str, dict[str, str]] | None = None,
 ) -> dict:
     """Publish the reviewed events and their changes. ``heads``: each reviewed event's latest revision
     (``reviewed``); ``names``: reviewers' names by email; ``aliases``: workbench work id → published id;
-    ``held``: published work ids that publish no events or changes (withheld names, privacy holds)."""
+    ``held``: published work ids that publish no events or changes (withheld names, privacy holds);
+    ``answers``: each event's reviewed "in this text?" answers by version id (workbench.inclusion)."""
     from changes.record import current
 
     if connection is None and not dry_run and heads:
@@ -184,8 +194,9 @@ def publish(
             continue
         if effect:
             published_rows[event_id] = change_row(
-                event_id, head, event, reviewer, event.get("asserting_work") in public
-            )
+                event_id, head, event, reviewer, event.get("asserting_work") in public,
+                (answers or {}).get(event_id),
+            )  # fmt: skip
         eligible.append((event_id, head, event, reviewer, effect, work))
     # The changes first, so the change log's announcement of each event can name the amending law by its
     # citation (changes.record); then the events, one by one: a change whose event is refused is taken down.

@@ -796,6 +796,49 @@ def test_protected_legal_changes_and_text_commit_together(authorities, tmp_path,
     assert len(log.history()) == 2
 
 
+@pytest.mark.parametrize(
+    "case",
+    ["reviewed", "proposed", "other_words", "edited_since", "batch_copy", "two_documents_disagree"],
+)
+def test_an_edition_answer_is_published_for_the_version_it_served_and_nothing_else(
+    authorities, tmp_path, both_decisions, case
+):
+    """S1 Q04.2: a reviewed answer for a document is published for the versions that document served,
+    by version id, while its words and the event's legal content are as answered; a hash-keyed answer left
+    in the event (as saved before) is never published."""
+    from test_postgres_legal_changes import head, rows
+
+    from workbench.inclusion import legal_digest
+
+    store, log = authorities
+    collection = Collection(tmp_path)
+    collection.add("rw-doc", "rw-law")
+    key, item = head("repealed", work="rw-law", locators=())  # its event holds a legacy hash answer
+    item["event_id"] = key
+    collection.legal_event_revisions = lambda: [item]
+    words = collection.docs["rw-doc"]["bound"].text_sha256
+
+    def decision(document, answer="yes", **more):
+        return {"event_id": key, "document_id": document, "revision": 1, "work": "rw-law", "language": "en",
+                "text_sha256": words, "content_digest": legal_digest(item["event"]), "answer": answer,
+                "origin": "direct", "status": "reviewed", "author": "rev@example.org", **more}  # fmt: skip
+
+    collection.decisions = {
+        "reviewed": [decision("rw-doc")],
+        "proposed": [decision("rw-doc", status="proposed")],
+        "other_words": [decision("rw-doc", text_sha256="f" * 64)],
+        "edited_since": [decision("rw-doc", content_digest="0" * 64)],
+        "batch_copy": [decision("rw-doc", origin="batch_copy", status="proposed")],
+        "two_documents_disagree": [decision("rw-doc"), decision("rw-doc-2", answer="no")],
+    }[case]
+    if case == "two_documents_disagree":
+        collection.add("rw-doc-2", "rw-law")  # the same words: the same version as rw-doc
+    collection.run(store, activation_log=log)
+    [version] = [v for v in store.load().versions if v.source_id == "rw-law"]
+    expected = {version.id: "yes"} if case == "reviewed" else {}
+    assert rows(store)[key].in_texts == expected
+
+
 def test_unreadable_events_stop_new_text_and_never_stop_revocation(authorities, tmp_path, both_decisions):
     store, log = authorities
     collection = Collection(tmp_path)

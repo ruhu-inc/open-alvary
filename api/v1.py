@@ -453,7 +453,7 @@ def create_v1_app(
 
     def unapplied_header(response: Response, service: LegacyCatalogue, source, version) -> Response:
         """X-Unapplied-Changes: how many reviewed later changes this text does not include (Phase 2B)."""
-        count = service.changes_not_in(source.id, version.content_hash)
+        count = service.changes_not_in(source.id, version.id)
         if count:
             response.headers["X-Unapplied-Changes"] = str(count)
         return response
