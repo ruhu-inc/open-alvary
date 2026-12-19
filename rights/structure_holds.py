@@ -1,10 +1,12 @@
 """Version-specific structural denials, independent of the signed text.
 
 Use a separately protected PostgreSQL primary across all processes, pinned by
-ALVARY_STRUCTURE_HOLDS_AUTHORITY (outside the authority's rollback domain) and
-optionally anchored by an external continuity witness file
-(ALVARY_STRUCTURE_HOLDS_CONTINUITY_FILE). The file backend is only for isolated
-local rehearsals. Both keep append-only event history.
+ALVARY_STRUCTURE_HOLDS_AUTHORITY (outside the authority's rollback domain).
+A bare UUID names the authority but is not continuity evidence. Serving also
+needs an external continuity witness (ALVARY_STRUCTURE_HOLDS_CONTINUITY_FILE),
+which every hold advances, or outside persistent mode a '<uuid>@<seq>:<chain>'
+floor. The file backend is only for isolated local rehearsals. Both keep
+append-only event history.
 """
 
 import atexit
@@ -166,9 +168,27 @@ def _read_continuity_witness() -> dict | None:
     return data
 
 
-def _write_continuity_witness(path: Path, authority_id: str, seq: int, event_id: str, chain: str) -> None:
+def _write_continuity_witness(
+    path: Path, authority_id: str, seq: int, event_id: str, chain: str, *, advance_only: bool = False
+) -> None:
     if not path.is_absolute() or path.is_symlink():
         raise ValueError("Invalid structural continuity witness path")
+    if advance_only:
+        import fcntl
+
+        # Writers commit under the database lock but write the witness after commit.
+        # Never let a slower writer move the witness back over a newer hold.
+        with path.with_name(path.name + ".lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            if path.exists():
+                current = json.loads(path.read_bytes().decode("utf-8"))
+                if (
+                    current.get("authority_id") == str(UUID(authority_id))
+                    and int(current.get("seq", 0)) >= seq
+                ):
+                    return
+            _write_continuity_witness(path, authority_id, seq, event_id, chain)
+        return
     payload = json.dumps(
         {
             "authority_id": str(UUID(authority_id)),
@@ -204,6 +224,8 @@ def install(
 
     Returns the immutable authority UUID, which operators must pin outside the
     structural database's rollback domain via ALVARY_STRUCTURE_HOLDS_AUTHORITY.
+    The pin alone is not continuity evidence: also run bootstrap_continuity once
+    and set ALVARY_STRUCTURE_HOLDS_CONTINUITY_FILE on every process.
     """
     if engine.dialect.name != "postgresql":
         raise ValueError("PostgreSQL required")
@@ -408,6 +430,15 @@ def _verify_continuity(db) -> tuple[str, int, str, str]:
         if head_seq > min_seq:
             _verify_checkpoint(db, min_seq, None, min_chain)
     witness = _read_continuity_witness()
+    # A bare authority UUID only names the store. It cannot tell a reconciled empty
+    # install from an empty copy that lost its denials, so it is never evidence.
+    # Persistent serving needs the external witness, which advances with every hold.
+    # Elsewhere a pinned sequence and chain floor proves its own prefix.
+    if os.getenv("ALVARY_RUNTIME_MODE") == "persistent":
+        if witness is None:
+            raise ValueError("Persistent structural serving requires the external continuity witness")
+    elif witness is None and not (min_seq > 0 and min_chain):
+        raise ValueError("Structural continuity evidence required: a seq:chain floor or continuity witness")
     if witness is not None:
         if witness["authority_id"] != authority_id:
             raise ValueError("External continuity witness belongs to another structural authority")
@@ -579,7 +610,7 @@ def _update(document, change):
                 _SEEN_WATERMARKS[new_head[0]] = (new_head[1], new_head[2], new_head[3])
             witness_raw = os.environ.get(CONTINUITY_FILE)
             if witness_raw is not None:
-                _write_continuity_witness(Path(witness_raw), *new_head)
+                _write_continuity_witness(Path(witness_raw), *new_head, advance_only=True)
         return
     import fcntl
 

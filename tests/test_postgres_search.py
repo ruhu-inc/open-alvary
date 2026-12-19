@@ -1229,7 +1229,7 @@ def test_pending_quotation_cannot_be_reintroduced_by_existing_index(store, clien
         assert good in answer(route, "publication of accounts")
 
 
-def test_shared_structure_authority_serializes_review_and_survives_restart(pg_engine, monkeypatch):
+def test_shared_structure_authority_serializes_review_and_survives_restart(pg_engine, tmp_path, monkeypatch):
     import subprocess
     import sys
     from concurrent.futures import ThreadPoolExecutor
@@ -1242,6 +1242,10 @@ def test_shared_structure_authority_serializes_review_and_survives_restart(pg_en
     authority = h.install(pg_engine)
     monkeypatch.setenv(h.DATABASE, connection_url(pg_engine))
     monkeypatch.setenv(h.AUTHORITY, str(authority))
+    # A bare UUID names the authority. The witness is the continuity evidence.
+    witness = tmp_path / "structure-witness.json"
+    h.bootstrap_continuity(pg_engine, witness)
+    monkeypatch.setenv(h.CONTINUITY_FILE, str(witness))
     key = h.assertion(h.scope(WORK, "en", "same", "edition"), "section", "s", 3, 5)
 
     def deny(command):
@@ -1407,7 +1411,134 @@ def test_structure_authority_continuity_empty_replacement_stale_restore_and_leas
             db.exec_driver_sql(f"DROP ROLE {writer}")
 
 
-def test_structure_holds_bounded_pool_and_projection_reuse(pg_engine, monkeypatch):
+def test_same_uuid_empty_authority_with_bare_pin_fails_closed_in_a_fresh_process(
+    pg_engine, tmp_path, monkeypatch
+):
+    """kiro-8C7-03 / kiro-835: an empty database installed with the SAME authority UUID after a
+    hold must never read as "no denials", whether the pin is bare, '@0', or a stale floor."""
+    import subprocess
+    import sys
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from postgres_support import database, validated_test_url
+    from starlette.testclient import TestClient
+    from test_postgres_activation import connection_url
+
+    from api.structure_guard import StructureGuard
+    from rights import structure_holds as h
+
+    h.reset_pools(clear_watermarks=True)
+    monkeypatch.delenv("ALVARY_RUNTIME_MODE", raising=False)
+    authority = h.install(pg_engine)
+    witness = tmp_path / "structure-witness.json"
+    h.bootstrap_continuity(pg_engine, witness)
+    key = h.assertion(h.scope(WORK, "en", "same", "edition-uuid"), "section", "s9", 3, 5)
+
+    sibling = SimpleNamespace(source_id=WORK, language="en", content_hash="same", id="edition-sibling")
+
+    async def body(scope, receive, send):
+        # A reader page: words always, sibling structure only under verified current holds.
+        shown = b"words" if h.applies(h.projection_snapshot(), sibling) else b"words+structure"
+        await send(
+            {"type": "http.response.start", "status": 200, "headers": [(b"content-type", b"text/plain")]}
+        )
+        await send({"type": "http.response.body", "body": shown})
+
+    def fresh_snapshot():
+        # A genuinely fresh process: no in-memory watermark from this test.
+        out = subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                "-c",
+                "from rights.structure_holds import snapshot;print(repr(snapshot()))",
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return out.stdout.strip()
+
+    try:
+        monkeypatch.setenv(h.DATABASE, connection_url(pg_engine))
+        monkeypatch.setenv(h.AUTHORITY, str(authority))
+        monkeypatch.setenv(h.CONTINUITY_FILE, str(witness))
+        h.record({key: "s9"}, command="uuid-1", document=WORK, version="edition-uuid", actor="ed", reason="q")
+        assert h.snapshot() == {key}
+        assert json.loads(witness.read_text())["seq"] == 1  # every hold advances the witness
+
+        with database(validated_test_url(), "test_sh_same_uuid_" + uuid4().hex[:12]) as (empty, _):
+            h.install(empty, authority=authority)  # same UUID, events lost
+            monkeypatch.setenv(h.DATABASE, connection_url(empty))
+            h.reset_pools(clear_watermarks=True)
+
+            # Negative control on 835a2f0e returned frozenset() here.
+            monkeypatch.delenv(h.CONTINUITY_FILE)
+            for pin in (str(authority), f"{authority}@0", f"{authority}@0:"):
+                monkeypatch.setenv(h.AUTHORITY, pin)
+                assert h.snapshot() is None, pin
+                assert fresh_snapshot() == "None", pin
+
+            # The witness records the lost hold, so the copy is behind it.
+            monkeypatch.setenv(h.AUTHORITY, str(authority))
+            monkeypatch.setenv(h.CONTINUITY_FILE, str(witness))
+            assert h.snapshot() is None
+            assert fresh_snapshot() == "None"
+
+            # Reader endpoint: structure is withheld, the permitted words stay.
+            response = TestClient(StructureGuard(body)).get("/")
+            assert response.status_code == 200 and response.content == b"words"
+            h.reset_pools()
+
+        # Positive control: the real authority with its witness still serves its one hold.
+        monkeypatch.setenv(h.DATABASE, connection_url(pg_engine))
+        h.reset_pools(clear_watermarks=True)
+        assert h.snapshot() == {key}
+        assert fresh_snapshot() == repr(frozenset({key}))
+        assert TestClient(StructureGuard(body)).get("/").content == b"words+structure"
+
+        # A genuinely new empty install with its own bootstrapped witness may serve empty.
+        with database(validated_test_url(), "test_sh_new_" + uuid4().hex[:12]) as (fresh, _):
+            new_authority = h.install(fresh)
+            new_witness = tmp_path / "new-witness.json"
+            h.bootstrap_continuity(fresh, new_witness)
+            monkeypatch.setenv(h.DATABASE, connection_url(fresh))
+            monkeypatch.setenv(h.AUTHORITY, str(new_authority))
+            monkeypatch.setenv(h.CONTINUITY_FILE, str(new_witness))
+            assert h.snapshot() == frozenset()
+            h.reset_pools()
+
+        # Persistent serving requires the witness even with a seq:chain floor.
+        monkeypatch.setenv(h.DATABASE, connection_url(pg_engine))
+        floor = h.authority_pin(pg_engine)
+        monkeypatch.setenv(h.AUTHORITY, floor)
+        monkeypatch.delenv(h.CONTINUITY_FILE)
+        h.reset_pools(clear_watermarks=True)
+        assert h.snapshot() == {key}  # outside persistent mode the floor proves its prefix
+        monkeypatch.setenv("ALVARY_RUNTIME_MODE", "persistent")
+        assert h.snapshot() is None
+        monkeypatch.setenv(h.CONTINUITY_FILE, str(witness))
+        assert h.snapshot() == {key}
+    finally:
+        h.reset_pools(clear_watermarks=True)
+
+
+def test_continuity_witness_never_moves_back_over_a_newer_hold(tmp_path):
+    from uuid import uuid4
+
+    from rights import structure_holds as h
+
+    path = tmp_path / "witness.json"
+    authority = str(uuid4())
+    h._write_continuity_witness(path, authority, 6, "e6", "b" * 64, advance_only=True)
+    h._write_continuity_witness(path, authority, 5, "e5", "a" * 64, advance_only=True)  # slower writer
+    assert json.loads(path.read_text())["seq"] == 6
+    h._write_continuity_witness(path, authority, 7, "e7", "c" * 64, advance_only=True)
+    assert json.loads(path.read_text())["seq"] == 7
+
+
+def test_structure_holds_bounded_pool_and_projection_reuse(pg_engine, tmp_path, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
 
     from test_postgres_activation import connection_url
@@ -1418,6 +1549,10 @@ def test_structure_holds_bounded_pool_and_projection_reuse(pg_engine, monkeypatc
     authority = h.install(pg_engine)
     monkeypatch.setenv(h.DATABASE, connection_url(pg_engine))
     monkeypatch.setenv(h.AUTHORITY, str(authority))
+    # A bare UUID names the authority. The witness is the continuity evidence.
+    witness = tmp_path / "structure-witness.json"
+    h.bootstrap_continuity(pg_engine, witness)
+    monkeypatch.setenv(h.CONTINUITY_FILE, str(witness))
     monkeypatch.setenv("ALVARY_STRUCTURE_HOLDS_POOL_SIZE", "2")
     monkeypatch.setenv("ALVARY_STRUCTURE_HOLDS_MAX_OVERFLOW", "2")
 
