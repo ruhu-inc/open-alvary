@@ -76,7 +76,7 @@ from sqlalchemy import text as sql_text
 from api import reader
 from api.catalogue import NAME_WITHHELD
 from api.search import normalize_citation
-from api.store import Store, engine_for
+from api.store import MERGED_REFUSED, Store, engine_for
 from ingestion import settings
 from operations import record_page
 from rights.policy import PRIVACY_CLEARED
@@ -887,6 +887,14 @@ def privacy_holds(store) -> set[str]:
         return set(conn.scalars(sql_text(f"SELECT work_id FROM {table}")))
 
 
+def merged_identities(store) -> set[str]:
+    """Every ID merged into another record (api.store.merged_ids): none published again on its own."""
+    from api.store import merged_ids
+
+    with store.engine.connect() as conn:
+        return merged_ids(conn)
+
+
 def publish_records(
     store,
     jurisdiction: str,
@@ -903,6 +911,7 @@ def publish_records(
     by_id = {name: {m.id: m for m in getattr(corpus, name)} for name in Corpus.model_fields}
     report = {"published": [], "updated": [], "taken_down": [], "skipped": {}}
     held: frozenset[str] = frozenset(privacy_holds(store))
+    merged = merged_identities(store)
     if jurisdiction not in by_id["jurisdictions"]:
         # From the project's jurisdiction profile; a regional body carries no country code (DAT-02).
         languages = {code for item in approved for code in (e.language for e in item.record.expressions)}
@@ -914,6 +923,10 @@ def publish_records(
             report["skipped"][item.work] = (
                 "an operator held it back for a confidential reason: only they lift it"
             )
+            continue
+        if item.work in merged:
+            # Refused at planning, before any change; api.store refuses it again under the write lock.
+            report["skipped"][item.work] = MERGED_REFUSED
             continue
         try:
             entry = catalogue_entries(item, decision)
@@ -978,19 +991,8 @@ def publish_records(
     report["taken_down"] = _take_down_records(
         corpus, waiting - set(report["published"]) - set(report["updated"])
     )
-    # A merge undone: a work published again under its own ID leaves the former_ids of the work it had
-    # gone into, in the same write (DAT-01, D2 2026-12-06).
-    back = {item.work for item in approved} - set(report["skipped"])
-    report["unmerged"] = []
-    for source in list(corpus.sources):
-        returning = set(source.former_ids) & back
-        if returning:
-            _put(
-                corpus,
-                "sources",
-                source.model_copy(update={"former_ids": sorted(set(source.former_ids) - returning)}),
-            )
-            report["unmerged"] += sorted(returning)
+    # A merge is not undone under the v1 change feed (AR09; D2 as amended, 19 December 2026): a merged ID
+    # approved again was refused above, before anything changed, and the kept record's former_ids stay.
     if not dry_run:
         store.save(corpus, confidential=confidential)
     return report
@@ -2119,7 +2121,12 @@ def publish_texts(store, jurisdiction: str, texts: Texts, decision: dict, dry_ru
     report = {"published": [], "unchanged": [], "skipped": dict(texts.skipped), "files_disagree": {}}
     named = set()  # works whose note must say a text is back or new
     approved = []
+    merged = merged_identities(store)
     for item in texts.approved:
+        if item.work in merged:
+            # AR09: nothing of a merged ID approved again is written, its rights included.
+            report["skipped"][item.document_id] = MERGED_REFUSED
+            continue
         if item.document_type not in decision["document_types"]:
             report["skipped"][item.document_id] = f"the text decision does not cover {item.document_type}s"
             continue

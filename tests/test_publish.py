@@ -1898,11 +1898,41 @@ def test_a_document_merged_into_another_comes_down_with_the_kept_record_naming_i
     # The next run publishes the kept record again: what was merged into it stays.
     collection.run(store)
     assert former_ids(store, "rw-a") == copies
-    # A merge undone: the copy is its own document again, and leaves the kept record's former_ids.
+    # Approved again as its own document, a merged ID is refused (AR09; D2 as amended by the owner,
+    # 19 December 2026, replacing the 6 December reversal): the v1 feed told its subscribers it was merged
+    # and has no event to undo that. Nothing changes, twice over.
     collection.add("rw-a-r0", "rw-a-r0", words="Copy 0.", raw="0" * 64)
     collection.docs["rw-a"]["merged_ids"] = copies[1:]
+    before = snapshot(store)
+    for _ in range(2):
+        found = collection.run(store)
+        assert public_records(store) == ["rw-a"] and former_ids(store, "rw-a") == copies
+        assert snapshot(store) == before
+    assert "merged into another record" in collection.statuses()["rw-a-r0"]["reason"], found
+
+
+def test_no_catalogue_write_makes_a_merged_id_public_again(both_decisions, store, tmp_path):
+    """AR09: a write that skipped the run's planning check is refused under the write lock; nothing is
+    written. Rows another run changed since are refused anyway (api.store.Conflict)."""
+    from api.store import MergedRefused
+
+    collection = Collection(tmp_path)
+    collection.add("rw-a", "rw-a")
+    collection.add("rw-x", "rw-x", words="A copy.", raw="5" * 64)
     collection.run(store)
-    assert "rw-a-r0" in public_records(store) and former_ids(store, "rw-a") == copies[1:]
+    del collection.docs["rw-x"]
+    collection.docs["rw-a"]["merged_ids"] = ["rw-x"]
+    collection.run(store)
+    assert former_ids(store, "rw-a") == ["rw-x"] and public_records(store) == ["rw-a"]
+    before = snapshot(store)
+    for unmerge in (False, True):
+        corpus = store.load()
+        next(r for r in corpus.rights if r.source_id == "rw-x").metadata_public = True
+        if unmerge:  # the 6 December reversal, written in one save
+            next(s for s in corpus.sources if s.id == "rw-a").former_ids = []
+        with pytest.raises(MergedRefused):
+            store.save(corpus)
+        assert snapshot(store) == before
 
 
 def test_a_merge_into_a_record_that_is_not_public_is_an_ordinary_take_down(both_decisions, store, tmp_path):

@@ -343,6 +343,9 @@ PUBLISH = Login(
         "corpus": {
             **_reading(RECORDED_FACTS),
             "privacy_hold": READ,
+            # Each ID merged into another record, kept for good (migration 0073, AR09): added by the
+            # catalogue write that names the merge, read to refuse publishing a merged ID again.
+            "merged_identity": "SELECT, INSERT",
             "legal_event": "SELECT, INSERT, UPDATE (review_state)",
             "currentness_profile": "SELECT, INSERT, UPDATE",
             # Kept equal to the reviewed changes each run (operations.legal_changes): a change no longer

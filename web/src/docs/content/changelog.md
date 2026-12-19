@@ -7,6 +7,8 @@ Changes that affect how you use the API and the MCP server, newest first. New fi
 
 ## DATE TO BE SET AT RELEASE
 
+- A merge is final. A record merged into another is no longer published again as its own record, even if it is approved again, and the kept record's `former_ids` stay as they are. The change feed has no event that would undo a merge, so a merge you were told of stays true. The response format is unchanged: no field, value or route was added, renamed or removed. See [When a text is published or withdrawn](/docs/changes#when-a-text-is-published-or-withdrawn).
+
 - Passage cursors last 15 minutes and belong to one query, scope, page size, interface and catalogue snapshot. Restart the search if a cursor expires or the index changes.
 - An unavailable citation check returns HTTP 503 (MCP error 10004). An ambiguous correspondence for a readable pin requires a new check of the source. For a retired pin, a newer edition can be identified without a successor part. The passage lookup accepts `as_of` for checking the selected source.
 

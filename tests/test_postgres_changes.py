@@ -1867,6 +1867,73 @@ def test_a_merge_points_nowhere_once_its_kept_record_or_itself_is_withdrawn_in_c
         assert "merged_into" not in event["withdrawal"] and event["work"] is None
 
 
+def ledger(store):
+    with store.engine.connect() as conn:
+        table = namespace(conn).qualified(conn, "corpus", "merged_identity")
+        return dict(conn.execute(text(f"SELECT work_id, merged_into FROM {table}")).all())
+
+
+def test_a_merged_id_is_never_published_again_on_its_own_even_after_confidential_cleanup(
+    surfaces, cleared, monkeypatch, tmp_path
+):
+    """AR09 (D2 as amended by the owner, 19 December 2026), SUB-T-AR09: a merged ID made public again is
+    refused under the write lock, before anything is written and with no event; through a chain; and still
+    after a confidential withdrawal took it out of the kept record's former_ids and its block was lifted,
+    because corpus.merged_identity keeps it and refuses to forget it."""
+    from api.store import MergedRefused
+    from api.v1 import create_v1_app
+    from operations import publish
+
+    store, client, headers = surfaces
+    store.save(cleared)
+    work, kept, third = (s.id for s in cleared.sources[:3])
+    _merge(store, work, kept)
+    assert ledger(store) == {work: kept}
+    bare = TestClient(create_v1_app(store, tmp_path, lambda: []))
+
+    def refused():
+        before, logged = store.load().model_dump(mode="json"), events(store)
+        for _ in range(2):  # retried: the same refusal, nothing written
+            corpus = store.load()
+            rights_of(corpus, work).metadata_public = True
+            with pytest.raises(MergedRefused):
+                store.save(corpus)
+        assert store.load().model_dump(mode="json") == before and events(store) == logged
+
+    refused()
+    assert bare.get(f"/sources/{work}").json()["merged_into"] == kept  # the safe redirect stays
+    # A chain: the kept record merged on into a third. Neither earlier ID returns.
+    corpus = store.load()
+    merged, apart = publish._merge_records(corpus, {kept: third}, set())
+    assert merged == [{"merged": kept, "into": third}] and not apart
+    store.save(corpus)
+    assert next(s for s in store.load().sources if s.id == third).former_ids == sorted([work, kept])
+    assert ledger(store) == {work: kept, kept: third}
+    refused()
+    # Confidential cleanup takes the ID out of every visible former_ids; the refusal holds.
+    monkeypatch.setattr(admin, "engine_for", lambda: store.engine)
+    assert admin.main(["withdraw-confidentially", "--work", work]) == 0
+    assert work not in next(s for s in store.load().sources if s.id == third).former_ids
+    assert ledger(store)[work] == kept
+    assert admin.main(["lift-privacy-block", "--work", work]) == 0
+    refused()
+    with store.engine.begin() as conn, pytest.raises(Exception, match="kept for good"):
+        table = namespace(conn).qualified(conn, "corpus", "merged_identity")
+        conn.execute(text(f"DELETE FROM {table} WHERE work_id = :w"), {"w": work})
+    assert ledger(store)[work] == kept
+
+
+@pytest.mark.fresh_migrations
+def test_merges_published_before_migration_0073_are_kept_by_it(pg_engine):
+    migrate(pg_engine, "0072")
+    store = Store(pg_engine)
+    seed(store)
+    work, kept = (s.id for s in store.load().sources[:2])
+    edit(store, lambda c: setattr(next(s for s in c.sources if s.id == kept), "former_ids", [work]))
+    migrate(pg_engine)
+    assert ledger(store) == {work: kept}
+
+
 def test_a_merge_into_a_record_later_withdrawn_in_confidence_names_neither(surfaces, cleared, tmp_path):
     from api.v1 import create_v1_app
 

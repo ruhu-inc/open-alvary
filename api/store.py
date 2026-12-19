@@ -110,6 +110,40 @@ class Conflict(RuntimeError):
     """The catalogue changed between a load and the save built on it: nothing was written."""
 
 
+class MergedRefused(ValueError):
+    """A write would make a merged ID public again as its own record (AR09): nothing was written."""
+
+
+MERGED_REFUSED = (
+    "merged into another record: under the v1 change feed a merged ID is not published again as its own "
+    "record, even with a fresh approval (AR09; D2 as amended by the owner, 19 December 2026)"
+)
+
+
+def _merged_identity_table(conn: Connection) -> str | None:
+    """corpus.merged_identity (migration 0073), where this database has it."""
+    if conn.dialect.name != "postgresql":
+        return None
+    from changes.record import namespace
+
+    table = namespace(conn).qualified(conn, "corpus", "merged_identity")
+    return table if conn.scalar(text("SELECT to_regclass(:t)"), {"t": table}) is not None else None
+
+
+def merged_ids(conn: Connection) -> set[str]:
+    """Every ID merged into another record: named by a record's former_ids now, or kept in
+    corpus.merged_identity, which a confidential withdrawal does not clear (AR09)."""
+    found = {
+        old
+        for payload in conn.scalars(select(tables["sources"].c.payload))
+        for old in ((payload or {}).get("former_ids") or ())
+    }
+    table = _merged_identity_table(conn)
+    if table is not None:
+        found |= set(conn.scalars(text(f"SELECT work_id FROM {table}")))
+    return found
+
+
 def _digest(payload) -> str:
     return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
@@ -156,6 +190,16 @@ class Store:
                 )
                 if lift_privacy_block:
                     conn.execute(text("SELECT set_config('open_alvary.lift_privacy_block', 'on', true)"))
+            # AR09, under the write lock: no merged ID becomes public again as its own record, whatever
+            # the caller planned from. Read before this write changes any former_ids.
+            changed_public = [
+                r.source_id
+                for r in corpus.rights
+                if r.metadata_public
+                and (loaded is None or loaded.get(("rights", r.id)) != _digest(r.model_dump(mode="json")))
+            ]
+            merged = merged_ids(conn) & set(changed_public) if changed_public else set()
+            merges: list[tuple[str, str]] = []
             for name, table in tables.items():
                 for model in getattr(corpus, name):
                     payload = model.model_dump(mode="json")
@@ -172,6 +216,18 @@ class Store:
                         )
                     if stored == _digest(payload):
                         continue  # unchanged: never written back
+                    if (
+                        name == "rights"
+                        and payload.get("metadata_public")
+                        and not (old or {}).get("metadata_public")
+                        and payload["source_id"] in merged
+                    ):
+                        raise MergedRefused(f"{payload['source_id']} was {MERGED_REFUSED}")
+                    if name == "sources":
+                        gained = set(payload.get("former_ids") or ()) - set(
+                            (old or {}).get("former_ids") or ()
+                        )
+                        merges += [(work, model.id) for work in sorted(gained)]
                     review_fields = (
                         {"verification_status", "content_verifier", "content_verified_at"}
                         if name == "versions"
@@ -207,6 +263,15 @@ class Store:
                         conn.execute(table.insert().values(**row))
                     else:
                         conn.execute(table.update().where(table.c.id == model.id).values(**row))
+            # Each ID this write merges, kept for good in the same transaction (migration 0073).
+            ledger = _merged_identity_table(conn) if merges else None
+            for work, kept in merges if ledger else ():
+                conn.execute(
+                    text(
+                        f"INSERT INTO {ledger} (work_id, merged_into) VALUES (:w, :k) ON CONFLICT (work_id) DO NOTHING"
+                    ),
+                    {"w": work, "k": kept},
+                )
             # SUB C1: what this write changed in the public catalogue, recorded before it commits.
             from changes.record import publish
 
