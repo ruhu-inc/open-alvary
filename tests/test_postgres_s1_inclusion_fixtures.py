@@ -29,7 +29,16 @@ def twins(store):
             .insert()
             .values(id=b.id, source_id=WORK, language=b.language, payload=b.model_dump(mode="json"))
         )
+    grant_by_name(store, b.id)
     return a, b, nodes
+
+
+def grant_by_name(store, version_id):
+    """Published, so granted by its ID too, as a publishing run grants what it serves (S1 Slice 2)."""
+    corpus = store.load()
+    record = next(r for r in corpus.rights if r.source_id == WORK)
+    record.approved_versions = sorted({*record.approved_versions, version_id})
+    store.save(corpus)
 
 
 def test_fixture_control_both_editions_are_listed_with_the_same_hash(store, tmp_path):

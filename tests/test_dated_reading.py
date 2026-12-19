@@ -61,6 +61,9 @@ def editions(store, tmp_path, monkeypatch):
         right.approved_content_hashes = [
             v.content_hash for v in corpus.versions if v.source_id == right.source_id
         ]
+        # Every edition granted by name too: a hash alone grants no version once a record names its
+        # versions (S1 Slice 2, AR21).
+        right.approved_versions = sorted(v.id for v in corpus.versions if v.source_id == right.source_id)
     store.save(corpus)
     july = date(2025, 7, 1)
     reviews = []

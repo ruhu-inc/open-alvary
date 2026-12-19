@@ -101,6 +101,17 @@ class RightsRecord(Model):
     approved_content_hashes: list[Hash] = Field(default_factory=list)
     metadata_public: bool = False
     metadata_basis: Nonempty | None = None
+    # The exact versions this record grants full text to (S1 Slice 2, AR21, POL-T21): written by publishing
+    # for the versions each approval served, and taken out one by one when an approval no longer binds them.
+    # Once set, a version needs its own entry beside its hash; left out of the row while empty, so records
+    # stored before it are unchanged (DAT-08) and decide as they did. Never served (schema.public).
+    approved_versions: list[ID] = Field(default_factory=list, exclude_if=lambda value: not value)
+
+    @model_validator(mode="after")
+    def versions_listed_once(self):
+        if list(self.approved_versions) != sorted(set(self.approved_versions)):
+            raise ValueError("approved_versions are version IDs, sorted, each once")
+        return self
 
 
 class StatedEvidence(Model):

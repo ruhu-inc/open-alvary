@@ -986,6 +986,8 @@ def test_a_new_text_replaces_the_one_the_page_opens_among_copies_left_unreplaced
         for n in list(corpus.structure)
         if n.version_id == first.id
     )
+    # Published by a run, so granted by name as runs grant each version they serve (S1 Slice 2).
+    corpus.rights[0].approved_versions = sorted({*corpus.rights[0].approved_versions, twin.id})
     store.save(corpus)
     served = reader_text(public_corpus(store.load()).versions, "en")[0]
     publish.publish_texts(store, "ng", publish.Texts(approved=[approved_text("The Fund lends.")]), decision)

@@ -390,5 +390,8 @@ def test_an_answer_kept_only_by_hash_is_not_checked_and_an_answer_never_crosses_
                 id=other.id, source_id=WORK, language=other.language, payload=other.model_dump(mode="json")
             )
         )
+    from test_postgres_s1_inclusion_fixtures import grant_by_name
+
+    grant_by_name(store, other.id)
     assert client.get(f"/versions/{version.id}/text").headers.get("x-unapplied-changes") == "1"
     assert client.get(f"/versions/{other.id}/text").headers.get("x-unapplied-changes") == "2"

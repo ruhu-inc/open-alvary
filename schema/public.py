@@ -151,6 +151,9 @@ class RightsViewRecord(RightsRecord):
     privacy_status: Literal["pending", "cleared", "redacted", "blocked"] = Field(
         default="pending", exclude=True
     )
+    # Read to take the decision, never served (S1 Slice 2, Phase A): which versions a record grants is
+    # private until its public form is decided.
+    approved_versions: tuple[ID, ...] = Field(default=(), exclude=True)
 
     def told(self) -> "RightsViewRecord":
         """This record as anyone is told it: the texts it covers only while its privacy review clears them,

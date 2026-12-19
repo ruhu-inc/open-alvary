@@ -76,6 +76,10 @@ def decide(
     else:
         if version.content_hash not in record.approved_content_hashes:
             reasons.append("This exact content hash has not been approved")
+        # A record that names its versions grants each by its ID; a hash alone then grants none (AR21).
+        granted = getattr(record, "approved_versions", ())
+        if granted and getattr(version, "id", None) not in granted:
+            reasons.append("This exact version has not been approved")
         if (
             version.verification_status != "verified"
             or not version.content_verifier
@@ -96,7 +100,7 @@ def told_rights(record: RightsRecord) -> dict:
     """A rights record as anyone outside Open Alvary is told it, in releases as in the API
     (schema.public.RightsViewRecord): never its privacy review, and the texts it covers only while that
     review clears them."""
-    row = record.model_dump(mode="json", exclude={"privacy_status"})
+    row = record.model_dump(mode="json", exclude={"privacy_status", "approved_versions"})
     if record.privacy_status not in PRIVACY_CLEARED:
         row["approved_content_hashes"] = []
     return row

@@ -671,10 +671,9 @@ def test_reused_number_after_an_insertion_is_not_a_successor(
     if still_public:
         corpus = store.load()
         next(v for v in corpus.versions if v.id == original.id).verification_status = "verified"
-        next(r for r in corpus.rights if r.source_id == WORK).approved_content_hashes = [
-            original.content_hash,
-            latest.content_hash,
-        ]
+        record = next(r for r in corpus.rights if r.source_id == WORK)
+        record.approved_content_hashes = [original.content_hash, latest.content_hash]
+        record.approved_versions = sorted({*record.approved_versions, original.id, latest.id})  # by name
         store.save(corpus)
         assert client.get("/anchors/" + nodes["sec_2"].id).status_code == 200
     body = {"items": [{"anchor_id": nodes[key].id} for key in ("sec_1", "sec_2")]}

@@ -1803,6 +1803,20 @@ def _replacement_public(version, documents, record, versions):
     )
 
 
+def _granted_versions(record, granted_before, before, served: set[str]):
+    """The record's grant by version (S1 Slice 2, AR21): the exact versions each approval served in this run
+    (``served``, as Texts.verified credits them), beside those it granted already. A record that granted by
+    hash alone until now first names the versions it served then, so naming them takes nothing down and
+    opens nothing new."""
+    listed = set(granted_before.approved_versions) or {
+        v.id for v in before if rights_decision(granted_before, v).full_text
+    }
+    granted = sorted(listed | served)
+    if granted == record.approved_versions:
+        return record
+    return record.model_copy(update={"approved_versions": granted})
+
+
 def take_down_texts(corpus: Corpus, texts: Texts, recorded_only=False) -> dict:
     """Take every unbound text out of its rights record's approved hashes (Corpus edited, nothing written),
     or with `recorded_only` those someone recorded. Names withheld also leave the record's privacy review not
@@ -1852,7 +1866,15 @@ def take_down_texts(corpus: Corpus, texts: Texts, recorded_only=False) -> dict:
         if work in texts.withheld:
             report["in_confidence"].append(work)
         remaining = [h for h in record.approved_content_hashes if h not in gone | stray]
-        update = {"approved_content_hashes": remaining} | ({"privacy_status": "pending"} if hold else {})
+        # A version that stops being served leaves the grant by version too, each on its own (AR21).
+        down = {item.version for item in mine if item.denied or item.content_hash in gone}
+        down |= {v.id for v in versions if v.content_hash in gone | stray}
+        still = [v for v in record.approved_versions if v not in down]
+        if record.approved_versions and not still:
+            remaining = []  # it named its versions and none is left: no hash grants anything on its own
+        update = {"approved_content_hashes": remaining, "approved_versions": still} | (
+            {"privacy_status": "pending"} if hold else {}
+        )
         _put(corpus, "rights", record.model_copy(update=update))
     return report
 
@@ -2147,6 +2169,7 @@ def publish_texts(store, jurisdiction: str, texts: Texts, decision: dict, dry_ru
             ):
                 _put(corpus, "versions", v.model_copy(update={"verification_status": "rejected"}))
         before = [v for v in corpus.versions if v.source_id == work]
+        granted_before, served = rights[work], set()
         rights[work], made, held = _settle(
             before, texts, groups, sources[work], rights[work], decision, linked, stored
         )
@@ -2170,10 +2193,12 @@ def publish_texts(store, jurisdiction: str, texts: Texts, decision: dict, dry_ru
                 texts.verified[item.document_id] = {
                     v.id for v, nodes in [*candidates, *new] if _as_approved(item, v, nodes)
                 }
+                served |= texts.verified[item.document_id]
             report["unchanged"].extend(item.document_id for item in items if item is not chosen)
             report["files_disagree"] |= _disagreeing(items)
             if new or key[-1] not in was_public:
                 named.add(work)
+        rights[work] = _granted_versions(rights[work], granted_before, before, served)
     for record in rights.values():
         _put(corpus, "rights", record)
     for work in sorted(named):
@@ -3586,6 +3611,9 @@ def _settle(before, texts, groups, source, record, decision, linked: bool, store
             others = [v for other, (_item, new) in made.items() if other != key for v, _nodes in new]
             line = Line([*before, *others], texts, items, stored)
             theirs = text_rights(record, decision, [*record.approved_content_hashes, key[-1]])
+            # Planning asks what this approval would open, so it grants by its hash here; the versions it
+            # actually served are then named on the record (_granted_versions).
+            theirs = theirs.model_copy(update={"approved_versions": []})
             opened = line.opened(theirs)
             if any(i.reading_rank for i in items):
                 # Preferences order independent alternatives without replacing another file.

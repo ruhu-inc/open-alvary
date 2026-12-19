@@ -106,3 +106,107 @@ def test_a_full_text_grant_is_not_a_grant_to_quote():
     from rights.policy import Decision
 
     assert "quote" in Decision.model_fields
+
+
+# --- Phase A: a record names the versions it grants ------------------------------------------------------
+
+
+def rights_of(store, work="rw-law"):
+    return next(r for r in store.load().rights if r.source_id == work)
+
+
+def test_a_record_that_names_its_versions_serves_no_other_version_with_the_same_words():
+    """AR21: once named, a version needs its own entry; the hash alone no longer grants it."""
+    record = granted(approved_versions=["ver_main"])
+    assert decide(record, version("ver_main"), now=NOW).full_text
+    refused = decide(record, version("ver_other", component_role="annex", component_key="a1"), now=NOW)
+    assert not refused.full_text and "This exact version has not been approved" in refused.reasons
+
+
+def test_publishing_names_exactly_the_versions_it_served_and_a_second_run_writes_nothing(
+    both_decisions,  # noqa: F811
+    store,
+    tmp_path,
+):
+    collection = Collection(tmp_path)
+    collection.add("rw-law-en", "rw-law", "en", raw="7" * 64)
+    collection.add("rw-law-fr", "rw-law", "fr", words="Le Fonds prête.", raw="8" * 64)
+    collection.run(store)
+    versions = sorted(v.id for v in store.load().versions if v.source_id == "rw-law")
+    assert rights_of(store).approved_versions == versions
+    before = store.load().model_dump(mode="json")
+    collection.run(store)
+    assert store.load().model_dump(mode="json") == before
+
+
+def test_a_record_granted_by_hash_before_names_what_it_served_and_opens_nothing_new(
+    both_decisions,  # noqa: F811
+    store,
+    tmp_path,
+):
+    """The first run after this change takes nothing down and serves nothing that was not served."""
+    from rights.policy import public_corpus
+
+    collection = Collection(tmp_path)
+    collection.add("rw-law-en", "rw-law", "en", raw="7" * 64)
+    collection.run(store)
+    corpus = store.load()
+    next(r for r in corpus.rights if r.source_id == "rw-law").approved_versions = []  # as stored before
+    store.save(corpus)
+    served = sorted(v.id for v in public_corpus(store.load()).versions)
+    collection.run(store)
+    assert sorted(v.id for v in public_corpus(store.load()).versions) == served
+    assert rights_of(store).approved_versions == served
+
+
+def test_revoking_one_language_takes_only_its_version_out_of_the_grant(
+    both_decisions,  # noqa: F811
+    store,
+    tmp_path,
+):
+    collection = Collection(tmp_path)
+    collection.add("rw-law-en", "rw-law", "en", raw="7" * 64)
+    collection.add("rw-law-fr", "rw-law", "fr", words="Le Fonds prête.", raw="8" * 64)
+    collection.run(store)
+    french = next(v.id for v in store.load().versions if v.language == "fr")
+    english = next(v.id for v in store.load().versions if v.language == "en")
+    sha = collection.docs["rw-law-fr"]["bound"].text_sha256
+    collection.docs["rw-law-fr"]["decision"] = "revoked"
+    decided(collection, "rw-law-fr", ("approved", sha, 0), ("revoked", sha, 1))
+    collection.run(store)
+    assert (
+        rights_of(store).approved_versions == [english] and french not in rights_of(store).approved_versions
+    )
+    assert public_components(store) == [("en", "main")]
+
+
+def test_when_the_last_named_version_leaves_no_hash_is_left_to_grant_anything(
+    both_decisions,  # noqa: F811
+    store,
+    tmp_path,
+):
+    """Two languages with identical words, revoked one after the other: each leaves the grant on its own
+    (its hash stays for its twin), and once none is left the hash goes too, so an empty list never falls
+    back to granting by hash."""
+    collection = Collection(tmp_path)
+    collection.add("rw-law-en", "rw-law", "en", raw="7" * 64)
+    collection.add("rw-law-fr", "rw-law", "fr", raw="8" * 64)
+    collection.run(store)
+    sha = collection.docs["rw-law-en"]["bound"].text_sha256
+    for n, doc in enumerate(("rw-law-en", "rw-law-fr"), 1):
+        collection.docs[doc]["decision"] = "revoked"
+        decided(collection, doc, ("approved", sha, 0), ("revoked", sha, 1))
+        collection.run(store)
+        record = rights_of(store)
+        assert len(record.approved_versions) == 2 - n
+        assert record.approved_content_hashes == ([sha] if n == 1 else [])
+
+
+def test_the_grant_by_version_is_never_told():
+    from rights.policy import told_rights
+    from schema.public import RightsViewRecord
+
+    record = granted(approved_versions=["ver_main"])
+    assert "approved_versions" not in told_rights(record)
+    view = RightsViewRecord.model_validate(record.model_dump(mode="json"))
+    assert view.approved_versions == ("ver_main",) and "approved_versions" not in view.model_dump(mode="json")

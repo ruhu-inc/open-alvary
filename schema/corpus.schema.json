@@ -727,6 +727,14 @@
           ],
           "default": null,
           "title": "Metadata Basis"
+        },
+        "approved_versions": {
+          "items": {
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
+            "type": "string"
+          },
+          "title": "Approved Versions",
+          "type": "array"
         }
       },
       "required": [
