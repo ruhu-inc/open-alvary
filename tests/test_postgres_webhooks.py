@@ -56,7 +56,9 @@ class Mailer:
     def __init__(self):
         self.sent = []
 
-    def send(self, message):
+    def send(self, message, *, before_send=None):
+        if before_send is not None and not before_send():
+            return False
         self.sent.append(message)
         return True
 
@@ -517,12 +519,13 @@ def test_stale_endpoint_failure_does_not_overwrite_owner_decision(world, monkeyp
     worker.match(accounts)
     original = hooks.sender.post
 
-    def pause(*args):
+    def pause(*args, **kwargs):
         with accounts.engine.begin() as db:
             db.execute(
                 text(f"UPDATE {accounts._t(db, 'webhook_endpoint')} SET state='paused',revision=revision+1")
             )
-        return original(*args)
+        kwargs.pop("before_send", None)
+        return original(*args, **kwargs)
 
     monkeypatch.setattr(hooks.sender, "post", pause)
     receiver.answers = [(410, {})]
@@ -569,14 +572,15 @@ def test_lost_delivery_lease_cannot_change_new_attempt(world, monkeypatch, statu
     worker.match(accounts)
     original = hooks.sender.post
 
-    def reclaim(*args):
+    def reclaim(*args, **kwargs):
         with accounts.engine.begin() as db:
             db.execute(
                 text(
                     f"UPDATE {accounts._t(db, 'webhook_delivery')} SET next_attempt_at=next_attempt_at+interval '1 hour'"
                 )
             )
-        return original(*args)
+        kwargs.pop("before_send", None)
+        return original(*args, **kwargs)
 
     monkeypatch.setattr(hooks.sender, "post", reclaim)
     receiver.answers = [(status, {})]
@@ -605,3 +609,203 @@ def test_physical_restore_fences_expiry_even_before_first_account(world, empty):
         assert db.scalar(text(f"SELECT database_oid FROM {gate}")) == 0
     with pytest.raises(AccountError, match="paused"):
         worker.expire(accounts)
+
+
+def test_suspension_during_dns_resolution_sends_zero_webhook_payloads(world):
+    endpoint_with_monitor(world)
+    store, accounts, hooks, receiver, _, org = world
+    change(store, "Suspended during DNS")
+    worker.match(accounts)
+
+    def resolving_and_suspending(host):
+        with accounts.engine.begin() as db:
+            db.execute(
+                text(f"UPDATE {accounts._t(db, 'organisation')} SET state='suspended' WHERE id=:o"),
+                {"o": org},
+            )
+        return ["93.184.216.34"]
+
+    hooks.sender.resolver = resolving_and_suspending
+    result = deliver(accounts, hooks, Mailer(), BASE)
+    assert result.get("deferred") == 1
+    assert not receiver.deliveries()
+    assert delivery(accounts)["attempts"] == 0
+
+
+def test_revocation_after_first_address_connect_failure_blocks_second_address(world):
+    endpoint_with_monitor(world)
+    store, accounts, hooks, receiver, _, org = world
+    change(store, "Revoked between addresses")
+    worker.match(accounts)
+
+    tried_addresses = []
+
+    def two_address_transport(url, address, body, headers):
+        tried_addresses.append(address)
+        if address == "93.184.216.34":
+            with accounts.engine.begin() as db:
+                db.execute(
+                    text(
+                        f"UPDATE {accounts._t(db, 'webhook_endpoint')} SET state='disabled', revision=revision+1"
+                    )
+                )
+            raise ConnectionRefusedError("first address down")
+        return receiver(url, address, body, headers)
+
+    hooks.sender = Sender(
+        resolver=lambda host: ["93.184.216.34", "93.184.216.35"], transport=two_address_transport
+    )
+    result = deliver(accounts, hooks, Mailer(), BASE)
+    assert result.get("deferred") == 1
+    assert tried_addresses == ["93.184.216.34"]
+    assert not receiver.deliveries()
+
+
+def test_deleted_endpoint_after_selection_defers_cleanly_without_failure(world):
+    endpoint_with_monitor(world)
+    store, accounts, hooks, receiver, _, org = world
+    change(store, "Deleted endpoint")
+    worker.match(accounts)
+    row_id = delivery(accounts)["id"]
+    with accounts.engine.begin() as db:
+        db.execute(text(f"DELETE FROM {accounts._t(db, 'webhook_endpoint')}"))
+    # Direct attempt after endpoint deletion must return "deferred", not raise NoResultFound.
+    assert webhooks._attempt(accounts, hooks, Mailer(), BASE, row_id, datetime.now(UTC)) == "deferred"
+    assert not receiver.deliveries()
+
+
+def test_newly_confidential_event_during_dns_is_marked_withheld(world):
+    endpoint_with_monitor(world)
+    store, accounts, hooks, receiver, _, org = world
+    change(store, "Becomes confidential")
+    worker.match(accounts)
+
+    def resolve_and_withdraw_confidentially(host):
+        corpus = store.load()
+        next(r for r in corpus.rights if r.source_id == "ng-foi-act-2011").metadata_public = False
+        store.save(corpus)
+        return ["93.184.216.34"]
+
+    hooks.sender.resolver = resolve_and_withdraw_confidentially
+    result = deliver(accounts, hooks, Mailer(), BASE)
+    assert result.get("withheld") == 1
+    assert not receiver.deliveries()
+    assert delivery(accounts)["state"] == "withheld"
+
+
+def test_late_200_after_endpoint_disabled_records_delivered_without_reviving_endpoint(world):
+    endpoint_with_monitor(world)
+    store, accounts, hooks, receiver, _, org = world
+    change(store, "Late 200 after disable")
+    worker.match(accounts)
+
+    def transport_disabling_midflight(url, address, body, headers):
+        with accounts.engine.begin() as db:
+            db.execute(
+                text(
+                    f"UPDATE {accounts._t(db, 'webhook_endpoint')} SET state='disabled', revision=revision+1"
+                )
+            )
+        return receiver(url, address, body, headers)
+
+    hooks.sender = Sender(resolver=lambda host: ["93.184.216.34"], transport=transport_disabling_midflight)
+    result = deliver(accounts, hooks, Mailer(), BASE)
+    assert result.get("delivered") == 1
+    assert delivery(accounts)["state"] == "delivered"
+    with accounts.engine.connect() as db:
+        assert db.scalar(text(f"SELECT state FROM {accounts._t(db, 'webhook_endpoint')}")) == "disabled"
+
+
+def test_endpoint_failing_second_transaction_respects_instance_fence(world, monkeypatch):
+    endpoint_with_monitor(world)
+    store, accounts, hooks, receiver, _, org = world
+    with accounts.engine.begin() as db:
+        row = dict(
+            db.execute(
+                text(
+                    f"SELECT id AS endpoint_id, url, organisation_id, revision AS endpoint_revision"
+                    f" FROM {accounts._t(db, 'webhook_endpoint')}"
+                )
+            )
+            .mappings()
+            .one()
+        )
+        # Pre-seed consecutive_failures to FAILING_AFTER - 1 so the first UPDATE crosses the threshold.
+        db.execute(
+            text(f"UPDATE {accounts._t(db, 'webhook_endpoint')} SET consecutive_failures=:c WHERE id=:e"),
+            {"c": webhooks.FAILING_AFTER - 1, "e": row["endpoint_id"]},
+        )
+
+    calls = {"n": 0}
+    real_require = accounts._require_instance
+
+    def fence_on_second_tx(conn):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise AccountError(503, "temporarily_unavailable", "Account service paused for recovery.")
+        return real_require(conn)
+
+    monkeypatch.setattr(accounts, "_require_instance", fence_on_second_tx)
+    with pytest.raises(AccountError, match="paused"):
+        webhooks._endpoint_failed(accounts, Mailer(), BASE, row, "503", datetime.now(UTC))
+    with accounts.engine.connect() as db:
+        assert db.scalar(text(f"SELECT state FROM {accounts._t(db, 'webhook_endpoint')}")) == "active"
+
+
+def test_two_owner_notice_mail_skips_owner_suspended_after_composition_and_retry(world):
+    from accounts import mail as mail_mod
+
+    endpoint_with_monitor(world)
+    store, accounts, hooks, receiver, owner1, org = world
+    second = accounts.sign_in(
+        issuer="https://login.example.test/",
+        subject="email|b",
+        method="email",
+        email="b@example.org",
+        label="b",
+    )
+    accounts.accept_policies(second["id"], dict(policies.CURRENT))
+    with accounts.engine.begin() as db:
+        db.execute(
+            text(
+                f"INSERT INTO {accounts._t(db, 'membership')} (id, organisation_id, person_id, role)"
+                " VALUES (:id, :o, :p, 'owner')"
+            ),
+            {"id": new_id("mem"), "o": org, "p": second["id"]},
+        )
+        row = dict(
+            db.execute(
+                text(
+                    f"SELECT id AS endpoint_id, url, organisation_id, revision AS endpoint_revision"
+                    f" FROM {accounts._t(db, 'webhook_endpoint')}"
+                )
+            )
+            .mappings()
+            .one()
+        )
+
+    delivered_to: list[str] = []
+
+    class RetryingClient:
+        def __init__(self):
+            self.attempts: dict[str, int] = {}
+
+        def post(self, url, *, json, headers):
+            addr = json["to"][0]
+            self.attempts[addr] = self.attempts.get(addr, 0) + 1
+            if addr == "b@example.org" and self.attempts[addr] == 1:
+                # Suspend b@example.org during the retry backoff before attempt 2!
+                with accounts.engine.begin() as db:
+                    db.execute(
+                        text(f"UPDATE {accounts._t(db, 'person')} SET state='suspended' WHERE id=:p"),
+                        {"p": second["id"]},
+                    )
+                return type("Resp", (), {"status_code": 503})()
+            delivered_to.append(addr)
+            return type("Resp", (), {"status_code": 200})()
+
+    real_mailer = mail_mod.Mailer(
+        "test-key", "no-reply@example.org", "help@example.org", client=RetryingClient()
+    )
+    webhooks._endpoint_state(accounts, real_mailer, BASE, row, "disabled", "answered 410 Gone")
+    assert delivered_to == ["a@example.org"]

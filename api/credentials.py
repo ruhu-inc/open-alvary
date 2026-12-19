@@ -19,6 +19,7 @@ invalid credential carries a WWW-Authenticate challenge (and insufficient_scope)
 anyone through sign-in again for something sign-in cannot change (N09).
 """
 
+import asyncio
 import base64
 import ipaddress
 import json
@@ -408,6 +409,15 @@ class GateConfig:
     discover_control: DiscoverControl | None = None
 
 
+async def _bounded_sync(fn, *args, deadline: float | None):
+    if deadline is None:
+        return await to_thread.run_sync(fn, *args)
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("The request deadline was reached.")
+    return await asyncio.wait_for(to_thread.run_sync(fn, *args), timeout=remaining)
+
+
 class CredentialGate:
     def __init__(
         self,
@@ -527,7 +537,17 @@ class CredentialGate:
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
         request_id = uuid.uuid4().hex[:16]
-        scope.setdefault("state", {})["request_id"] = request_id
+        state = scope.setdefault("state", {})
+        state["request_id"] = request_id
+        state.setdefault("request_started", time.monotonic())
+
+        def req_deadline() -> float | None:
+            deadline = state.get("tool_deadline")
+            if self.config.jsonrpc:
+                ceiling = state["request_started"] + 10.0
+                return min(deadline, ceiling) if deadline is not None else ceiling
+            return deadline
+
         if path in self.config.public_paths or scope.get("method") == "OPTIONS":
             # Public answers need no credential, and carry a request ID like every other answer.
             return await self.app(scope, receive, _stamped(send, [(b"x-request-id", request_id.encode())]))
@@ -647,12 +667,16 @@ class CredentialGate:
         if caller is not None and (wait := self.failed_keys.wait(caller)):
             return await self._refuse("rate_limited", request_id, retry_after=wait)(scope, receive, send)
         try:
-            asked = await to_thread.run_sync(self.credential_request, token)
-            result = await to_thread.run_sync(self.check, asked)
+            asked = await _bounded_sync(self.credential_request, token, deadline=req_deadline())
+            result = await _bounded_sync(self.check, asked, deadline=req_deadline())
         except PermissionError:
             return await self._refuse("insufficient_scope", request_id)(scope, receive, send)
         except (ValueError, KeyError):
             return await self._refuse("invalid_credentials", request_id)(scope, receive, send)
+        except TimeoutError:
+            return await self._refuse("temporarily_unavailable", request_id, rpc_id=state.get("jsonrpc_id"))(
+                scope, receive, send
+            )
         except Exception:
             logging.getLogger("open_alvary.credentials").exception("credential check failed")
             return await self._refuse("temporarily_unavailable", request_id)(scope, receive, send)
@@ -713,8 +737,26 @@ class CredentialGate:
                 ],
                 "lease_seconds": self.config.lease_seconds,
             }
+            import threading
+
+            admit_timed_out = threading.Event()
+
+            def admit_checked():
+                dec = self.admission.admit(admit)
+                if admit_timed_out.is_set() and dec.get("admitted") and dec.get("lease_id"):
+                    try:
+                        self.admission.release(dec["lease_id"])
+                    except AdmissionUnavailable:
+                        pass
+                return dec
+
             try:
-                decision = await to_thread.run_sync(self.admission.admit, admit)
+                decision = await _bounded_sync(admit_checked, deadline=req_deadline())
+            except TimeoutError:
+                admit_timed_out.set()
+                return await self._refuse(
+                    "temporarily_unavailable", request_id, rpc_id=state.get("jsonrpc_id")
+                )(scope, receive, send)
             except AdmissionUnavailable:
                 return await self._refuse("temporarily_unavailable", request_id)(scope, receive, send)
             if not decision["admitted"]:
@@ -797,17 +839,20 @@ class CredentialGate:
                 **kwargs,
             )(scope, receive, send)
 
-        async def reserve(message) -> bool:
+        async def reserve(message, deadline: float | None = None) -> bool:
             """Reserve the response's bytes before its first byte; False when it was refused instead."""
             amount = _length(message)
             amount = MAX_SINGLE_RESPONSE_BYTES if amount is None else amount
             if not bytes_scopes or amount == 0:
                 return True
             try:
-                held = await to_thread.run_sync(
-                    lambda: self.ledger.reserve(uuid.uuid4(), amount, bytes_scopes, self.config.lease_seconds)
+                held = await _bounded_sync(
+                    lambda: self.ledger.reserve(
+                        uuid.uuid4(), amount, bytes_scopes, self.config.lease_seconds
+                    ),
+                    deadline=deadline,
                 )
-            except (LedgerUnavailable, LedgerConflict):
+            except (LedgerUnavailable, LedgerConflict, TimeoutError):
                 await refuse_inside("temporarily_unavailable")
                 return False
             if not held.reserved:
@@ -824,8 +869,10 @@ class CredentialGate:
                 return False
             sent["reservation"], sent["reserved"] = held.reservation_id, amount
             try:
-                started = await to_thread.run_sync(self.ledger.begin_emission, held.reservation_id)
-            except (LedgerUnavailable, LedgerConflict):
+                started = await _bounded_sync(
+                    self.ledger.begin_emission, held.reservation_id, deadline=deadline
+                )
+            except (LedgerUnavailable, LedgerConflict, TimeoutError):
                 started = False
             if not started:
                 await refuse_inside("temporarily_unavailable")
@@ -833,14 +880,16 @@ class CredentialGate:
             return True
 
         async def still_authorised():
-            # A successful check can still have narrower scope or settings.
-            return await to_thread.run_sync(self.check, asked) == result
+            # A successful check can still have narrower scope, classes or settings.
+            again = await to_thread.run_sync(self.check, asked)
+            return bool(again.get("ok")) and class_refusal(again, resource_class) is None and again == result
 
         async def guarded(message):
             if message["type"] == "http.response.start":
+                deadline = req_deadline()
                 # The second check (F10): stop the response if access changed during the request.
                 try:
-                    again = await to_thread.run_sync(self.check, asked)
+                    again = await _bounded_sync(self.check, asked, deadline=deadline)
                 except Exception:
                     again = {"ok": False, "code": "temporarily_unavailable"}
                 if not again.get("ok"):
@@ -852,13 +901,15 @@ class CredentialGate:
                 if again != result:
                     await refuse_inside("temporarily_unavailable")
                     return
-                if not await reserve(message):
+                if not await reserve(message, deadline=deadline):
                     return
                 scope["state"]["final_access_check"] = still_authorised
                 sent["status"] = message["status"]
                 message = _stamp(message, stamped)
             elif message["type"] == "http.response.body":
-                if sent["refused"]:
+                if sent["refused"] or scope["state"].get("transport_refused"):
+                    if scope["state"].get("transport_refused") and not sent["refused"]:
+                        sent["refused"] = scope["state"].get("refusal") or "temporarily_unavailable"
                     return
                 sent["bytes"] += len(message.get("body", b""))
             await send(message)
@@ -866,6 +917,9 @@ class CredentialGate:
         try:
             await self.app(scope, receive, guarded)
         finally:
+            if scope["state"].get("transport_refused"):
+                sent["refused"] = scope["state"].get("refusal") or "temporarily_unavailable"
+                sent["bytes"] = 0
             if sent["reservation"] is not None:
                 await self._settle(sent)
             if lease is not None:

@@ -31,6 +31,17 @@ def main(argv=None) -> int:
     delivery.add_argument("command", choices=("verify", "dispatch", "backlog"))
     delivery.add_argument("--workbench", required=True)
     delivery.add_argument("--journal", help="Required for verify and dispatch")
+    intents = sub.add_parser(
+        "structure-intents",
+        help="Discover or reconcile pending crash-safe structural hold intents against the structural authority.",
+    )
+    intents.add_argument("command", choices=("list", "reconcile"))
+    intents.add_argument("--act-id", help="Optional single document ID")
+    intents.add_argument(
+        "--execute",
+        action="store_true",
+        help="With reconcile: execute still-valid pending intents whose operator remains authorised",
+    )
     reset = sub.add_parser(
         "restrict-restored-copy", help="Offline only. Retire all restored access before re-enrolment."
     )
@@ -209,9 +220,6 @@ def main(argv=None) -> int:
                             or db.scalar(text("SELECT current_database()")) != expected
                         ):
                             parser.error("Wrong review or journal database")
-                from operations.journal_check import require_independent
-
-                require_independent(engine, journal)
                 result = reconcile(engine, PostgresJournal(journal), deliver=args.command == "dispatch")
         except Exception:
             parser.error("Review denials could not be verified. Keep recovery restrictions in place.")
@@ -227,6 +235,19 @@ def main(argv=None) -> int:
         print("Restored access restricted. Keep offline until operator authority has been verified.")
         return 0
     store = Store(engine)
+    if args.action == "structure-intents":
+        import json
+
+        from workbench.structure_edits import pending_hold_intents, reconcile_hold_intents
+
+        if args.command == "list":
+            with store.engine.connect() as db:
+                rows = pending_hold_intents(db, args.act_id)
+            print(json.dumps({"pending": len(rows), "items": rows}))
+            return 1 if rows else 0
+        counts = reconcile_hold_intents(store, args.act_id, execute=args.execute)
+        print(json.dumps(counts))
+        return 1 if counts["pending"] else 0
     if args.action == "add":
         store.add_operator(
             args.email,

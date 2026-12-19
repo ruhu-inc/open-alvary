@@ -146,7 +146,12 @@ def fence_if_behind_journal(conn, t: Tables, journal) -> None:
             " WHERE state IN ('opening','open','closing')"
         )
     )
-    conn.execute(text(f"UPDATE {t.binding} SET database_oid=0"))
+    conn.execute(
+        text(
+            f"INSERT INTO {t.binding}(system_identifier,database_oid) VALUES(0,0)"
+            " ON CONFLICT(singleton) DO UPDATE SET database_oid=0"
+        )
+    )
     # A physical rollback can leave both OIDs unchanged. Fence the account
     # worker in the same transaction that closes public serving.
     if conn.scalar(text("SELECT to_regclass(:name)"), {"name": t.account_binding}):
@@ -189,8 +194,16 @@ def _erasure_ready(conn, ns, tables):
         raise EpochRefused("Repeat fenced recovery after erasure before opening a serving epoch")
 
 
+def _require_independent_journal(engine: Engine, journal) -> None:
+    if hasattr(journal, "engine"):
+        from operations.journal_check import require_independent
+
+        require_independent(engine, journal.engine)
+
+
 def open_epoch(engine: Engine, ns: PolicyNamespace, journal, *, activation_log=None) -> UUID:
     """Commit 'opening' with its marker values, journal the open marker, then commit 'open'."""
+    _require_independent_journal(engine, journal)
     _activation_ready(engine, activation_log)
     with engine.begin() as conn:
         t = Tables(conn, ns)
@@ -267,6 +280,7 @@ def open_epoch(engine: Engine, ns: PolicyNamespace, journal, *, activation_log=N
 def close_epoch(engine: Engine, ns: PolicyNamespace, journal) -> UUID:
     """Clean close in two phases: 'closing' stops serving and fixes the checkpoint before the
     close marker is journaled, so the journal can never claim a close the database did not make."""
+    _require_independent_journal(engine, journal)
     with engine.begin() as conn:
         t = Tables(conn, ns)
         conn.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": EPOCH_LOCK})
@@ -308,6 +322,7 @@ def recover(
     engine: Engine, ns: PolicyNamespace, journal, checkpoint: dict | None, reason: str, *, restored=False
 ) -> RecoveryResult:
     """Reconcile a restored or cloned database with the journal before any serving epoch."""
+    _require_independent_journal(engine, journal)
     reason = reason.strip()
     if not 1 <= len(reason) <= 2048:
         raise ValueError("Bounded recovery reason required")
@@ -614,11 +629,14 @@ def main(argv=None) -> int:
     engine = create_engine(url, poolclass=NullPool)
     ns = PolicyNamespace(args.schema)
     try:
-        journal = open_journal(args.journal)
-        if args.action in ("recover", "open") and hasattr(journal, "engine"):
-            from operations.journal_check import require_independent
-
-            require_independent(engine, journal.engine)
+        if args.action != "restore-grants":
+            if os.environ.get("ALVARY_JOURNAL_DATABASE_URL") and args.journal is not None:
+                raise ValueError("Do not pass --journal when ALVARY_JOURNAL_DATABASE_URL is configured")
+            if os.getenv("ALVARY_RUNTIME_MODE") == "persistent" and not os.environ.get(
+                "ALVARY_JOURNAL_DATABASE_URL"
+            ):
+                raise ValueError("ALVARY_JOURNAL_DATABASE_URL is required in persistent runtime mode")
+        journal = open_journal(args.journal) if args.action != "restore-grants" else None
         if args.action == "restore-grants":
             from rights.database import restore_grants
 

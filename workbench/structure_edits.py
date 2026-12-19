@@ -18,10 +18,12 @@ from workbench.store import (
     approval,
     command_current,
     lock_review,
+    operator,
     publication_status,
     session_authorized,
     structure_command,
     structure_followup,
+    structure_hold_intent,
     structure_revision,
     structure_tasks,
 )
@@ -396,6 +398,222 @@ def published_assertions(db, document, work, language, base, result):
     return version, structure_holds.pending(work, language, previous, result, version)
 
 
+def _operator_has_role(db, email: str, role: str) -> bool:
+    row = db.execute(select(operator).where(operator.c.email == email)).mappings().one_or_none()
+    if row is None or not row["active"] or row["agent"]:
+        return False
+    roles = {r.strip() for r in (row["roles"] or "").split(",") if r.strip()}
+    return role in roles
+
+
+def pending_hold_intents(db, act_id: str | None = None) -> list[dict]:
+    query = select(structure_hold_intent).where(structure_hold_intent.c.state == "pending")
+    if act_id is not None:
+        query = query.where(structure_hold_intent.c.act_id == act_id)
+    rows = db.execute(query.order_by(structure_hold_intent.c.created_at)).mappings().all()
+    return [
+        {
+            "id": r["id"],
+            "act_id": r["act_id"],
+            "action": r["action"],
+            "event": r["target_event_id"],
+            "result_event_id": r["result_event_id"],
+            "version": r["version"],
+            "locator": r["locator"],
+            "actor": r["actor"],
+            "created_at": r["created_at"].isoformat()
+            if hasattr(r["created_at"], "isoformat")
+            else str(r["created_at"]),
+        }
+        for r in rows
+    ]
+
+
+def reconcile_hold_intents(store, act_id: str | None = None, *, execute: bool = False) -> dict:
+    """Discover and resolve pending structural hold intents deterministically.
+
+    An intent alone never grants access. If the external decision already committed
+    (crash after decide before workbench commit), this completes the private audit
+    from the durable intent record. If the target was superseded or the operator lost
+    authority, the intent is closed as stale/refused without touching external holds.
+    """
+    counts = {"completed": 0, "stale": 0, "refused": 0, "pending": 0}
+    with store.engine.connect() as db:
+        query = select(structure_hold_intent).where(structure_hold_intent.c.state == "pending")
+        if act_id is not None:
+            query = query.where(structure_hold_intent.c.act_id == act_id)
+        rows = db.execute(query.order_by(structure_hold_intent.c.created_at)).mappings().all()
+    for row in rows:
+        doc = row["act_id"]
+        role = "approver" if row["action"] == "reinstate" else "reviewer"
+        committed = structure_holds.lookup_event(doc, row["result_event_id"])
+        if committed is not None:
+            matches = (
+                committed["action"] == row["action"]
+                and committed.get("parent") == row["target_event_id"]
+                and committed["actor"] == structure_holds.token(row["actor"])
+                and committed["reason"] == structure_holds.token(row["reason"])
+            )
+            with store.engine.begin() as db:
+                lock_review(db, doc)
+                updated = db.execute(
+                    structure_hold_intent.update()
+                    .where(
+                        structure_hold_intent.c.id == row["id"],
+                        structure_hold_intent.c.state == "pending",
+                    )
+                    .values(
+                        state="completed" if matches else "stale",
+                        resolved_at=datetime.now(UTC),
+                        resolution_note="reconciled_external_commit"
+                        if matches
+                        else "conflicting_external_event",
+                    )
+                ).rowcount
+                if updated and matches:
+                    store._audit(
+                        db,
+                        row["actor"],
+                        "structure_" + row["action"],
+                        doc,
+                        None,
+                        {
+                            "intent_id": row["id"],
+                            "reason": row["reason"],
+                            "event": row["target_event_id"],
+                            "result_event_id": row["result_event_id"],
+                            "version": row["version"],
+                            "locator": row["locator"],
+                            "reconciled": True,
+                        },
+                    )
+            counts["completed" if matches else "stale"] += 1
+            continue
+        with store.engine.begin() as db:
+            lock_review(db, doc)
+            authorized = _operator_has_role(db, row["actor"], role)
+            if not authorized:
+                db.execute(
+                    structure_hold_intent.update()
+                    .where(
+                        structure_hold_intent.c.id == row["id"],
+                        structure_hold_intent.c.state == "pending",
+                    )
+                    .values(
+                        state="refused",
+                        resolved_at=datetime.now(UTC),
+                        resolution_note="operator_revoked",
+                    )
+                )
+                counts["refused"] += 1
+                continue
+        current = structure_holds.describe(doc, row["target_event_id"])
+        valid_transition = (
+            current is not None
+            and (current["action"], row["action"]) in (("hold", "request"), ("request", "reinstate"))
+            and (
+                row["action"] != "reinstate"
+                or structure_holds.token(row["actor"]) not in (current["actor"], current["originator"])
+            )
+        )
+        if not valid_transition:
+            with store.engine.begin() as db:
+                lock_review(db, doc)
+                db.execute(
+                    structure_hold_intent.update()
+                    .where(
+                        structure_hold_intent.c.id == row["id"],
+                        structure_hold_intent.c.state == "pending",
+                    )
+                    .values(
+                        state="stale",
+                        resolved_at=datetime.now(UTC),
+                        resolution_note="superseded",
+                    )
+                )
+            counts["stale"] += 1
+            continue
+        if not execute:
+            counts["pending"] += 1
+            continue
+        try:
+            structure_holds.decide(
+                doc,
+                row["target_event_id"],
+                row["action"],
+                row["actor"],
+                row["reason"],
+                idempotent=True,
+            )
+        except PermissionError:
+            with store.engine.begin() as db:
+                lock_review(db, doc)
+                db.execute(
+                    structure_hold_intent.update()
+                    .where(
+                        structure_hold_intent.c.id == row["id"],
+                        structure_hold_intent.c.state == "pending",
+                    )
+                    .values(
+                        state="refused",
+                        resolved_at=datetime.now(UTC),
+                        resolution_note="independent_confirmation_required",
+                    )
+                )
+            counts["refused"] += 1
+            continue
+        except structure_holds.StaleDecision:
+            with store.engine.begin() as db:
+                lock_review(db, doc)
+                db.execute(
+                    structure_hold_intent.update()
+                    .where(
+                        structure_hold_intent.c.id == row["id"],
+                        structure_hold_intent.c.state == "pending",
+                    )
+                    .values(
+                        state="stale",
+                        resolved_at=datetime.now(UTC),
+                        resolution_note="superseded",
+                    )
+                )
+            counts["stale"] += 1
+            continue
+        with store.engine.begin() as db:
+            lock_review(db, doc)
+            updated = db.execute(
+                structure_hold_intent.update()
+                .where(
+                    structure_hold_intent.c.id == row["id"],
+                    structure_hold_intent.c.state == "pending",
+                )
+                .values(
+                    state="completed",
+                    resolved_at=datetime.now(UTC),
+                    resolution_note="executed_during_reconcile",
+                )
+            ).rowcount
+            if updated:
+                store._audit(
+                    db,
+                    row["actor"],
+                    "structure_" + row["action"],
+                    doc,
+                    None,
+                    {
+                        "intent_id": row["id"],
+                        "reason": row["reason"],
+                        "event": row["target_event_id"],
+                        "result_event_id": row["result_event_id"],
+                        "version": row["version"],
+                        "locator": row["locator"],
+                        "reconciled": True,
+                    },
+                )
+        counts["completed"] += 1
+    return counts
+
+
 def register(app, store, state, act_or_404, still_approved):
     def check(db, who, act, request):
         key, _ = claims._extract_work_id(act)
@@ -673,39 +891,169 @@ def register(app, store, state, act_or_404, still_approved):
         if not enabled(act_id) or not structure_holds.enabled() or who["operator"].get("agent"):
             raise HTTPException(403, "Human structural review required.")
         role = "approver" if action == "reinstate" else "reviewer"
-        with store.engine.begin() as db:
-            if body is not None:
-                lock_review(db, act_id)
-            if not session_authorized(db, who, role) and not (
-                body is None and session_authorized(db, who, "approver")
-            ):
-                raise HTTPException(403, "Current review authority required.")
+        if body is None:
+            with store.engine.begin() as db:
+                if not session_authorized(db, who, role) and not session_authorized(db, who, "approver"):
+                    raise HTTPException(403, "Current review authority required.")
+                pending = pending_hold_intents(db, act_id)
             try:
-                if body is None:
-                    return {"items": structure_holds.outstanding(act_id)}
-                reason = body.get("reason")
-                target = body.get("event")
-                if (
-                    action not in ("request", "reinstate")
-                    or not isinstance(target, str)
-                    or not isinstance(reason, str)
-                    or not reason.strip()
-                    or len(reason) > 1000
-                ):
-                    raise HTTPException(422, "Identify the suppression and give the verification evidence.")
-                if action == "request":
-                    check(db, who, act, request)
-                structure_holds.decide(act_id, target, action, who["email"], reason)
-                store._audit(
-                    db, who["email"], "structure_" + action, act_id, None, {"reason": reason, "event": target}
-                )
-                return {"recorded": True}
-            except PermissionError as exc:
-                raise HTTPException(403, "A different person must confirm this request.") from exc
-            except structure_holds.StaleDecision as exc:
-                raise HTTPException(409, "Decision changed. Reload the suppressed links.") from exc
+                return {"items": structure_holds.outstanding(act_id), "pending_intents": pending}
             except (ValueError, OSError) as exc:
                 raise HTTPException(503, "Cannot verify current structural decisions.") from exc
+
+        reason = body.get("reason")
+        target = body.get("event")
+        if (
+            action not in ("request", "reinstate")
+            or not isinstance(target, str)
+            or not isinstance(reason, str)
+            or not reason.strip()
+            or len(reason) > 1000
+        ):
+            raise HTTPException(422, "Identify the suppression and give the verification evidence.")
+
+        result_event_id = structure_holds.token(action, target)
+
+        def _close_intent(intent_id: str, new_state: str, note: str) -> None:
+            with store.engine.begin() as db:
+                lock_review(db, act_id)
+                db.execute(
+                    structure_hold_intent.update()
+                    .where(
+                        structure_hold_intent.c.id == intent_id,
+                        structure_hold_intent.c.state == "pending",
+                    )
+                    .values(state=new_state, resolved_at=datetime.now(UTC), resolution_note=note)
+                )
+
+        # Phase 1: commit durable private intent + attribution BEFORE calling structure_holds.
+        # An intent alone never grants access.
+        with store.engine.begin() as db:
+            lock_review(db, act_id)
+            if not session_authorized(db, who, role):
+                raise HTTPException(403, "Current review authority required.")
+            if action == "request":
+                check(db, who, act, request)
+            completed = (
+                db.execute(
+                    select(structure_hold_intent.c.id).where(
+                        structure_hold_intent.c.result_event_id == result_event_id,
+                        structure_hold_intent.c.state == "completed",
+                    )
+                )
+                .scalars()
+                .first()
+            )
+            if completed is not None:
+                raise HTTPException(409, "Decision changed. Reload the suppressed links.")
+            existing_pending = (
+                db.execute(
+                    select(structure_hold_intent).where(
+                        structure_hold_intent.c.act_id == act_id,
+                        structure_hold_intent.c.target_event_id == target,
+                        structure_hold_intent.c.action == action,
+                        structure_hold_intent.c.actor == who["email"],
+                        structure_hold_intent.c.state == "pending",
+                    )
+                )
+                .mappings()
+                .first()
+            )
+            if existing_pending is not None:
+                intent_id = existing_pending["id"]
+                intent_reason = existing_pending["reason"]
+                version = existing_pending["version"]
+                locator = existing_pending["locator"]
+            else:
+                try:
+                    info = structure_holds.describe(act_id, target)
+                except (ValueError, OSError) as exc:
+                    raise HTTPException(503, "Cannot verify current structural decisions.") from exc
+                if info is None or (info["action"], action) not in (
+                    ("hold", "request"),
+                    ("request", "reinstate"),
+                ):
+                    raise HTTPException(409, "Decision changed. Reload the suppressed links.")
+                if action == "reinstate" and structure_holds.token(who["email"]) in (
+                    info["actor"],
+                    info["originator"],
+                ):
+                    raise HTTPException(403, "A different person must confirm this request.")
+                intent_id = secrets.token_hex(24)
+                intent_reason = reason
+                version = info["version"]
+                locator = info["locator"]
+                db.execute(
+                    structure_hold_intent.insert().values(
+                        id=intent_id,
+                        act_id=act_id,
+                        version=version,
+                        assertion=info["key"],
+                        locator=locator,
+                        target_event_id=target,
+                        result_event_id=result_event_id,
+                        action=action,
+                        actor=who["email"],
+                        reason=intent_reason,
+                        state="pending",
+                        created_at=datetime.now(UTC),
+                    )
+                )
+                store._audit(
+                    db,
+                    who["email"],
+                    "structure_" + action + "_intent",
+                    act_id,
+                    None,
+                    {
+                        "intent_id": intent_id,
+                        "reason": intent_reason,
+                        "event": target,
+                        "result_event_id": result_event_id,
+                        "version": version,
+                        "locator": locator,
+                    },
+                )
+
+        try:
+            structure_holds.decide(act_id, target, action, who["email"], intent_reason, idempotent=True)
+        except PermissionError as exc:
+            _close_intent(intent_id, "refused", "independent_confirmation_required")
+            raise HTTPException(403, "A different person must confirm this request.") from exc
+        except structure_holds.StaleDecision as exc:
+            _close_intent(intent_id, "stale", "superseded")
+            raise HTTPException(409, "Decision changed. Reload the suppressed links.") from exc
+        except (ValueError, OSError) as exc:
+            raise HTTPException(503, "Cannot verify current structural decisions.") from exc
+
+        # Phase 3: finalise intent and record completion audit. If this transaction fails,
+        # the durable Phase 1 intent preserves full private attribution for reconciliation.
+        with store.engine.begin() as db:
+            lock_review(db, act_id)
+            db.execute(
+                structure_hold_intent.update()
+                .where(
+                    structure_hold_intent.c.id == intent_id,
+                    structure_hold_intent.c.state == "pending",
+                )
+                .values(state="completed", resolved_at=datetime.now(UTC))
+            )
+            store._audit(
+                db,
+                who["email"],
+                "structure_" + action,
+                act_id,
+                None,
+                {
+                    "intent_id": intent_id,
+                    "reason": intent_reason,
+                    "event": target,
+                    "result_event_id": result_event_id,
+                    "version": version,
+                    "locator": locator,
+                },
+            )
+        return {"recorded": True, "intent_id": intent_id}
 
     @app.get("/api/documents/{act_id}/structure/holds")
     def list_holds(request: Request, act_id: str):

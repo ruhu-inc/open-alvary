@@ -324,8 +324,11 @@ def enforce_limits(accounts: Accounts, mailer: mail.Mailer, base: str) -> int:
         notice = accounts.notice_recipients(organisation_id)
         for to in notice["to"]:
             message = mail.watches_paused(to, notice["organisation"], paused, base)
-            if webhooks.notice_allowed(accounts, organisation_id, to):
-                mailer.send(message)
+            webhooks.send_notice(
+                mailer,
+                message,
+                lambda addr=to, org_id=organisation_id: webhooks.notice_allowed(accounts, org_id, addr),
+            )
     return paused_total
 
 
@@ -411,12 +414,15 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("command", choices=["run", "confirm-epoch"])
+    parser.add_argument("command", choices=["run", "confirm-epoch", "purge"])
     args = parser.parse_args(argv)
     accounts = accounts_for(engine_for())
     if args.command == "confirm-epoch":
         confirm_epoch(accounts)
         print("Matching continues from the new feed epoch")
+        return 0
+    if args.command == "purge":
+        print(f"Purged {purge(accounts)} expired rows")
         return 0
     base = os.getenv("ALVARY_CONSOLE_BASE_URL", "https://open.alvary.ai").rstrip("/")
     print(run(accounts, mail.Mailer.from_environment(), base))

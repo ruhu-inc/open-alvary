@@ -876,7 +876,9 @@ class LegacyCatalogue:
             items=tuple(lineage.project(v) for v in versions),
             rights=rights.told(),
             structure=tuple(
-                checked_contents(structure_holds.project(structure_holds.snapshot(), versions, nodes))
+                checked_contents(
+                    structure_holds.project(structure_holds.projection_snapshot(), versions, nodes)
+                )
             ),
             notice=notice,
             selection=selection,
@@ -930,7 +932,7 @@ class LegacyCatalogue:
             NodeViewRecord.model_validate(row)
             for row in self.repository.rows("structure", version_ids=[version.id], bound=MAX_STRUCTURE_ROWS)
         ]
-        nodes = structure_holds.project(structure_holds.snapshot(), [version], nodes)
+        nodes = structure_holds.project(structure_holds.projection_snapshot(), [version], nodes)
         parents = {n.id: n.parent_id for n in nodes}
 
         def depth(node):

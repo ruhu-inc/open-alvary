@@ -1578,9 +1578,17 @@ def create_router(
                 return service.coverage().model_dump(mode="json")
         return None
 
-    def guarded_tool(policy, tool_meta, name, *args):
-        result = call_tool(tool_meta, name, *args)
-        if policy != restrictions():
+    def guarded_tool(policy, deadline, tool_meta, name, *args):
+        from api.structure_guard import CURRENT_DEADLINE
+
+        if time.monotonic() >= deadline:
+            raise TimeoutError("The request deadline was reached.")
+        token = CURRENT_DEADLINE.set(deadline)
+        try:
+            result = call_tool(tool_meta, name, *args)
+        finally:
+            CURRENT_DEADLINE.reset(token)
+        if time.monotonic() >= deadline or policy != restrictions():
             raise TimeoutError("The disclosure decision changed.")
         return result
 
@@ -1902,15 +1910,25 @@ def create_router(
                 and raw_anchor_bytes > 0
                 else None
             )
-            request.state.tool_deadline = request.state.request_started + min(tool_timeout, 10.0)
+            candidate_deadline = request.state.request_started + min(tool_timeout, 10.0)
+            existing_deadline = request.scope.get("state", {}).get("tool_deadline")
+            request.state.tool_deadline = (
+                min(existing_deadline, candidate_deadline)
+                if existing_deadline is not None
+                else candidate_deadline
+            )
             request.state.tool_lineage = restrictions()
             try:
+                remaining = request.state.tool_deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("The request deadline was reached.")
                 # Database work runs in a worker thread, never on the event loop.
                 tool_meta = {}
                 payload = await asyncio.wait_for(
                     run_in_threadpool(
                         guarded_tool,
                         request.state.tool_lineage,
+                        request.state.tool_deadline,
                         tool_meta,
                         params["name"],
                         params.get("arguments", {}),
@@ -1919,7 +1937,7 @@ def create_router(
                         allowed_source_ids,
                         anchor_text_bytes,
                     ),
-                    timeout=max(0.0, request.state.tool_deadline - time.monotonic()),
+                    timeout=remaining,
                 )
             except (TimeoutError, *unavailable):
                 return JSONResponse(

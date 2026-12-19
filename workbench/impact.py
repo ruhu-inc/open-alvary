@@ -49,6 +49,7 @@ from workbench.store import (
     review_audit,
     structure_command,
     structure_followup,
+    structure_hold_intent,
     structure_revision,
     warning_look,
     work_claim,
@@ -150,6 +151,7 @@ def report(store, current: content.Library, new: content.Library, profiles) -> d
 KEY_COLUMNS = {
     "structure_command": (structure_command, ("act_id",)),
     "structure_followup": (structure_followup, ("act_id",)),
+    "structure_hold_intent": (structure_hold_intent, ("act_id",)),
     "structure_revision": (structure_revision, ("act_id",)),
     "page_revision": (page_revision, ("act_id",)),
     "detail_revision": (detail_revision, ("act_id",)),

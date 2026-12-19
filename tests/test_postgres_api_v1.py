@@ -557,7 +557,7 @@ def test_postgres_mcp_changes_output_schemas_statement_timeout_and_e2e_flows(
         )
     finally:
         event.remove(pg_engine, "before_cursor_execute", track_timeout)
-    assert any("SET LOCAL statement_timeout = '10s'" in s for s in seen_timeouts)
+    assert any("SET LOCAL statement_timeout =" in s for s in seen_timeouts)
 
     # Validate list_changes and get_change against OUTPUT_SCHEMAS (Draft 2020-12).
     assert listed.status_code == 200
@@ -634,3 +634,73 @@ def test_postgres_mcp_changes_output_schemas_statement_timeout_and_e2e_flows(
     assert "Retry after " in b_body["error"]["message"]
     assert "https://open.alvary.ai/docs/errors#rate_limited" in b_body["error"]["message"]
     assert b_body["error"]["data"]["retryable"] is True and b_body["error"]["data"]["schema_version"] == "1"
+
+
+@pytest.mark.parametrize("mode", ["rest", "mcp-classic", "mcp-2026"])
+def test_mounted_service_refuses_real_credential_revoked_during_final_policy_read(api, monkeypatch, mode):
+    from api import structure_guard
+
+    client, accounts, person, organisation = api
+    grant(accounts, organisation, scope={"all": True})
+    secret = accounts.create_key(person, organisation, kind="personal", name="Live Key")["secret"]
+    headers = {"Authorization": f"Bearer {secret}"}
+    key_id = accounts.list_keys(person, organisation)[0]["id"]
+
+    def call_classic():
+        return client.post(
+            "/mcp",
+            json={
+                "jsonrpc": "2.0",
+                "id": 0,
+                "method": "tools/call",
+                "params": {"name": "get_coverage", "arguments": {}},
+            },
+            headers=headers | {"MCP-Protocol-Version": "2025-06-18"},
+        )
+
+    # Positive control: uninterrupted access succeeds with 200.
+    if mode == "rest":
+        ok = client.get("/api/v1/sources", headers=headers)
+        assert ok.status_code == 200 and ok.json()["items"]
+    elif mode == "mcp-classic":
+        ok = call_classic()
+        assert ok.status_code == 200 and "result" in ok.json()
+    else:
+        ok = _rpc26(client, "tools/call", {"name": "get_coverage", "arguments": {}}, id_=0, headers=headers)
+        assert ok.status_code == 200 and "result" in ok.json()
+
+    # Revoke the real PostgreSQL API key during the transport guard's awaited current_policy() read.
+    calls = {"n": 0}
+    real_policy = structure_guard.current_policy
+
+    async def revoke_during_final_policy():
+        calls["n"] += 1
+        snap = await real_policy()
+        if calls["n"] == 3:
+            accounts.revoke_key(person, organisation, key_id)
+        return snap
+
+    monkeypatch.setattr(structure_guard, "current_policy", revoke_during_final_policy)
+    if mode == "rest":
+        refused = client.get("/api/v1/sources", headers=headers)
+        assert refused.status_code == 503
+        assert "ng-foi-act-2011" not in refused.text
+        assert refused.json()["code"] == "temporarily_unavailable"
+        assert refused.headers["cache-control"] == "no-store"
+        assert refused.json()["request_id"] == refused.headers["x-request-id"]
+    elif mode == "mcp-classic":
+        refused = call_classic()
+        assert refused.status_code == 503
+        body = refused.json()
+        assert body["id"] == 0 and "result" not in body
+        assert body["error"]["data"]["code"] == "temporarily_unavailable"
+        assert refused.headers["cache-control"] == "no-store"
+    else:
+        refused = _rpc26(
+            client, "tools/call", {"name": "get_coverage", "arguments": {}}, id_=0, headers=headers
+        )
+        assert refused.status_code == 503
+        body = refused.json()
+        assert body["id"] == 0 and "result" not in body
+        assert body["error"]["data"]["code"] == "temporarily_unavailable"
+        assert refused.headers["cache-control"] == "no-store"

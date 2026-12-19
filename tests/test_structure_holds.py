@@ -285,3 +285,175 @@ def test_last_tool_check_after_encoding(store, tmp_path, monkeypatch, policy, pr
     assert payload["error"]["data"]["code"] == "temporarily_unavailable"
     assert payload["error"]["data"]["request_id"] == response.headers["x-request-id"]
     assert response.headers["cache-control"] == "no-store"
+
+
+def test_crash_safe_reinstatement_intent_attribution_retry_revocation_and_newer_denial(
+    world, policy, monkeypatch
+):
+    from datetime import UTC, datetime
+
+    from sqlalchemy import select
+
+    from workbench.store import audit, operator, publication_status, structure_hold_intent
+    from workbench.structure_edits import reconcile_hold_intents
+
+    monkeypatch.setenv("ALVARY_STRUCTURE_EDIT_DOCUMENTS", ACT)
+    editor = signed_in(world, "reviewer@example.org")
+    assert save(editor, resolutions={flag_id(): {"decision": "use_check", "reader": "mineru"}}).is_success
+    units = [
+        {"kind": "paragraph", "text": s}
+        for s in ("2. Replace the old provision.", "3. Quoted text.", "4. Still quoted.", "5. Application.")
+    ]
+    assert save(editor, page=2, units=units).is_success
+    assert confirm_details(editor).is_success
+    assert approve(signed_in(world, "approver@example.org")).is_success
+    proof = {"revision": 1, "language": "en"}
+    with world[0].engine.begin() as db:
+        db.execute(
+            publication_status.insert().values(
+                document_id=ACT,
+                work=ACT,
+                jurisdiction="ng",
+                details="public",
+                text="public",
+                reason="",
+                run_id=1,
+                updated_at=datetime.now(UTC),
+                publication_evidence={"versions": {"ver_1": proof}},
+            )
+        )
+    policy.write_text("[]")
+    monkeypatch.setenv("ALVARY_REVIEW_CLAIMS", "enforce")
+    claim = editor.post("/api/claims/" + ACT, json={"label": "crash-test", "task": "review"}).json()
+    editor.headers["X-Claim-Token"] = claim["token"]
+    approver = signed_in(world, "approver@example.org")
+    path = f"/api/documents/{ACT}/structure"
+    url = path + "/holds"
+
+    # Save an explicit quotation edit to create 2 structural denials.
+    got = editor.get(path)
+    assert got.is_success, got.text
+    body = {
+        "base": got.json()["base"],
+        "reason": "Quoted amending text",
+        "operations": [{"scope": "quotation", "first": "sec_3", "last": "sec_4"}],
+    }
+    preview = editor.post(path + "/preview", json=body).json()
+    command = body | {k: preview[k] for k in ("command", "comparison")}
+    assert editor.post(path, json=command).is_success
+    assert len(holds.snapshot()) == 2
+    items = editor.get(url).json()["items"]
+    first_id, second_id = items[0]["id"], items[1]["id"]
+
+    # Request reinstatement for both items.
+    assert editor.post(
+        url, json={"action": "request", "event": first_id, "reason": "Checked printed page 1"}
+    ).is_success
+    assert editor.post(
+        url, json={"action": "request", "event": second_id, "reason": "Checked printed page 2"}
+    ).is_success
+    reqs = {i["id"]: i for i in editor.get(url).json()["items"] if i["action"] == "request"}
+    req1, req2 = list(reqs.keys())
+
+    # 1. Crash AFTER external structure_holds.decide commits and BEFORE Phase 3 workbench audit commits:
+    real_audit = world[0]._audit
+
+    def fail_final_audit(db, actor, action, act_id, page, detail):
+        if action == "structure_reinstate":
+            raise RuntimeError("Simulated crash before Phase 3 workbench commit")
+        return real_audit(db, actor, action, act_id, page, detail)
+
+    monkeypatch.setattr(world[0], "_audit", fail_final_audit)
+    with pytest.raises(RuntimeError, match="Simulated crash"):
+        approver.post(
+            url, json={"action": "reinstate", "event": req1, "reason": "Verified against gazette p.12"}
+        )
+    monkeypatch.setattr(world[0], "_audit", real_audit)
+
+    # External reinstatement succeeded, AND private plaintext attribution is ALREADY durable in structure_hold_intent!
+    assert len(holds.snapshot()) == 1
+    listed = approver.get(url).json()
+    assert len(listed["pending_intents"]) == 1
+    assert listed["pending_intents"][0]["actor"] == "approver@example.org"
+    with world[0].engine.connect() as db:
+        intent_row = (
+            db.execute(select(structure_hold_intent).where(structure_hold_intent.c.target_event_id == req1))
+            .mappings()
+            .one()
+        )
+        assert intent_row["state"] == "pending"
+        assert intent_row["actor"] == "approver@example.org"
+        assert intent_row["reason"] == "Verified against gazette p.12"
+
+    # Deterministic reconciliation completes the pending intent and records the final private audit!
+    reconciled = reconcile_hold_intents(world[0])
+    assert reconciled == {"completed": 1, "stale": 0, "refused": 0, "pending": 0}
+    assert approver.get(url).json()["pending_intents"] == []
+    with world[0].engine.connect() as db:
+        audits = db.execute(select(audit).where(audit.c.action == "structure_reinstate")).mappings().all()
+        assert len(audits) == 1 and audits[0]["actor"] == "approver@example.org"
+    # Second POST cannot double-grant.
+    assert (
+        approver.post(url, json={"action": "reinstate", "event": req1, "reason": "Retry"}).status_code == 409
+    )
+
+    # 2. Failure BEFORE external decide commits (e.g. lost ack / 503): intent alone NEVER grants access!
+    real_decide = holds.decide
+
+    def fail_before_decide(*args, **kwargs):
+        raise OSError("Simulated network failure before external write")
+
+    monkeypatch.setattr(holds, "decide", fail_before_decide)
+    resp503 = approver.post(url, json={"action": "reinstate", "event": req2, "reason": "Verified p.14"})
+    assert resp503.status_code == 503
+    assert len(holds.snapshot()) == 1  # Intent alone did NOT grant access!
+    monkeypatch.setattr(holds, "decide", real_decide)
+
+    # Discovery reports it pending without executing.
+    assert reconcile_hold_intents(world[0], execute=False) == {
+        "completed": 0,
+        "stale": 0,
+        "refused": 0,
+        "pending": 1,
+    }
+    assert len(holds.snapshot()) == 1
+
+    # 3. Revoke approver while intent is pending -> reconciliation refuses and never executes!
+    with world[0].engine.begin() as db:
+        db.execute(operator.update().where(operator.c.email == "approver@example.org").values(active=False))
+    assert reconcile_hold_intents(world[0], execute=True) == {
+        "completed": 0,
+        "stale": 0,
+        "refused": 1,
+        "pending": 0,
+    }
+    assert len(holds.snapshot()) == 1  # Still denied!
+
+    # 4. Reactivate approver, create a pending intent, then supersede with a newer denial -> marked stale!
+    with world[0].engine.begin() as db:
+        db.execute(operator.update().where(operator.c.email == "approver@example.org").values(active=True))
+    monkeypatch.setattr(holds, "decide", fail_before_decide)
+    assert (
+        approver.post(
+            url, json={"action": "reinstate", "event": req2, "reason": "Verified again"}
+        ).status_code
+        == 503
+    )
+    monkeypatch.setattr(holds, "decide", real_decide)
+    # Introduce a newer hold for the same assertion.
+    held_info = holds.describe(ACT, req2)
+    holds.record(
+        {held_info["key"]: held_info["locator"]},
+        command="newer-save-cmd",
+        document=ACT,
+        version=held_info["version"],
+        actor="reviewer@example.org",
+        reason="Newer denial",
+    )
+    assert reconcile_hold_intents(world[0], execute=True) == {
+        "completed": 0,
+        "stale": 1,
+        "refused": 0,
+        "pending": 0,
+    }
+    assert len(holds.snapshot()) == 1  # Newer denial stayed protected!

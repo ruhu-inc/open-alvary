@@ -1239,8 +1239,9 @@ def test_shared_structure_authority_serializes_review_and_survives_restart(pg_en
 
     from rights import structure_holds as h
 
-    h.install(pg_engine)
+    authority = h.install(pg_engine)
     monkeypatch.setenv(h.DATABASE, connection_url(pg_engine))
+    monkeypatch.setenv(h.AUTHORITY, str(authority))
     key = h.assertion(h.scope(WORK, "en", "same", "edition"), "section", "s", 3, 5)
 
     def deny(command):
@@ -1284,3 +1285,171 @@ def test_shared_structure_authority_serializes_review_and_survives_restart(pg_en
     with pg_engine.begin() as db:
         db.execute(text("DROP VIEW oa_structure_active"))
     assert h.snapshot() is None
+    h.reset_pools(clear_watermarks=True)
+
+
+def test_structure_authority_continuity_empty_replacement_stale_restore_and_least_privilege(
+    pg_engine, tmp_path, monkeypatch
+):
+    from uuid import uuid4
+
+    from postgres_support import database, validated_test_url
+    from sqlalchemy import create_engine
+    from sqlalchemy.exc import DBAPIError
+    from test_postgres_activation import connection_url
+
+    from rights import structure_holds as h
+
+    h.reset_pools(clear_watermarks=True)
+    reader = "sh_reader_" + uuid4().hex[:12]
+    writer = "sh_writer_" + uuid4().hex[:12]
+    with pg_engine.begin() as db:
+        db.exec_driver_sql(f"CREATE ROLE {reader} LOGIN PASSWORD 'reader-pass'")
+        db.exec_driver_sql(f"CREATE ROLE {writer} LOGIN PASSWORD 'writer-pass'")
+    try:
+        # Superuser cannot be granted as runtime role.
+        with pytest.raises(ValueError, match="unprivileged"):
+            h.install(pg_engine, writer=pg_engine.url.username)
+
+        authority = h.install(pg_engine, reader=reader, writer=writer)
+        witness = tmp_path / "structure-witness.json"
+        pin0 = h.bootstrap_continuity(pg_engine, witness)
+        assert pin0 == f"{authority}@0"
+
+        # 1. Missing ALVARY_STRUCTURE_HOLDS_AUTHORITY fails closed even on a valid empty DB!
+        monkeypatch.setenv(h.DATABASE, connection_url(pg_engine))
+        monkeypatch.delenv(h.AUTHORITY, raising=False)
+        assert h.snapshot() is None
+
+        # 2. Legitimate authorised zero-event installation returns empty frozenset.
+        monkeypatch.setenv(h.AUTHORITY, pin0)
+        monkeypatch.setenv(h.CONTINUITY_FILE, str(witness))
+        assert h.snapshot() == frozenset()
+
+        # 3. Real least-privilege reader & writer connections!
+        from sqlalchemy.engine import make_url
+
+        base_url = make_url(connection_url(pg_engine))
+        reader_url = base_url.set(username=reader, password="reader-pass").render_as_string(
+            hide_password=False
+        )
+        writer_url = base_url.set(username=writer, password="writer-pass").render_as_string(
+            hide_password=False
+        )
+        key = h.assertion(h.scope(WORK, "en", "same", "edition-lp"), "section", "s1", 3, 5)
+
+        monkeypatch.setenv(h.DATABASE, writer_url)
+        h.record({key: "s1"}, command="c1", document=WORK, version="edition-lp", actor="ed1", reason="quote")
+        assert h.snapshot() == {key}
+
+        monkeypatch.setenv(h.DATABASE, reader_url)
+        assert h.snapshot() == {key}
+        r_eng = create_engine(reader_url)
+        try:
+            with pytest.raises(DBAPIError), r_eng.begin() as db:
+                db.execute(text("SELECT count(*) FROM oa_structure_event"))
+        finally:
+            r_eng.dispose()
+        w_eng = create_engine(writer_url)
+        try:
+            with pytest.raises(DBAPIError), w_eng.begin() as db:
+                db.execute(text("DELETE FROM oa_structure_event"))
+        finally:
+            w_eng.dispose()
+
+        # 4. Legitimately all reinstated -> empty frozenset (still valid continuity at seq=3).
+        monkeypatch.setenv(h.DATABASE, writer_url)
+        first_id = h.outstanding(WORK)[0]["id"]
+        h.decide(WORK, first_id, "request", "rev1", "checked")
+        req_id = h.outstanding(WORK)[0]["id"]
+        h.decide(WORK, req_id, "reinstate", "app2", "verified")
+        assert h.snapshot() == frozenset()
+        pin3 = h.authority_pin(pg_engine)
+        assert pin3.startswith(f"{authority}@3:")
+
+        # 5. Empty freshly-provisioned replacement DB -> FAILS CLOSED (snapshot() is None)!
+        with database(validated_test_url(), "test_sh_repl_" + uuid4().hex[:12]) as (repl_eng, _):
+            h.install(repl_eng)
+            monkeypatch.setenv(h.DATABASE, connection_url(repl_eng))
+            assert h.snapshot() is None
+            h.reset_pools()
+
+        # 6. Stale nonempty restore (SAME authority_id, only seq=1 while witness/pin is at seq=3) -> FAILS CLOSED!
+        with database(validated_test_url(), "test_sh_stale_" + uuid4().hex[:12]) as (stale_eng, _):
+            h.install(stale_eng, authority=authority)
+            # Import only event #1 into stale_eng.
+            with pg_engine.connect() as db:
+                ev1 = db.scalar(text("SELECT evidence FROM oa_structure_event WHERE seq = 1"))
+            h.import_holds(stale_eng, [ev1])
+            monkeypatch.setenv(h.DATABASE, connection_url(stale_eng))
+            assert h.snapshot() is None
+            # Even without witness file, pinned floor pin3 catches stale restore!
+            monkeypatch.delenv(h.CONTINUITY_FILE, raising=False)
+            monkeypatch.setenv(h.AUTHORITY, pin3)
+            assert h.snapshot() is None
+            h.reset_pools()
+
+        # 7. Both FILE and DATABASE enabled -> FAILS CLOSED!
+        file_copy = tmp_path / "holds.json"
+        file_copy.write_text("[]")
+        monkeypatch.setenv(h.DATABASE, connection_url(pg_engine))
+        monkeypatch.setenv(h.SETTING, str(file_copy))
+        assert h.snapshot() is None
+        monkeypatch.delenv(h.DATABASE, raising=False)
+        monkeypatch.setenv("ALVARY_RUNTIME_MODE", "persistent")
+        assert h.snapshot() is None
+    finally:
+        h.reset_pools(clear_watermarks=True)
+        with pg_engine.begin() as db:
+            db.exec_driver_sql(f"DROP OWNED BY {reader}")
+            db.exec_driver_sql(f"DROP ROLE {reader}")
+            db.exec_driver_sql(f"DROP OWNED BY {writer}")
+            db.exec_driver_sql(f"DROP ROLE {writer}")
+
+
+def test_structure_holds_bounded_pool_and_projection_reuse(pg_engine, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from test_postgres_activation import connection_url
+
+    from rights import structure_holds as h
+
+    h.reset_pools(clear_watermarks=True)
+    authority = h.install(pg_engine)
+    monkeypatch.setenv(h.DATABASE, connection_url(pg_engine))
+    monkeypatch.setenv(h.AUTHORITY, str(authority))
+    monkeypatch.setenv("ALVARY_STRUCTURE_HOLDS_POOL_SIZE", "2")
+    monkeypatch.setenv("ALVARY_STRUCTURE_HOLDS_MAX_OVERFLOW", "2")
+
+    try:
+        # Warm + concurrent reads must reuse pooled connections without creating 20 new backends.
+        def read_once(_):
+            return h.snapshot()
+
+        with ThreadPoolExecutor(6) as pool:
+            results = list(pool.map(read_once, range(24)))
+        assert all(r == frozenset() for r in results)
+        cached = h._POOLS[connection_url(pg_engine)]
+        assert cached.pool.size() == 2
+        assert cached.pool.checkedout() == 0
+
+        # No cross-request permission cache: a newly recorded hold is visible on the very next snapshot().
+        key = h.assertion(h.scope(WORK, "en", "same", "edition-pool"), "section", "s1", 3, 5)
+        h.record({key: "s1"}, command="pool-1", document=WORK, version="edition-pool", actor="ed", reason="q")
+        assert h.snapshot() == {key}
+
+        # Within-request projection reuses the snapshot without hitting snapshot() again.
+        calls = {"n": 0}
+        real_snapshot = h.snapshot
+
+        def counting_snapshot():
+            calls["n"] += 1
+            return real_snapshot()
+
+        monkeypatch.setattr(h, "snapshot", counting_snapshot)
+        with h.projection(real_snapshot()):
+            for _ in range(10):
+                assert h.projection_snapshot() == {key}
+        assert calls["n"] == 0
+    finally:
+        h.reset_pools(clear_watermarks=True)

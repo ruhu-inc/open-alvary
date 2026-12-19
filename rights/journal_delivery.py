@@ -55,6 +55,10 @@ def backlog(conn: Connection, ns: PolicyNamespace) -> dict:
 def dispatch(conn: Connection, ns: PolicyNamespace, journal, limit: int = 100) -> DispatchResult:
     if not 1 <= limit <= 1000:
         raise ValueError("Bounded dispatch batch required")
+    if hasattr(journal, "engine"):
+        from operations.journal_check import require_independent
+
+        require_independent(conn.engine, journal.engine)
     table = ns.qualified(conn, "policy", "denial_delivery")
     conn.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": DISPATCH_LOCK})
     # Detect a database that lost history the journal still holds (fences serving; caller commits).
@@ -125,11 +129,13 @@ def main(argv=None) -> int:
                 report = backlog(conn, ns)
                 print(json.dumps(report))
                 return 1 if report["pending"] else 0
+            if os.environ.get("ALVARY_JOURNAL_DATABASE_URL") and args.journal is not None:
+                raise ValueError("Do not pass --journal when ALVARY_JOURNAL_DATABASE_URL is configured")
+            if os.getenv("ALVARY_RUNTIME_MODE") == "persistent" and not os.environ.get(
+                "ALVARY_JOURNAL_DATABASE_URL"
+            ):
+                raise ValueError("ALVARY_JOURNAL_DATABASE_URL is required in persistent runtime mode")
             journal = open_journal(args.journal)
-            if hasattr(journal, "engine"):
-                from operations.journal_check import require_independent
-
-                require_independent(engine, journal.engine)
             result = dispatch(conn, ns, journal, args.limit)
     except Exception:
         print(json.dumps({"status": "unavailable"}))

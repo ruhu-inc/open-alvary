@@ -338,17 +338,51 @@ const RELATIVE_DATE = /\b(?:(?:last|previous|past)\s+(?:year|month|week)|yesterd
 // calendar was meant. A single slash such as Act 12/2026 is not a date.
 const NUMERIC_DATE = /(?<![\p{L}\p{N}])(?:\d{1,2}\s*([./-])\s*\d{1,2}\s*\1\s*(?:\d{4}|\d{2})|\d{4}\s*([./-])\s*\d{1,2}\s*\2\s*\d{1,2})(?![\p{L}\p{N}])/u;
 
+// Provision labels that introduce decimal addresses (English and French, compact or spaced).
+const PROVISION_LABELS =
+  "(?:sections?|subsections?|clauses?|subclauses?|paragraphs?|subparagraphs?|paragraphes?|articles?|arts?|paras?|ss?|regulations?|subregulations?|reglements?|regs?|rules?|orders?|schedules?|regles?|annexes?|chapters?|chapitres?|parts?|parties?|items?|alineas?|titres?|titles?|divisions?)";
+const PROVISION_REF = new RegExp(
+  String.raw`\b${PROVISION_LABELS}(?:\.\s*|\s+)(\d+(?:\.\d{1,3}){2,})(?![\p{L}\p{N}])((?:\s*(?:,|;|—|–|-|&|\b(?:and|or|to|et|ou|a)\b)\s*\d+(?:\.\d{1,3}){2,}(?![\p{L}\p{N}]))*)`,
+  "giu",
+);
+const PROVISION_CONTINUATION =
+  /\s*(,|;|—|–|-|&|\b(?:and|or|to|et|ou|a)\b)\s*(\d+(?:\.\d{1,3}){2,})(?![\p{L}\p{N}])/giu;
+
+function isProvisionContinuation(first, next) {
+  const firstParts = first.split(".");
+  const nextParts = next.split(".");
+  // Date-shaped continuations (leading zeros such as 03.04.26, or 4-digit years) stay unmasked.
+  if (nextParts.some((part) => part.length > 1 && part.startsWith("0"))) return false;
+  if (nextParts.some((part) => part.length === 4)) return false;
+  // Genuine lists and ranges share their parent provision prefix (e.g. 3.2.10 and 3.2.11, 12.1.15 — 12.1.20).
+  return (
+    firstParts.length === nextParts.length &&
+    firstParts.slice(0, -1).every((part, idx) => part === nextParts[idx])
+  );
+}
+
 // The answer pipeline has no reviewed history provider. A title containing a
 // year is still a citation, while a request for the law on a date needs review.
 export function datedRequestNotice(question) {
   const request = String(question).normalize("NFC").replace(/["“«][^"”»]*["”»]/gu, " ");
   const folded = request.normalize("NFD").replace(/\p{M}/gu, "").replace(/\s+/g, " ");
-  // Only mask decimal addresses introduced by a provision label. A date
-  // elsewhere in the same question (including after "on" or "le") still counts.
-  const prose = folded.replace(
-    /\b(?:sections?|clauses?|paragraphs?|paragraphes?|articles?|arts?|paras?|ss?|regulations?|regs?|rules?|orders?|schedules?|regles?|annexes?)\.?\s+\d+(?:\.\d{1,3}){2,}(?![\p{L}\p{N}])(?:\s*(?:,|;|–|-|&|\b(?:and|or|to|et|ou|a)\b)\s*\d+(?:\.\d{1,3}){2,}(?![\p{L}\p{N}]))*/giu,
-    " ",
-  );
+  // Only mask decimal addresses introduced by a provision label and same-prefix continuations.
+  // Ambiguous bare triples (e.g. "see 3.2.10") and date-shaped continuations (e.g. ", 19.12.26"
+  // or "to 03.04.26") remain unmasked so the pipeline fails safe before retrieval or model calls.
+  const prose = folded.replace(PROVISION_REF, (_match, first, tail) => {
+    if (!tail) return " ";
+    let kept = "";
+    let maskedAll = true;
+    PROVISION_CONTINUATION.lastIndex = 0;
+    let m;
+    while ((m = PROVISION_CONTINUATION.exec(tail)) !== null) {
+      if (maskedAll && isProvisionContinuation(first, m[2])) continue;
+      maskedAll = false;
+      kept += tail.slice(m.index);
+      break;
+    }
+    return kept ? " " + kept : " ";
+  });
   if (NUMERIC_DATE.test(prose) || MONTH_DATE.test(folded) || RELATIVE_DATE.test(folded) ||
       /\b(?:as (?:of|at)|in force (?:on|in|at)|applicable (?:on|as at|au|en)|en vigueur (?:le|au|en)|version (?:of|du|au|as of))\s+(?:(?:the|le)\s+)?(?:\d|today|yesterday|january|february|march|april|may|june|july|august|september|october|november|december)|\b(?:on|au|le|before|after|since|until)\s+\d{1,2}\s+\p{L}+\s+\d{4}\b|\b\d{4}-\d{2}-\d{2}\b|\b(?:in|en|before|after|since|until|avant|depuis)\s+(?:1[89]|20)\d{2}\b/iu.test(request))
     return "Ask AI cannot verify the law on a requested date. Check the dated source and its amendments separately.";

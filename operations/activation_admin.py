@@ -103,10 +103,38 @@ def main(argv=None):
 
             catalogue = connect("DATABASE_URL", args.catalogue)
             journal = connect("ALVARY_ACTIVATION_DATABASE_URL", args.journal)
-            if installing:
-                from operations.journal_check import require_independent
+            if args.action == "status":
+                # Read-only diagnostic: inspect unresolved operations without certifying a broken topology.
+                from operations.journal_check import cluster_id
 
-                require_independent(catalogue, journal)
+                try:
+                    c_id, j_id = cluster_id(catalogue), cluster_id(journal)
+                    topology = "distinct_clusters" if (c_id and j_id and c_id != j_id) else "shared_cluster"
+                except Exception:
+                    topology = "unverified"
+                with journal.connect() as conn:
+                    rows = conn.execute(text(f"SELECT operation, phase FROM {LOG} ORDER BY seq")).all()
+                history: dict[str, set[str]] = {}
+                for operation, phase in rows:
+                    history.setdefault(operation, set()).add(phase)
+                print(
+                    json.dumps(
+                        {
+                            "topology": topology,
+                            "certified": False,
+                            "operations": len(history),
+                            "unresolved": {
+                                k: "committed" if "committed" in phases else "reserved"
+                                for k, phases in history.items()
+                                if "applied" not in phases and "aborted" not in phases
+                            },
+                        }
+                    )
+                )
+                return
+            from operations.journal_check import require_independent
+
+            require_independent(catalogue, journal)
             if args.action == "install-journal":
                 install(journal, catalogue=False, writer=args.writer)
                 return
@@ -127,21 +155,6 @@ def main(argv=None):
             if args.action == "recover-map":
                 count = recover_map(log, args.rebuild, args.output)
                 print(json.dumps({"mapped_nodes": count, "permission_granted": False}))
-                return
-            if args.action == "status":
-                history = log.history()
-                print(
-                    json.dumps(
-                        {
-                            "operations": len(history),
-                            "unresolved": {
-                                k: "committed" if "committed" in row else "reserved"
-                                for k, row in history.items()
-                                if "applied" not in row and "aborted" not in row
-                            },
-                        }
-                    )
-                )
                 return
             candidate = Activation(catalogue, log, UUID(hex=args.operation[3:]) if resolving else UUID(int=0))
             if args.action == "verify":

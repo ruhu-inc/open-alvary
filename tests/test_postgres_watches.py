@@ -24,7 +24,9 @@ class Mailer:
     def __init__(self):
         self.sent = []
 
-    def send(self, message):
+    def send(self, message, *, before_send=None):
+        if before_send is not None and not before_send():
+            return False
         self.sent.append(message)
         return True
 

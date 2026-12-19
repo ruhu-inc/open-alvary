@@ -286,7 +286,7 @@ def test_check_claims_stops_at_the_plans_limit(store, cleared, monkeypatch):
     client, _, law_check = _stack(store, cleared)
     calls = []
 
-    async def refused_gate(id_, tool, arguments, key):
+    async def refused_gate(id_, tool, arguments, key, **kwargs):
         calls.append(tool)
         return 429, {"retry-after": "4"}, b"{}"
 

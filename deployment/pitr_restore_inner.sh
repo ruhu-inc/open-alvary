@@ -24,9 +24,10 @@ wait_for() {  # wait_for <description> <command...>: give up after 30 minutes
 promoted() { [ "$(su-exec postgres psql -U "$user" -XAtq -d "$POSTGRES_DB" -c 'SELECT pg_is_in_recovery()')" = "f" ]; }
 wait_for "PostgreSQL to start" su-exec postgres pg_isready -q
 wait_for "WAL replay and promotion" promoted
-# Fence: a physical restore keeps the instance identity, so invalidate the binding. Nothing serves
-# until `python -m rights.recovery recover` has replayed the denial journal.
+# Fence: a physical restore keeps the instance identity, so invalidate BOTH bindings
+# (even when either table is empty). Nothing serves or runs scheduled expiry until
+# `python -m rights.recovery recover` has reconciled the denial journal and opened a new epoch.
 su-exec postgres psql -U "$user" -X -v ON_ERROR_STOP=1 -d "$POSTGRES_DB" -c \
-  "DO \$\$ BEGIN IF to_regclass('policy.instance_binding') IS NOT NULL THEN UPDATE policy.instance_binding SET database_oid=0; END IF; IF to_regclass('policy.account_instance') IS NOT NULL THEN INSERT INTO policy.account_instance(system_identifier,database_oid) VALUES(0,0) ON CONFLICT(singleton) DO UPDATE SET database_oid=0; END IF; END \$\$;"
+  "DO \$\$ BEGIN IF to_regclass('policy.instance_binding') IS NOT NULL THEN INSERT INTO policy.instance_binding(system_identifier,database_oid) VALUES(0,0) ON CONFLICT(singleton) DO UPDATE SET database_oid=0; END IF; IF to_regclass('policy.account_instance') IS NOT NULL THEN INSERT INTO policy.account_instance(system_identifier,database_oid) VALUES(0,0) ON CONFLICT(singleton) DO UPDATE SET database_oid=0; END IF; END \$\$;"
 su-exec postgres psql -U "$user" -XAtq -d "$POSTGRES_DB" -c "SELECT 'restored at ' || now()::text"
 su-exec postgres pg_ctl -D "$data" stop -m fast

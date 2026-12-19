@@ -14,6 +14,8 @@ PAIRS = {
     "activation": ("DATABASE_URL", "ALVARY_ACTIVATION_DATABASE_URL"),
     "denials": ("DATABASE_URL", "ALVARY_JOURNAL_DATABASE_URL"),
     "review": ("ALVARY_REVIEW_DATABASE_URL", "ALVARY_REVIEW_JOURNAL_DATABASE_URL"),
+    "structure_holds": ("DATABASE_URL", "ALVARY_STRUCTURE_HOLDS_DATABASE_URL"),
+    "structure_holds_review": ("ALVARY_REVIEW_DATABASE_URL", "ALVARY_STRUCTURE_HOLDS_DATABASE_URL"),
 }
 
 
@@ -60,6 +62,19 @@ def inspect_pair(kind, primary, journal):
             clusters.append(identifier)
             if kind == "activation":
                 pair.append(identity(conn, ("catalogue", "journal")[index]))
+            elif kind.startswith("structure_holds"):
+                if index:
+                    if not conn.scalar(text("SELECT to_regclass('oa_structure_authority') IS NOT NULL")):
+                        raise ValueError("Structural authority missing")
+                    if os.environ.get("ALVARY_STRUCTURE_HOLDS_AUTHORITY"):
+                        from rights.structure_holds import parse_authority_pin
+
+                        expected_id, _, _ = parse_authority_pin(
+                            os.environ["ALVARY_STRUCTURE_HOLDS_AUTHORITY"]
+                        )
+                        actual_id = conn.scalar(text("SELECT authority_id::text FROM oa_structure_authority"))
+                        if actual_id != expected_id:
+                            raise ValueError("Structural authority identity mismatch")
             elif index and not conn.scalar(text("SELECT to_regclass('journal_event') IS NOT NULL")):
                 raise ValueError("Journal missing")
     if pair and (not pair[0] or pair[0] != pair[1]):

@@ -1149,10 +1149,12 @@ describe("Ask AI fit, evidence and release checks", () => {
   it("keeps citation years and quoted dates distinct from historical requests", () => {
     for (const title of ["Copyright Act 2022", "Act of 2022", "May I inspect the register?",
         "Act 12/2026", "Interpret section 3.2.1", "Interpret section 3.2.10",
+        "s.3.2.10", "reg.19.6.10", "règlement 19.6.10", "subsection 3.2.10",
+        "Chapter 1.2.15", "Part 1.2.15", "item 1.2.15", "Rule 12.1.15 — 12.1.20",
         "reg. 19.6.10", "Rule 12.1.15", "Order 10.2.12", "Schedule 1.2.15",
         "sections 3.2.10 and 3.2.11", "paragraph 4.2.12 and 4.2.13",
         "art. 3.2.10 and 3.2.11", "articles 3.2.10, 3.2.11 et 3.2.12", "Article 12.10.24", 'Quote "12/19/2026" in the notice',
-        'What does “before March 2024” mean?' ]) assert.equal(datedRequestNotice(title), "");
+        'What does “before March 2024” mean?' ]) assert.equal(datedRequestNotice(title), "", title);
   });
 
   for (const count of [3, 4, 5]) it("checks both countries with " + count + " available hits each", async () => {
@@ -1202,6 +1204,9 @@ describe("Ask AI fit, evidence and release checks", () => {
     for (const question of ["In Nigeria as of 1 August 2025?", "Au Rwanda en vigueur le 1 novembre 2025 ?",
       "Ghana in 2025", "Nigeria on 2025-06-30", "Nigeria on 12/19/2026?", "Rule 12.1.15 on 12.1.25",
       "articles 3.2.10 et 3.2.11 le 19.12.2026", "Order 10.2.12 on 12/19/2026", "Interpret section 3.2.10 on 12/19/2026",
+      "Interpret section 3.2.10, 03.04.26", "Interpret section 3.2.10 and 03.04.26",
+      "Interpret section 3.2.10, 19.12.26", "Explain section 3.2.10 to 03.04.26",
+      "see 3.2.10", "sections 3.2.10, 3.2.11 and 19.12.26",
       "Nigeria on 19/12/2026?", "What applied in Ghana on 03/04/26?",
       "Au Rwanda le 19/12/2026 ?", "Nigeria on 2025/8/1?", "Ghana on 1.8.2025?",
       "Nigeria on 19 - 12 - 2026?",
@@ -1210,8 +1215,16 @@ describe("Ask AI fit, evidence and release checks", () => {
       "What did Nigeria's law say last year?", "Au Rwanda le 1er février 2024 ?",
       "Quelle était la loi l’an dernier ?", "What applied on Aug. 1st, 2025?"]) {
       assert.ok(datedRequestNotice(question), question);
-      const result=await runDeviceTurn({question,jurisdictions:["ng","rw","gh"]});
+      let mcpCalls = 0, modelCalls = 0;
+      const result=await runDeviceTurn({
+        question,
+        jurisdictions:["ng","rw","gh"],
+        mcp:{callTool:async()=>{ mcpCalls += 1; throw Error("must not call mcp"); }},
+        model:{generateJson:async()=>{ modelCalls += 1; throw Error("must not call model"); }},
+      });
       assert.match(result.text,/cannot verify the law on a requested date/);
+      assert.equal(mcpCalls, 0, question);
+      assert.equal(modelCalls, 0, question);
     }
   });
 

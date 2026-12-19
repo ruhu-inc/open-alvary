@@ -13,6 +13,7 @@ import os
 import re
 import time
 import unicodedata
+from collections.abc import Callable
 from dataclasses import dataclass
 from html import escape
 
@@ -60,7 +61,7 @@ class Mailer:
             os.getenv("ALVARY_MAIL_REPLY_TO", "hello@ruhu.ai"),
         )
 
-    def send(self, message: Message) -> bool:
+    def send(self, message: Message, *, before_send: Callable[[], bool] | None = None) -> bool:
         if not self.api_key:
             log.info("mail not sent (no RESEND_API_KEY): %s", message.subject)
             return False
@@ -75,6 +76,8 @@ class Mailer:
         if message.headers:
             body["headers"] = dict(message.headers)
         for wait in (1, 4, 0):
+            if before_send is not None and not before_send():
+                return False
             try:
                 answer = self.http.post(
                     RESEND, json=body, headers={"Authorization": f"Bearer {self.api_key}"}

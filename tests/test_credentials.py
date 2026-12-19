@@ -988,3 +988,188 @@ def test_buffered_response_does_not_outlive_valid_credentials():
     assert response.status_code == 503
     assert "org_" not in response.text and response.headers["cache-control"] == "no-store"
     assert response.json()["request_id"] == response.headers["x-request-id"]
+
+
+def test_revocation_during_final_policy_read_is_refused_and_releases_quota(monkeypatch):
+    from api import structure_guard
+    from api.structure_guard import StructureGuard
+
+    state = {"revoked": False, "policy_calls": 0}
+    usage: list[dict] = []
+    ledger_events: list[tuple[str, int | None]] = []
+
+    class RecordingLedger:
+        def reserve(self, rid, amount, scopes, lease_seconds):
+            ledger_events.append(("reserve", amount))
+            return type(
+                "Held", (), {"reserved": True, "reservation_id": rid, "blocked": [], "retry_after": 0}
+            )()
+
+        def begin_emission(self, rid):
+            ledger_events.append(("begin", None))
+            return True
+
+        def release(self, rid):
+            ledger_events.append(("release", 0))
+
+        def settle(self, rid, used, note):
+            ledger_events.append(("settle", used))
+
+    ok_with_bytes = {
+        **OK,
+        "tier": {**OK["tier"], "allowance": {**OK["tier"]["allowance"], "bytes_per_day": 100_000}},
+    }
+
+    def check(_req):
+        return WRONG if state["revoked"] else ok_with_bytes
+
+    real_policy = structure_guard.current_policy
+
+    async def revoking_policy():
+        state["policy_calls"] += 1
+        result = await real_policy()
+        if state["policy_calls"] == 3:
+            state["revoked"] = True
+        return result
+
+    monkeypatch.setattr(structure_guard, "current_policy", revoking_policy)
+    client = gate(check, usage=usage, ledger=RecordingLedger())
+    guarded = TestClient(StructureGuard(StructureGuard(client.app), transport=True))
+    response = guarded.get("/api/v1/sources", headers={"Authorization": f"Bearer {keys.generate().secret}"})
+    assert response.status_code == 503
+    assert "org_" not in response.text
+    assert response.headers["cache-control"] == "no-store"
+    assert response.json()["request_id"] == response.headers["x-request-id"]
+    assert ("release", 0) in ledger_events and not any(ev[0] == "settle" for ev in ledger_events)
+    assert usage and usage[-1].get("refusal") == "temporarily_unavailable" and "bytes" not in usage[-1]
+
+
+def test_structural_denial_during_slow_final_credential_check_is_refused(monkeypatch):
+    import time
+
+    from api import structure_guard
+    from api.structure_guard import StructureGuard
+
+    state = {"denied": False, "checks": 0}
+
+    def slow_check(_req):
+        state["checks"] += 1
+        if state["checks"] == 3:
+            time.sleep(0.02)
+            state["denied"] = True
+        return OK
+
+    async def dynamic_policy():
+        return frozenset({("doc", "en", "hash", "ver", "anchor")}) if state["denied"] else frozenset()
+
+    monkeypatch.setattr(structure_guard, "current_policy", dynamic_policy)
+    client = gate(slow_check)
+    guarded = TestClient(StructureGuard(StructureGuard(client.app), transport=True))
+    response = guarded.get("/api/v1/sources", headers={"Authorization": f"Bearer {keys.generate().secret}"})
+    assert response.status_code == 503
+    assert "org_" not in response.text
+    assert response.headers["cache-control"] == "no-store"
+
+    # Uninterrupted legitimate access still succeeds with 200.
+    state["denied"] = False
+    state["checks"] = 10
+    ok_resp = guarded.get("/api/v1/sources", headers={"Authorization": f"Bearer {keys.generate().secret}"})
+    assert ok_resp.status_code == 200
+    assert ok_resp.json()["organisation"] == OK["organisation"]
+
+
+def test_final_policy_read_respects_remaining_deadline(monkeypatch):
+    import asyncio
+    import time
+
+    from api import structure_guard
+    from api.structure_guard import StructureGuard
+
+    calls = {"n": 0}
+
+    async def slow_after_policy():
+        calls["n"] += 1
+        if calls["n"] >= 2:
+            await asyncio.sleep(0.12)
+        return frozenset()
+
+    monkeypatch.setattr(structure_guard, "current_policy", slow_after_policy)
+
+    async def endpoint(scope, receive, send):
+        scope["state"]["tool_deadline"] = time.monotonic() + 0.02
+        scope["state"]["jsonrpc_id"] = 0
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 200,
+                "headers": [
+                    (b"content-type", b"application/json"),
+                    (b"content-security-policy", b"default-src 'self'"),
+                    (b"set-cookie", b"sid=secret"),
+                    (b"etag", b'"stale"'),
+                ],
+            }
+        )
+        await send({"type": "http.response.body", "body": b'{"result":{"ok":true}}'})
+
+    t0 = time.monotonic()
+    response = TestClient(StructureGuard(StructureGuard(endpoint), transport=True)).get("/")
+    elapsed_ms = (time.monotonic() - t0) * 1000
+    assert response.status_code == 503
+    assert elapsed_ms < 80, f"final policy read outran 20ms deadline: {elapsed_ms:.1f}ms"
+    payload = response.json()
+    assert payload["id"] == 0 and "result" not in payload
+    assert payload["error"]["data"]["code"] == "temporarily_unavailable"
+    assert response.headers["content-security-policy"] == "default-src 'self'"
+    assert "set-cookie" not in response.headers and "etag" not in response.headers
+    assert response.headers["cache-control"] == "no-store"
+
+
+def test_mcp_slow_admission_enforces_deadline_and_releases_late_lease():
+    import time
+
+    released: list[str] = []
+    tool_ran = {"called": False}
+
+    class SlowAdmission:
+        def admit(self, req):
+            time.sleep(0.08)
+            return {"admitted": True, "lease_id": "late-lease-1", "buckets": {}}
+
+        def release(self, lease_id):
+            released.append(lease_id)
+
+    async def inner_mcp(scope, receive, send):
+        tool_ran["called"] = True
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b'{"jsonrpc":"2.0","id":0,"result":{}}'})
+
+    ok_mcp = {**OK, "tier": {**OK["tier"], "includes": ["rest", "mcp"]}}
+    app = CredentialGate(
+        inner_mcp,
+        config=GateConfig("https://api.example/mcp", "mcp", "mcp", "https://api.example/meta", jsonrpc=True),
+        check=lambda _: ok_mcp,
+        record_usage=lambda _: None,
+        admission=SlowAdmission(),
+        verifier=None,
+        key_pepper=PEPPER,
+    )
+
+    async def tight_deadline_wrapper(scope, receive, send):
+        scope.setdefault("state", {})["tool_deadline"] = time.monotonic() + 0.02
+        scope["state"]["jsonrpc_id"] = 0
+        await app(scope, receive, send)
+
+    t0 = time.monotonic()
+    resp = TestClient(tight_deadline_wrapper).post(
+        "/mcp",
+        headers={"Authorization": f"Bearer {keys.generate().secret}"},
+        json={"jsonrpc": "2.0", "id": 0, "method": "tools/call", "params": {"name": "get_coverage"}},
+    )
+    elapsed_ms = (time.monotonic() - t0) * 1000
+    assert resp.status_code == 503
+    assert elapsed_ms < 70, f"admission timeout exceeded remaining deadline: {elapsed_ms:.1f}ms"
+    assert resp.json()["id"] == 0 and "result" not in resp.json()
+    assert not tool_ran["called"]
+    time.sleep(0.1)
+    assert "late-lease-1" in released

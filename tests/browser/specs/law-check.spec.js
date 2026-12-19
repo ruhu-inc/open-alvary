@@ -676,6 +676,10 @@ test.describe("asking the AI, on the challenge runtime with a scripted model", (
       "What applied in Nigeria on 12/19/2026?",
       "What applied in Nigeria on 19/12/2026?",
       "Au Rwanda le 03/04/2025 ?",
+      "In Nigeria, interpret section 3.2.10, 03.04.26",
+      "In Nigeria, interpret section 3.2.10, 19.12.26",
+      "In Nigeria, explain section 3.2.10 to 03.04.26",
+      "In Nigeria, see 3.2.10",
     ]) {
       await ask(page, dated);
       await expect(page.locator(".lc-msg-note").last()).toContainText("cannot verify the law on a requested date");

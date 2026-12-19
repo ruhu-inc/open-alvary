@@ -884,3 +884,35 @@ def test_lineage_change_during_other_reads_also_suppresses_the_reply(client, mon
     assert reply.status_code == 503
     assert reply.json()["error"]["data"]["code"] == "temporarily_unavailable"
     assert "result" not in reply.json()
+
+
+@pytest.mark.parametrize("caller", [rpc, rpc26])
+def test_mcp_deadline_never_extends_shorter_budget_and_preserves_id_zero(store, catalogue, caller):
+    import time
+
+    store.save(catalogue)
+    queries = {"count": 0}
+
+    @contextmanager
+    def session():
+        queries["count"] += 1
+        with store.engine.begin() as connection:
+            yield LegacyCatalogue(LegacyRepository(connection))
+
+    app = FastAPI()
+
+    @app.middleware("http")
+    async def pre_expired_budget(request, call_next):
+        request.state.request_started = time.monotonic() - 10.5
+        request.state.tool_deadline = time.monotonic() - 0.1
+        return await call_next(request)
+
+    app.include_router(create_router(session, (PublicUnavailable,), tool_timeout=25.0))
+    resp = caller(TestClient(app), "tools/call", {"name": "get_coverage", "arguments": {}}, id_=0)
+    assert resp.status_code == 503
+    payload = resp.json()
+    assert payload["id"] == 0 and "result" not in payload
+    assert payload["error"]["code"] == 10004
+    assert payload["error"]["data"]["code"] == "temporarily_unavailable"
+    assert resp.headers["cache-control"] == "no-store"
+    assert queries["count"] == 0

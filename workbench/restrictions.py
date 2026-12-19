@@ -82,6 +82,10 @@ def reconcile(engine, journal, *, deliver=False):
     This command cannot authorise publication or revive access. An exact match covers
     recorded events only. Lost, never-delivered restrictions still require a reset.
     """
+    if engine.dialect.name == "postgresql" and hasattr(journal, "engine"):
+        from operations.journal_check import require_independent
+
+        require_independent(engine, journal.engine)
     rows, legacy = snapshot(engine)
     position = 0
     previous = GENESIS

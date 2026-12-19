@@ -39,6 +39,7 @@ import json
 import mimetypes
 import os
 import secrets
+import time
 import uuid
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
@@ -70,7 +71,7 @@ from api.repositories import LegacyRepository, PublicUnavailable
 from api.security_txt import security_txt
 from api.site import create_downloads_app, create_site_app, create_sitemap_app
 from api.store import ROOT, Store, check_legacy_authority, engine_for
-from api.structure_guard import StructureGuard
+from api.structure_guard import StructureGuard, current_deadline
 from api.traffic import Traffic, page_kind
 from api.v1 import CLASSES as V1_CLASSES
 from api.v1 import PUBLIC_PATHS as V1_PUBLIC
@@ -291,9 +292,19 @@ def create_service(
 
         @contextmanager
         def catalogue_session():
+            deadline = current_deadline()
+            if deadline is not None and time.monotonic() >= deadline:
+                raise TimeoutError("The request deadline was reached.")
             with catalogue.engine.begin() as connection:
                 if connection.dialect.name == "postgresql":
-                    connection.execute(text("SET LOCAL statement_timeout = '10s'"))
+                    if deadline is not None:
+                        remaining_ms = int((deadline - time.monotonic()) * 1000)
+                        if remaining_ms <= 0:
+                            raise TimeoutError("The request deadline was reached.")
+                        timeout_ms = max(1, min(remaining_ms, 10_000))
+                        connection.execute(text(f"SET LOCAL statement_timeout = '{timeout_ms}ms'"))
+                    else:
+                        connection.execute(text("SET LOCAL statement_timeout = '10s'"))
                 check_legacy_authority(connection, write=False)
                 yield LegacyCatalogue(LegacyRepository(connection))
 

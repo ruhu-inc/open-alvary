@@ -154,15 +154,16 @@ def same_cluster_pair(pg_engine):
     with database(validated_test_url(), "test_" + uuid4().hex) as (aux, _):
         authority = install(aux, catalogue=False)
         install(store.engine, catalogue=True, authority=authority)
-        yield store, PostgresDecisions(aux, store.engine)
+        yield store, aux
 
 
 @pytest.fixture
 def authorities(same_cluster_pair, monkeypatch):
     # The CI database fixture creates two databases on one server. Only
     # substitute the topology probe for the transaction/recovery scenarios.
+    store, aux = same_cluster_pair
     monkeypatch.setattr("operations.journal_check.cluster_id", lambda engine: engine.url.database)
-    return same_cluster_pair
+    return store, PostgresDecisions(aux, store.engine)
 
 
 def test_normal_run_is_atomic_and_denial_does_not_wait_for_journal(
@@ -388,6 +389,8 @@ from uuid import uuid4
 from sqlalchemy import create_engine
 from operations.activation import Activation
 from operations.activation_postgres import PostgresDecisions
+import operations.journal_check as _jc
+_jc.cluster_id = lambda e: e.url.database
 engine=create_engine(os.environ["TEST_CATALOGUE"])
 log=PostgresDecisions(create_engine(os.environ["TEST_JOURNAL"]),engine)
 append=log.append
@@ -699,6 +702,7 @@ def test_offline_restore_map_preserves_only_ids_and_cannot_publish(pg_engine, mo
     with database(validated_test_url(), "test_" + uuid4().hex) as (aux, _):
         authority = install(aux, catalogue=False)
         install(pg_engine, catalogue=True, authority=authority)
+        monkeypatch.setattr("operations.journal_check.cluster_id", lambda engine: engine.url.database)
         log = PostgresDecisions(aux, pg_engine)
         _, version, nodes = publish_act(Activation(pg_engine, log, uuid4()), UNITS, record=False)
         withdraw(store)
@@ -1236,26 +1240,151 @@ def test_two_evidenced_predecessors_retire_only_with_replacement(
 
 
 def test_separate_database_names_are_not_proof_of_independent_recovery(
-    same_cluster_pair, monkeypatch, capsys
+    same_cluster_pair, monkeypatch, capsys, tmp_path
 ):
-    from operations import journal_check
-    from operations.activation_postgres import configure
+    import json
 
-    store, log = same_cluster_pair
-    for authority in (log, connection_url(log.engine)):
-        with pytest.raises(Conflict, match="independent cluster"):
-            configure(store.engine, authority)
-    assert not log.history()
-    for name, engine in zip(journal_check.PAIRS["activation"], (store.engine, log.engine), strict=True):
-        namespace = engine.connect()
-        try:
-            schema = namespace.exec_driver_sql("select current_schema()").scalar_one()
-        finally:
-            namespace.close()
-        url = engine.url.update_query_dict({"options": "-csearch_path=" + schema})
-        monkeypatch.setenv(name, url.render_as_string(hide_password=False))
-    args = ["activation", "--primary", store.engine.url.database, "--journal", log.engine.url.database]
+    from operations import activation_admin, journal_check
+    from operations.activation_postgres import configure
+    from operations.journal_postgres import PostgresJournal
+    from operations.journal_postgres import install as install_denial_journal
+    from rights import journal_delivery, recovery
+    from rights.database import PolicyNamespace
+    from workbench import restrictions as wb_restrictions
+    from workbench.store import Store as WorkbenchStore
+
+    store, aux = same_cluster_pair
+    # Direct library construction and configure must both refuse two DBs on one cluster.
+    with pytest.raises(Conflict, match="independent cluster"):
+        PostgresDecisions(aux, store.engine)
+    with pytest.raises(Conflict, match="independent cluster"):
+        configure(store.engine, connection_url(aux))
+
+    for name, engine in zip(journal_check.PAIRS["activation"], (store.engine, aux), strict=True):
+        monkeypatch.setenv(name, connection_url(engine))
+    args = ["activation", "--primary", store.engine.url.database, "--journal", aux.url.database]
     assert journal_check.main(args) == 1
     assert capsys.readouterr().out.strip() == '{"status": "shared_cluster"}'
     assert journal_check.main(args[:-1] + ["unexpected"]) == 2
     assert capsys.readouterr().out.strip() == '{"status": "unverified"}'
+
+    # activation_admin: status is read-only diagnostic (never certifies shared_cluster),
+    # while every mutating/certifying action refuses same-cluster before any mutation.
+    pair = ["--catalogue", store.engine.url.database, "--journal", aux.url.database]
+    activation_admin.main(["status", *pair])
+    status_out = json.loads(capsys.readouterr().out.strip())
+    assert status_out["topology"] == "shared_cluster" and status_out["certified"] is False
+    op = "oa_" + "0" * 32
+    for argv in (
+        ["verify", *pair, "--writers-stopped"],
+        ["confirm", *pair, "--writers-stopped", "--operation", op],
+        ["abort-reserved", *pair, "--writers-stopped", "--operation", op],
+        ["abort-unapplied", *pair, "--writers-stopped", "--operation", op],
+        [
+            "recover-map",
+            *pair,
+            "--writers-stopped",
+            "--rebuild",
+            str(tmp_path / "r.json"),
+            "--output",
+            str(tmp_path / "o.json"),
+        ],
+    ):
+        with pytest.raises(SystemExit):
+            activation_admin.main(argv)
+
+    # Direct library calls for denial recovery, open_epoch, dispatch, and workbench reconcile
+    # must ALL refuse a co-located PostgreSQL journal before any mutation.
+    install_denial_journal(aux)
+    pg_journal = PostgresJournal(aux)
+    with store.engine.connect() as conn:
+        ns = PolicyNamespace(conn.scalar(text("SELECT current_schema()")))
+    with pytest.raises(Conflict, match="independent cluster"):
+        recovery.recover(store.engine, ns, pg_journal, None, "same-cluster test", restored=True)
+    with pytest.raises(Conflict, match="independent cluster"):
+        recovery.open_epoch(store.engine, ns, pg_journal)
+    with store.engine.begin() as conn:
+        with pytest.raises(Conflict, match="independent cluster"):
+            journal_delivery.dispatch(conn, ns, pg_journal)
+    WorkbenchStore(store.engine)
+    with pytest.raises(Conflict, match="independent cluster"):
+        wb_restrictions.reconcile(store.engine, pg_journal, deliver=True)
+
+    # Prevent unintended file-journal fallback in persistent mode or when DB journal URL is set.
+    monkeypatch.setenv("ALVARY_JOURNAL_DATABASE_URL", connection_url(aux))
+    assert recovery.main(["open", "--journal", str(tmp_path)]) == 1
+    assert journal_delivery.main(["--journal", str(tmp_path)]) == 2
+
+
+def test_real_two_cluster_independence_without_mocking_cluster_id(pg_engine, monkeypatch, capsys):
+    import json
+    import os
+
+    from operations import activation_admin, journal_check
+    from operations.journal_postgres import PostgresJournal
+    from operations.journal_postgres import install as install_denial_journal
+    from rights import journal_delivery, recovery, structure_holds
+    from rights.database import PolicyNamespace
+    from workbench import restrictions as wb_restrictions
+    from workbench.store import Store as WorkbenchStore
+
+    second_url = os.environ.get("TEST_JOURNAL_DATABASE_URL")
+    if not second_url:
+        pytest.skip("Set TEST_JOURNAL_DATABASE_URL to a distinct PostgreSQL cluster for two-cluster proof")
+    migrate(pg_engine)
+    store = Store(pg_engine)
+    seed(store)
+    from sqlalchemy.engine import make_url
+
+    with database(make_url(second_url), "test_c2_" + uuid4().hex[:12]) as (cluster2, _):
+        assert journal_check.cluster_id(pg_engine) != journal_check.cluster_id(cluster2)
+        authority = install(cluster2, catalogue=False)
+        install(pg_engine, catalogue=True, authority=authority)
+        # Zero mocking of cluster_id: PostgresDecisions + activation_admin succeed cleanly!
+        decisions = PostgresDecisions(cluster2, pg_engine)
+        assert decisions.history() == {}
+        monkeypatch.setenv("DATABASE_URL", connection_url(pg_engine))
+        monkeypatch.setenv("ALVARY_ACTIVATION_DATABASE_URL", connection_url(cluster2))
+        pair = ["--catalogue", pg_engine.url.database, "--journal", cluster2.url.database]
+        activation_admin.main(["status", *pair])
+        status_out = json.loads(capsys.readouterr().out.strip())
+        assert status_out["topology"] == "distinct_clusters" and status_out["certified"] is False
+        activation_admin.main(["verify", *pair, "--writers-stopped"])
+        assert '"bindings": 0' in capsys.readouterr().out
+        assert (
+            journal_check.main(
+                ["activation", "--primary", pg_engine.url.database, "--journal", cluster2.url.database]
+            )
+            == 0
+        )
+        assert capsys.readouterr().out.strip() == '{"status": "distinct_clusters"}'
+
+        # Real two-cluster denial journal + recovery + dispatch + workbench reconcile.
+        install_denial_journal(cluster2)
+        pg_journal = PostgresJournal(cluster2)
+        with pg_engine.connect() as conn:
+            ns = PolicyNamespace(conn.scalar(text("SELECT current_schema()")))
+        with pg_engine.begin() as conn:
+            dispatched = journal_delivery.dispatch(conn, ns, pg_journal)
+            assert dispatched.delivered == 0
+        rec = recovery.recover(pg_engine, ns, pg_journal, None, "two-cluster verification", restored=False)
+        assert rec.decision == "continuity_verified"
+        from workbench.store import metadata as wb_metadata
+
+        wb_metadata.create_all(pg_engine)
+        WorkbenchStore(pg_engine)
+        wb_res = wb_restrictions.reconcile(pg_engine, pg_journal, deliver=True)
+        assert wb_res["pending"] == 0
+
+        # Real two-cluster structural authority topology check.
+        sh_auth = structure_holds.install(cluster2)
+        monkeypatch.setenv("ALVARY_STRUCTURE_HOLDS_DATABASE_URL", connection_url(cluster2))
+        monkeypatch.setenv("ALVARY_STRUCTURE_HOLDS_AUTHORITY", str(sh_auth))
+        assert (
+            journal_check.main(
+                ["structure_holds", "--primary", pg_engine.url.database, "--journal", cluster2.url.database]
+            )
+            == 0
+        )
+        assert capsys.readouterr().out.strip() == '{"status": "distinct_clusters"}'
+        structure_holds.reset_pools(clear_watermarks=True)

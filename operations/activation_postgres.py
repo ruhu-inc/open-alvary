@@ -149,9 +149,13 @@ class PostgresDecisions(Decisions):
     def __init__(self, engine, catalogue):
         if engine.dialect.name != "postgresql" or catalogue.dialect.name != "postgresql":
             raise Conflict("PostgreSQL is required for both authorities")
-        # Reject aliases of the catalogue, including alternative connection strings.
+        # Reject aliases of the catalogue, including alternative connection strings,
+        # and verify both databases sit on distinct PostgreSQL clusters before any operation.
         if engine.url.database == catalogue.url.database:
             raise Conflict("Use a separate decision database")
+        from operations.journal_check import require_independent
+
+        require_independent(catalogue, engine)
         self.engine = engine
         self.catalogue = catalogue
         with engine.connect() as journal, catalogue.connect() as local:

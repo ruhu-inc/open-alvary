@@ -141,6 +141,7 @@ class Outcome:
     body: bytes = b""
     retry_after: int | None = None
     error: str | None = None
+    aborted: bool = False
 
 
 class _Pinned(httpcore.SyncBackend):
@@ -223,10 +224,20 @@ class Sender:
     def __init__(self, resolver: Callable[[str], list[str]] = resolve, transport=_send):
         self.resolver, self.transport = resolver, transport
 
-    def post(self, url: str, body: bytes, headers: dict, limit: float | None = None) -> Outcome:
+    def post(
+        self,
+        url: str,
+        body: bytes,
+        headers: dict,
+        limit: float | None = None,
+        *,
+        before_send: Callable[[], bool] | None = None,
+    ) -> Outcome:
         """``limit``: seconds for the whole attempt, the name lookup included; TIMEOUT when not given.
-        Each vetted address is tried in turn until one takes the connection. Whatever the endpoint or
-        the network does, the answer is an Outcome: nothing it sends can raise here."""
+        Each vetted address is tried in turn until one takes the connection. When ``before_send`` is
+        given, it runs after DNS resolution and again before each address attempt; returning False
+        stops before any bytes are written. Whatever the endpoint or the network does, the answer is
+        an Outcome: nothing it sends can raise here."""
         limit = TIMEOUT if limit is None else limit
         deadline = time.monotonic() + limit
         host = urlsplit(url).hostname or ""
@@ -243,6 +254,8 @@ class Sender:
             return Outcome(None, error="That address is not reachable from the internet.")
         refused = Outcome(None, error="The connection was refused or could not be made.")
         for address in addresses:
+            if before_send is not None and not before_send():
+                return Outcome(None, error="Delivery was no longer authorised before sending.", aborted=True)
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return Outcome(None, error=f"No answer within {int(limit)} seconds.")
@@ -988,10 +1001,17 @@ def _attempt_failed(accounts, delivery_id, now) -> str:
     return "failed"
 
 
+def send_notice(mailer, message, allowed: Callable[[], bool]) -> bool:
+    """Revalidate a recipient right before handoff and before any mailer retry."""
+    if not allowed():
+        return False
+    return bool(mailer.send(message, before_send=allowed))
+
+
 def _attempt(accounts, hooks, mailer, base, delivery_id, now) -> str:
     with accounts.engine.connect() as conn:
         accounts._require_instance(conn)
-        row = dict(
+        found = (
             conn.execute(
                 text(
                     f"SELECT d.*, e.url, e.organisation_id, e.created_by, e.revision AS endpoint_revision FROM {accounts._t(conn, 'webhook_delivery')} d"
@@ -1000,8 +1020,11 @@ def _attempt(accounts, hooks, mailer, base, delivery_id, now) -> str:
                 {"d": delivery_id},
             )
             .mappings()
-            .one()
+            .first()
         )
+        if found is None:
+            return "deferred"
+        row = dict(found)
         events = accounts.namespace.qualified(conn, "changes", "change_event")
         source = (
             conn.execute(
@@ -1027,32 +1050,71 @@ def _attempt(accounts, hooks, mailer, base, delivery_id, now) -> str:
         }
         body = _envelope("change", delivery_id, watch_ids=row["watch_ids"], event=slim, truncated=True)
     headers = signature_headers(body, keys, delivery_id)
-    # A batch lease is not permission to send. Recheck after projection and
-    # signing, without holding a database lock over an external request.
-    with accounts.engine.connect() as conn:
-        accounts._require_instance(conn)
-        if (
-            not keys
-            or hooks._keys(conn, row["endpoint_id"]) != keys
-            or accounts.keyed(row["organisation_id"], conn) != keyed
-            or Feed(conn, None, base, keyed=keyed).project(dict(source), _Visibility(conn)) != event
-        ):
-            return "deferred"
-        allowed = conn.scalar(
-            text(
-                f"SELECT 1 FROM {accounts._t(conn, 'webhook_delivery')} d"
-                f" JOIN {accounts._t(conn, 'webhook_endpoint')} e ON e.id=d.endpoint_id"
-                f" JOIN {accounts._t(conn, 'organisation')} o ON o.id=e.organisation_id"
-                " WHERE d.id=:id AND d.state='pending' AND d.next_attempt_at=:lease"
-                " AND e.id=:endpoint_id AND e.url=:url AND e.revision=:endpoint_revision"
-                " AND e.state IN ('active','failing') AND o.id=:organisation_id"
-                f" AND o.state IN {MONITORING}"
-            ),
-            {**row, "lease": now + timedelta(minutes=15)},
-        )
-        if not allowed:
-            return "deferred"
-    outcome = hooks.sender.post(row["url"], body, headers)
+
+    # A batch lease is not permission to send. Recheck after projection/signing,
+    # after DNS resolution, and before each address attempt, without holding a DB lock over I/O.
+    def authorize_send() -> str:
+        with accounts.engine.connect() as conn:
+            accounts._require_instance(conn)
+            current_source = (
+                conn.execute(
+                    text(f"SELECT * FROM {events} WHERE event_id = :e AND event_revision = :v"),
+                    {"e": row["event_id"], "v": row["event_revision"]},
+                )
+                .mappings()
+                .first()
+            )
+            current_keyed = accounts.keyed(row["organisation_id"], conn) if current_source else False
+            current_event = (
+                Feed(conn, None, base, keyed=current_keyed).project(dict(current_source), _Visibility(conn))
+                if current_source
+                else None
+            )
+            if current_event is None:
+                return "withheld"
+            if (
+                not keys
+                or hooks._keys(conn, row["endpoint_id"]) != keys
+                or current_keyed != keyed
+                or current_event != event
+            ):
+                return "deferred"
+            allowed = conn.scalar(
+                text(
+                    f"SELECT 1 FROM {accounts._t(conn, 'webhook_delivery')} d"
+                    f" JOIN {accounts._t(conn, 'webhook_endpoint')} e ON e.id=d.endpoint_id"
+                    f" JOIN {accounts._t(conn, 'organisation')} o ON o.id=e.organisation_id"
+                    " WHERE d.id=:id AND d.state='pending' AND d.next_attempt_at=:lease"
+                    " AND e.id=:endpoint_id AND e.url=:url AND e.revision=:endpoint_revision"
+                    " AND e.state IN ('active','failing') AND o.id=:organisation_id"
+                    f" AND o.state IN {MONITORING}"
+                ),
+                {**row, "lease": now + timedelta(minutes=15)},
+            )
+            return "ok" if allowed else "deferred"
+
+    verdict = authorize_send()
+    if verdict == "withheld":
+        _finish(accounts, delivery_id, "withheld", None, None, now)
+        return "withheld"
+    if verdict != "ok":
+        return "deferred"
+
+    aborted = {"verdict": None}
+
+    def before_send() -> bool:
+        current = authorize_send()
+        if current != "ok":
+            aborted["verdict"] = current
+            return False
+        return True
+
+    outcome = hooks.sender.post(row["url"], body, headers, before_send=before_send)
+    if getattr(outcome, "aborted", False):
+        if aborted["verdict"] == "withheld":
+            _finish(accounts, delivery_id, "withheld", None, None, now)
+            return "withheld"
+        return "deferred"
     attempts = row["attempts"] + 1
     status = outcome.status
     if status is not None and 200 <= status < 300:
@@ -1163,6 +1225,7 @@ def _endpoint_failed(accounts, mailer, base, row, error, now):
         _endpoint_state(accounts, mailer, base, row, "paused", "kept failing")
     elif updated["consecutive_failures"] >= FAILING_AFTER and updated["state"] == "active":
         with accounts.engine.begin() as conn:
+            accounts._require_instance(conn)
             conn.execute(
                 text(
                     f"UPDATE {accounts._t(conn, 'webhook_endpoint')} SET state = 'failing'"
@@ -1195,13 +1258,16 @@ def _endpoint_state(accounts, mailer, base, row, state, why):
     notice = accounts.notice_recipients(row["organisation_id"])
     for to in notice["to"]:
         message = mail.webhook_stopped(to, notice["organisation"], row["url"], state, why, base)
-        if notice_allowed(
-            accounts,
-            row["organisation_id"],
-            to,
-            endpoint=(row["endpoint_id"], row["endpoint_revision"] + 1, state),
-        ):
-            mailer.send(message)
+        send_notice(
+            mailer,
+            message,
+            lambda addr=to: notice_allowed(
+                accounts,
+                row["organisation_id"],
+                addr,
+                endpoint=(row["endpoint_id"], row["endpoint_revision"] + 1, state),
+            ),
+        )
 
 
 def notice_allowed(accounts, organisation, address, *, endpoint=None):

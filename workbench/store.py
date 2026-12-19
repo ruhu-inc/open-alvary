@@ -218,6 +218,30 @@ structure_command = Table(
     Column("issued_at", DateTime(timezone=True), nullable=False),
 )
 
+# Crash-safe, attributable private intent before any external structural hold decision (F02).
+# An intent alone never grants access; it preserves plaintext actor, reason and exact target
+# before the external store is called, and supports idempotent completion and reconciliation.
+structure_hold_intent = Table(
+    "structure_hold_intent",
+    metadata,
+    Column("id", String(64), primary_key=True),
+    Column("act_id", String(160), nullable=False),
+    Column("version", String(160)),
+    Column("assertion", String(160)),
+    Column("locator", String(300)),
+    Column("target_event_id", String(64), nullable=False),
+    Column("result_event_id", String(64), nullable=False),
+    Column("action", String(20), nullable=False),  # request | reinstate
+    Column("actor", String(320), nullable=False),
+    Column("reason", Text, nullable=False),
+    Column("state", String(20), nullable=False),  # pending | completed | stale | refused
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("resolved_at", DateTime(timezone=True)),
+    Column("resolution_note", Text),
+    Index("ix_structure_hold_intent_doc_state", "act_id", "state"),
+    Index("ix_structure_hold_intent_result", "result_event_id"),
+)
+
 approval = Table(
     "approval",
     metadata,

@@ -721,7 +721,9 @@ class LawCheckMCP:
                 line[k] = v
         log.info(json.dumps(line, separators=(",", ":")))
 
-    async def _invoke_gate(self, id_, tool_name: str, arguments: dict, key: str) -> tuple[int, dict, bytes]:
+    async def _invoke_gate(
+        self, id_, tool_name: str, arguments: dict, key: str, *, request_started: float | None = None
+    ) -> tuple[int, dict, bytes]:
         """Calls the keyed CredentialGate in place with a synthetic ASGI scope."""
         inner_body = json.dumps(
             {
@@ -750,7 +752,10 @@ class LawCheckMCP:
             ],
             "client": None,
             "server": ("law-check.internal", 443),
-            "state": {"law_check_internal": True},
+            "state": {
+                "law_check_internal": True,
+                **({"request_started": request_started} if request_started is not None else {}),
+            },
         }
         body_sent = False
 
@@ -1174,11 +1179,12 @@ class LawCheckMCP:
             return await finish(_json_response(_rpc_result(id_, refused_tool_error)), tool_name, outcome)
 
         try:
+            req_started = scope.setdefault("state", {}).setdefault("request_started", time.monotonic())
             if claims is not None:
-                payload, outcome = await self._check_claims(id_, claims, key)
+                payload, outcome = await self._check_claims(id_, claims, key, request_started=req_started)
             else:
                 inner_status, inner_headers, inner_body = await self._invoke_gate(
-                    id_, tool_name, arguments, key
+                    id_, tool_name, arguments, key, request_started=req_started
                 )
                 payload, outcome = self._translate_inner(
                     id_, tool_name, inner_status, inner_headers, inner_body
@@ -1188,7 +1194,9 @@ class LawCheckMCP:
 
         return await finish(_json_response(payload), tool_name, outcome)
 
-    async def _check_claims(self, id_, claims: list[dict], key: str) -> tuple[dict, str]:
+    async def _check_claims(
+        self, id_, claims: list[dict], key: str, *, request_started: float | None = None
+    ) -> tuple[dict, str]:
         """Checks each claim as check_claim, in order, through the same gate and translation. A refusal
         that would refuse the rest too (the plan's limit, a pause, an outage) stops the batch: the rest
         are answered not_checked. The call succeeds when at least one claim was checked."""
@@ -1198,7 +1206,9 @@ class LawCheckMCP:
             if stopped is not None:
                 results.append({"index": index, "ok": False, "code": "not_checked", "after": stopped})
                 continue
-            status, headers, body = await self._invoke_gate(id_, "check_claim", arguments, key)
+            status, headers, body = await self._invoke_gate(
+                id_, "check_claim", arguments, key, request_started=request_started
+            )
             payload, outcome = self._translate_inner(id_, "check_claim", status, headers, body)
             if "error" in payload:
                 results.append(
