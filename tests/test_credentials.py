@@ -966,3 +966,25 @@ def test_the_projects_settings_narrow_the_plans_and_reach_its_routes():
         "project": {"restrictions": {}},
     }
     assert settings(told)["withdrawals"] == "not_told"
+
+
+def test_successful_but_narrowed_access_cannot_send_prepared_bytes():
+    answers = iter([OK, {**OK, "scope": {"all": False}}])
+    response = gate(lambda r: next(answers)).get(
+        "/api/v1/sources", headers={"Authorization": f"Bearer {keys.generate().secret}"}
+    )
+    assert response.status_code == 503
+    assert "org_" not in response.text
+    assert response.json()["request_id"] == response.headers["x-request-id"]
+
+
+def test_buffered_response_does_not_outlive_valid_credentials():
+    from api.structure_guard import StructureGuard
+
+    answers = iter([OK, OK, WRONG])
+    client = gate(lambda r: next(answers))
+    guarded = TestClient(StructureGuard(StructureGuard(client.app), transport=True))
+    response = guarded.get("/api/v1/sources", headers={"Authorization": f"Bearer {keys.generate().secret}"})
+    assert response.status_code == 503
+    assert "org_" not in response.text and response.headers["cache-control"] == "no-store"
+    assert response.json()["request_id"] == response.headers["x-request-id"]

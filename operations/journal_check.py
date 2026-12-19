@@ -17,6 +17,26 @@ PAIRS = {
 }
 
 
+def cluster_id(engine):
+    if engine.dialect.name != "postgresql":
+        raise ValueError("PostgreSQL required")
+    with engine.begin() as db:
+        db.exec_driver_sql("SET TRANSACTION READ ONLY")
+        db.exec_driver_sql("SET LOCAL statement_timeout='5s'")
+        return db.scalar(text("SELECT system_identifier FROM pg_catalog.pg_control_system()"))
+
+
+def require_independent(primary, journal):
+    from api.store import Conflict
+
+    try:
+        a, b = cluster_id(primary), cluster_id(journal)
+    except Exception as exc:
+        raise Conflict("Cannot verify independent journal clusters") from exc
+    if not a or not b or a == b:
+        raise Conflict("A separate decision database on an independent cluster is required")
+
+
 def inspect_pair(kind, primary, journal):
     """Reject even different databases on the same cluster. Never print database identities."""
     clusters = []

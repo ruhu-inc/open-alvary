@@ -826,7 +826,7 @@ class LegacyRepository:
         return self._structure_views[key]
 
     def structural_match(self, version, anchor_id):
-        holds = structure_holds.snapshot()
+        holds = structure_holds.projection_snapshot()
         if not structure_holds.applies(holds, version):
             return True
         return bool(anchor_id and anchor_id in self._held_view(version, holds))
@@ -836,7 +836,7 @@ class LegacyRepository:
         row = self.connection.scalar(
             select(table.c.payload).where(table.c.id == node_id, self._identity_matches(table))
         )
-        holds = structure_holds.snapshot()
+        holds = structure_holds.projection_snapshot()
         if row is None or holds == frozenset():
             return row
         # Never read an unapproved body merely to resolve a structural denial.

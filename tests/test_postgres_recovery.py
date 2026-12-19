@@ -285,6 +285,8 @@ def test_in_place_restore_is_detected_from_the_journal_and_fenced(foundation, tm
                     "rev": epoch["open_revision"],
                 },
             )
+            gate = f.name(conn, "policy", "account_instance")
+            assert not conn.scalar(text(f"SELECT count(*) FROM {gate}"))
         deliver(restored, journal)  # the dispatcher notices the journal is ahead and fences
         with restored.engine.connect() as conn:
             states = (
@@ -292,6 +294,7 @@ def test_in_place_restore_is_detected_from_the_journal_and_fenced(foundation, tm
                 .scalars()
                 .all()
             )
+            assert conn.scalar(text(f"SELECT database_oid FROM {gate}")) == 0
         assert states == ["abandoned"]
         with pytest.raises(RecoveryRequired):
             open_epoch(restored.engine, f.ns, journal)

@@ -15,8 +15,10 @@ from rights import structure_holds
 from workbench import auth, claims, publication, structure_changes, structure_followups, structure_inventory
 from workbench.serialize import Issue
 from workbench.store import (
+    approval,
     command_current,
     lock_review,
+    publication_status,
     session_authorized,
     structure_command,
     structure_followup,
@@ -331,6 +333,69 @@ def apply_saved(base, row, content, details, source):
     return base
 
 
+def published_assertions(db, document, work, language, base, result):
+    """Use the version actually served, even after subsequent unsigned edits."""
+    row = (
+        db.execute(
+            select(publication_status)
+            .where(publication_status.c.document_id == document)
+            .with_for_update(read=True)
+        )
+        .mappings()
+        .first()
+    )
+    if not row or row["text"] != "public":
+        return None, {}
+    versions = (row["publication_evidence"] or {}).get("versions")
+    conflict = HTTPException(409, "Verify the published edition and approval before suppressing links.")
+    if not versions or row["work"] != work:
+        raise conflict
+    matches = []
+    for version, proof in versions.items():
+        if not version or not proof.get("revision") or not proof.get("language"):
+            raise conflict
+        if proof["language"] != language:
+            continue
+        signed = (
+            db.execute(
+                select(approval).where(
+                    approval.c.act_id == document,
+                    approval.c.revision == proof["revision"],
+                    approval.c.decision == "approved",
+                )
+            )
+            .mappings()
+            .first()
+        )
+        if not signed or not signed["text_sha256"]:
+            raise conflict
+        if signed["text_sha256"] != base.text_sha256:
+            continue
+        previous = base
+        if signed["structure_revision"]:
+            ops = db.scalar(
+                select(structure_revision.c.operations).where(
+                    structure_revision.c.act_id == document,
+                    structure_revision.c.revision == signed["structure_revision"],
+                )
+            )
+            if ops is None:
+                raise conflict
+            try:
+                previous = corrected(base, ops)
+            except ValueError as exc:
+                raise conflict from exc
+        if previous.structure_sha256 != signed["structure_sha256"]:
+            raise conflict
+        matches.append((version, previous))
+    if not matches:
+        return None, {}
+    if len(matches) != 1:
+        raise conflict
+    version, previous = matches[0]
+    return version, structure_holds.pending(work, language, previous, result, version)
+
+
 def register(app, store, state, act_or_404, still_approved):
     def check(db, who, act, request):
         key, _ = claims._extract_work_id(act)
@@ -506,8 +571,12 @@ def register(app, store, state, act_or_404, still_approved):
             work, _ = claims._extract_work_id(act)
             change.update(incoming(db, work, change["changed_parts"]))
             proof["references"] = {"digest": change["reference_digest"], "unresolved": change["incoming"]}
-            holds = structure_holds.pending(work, act.get("language"), text, result)
-            active = structure_holds.SETTING in os.environ
+            version, holds = None, {}
+            if structure_holds.enabled():
+                version, holds = published_assertions(
+                    db, act_id, work, act.get("language") or "en", base, result
+                )
+            active = version is not None
             outcome = digest(
                 [comparison, proof, operations, reason, change["reference_digest"], active, sorted(holds)]
             )
@@ -544,7 +613,9 @@ def register(app, store, state, act_or_404, still_approved):
                 raise HTTPException(409, "Preview changed. Compare again.")
             if holds and active:
                 try:
-                    structure_holds.record(holds)
+                    structure_holds.record(
+                        holds, command=command, document=act_id, version=version, actor=author, reason=reason
+                    )
                 except (OSError, ValueError) as exc:
                     raise HTTPException(
                         503, "Cannot confirm link suppression. Recheck the public reading."
@@ -594,3 +665,52 @@ def register(app, store, state, act_or_404, still_approved):
     @app.post("/api/documents/{act_id}/structure")
     def save(request: Request, act_id: str, body: dict):
         return run(request, act_id, "save", body)
+
+    def hold_review(request, act_id, body=None):
+        action = None if body is None else body.get("action")
+        who = auth.current(request, store, write=body is not None)
+        act = act_or_404(act_id)
+        if not enabled(act_id) or not structure_holds.enabled() or who["operator"].get("agent"):
+            raise HTTPException(403, "Human structural review required.")
+        role = "approver" if action == "reinstate" else "reviewer"
+        with store.engine.begin() as db:
+            if body is not None:
+                lock_review(db, act_id)
+            if not session_authorized(db, who, role) and not (
+                body is None and session_authorized(db, who, "approver")
+            ):
+                raise HTTPException(403, "Current review authority required.")
+            try:
+                if body is None:
+                    return {"items": structure_holds.outstanding(act_id)}
+                reason = body.get("reason")
+                target = body.get("event")
+                if (
+                    action not in ("request", "reinstate")
+                    or not isinstance(target, str)
+                    or not isinstance(reason, str)
+                    or not reason.strip()
+                    or len(reason) > 1000
+                ):
+                    raise HTTPException(422, "Identify the suppression and give the verification evidence.")
+                if action == "request":
+                    check(db, who, act, request)
+                structure_holds.decide(act_id, target, action, who["email"], reason)
+                store._audit(
+                    db, who["email"], "structure_" + action, act_id, None, {"reason": reason, "event": target}
+                )
+                return {"recorded": True}
+            except PermissionError as exc:
+                raise HTTPException(403, "A different person must confirm this request.") from exc
+            except structure_holds.StaleDecision as exc:
+                raise HTTPException(409, "Decision changed. Reload the suppressed links.") from exc
+            except (ValueError, OSError) as exc:
+                raise HTTPException(503, "Cannot verify current structural decisions.") from exc
+
+    @app.get("/api/documents/{act_id}/structure/holds")
+    def list_holds(request: Request, act_id: str):
+        return hold_review(request, act_id)
+
+    @app.post("/api/documents/{act_id}/structure/holds")
+    def review_hold(request: Request, act_id: str, body: dict):
+        return hold_review(request, act_id, body)

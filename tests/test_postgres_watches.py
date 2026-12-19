@@ -444,3 +444,29 @@ def test_a_keyed_organisations_monitors_are_told_of_a_withdrawal_by_its_ids_and_
     assert "ng-foi-act-2011" in by_person["amina@example.org"]
     assert "ng-foi-act-2011" not in by_person["bola@example.org"]
     assert "ng-cbn-act-2007" not in by_person["amina@example.org"]
+
+
+def test_owner_notice_rechecks_before_handoff(world, monkeypatch):
+    _, accounts, watches = world
+    owner, org = person(accounts, "amina")
+    grant(accounts, org, "developer")
+    for i in range(4):
+        watches.create(owner, org, {"name": f"W{i}", "filters": NIGERIA})
+    accounts.end_access(owner, org)
+    mailer = Mailer()
+    original = accounts.notice_recipients
+
+    def pause(*args):
+        from sqlalchemy import text
+
+        recipients = original(*args)
+        with accounts.engine.begin() as db:
+            db.execute(
+                text(f"UPDATE {accounts._t(db, 'organisation')} SET state='suspended' WHERE id=:id"),
+                {"id": org},
+            )
+        return recipients
+
+    monkeypatch.setattr(accounts, "notice_recipients", pause)
+    assert worker.enforce_limits(accounts, mailer, BASE) == 1
+    assert mailer.sent == []

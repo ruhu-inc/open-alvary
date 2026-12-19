@@ -323,7 +323,9 @@ def enforce_limits(accounts: Accounts, mailer: mail.Mailer, base: str) -> int:
             paused_total += paused
         notice = accounts.notice_recipients(organisation_id)
         for to in notice["to"]:
-            mailer.send(mail.watches_paused(to, notice["organisation"], paused, base))
+            message = mail.watches_paused(to, notice["organisation"], paused, base)
+            if webhooks.notice_allowed(accounts, organisation_id, to):
+                mailer.send(message)
     return paused_total
 
 
@@ -353,6 +355,9 @@ def expire(accounts: Accounts) -> int:
     from changes.record import expired
 
     with accounts.engine.begin() as conn:
+        # The scheduled worker may not mutate a restored copy, even before
+        # matching. Rights policy and independent withdrawals remain in force.
+        accounts._require_instance(conn)
         check_legacy_authority(conn, write=False)
         text_index.ensure(conn)  # a deployment's first run builds the section index if no write has
         return expired(conn)
@@ -380,7 +385,7 @@ def run(accounts: Accounts, mailer: mail.Mailer, base: str, hooks: "webhooks.Web
         try:
             result[name] = step()
         except Exception as exc:
-            # Expiry withdrawals remain independent. A recovery fence or stale
+            # A recovery fence or stale
             # checkpoint must stop all subsequent delivery steps.
             if isinstance(exc, EpochChanged) or (
                 isinstance(exc, AccountError) and exc.code == "temporarily_unavailable"

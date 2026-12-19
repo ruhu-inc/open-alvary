@@ -369,12 +369,22 @@ def test_release_check_refuses_either_undated_changelog_entry(tmp_path, monkeypa
     (tmp_path / "content").mkdir()
     monkeypatch.setattr(docs_reference, "DATA", data)
     monkeypatch.setattr(docs_reference, "documents", lambda: {})
+    from datetime import datetime
+
+    class Clock:
+        @staticmethod
+        def now(tz):
+            return datetime(2026, 12, 18, tzinfo=tz)
+
+    monkeypatch.setattr(docs_reference, "datetime", Clock)
     page = tmp_path / "content" / "changelog.md"
     for heading, marker, expected in [
         ("18 December 2026", "DATE TO BE SET AT RELEASE", 1),
         ("DATE TO BE SET AT RELEASE", "18 December 2026", 1),
         ("18 December 2026", "19 December 2026", 1),
         ("31 February 2027", "31 February 2027", 1),
+        ("1 January 2099", "1 January 2099", 1),
+        ("19 December 2026", "19 December 2026", 1),
         ("18 December 2026", "18 December 2026", 0),
     ]:
         page.write_text(

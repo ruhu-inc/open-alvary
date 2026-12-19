@@ -116,7 +116,8 @@ def _still_public(directory: Path, repository: LegacyRepository) -> bool:
             if holds is None
             or any(
                 k.startswith(
-                    structure_holds.scope(row["source_id"], row["language"], row["content_hash"]) + ":"
+                    structure_holds.scope(row["source_id"], row["language"], row["content_hash"], row["id"])
+                    + ":"
                 )
                 for k in holds
             )

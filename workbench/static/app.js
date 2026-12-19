@@ -1328,11 +1328,47 @@ function describeStructure(change) {
 
 function boundaryCard(actId, data) {
   const claimed = data.structure_edit_enabled && claimsMode() === "enforce" && data.claim?.task === "review" && getClaimForDoc(actId) && app.me.roles.includes("reviewer");
-  if (!claimed && !data.structure_revision) return null;
+  const reviewHolds = data.structure_holds_enabled && !app.me.agent &&
+    (claimed || app.me.roles.includes("approver"));
+  if (!claimed && !data.structure_revision && !reviewHolds) return null;
   const path = "/api/documents/" + encodeURIComponent(actId);
   const panel = el("div");
   const status = el("p", {role:"status", "aria-live":"polite"});
   const button = (text, click) => el("button", {type:"button", text, on:{click}});
+  const links = el("div");
+  const listLinks = button("Review suppressed links", async () => {
+    const url = path + "/structure/holds";
+    links.replaceChildren();
+    listLinks.disabled = true;
+    try {
+      const r = await api(url);
+      if (!r.ok) { status.textContent = message(r); return; }
+      status.textContent = r.data.items.length ?
+        "Check each link against the published edition. A different approver must confirm reinstatement." :
+        "No suppressed links for this document.";
+      for (const item of r.data.items) {
+        const confirmLink = item.action === "request";
+        const label = item.locator + " · " + item.version;
+        links.append(el("p", {text:label + (confirmLink ? " · awaiting confirmation" : " · suppressed")}));
+        if (confirmLink ? !app.me.roles.includes("approver") : !claimed) continue;
+        const reason = el("textarea", {maxLength:1000});
+        const submit = button(confirmLink ? "Confirm reinstatement" : "Request reinstatement", async () => {
+          if (!reason.value.trim()) { reason.focus(); return; }
+          if (!confirm((confirmLink ? "Reinstate " : "Request reinstatement of ") + label + "?")) return;
+          submit.disabled = true;
+          try {
+            const answer = await api(url, {method:"POST", body:{action:confirmLink ? "reinstate" : "request",
+              event:item.id, reason:reason.value}});
+            if (!answer.ok) { status.textContent = message(answer); return; }
+            listLinks.click();
+          } catch (error) { status.textContent = error.message; }
+          finally { submit.disabled = false; }
+        });
+        links.append(el("label", {}, "Evidence for " + label, reason), submit);
+      }
+    } catch (error) { status.textContent = error.message; }
+    finally { listLinks.disabled = false; }
+  });
   const load = button(claimed ? "Review boundaries and links" : "Inspect saved structure", async () => {
     if (panel.childElementCount && app.dirty && !confirm("Reload the saved reading? Your draft will remain in this tab.")) return;
     load.disabled = true;
@@ -1722,7 +1758,8 @@ function boundaryCard(actId, data) {
   });
   return el("section",{class:"card","data-structure-work":data.claim?.work_id || getClaimForDoc(actId)?.work_id || actId,
     "data-structure-doc":actId},el("h3",{text:"Section boundaries and contents"}),
-    el("p",{text:"Structure revision "+data.structure_revision+". Correct wording and margin notes in the page editor."}), load,status,panel);
+    el("p",{text:"Structure revision "+data.structure_revision+". Correct wording and margin notes in the page editor."}), (claimed || data.structure_revision) ? load : null,
+    reviewHolds ? listLinks : null, status,links,panel);
 }
 
 function textCheckCard(actId, text) {

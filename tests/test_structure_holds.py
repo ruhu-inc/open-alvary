@@ -17,6 +17,10 @@ from rights.policy import public_corpus
 from workbench.structure_edits import corrected
 
 
+def record(version, keys):
+    holds.record(keys, command="save", document=WORK, version=version.id, actor="reviewer", reason="source")
+
+
 @pytest.fixture
 def policy(tmp_path, monkeypatch):
     path = tmp_path / "local-holds.json"
@@ -52,13 +56,17 @@ def test_relink_does_not_publish_draft_or_rewrite_existing_text(policy, store, t
     draft = corrected(prior[0], [{"unlink_entry": entry.locator}])
     with pytest.raises(ValueError, match="linked printed"):
         corrected(prior[0], [{"unlink_entry": "sec_1"}])
-    keys = holds.pending(WORK, "en", prior[0], draft)
+    keys = holds.pending(WORK, "en", prior[0], draft, version.id)
     assert len(keys) == 1
-    holds.record(holds.pending(WORK, "fr", prior[0], draft))
+    record(version, holds.pending(WORK, "fr", prior[0], draft, version.id))
     assert client.get(url).json() == before.json()
-    holds.record(keys)
-    holds.record(keys)
+    record(version, keys)
+    record(version, keys)
     assert len(json.loads(policy.read_text())) == 2
+    other = version.model_copy(update={"id": "ver_another"})
+    assert not holds.applies(holds.snapshot(), other)
+    other_nodes = [n.model_copy(update={"version_id": other.id}) for n in nodes.values()]
+    assert holds.project(holds.snapshot(), [other], other_nodes) == other_nodes
     page = client.get(url, headers={"If-None-Match": before.headers.get("etag", "none")})
     assert page.status_code == 200
     assert next(n for n in page.json()["items"] if n["id"] == entry.id)["target_node_id"] is None
@@ -95,7 +103,7 @@ def test_quote_is_denied_before_approval_but_other_links_and_words_remain(policy
     good = nodes["sec_5"].id
     assert client.get(f"/anchors/{bad}").is_success
     draft = corrected(prior[0], [{"scope": "quotation", "first": "sec_3", "last": "sec_4"}])
-    holds.record(holds.pending(WORK, "en", prior[0], draft))
+    record(version, holds.pending(WORK, "en", prior[0], draft, version.id))
     assert client.get(f"/anchors/{bad}").status_code == 503
     from test_mcp import rpc
 
@@ -154,6 +162,25 @@ def test_saving_an_explicit_quotation_records_denials_only_after_valid_preview(w
     assert save(editor, page=2, units=units).is_success
     assert confirm_details(editor).is_success
     assert approve(signed_in(world, "approver@example.org")).is_success
+    from datetime import UTC, datetime
+
+    from workbench.store import publication_status
+
+    proof = {"revision": 1, "language": "en"}
+    with world[0].engine.begin() as db:
+        db.execute(
+            publication_status.insert().values(
+                document_id=ACT,
+                work=ACT,
+                jurisdiction="ng",
+                details="public",
+                text="public",
+                reason="",
+                run_id=1,
+                updated_at=datetime.now(UTC),
+                publication_evidence={"versions": {"ver_1": proof, "ver_2": proof}},
+            )
+        )
     monkeypatch.setenv("ALVARY_REVIEW_CLAIMS", "enforce")
     claim = editor.post("/api/claims/" + ACT, json={"label": "hold-test", "task": "review"}).json()
     editor.headers["X-Claim-Token"] = claim["token"]
@@ -163,6 +190,9 @@ def test_saving_an_explicit_quotation_records_denials_only_after_valid_preview(w
         "reason": "These are the words inserted in the earlier law",
         "operations": [{"scope": "quotation", "first": "sec_3", "last": "sec_4"}],
     }
+    assert editor.post(path + "/preview", json=body).status_code == 409
+    with world[0].engine.begin() as db:
+        db.execute(publication_status.update().values(publication_evidence={"versions": {"ver_1": proof}}))
     preview = editor.post(path + "/preview", json=body)
     assert preview.is_success, preview.text
     result = preview.json()
@@ -177,6 +207,20 @@ def test_saving_an_explicit_quotation_records_denials_only_after_valid_preview(w
     assert len(holds.snapshot()) == 2 and ACT not in policy.read_text()
     assert editor.post(path, json=command).is_success
     assert len(holds.snapshot()) == 2
+    url = path + "/holds"
+    first = editor.get(url).json()["items"][0]
+    assert first["version"] == "ver_1"
+    ask = {"action": "request", "event": first["id"], "reason": "Checked printed page"}
+    assert editor.post(url, json=ask).is_success
+    assert editor.post(url, json=ask).status_code == 409
+    assert len(holds.snapshot()) == 2
+    pending = next(i for i in editor.get(url).json()["items"] if i["action"] == "request")
+    confirm = dict(action="reinstate", event=pending["id"], reason="Verified against original")
+    assert editor.post(url, json=confirm).status_code == 403
+    second = signed_in(world, "approver@example.org")
+    assert second.post(url, json=confirm).is_success
+    assert second.post(url, json=confirm).status_code == 409
+    assert len(holds.snapshot()) == 1
 
 
 def test_buffered_response_rechecked_at_service_boundary(policy):
@@ -201,3 +245,43 @@ def test_buffered_response_rechecked_at_service_boundary(policy):
     response = TestClient(StructureGuard(buffer, transport=True)).get("/")
     assert response.status_code == 503 and "obsolete" not in response.text
     assert response.headers["Cache-Control"] == "no-store"
+    assert response.headers["content-type"].startswith("application/problem+json")
+    assert response.json()["code"] == "temporarily_unavailable"
+    assert response.json()["request_id"] == response.headers["x-request-id"]
+
+
+@pytest.mark.parametrize("profile", ["classic", "2026"])
+@pytest.mark.parametrize("change", ["deny", "expired"])
+def test_last_tool_check_after_encoding(store, tmp_path, monkeypatch, policy, profile, change):
+    import time
+    from types import SimpleNamespace
+
+    from test_mcp import rpc, rpc26
+
+    from api import mcp
+    from api.main import create_app
+
+    publish_act(store, UNITS)
+    client = TestClient(create_app(store, tmp_path))
+    now = time.monotonic()
+    monkeypatch.setattr(mcp, "time", SimpleNamespace(monotonic=lambda: now))
+    original = mcp._result
+
+    def race(*args):
+        nonlocal now
+        result = original(*args)
+        if change == "deny":
+            policy.write_text("invalid")
+        else:
+            now += 11
+        return result
+
+    monkeypatch.setattr(mcp, "_result", race)
+    call = rpc if profile == "classic" else rpc26
+    response = call(client, "tools/call", {"name": "get_coverage", "arguments": {}}, id_="request-a")
+    assert response.status_code == 503, response.text[:200]
+    payload = response.json()
+    assert "result" not in payload and payload["id"] == "request-a"
+    assert payload["error"]["data"]["code"] == "temporarily_unavailable"
+    assert payload["error"]["data"]["request_id"] == response.headers["x-request-id"]
+    assert response.headers["cache-control"] == "no-store"

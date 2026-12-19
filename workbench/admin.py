@@ -209,6 +209,9 @@ def main(argv=None) -> int:
                             or db.scalar(text("SELECT current_database()")) != expected
                         ):
                             parser.error("Wrong review or journal database")
+                from operations.journal_check import require_independent
+
+                require_independent(engine, journal)
                 result = reconcile(engine, PostgresJournal(journal), deliver=args.command == "dispatch")
         except Exception:
             parser.error("Review denials could not be verified. Keep recovery restrictions in place.")

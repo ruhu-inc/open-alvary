@@ -12,7 +12,7 @@ import json
 import re
 import sys
 import tempfile
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 from sqlalchemy import create_engine
@@ -57,7 +57,8 @@ def correction_dated(page: str) -> bool:
         return False
     months = "January February March April May June July August September October November December".split()
     try:
-        return date(int(match[3]), months.index(match[2]) + 1, int(match[1])) > date(2026, 12, 7)
+        correction = date(int(match[3]), months.index(match[2]) + 1, int(match[1]))
+        return date(2026, 12, 7) < correction <= datetime.now(UTC).date()
     except ValueError:
         return False
 
@@ -69,7 +70,9 @@ def main(argv: list[str]) -> int:
         if not (DATA / name).is_file() or (DATA / name).read_text() != text
     ]
     if "--release" in argv and not correction_dated((DATA.parent / "content/changelog.md").read_text()):
-        print("Set the same valid release date in the correction heading and the 7 December entry.")
+        print(
+            "Set the same valid release date (no later than today UTC) in the correction heading and the 7 December entry."
+        )
         return 1
     if "--check" in argv or "--release" in argv:
         for name in stale:

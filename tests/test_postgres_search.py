@@ -1216,9 +1216,71 @@ def test_pending_quotation_cannot_be_reintroduced_by_existing_index(store, clien
     assert bad in answer("/retrieve", "permit fee")
     proposal = corrected(original[0], [{"scope": "quotation", "first": "sec_3", "last": "sec_4"}])
     structure_holds.record(
-        structure_holds.pending(version.source_id, version.language, original[0], proposal)
+        structure_holds.pending(version.source_id, version.language, original[0], proposal, version.id),
+        command="save",
+        document=WORK,
+        version=version.id,
+        actor="editor",
+        reason="quoted",
     )
     assert bad in {u["node_id"] for u in units(store)}
     for route in ("/search/text", "/retrieve"):
         assert bad not in answer(route, "permit fee")
         assert good in answer(route, "publication of accounts")
+
+
+def test_shared_structure_authority_serializes_review_and_survives_restart(pg_engine, monkeypatch):
+    import subprocess
+    import sys
+    from concurrent.futures import ThreadPoolExecutor
+
+    from sqlalchemy.exc import DBAPIError
+    from test_postgres_activation import connection_url
+
+    from rights import structure_holds as h
+
+    h.install(pg_engine)
+    monkeypatch.setenv(h.DATABASE, connection_url(pg_engine))
+    key = h.assertion(h.scope(WORK, "en", "same", "edition"), "section", "s", 3, 5)
+
+    def deny(command):
+        h.record(
+            {key: "s"}, command=command, document=WORK, version="edition", actor="editor", reason="quotation"
+        )
+
+    with ThreadPoolExecutor(2) as pool:
+        list(pool.map(deny, ["save", "save"]))
+    assert (
+        subprocess.check_output(
+            [sys.executable, "-B", "-c", "from rights.structure_holds import snapshot;print(len(snapshot()))"]
+        ).strip()
+        == b"1"
+    )
+
+    def request():
+        h.decide(WORK, h.outstanding(WORK)[0]["id"], "request", "a", "verified")
+        assert h.snapshot() == {key}
+        return h.outstanding(WORK)[0]["id"]
+
+    stale = request()
+    deny("further edit")
+    with pytest.raises(ValueError, match="changed"):
+        h.decide(WORK, stale, "reinstate", "b", "old")
+    current = request()
+    with pytest.raises(PermissionError):
+        h.decide(WORK, current, "reinstate", "a", "self")
+    with pytest.raises(PermissionError):
+        h.decide(WORK, current, "reinstate", "editor", "original editor")
+    with h.projection(h.snapshot()):
+        h.decide(WORK, current, "reinstate", "b", "confirmed")
+        assert h.projection_snapshot() == {key} and not h.snapshot()
+    assert not h.projection_snapshot()
+    deny("save")
+    assert not h.snapshot()
+    with pg_engine.begin() as db:
+        assert db.scalar(text("SELECT count(*) FROM oa_structure_event")) == 5
+    with pytest.raises(DBAPIError, match="Immutable"), pg_engine.begin() as db:
+        db.execute(text("DELETE FROM oa_structure_event"))
+    with pg_engine.begin() as db:
+        db.execute(text("DROP VIEW oa_structure_active"))
+    assert h.snapshot() is None

@@ -1122,6 +1122,8 @@ def create_app(
             "comparison": signing_context(act_id, now),
             "reading_choice": choice_panel(act_id, now) if "approver" in who["operator"]["roles"] else None,
             "structure_comparison": saved_comparison(act_id, now) if can_compare else None,
+            "structure_holds_enabled": structure_edits.enabled(act_id)
+            and structure_edits.structure_holds.enabled(),
             "structure_edit_enabled": can_compare and structure_edits.enabled(act_id),
             "structure_tasks": structure_followups.outstanding(store, act_id) if can_compare else 0,
             "structure_revision": (now.get("structure_edit") or {}).get("revision", 0),

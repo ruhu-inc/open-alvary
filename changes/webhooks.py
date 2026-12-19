@@ -919,7 +919,7 @@ def deliver(
     for at, delivery_id in enumerate(claimed):
         if clock() - started > budget - TIMEOUT:
             _release(accounts, claimed[at:], now)
-            counts["deferred"] = len(claimed) - at
+            counts["deferred"] = counts.get("deferred", 0) + len(claimed) - at
             break
         try:
             result = _attempt(accounts, hooks, mailer, base, delivery_id, now)
@@ -935,12 +935,13 @@ def deliver(
 def _release(accounts, delivery_ids: list[str], now) -> None:
     """Deliveries claimed but not reached in this run: due again at once, for the next run."""
     with accounts.engine.begin() as conn:
+        accounts._require_instance(conn)
         conn.execute(
             text(
                 f"UPDATE {accounts._t(conn, 'webhook_delivery')} SET next_attempt_at = :now"
-                " WHERE id = ANY(:ids) AND state = 'pending'"
+                " WHERE id = ANY(:ids) AND state = 'pending' AND next_attempt_at=:lease"
             ),
-            {"now": now, "ids": delivery_ids},
+            {"now": now, "ids": delivery_ids, "lease": now + timedelta(minutes=15)},
         )
 
 
@@ -949,13 +950,18 @@ def _attempt_failed(accounts, delivery_id, now) -> str:
     fails this way is retried on the usual schedule and then abandoned, not tried for ever."""
     try:
         with accounts.engine.begin() as conn:
+            accounts._require_instance(conn)
             row = (
                 conn.execute(
                     text(
                         f"UPDATE {accounts._t(conn, 'webhook_delivery')} SET attempts = attempts + 1,"
-                        " last_error = :err WHERE id = :d AND state = 'pending' RETURNING attempts, created_at"
+                        " last_error = :err WHERE id = :d AND state = 'pending' AND next_attempt_at=:lease RETURNING attempts, created_at"
                     ),
-                    {"d": delivery_id, "err": "The delivery could not be completed; it will be tried again."},
+                    {
+                        "d": delivery_id,
+                        "lease": now + timedelta(minutes=15),
+                        "err": "The delivery could not be completed; it will be tried again.",
+                    },
                 )
                 .mappings()
                 .first()
@@ -988,7 +994,7 @@ def _attempt(accounts, hooks, mailer, base, delivery_id, now) -> str:
         row = dict(
             conn.execute(
                 text(
-                    f"SELECT d.*, e.url, e.organisation_id, e.created_by FROM {accounts._t(conn, 'webhook_delivery')} d"
+                    f"SELECT d.*, e.url, e.organisation_id, e.created_by, e.revision AS endpoint_revision FROM {accounts._t(conn, 'webhook_delivery')} d"
                     f" JOIN {accounts._t(conn, 'webhook_endpoint')} e ON e.id = d.endpoint_id WHERE d.id = :d"
                 ),
                 {"d": delivery_id},
@@ -1020,16 +1026,43 @@ def _attempt(accounts, hooks, mailer, base, delivery_id, now) -> str:
             k: event[k] for k in ("event_id", "event_revision", "event_type", "feed_epoch", "committed_at")
         }
         body = _envelope("change", delivery_id, watch_ids=row["watch_ids"], event=slim, truncated=True)
-    outcome = hooks.sender.post(row["url"], body, signature_headers(body, keys, delivery_id))
+    headers = signature_headers(body, keys, delivery_id)
+    # A batch lease is not permission to send. Recheck after projection and
+    # signing, without holding a database lock over an external request.
+    with accounts.engine.connect() as conn:
+        accounts._require_instance(conn)
+        if (
+            not keys
+            or hooks._keys(conn, row["endpoint_id"]) != keys
+            or accounts.keyed(row["organisation_id"], conn) != keyed
+            or Feed(conn, None, base, keyed=keyed).project(dict(source), _Visibility(conn)) != event
+        ):
+            return "deferred"
+        allowed = conn.scalar(
+            text(
+                f"SELECT 1 FROM {accounts._t(conn, 'webhook_delivery')} d"
+                f" JOIN {accounts._t(conn, 'webhook_endpoint')} e ON e.id=d.endpoint_id"
+                f" JOIN {accounts._t(conn, 'organisation')} o ON o.id=e.organisation_id"
+                " WHERE d.id=:id AND d.state='pending' AND d.next_attempt_at=:lease"
+                " AND e.id=:endpoint_id AND e.url=:url AND e.revision=:endpoint_revision"
+                " AND e.state IN ('active','failing') AND o.id=:organisation_id"
+                f" AND o.state IN {MONITORING}"
+            ),
+            {**row, "lease": now + timedelta(minutes=15)},
+        )
+        if not allowed:
+            return "deferred"
+    outcome = hooks.sender.post(row["url"], body, headers)
     attempts = row["attempts"] + 1
     status = outcome.status
     if status is not None and 200 <= status < 300:
-        _finish(accounts, delivery_id, "delivered", status, None, now, attempts)
-        _endpoint_succeeded(accounts, row["endpoint_id"])
+        if not _finish(accounts, delivery_id, "delivered", status, None, now, attempts):
+            return "deferred"
+        _endpoint_succeeded(accounts, row)
         return "delivered"
     error = outcome.error or _status_error(status)
     if status == 410:
-        _finish(
+        if not _finish(
             accounts,
             delivery_id,
             "rejected",
@@ -1037,101 +1070,121 @@ def _attempt(accounts, hooks, mailer, base, delivery_id, now) -> str:
             "The endpoint answered 410 Gone: it was disabled.",
             now,
             attempts,
-        )
+        ):
+            return "deferred"
         _endpoint_state(accounts, mailer, base, row, "disabled", "answered 410 Gone")
         return "failed"
     if status is not None and 400 <= status < 500 and status != 429:
-        _finish(accounts, delivery_id, "rejected", status, error, now, attempts)
+        if not _finish(accounts, delivery_id, "rejected", status, error, now, attempts):
+            return "deferred"
         _endpoint_failed(accounts, mailer, base, row, error, now)
         return "failed"
     if attempts > len(RETRIES) or now - row["created_at"] >= TERMINAL:
-        _finish(accounts, delivery_id, "abandoned", status, error, now, attempts)
+        if not _finish(accounts, delivery_id, "abandoned", status, error, now, attempts):
+            return "deferred"
     else:
         delay = RETRIES[attempts - 1]
         if status == 429 and outcome.retry_after:
             delay = max(delay, min(outcome.retry_after, RETRIES[-1]))
         with accounts.engine.begin() as conn:
-            conn.execute(
+            accounts._require_instance(conn)
+            if not conn.execute(
                 text(
                     f"UPDATE {accounts._t(conn, 'webhook_delivery')} SET attempts = :a, last_status = :s, last_error = :err,"
-                    " next_attempt_at = :next WHERE id = :d"
+                    " next_attempt_at = :next WHERE id = :d AND state='pending' AND next_attempt_at=:lease"
                 ),
                 {
+                    "lease": now + timedelta(minutes=15),
                     "a": attempts,
                     "s": status,
                     "err": error[:300],
                     "next": now + timedelta(seconds=delay),
                     "d": delivery_id,
                 },
-            )
+            ).rowcount:
+                return "deferred"
     _endpoint_failed(accounts, mailer, base, row, error, now)
     return "failed"
 
 
 def _finish(accounts, delivery_id, state, status, error, now, attempts=None):
     with accounts.engine.begin() as conn:
-        conn.execute(
+        accounts._require_instance(conn)
+        return conn.execute(
             text(
                 f"UPDATE {accounts._t(conn, 'webhook_delivery')} SET state = :st, last_status = :s, last_error = :err,"
                 " finished_at = :now, attempts = coalesce(:a, attempts) WHERE id = :d"
+                " AND state='pending' AND next_attempt_at=:lease"
             ),
             {
                 "st": state,
+                "lease": now + timedelta(minutes=15),
                 "s": status,
                 "err": error and error[:300],
                 "now": now,
                 "a": attempts,
                 "d": delivery_id,
             },
-        )
+        ).rowcount
 
 
-def _endpoint_succeeded(accounts, endpoint_id):
+def _endpoint_succeeded(accounts, row):
     with accounts.engine.begin() as conn:
+        accounts._require_instance(conn)
         conn.execute(
             text(
                 f"UPDATE {accounts._t(conn, 'webhook_endpoint')} SET consecutive_failures = 0, first_failure_at = NULL,"
-                " last_error = NULL, state = CASE WHEN state = 'failing' THEN 'active' ELSE state END WHERE id = :e"
+                " last_error = NULL, state = 'active' WHERE id = :endpoint_id"
+                " AND state IN ('active','failing') AND revision=:endpoint_revision"
             ),
-            {"e": endpoint_id},
+            row,
         )
 
 
 def _endpoint_failed(accounts, mailer, base, row, error, now):
     with accounts.engine.begin() as conn:
+        accounts._require_instance(conn)
         updated = (
             conn.execute(
                 text(
                     f"UPDATE {accounts._t(conn, 'webhook_endpoint')} SET consecutive_failures = consecutive_failures + 1,"
-                    " first_failure_at = coalesce(first_failure_at, :now), last_error = :err WHERE id = :e"
+                    " first_failure_at = coalesce(first_failure_at, :now), last_error = :err WHERE id = :endpoint_id"
+                    " AND revision=:endpoint_revision AND state IN ('active','failing')"
                     " RETURNING state, consecutive_failures, first_failure_at"
                 ),
-                {"e": row["endpoint_id"], "now": now, "err": error[:300]},
+                {**row, "now": now, "err": error[:300]},
             )
             .mappings()
-            .one()
+            .first()
         )
-    if updated["state"] not in ("active", "failing"):
+    if not updated:
         return
     if updated["consecutive_failures"] >= PAUSE_AFTER or now - updated["first_failure_at"] >= TERMINAL:
         _endpoint_state(accounts, mailer, base, row, "paused", "kept failing")
     elif updated["consecutive_failures"] >= FAILING_AFTER and updated["state"] == "active":
         with accounts.engine.begin() as conn:
             conn.execute(
-                text(f"UPDATE {accounts._t(conn, 'webhook_endpoint')} SET state = 'failing' WHERE id = :e"),
-                {"e": row["endpoint_id"]},
+                text(
+                    f"UPDATE {accounts._t(conn, 'webhook_endpoint')} SET state = 'failing'"
+                    " WHERE id=:endpoint_id AND state='active' AND revision=:endpoint_revision"
+                    " AND consecutive_failures >= :threshold"
+                ),
+                {**row, "threshold": FAILING_AFTER},
             )
 
 
 def _endpoint_state(accounts, mailer, base, row, state, why):
     with accounts.engine.begin() as conn:
-        conn.execute(
+        accounts._require_instance(conn)
+        if not conn.execute(
             text(
                 f"UPDATE {accounts._t(conn, 'webhook_endpoint')} SET state = :s, revision = revision + 1,"
-                " updated_at = statement_timestamp() WHERE id = :e"
+                " updated_at = statement_timestamp() WHERE id = :endpoint_id"
+                " AND revision=:endpoint_revision AND state IN ('active','failing')"
             ),
-            {"s": state, "e": row["endpoint_id"]},
-        )
+            {**row, "s": state},
+        ).rowcount:
+            return
         accounts._audit(
             conn,
             ("system", "webhooks"),
@@ -1141,4 +1194,39 @@ def _endpoint_state(accounts, mailer, base, row, state, why):
         )
     notice = accounts.notice_recipients(row["organisation_id"])
     for to in notice["to"]:
-        mailer.send(mail.webhook_stopped(to, notice["organisation"], row["url"], state, why, base))
+        message = mail.webhook_stopped(to, notice["organisation"], row["url"], state, why, base)
+        if notice_allowed(
+            accounts,
+            row["organisation_id"],
+            to,
+            endpoint=(row["endpoint_id"], row["endpoint_revision"] + 1, state),
+        ):
+            mailer.send(message)
+
+
+def notice_allowed(accounts, organisation, address, *, endpoint=None):
+    """Revalidate each recipient separately after composing, just before handoff."""
+    with accounts.engine.connect() as conn:
+        accounts._require_instance(conn)
+        if endpoint:
+            endpoint_id, revision, state = endpoint
+            if not conn.scalar(
+                text(
+                    f"SELECT 1 FROM {accounts._t(conn, 'webhook_endpoint')}"
+                    " WHERE id=:e AND revision=:r AND state=:s AND organisation_id=:o"
+                ),
+                {"e": endpoint_id, "r": revision, "s": state, "o": organisation},
+            ):
+                return False
+        return bool(
+            conn.scalar(
+                text(
+                    f"SELECT 1 FROM {accounts._t(conn, 'membership')} m"
+                    f" JOIN {accounts._t(conn, 'person')} p ON p.id=m.person_id"
+                    f" JOIN {accounts._t(conn, 'organisation')} o ON o.id=m.organisation_id"
+                    " WHERE m.role='owner' AND p.state='active' AND p.email=:email"
+                    f" AND o.id=:org AND o.state IN {MONITORING}"
+                ),
+                {"org": organisation, "email": address},
+            )
+        )

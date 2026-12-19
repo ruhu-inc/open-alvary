@@ -47,6 +47,7 @@ from api.store import Store, check_legacy_authority
 from api.structure_guard import StructureGuard
 from api.traffic import Traffic, automated
 from changes.routes import create_router as create_changes_router
+from rights import structure_holds
 from rights.bytes import ByteLedger, Scope
 from rights.database import PolicyNamespace
 
@@ -185,7 +186,7 @@ def _base(admission: AdmissionConfig | None, store: Store) -> FastAPI:
             nonce = request.headers.get("X-Reader-Request", "")
             if re.fullmatch("[a-f0-9]{32}", nonce):
                 response.headers["X-Reader-Request"] = nonce
-            if "ALVARY_STRUCTURE_HOLDS_FILE" in os.environ:
+            if structure_holds.enabled():
                 response.headers["X-Reader-Revalidate"] = "1"
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"

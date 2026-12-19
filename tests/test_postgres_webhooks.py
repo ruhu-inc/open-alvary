@@ -486,3 +486,122 @@ def test_a_failing_worker_step_does_not_stop_the_others_and_the_run_still_fails(
     with pytest.raises(worker.StepsFailed, match="digests"):
         worker.run(accounts, Mailer(), BASE, hooks)
     assert ran == ["limits", "purge"]
+
+
+@pytest.mark.parametrize("restriction", ["paused", "disabled", "suspended", "abandoned"])
+def test_revocation_after_lease_before_handoff(world, monkeypatch, restriction):
+    endpoint_with_monitor(world)
+    store, accounts, hooks, receiver, _, org = world
+    change(store, "Queued before decision")
+    worker.match(accounts)
+    original = webhooks.signature_headers
+
+    def revoke(*args):
+        with accounts.engine.begin() as db:
+            table = {"suspended": "organisation", "abandoned": "webhook_delivery"}.get(
+                restriction, "webhook_endpoint"
+            )
+            db.execute(text(f"UPDATE {accounts._t(db, table)} SET state=:s"), {"s": restriction})
+        return original(*args)
+
+    monkeypatch.setattr(webhooks, "signature_headers", revoke)
+    counts = deliver(accounts, hooks, Mailer(), BASE)
+    assert counts["deferred"] == 1 and receiver.deliveries() == []
+    assert delivery(accounts)["attempts"] == 0
+
+
+def test_stale_endpoint_failure_does_not_overwrite_owner_decision(world, monkeypatch):
+    endpoint_with_monitor(world)
+    store, accounts, hooks, receiver, _, org = world
+    change(store, "Queued before owner decision")
+    worker.match(accounts)
+    original = hooks.sender.post
+
+    def pause(*args):
+        with accounts.engine.begin() as db:
+            db.execute(
+                text(f"UPDATE {accounts._t(db, 'webhook_endpoint')} SET state='paused',revision=revision+1")
+            )
+        return original(*args)
+
+    monkeypatch.setattr(hooks.sender, "post", pause)
+    receiver.answers = [(410, {})]
+    mailer = Mailer()
+    deliver(accounts, hooks, mailer, BASE)
+    with accounts.engine.connect() as db:
+        assert db.scalar(text(f"SELECT state FROM {accounts._t(db, 'webhook_endpoint')}")) == "paused"
+    assert not mailer.sent
+
+
+def test_wrong_instance_cannot_record_expiry(world):
+    from sqlalchemy import select, update
+
+    from api.store import tables
+
+    store, accounts, hooks, receiver, _, org = world
+    work = "ng-foi-act-2011"
+    rights = tables["rights"]
+    with accounts.engine.begin() as db:
+        instance = accounts.namespace.qualified(db, "policy", "account_instance")
+        published = accounts.namespace.qualified(db, "changes", "published_state")
+        state = text(f"SELECT * FROM {published} WHERE work_id=:w")
+        before = db.execute(state, {"w": work}).one()
+        previous = db.scalar(text(f"SELECT database_oid FROM {instance}"))
+        payload = db.scalar(select(rights.c.payload).where(rights.c.source_id == work))
+        payload["expires_at"] = "2020-01-01T00:00:00+00:00"
+        db.execute(update(rights).where(rights.c.source_id == work).values(payload=payload))
+        db.execute(text(f"UPDATE {instance} SET database_oid=0"))
+    with pytest.raises(AccountError, match="paused"):
+        worker.run(accounts, Mailer(), BASE, hooks)
+    with accounts.engine.begin() as db:
+        assert db.execute(state, {"w": work}).one() == before
+        db.execute(text(f"UPDATE {instance} SET database_oid=:oid"), {"oid": previous})
+    worker.expire(accounts)
+    with accounts.engine.connect() as db:
+        assert db.execute(state, {"w": work}).one() != before
+
+
+@pytest.mark.parametrize("status", [200, 410, 503])
+def test_lost_delivery_lease_cannot_change_new_attempt(world, monkeypatch, status):
+    endpoint_with_monitor(world)
+    store, accounts, hooks, receiver, _, _ = world
+    change(store, "One delivery")
+    worker.match(accounts)
+    original = hooks.sender.post
+
+    def reclaim(*args):
+        with accounts.engine.begin() as db:
+            db.execute(
+                text(
+                    f"UPDATE {accounts._t(db, 'webhook_delivery')} SET next_attempt_at=next_attempt_at+interval '1 hour'"
+                )
+            )
+        return original(*args)
+
+    monkeypatch.setattr(hooks.sender, "post", reclaim)
+    receiver.answers = [(status, {})]
+    assert deliver(accounts, hooks, Mailer(), BASE)["deferred"] == 1
+    assert delivery(accounts)["attempts"] == 0
+    with accounts.engine.connect() as db:
+        assert db.scalar(text(f"SELECT state FROM {accounts._t(db, 'webhook_endpoint')}")) == "active"
+
+
+@pytest.mark.parametrize("empty", [False, True])
+def test_physical_restore_fences_expiry_even_before_first_account(world, empty):
+    from pathlib import Path
+
+    _, accounts, *_ = world
+    script = Path("deployment/pitr_restore_inner.sh").read_text()
+    block = next(
+        line.strip().strip('"') for line in script.splitlines() if line.strip().startswith('"DO ')
+    ).replace(chr(92) + "$", "$")
+    with accounts.engine.begin() as db:
+        gate = accounts.namespace.qualified(db, "policy", "account_instance")
+        if empty:
+            db.execute(text(f"DELETE FROM {gate}"))
+        for table in ("instance_binding", "account_instance"):
+            block = block.replace("policy." + table, accounts.namespace.qualified(db, "policy", table))
+        db.exec_driver_sql(block)
+        assert db.scalar(text(f"SELECT database_oid FROM {gate}")) == 0
+    with pytest.raises(AccountError, match="paused"):
+        worker.expire(accounts)

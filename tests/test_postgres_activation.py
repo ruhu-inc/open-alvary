@@ -147,7 +147,7 @@ def test_recover_exact_opaque_pins_from_rebuilt_copy_without_granting_access(iso
 
 
 @pytest.fixture
-def authorities(pg_engine):
+def same_cluster_pair(pg_engine):
     migrate(pg_engine)
     store = Store(pg_engine)
     seed(store)
@@ -155,6 +155,14 @@ def authorities(pg_engine):
         authority = install(aux, catalogue=False)
         install(store.engine, catalogue=True, authority=authority)
         yield store, PostgresDecisions(aux, store.engine)
+
+
+@pytest.fixture
+def authorities(same_cluster_pair, monkeypatch):
+    # The CI database fixture creates two databases on one server. Only
+    # substitute the topology probe for the transaction/recovery scenarios.
+    monkeypatch.setattr("operations.journal_check.cluster_id", lambda engine: engine.url.database)
+    return same_cluster_pair
 
 
 def test_normal_run_is_atomic_and_denial_does_not_wait_for_journal(
@@ -605,6 +613,9 @@ def test_offline_pair_setup_and_writer_permissions(pg_engine, monkeypatch, capsy
                 main(["install-catalogue", *args])
             with pytest.raises(SystemExit):
                 main(["install-journal", *args, "--writer", pg_engine.url.username])
+            with pytest.raises(SystemExit):
+                main(["install-journal", *args])
+            monkeypatch.setattr("operations.journal_check.cluster_id", lambda engine: engine.url.database)
             main(["install-journal", *args])
             main(["install-catalogue", *args, "--reader", reader])
             with pg_engine.connect() as db:
@@ -1224,10 +1235,17 @@ def test_two_evidenced_predecessors_retire_only_with_replacement(
             assert a not in str(event) and b not in str(event)
 
 
-def test_separate_database_names_are_not_proof_of_independent_recovery(authorities, monkeypatch, capsys):
+def test_separate_database_names_are_not_proof_of_independent_recovery(
+    same_cluster_pair, monkeypatch, capsys
+):
     from operations import journal_check
+    from operations.activation_postgres import configure
 
-    store, log = authorities
+    store, log = same_cluster_pair
+    for authority in (log, connection_url(log.engine)):
+        with pytest.raises(Conflict, match="independent cluster"):
+            configure(store.engine, authority)
+    assert not log.history()
     for name, engine in zip(journal_check.PAIRS["activation"], (store.engine, log.engine), strict=True):
         namespace = engine.connect()
         try:

@@ -832,6 +832,10 @@ class CredentialGate:
                 return False
             return True
 
+        async def still_authorised():
+            # A successful check can still have narrower scope or settings.
+            return await to_thread.run_sync(self.check, asked) == result
+
         async def guarded(message):
             if message["type"] == "http.response.start":
                 # The second check (F10): stop the response if access changed during the request.
@@ -845,8 +849,12 @@ class CredentialGate:
                 if (refused := class_refusal(again, resource_class)) is not None:
                     await refuse_inside(refused[0], detail=refused[1])
                     return
+                if again != result:
+                    await refuse_inside("temporarily_unavailable")
+                    return
                 if not await reserve(message):
                     return
+                scope["state"]["final_access_check"] = still_authorised
                 sent["status"] = message["status"]
                 message = _stamp(message, stamped)
             elif message["type"] == "http.response.body":

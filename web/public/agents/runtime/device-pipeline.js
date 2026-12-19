@@ -343,8 +343,12 @@ const NUMERIC_DATE = /(?<![\p{L}\p{N}])(?:\d{1,2}\s*([./-])\s*\d{1,2}\s*\1\s*(?:
 export function datedRequestNotice(question) {
   const request = String(question).normalize("NFC").replace(/["“«][^"”»]*["”»]/gu, " ");
   const folded = request.normalize("NFD").replace(/\p{M}/gu, "").replace(/\s+/g, " ");
-  // A decimal paragraph number can have the same shape as a short date.
-  const prose = folded.replace(/\b(?:sections?|clauses?|paragraphs?|articles?|art|para|s)\.?\s+\d{1,2}\.\d{1,2}\.\d{2}\b/giu, " ");
+  // Only mask decimal addresses introduced by a provision label. A date
+  // elsewhere in the same question (including after "on" or "le") still counts.
+  const prose = folded.replace(
+    /\b(?:sections?|clauses?|paragraphs?|paragraphes?|articles?|arts?|paras?|ss?|regulations?|regs?|rules?|orders?|schedules?|regles?|annexes?)\.?\s+\d+(?:\.\d{1,3}){2,}(?![\p{L}\p{N}])(?:\s*(?:,|;|–|-|&|\b(?:and|or|to|et|ou|a)\b)\s*\d+(?:\.\d{1,3}){2,}(?![\p{L}\p{N}]))*/giu,
+    " ",
+  );
   if (NUMERIC_DATE.test(prose) || MONTH_DATE.test(folded) || RELATIVE_DATE.test(folded) ||
       /\b(?:as (?:of|at)|in force (?:on|in|at)|applicable (?:on|as at|au|en)|en vigueur (?:le|au|en)|version (?:of|du|au|as of))\s+(?:(?:the|le)\s+)?(?:\d|today|yesterday|january|february|march|april|may|june|july|august|september|october|november|december)|\b(?:on|au|le|before|after|since|until)\s+\d{1,2}\s+\p{L}+\s+\d{4}\b|\b\d{4}-\d{2}-\d{2}\b|\b(?:in|en|before|after|since|until|avant|depuis)\s+(?:1[89]|20)\d{2}\b/iu.test(request))
     return "Ask AI cannot verify the law on a requested date. Check the dated source and its amendments separately.";

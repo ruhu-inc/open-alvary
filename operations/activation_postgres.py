@@ -47,6 +47,9 @@ def configure(catalogue, journal):
         journal = PostgresDecisions(create_engine(journal, poolclass=NullPool), catalogue)
     if not isinstance(journal, PostgresDecisions) or journal.catalogue is not catalogue:
         raise Conflict("Activation journal must be paired with this catalogue")
+    from operations.journal_check import require_independent
+
+    require_independent(catalogue, journal.engine)
     return journal
 
 

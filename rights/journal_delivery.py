@@ -125,7 +125,12 @@ def main(argv=None) -> int:
                 report = backlog(conn, ns)
                 print(json.dumps(report))
                 return 1 if report["pending"] else 0
-            result = dispatch(conn, ns, open_journal(args.journal), args.limit)
+            journal = open_journal(args.journal)
+            if hasattr(journal, "engine"):
+                from operations.journal_check import require_independent
+
+                require_independent(engine, journal.engine)
+            result = dispatch(conn, ns, journal, args.limit)
     except Exception:
         print(json.dumps({"status": "unavailable"}))
         return 2

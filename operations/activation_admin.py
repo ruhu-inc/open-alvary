@@ -103,6 +103,10 @@ def main(argv=None):
 
             catalogue = connect("DATABASE_URL", args.catalogue)
             journal = connect("ALVARY_ACTIVATION_DATABASE_URL", args.journal)
+            if installing:
+                from operations.journal_check import require_independent
+
+                require_independent(catalogue, journal)
             if args.action == "install-journal":
                 install(journal, catalogue=False, writer=args.writer)
                 return

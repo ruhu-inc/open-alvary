@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import re
+import time
 import uuid
 from collections.abc import Callable
 from datetime import date
@@ -1111,7 +1112,7 @@ def create_router(
     allowed_hosts: frozenset[str] | None = None,
     front_door_id: str | None = None,
     tools_page_size: int = 25,
-    tool_timeout: float = 25.0,
+    tool_timeout: float = 10.0,
 ) -> APIRouter:
     """``reach`` gives the organisation's plan (api.reach): its jurisdictions at the plan's limits, every
     other jurisdiction at the Starter rate, or refused on Starter."""
@@ -1577,10 +1578,7 @@ def create_router(
                 return service.coverage().model_dump(mode="json")
         return None
 
-    def guarded_tool(tool_meta, name, *args):
-        # A later tool or projection can also carry version provenance. Check
-        # the same lineage policy around every call, including paged reads.
-        policy = restrictions()
+    def guarded_tool(policy, tool_meta, name, *args):
         result = call_tool(tool_meta, name, *args)
         if policy != restrictions():
             raise TimeoutError("The disclosure decision changed.")
@@ -1588,7 +1586,22 @@ def create_router(
 
     @router.post("/mcp")
     async def mcp(request: Request):
-        request_id = getattr(request.state, "request_id", None) or uuid.uuid4().hex[:16]
+        from api.structure_guard import unavailable
+
+        state = request.scope.setdefault("state", {})
+        state.setdefault("request_started", time.monotonic())
+        state.setdefault("request_id", uuid.uuid4().hex[:16])
+        result = await handle(request)
+        if "tool_deadline" not in state or isinstance(result, Response):
+            return result
+        # Encode before the last check, including for a standalone router.
+        response = JSONResponse(result)
+        if time.monotonic() >= state["tool_deadline"] or state["tool_lineage"] != restrictions():
+            return unavailable(state)
+        return response
+
+    async def handle(request: Request):
+        request_id = request.state.request_id
         effective_host = _effective_host(request)
         if norm_allowed_hosts is not None and not getattr(request.state, "law_check_internal", False):
             if not effective_host or normalize_host(effective_host) not in norm_allowed_hosts:
@@ -1889,12 +1902,15 @@ def create_router(
                 and raw_anchor_bytes > 0
                 else None
             )
+            request.state.tool_deadline = request.state.request_started + min(tool_timeout, 10.0)
+            request.state.tool_lineage = restrictions()
             try:
                 # Database work runs in a worker thread, never on the event loop.
                 tool_meta = {}
                 payload = await asyncio.wait_for(
                     run_in_threadpool(
                         guarded_tool,
+                        request.state.tool_lineage,
                         tool_meta,
                         params["name"],
                         params.get("arguments", {}),
@@ -1903,7 +1919,7 @@ def create_router(
                         allowed_source_ids,
                         anchor_text_bytes,
                     ),
-                    timeout=tool_timeout,
+                    timeout=max(0.0, request.state.tool_deadline - time.monotonic()),
                 )
             except (TimeoutError, *unavailable):
                 return JSONResponse(

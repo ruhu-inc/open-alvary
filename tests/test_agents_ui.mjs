@@ -1148,7 +1148,10 @@ describe("Ask AI fit, evidence and release checks", () => {
 
   it("keeps citation years and quoted dates distinct from historical requests", () => {
     for (const title of ["Copyright Act 2022", "Act of 2022", "May I inspect the register?",
-        "Act 12/2026", "Interpret section 3.2.1", "Interpret section 3.2.10", "Article 12.10.24", 'Quote "12/19/2026" in the notice',
+        "Act 12/2026", "Interpret section 3.2.1", "Interpret section 3.2.10",
+        "reg. 19.6.10", "Rule 12.1.15", "Order 10.2.12", "Schedule 1.2.15",
+        "sections 3.2.10 and 3.2.11", "paragraph 4.2.12 and 4.2.13",
+        "art. 3.2.10 and 3.2.11", "articles 3.2.10, 3.2.11 et 3.2.12", "Article 12.10.24", 'Quote "12/19/2026" in the notice',
         'What does “before March 2024” mean?' ]) assert.equal(datedRequestNotice(title), "");
   });
 
@@ -1197,7 +1200,8 @@ describe("Ask AI fit, evidence and release checks", () => {
 
   it("declines historical requests before calling a provider or searching a modern edition",async()=>{
     for (const question of ["In Nigeria as of 1 August 2025?", "Au Rwanda en vigueur le 1 novembre 2025 ?",
-      "Ghana in 2025", "Nigeria on 2025-06-30", "Nigeria on 12/19/2026?", "Interpret section 3.2.10 on 12/19/2026",
+      "Ghana in 2025", "Nigeria on 2025-06-30", "Nigeria on 12/19/2026?", "Rule 12.1.15 on 12.1.25",
+      "articles 3.2.10 et 3.2.11 le 19.12.2026", "Order 10.2.12 on 12/19/2026", "Interpret section 3.2.10 on 12/19/2026",
       "Nigeria on 19/12/2026?", "What applied in Ghana on 03/04/26?",
       "Au Rwanda le 19/12/2026 ?", "Nigeria on 2025/8/1?", "Ghana on 1.8.2025?",
       "Nigeria on 19 - 12 - 2026?",

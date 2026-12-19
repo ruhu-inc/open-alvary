@@ -65,6 +65,7 @@ class Tables:
         )
         self.floor, self.delivery = q("recovery_floor"), q("denial_delivery")
         self.account = q("account_revision")
+        self.account_binding = q("account_instance")
         self.feed = q("feed_state", "changes")
         self.revision, self.head = q("publication_revision"), q("revision_head")
         self.metadata, self.staged = q("metadata_projection", "corpus"), q("staged_artifact", "staging")
@@ -146,6 +147,17 @@ def fence_if_behind_journal(conn, t: Tables, journal) -> None:
         )
     )
     conn.execute(text(f"UPDATE {t.binding} SET database_oid=0"))
+    # A physical rollback can leave both OIDs unchanged. Fence the account
+    # worker in the same transaction that closes public serving.
+    if conn.scalar(text("SELECT to_regclass(:name)"), {"name": t.account_binding}):
+        # Empty catalogues have no binding until first sign-in. An UPDATE
+        # alone would still permit the expiry worker on such a restored copy.
+        conn.execute(
+            text(
+                f"INSERT INTO {t.account_binding}(system_identifier,database_oid) VALUES(0,0)"
+                " ON CONFLICT(singleton) DO UPDATE SET database_oid=0"
+            )
+        )
     raise RecoveryRequired("The journal is ahead of this database; recover before serving")
 
 
@@ -603,6 +615,10 @@ def main(argv=None) -> int:
     ns = PolicyNamespace(args.schema)
     try:
         journal = open_journal(args.journal)
+        if args.action in ("recover", "open") and hasattr(journal, "engine"):
+            from operations.journal_check import require_independent
+
+            require_independent(engine, journal.engine)
         if args.action == "restore-grants":
             from rights.database import restore_grants
 

@@ -123,6 +123,9 @@ def test_concurrent_postgres_decisions_and_real_dispatch(tmp_path, monkeypatch, 
             assert report == {"status": "pending", "pending": 12}
             with pytest.raises(SystemExit):
                 admin.main(["review-denials", "backlog", "--workbench", "wrong"])
+        with pytest.raises(SystemExit):
+            command("dispatch")
+        monkeypatch.setattr("operations.journal_check.cluster_id", lambda engine: engine.url.database)
         assert command("verify") == 1
         assert command("dispatch") == 0
         assert command("dispatch") == 0
