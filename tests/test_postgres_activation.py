@@ -1222,3 +1222,22 @@ def test_two_evidenced_predecessors_retire_only_with_replacement(
             assert feed.event(event["event_id"]) == event
             assert event["version_diff"] is None and event["change_reason"] == "unknown"
             assert a not in str(event) and b not in str(event)
+
+
+def test_separate_database_names_are_not_proof_of_independent_recovery(authorities, monkeypatch, capsys):
+    from operations import journal_check
+
+    store, log = authorities
+    for name, engine in zip(journal_check.PAIRS["activation"], (store.engine, log.engine), strict=True):
+        namespace = engine.connect()
+        try:
+            schema = namespace.exec_driver_sql("select current_schema()").scalar_one()
+        finally:
+            namespace.close()
+        url = engine.url.update_query_dict({"options": "-csearch_path=" + schema})
+        monkeypatch.setenv(name, url.render_as_string(hide_password=False))
+    args = ["activation", "--primary", store.engine.url.database, "--journal", log.engine.url.database]
+    assert journal_check.main(args) == 1
+    assert capsys.readouterr().out.strip() == '{"status": "shared_cluster"}'
+    assert journal_check.main(args[:-1] + ["unexpected"]) == 2
+    assert capsys.readouterr().out.strip() == '{"status": "unverified"}'

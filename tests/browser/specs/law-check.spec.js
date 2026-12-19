@@ -671,10 +671,16 @@ test.describe("asking the AI, on the challenge runtime with a scripted model", (
       await expect(page.locator(".lc-msg-note").last()).toContainText(place.includes("Uganda")?"did not look":"Which jurisdiction");
       await expect(messageBox(page)).toHaveValue(question);
     }
-    const dated="In Nigeria, what was the law as of 1 August 2025?";
-    await ask(page,dated);
-    await expect(page.locator(".lc-msg-note").last()).toContainText("cannot verify the law on a requested date");
-    await expect(messageBox(page)).toHaveValue(dated);
+    for (const dated of [
+      "In Nigeria, what was the law as of 1 August 2025?",
+      "What applied in Nigeria on 12/19/2026?",
+      "What applied in Nigeria on 19/12/2026?",
+      "Au Rwanda le 03/04/2025 ?",
+    ]) {
+      await ask(page, dated);
+      await expect(page.locator(".lc-msg-note").last()).toContainText("cannot verify the law on a requested date");
+      await expect(messageBox(page)).toHaveValue(dated);
+    }
     expect(calls).toEqual([]);
     await expect(page.locator(".lc-msg-ai,oa-receipt")).toHaveCount(0);
   });

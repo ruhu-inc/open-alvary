@@ -155,3 +155,24 @@ def reconcile(engine, journal, *, deliver=False):
     if legacy != uncovered or [event_for(r) for r in rows] != [event_for(r) for r in latest]:
         raise JournalConflict("New review restrictions arrived. Repeat the check.")
     return {"review_revisions": len(rows), "pending": pending, "uncovered_revocations": legacy}
+
+
+def backlog(engine, expected):
+    """Local acknowledgements only. A remote outage must not hide the local queue."""
+    if engine.dialect.name != "postgresql":
+        raise ValueError("PostgreSQL required")
+    with engine.begin() as db:
+        db.exec_driver_sql("SET TRANSACTION READ ONLY")
+        db.exec_driver_sql("SET LOCAL statement_timeout='5s'")
+        if db.scalar(text("SELECT current_database()")) != expected:
+            raise ValueError("Unexpected workbench")
+        total, oldest, clock = db.execute(
+            select(func.count(), func.min(review_denial.c.at), func.statement_timestamp()).where(
+                review_denial.c.sequence.is_(None) | review_denial.c.chain.is_(None)
+            )
+        ).one()
+    return {
+        "status": "pending" if total else "empty",
+        "pending": total,
+        "oldest_pending_seconds": max(0, int((clock - _aware(oldest)).total_seconds())) if total else None,
+    }

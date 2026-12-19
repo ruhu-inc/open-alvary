@@ -23,6 +23,7 @@ from api.project import project_info
 from api.release_adapter import LegacyReleases, ReleaseMissing, ReleaseWithdrawn
 from api.repositories import LegacyRepository, PublicUnavailable, ResultTooLarge
 from api.store import ROOT, Store, check_legacy_authority, engine_for
+from api.structure_guard import StructureGuard
 from changes.routes import create_router as create_changes_router
 from rights.bytes import ByteLedger, Scope
 from rights.database import PolicyNamespace
@@ -48,6 +49,8 @@ def create_app(
         version="0.1.0",
         description="Read-only, rights-filtered legal corpus. Metadata is not permission to reuse linked text.",
     )
+
+    app.add_middleware(StructureGuard)
 
     @app.middleware("http")
     async def no_stale_publication(request, call_next):

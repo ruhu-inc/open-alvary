@@ -334,12 +334,18 @@ const MONTH = "(?:jan(?:uary|vier)?|feb(?:ruary)?|fevr?(?:ier)?|mar(?:ch|s)?|apr
 const MONTH_DATE = new RegExp(String.raw`\b(?:on|in|au|le|en|before|after|since|until|avant|apres|depuis|jusqu['’]en|as of|as at|version (?:of|de|du))\s+(?:(?:the|le)\s+)?(?:\d{1,2}(?:st|nd|rd|th|er)?\s+)?${MONTH}\.?(?:\s+\d{1,2}(?:st|nd|rd|th|er)?,?)?\s+\d{4}\b`, "iu");
 const RELATIVE_DATE = /\b(?:(?:last|previous|past)\s+(?:year|month|week)|yesterday|hier|l['’](?:an dernier|annee derniere)|le mois dernier|la semaine derniere)\b/iu;
 
+// Treat day/month and month/day alike. No guessing the order or which
+// calendar was meant. A single slash such as Act 12/2026 is not a date.
+const NUMERIC_DATE = /(?<![\p{L}\p{N}])(?:\d{1,2}\s*([./-])\s*\d{1,2}\s*\1\s*(?:\d{4}|\d{2})|\d{4}\s*([./-])\s*\d{1,2}\s*\2\s*\d{1,2})(?![\p{L}\p{N}])/u;
+
 // The answer pipeline has no reviewed history provider. A title containing a
 // year is still a citation, while a request for the law on a date needs review.
 export function datedRequestNotice(question) {
   const request = String(question).normalize("NFC").replace(/["“«][^"”»]*["”»]/gu, " ");
   const folded = request.normalize("NFD").replace(/\p{M}/gu, "").replace(/\s+/g, " ");
-  if (MONTH_DATE.test(folded) || RELATIVE_DATE.test(folded) ||
+  // A decimal paragraph number can have the same shape as a short date.
+  const prose = folded.replace(/\b(?:sections?|clauses?|paragraphs?|articles?|art|para|s)\.?\s+\d{1,2}\.\d{1,2}\.\d{2}\b/giu, " ");
+  if (NUMERIC_DATE.test(prose) || MONTH_DATE.test(folded) || RELATIVE_DATE.test(folded) ||
       /\b(?:as (?:of|at)|in force (?:on|in|at)|applicable (?:on|as at|au|en)|en vigueur (?:le|au|en)|version (?:of|du|au|as of))\s+(?:(?:the|le)\s+)?(?:\d|today|yesterday|january|february|march|april|may|june|july|august|september|october|november|december)|\b(?:on|au|le|before|after|since|until)\s+\d{1,2}\s+\p{L}+\s+\d{4}\b|\b\d{4}-\d{2}-\d{2}\b|\b(?:in|en|before|after|since|until|avant|depuis)\s+(?:1[89]|20)\d{2}\b/iu.test(request))
     return "Ask AI cannot verify the law on a requested date. Check the dated source and its amendments separately.";
   return "";

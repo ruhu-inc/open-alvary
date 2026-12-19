@@ -5,6 +5,7 @@ from collections import Counter
 from datetime import UTC, datetime
 from typing import Protocol
 
+from rights import structure_holds
 from rights.lineage import restrictions
 from schema.models import PRIVACY_CLEARED, Corpus, Model, Permission, RightsRecord, RightsStatus
 
@@ -192,6 +193,7 @@ def public_corpus(corpus: Corpus, *, metadata_only: bool = False) -> Corpus:
         for v in versions
     ]
     nodes = [n for n in corpus.structure if n.version_id in version_ids]
+    nodes = structure_holds.project(structure_holds.snapshot(), versions, nodes)
     node_ids = {n.id for n in nodes}
     sources = [s for s in corpus.sources if s.id in source_ids]
     return Corpus(

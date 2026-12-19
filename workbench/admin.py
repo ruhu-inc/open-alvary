@@ -28,9 +28,9 @@ def main(argv=None) -> int:
     delivery = sub.add_parser(
         "review-denials", help="Verify or dispatch restrictions to the dedicated workbench journal."
     )
-    delivery.add_argument("command", choices=("verify", "dispatch"))
+    delivery.add_argument("command", choices=("verify", "dispatch", "backlog"))
     delivery.add_argument("--workbench", required=True)
-    delivery.add_argument("--journal", required=True)
+    delivery.add_argument("--journal", help="Required for verify and dispatch")
     reset = sub.add_parser(
         "restrict-restored-copy", help="Offline only. Retire all restored access before re-enrolment."
     )
@@ -176,7 +176,22 @@ def main(argv=None) -> int:
         from operations.journal_postgres import PostgresJournal
         from workbench.restrictions import reconcile
 
-        if args.workbench == args.journal:
+        if args.command == "backlog":
+            if args.journal:
+                parser.error("The local backlog check uses only --workbench")
+            from workbench.restrictions import backlog
+
+            try:
+                engine = create_engine(os.environ["ALVARY_REVIEW_DATABASE_URL"], poolclass=NullPool)
+                try:
+                    result = backlog(engine, args.workbench)
+                finally:
+                    engine.dispose()
+            except Exception:
+                parser.error("Review backlog unavailable")
+            print(json.dumps(result))
+            return 1 if result["pending"] else 0
+        if not args.journal or args.workbench == args.journal:
             parser.error("Configure a dedicated review journal database")
         try:
             from contextlib import ExitStack

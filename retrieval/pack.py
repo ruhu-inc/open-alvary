@@ -823,7 +823,11 @@ class Retriever:
                 break
             hit = candidate.hit
             loaded = self._public(hit.version_id)
-            if loaded is None or loaded[0].content_hash != hit.content_hash:
+            if (
+                loaded is None
+                or loaded[0].content_hash != hit.content_hash
+                or not self.service.repository.structural_match(loaded[0], hit.node_id)
+            ):
                 skipped += 1
                 continue
             version, source, rights = loaded

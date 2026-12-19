@@ -673,3 +673,36 @@ test("a dated preview copies its warning and rejects a changed review", async ({
   await expect(panel.getByRole("status")).toContainText("Nothing was copied or shared");
   await expect(preview).toHaveCount(0);
 });
+
+test("a controlling worker replaying stale reader bytes cannot restore the old address", async ({ page }) => {
+  const url = "/site/v1" + LAW + "/text";
+  const cached = await page.request.get(url, { headers: { "X-Reader-Request": "a".repeat(32) } });
+  expect(cached.headers()["x-reader-request"]).toBe("a".repeat(32));
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "serviceWorker", { value: { controller: {} }, configurable: true });
+  });
+  await page.route("**" + url + "*", route => route.fulfill({ response: cached }));
+  await page.goto(LAW);
+  await expect(page.getByText(/text cannot be sent right now/)).toBeVisible();
+  await expect(text(page)).toHaveCount(0);
+  await expect(contents(page)).toHaveCount(0);
+  await page.unroute("**" + url + "*");
+  await page.reload();
+  await expect(text(page)).toBeVisible();
+});
+
+test("a restored reader cannot reuse the previous contents without a fresh lookup", async ({ page }) => {
+  await page.goto(LAW);
+  await expect(text(page)).toBeVisible();
+  await page.route("**/site/v1" + LAW + "/text*", route => route.fulfill({
+    status: 404, json: { code: "unavailable" },
+  }));
+  const lookup = page.waitForResponse(r => r.url().includes(LAW + "/text") && r.status() === 404);
+  await page.evaluate(() => {
+    window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+  });
+  await lookup;
+  await expect(text(page)).toHaveCount(0);
+  await expect(contents(page)).toHaveCount(0);
+});

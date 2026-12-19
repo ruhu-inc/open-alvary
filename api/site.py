@@ -44,6 +44,7 @@ from api.release_adapter import BULK_ELSEWHERE, BulkRequired, LegacyReleases, Re
 from api.reports import LANGUAGE, Refused, Reports, checked, in_text
 from api.repositories import EDGE_ORDER, LegacyRepository, PublicUnavailable, ResultTooLarge
 from api.store import Store, check_legacy_authority
+from api.structure_guard import StructureGuard
 from api.traffic import Traffic, automated
 from changes.routes import create_router as create_changes_router
 from rights.bytes import ByteLedger, Scope
@@ -162,6 +163,8 @@ def _base(admission: AdmissionConfig | None, store: Store) -> FastAPI:
             route_class="site",
         )
 
+    app.add_middleware(StructureGuard)
+
     @app.middleware("http")
     async def site_rules(request: Request, call_next):
         request_id = str(uuid4())
@@ -176,6 +179,14 @@ def _base(admission: AdmissionConfig | None, store: Store) -> FastAPI:
             )
         else:
             response = await call_next(request)
+        if request.url.path.endswith("/text") and response.status_code == 200:
+            # Prevent a controlling worker from replaying a previous local
+            # response verbatim. This cannot defend against a malicious origin.
+            nonce = request.headers.get("X-Reader-Request", "")
+            if re.fullmatch("[a-f0-9]{32}", nonce):
+                response.headers["X-Reader-Request"] = nonce
+            if "ALVARY_STRUCTURE_HOLDS_FILE" in os.environ:
+                response.headers["X-Reader-Revalidate"] = "1"
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Request-ID"] = request_id

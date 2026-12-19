@@ -197,8 +197,24 @@ type Held = {
   failed?: boolean;
 };
 
+// Require a fresh server echo when a service worker controls the reader.
+// A replay of old headers and bytes cannot re-enable a disabled address.
+async function freshReading(url: string, signal: AbortSignal) {
+  const headers = new Headers();
+  const controlled = navigator.serviceWorker?.controller;
+  if (controlled) {
+    const nonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, "0")).join("");
+    headers.set("X-Reader-Request", nonce);
+  }
+  const response = await fetch(url, { cache: "no-store", headers, signal });
+  if (response.ok && (controlled !== navigator.serviceWorker?.controller ||
+      (controlled && headers.get("X-Reader-Request") !== response.headers.get("X-Reader-Request"))))
+    throw new Refused(503, "temporarily_unavailable");
+  return response;
+}
+
 // The text being read and its layout, fetched one text at a time. A text already read in this visit
-// to the record is kept in the page's memory, so going back to a language asks for nothing; it ends
+// to the record is kept in memory unless the server requires revalidation. The cache ends
 // when the reader leaves the record, and nothing is stored in the browser.
 export function useReading(source: string): {
   reading: Reading | null;
@@ -213,13 +229,29 @@ export function useReading(source: string): {
   }>({ source, version: null, attempt: 0 });
   const [held, setHeld] = useState<Held>({ source: "", state: "loading" });
   const read = useRef({ source, answers: new Map<string, ReaderAnswer>() });
+  useEffect(() => {
+    const leave = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      read.current.answers.clear();
+      document.querySelectorAll<HTMLElement>(".pub-reader").forEach(node => { node.hidden = true; });
+    };
+    const restore = (event: PageTransitionEvent) => {
+      if (event.persisted) location.reload();
+    };
+    window.addEventListener("pagehide", leave);
+    window.addEventListener("pageshow", restore);
+    return () => {
+      window.removeEventListener("pagehide", leave);
+      window.removeEventListener("pageshow", restore);
+    };
+  }, []);
   const version = want.source === source ? want.version : null;
   const attempt = want.source === source ? want.attempt : 0;
   useEffect(() => {
     if (read.current.source !== source)
       read.current = { source, answers: new Map() };
     const answers = read.current.answers;
-    const kept = version ? answers.get(version) : undefined;
+    const kept = version && !navigator.serviceWorker?.controller ? answers.get(version) : undefined;
     if (kept?.text) {
       // A text chosen with the switch: the anchor belonged to the text before it.
       setHeld({ source, state: "ready", answer: kept });
@@ -239,15 +271,18 @@ export function useReading(source: string): {
         ? { ...before, pending: version, failed: false }
         : { source, state: "loading" },
     );
-    fetch(
+    let reusable = true;
+    freshReading(
       "/site/v1/sources/" +
         encodeURIComponent(source) +
         "/text" +
         (query.size ? "?" + query.toString() : ""),
-      { signal: controller.signal },
+      controller.signal,
     )
       .then(async (response) => {
         if (response.ok) {
+          reusable = response.headers.get("X-Reader-Revalidate") !== "1";
+          if (!reusable) answers.clear();
           const initial = await response.json() as ReaderAnswer;
           const params = new URLSearchParams(location.search);
           const day = params.get("on");
@@ -262,8 +297,8 @@ export function useReading(source: string): {
               ["on","lang","pin","version"].some(k => params.getAll(k).length > 1))
             throw new Refused(400, "dated_unavailable");
           query.set("as_of", day);
-          const selected = await fetch("/site/v1/sources/" + encodeURIComponent(source) +
-            "/text?" + query, { cache:"no-store", signal:controller.signal });
+          const selected = await freshReading("/site/v1/sources/" + encodeURIComponent(source) +
+            "/text?" + query, controller.signal);
           if (!selected.ok) {
             if (selected.status === 429 || selected.status >= 500)
               throw new Refused(selected.status, "temporarily_unavailable");
@@ -310,7 +345,7 @@ export function useReading(source: string): {
           )
             return setHeld({ source, state: "gone" });
         }
-        answers.set(answer.text.id, answer);
+        if (reusable) answers.set(answer.text.id, answer);
         if (version) {
           setHeld({ source, state: "ready", answer });
           return nameInAddress(answer.text, answer.texts, false);

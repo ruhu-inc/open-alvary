@@ -70,6 +70,7 @@ from api.repositories import LegacyRepository, PublicUnavailable
 from api.security_txt import security_txt
 from api.site import create_downloads_app, create_site_app, create_sitemap_app
 from api.store import ROOT, Store, check_legacy_authority, engine_for
+from api.structure_guard import StructureGuard
 from api.traffic import Traffic, page_kind
 from api.v1 import CLASSES as V1_CLASSES
 from api.v1 import PUBLIC_PATHS as V1_PUBLIC
@@ -321,6 +322,7 @@ def create_service(
         else:
             allowed_hosts = None
 
+        mcp.add_middleware(StructureGuard)
         mcp.include_router(
             create_mcp_router(
                 catalogue_session,
@@ -488,6 +490,7 @@ def create_service(
         )
         service.mount("/", website, name="website")
     # Outermost of the service's own layers: no route reads more of a body than its limit.
+    service.add_middleware(StructureGuard, transport=True)
     service.add_middleware(BodyLimit)
     return service
 

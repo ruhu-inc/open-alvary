@@ -910,6 +910,7 @@ class LawCheckController {
     // Each mode keeps its own draft: a question is never sent as quoted words, nor quoted words as a
     // question, and switching back brings the draft back.
     if (previous && previous !== this.mode && input) {
+      this.pendingQuestion = null;
       this._drafts = this._drafts || {};
       this._drafts[previous] = input.value;
       input.value = this._drafts[this.mode] || "";
@@ -1251,6 +1252,7 @@ class LawCheckController {
 
     input.addEventListener("input", () => {
       input.dataset.edited = "true";
+      this.pendingQuestion = null;
       this._updateCounter();
       if (this.overLimit) {
         const max = this.mode === "quote" ? MAX_QUOTE_LEN : MAX_QUESTION_LEN;
@@ -1390,6 +1392,30 @@ class LawCheckController {
       this._clearComposerText();
       await this._runDirectCheck({ ...direct, ...this._claimDefaults(direct.citation) }, { source: "form" });
       return;
+    }
+
+    // A fast Enter can beat the first device/key check. Do not report a
+    // missing key yet or send a stale draft after an edit or mode change.
+    if (this.initialProvider) {
+      const pending = { turn: this.turnSeq };
+      this.pendingQuestion = pending;
+      let timer;
+      try {
+        await Promise.race([
+          this.initialProvider,
+          new Promise(resolve => { timer = setTimeout(resolve, 3000); }),
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
+      if (this.pendingQuestion !== pending) return;
+      this.pendingQuestion = null;
+      if (pending.turn !== this.turnSeq || this.mode !== "ask" || input.value.trim() !== text ||
+          this.isBusy || this.isPaused || this.rateLimitTimer) return;
+      if (this.initialProvider) {
+        this._announce("Still checking your AI provider. Your question has not been sent. Try again.");
+        return;
+      }
     }
 
     const isExample = Boolean(this.exampleQuestion) && this.exampleQuestion === text;
@@ -2001,6 +2027,7 @@ class LawCheckController {
     let opener = null;
     let returnFocus = true;
     const openDialog = async (event) => {
+      this.pendingQuestion = null;
       opener = event?.currentTarget instanceof HTMLElement ? event.currentTarget : openBtn;
       returnFocus = true;
       const profile = await refreshProviderUi();
@@ -2142,7 +2169,7 @@ class LawCheckController {
       else this._setMode("ask", { focus: true });
     });
 
-    refreshProviderUi();
+    this.initialProvider = refreshProviderUi().finally(() => { this.initialProvider = null; });
   }
 
   // ---- The thread -------------------------------------------------------------------------------
@@ -2604,6 +2631,7 @@ class LawCheckController {
   }
 
   _newChat() {
+    this.pendingQuestion = null;
     if (this.isBusy) return;
     this.runtime?.engine?.resetHistory?.();
     if (!$("thread-list").children.length) return;

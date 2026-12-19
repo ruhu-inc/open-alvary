@@ -1178,3 +1178,47 @@ def test_cursor_expires_at_fifteen_minutes_and_binds_applicable_law_even_with_id
         ):
             with pytest.raises(InvalidSearch):
                 page(statement, age, cursor=token)
+
+
+def test_pending_quotation_cannot_be_reintroduced_by_existing_index(store, client, tmp_path, monkeypatch):
+    from rights import structure_holds
+    from workbench.structure_edits import corrected
+
+    path = tmp_path / "holds.json"
+    path.write_text("[]")
+    monkeypatch.setenv(structure_holds.SETTING, str(path))
+    original = []
+
+    def retain(text):
+        original.append(text)
+        return text
+
+    paragraphs = [
+        {"kind": "paragraph", "text": s}
+        for s in (
+            "1. Citation.",
+            "2. Replace the old provision.",
+            "3. Permit fee payable monthly.",
+            "4. Application for registration.",
+            "5. Publication of accounts.",
+        )
+    ]
+    _, version, nodes = publish_act(store, paragraphs, correction=retain)
+    bad = nodes["sec_3"].id
+    good = nodes["sec_5"].id
+
+    def answer(route, query):
+        response = client.get(route, params={"q": query})
+        assert response.status_code == 200, response.text
+        return response.text
+
+    assert bad in answer("/search/text", "permit fee")
+    assert bad in answer("/retrieve", "permit fee")
+    proposal = corrected(original[0], [{"scope": "quotation", "first": "sec_3", "last": "sec_4"}])
+    structure_holds.record(
+        structure_holds.pending(version.source_id, version.language, original[0], proposal)
+    )
+    assert bad in {u["node_id"] for u in units(store)}
+    for route in ("/search/text", "/retrieve"):
+        assert bad not in answer(route, "permit fee")
+        assert good in answer(route, "publication of accounts")

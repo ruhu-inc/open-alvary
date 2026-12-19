@@ -2,6 +2,9 @@
 import { chromium, firefox, webkit, expect } from "@playwright/test";
 const origin="http://127.0.0.1:49792";
 const work="/sources/ng-example-act-2023";
+// Keep native pointer coverage by default. Run --keyboard separately to
+// exercise activation without relying on a desktop pointer.
+const activate = target => process.argv.includes("--keyboard") ? target.press("Enter") : target.click();
 const examples=[
   ["2025-06-30","en","A permit lasts one year.",""],
   ["2025-06-30","fr","Un permis dure un an.",""],
@@ -63,10 +66,10 @@ for(const engine of [chromium,firefox,webkit]){
       if(warning)await expect(notice).toContainText(warning);
       await historySettled(page);
       const panel=page.locator(".provision-tools");
-      await panel.locator("summary").click();
+      await activate(panel.locator("summary"));
       await panel.locator("select").selectOption({value:review.anchor});
       await expect(panel.locator("input")).toHaveValue(day);
-      await panel.getByText("Check source",{exact:true}).click();
+      await activate(panel.getByText("Check source",{exact:true}));
       const preview=panel.locator(".checked-provision");
       await expect(preview).toContainText(words);
       for(const line of review.warnings)await expect(preview).toContainText(line);
@@ -76,14 +79,14 @@ for(const engine of [chromium,firefox,webkit]){
       for(const [key,value] of Object.entries({lang,on:day,version:review.version,pin:review.anchor}))
         expect(link.searchParams.get(key)).toBe(value);
       if(engine===chromium){
-        await panel.getByText("Copy provision",{exact:true}).click();
+        await activate(panel.getByText("Copy provision",{exact:true}));
         await expect(panel.getByRole("status")).toContainText("copied");
         const copy=await page.evaluate(()=>navigator.clipboard.readText());
         for(const line of [words,day,...review.warnings])expect(copy).toContain(line);
       }
       if(day==="2025-06-30"&&lang==="en")original=link.href;
       if(day==="2025-08-01"&&lang==="en"){
-        await panel.getByText("Print with source",{exact:true}).click();
+        await activate(panel.getByText("Print with source",{exact:true}));
         await expect.poll(()=>page.evaluate(()=>window.printed)).toContain(warning);
         await page.emulateMedia({media:"print"});
         const printed=page.locator(".print-provision");
@@ -132,7 +135,7 @@ for(const engine of [chromium,firefox,webkit]){
     await page.goto(origin+work+"?lang=en&on=2025-12-01");
     await expect(page.getByRole("heading",{level:1})).toHaveText("The requested reading is unavailable for this date.");
     await expect(page.locator(".pub-text")).toHaveCount(0);
-    await page.getByRole("link",{name:"Open the record"}).click();
+    await activate(page.getByRole("link",{name:"Open the record"}));
     await expect(page.locator(".pub-text")).toBeVisible();
     await historySettled(page);
     expect(outside).toEqual([]);

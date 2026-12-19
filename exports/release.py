@@ -10,6 +10,7 @@ from pathlib import Path
 
 from api.store import ROOT, Store, engine_for
 from exports.identity import validate_release_id
+from rights import structure_holds
 from rights.lineage import restrictions
 from rights.policy import public_corpus, told_rights
 from schema.models import Corpus
@@ -33,6 +34,9 @@ def write_release(
     validate_release_id(release_id)
     if not re.fullmatch(r"[a-z0-9-]{2,30}", jurisdiction):
         raise ValueError("Invalid jurisdiction path")
+    holds = structure_holds.snapshot()
+    if holds is None and not metadata_only:
+        raise ValueError("Structural policy unavailable")
     public = public_corpus(corpus, metadata_only=metadata_only)
     if jurisdiction not in {j.id for j in public.jurisdictions}:
         raise ValueError("Unknown jurisdiction")
@@ -102,6 +106,8 @@ def write_release(
             for v in data["versions"]
         ):
             raise ValueError("Version disclosure changed during export. Rebuild the release.")
+        if holds != structure_holds.snapshot():
+            raise ValueError("Structure changed during export. Rebuild the release.")
         stage.rename(destination)
     return destination
 

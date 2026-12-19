@@ -30,6 +30,7 @@ from sqlalchemy.engine import Connection
 
 from api.search import FIELDS, fields_vector
 from api.store import RELATIONS, tables
+from rights import structure_holds
 from rights.database import PolicyNamespace
 from schema.models import Amendment, Source
 from schema.public import RightsViewRecord, TextDetails, VersionGate, VersionViewRecord
@@ -228,6 +229,7 @@ class ResultTooLarge(ValueError):
 class LegacyRepository:
     def __init__(self, connection: Connection):
         self.connection = connection
+        self._structure_views = {}
         self._sources = tables["sources"]
         self._rights = tables["rights"]
         self._indexed_metadata = None
@@ -812,11 +814,58 @@ class LegacyRepository:
             )
         ]
 
+    def _held_view(self, version, holds):
+        from schema.public import NodeViewRecord
+
+        key = (version.id, holds)
+        if key not in self._structure_views:
+            raw = self.rows("structure", version_ids=[version.id], bound=MAX_STRUCTURE_ROWS)
+            nodes = [NodeViewRecord.model_validate(row) for row in raw]
+            visible = structure_holds.project(holds, [version], nodes)
+            self._structure_views[key] = {node.id: node for node in visible}
+        return self._structure_views[key]
+
+    def structural_match(self, version, anchor_id):
+        holds = structure_holds.snapshot()
+        if not structure_holds.applies(holds, version):
+            return True
+        return bool(anchor_id and anchor_id in self._held_view(version, holds))
+
     def node(self, node_id: str) -> dict | None:
         table = tables["structure"]
-        return self.connection.scalar(
+        row = self.connection.scalar(
             select(table.c.payload).where(table.c.id == node_id, self._identity_matches(table))
         )
+        holds = structure_holds.snapshot()
+        if row is None or holds == frozenset():
+            return row
+        # Never read an unapproved body merely to resolve a structural denial.
+        from types import SimpleNamespace
+
+        versions = tables["versions"]
+        language = self.connection.scalar(
+            select(versions.c.language).where(versions.c.id == row["version_id"])
+        )
+        version = SimpleNamespace(
+            id=row["version_id"],
+            source_id=row["source_id"],
+            content_hash=row["source_hash"],
+            language=language,
+        )
+        if not structure_holds.applies(holds, version):
+            return row
+        node = self._held_view(version, holds).get(node_id)
+        if node is None:
+            # A withdrawn anchor must still be indistinguishable from an unknown one.
+            from rights.policy import decide
+
+            pair = self.source(version.source_id)
+            gate = self.gates_of_versions([version.id]).get(version.id)
+            if not pair or not gate or not decide(pair[1], gate).full_text:
+                return None
+            # A temporary structural hold must not become a signed claim of missing text.
+            raise PublicUnavailable("Structural reference unavailable")
+        return node.model_dump(mode="json")
 
     def edges(self, source_id: str, kinds, *, limit: int, offset: int, locator: str | None = None):
         """One page of a source's checked links to public sources, each as seen from its side

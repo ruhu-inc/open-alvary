@@ -1537,6 +1537,7 @@ function boundaryCard(actId, data) {
     const merge = button("Merge section with previous",()=>change([...operations,{merge_previous:targets.value}]));
     const mergePart=button("Merge with previous item",()=>change([...operations,{merge_previous:moving.value}]));
     controls.append(el("p",{},mergePart," Combines the selected part with its preceding peer. Preview before saving."));
+    const unlink = button("Remove incorrect link",()=>change([...operations,{unlink_entry:entries.value}]));
     const link = button("Relink entry",()=>change([...operations,{entry:entries.value,target:targets.value}]));
     const undo = button("Undo",()=>{future.push(operations); operations=past.pop(); invalidate(); remember(); redo.focus();});
     const redo = button("Redo",()=>{past.push(operations); operations=future.pop(); invalidate(); remember(); undo.focus();});
@@ -1561,8 +1562,11 @@ function boundaryCard(actId, data) {
           span.before,el("strong",{text:"⟦"+span.kind+" starts⟧"}),span.after)));
       result.replaceChildren(el("h4",{text:"Proposed structure"}),describeStructure(answer.data),
         ...answer.data.warnings.map(text=>el("p",{text})),...evidence,render(proposed));
+      const hold=answer.data.denial_enabled && answer.data.structural_denials;
       status.textContent="No words changed. Check the proposed boundaries and links before saving. "+
-        "Saving does not disable published links. If a link leads to the wrong provision, alert an approver now. "+
+        (hold ? "Saving will suppress matching old links or provision addresses immediately ("+hold+
+          "). The new targets stay private until approval. Verify suppression even if the save fails. " :
+          "Saving does not disable published links. If a link leads to the wrong provision, alert an approver now. ")+
         "Use Revoke approval for an unsafe reading and verify withdrawal separately.";
       save.disabled=false;
       save.focus();
@@ -1619,6 +1623,7 @@ function boundaryCard(actId, data) {
       refill(parent,nodes);
       merge.disabled=!targets.options.length;
       link.disabled=!entries.options.length||!targets.options.length;
+      unlink.disabled=!entries.options.length;
     }
     reason.addEventListener("input",()=>{invalidate();remember();});
     invalidate();
@@ -1709,7 +1714,7 @@ function boundaryCard(actId, data) {
         (t.marker?" · "+t.marker.snippet:"")+" · "+t.author+" · "+t.reason+
         (t.stale?" · Earlier reading. Recheck against the current pages.":"")})),
       action,pages,el("label",{},"Evidence for this task",taskReason),reviewTask,taskStatus,record);
-    panel.append(draftBox,el("p",{},line," ",split),controls,followups,el("p",{},entries," ",targets," ",link," ",merge),
+    panel.append(draftBox,el("p",{},line," ",split),controls,followups,el("p",{},entries," ",targets," ",link," ",unlink," ",merge),
       el("p",{},undo," ",redo," ",button("Restore machine structure",()=>change([]))),
       el("label",{},"Reason for correction",reason),compare,result,save);
     if (r.data.stale) status.textContent="The source or rules changed. Recheck the proposed boundaries against the new text, or restore the machine structure.";

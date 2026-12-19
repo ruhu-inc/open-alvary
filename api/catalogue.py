@@ -26,6 +26,7 @@ from api.repositories import (
 from api.search import normalize_citation as normalize_citation
 from api.search import words
 from changes.record import namespace
+from rights import structure_holds
 from rights.lineage import restrictions
 from rights.policy import checked_contents, decide, told_decision
 from schema.dates import within
@@ -874,7 +875,9 @@ class LegacyCatalogue:
         return VersionPage(
             items=tuple(lineage.project(v) for v in versions),
             rights=rights.told(),
-            structure=tuple(checked_contents(nodes)),
+            structure=tuple(
+                checked_contents(structure_holds.project(structure_holds.snapshot(), versions, nodes))
+            ),
             notice=notice,
             selection=selection,
         )
@@ -927,6 +930,7 @@ class LegacyCatalogue:
             NodeViewRecord.model_validate(row)
             for row in self.repository.rows("structure", version_ids=[version.id], bound=MAX_STRUCTURE_ROWS)
         ]
+        nodes = structure_holds.project(structure_holds.snapshot(), [version], nodes)
         parents = {n.id: n.parent_id for n in nodes}
 
         def depth(node):
@@ -1542,7 +1546,9 @@ class LegacyCatalogue:
         rows = [
             row
             for row in found.rows
-            if public(row.version_id) and public(row.version_id)[0].content_hash == row.content_hash
+            if public(row.version_id)
+            and public(row.version_id)[0].content_hash == row.content_hash
+            and self.repository.structural_match(public(row.version_id)[0], row.node_id)
         ]
         if len(rows) < len(found.rows):
             notices.append(

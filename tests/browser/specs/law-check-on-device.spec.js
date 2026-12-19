@@ -8,8 +8,8 @@
 // says yes, except for "[unfit]".
 import { test, expect } from "@playwright/test";
 
-function installFakeNano(page, { availability = "available" } = {}) {
-  return page.addInitScript((status) => {
+function installFakeNano(page, { availability = "available", defer = false } = {}) {
+  return page.addInitScript(({status, defer}) => {
     const textOf = (value) => {
       if (typeof value === "string") return value;
       if (Array.isArray(value)) return value.map(textOf).join("\n");
@@ -34,8 +34,9 @@ function installFakeNano(page, { availability = "available" } = {}) {
     };
     globalThis.__nanoPrompts = [];
     let current = status;
+    const ready = defer ? new Promise(done => { globalThis.__finishDiscovery = done; }) : null;
     globalThis.LanguageModel = {
-      availability: async () => current,
+      availability: async () => { if (ready) await ready; return current; },
       create: async (options) => {
         // A download finishes at once here, and the model is then on this computer.
         if (current !== "available") options?.monitor?.({ addEventListener: (_type, fn) => fn({ loaded: 1 }) });
@@ -52,7 +53,7 @@ function installFakeNano(page, { availability = "available" } = {}) {
       },
       params: async () => ({ defaultTopK: 3, maxTopK: 8, defaultTemperature: 1 }),
     };
-  }, availability);
+  }, {status: availability, defer});
 }
 
 // Nothing may leave this computer: on the device route Firebase calls no Google service.
@@ -108,6 +109,31 @@ async function ask(page, question) {
 }
 
 test.describe("Ask AI with Gemini Nano on this computer", () => {
+  for (const edited of [false, true]) {
+    test(edited ? "an edit cancels the question waiting for model discovery" :
+      "an immediate question waits for model discovery and is sent once", async ({ page }) => {
+      await installFakeNano(page, { defer: true });
+      await stubSearch(page);
+      await page.goto("/agents/#ask");
+      const question = "In Nigeria, who can ask for information?";
+      await ask(page, question);
+      await ask(page, question);
+      if (edited) await messageBox(page).fill("I changed my question.");
+      await expect(page.locator('[data-kind="key-needed"]')).toHaveCount(0);
+      await page.evaluate(() => globalThis.__finishDiscovery());
+      await expect(page.locator("#open-provider-modal")).toContainText("Gemini Nano");
+      if (edited) {
+        await expect(messageBox(page)).toHaveValue("I changed my question.");
+        expect(await page.evaluate(() => globalThis.__nanoPrompts)).toEqual([]);
+        await expect(page.locator(".lc-msg-ai")).toHaveCount(0);
+      } else {
+        await expect(page.locator(".lc-msg-ai")).toHaveCount(1);
+        await expect(bands(page).first()).toContainText("Quoted words found");
+      }
+      await expect(page.locator('[data-kind="key-needed"]')).toHaveCount(0);
+    });
+  }
+
   test("a question about a country Ask AI does not search gets no other country's law", async ({ page }) => {
     await installFakeNano(page);
     await stubSearch(page);

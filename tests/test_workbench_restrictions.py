@@ -113,10 +113,21 @@ def test_concurrent_postgres_decisions_and_real_dispatch(tmp_path, monkeypatch, 
                 ["review-denials", name, "--workbench", engine.url.database, "--journal", aux.url.database]
             )
 
+        import json
+
+        with monkeypatch.context() as local:
+            local.delenv("ALVARY_REVIEW_JOURNAL_DATABASE_URL")
+            assert admin.main(["review-denials", "backlog", "--workbench", engine.url.database]) == 1
+            report = json.loads(capsys.readouterr().out)
+            assert report.pop("oldest_pending_seconds") >= 0
+            assert report == {"status": "pending", "pending": 12}
+            with pytest.raises(SystemExit):
+                admin.main(["review-denials", "backlog", "--workbench", "wrong"])
         assert command("verify") == 1
         assert command("dispatch") == 0
         assert command("dispatch") == 0
         assert command("verify") == 0
+        assert admin.main(["review-denials", "backlog", "--workbench", engine.url.database]) == 0
         events = PostgresJournal(aux).read()
         assert [e.revision for _, e in events] == list(range(1, 13))
         assert all(e.revision_domain == "review" for _, e in events)

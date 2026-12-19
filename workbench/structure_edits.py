@@ -11,6 +11,7 @@ from hashlib import sha256
 from fastapi import HTTPException, Request
 from sqlalchemy import select
 
+from rights import structure_holds
 from workbench import auth, claims, publication, structure_changes, structure_followups, structure_inventory
 from workbench.serialize import Issue
 from workbench.store import (
@@ -258,6 +259,11 @@ def corrected(base, operations, *, legacy=False):
                     structure_changes.mark_scope(text, op["first"], op["last"], op["scope"])
             elif set(op) == {"merge_previous"}:
                 merge_previous(text, op["merge_previous"])
+            elif set(op) == {"unlink_entry"}:
+                entry = next((n for n in text.structure.nodes if n.locator == op["unlink_entry"]), None)
+                if entry is None or entry.kind != "contents_entry" or not entry.target:
+                    raise ValueError("Choose a linked printed contents entry.")
+                entry.target = None
             elif set(op) == {"entry", "target"}:
                 by = {n.locator: n for n in text.structure.nodes}
                 a, b = op["entry"], op["target"]
@@ -500,7 +506,11 @@ def register(app, store, state, act_or_404, still_approved):
             work, _ = claims._extract_work_id(act)
             change.update(incoming(db, work, change["changed_parts"]))
             proof["references"] = {"digest": change["reference_digest"], "unresolved": change["incoming"]}
-            outcome = digest([comparison, proof, operations, reason, change["reference_digest"]])
+            holds = structure_holds.pending(work, act.get("language"), text, result)
+            active = structure_holds.SETTING in os.environ
+            outcome = digest(
+                [comparison, proof, operations, reason, change["reference_digest"], active, sorted(holds)]
+            )
             if action == "preview":
                 command = secrets.token_hex(24)
                 db.execute(
@@ -516,6 +526,8 @@ def register(app, store, state, act_or_404, still_approved):
                     "command": command,
                     "comparison": outcome,
                     "proposed": publication.canonical(result),
+                    "structural_denials": len(holds),
+                    "denial_enabled": active,
                     "markers": structure_inventory.compare(now["printed_markers"], result),
                     **change,
                     "approval_revision": (now.get("head") or {}).get("revision"),
@@ -530,6 +542,13 @@ def register(app, store, state, act_or_404, still_approved):
                 }
             if body.get("comparison") != outcome:
                 raise HTTPException(409, "Preview changed. Compare again.")
+            if holds and active:
+                try:
+                    structure_holds.record(holds)
+                except (OSError, ValueError) as exc:
+                    raise HTTPException(
+                        503, "Cannot confirm link suppression. Recheck the public reading."
+                    ) from exc
             db.execute(
                 structure_revision.insert().values(
                     act_id=act_id,
@@ -544,7 +563,16 @@ def register(app, store, state, act_or_404, still_approved):
                 )
             )
             store._audit(
-                db, author, "structure_saved", act_id, None, {"revision": revision + 1, "digest": outcome}
+                db,
+                author,
+                "structure_saved",
+                act_id,
+                None,
+                {
+                    "revision": revision + 1,
+                    "digest": outcome,
+                    "structural_denials": sorted(holds) if active else [],
+                },
             )
             return {
                 "revision": revision + 1,

@@ -45,6 +45,7 @@ from api.reach import EVERYWHERE, OutsidePlan, OutsidePlanLimited, Reach
 from api.release_adapter import LegacyReleases, ReleaseMissing, ReleaseWithdrawn, holds_text
 from api.repositories import LegacyRepository, PublicUnavailable, ResultTooLarge
 from api.store import Store, check_legacy_authority
+from api.structure_guard import StructureGuard
 from changes.feed import Withdrawals
 from changes.routes import create_router as create_changes_router
 from retrieval.check import Checker, MappingGap
@@ -127,6 +128,8 @@ def create_v1_app(
         # mount path ("/api/v1") before it, which a client generated from a saved copy would call.
         root_path_in_servers=False,
     )
+
+    app.add_middleware(StructureGuard)
 
     @app.middleware("http")
     async def headers(request: Request, call_next):

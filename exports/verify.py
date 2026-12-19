@@ -15,6 +15,7 @@ from pathlib import Path
 from api.repositories import LegacyRepository
 from api.store import Store, check_legacy_authority
 from exports import integrity
+from rights import structure_holds
 from rights.lineage import restrictions
 from rights.policy import decide, told_rights
 from schema.models import Corpus, RightsRecord, Source
@@ -107,6 +108,29 @@ def _told(row: dict) -> dict:
 
 
 def _still_public(directory: Path, repository: LegacyRepository) -> bool:
+    holds = structure_holds.snapshot()
+    if holds != frozenset():
+        affected = {
+            row["id"]
+            for row in _rows(directory, "versions")
+            if holds is None
+            or any(
+                k.startswith(
+                    structure_holds.scope(row["source_id"], row["language"], row["content_hash"]) + ":"
+                )
+                for k in holds
+            )
+        }
+        if affected:
+            for row in _rows(directory, "structure"):
+                if row["version_id"] in affected:
+                    current = repository.node(row["id"])
+                    if (
+                        not current
+                        or row.get("target_node_id")
+                        and current.get("target_node_id") != row["target_node_id"]
+                    ):
+                        return False
     for rows in batched(_rows(directory, "sources"), BATCH):
         public = repository.public_sources([row["id"] for row in rows])
         for row in rows:
@@ -143,7 +167,7 @@ def _still_public(directory: Path, repository: LegacyRepository) -> bool:
                 return False
             if not decide(RightsRecord.model_validate(rights[gate.source_id]), gate).full_text:
                 return False
-    return lineage == restrictions()
+    return lineage == restrictions() and holds == structure_holds.snapshot()
 
 
 def release_available(directory: Path, current: Store) -> bool:
