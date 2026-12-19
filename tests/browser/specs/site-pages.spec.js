@@ -106,3 +106,50 @@ test("a change to part of an article is marked on the article as a change to tha
   await expect(page.locator("#article-2 .change-mark")).toHaveAttribute("title", "art. 2(1): repealed by An invented Law 2099");
   await expect(page.locator("#article-3 .change-mark")).toHaveAttribute("title", "Substituted by An invented Law 2100");
 });
+
+test("change markers and table match the edition, language and bytes together", async ({ page }) => {
+  const path = "/site/v1/sources/rw-law-000-2099";
+  const { text } = await (await page.request.get(path + "/text")).json();
+  const key = { version_id: text.id, language: text.language, content_hash: text.content_hash };
+  const texts = [
+    { ...key, version_id: "earlier", in_this_text: "yes" },
+    { ...key, language: "other", in_this_text: "yes" },
+    { ...key, content_hash: "other", in_this_text: "yes" },
+    { ...key, in_this_text: "no" },
+  ];
+  const event = { event_id: "e1", effect: "repealed", affected: "art. 2", affected_locators: ["art_2"], precision: "unknown", texts };
+  await changed(page, "**" + path, body => ({ ...body, changes_summary: { total: 1, not_in_text: 0 } }));
+  await page.route("**" + path + "/legal-changes*", route => route.fulfill({ json: { total: 1, items: [event] } }));
+  await page.goto("/sources/rw-law-000-2099");
+  await expect(page.locator("#law-changes")).toContainText("Not included");
+  await expect(page.locator("#article-2 .change-mark")).toBeVisible();
+  await expect(page.locator(".changes-banner")).toContainText("1 later change");
+});
+
+test("the first hundred included events cannot hide a missing change on the next page", async ({ page }) => {
+  const path = "/site/v1/sources/rw-law-000-2099";
+  const { text } = await (await page.request.get(path + "/text")).json();
+  const key = { version_id: text.id, language: text.language, content_hash: text.content_hash };
+  const texts = [{ ...key, in_this_text: "yes" }];
+  const items = Array.from({ length: 100 }, (_, i) => ({
+    event_id: "e" + i, effect: "inserted", affected: "art. 2", precision: "unknown", texts
+  }));
+  const json = { total: 101, items, version_summaries: [{ ...key, not_in_text: 1 }] };
+  await changed(page, "**" + path, body => ({ ...body, changes_summary: { total: 101, not_in_text: 0 } }));
+  await page.route("**" + path + "/legal-changes*", route => route.fulfill({ json }));
+  await page.goto("/sources/rw-law-000-2099");
+  await expect(page.locator(".law-changes-more")).toContainText("1 more");
+  await expect(page.locator(".changes-banner")).toContainText("1 later change");
+});
+
+test("an incomplete change list cannot confirm the edition or show a misleading total", async ({ page }) => {
+  const path = "/site/v1/sources/rw-law-000-2099";
+  const event = { event_id: "e1", effect: "repealed", affected: "art. 2", precision: "unknown", texts: [] };
+  const json = { total: 101, items: [event] };
+  await changed(page, "**" + path, body => ({ ...body, changes_summary: { total: 101, not_in_text: 2 } }));
+  await page.route("**" + path + "/legal-changes*", route => route.fulfill({ json }));
+  await page.goto("/sources/rw-law-000-2099");
+  await expect(page.locator(".law-changes-more")).toContainText("100 more");
+  await expect(page.locator(".changes-banner")).toContainText("cannot confirm whether this edition includes");
+  await expect(page.locator(".changes-banner")).not.toContainText("2 later changes");
+});

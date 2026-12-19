@@ -345,3 +345,42 @@ def test_the_record_page_route_takes_no_date_while_the_date_field_is_off(store, 
     assert site.get(f"/sources/{WORK}/passage", params=query).status_code == 404
     ordinary = site.get(f"/sources/{WORK}/text")
     assert ordinary.is_success and ordinary.json()["quote_provisions"] is False
+
+
+def test_site_counts_the_omitted_change_beyond_the_first_page(store, tmp_path):
+    from api.site import create_site_app
+
+    _, version, _ = publish_act(store, UNITS)
+    included = {version.content_hash: "yes"}
+    record(
+        store,
+        change("repealed", date_from="2023-10-01"),
+        *(change("substituted", in_texts=included) for _ in range(100)),
+    )
+    page = TestClient(create_site_app(store, tmp_path)).get(f"/sources/{WORK}/legal-changes").json()
+    assert page["total"] == 101 and len(page["items"]) == 100
+    assert all(c["texts"][0]["in_this_text"] == "yes" for c in page["items"])
+    assert page["version_summaries"] == [
+        {"version_id": version.id, "language": "en", "content_hash": version.content_hash, "not_in_text": 1}
+    ]
+
+
+def test_hash_only_decision_does_not_cross_editions(store, tmp_path):
+    from api.store import tables
+
+    _, version, nodes = publish_act(store, UNITS)
+    record(store, change("substituted", in_texts={version.content_hash: "yes"}))
+    client = TestClient(create_v1_app(store, tmp_path, lambda: []))
+    path = f"/anchors/{nodes['sec_2'].id}"
+    assert not client.get(path).json().get("unapplied_changes")
+    other = version.model_copy(update={"id": "ver_" + "a" * 32})
+    with store.engine.begin() as conn:
+        conn.execute(
+            tables["versions"]
+            .insert()
+            .values(
+                id=other.id, source_id=WORK, language=other.language, payload=other.model_dump(mode="json")
+            )
+        )
+    [warning] = client.get(path).json()["unapplied_changes"]
+    assert warning["in_this_text"] == "unknown"

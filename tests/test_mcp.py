@@ -871,3 +871,16 @@ def test_changed_disclosure_discards_complete_result_before_mcp_response(
     )
     assert answer.status_code == 503 and answer.json()["error"]["code"] == 10004
     assert "result" not in answer.json() and "test-node" not in answer.text
+
+
+@pytest.mark.parametrize("operation", ["search_catalogue", "get_coverage"])
+def test_lineage_change_during_other_reads_also_suppresses_the_reply(client, monkeypatch, operation):
+    from rights.lineage import Restrictions
+
+    snapshots = iter([Restrictions(), Restrictions(closed=True)])
+    monkeypatch.setattr("api.mcp.restrictions", lambda: next(snapshots))
+    args = {"query": "Freedom"} if operation == "search_catalogue" else {}
+    reply = rpc(client, "tools/call", {"name": operation, "arguments": args})
+    assert reply.status_code == 503
+    assert reply.json()["error"]["data"]["code"] == "temporarily_unavailable"
+    assert "result" not in reply.json()

@@ -4,7 +4,7 @@
 // published, so a reader is told which parts may not read as the law now does. The same rows the API and
 // MCP serve (GET /site/v1/sources/{id}/legal-changes).
 import { useMemo, useState } from "react";
-import { anchorForLocator } from "./published-text";
+import { anchorForLocator, type TextVersion } from "./published-text";
 import type { Source } from "./site";
 
 export type ChangeInText = {
@@ -30,7 +30,14 @@ export type LegalChange = {
   note?: string | null;
   superseded_by?: string | null;
 };
-export type LegalChangePage = { source_id: string; total: number; items: LegalChange[] };
+type Edition = Pick<TextVersion, "id" | "language" | "content_hash">;
+type EditionKey = Omit<ChangeInText, "in_this_text">;
+export type LegalChangePage = {
+  source_id: string;
+  total: number;
+  items: LegalChange[];
+  version_summaries?: (EditionKey & { not_in_text: number })[];
+};
 
 const EFFECT: Record<LegalChange["effect"], string> = {
   substituted: "Substituted",
@@ -59,8 +66,16 @@ function when(c: LegalChange): string {
   return "From " + d.toLocaleDateString("en-GB", opts);
 }
 
-function answer(c: LegalChange, contentHash?: string): ChangeInText["in_this_text"] {
-  return c.texts.find((t) => t.content_hash === contentHash)?.in_this_text ?? "unknown";
+function selected<T extends EditionKey>(rows: T[], version?: Edition): T | undefined {
+  if (!version?.language) return undefined;
+  const matches = rows.filter((t) =>
+    t.version_id === version.id && t.language === version.language && t.content_hash === version.content_hash
+  );
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+function answer(c: LegalChange, version?: Edition): ChangeInText["in_this_text"] {
+  return selected(c.texts, version)?.in_this_text ?? "unknown";
 }
 
 const live = (page?: LegalChangePage) => (page?.items ?? []).filter((c) => !c.superseded_by);
@@ -69,16 +84,26 @@ const live = (page?: LegalChangePage) => (page?.items ?? []).filter((c) => !c.su
 export function ChangesBanner({
   source,
   changes,
-  contentHash,
+  version,
 }: {
   source: Source;
   changes?: LegalChangePage;
-  contentHash: string;
+  version: Edition;
 }) {
   const summary = source.changes_summary;
   if (!summary) return null;
   const items = live(changes);
-  const missing = changes ? items.filter((c) => answer(c, contentHash) !== "yes").length : summary.not_in_text;
+  const visible = items.filter((c) => answer(c, version) !== "yes").length;
+  const complete = changes && changes.items.length === changes.total;
+  const count = selected(changes?.version_summaries ?? [], version)?.not_in_text;
+  if (!complete && count === undefined) {
+    return (
+      <p className="changes-banner" role="note">
+        <strong>As published.</strong> We cannot confirm whether this edition includes all recorded changes.
+      </p>
+    );
+  }
+  const missing = Math.max(visible, count ?? 0);
   if (!missing) return null;
   return (
     <p className="changes-banner" role="note">
@@ -90,7 +115,7 @@ export function ChangesBanner({
 }
 
 /** The table: grouped by the law that makes each change, filtered by part, folded past ten rows. */
-export function LawChanges({ changes, contentHash }: { changes: LegalChangePage; contentHash?: string }) {
+export function LawChanges({ changes, version }: { changes: LegalChangePage; version?: Edition }) {
   const [filter, setFilter] = useState("");
   const [all, setAll] = useState(false);
   const items = live(changes);
@@ -163,7 +188,7 @@ export function LawChanges({ changes, contentHash }: { changes: LegalChangePage;
                   ) : null}
                 </td>
                 <td>{when(c)}</td>
-                <td>{IN_TEXT[answer(c, contentHash)]}</td>
+                <td>{IN_TEXT[answer(c, version)]}</td>
               </tr>
             ))}
           </tbody>
@@ -187,10 +212,10 @@ export function LawChanges({ changes, contentHash }: { changes: LegalChangePage;
  * its locator), with the sentences to show, for the changes this text does not include or may not. An
  * insertion marks the provision it follows. A change to a part inside the block (s. 5(2)) names that part
  * as cited, so the marker on s. 5 never reads as a change to the whole section. */
-export function changeMarks(changes: LegalChangePage | undefined, contentHash: string | undefined): Map<string, string[]> {
+export function changeMarks(changes: LegalChangePage | undefined, version: Edition | undefined): Map<string, string[]> {
   const marks = new Map<string, string[]>();
   for (const c of live(changes)) {
-    if (answer(c, contentHash) === "yes") continue;
+    if (answer(c, version) === "yes") continue;
     const targets = c.effect === "inserted" ? [c.insert_after ?? ""] : c.affected_locators ?? [];
     const by = c.amending_citation ?? "a later law";
     for (const locator of new Set(targets.filter(Boolean).map((l) => l.split("__")[0]))) {

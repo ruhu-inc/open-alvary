@@ -8,7 +8,7 @@ Zero-dependency ES module for verifying Open Alvary Law check receipts in browse
 
 - `receipt.js` — RFC 8785 (JCS) canonicalizer, `claimDigest(claim)`, `loadReceiptKeys()`, and `verifyReceipt(receipt, jwks, { claim, now })`.
 - `oa-receipt-1.schema.json` — JSON Schema Draft 2020-12 for the `{ receipt, claim }` envelope.
-- `oa-receipt-2.schema.json` — the same envelope for a receipt whose checked part carries reviewed later changes to its words that the text checked may not include: status `matches_as_published` where an `oa-receipt-1` would say `matches`, and `findings.qualifications` naming each change. Every other receipt is still `oa-receipt-1`; the verifier accepts both and refuses an `oa-receipt-2` that names no change, or one that says `matches`.
+- `oa-receipt-2.schema.json` — the same envelope for a receipt whose checked part carries reviewed later changes that the checked edition may not reflect, including a repeal, substitution, insertion, renumbering or amendment of words: status `matches_as_published` where an `oa-receipt-1` would say `matches`, and `findings.qualifications` naming each change. Every other receipt is still `oa-receipt-1`; the verifier accepts both and refuses an `oa-receipt-2` that names no change, or one that says `matches`.
 - `vectors.json` — Real ES256-signed golden test vectors (`valid`, `tampered`, `retired_key`, `revoked_key`, `wrong_claim_digest`, `unsupported_version`).
 - `receipt.test.mjs` — `node --test` conformance test suite.
 

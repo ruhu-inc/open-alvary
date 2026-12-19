@@ -18,16 +18,33 @@ for(const engine of [chromium,firefox,webkit]){
     page.setDefaultTimeout(10000);
     if(engine===chromium)await page.context().grantPermissions(["clipboard-read","clipboard-write"],{origin});
     const outside=[];
-    const guard=target=>target.route("**/*",route=>{
-      const url=route.request().url();
-      if(url.startsWith(origin+"/")||url.startsWith("data:")||url.startsWith("blob:"))return route.continue();
-      outside.push(url);
-      return route.abort();
-    });
+    const historyStatus=new WeakMap();
+    const guard=target=>{
+      target.on("response",response=>{
+        if(response.url().startsWith(origin+"/site/v1/changes/recent?work="))historyStatus.set(target,response.status());
+      });
+      return target.route("**/*",route=>{
+        const url=route.request().url();
+        if(url.startsWith(origin+"/")||url.startsWith("data:")||url.startsWith("blob:"))return route.continue();
+        outside.push(url);
+        return route.abort();
+      });
+    };
     await guard(page);
     let original;
     const errors=[];
     page.on("pageerror",e=>errors.push(e.message));
+    // Do not tear down the document during the history fetch. SQLite has
+    // no change feed, and must display an explicit failure instead of spinning.
+    const historySettled = async target => {
+      const line=target.locator(".record-timeline .open .timeline-when");
+      await expect(line).toHaveText(/^(Since then|Recent changes unavailable)$/);
+      const status=historyStatus.get(target);
+      if(process.argv.includes("--postgres"))expect(status).toBe(200);
+      if(process.argv.includes("--sqlite"))expect(status).toBe(404);
+      expect([200,404]).toContain(status);
+      await expect(line).toHaveText(status===200 ? "Since then" : "Recent changes unavailable");
+    };
     await page.addInitScript(()=>{window.print=()=>{window.printed=document.querySelector(".print-provision")?.textContent;};});
     for(const [day,lang,words,warning] of examples){
       console.log(engine.name(),day,lang);
@@ -44,6 +61,7 @@ for(const engine of [chromium,firefox,webkit]){
       const notice=page.locator(".pub-missed");
       await expect(notice).toContainText(day);
       if(warning)await expect(notice).toContainText(warning);
+      await historySettled(page);
       const panel=page.locator(".provision-tools");
       await panel.locator("summary").click();
       await panel.locator("select").selectOption({value:review.anchor});
@@ -77,21 +95,31 @@ for(const engine of [chromium,firefox,webkit]){
       }
       if(day==="2025-11-01"&&lang==="fr"){
         const translation=await preview.getByRole("link",{name:"Read the separate amendment translation"}).getAttribute("href");
+        await historySettled(page);
         await page.goto(new URL(translation,origin).href);
         await expect(page.locator(".pub-text")).toContainText("Remplacer");
         await expect(page.locator(".pub-text")).not.toContainText("A permit lasts two years.");
         await expect(notice).toContainText("Printed translation dated 2025-09-01");
       }
+      await historySettled(page);
       await page.goto(link.href);
+      // The pinned text and the dated answer arrive separately. Verify
+      // both the opened link and the reload after the second request.
+      const verifyLink=async()=>{
+        await expect(notice).toContainText(day);
+        if(warning)await expect(notice).toContainText(warning);
+        await expect(panel.locator("select")).toHaveValue(review.anchor);
+        await expect(page.locator(".pub-text")).toContainText(words);
+        await historySettled(page);
+      };
+      await verifyLink();
       await page.reload();
-      await expect(notice).toContainText(day);
-      if(warning)await expect(notice).toContainText(warning);
-      await expect(panel.locator("select")).toHaveValue(review.anchor);
-      await expect(page.locator(".pub-text")).toContainText(words);
+      await verifyLink();
     }
     // Reopen an original from an independent storage context after renumbering.
     const second=await browser.newPage({viewport:{width:390,height:844}});
     await guard(second);
+    second.on("pageerror",e=>errors.push(e.message));
     const november=new URL(original);
     november.searchParams.set("on","2025-11-01");
     await second.goto(november.href);
@@ -99,12 +127,14 @@ for(const engine of [chromium,firefox,webkit]){
     await expect(second.locator(".pub-text")).not.toContainText("A permit lasts two years.");
     await expect(second.locator(".pub-missed")).toContainText("Later reviewed provision sec_8");
     await expect(second.locator(".pub-missed")).toContainText("Explicit source only.");
+    await historySettled(second);
     await second.close();
     await page.goto(origin+work+"?lang=en&on=2025-12-01");
     await expect(page.getByRole("heading",{level:1})).toHaveText("The requested reading is unavailable for this date.");
     await expect(page.locator(".pub-text")).toHaveCount(0);
     await page.getByRole("link",{name:"Open the record"}).click();
     await expect(page.locator(".pub-text")).toBeVisible();
+    await historySettled(page);
     expect(outside).toEqual([]);
     expect(errors).toEqual([]);
     console.log(engine.name(),"passed, including print, separate translation and a second browser context");

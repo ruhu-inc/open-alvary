@@ -911,13 +911,13 @@ function Reader({ id }: { id: string }) {
                 <ChangesBanner
                   source={s}
                   changes={changes.data}
-                  contentHash={reading.version.content_hash}
+                  version={reading.version}
                 />
                 <TextLanguages reading={reading} />
                 <TextLanguageStatement reading={reading} />
                 {!reading.pending && !reading.failed && !reading.line &&
                   <Provision key={reading.version.id} jurisdiction={s.jurisdiction_id} source={id} version={reading.version} nodes={reading.provisions} dated={reading.datedPassages}/>}
-                <ChangeMarks.Provider value={changeMarks(changes.data, reading.version.content_hash)}>
+                <ChangeMarks.Provider value={changeMarks(changes.data, reading.version)}>
                   <PublishedText reading={reading} />
                 </ChangeMarks.Provider>
                 <SelectionReport />
@@ -929,7 +929,7 @@ function Reader({ id }: { id: string }) {
               <TextProblem state={text.state} official={s.canonical_url} retry={text.retry} />
             )}
             {changes.data?.items.length ? (
-              <LawChanges changes={changes.data} contentHash={reading?.version.content_hash} />
+              <LawChanges changes={changes.data} version={reading?.version} />
             ) : null}
             <RecordTimeline source={s} history={history.data} />
           </div>

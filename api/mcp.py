@@ -1578,8 +1578,8 @@ def create_router(
         return None
 
     def guarded_tool(tool_meta, name, *args):
-        if name not in {"check_claim", "check_currentness", "get_change", "list_changes"}:
-            return call_tool(tool_meta, name, *args)
+        # A later tool or projection can also carry version provenance. Check
+        # the same lineage policy around every call, including paged reads.
         policy = restrictions()
         result = call_tool(tool_meta, name, *args)
         if policy != restrictions():

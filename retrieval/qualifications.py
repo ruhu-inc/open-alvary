@@ -20,8 +20,8 @@ surfaces call ``unapplied``, so they cannot disagree.
 - Budget (BUD-01): at most ``MAX_ENTRIES`` per read, newest first, with the total; every change is listed by
   get_legal_changes.
 
-Textual changes never decide whether a provision is in force (retrieval.legal_time): an amended section is in
-force; its words may not be the ones served.
+Textual changes never decide whether a provision is in force (retrieval.legal_time): the status and the words
+included in the edition are separate questions.
 """
 
 import calendar
@@ -29,7 +29,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import date
 
-from sqlalchemy import text
+from sqlalchemy import func, select, text
 from sqlalchemy.engine import Connection
 
 MAX_ENTRIES = 5
@@ -240,9 +240,25 @@ class Changes:
                     ),
                     {"w": work_id},
                 ).all()
+            # Older decisions only identify bytes. Never copy a decision to a
+            # sibling edition, even if one of the versions has since been retired.
+            ambiguous = set()
+            if any(r[13] for r in rows):
+                from api.store import tables
+
+                versions = tables["versions"]
+                digest = versions.c.payload["content_hash"].as_string()
+                ambiguous.update(
+                    self.conn.scalars(
+                        select(digest)
+                        .where(versions.c.source_id == work_id)
+                        .group_by(digest)
+                        .having(func.count() > 1)
+                    )
+                )
             self._of[work_id] = [
                 Change(r[0], r[1], r[2], tuple(r[3] or ()), r[4], r[5], r[6], tuple(r[7] or ()), r[8], r[9],
-                       r[10], r[11], r[12], dict(r[13] or {}), r[14], r[15], r[16], r[17])
+                       r[10], r[11], r[12], {k: v for k, v in (r[13] or {}).items() if k not in ambiguous}, r[14], r[15], r[16], r[17])
                 for r in rows
             ]  # fmt: skip
         return self._of[work_id]

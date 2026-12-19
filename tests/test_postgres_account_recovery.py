@@ -255,3 +255,48 @@ def test_overdue_account_purge_requires_provider_and_recovery_before_reopening(a
             assert restored._permitted(conn)
             assert dispatch(conn, ns, log).pending == 0
         open_epoch(backup.engine, ns, log)
+
+
+def test_scope_changes_reach_the_independent_journal_once(accounts, tmp_path):
+    from test_postgres_watches import grant
+
+    from accounts.ids import new_id
+
+    uid, org = person(accounts, "narrow")
+    accounts.create_key(uid, org, kind="personal", name="restricted")
+    grant(accounts, org, "developer")
+    ns, log = accounts.namespace, FileJournal(tmp_path)
+    with accounts.engine.begin() as db:
+
+        def table(name):
+            return accounts._t(db, name)
+
+        db.execute(
+            text(
+                f"INSERT INTO {table('invitation')} (id,organisation_id,email,role,invited_by)"
+                " VALUES (:id,:org,'invite@example.org','viewer',:by)"
+            ),
+            dict(id=new_id("inv"), org=org, by=uid),
+        )
+        dispatch(db, ns, log)
+        before = len(log.read())
+        for _ in range(2):
+            db.execute(
+                text(
+                    f"""UPDATE {table("project")} SET restrictions=jsonb_build_object('classes',ARRAY['rest'])"""
+                )
+            )
+            db.execute(text(f"UPDATE {table('api_key')} SET classes=ARRAY['rest']"))
+            db.execute(text(f"UPDATE {table('invitation')} SET state='void', ended_at=statement_timestamp()"))
+            db.execute(text(f"UPDATE {table('entitlement')} SET state='revoked'"))
+        dispatch(db, ns, log)
+    events = [e for _, e in log.read()[before:]]
+    assert len(events) == 4
+    assert {e.affected[0] for e in events} == {
+        "project.restrict",
+        "api_key.restrict",
+        "invitation.restrict",
+        "entitlement.restrict",
+    }
+    assert all(e.kind == "account_deny" and e.revision_domain == "account" for e in events)
+    assert all(value not in log.path.read_text() for value in (uid, org, "invite@example.org"))

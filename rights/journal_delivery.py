@@ -36,6 +36,22 @@ def pending_count(conn: Connection, ns: PolicyNamespace) -> int:
     return conn.scalar(text(f"SELECT count(*) FROM {table} WHERE durability='pending'"))
 
 
+def backlog(conn: Connection, ns: PolicyNamespace) -> dict:
+    """Aggregate for an independent monitor. No event, subject or credential leaves the database."""
+    table = ns.qualified(conn, "policy", "denial_delivery")
+    count, age = conn.execute(
+        text(f"""
+            SELECT count(*), floor(extract(epoch FROM (statement_timestamp() - min(occurred_at))))
+            FROM {table} WHERE durability='pending'
+        """)
+    ).one()
+    return {
+        "status": "pending" if count else "empty",
+        "pending": count,
+        "oldest_pending_seconds": max(0, int(age)) if count else None,
+    }
+
+
 def dispatch(conn: Connection, ns: PolicyNamespace, journal, limit: int = 100) -> DispatchResult:
     if not 1 <= limit <= 1000:
         raise ValueError("Bounded dispatch batch required")
@@ -91,6 +107,9 @@ def main(argv=None) -> int:
     )
     parser.add_argument("--schema", default="public")
     parser.add_argument("--limit", type=int, default=100)
+    parser.add_argument(
+        "--backlog", action="store_true", help="Report pending count and oldest age without dispatching"
+    )
     args = parser.parse_args(argv)
     raw = os.environ.get("DATABASE_URL")
     url = make_url(raw) if raw else None
@@ -100,7 +119,13 @@ def main(argv=None) -> int:
     engine = create_engine(url, poolclass=NullPool)
     try:
         with engine.begin() as conn:
-            result = dispatch(conn, PolicyNamespace(args.schema), open_journal(args.journal), args.limit)
+            ns = PolicyNamespace(args.schema)
+            if args.backlog:
+                conn.execute(text("SET TRANSACTION READ ONLY"))
+                report = backlog(conn, ns)
+                print(json.dumps(report))
+                return 1 if report["pending"] else 0
+            result = dispatch(conn, ns, open_journal(args.journal), args.limit)
     except Exception:
         print(json.dumps({"status": "unavailable"}))
         return 2

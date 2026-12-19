@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://open.alvary.ai/schemas/oa-receipt-2.schema.json",
   "title": "Open Alvary Law check receipt envelope (oa-receipt-2)",
-  "description": "Schema for an Open Alvary Law check signed receipt whose checked part carries reviewed later changes to its words that the text checked may not include, and its accompanying claim envelope. Such a receipt never certifies the words as the law's words now: status matches_as_published, and findings.qualifications name each change. Every other receipt remains oa-receipt-1.",
+  "description": "Schema for an Open Alvary Law check signed receipt whose checked part carries reviewed later changes that the checked edition may not reflect, including a repeal, substitution, insertion, renumbering or amendment of words, and its accompanying claim envelope. Such a receipt never certifies the words as the law's words now: status matches_as_published, and findings.qualifications name each change. Every other receipt remains oa-receipt-1.",
   "type": "object",
   "additionalProperties": false,
   "required": [

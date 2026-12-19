@@ -250,3 +250,27 @@ def test_deactivating_a_reviewer_journals_their_collections(foundation):
             {"a": f.actors["review"]},
         )
     assert [(r.kind, r.affected) for r in deliveries(f)] == [("publication_deny", [f.collection])]
+
+
+def test_backlog_probe_never_dispatches_and_reveals_only_totals(foundation, tmp_path, monkeypatch, capsys):
+    import json
+
+    from rights import journal_delivery
+
+    f = foundation
+    monkeypatch.setenv("DATABASE_URL", f.engine.url.render_as_string(hide_password=False))
+    monkeypatch.setattr(journal_delivery, "open_journal", lambda *args: pytest.fail("must not dispatch"))
+    args = ["--backlog", "--schema", f.ns.base]
+    empty = {"status": "empty", "pending": 0, "oldest_pending_seconds": None}
+    assert journal_delivery.main(args) == 0
+    assert json.loads(capsys.readouterr().out) == empty
+    f.decision(redistribute_metadata="allow")
+    f.decision(revision=2, redistribute_metadata="deny")
+    assert journal_delivery.main(args) == 1
+    report = json.loads(capsys.readouterr().out)
+    seconds = report.pop("oldest_pending_seconds")
+    assert isinstance(seconds, int) and seconds >= 0
+    assert report == {"status": "pending", "pending": 1}
+    assert run(f, FileJournal(tmp_path)).delivered == 1
+    assert journal_delivery.main(args) == 0
+    assert json.loads(capsys.readouterr().out) == empty

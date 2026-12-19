@@ -398,12 +398,14 @@ export function RecordTimeline({
         ))}
         <li className="open">
           <span className="timeline-when">
-            {recent.data ? "Since then" : "Loading changes…"}
+            {recent.error ? "Recent changes unavailable" : recent.data ? "Since then" : "Loading changes…"}
           </span>
           <span className="timeline-what muted">
-            {entries.length
-              ? "Later links appear once a reviewer checks them against the official text."
-              : "No checked links to other records yet."}
+            {recent.error
+              ? "The change history could not be loaded. Try again later."
+              : entries.length
+                ? "Later links appear once a reviewer checks them against the official text."
+                : "No checked links to other records yet."}
           </span>
         </li>
       </ol>

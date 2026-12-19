@@ -75,6 +75,7 @@ try{
   await page.getByRole("button",{name:"Start section at cursor"}).press("Enter");
   await click("Preview changes");
   await expect(page.getByText("Proposed structure",{exact:true})).toBeVisible();
+  await expect(page.getByText(/Saving does not disable published links/)).toContainText("Revoke approval");
   await expect(marker.locator("option:checked")).toBeAttached();
   await expect(marker.locator("option").last()).toContainText("at boundary");
   await expect(page.getByLabel("Part to move").locator("option").last()).toContainText("sec_3");

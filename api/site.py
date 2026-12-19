@@ -682,9 +682,20 @@ def create_site_app(
         first hundred, newest first."""
         _only(request)
         with catalogue() as service:
-            return service.legal_changes(source_id, limit=100).model_dump(
-                mode="json", exclude={"next_cursor"}
-            )
+            page = service.legal_changes(source_id, limit=100)
+            payload = page.model_dump(mode="json", exclude={"next_cursor"})
+            # Each event lists the same public editions. Count across *all*
+            # active events, even those outside the first page.
+            payload["version_summaries"] = [
+                {
+                    "version_id": edition.version_id,
+                    "language": edition.language,
+                    "content_hash": edition.content_hash,
+                    "not_in_text": service.changes_not_in(page.source_id, edition.content_hash),
+                }
+                for edition in (page.items[0].texts if page.items else ())
+            ]
+            return payload
 
     @app.get("/rights/{source_id}")
     def rights(source_id: str, request: Request):

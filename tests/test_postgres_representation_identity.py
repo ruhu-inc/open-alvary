@@ -189,6 +189,8 @@ def test_current_resource_verifier_tracks_replacement_and_new_trigger(pg_engine,
     "statement",
     [
         "DROP TRIGGER recovery_hold ON {accounts}.person",
+        "ALTER TABLE {accounts}.api_key DISABLE TRIGGER restrict_scope_update",
+        "DROP TRIGGER restrict_scope_update ON {accounts}.entitlement",
         "ALTER TABLE {accounts}.notification_pref DISABLE TRIGGER restrict_bounce_update",
         "ALTER TABLE {accounts}.watch_member ENABLE REPLICA TRIGGER restrict_insert",
     ],

@@ -1561,7 +1561,9 @@ function boundaryCard(actId, data) {
           span.before,el("strong",{text:"⟦"+span.kind+" starts⟧"}),span.after)));
       result.replaceChildren(el("h4",{text:"Proposed structure"}),describeStructure(answer.data),
         ...answer.data.warnings.map(text=>el("p",{text})),...evidence,render(proposed));
-      status.textContent="No words changed. Check the proposed boundaries and links before saving.";
+      status.textContent="No words changed. Check the proposed boundaries and links before saving. "+
+        "Saving does not disable published links. If a link leads to the wrong provision, alert an approver now. "+
+        "Use Revoke approval for an unsafe reading and verify withdrawal separately.";
       save.disabled=false;
       save.focus();
     });

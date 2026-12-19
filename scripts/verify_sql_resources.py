@@ -134,7 +134,7 @@ def verify_account_triggers(conn, ns):
         r"CREATE TRIGGER (\w+) (BEFORE|AFTER) ([^;]*?) ON \{\{accounts\}\}\.(\w+)\s+"
         r"FOR EACH ROW\s+(WHEN [^;]*?\s+)?EXECUTE FUNCTION \{\{policy\}\}\.(\w+)\(([^;]*)\);"
     )
-    for revision in ("v0068", "v0069", "v0070", "v0071"):
+    for revision in ("v0068", "v0069", "v0070", "v0071", "v0072"):
         root = files("rights").joinpath("sql", revision)
         ddl = root.joinpath(json.loads(root.joinpath("manifest.json").read_text())["ddl"]).read_text()
         expected = pattern.findall(ddl)
