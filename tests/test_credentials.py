@@ -1078,6 +1078,175 @@ def test_structural_denial_during_slow_final_credential_check_is_refused(monkeyp
     assert ok_resp.json()["organisation"] == OK["organisation"]
 
 
+class _FakeAuthority:
+    """A structural authority whose visible set and revision change together, as the real one's do."""
+
+    def __init__(self):
+        self.held: frozenset = frozenset()
+        self.revision = 0
+        self.available = True
+        self.log: list[tuple[str, int]] = []
+
+    def change(self, held):
+        self.held = frozenset(held)
+        self.revision += 1
+
+    def snapshot(self):
+        self.log.append(("policy", len([e for e in self.log if e[0] == "policy"]) + 1))
+        return self.held if self.available else None
+
+    def generation(self):
+        self.log.append(("generation", 0))
+        return ("db", "authority", self.revision) if self.available else None
+
+
+def _race_gate(monkeypatch, authority, check):
+    from api.structure_guard import StructureGuard
+    from rights import structure_holds
+
+    monkeypatch.setattr(structure_holds, "enabled", lambda: True)
+    monkeypatch.setattr(structure_holds, "snapshot", authority.snapshot)
+    monkeypatch.setattr(structure_holds, "generation", authority.generation)
+    usage: list[dict] = []
+    ledger_events: list[str] = []
+
+    class Ledger:
+        def reserve(self, rid, amount, scopes, lease_seconds):
+            ledger_events.append("reserve")
+            return type(
+                "Held", (), {"reserved": True, "reservation_id": rid, "blocked": [], "retry_after": 0}
+            )()
+
+        def begin_emission(self, rid):
+            ledger_events.append("begin")
+            return True
+
+        def release(self, rid):
+            ledger_events.append("release")
+
+        def settle(self, rid, used, note):
+            ledger_events.append("settle")
+
+    client = gate(check, usage=usage, ledger=Ledger())
+    return TestClient(StructureGuard(StructureGuard(client.app), transport=True)), usage, ledger_events
+
+
+_WITH_BYTES = {
+    **OK,
+    "tier": {**OK["tier"], "allowance": {**OK["tier"]["allowance"], "bytes_per_day": 100_000}},
+}
+
+
+def test_structural_denial_inside_the_last_credential_check_is_refused(monkeypatch):
+    """kiro-835-01: the denial commits during the credential check that runs after the final
+    structural policy read. On 835a2f0e this returned HTTP 200 with the organisation body."""
+    authority = _FakeAuthority()
+    checks = {"n": 0, "order": [], "deny_at": None}
+
+    def check(_req):
+        checks["n"] += 1
+        checks["order"].append(("check", checks["n"], len(authority.log)))
+        if checks["n"] == checks["deny_at"]:
+            authority.change({"held-assertion"})
+        return _WITH_BYTES
+
+    secret = keys.generate().secret
+    guarded, usage, ledger = _race_gate(monkeypatch, authority, check)
+
+    # Positive control, which also locates the actual last credential check.
+    ok = guarded.get("/api/v1/sources", headers={"Authorization": f"Bearer {secret}"})
+    assert ok.status_code == 200 and ok.json()["organisation"] == OK["organisation"]
+    last = checks["n"]
+    final_policy_read = max(i for i, e in enumerate(authority.log) if e[0] == "policy")
+    assert checks["order"][-1][2] > final_policy_read, "barrier must follow the final policy read"
+    assert ledger.count("settle") == 1
+
+    authority.log.clear()
+    checks.update(n=0, order=[], deny_at=last)
+    ledger.clear()
+    refused = guarded.get("/api/v1/sources", headers={"Authorization": f"Bearer {secret}"})
+    assert checks["n"] >= last  # the barrier really fired at the last check
+    assert refused.status_code == 503
+    assert "org_" not in refused.text
+    assert refused.headers["cache-control"] == "no-store"
+    assert "etag" not in refused.headers and "set-cookie" not in refused.headers
+    assert refused.json()["request_id"] == refused.headers["x-request-id"]
+    assert "release" in ledger and "settle" not in ledger
+    assert usage[-1].get("refusal") == "temporarily_unavailable" and "bytes" not in usage[-1]
+
+
+def test_revocation_inside_the_final_policy_read_is_refused(monkeypatch):
+    authority = _FakeAuthority()
+    state = {"revoked": False, "revoke_at": None}
+
+    def check(_req):
+        return WRONG if state["revoked"] else _WITH_BYTES
+
+    real_snapshot = authority.snapshot
+
+    def snapshot():
+        held = real_snapshot()
+        if len([e for e in authority.log if e[0] == "policy"]) == state["revoke_at"]:
+            state["revoked"] = True
+        return held
+
+    authority.snapshot = snapshot
+    guarded, usage, ledger = _race_gate(monkeypatch, authority, check)
+    secret = keys.generate().secret
+    assert guarded.get("/api/v1/sources", headers={"Authorization": f"Bearer {secret}"}).status_code == 200
+    final_read = len([e for e in authority.log if e[0] == "policy"])
+
+    authority.log.clear()
+    ledger.clear()
+    state.update(revoked=False, revoke_at=final_read)
+    refused = guarded.get("/api/v1/sources", headers={"Authorization": f"Bearer {secret}"})
+    assert state["revoked"]
+    assert refused.status_code == 503 and "org_" not in refused.text
+    assert refused.headers["cache-control"] == "no-store"
+    assert "release" in ledger and "settle" not in ledger
+
+
+def test_deny_then_reinstate_during_the_last_check_is_rechecked_not_trusted(monkeypatch):
+    """Equal visible sets do not prove nothing happened. The revision moved, so the guard
+    starts its proof again. The final state still permits the response."""
+    authority = _FakeAuthority()
+    checks = {"n": 0, "flip_at": None}
+
+    def check(_req):
+        checks["n"] += 1
+        if checks["n"] == checks["flip_at"]:
+            authority.change({"held-assertion"})
+            authority.change(set())
+        return OK
+
+    guarded, _, _ = _race_gate(monkeypatch, authority, check)
+    secret = keys.generate().secret
+    assert guarded.get("/api/v1/sources", headers={"Authorization": f"Bearer {secret}"}).status_code == 200
+    plain = checks["n"]
+    checks.update(n=0, flip_at=plain)
+    again = guarded.get("/api/v1/sources", headers={"Authorization": f"Bearer {secret}"})
+    assert checks["n"] > plain  # the moved revision forced a second proof
+    assert again.status_code == 200 and again.json()["organisation"] == OK["organisation"]
+
+
+def test_unavailable_authority_at_the_revision_fence_is_refused(monkeypatch):
+    authority = _FakeAuthority()
+    checks = {"n": 0, "drop_at": None}
+
+    def check(_req):
+        checks["n"] += 1
+        if checks["n"] == checks["drop_at"]:
+            authority.available = False
+        return OK
+
+    guarded, _, _ = _race_gate(monkeypatch, authority, check)
+    secret = keys.generate().secret
+    assert guarded.get("/api/v1/sources", headers={"Authorization": f"Bearer {secret}"}).status_code == 200
+    checks.update(drop_at=checks["n"], n=0)
+    refused = guarded.get("/api/v1/sources", headers={"Authorization": f"Bearer {secret}"})
+    assert refused.status_code == 503 and "org_" not in refused.text
+
+
 def test_final_policy_read_respects_remaining_deadline(monkeypatch):
     import asyncio
     import time

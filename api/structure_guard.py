@@ -39,6 +39,13 @@ async def current_policy():
     return await asyncio.to_thread(structure_holds.snapshot)
 
 
+async def current_generation():
+    """The structural authority's revision plus lineage restrictions, read without blocking."""
+    if not structure_holds.enabled():
+        return structure_holds.generation(), restrictions()
+    return await asyncio.to_thread(structure_holds.generation), restrictions()
+
+
 async def _bounded(coro, deadline: float | None):
     if deadline is None:
         return await coro
@@ -85,27 +92,41 @@ class StructureGuard:
                         and state["lineage_before"] == restrictions()
                         and (deadline is None or monotonic() < deadline)
                     )
-                # Coherent final disclosure decision across two independent authorities
-                # (credentials/scope and structural holds/lineage) without holding a DB lock
-                # across network I/O:
-                # 1. Check both concurrently under the remaining deadline; fail closed immediately
-                #    if either changed or timed out.
-                # 2. Run a post-barrier confirmation (policy then access) so neither a revocation
-                #    that landed during a slow policy read nor a structural denial that landed
-                #    during a slow credential check can slip past the last controllable boundary.
-                access_1, policy_1 = await _bounded(
-                    asyncio.gather(check(), current_policy()),
-                    deadline,
-                )
-                if not access_1 or state[key] != policy_1 or state["lineage_before"] != restrictions():
-                    return False
-                policy_2 = await _bounded(current_policy(), deadline)
-                if state[key] != policy_2 or state["lineage_before"] != restrictions():
-                    return False
-                access_2 = await _bounded(check(), deadline)
-                if not access_2 or state["lineage_before"] != restrictions():
-                    return False
-                return deadline is None or monotonic() < deadline
+                # One coherent decision over two independent authorities, without holding a
+                # database lock over network I/O. Another alternating read would only move the
+                # window, so the structural side is proved by revision instead:
+                # 1. Read the structural revision g0.
+                # 2. Check credentials and structural policy together.
+                # 3. Read structural policy again (the final policy read).
+                # 4. Check credentials again (the last credential check). A revocation
+                #    committed during step 2 or 3 is seen here.
+                # 5. Read the structural revision g1. Any hold, request or reinstatement since
+                #    g0, including one inside step 4 or a deny-then-reinstate that leaves the
+                #    same visible set, changes it.
+                # Equal revisions prove the structural state held from g0 to g1, which contains
+                # the step-4 read, so both authorities allowed this response at that instant.
+                # Retry once within the deadline, then withhold. Left open: a credential change
+                # after the step-4 read and a structural change after the step-5 read.
+                for _attempt in range(2):
+                    g0 = await _bounded(current_generation(), deadline)
+                    if g0[0] is None or g0[1] != state["lineage_before"]:
+                        return False
+                    access_1, policy_1 = await _bounded(
+                        asyncio.gather(check(), current_policy()),
+                        deadline,
+                    )
+                    if not access_1 or state[key] != policy_1:
+                        return False
+                    if state[key] != await _bounded(current_policy(), deadline):
+                        return False
+                    if not await _bounded(check(), deadline):
+                        return False
+                    g1 = await _bounded(current_generation(), deadline)
+                    if g1 == g0:
+                        return deadline is None or monotonic() < deadline
+                    if g1[0] is None or g1[1] != state["lineage_before"]:
+                        return False
+                return False
             except Exception:
                 return False
 

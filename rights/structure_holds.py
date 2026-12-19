@@ -547,6 +547,24 @@ def snapshot():
         return None
 
 
+def generation():
+    """An opaque revision of the structural authority, or None if it cannot be established.
+
+    Every hold, request and reinstatement changes it, so two equal readings prove that no
+    decision was committed between them, even one that left the same visible set.
+    """
+    if not enabled():
+        return ("off",)
+    try:
+        if DATABASE in os.environ:
+            with _database() as (_, state):
+                return ("db", *state)
+        _file()
+        return ("file", hashlib.sha256(Path(os.environ[SETTING]).read_bytes()).hexdigest())
+    except (OSError, ValueError, TypeError, KeyError, RecursionError):
+        return None
+
+
 def _persist(path, events):
     data = json.dumps(events, separators=(",", ":")).encode()
     if len(data) > LIMIT:
