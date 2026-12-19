@@ -145,6 +145,20 @@ def parse_authority_pin(raw: str | None) -> tuple[str, int, str]:
     return authority_id, min_seq, ""
 
 
+@contextmanager
+def _exclusive_lock(path: Path):
+    """Hold an exclusive lock on a 0640 sidecar that is never followed through a symlink."""
+    import fcntl
+
+    fd = os.open(path.with_name(path.name + ".lock"), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o640)
+    try:
+        os.fchmod(fd, 0o640)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
 def _read_continuity_witness() -> dict | None:
     raw = os.environ.get(CONTINUITY_FILE)
     if raw is None:
@@ -174,12 +188,9 @@ def _write_continuity_witness(
     if not path.is_absolute() or path.is_symlink():
         raise ValueError("Invalid structural continuity witness path")
     if advance_only:
-        import fcntl
-
         # Writers commit under the database lock but write the witness after commit.
         # Never let a slower writer move the witness back over a newer hold.
-        with path.with_name(path.name + ".lock").open("a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+        with _exclusive_lock(path):
             if path.exists():
                 current = json.loads(path.read_bytes().decode("utf-8"))
                 if (
@@ -630,14 +641,11 @@ def _update(document, change):
             if witness_raw is not None:
                 _write_continuity_witness(Path(witness_raw), *new_head, advance_only=True)
         return
-    import fcntl
-
     if SETTING not in os.environ:
         raise ValueError("Structure policy disabled")
     _file()
     path = Path(os.environ[SETTING])
-    with path.with_name(path.name + ".lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with _exclusive_lock(path):
         events = _file()
         added = change(events)
         if added:

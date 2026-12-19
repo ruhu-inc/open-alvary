@@ -63,6 +63,64 @@ def scopes(capacity=100, global_capacity=1000):
     return [Scope("ip:a", capacity, SLOW), Scope("global:bytes", global_capacity, SLOW)]
 
 
+def test_transport_refusal_after_emission_settles_zero_bytes_on_the_real_ledger(ledger, monkeypatch, caplog):
+    """AG-S0-01: the outer guard refuses after CredentialGate began emission. Nothing reached the
+    wire, so the reservation must settle at zero, not stay 'emitting' and be billed in full."""
+    import logging
+
+    from fastapi.testclient import TestClient
+    from test_credentials import _WITH_BYTES, _FakeAuthority, gate
+
+    from accounts import keys
+
+    authority = _FakeAuthority()
+    checks = {"n": 0, "deny_at": None}
+
+    def check(_req):
+        checks["n"] += 1
+        if checks["n"] == checks["deny_at"]:
+            authority.change({"held-assertion"})
+        return _WITH_BYTES
+
+    from api.structure_guard import StructureGuard
+    from rights import structure_holds
+
+    monkeypatch.setattr(structure_holds, "enabled", lambda: True)
+    monkeypatch.setattr(structure_holds, "snapshot", authority.snapshot)
+    monkeypatch.setattr(structure_holds, "generation", authority.generation)
+    client = gate(check, ledger=ledger)
+    guarded = TestClient(StructureGuard(StructureGuard(client.app), transport=True))
+    secret = keys.generate().secret
+
+    def reservations():
+        with ledger.engine.connect() as conn:
+            table = ledger.namespace.qualified(conn, "policy", "byte_reservation")
+            return conn.execute(
+                text(f"SELECT reservation_id,state,settled_bytes,settlement_mode FROM {table}")
+            ).all()
+
+    def held():
+        with ledger.engine.connect() as conn:
+            table = ledger.namespace.qualified(conn, "policy", "byte_bucket")
+            return conn.scalar(text(f"SELECT coalesce(sum(held),0) FROM {table}"))
+
+    ok = guarded.get("/api/v1/sources", headers={"Authorization": f"Bearer {secret}"})
+    assert ok.status_code == 200
+    (first,) = reservations()
+    assert first.state == "settled" and first.settled_bytes > 0
+    assert held() == 0
+
+    checks.update(n=0, deny_at=checks["n"])
+    with caplog.at_level(logging.WARNING, logger="open_alvary.credentials"):
+        refused = guarded.get("/api/v1/sources", headers={"Authorization": f"Bearer {secret}"})
+    assert refused.status_code == 503 and "org_" not in refused.text
+    (last,) = [r for r in reservations() if r.reservation_id != first.reservation_id]
+    assert (last.state, last.settled_bytes, last.settlement_mode) == ("settled", 0, "receipt")
+    assert held() == 0  # nothing left held for the reconciler to bill
+    assert "byte reservation not settled" not in caplog.text
+    assert not [r for r in reservations() if r.state in ("reserved", "emitting", "ambiguous")]
+
+
 def test_receipt_settlement_conserves_bytes_across_every_scope(ledger):
     r = ledger.reserve(uuid4(), 100, scopes(), 30)
     assert bucket(ledger, "ip:a") == (100, 100, 0) and bucket(ledger, "global:bytes") == (1000, 100, 0)

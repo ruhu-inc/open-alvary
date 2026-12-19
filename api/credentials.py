@@ -877,6 +877,7 @@ class CredentialGate:
             if not started:
                 await refuse_inside("temporarily_unavailable")
                 return False
+            sent["emitting"] = True
             return True
 
         async def still_authorised():
@@ -958,11 +959,15 @@ class CredentialGate:
 
     async def _settle(self, sent: dict) -> None:
         """Settle a reservation with the bytes handed to transport. A reservation refused before its
-        first byte (begin_emission failed) is unsent and released."""
+        first byte (begin_emission failed) is unsent and released. One already emitting whose body an
+        outer transport guard refused settles at zero: none of its bytes reached transport."""
         reservation = sent["reservation"]
         try:
             if sent["refused"] and not sent["bytes"]:
-                await to_thread.run_sync(self.ledger.release, reservation)
+                if sent.get("emitting"):
+                    await to_thread.run_sync(self.ledger.settle, reservation, 0, "refused:0")
+                else:
+                    await to_thread.run_sync(self.ledger.release, reservation)
                 return
             used = min(sent["bytes"], sent["reserved"])
             await to_thread.run_sync(self.ledger.settle, reservation, used, f"sent:{used}")

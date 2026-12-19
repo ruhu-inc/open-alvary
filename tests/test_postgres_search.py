@@ -1538,6 +1538,33 @@ def test_continuity_witness_never_moves_back_over_a_newer_hold(tmp_path):
     assert json.loads(path.read_text())["seq"] == 7
 
 
+def test_witness_lock_is_private_and_never_followed_through_a_symlink(tmp_path):
+    """AG-S0-02: the lock sidecar is 0640 and a planted symlink is refused, not followed."""
+    import os
+    import stat
+    from uuid import uuid4
+
+    from rights import structure_holds as h
+
+    path = tmp_path / "witness.json"
+    authority = str(uuid4())
+    old = os.umask(0o022)
+    try:
+        h._write_continuity_witness(path, authority, 1, "e1", "a" * 64, advance_only=True)
+    finally:
+        os.umask(old)
+    lock = tmp_path / "witness.json.lock"
+    assert stat.S_IMODE(lock.stat().st_mode) == 0o640
+
+    lock.unlink()
+    target = tmp_path / "elsewhere"
+    target.write_text("")
+    lock.symlink_to(target)
+    with pytest.raises(OSError):
+        h._write_continuity_witness(path, authority, 2, "e2", "b" * 64, advance_only=True)
+    assert json.loads(path.read_text())["seq"] == 1 and target.read_text() == ""
+
+
 def test_structure_holds_bounded_pool_and_projection_reuse(pg_engine, tmp_path, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
 

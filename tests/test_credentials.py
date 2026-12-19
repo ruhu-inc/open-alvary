@@ -27,7 +27,7 @@ from api.credentials import (
     jsonrpc_problem,
     problem,
 )
-from rights.bytes import LedgerUnavailable, Reservation
+from rights.bytes import LedgerConflict, LedgerUnavailable, Reservation
 
 ISSUER = "https://login.example.test/"
 RESOURCE = "https://api.example.test/api/v1"
@@ -998,22 +998,9 @@ def test_revocation_during_final_policy_read_is_refused_and_releases_quota(monke
     usage: list[dict] = []
     ledger_events: list[tuple[str, int | None]] = []
 
-    class RecordingLedger:
-        def reserve(self, rid, amount, scopes, lease_seconds):
-            ledger_events.append(("reserve", amount))
-            return type(
-                "Held", (), {"reserved": True, "reservation_id": rid, "blocked": [], "retry_after": 0}
-            )()
-
-        def begin_emission(self, rid):
-            ledger_events.append(("begin", None))
-            return True
-
-        def release(self, rid):
-            ledger_events.append(("release", 0))
-
-        def settle(self, rid, used, note):
-            ledger_events.append(("settle", used))
+    class RecordingLedger(_StrictLedger):
+        def __init__(self):
+            super().__init__(ledger_events)
 
     ok_with_bytes = {
         **OK,
@@ -1040,7 +1027,8 @@ def test_revocation_during_final_policy_read_is_refused_and_releases_quota(monke
     assert "org_" not in response.text
     assert response.headers["cache-control"] == "no-store"
     assert response.json()["request_id"] == response.headers["x-request-id"]
-    assert ("release", 0) in ledger_events and not any(ev[0] == "settle" for ev in ledger_events)
+    # Emission had begun, so the zero bytes are settled, never released (the real SQL refuses that).
+    assert ("settle", 0) in ledger_events and ("release", 0) not in ledger_events
     assert usage and usage[-1].get("refusal") == "temporarily_unavailable" and "bytes" not in usage[-1]
 
 
@@ -1078,6 +1066,65 @@ def test_structural_denial_during_slow_final_credential_check_is_refused(monkeyp
     assert ok_resp.json()["organisation"] == OK["organisation"]
 
 
+class _StrictLedger:
+    """A byte ledger double with the SQL state machine: release only while 'reserved',
+    settle only while 'emitting'. A double that accepts both hid AG-S0-01."""
+
+    def __init__(self, events):
+        self.events = events
+        self.states = {}
+
+    def reserve(self, rid, amount, scopes, lease_seconds):
+        self.states[rid] = "reserved"
+        self.events.append(("reserve", amount))
+        return type("Held", (), {"reserved": True, "reservation_id": rid, "blocked": [], "retry_after": 0})()
+
+    def begin_emission(self, rid):
+        assert self.states[rid] == "reserved"
+        self.states[rid] = "emitting"
+        self.events.append(("begin", None))
+        return True
+
+    def release(self, rid):
+        if self.states[rid] != "reserved":
+            raise LedgerConflict("Only unsent reservations can be released")
+        self.states[rid] = "released"
+        self.events.append(("release", 0))
+
+    def settle(self, rid, used, note):
+        if self.states[rid] != "emitting":
+            raise LedgerConflict("Conflicting or late byte settlement")
+        self.states[rid] = "settled"
+        self.events.append(("settle", used))
+
+
+class _Names(list):
+    """Event names for membership tests, plus the settled byte counts."""
+
+    def __init__(self, events):
+        super().__init__()
+        self._events = events
+
+    def _sync(self):
+        self[:] = [e[0] for e in self._events]
+
+    def __contains__(self, name):
+        self._sync()
+        return list.__contains__(self, name)
+
+    def count(self, name):
+        self._sync()
+        return list.count(self, name)
+
+    def clear(self):
+        self._events.clear()
+        list.clear(self)
+
+    @property
+    def settled(self):
+        return [e[1] for e in self._events if e[0] == "settle"]
+
+
 class _FakeAuthority:
     """A structural authority whose visible set and revision change together, as the real one's do."""
 
@@ -1108,26 +1155,9 @@ def _race_gate(monkeypatch, authority, check):
     monkeypatch.setattr(structure_holds, "snapshot", authority.snapshot)
     monkeypatch.setattr(structure_holds, "generation", authority.generation)
     usage: list[dict] = []
-    ledger_events: list[str] = []
-
-    class Ledger:
-        def reserve(self, rid, amount, scopes, lease_seconds):
-            ledger_events.append("reserve")
-            return type(
-                "Held", (), {"reserved": True, "reservation_id": rid, "blocked": [], "retry_after": 0}
-            )()
-
-        def begin_emission(self, rid):
-            ledger_events.append("begin")
-            return True
-
-        def release(self, rid):
-            ledger_events.append("release")
-
-        def settle(self, rid, used, note):
-            ledger_events.append("settle")
-
-    client = gate(check, usage=usage, ledger=Ledger())
+    events: list[tuple] = []
+    ledger_events = _Names(events)
+    client = gate(check, usage=usage, ledger=_StrictLedger(events))
     return TestClient(StructureGuard(StructureGuard(client.app), transport=True)), usage, ledger_events
 
 
@@ -1171,7 +1201,7 @@ def test_structural_denial_inside_the_last_credential_check_is_refused(monkeypat
     assert refused.headers["cache-control"] == "no-store"
     assert "etag" not in refused.headers and "set-cookie" not in refused.headers
     assert refused.json()["request_id"] == refused.headers["x-request-id"]
-    assert "release" in ledger and "settle" not in ledger
+    assert ledger.settled == [0] and "release" not in ledger
     assert usage[-1].get("refusal") == "temporarily_unavailable" and "bytes" not in usage[-1]
 
 
@@ -1203,7 +1233,7 @@ def test_revocation_inside_the_final_policy_read_is_refused(monkeypatch):
     assert state["revoked"]
     assert refused.status_code == 503 and "org_" not in refused.text
     assert refused.headers["cache-control"] == "no-store"
-    assert "release" in ledger and "settle" not in ledger
+    assert ledger.settled == [0] and "release" not in ledger
 
 
 def test_deny_then_reinstate_during_the_last_check_is_rechecked_not_trusted(monkeypatch):
