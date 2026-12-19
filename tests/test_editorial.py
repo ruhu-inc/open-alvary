@@ -414,8 +414,9 @@ def test_a_batch_row_without_provisions_is_refused_unless_it_says_whole_law(worl
 
 def test_a_batch_may_give_its_answer_for_every_language_version_of_the_law(world, monkeypatch):
     """Pilot, 2026-12-09: a three-language law took a trip per version to say a whole-law repeal is not in
-    its texts. Asked for, the batch answers for each version the workbench holds, each against its own
-    text's hash; not asked for, only the text shown is answered."""
+    its texts. Asked for, the batch copies its answer to each version the workbench holds, as a suggestion
+    to confirm on that version (S1 Q04.2, D4-01): an answer for a text no one opened is not a decision.
+    Not asked for, only the text shown is answered."""
     store, library = world
     french = f"{ACT}-fr"
     act, reading_of, has = library.act, library.reading, library.has
@@ -426,22 +427,30 @@ def test_a_batch_may_give_its_answer_for_every_language_version_of_the_law(world
         found = act(ACT)
         if act_id == french:
             found = {**found, "id": french, "language": "fr"}
-        return {**found, "versions": {"en": ACT, "fr": french}}
+        return {**found, "work": ACT, "versions": {"en": ACT, "fr": french}}
 
     monkeypatch.setattr(library, "act", versioned)
     monkeypatch.setattr(library, "has", lambda act_id: act_id == french or has(act_id))
     monkeypatch.setattr(
         library, "reading", lambda act_id: other_reading if act_id == french else reading_of(ACT)
     )
+    monkeypatch.setitem(library._places, french, library._places[ACT])  # its folder, to open it there
     reviewer = signed_in(world, "reviewer@example.org")
     listing = listed(reviewer)
     assert listing["other_versions"] == [french]
     batch(reviewer, [{"effect": "repealed", "whole": True}], in_this_text_all_versions=True)
     batch(reviewer, [{"effect": "substituted", "provisions": ["sec_1"]}])
-    events_by_effect = {e["event"]["change"]["effect"]: e["event"] for e in listed(reviewer)["events"]}
-    both = events_by_effect["repealed"]["change"]["in_texts"]
-    assert len(both) == 2 and set(both.values()) == {"no"} and listing["text_sha256"] in both
-    assert events_by_effect["substituted"]["change"]["in_texts"] == {listing["text_sha256"]: "no"}
+    events_by_effect = {e["event"]["change"]["effect"]: e for e in listed(reviewer)["events"]}
+    assert events_by_effect["repealed"]["event"]["change"]["in_texts"] == {listing["text_sha256"]: "no"}
+    assert events_by_effect["substituted"]["event"]["change"]["in_texts"] == {listing["text_sha256"]: "no"}
+    there = {
+        e["event"]["change"]["effect"]: e
+        for e in reviewer.get(f"/api/documents/{french}/events").json()["events"]
+    }
+    assert there["repealed"]["event"]["change"]["in_texts"] == {}
+    assert there["repealed"]["inclusion"] == {"answer": "unknown", "status": None, "revision": 1,
+                                              "suggested": "no", "stale": False, "legacy": None}  # fmt: skip
+    assert there["substituted"]["inclusion"]["suggested"] is None
 
 
 def test_in_this_text_is_answered_per_text_and_kept_until_restated(world):

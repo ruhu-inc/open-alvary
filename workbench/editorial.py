@@ -29,7 +29,7 @@ from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
 from operations.events import EVENT_ID, EVENT_TYPES, EventFile, EventIn, propose_from
-from workbench import auth, claims, content, publication, record_view
+from workbench import auth, claims, content, inclusion, publication, record_view
 from workbench.consolidation import Instruction
 from workbench.store import Conflict
 
@@ -178,15 +178,37 @@ def change_fields(given, text_sha256: str | None = None) -> dict | None:
     return {**kept, "in_texts": {text_sha256: answer} if text_sha256 and explicit else {}}
 
 
-def merged_answers(head: dict | None, fields: dict) -> None:
-    """Keep the answers a change already has for the law's other texts: the new answer replaces only its
-    own text's, and "not checked" removes it."""
+def taken_answer(fields: dict, text_sha256: str | None) -> str | None:
+    """The "in this text?" answer given for ``text_sha256``, taken out of the event's fields: it is kept
+    beside the event, for the document saved on (workbench.inclusion), never in the event. None when none
+    was given: the answers already recorded stand. "unknown" resets this document's answer only."""
     change = fields.get("change")
     if not change:
-        return
-    before = dict(((head or {}).get("event") or {}).get("change", {}).get("in_texts") or {})
-    before.update(change.get("in_texts") or {})
-    change["in_texts"] = {sha: a for sha, a in before.items() if a != "unknown"}
+        return None
+    answers = change.pop("in_texts", None) or {}
+    if not change:
+        del fields["change"]
+    return answers.get(text_sha256) if text_sha256 else None
+
+
+def bare(event: dict) -> dict:
+    """An event as it stands without any "in this text?" answer, legacy ones included."""
+    out = dict(event)
+    change = {k: v for k, v in (out.get("change") or {}).items() if k != "in_texts"}
+    out.pop("change", None)
+    if change:
+        out["change"] = change
+    return out
+
+
+def legacy_answer(revisions: list[dict], text_sha256: str) -> str | None:
+    """The answer an event's revisions kept for these words before answers were kept per edition: shown to
+    reviewers as a hint only, never published (S1 Q04.2 migration: a hash does not name the edition)."""
+    for row in revisions:  # newest first
+        found = ((row["event"].get("change") or {}).get("in_texts") or {}).get(text_sha256)
+        if found:
+            return found
+    return None
 
 
 def as_published(fields: dict) -> dict:
@@ -396,6 +418,36 @@ def install(app: FastAPI, store, library, review) -> None:
         work = review.details_key(act)
         items = histories(store.legal_events_touching(work), "event_id")
         text = text_of(act)
+        decided = inclusion.latest(store.inclusion_decisions(items.keys()))
+
+        def listed(revisions: list[dict]) -> dict:
+            """An event as the editor shows it on this document: with this document's own answer only."""
+            out = _shown(revisions, "event_id", "event")
+            head = revisions[0]
+            decision = decided.get((head["event_id"], act["id"]))
+            answer = inclusion.shown(decision, head["event"], text.text_sha256)
+            event = bare(head["event"])
+            if "change" in event or answer != "unknown":
+                event["change"] = {**event.get("change", {}),
+                                   "in_texts": {text.text_sha256: answer} if answer != "unknown" else {}}  # fmt: skip
+            holds = inclusion.holds(decision, head["event"], text.text_sha256)
+            out["event"] = event
+            out["inclusion"] = {
+                "answer": answer,
+                "status": decision["status"] if holds and decision["origin"] == "direct" else None,
+                "revision": decision["revision"] if decision else 0,
+                # A copy made from another version, or an answer the event or the words have moved past:
+                # a hint to answer again on this document, never an answer.
+                "suggested": decision["answer"]
+                if decision
+                and (not holds or decision["origin"] != "direct")
+                and decision["answer"] != "unknown"
+                else None,
+                "stale": bool(decision) and not holds,
+                "legacy": legacy_answer(revisions, text.text_sha256),
+            }
+            return out
+
         return {
             "work": work,
             "source_url": source_url(act),
@@ -413,8 +465,7 @@ def install(app: FastAPI, store, library, review) -> None:
             ],
             "provisions": provisions(text),
             "events": [
-                {**_shown(revisions, "event_id", "event"), "recorded_on": revisions[0]["work"]}
-                for revisions in items.values()
+                {**listed(revisions), "recorded_on": revisions[0]["work"]} for revisions in items.values()
             ],
             "names": store.names({r["author"] for revisions in items.values() for r in revisions}),
         }
@@ -466,12 +517,29 @@ def install(app: FastAPI, store, library, review) -> None:
         if who["operator"].get("agent") and (status != "proposed" or (head and head["status"] != "proposed")):
             raise HTTPException(403, AGENT_EVENT_REFUSED)
         deciding = status in {"reviewed", "rejected"} and "approver" in who["operator"]["roles"]
+        given = body.get("event") or {}
+        text = None
+        answer = None
+        own = False
+        try:
+            if status != "rejected" or not head:
+                text = text_of(act)
+                own = (given.get("affected_work") or work) == work  # "in this text?" is for this law's text
+                fields = event_fields(given, work, source_url(act), text.text_sha256 if own else None)
+                answer = taken_answer(fields, text.text_sha256 if own else None)
+        except ValidationError as error:
+            raise HTTPException(422, problems(error)) from error
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
         # A reviewed event is not edited: what publishing read stays as it was; a correction is a new event
-        # that supersedes it, or a rejection (operations.events; correctness review, 2026-12-06).
+        # that supersedes it, or a rejection (operations.events; correctness review, 2026-12-06). Its answer
+        # for another edition is not an edit: it is kept beside the event (S1 Q04.2, AR05).
         if head and head["status"] == "reviewed" and status != "rejected":
-            raise HTTPException(
-                409, "A reviewed event is not edited: record a new event that supersedes it, or reject it"
-            )
+            if bare(fields) != bare(head["event"]):
+                raise HTTPException(
+                    409, "A reviewed event is not edited: record a new event that supersedes it, or reject it"
+                )
+            return answered(request, act, act_id, who, head, status, answer, text, body)
         # Two accounts (D-D): an event is reviewed by an account other than the one that proposed it as it
         # stands, so it is never reviewed on revision one. A proposal read from the text and not edited
         # since may be reviewed by the account that asked for the proposals.
@@ -487,11 +555,6 @@ def install(app: FastAPI, store, library, review) -> None:
             if status == "rejected" and head:
                 fields = head["event"]  # a rejection keeps the event as it stood
             else:
-                given = body.get("event") or {}
-                text = text_of(act)
-                own = (given.get("affected_work") or work) == work  # "in this text?" is for this law's text
-                fields = event_fields(given, work, source_url(act), text.text_sha256 if own else None)
-                merged_answers(head, fields)
                 known = {p["locator"] for p in provisions(text)}
                 check_event(event_id, fields, complete=status == "reviewed", work=work, provisions=known)
         except ValidationError as error:
@@ -499,14 +562,22 @@ def install(app: FastAPI, store, library, review) -> None:
         except ValueError as error:
             raise HTTPException(422, str(error)) from error
         claimed(request, act, act_id, who, approver_action=deciding)
+        decision = None
+        if status != "rejected" and text is not None and own:
+            current = latest_decision(event_id, act_id)
+            if status == "proposed" and answer is not None:
+                decision = decision_values(event_id, act, fields, text, answer, "direct", "proposed")
+            elif status == "reviewed":
+                decision = reviewed_decision(current, who, fields, text, answer, event_id, act)
         try:
             revision = store.save_legal_event(
                 event_id,
                 int(body.get("expected_revision", -1)),
                 who["email"],
+                inclusion=decision,
                 # An event keeps the work it was recorded on, when edited from the law it changes.
                 work=head["work"] if head else work,
-                act_id=head["act_id"] if head else act_id,
+                act_id=act_id,  # the document this revision was saved on (D4-01), not the first one
                 affected_work=fields["affected_work"],
                 event=fields,
                 status=status,
@@ -516,6 +587,71 @@ def install(app: FastAPI, store, library, review) -> None:
         except Conflict as error:
             raise HTTPException(409, str(error)) from error
         return {"event_id": event_id, "revision": revision}
+
+    def latest_decision(event_id: str, document_id: str) -> dict | None:
+        return inclusion.latest(store.inclusion_decisions([event_id])).get((event_id, document_id))
+
+    def decision_values(event_id, act, fields, text, answer, origin, status, expected=None) -> dict:
+        return {
+            "event_id": event_id,
+            "document_id": act["id"],
+            "work": fields["affected_work"],
+            "language": act.get("language"),
+            "text_sha256": text.text_sha256,
+            "content_digest": inclusion.legal_digest(fields),
+            "answer": answer,
+            "origin": origin,
+            "status": status,
+            "expected": expected,
+        }
+
+    def reviewed_decision(current, who, fields, text, answer, event_id, act) -> dict | None:
+        """What an approver's review records for the document reviewed on. An answer is reviewed by an
+        account other than the one that gave it, for the words and legal content it was given for; an
+        approver's own new answer is recorded as proposed, for another account to review."""
+        proposed = (
+            current
+            and current["status"] == "proposed"
+            and current["origin"] == "direct"
+            and inclusion.holds(current, fields, text.text_sha256)
+            and current["author"] != who["email"]
+        )
+        if proposed and answer in (None, current["answer"]):
+            return decision_values(event_id, act, fields, text, current["answer"], "direct", "reviewed")
+        if answer is not None and not (current and current["answer"] == answer
+                                       and inclusion.holds(current, fields, text.text_sha256)):  # fmt: skip
+            return decision_values(event_id, act, fields, text, answer, "direct", "proposed")
+        return None
+
+    def answered(request, act, act_id, who, head, status, answer, text, body) -> dict:
+        """An answer for one document beside a reviewed event, which stays as it is: proposed by a
+        reviewer, then reviewed by another account (an approver)."""
+        if who["operator"].get("agent") and status != "proposed":
+            raise HTTPException(403, AGENT_EVENT_REFUSED)
+        if (head["event"].get("affected_work") or head["work"]) != review.details_key(act):
+            raise HTTPException(409, "In this text? is answered on a text of the law the change is made to")
+        event_id, fields = head["event_id"], head["event"]
+        current = latest_decision(event_id, act_id)
+        if status == "proposed":
+            if answer is None:
+                raise HTTPException(
+                    409, "A reviewed event is not edited: record a new event that supersedes it, or reject it"
+                )
+            values = decision_values(event_id, act, fields, text, answer, "direct", "proposed")
+        else:
+            values = reviewed_decision(current, who, fields, text, answer, event_id, act)
+            if values is None or values["status"] != "reviewed":
+                raise HTTPException(
+                    409, "Review an answer another account gave for this text, as it was given"
+                )
+        if "inclusion_revision" in body:
+            values["expected"] = int(body["inclusion_revision"])
+        claimed(request, act, act_id, who, approver_action=status == "reviewed")
+        try:
+            saved = store.save_inclusion(who["email"], values)
+        except Conflict as error:
+            raise HTTPException(409, str(error)) from error
+        return {"event_id": event_id, "revision": head["revision"], "inclusion_revision": saved}
 
     @app.post("/api/documents/{act_id}/changes/batch")
     def save_changes(request: Request, act_id: str, body: dict = JSON_BODY):
@@ -542,14 +678,16 @@ def install(app: FastAPI, store, library, review) -> None:
         text = text_of(act)
         known = {p["locator"] for p in provisions(text)}
         url = source_url(act)
-        # "In this text?" for every language version of the law at once (pilot, 2026-12-09): each answer is
-        # still kept against its own text's hash, which the server builds for each version it holds.
-        texts = [text.text_sha256]
+        # "In this text?" for every language version of the law at once (pilot, 2026-12-09): the answer is
+        # this document's; each other version the workbench holds gets a copy to confirm on that version,
+        # which is not an answer for it until someone does (S1 Q04.2, D4-01).
+        copies = []
         if body.get("in_this_text_all_versions"):
             for other in (act.get("versions") or {}).values():
                 if other != act["id"] and library.has(other):
-                    texts.append(text_of(document(other)).text_sha256)
-        made = []
+                    found = document(other)
+                    copies.append((found, text_of(found)))
+        made, decisions = [], []
         for n, row in enumerate(rows, 1):
             if not isinstance(row, dict):
                 raise HTTPException(422, f"change {n}: must be an object")
@@ -594,16 +732,20 @@ def install(app: FastAPI, store, library, review) -> None:
                 if not given["asserting_work"] and not _clean(amending.get("citation")):
                     raise ValueError("name the amending law: its record id or its citation")
                 fields = event_fields(given, work, url, text.text_sha256)
-                answers = (fields.get("change") or {}).get("in_texts") or {}
-                if text.text_sha256 in answers:
-                    answers.update(dict.fromkeys(texts, answers[text.text_sha256]))
-                merged_answers(None, fields)
+                answer = taken_answer(fields, text.text_sha256)
                 check_event(event_id, fields, complete=False, work=work, provisions=known)
             except ValidationError as error:
                 raise HTTPException(422, f"change {n}: {problems(error)}") from error
             except ValueError as error:
                 raise HTTPException(422, f"change {n}: {error}") from error
             made.append((event_id, fields))
+            if answer is not None:
+                decisions.append(decision_values(event_id, act, fields, text, answer, "direct", "proposed"))
+                if answer != "unknown":
+                    decisions += [
+                        decision_values(event_id, found, fields, other, answer, "batch_copy", "proposed")
+                        for found, other in copies
+                    ]
         comment = str(body.get("comment", ""))[:2000] or "Proposed with the other changes this law makes"
         claimed(request, act, act_id, who)
         # All or none: one transaction for every row.
@@ -614,6 +756,7 @@ def install(app: FastAPI, store, library, review) -> None:
                 for event_id, fields in made
             ],
             who["email"],
+            decisions,
         )  # fmt: skip
         return {"added": [event_id for event_id, _ in made]}
 

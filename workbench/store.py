@@ -17,6 +17,7 @@ from sqlalchemy import (
     JSON,
     BigInteger,
     Boolean,
+    CheckConstraint,
     Column,
     DateTime,
     Index,
@@ -291,6 +292,35 @@ legal_event_revision = Table(
     UniqueConstraint("event_id", "revision"),
 )
 
+# "In this text?" for one event and one document, the edition the reviewer had open (S1 Q04.2;
+# workbench.inclusion). Kept beside the event, so a reviewed event is never edited to answer for a later
+# edition. Each save is a revision; the latest one per (event, document) is the only one that counts. It
+# answers for the words read (text_sha256) and the event's legal content as it then stood (content_digest).
+inclusion_decision = Table(
+    "inclusion_decision",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("event_id", String(60), nullable=False),
+    Column("document_id", String(140), nullable=False),
+    Column("revision", Integer, nullable=False),
+    Column("work", String(160), nullable=False),  # the law whose text this is (the event's affected work)
+    Column("language", String(16)),
+    Column("text_sha256", String(64), nullable=False),
+    Column("content_digest", String(64), nullable=False),
+    Column("answer", String(10), nullable=False),
+    Column("origin", String(12), nullable=False),  # direct, or batch_copy: a suggestion for another version
+    Column("status", String(20), nullable=False),  # proposed | reviewed
+    Column("reason", Text, nullable=False, default=""),
+    Column("author", String(320), nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    UniqueConstraint("event_id", "document_id", "revision"),
+    CheckConstraint("answer IN ('yes', 'no', 'partly', 'unknown')", name="inclusion_decision_answer"),
+    CheckConstraint("origin IN ('direct', 'batch_copy')", name="inclusion_decision_origin"),
+    CheckConstraint("status IN ('proposed', 'reviewed')", name="inclusion_decision_status"),
+    CheckConstraint("revision > 0", name="inclusion_decision_revision"),
+    CheckConstraint("origin = 'direct' OR status = 'proposed'", name="inclusion_decision_copy_unreviewed"),
+)
+
 # A work's legal status as it stands now (legal-status plan, Phase 1b, 2026-12-06): kept outside the text's
 # approval, so a status checked again never takes an approved text down. Each save is a revision; a proposal
 # is checked by another account (an approver for a status that says the law has ceased). The work's Details
@@ -540,6 +570,7 @@ PUBLISHER_READS = (
     "publication_fence",
     "work_status_revision",  # the checked legal status, published apart from the approval (Phase 2A)
     "legal_event_revision",  # reviewed legal events and changes, published every run (Phase 2B)
+    "inclusion_decision",  # "in this text?" per edition, published with the changes (S1 Q04.2)
 )
 PUBLISHER_WRITES = ("publication_run", "publication_status")
 
@@ -1768,7 +1799,9 @@ class Store:
         with self.engine.connect() as db:
             return [{**row._mapping, "created_at": _aware(row.created_at)} for row in db.execute(query)]
 
-    def _save_revision(self, table, key: str, item: str, expected: int, author: str, action: str, **values):
+    def _save_revision(
+        self, table, key: str, item: str, expected: int, author: str, action: str, also=None, **values
+    ):
         """Write the item's revision expected+1; Conflict if someone else saved since the client loaded,
         or if the item belongs to another work."""
         with self.engine.begin() as db:
@@ -1799,6 +1832,8 @@ class Store:
                 None,
                 {key: item, "revision": expected + 1, "status": values["status"]},
             )
+            if also is not None:
+                also(db)
         return expected + 1
 
     def legal_event_revisions(self, work: str | None = None) -> list[dict]:
@@ -1866,8 +1901,9 @@ class Store:
         self._audit(db, author, "warning_looked_at" if looked else "warning_shown_again", act_id, page,
                     {"code": code, "message": message[:500]})  # fmt: skip
 
-    def save_new_legal_events(self, items: list[dict], author: str) -> None:
-        """New events (revision 1 each), all in one transaction: all are saved, or none."""
+    def save_new_legal_events(self, items: list[dict], author: str, inclusions: list[dict] = ()) -> None:
+        """New events (revision 1 each) and their first answers, all in one transaction: all are saved,
+        or none."""
         with self.engine.begin() as db:
             for values in items:
                 db.execute(
@@ -1875,6 +1911,50 @@ class Store:
                 )
                 self._audit(db, author, "legal_event_saved", values["act_id"], None,
                             {"event_id": values["event_id"], "revision": 1, "status": values["status"]})  # fmt: skip
+            for values in inclusions:
+                self._save_inclusion(db, author, values)
+
+    def inclusion_decisions(self, event_ids=None) -> list[dict]:
+        """Every revision, oldest first, of the "in this text?" decisions: of these events, or all."""
+        t = inclusion_decision
+        query = select(t).order_by(t.c.id)
+        with self.engine.connect() as db:
+            if event_ids is None:
+                rows = db.execute(query).all()
+            else:
+                ids, rows = list(dict.fromkeys(event_ids)), []
+                for i in range(0, len(ids), 500):
+                    rows += db.execute(query.where(t.c.event_id.in_(ids[i : i + 500]))).all()
+                rows.sort(key=lambda row: row.id)
+            return [{**row._mapping, "created_at": _aware(row.created_at)} for row in rows]
+
+    def save_inclusion(self, author: str, values: dict) -> int:
+        """One document's next decision revision; Conflict if ``expected`` is given and stale."""
+        with self.engine.begin() as db:
+            return self._save_inclusion(db, author, values)
+
+    def _save_inclusion(self, db, author: str, values: dict) -> int:
+        """Inside the caller's transaction. A retry that would save what the latest revision already says
+        saves nothing and returns that revision (idempotent)."""
+        t = inclusion_decision
+        values = dict(values)
+        expected = values.pop("expected", None)
+        key = (t.c.event_id == values["event_id"]) & (t.c.document_id == values["document_id"])
+        held = db.execute(select(t).where(key).order_by(t.c.revision.desc()).limit(1)).mappings().first()
+        current = held["revision"] if held else 0
+        same = ("work", "text_sha256", "content_digest", "answer", "origin", "status")
+        if held and held["author"] == author and all(held[k] == values.get(k) for k in same):
+            return current
+        if expected is not None and current != expected:
+            raise Conflict(f"the answer for {values['document_id']} is at revision {current}, not {expected}")
+        try:
+            db.execute(insert(t).values(revision=current + 1, author=author, created_at=now(), **values))
+        except IntegrityError as error:
+            raise Conflict(str(error)) from error
+        self._audit(db, author, "inclusion_saved", values["document_id"], None,
+                    {"event_id": values["event_id"], "revision": current + 1, "answer": values["answer"],
+                     "status": values["status"], "origin": values["origin"]})  # fmt: skip
+        return current + 1
 
     def legal_events_touching(self, work: str) -> list[dict]:
         """Every revision, oldest first, of the events recorded on this work or changing it (recorded on
@@ -1885,10 +1965,14 @@ class Store:
         with self.engine.connect() as db:
             return [{**row._mapping, "created_at": _aware(row.created_at)} for row in db.execute(query)]
 
-    def save_legal_event(self, event_id: str, expected: int, author: str, **values) -> int:
+    def save_legal_event(
+        self, event_id: str, expected: int, author: str, inclusion: dict | None = None, **values
+    ) -> int:
+        """The event's next revision and, given one, its answer for the document saved on: both or neither."""
         return self._save_revision(
-            legal_event_revision, "event_id", event_id, expected, author, "legal_event_saved", **values
-        )
+            legal_event_revision, "event_id", event_id, expected, author, "legal_event_saved",
+            also=(lambda db: self._save_inclusion(db, author, inclusion)) if inclusion else None, **values,
+        )  # fmt: skip
 
     def instruction_revisions(self, work: str | None = None) -> list[dict]:
         return self._revisions(instruction_revision, work)

@@ -3295,12 +3295,15 @@ async function eventsView(actId) {
       ? [field("Inserted provisions", insertedNames, "their numbers, as the amending law gives them"), field("Inserted after", after)] : []));
     drawInserted();
     // "In this text?" is answered for the text shown here, and only when this is the changed law: the
-    // server records the answer against this text's hash (other language versions and later texts keep
-    // their own answers, or none).
+    // server keeps the answer for this document (another edition with the same words keeps its own).
     const ownText = () => (affected.value.trim() || data.work) === data.work;
     const inText = el("select", { on: { change: touched } }, (data.in_this_text || []).map((x) => el("option", { value: x, text: IN_TEXT_LABEL[x] || x })));
     inText.value = (ch.in_texts || {})[data.text_sha256] || "unknown";
-    const answered = Object.keys(ch.in_texts || {}).filter((sha) => sha !== data.text_sha256).length;
+    // A hint, never an answer: a copy from another version, an answer the event or the words moved past,
+    // or one kept before answers were per edition.
+    const known = (item && item.inclusion) || {};
+    const hint = known.suggested ? ` (${known.stale ? "answered before the change or the text was edited" : "copied from another version"}: ${IN_TEXT_LABEL[known.suggested] || known.suggested}; choose to confirm)`
+      : known.legacy ? ` (answered earlier, before each edition was answered on its own: ${IN_TEXT_LABEL[known.legacy] || known.legacy}; choose to confirm)` : "";
     const changeNote = el("textarea", { rows: 2, maxlength: 1000, value: ch.note || "", placeholder: "What the boxes above cannot say (optional)", on: { input: touched } });
     const changeOf = () => {
       const names = insertedNames.value.split(",").map((x) => x.trim()).filter(Boolean);
@@ -3358,7 +3361,7 @@ async function eventsView(actId) {
         field("Kind of change", effect),
         field("Amending law, as cited", citation, "needed when the workbench does not hold it"),
         field("Its section", section),
-        ownText() ? field("In this text?", inText, `does the text shown here include this change${answered ? ` (answered for ${answered} other text${answered === 1 ? "" : "s"} of this law too)` : ""}`) : null),
+        ownText() ? field("In this text?", inText, `does the text shown here include this change${hint}`) : null),
       insertedBox,
       field("Note on the change", changeNote),
       comment,
