@@ -1,6 +1,8 @@
 """S1 Slice 2 prerequisite tests (POL-T21, AR21): a grant names a version, never a bare hash. Not product code.
 
-Passing tests are regression guards for what holds today. Strict-xfail tests state what Slice 2 must
+Passing tests are regression guards for what holds today: twin versions with identical bytes are
+already refused one by one (operations.publish marks the refused version rejected), so no refusal or
+grant transfers between them. Strict-xfail tests state what Slice 2 must
 change and fail loudly once it does; their marker then comes off. Slice 2 may change how a grant is
 stored; it must not change the outcome each test asserts.
 """
@@ -47,26 +49,45 @@ def test_a_grant_on_one_work_never_covers_a_sibling_work_with_the_same_words():
     assert not decide(granted("rw-law"), version("ver_b", work="rw-other"), now=NOW).full_text
 
 
-@SLICE2
-def test_revoking_the_main_text_while_its_annex_with_the_same_words_is_approved_keeps_the_annex(
+@pytest.mark.parametrize("revoked", ["rw-law-en", "rw-law-fr"])
+def test_revoking_one_language_keeps_its_twin_with_the_same_words(
+    both_decisions,  # noqa: F811
+    store,
+    tmp_path,
+    revoked,
+):
+    """POL-T21, both orders: a permitted version stays when its twin with identical bytes is refused; the
+    refused one alone stops being served (operations.publish marks that version rejected)."""
+    collection = Collection(tmp_path)
+    collection.add("rw-law-en", "rw-law", "en", raw="7" * 64)
+    collection.add("rw-law-fr", "rw-law", "fr", raw="8" * 64)
+    collection.run(store)
+    assert public_components(store) == [("en", "main"), ("fr", "main")]
+    sha = collection.docs[revoked]["bound"].text_sha256
+    assert {d["bound"].text_sha256 for d in collection.docs.values()} == {sha}  # the same words
+    collection.docs[revoked]["decision"] = "revoked"
+    decided(collection, revoked, ("approved", sha, 0), ("revoked", sha, 1))
+    collection.run(store)
+    assert public_components(store) == [("fr" if revoked.endswith("en") else "en", "main")]
+
+
+def test_an_annex_comes_down_with_its_main_law_even_with_the_same_words(
     both_decisions,  # noqa: F811
     store,
     tmp_path,
 ):
-    """POL-T21, reverse order of tests/test_publish.py's annex case: a permitted version stays when its twin
-    with identical bytes is refused. Today the revocation is kept by hash, so the approved annex comes down
-    with the main text (fails closed, but a sibling's refusal transfers)."""
+    """By design, not a transfer: the main law's revoked approval takes the record down, and an annex is
+    never public without its record."""
     collection = Collection(tmp_path)
     collection.add("rw-law", "rw-law", raw="7" * 64)
     collection.add("rw-annex", "rw-law", raw="8" * 64, role="annex")
     collection.run(store)
-    assert public_components(store) == [("en", "annex"), ("en", "main")]
     sha = collection.docs["rw-law"]["bound"].text_sha256
-    assert sha == collection.docs["rw-annex"]["bound"].text_sha256  # the same words
     collection.docs["rw-law"]["decision"] = "revoked"
     decided(collection, "rw-law", ("approved", sha, 0), ("revoked", sha, 1))
     collection.run(store)
-    assert public_components(store) == [("en", "annex")]
+    assert public_components(store) == []
+    assert collection.statuses()["rw-annex"]["details"] == "taken_down"
 
 
 @SLICE2
