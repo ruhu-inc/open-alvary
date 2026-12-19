@@ -187,14 +187,14 @@ def create_app(
     @app.get("/sources/{source_id}/versions", response_model=VersionPage)
     def versions(source_id: str, request: Request, service: LegacyCatalogue = Depends(catalogue)):
         page = service.versions(source_id)
-        served = {(v.id, v.content_hash) for v in page.items}
+        served = {(v.id, v.content_hash, v.prior_version_id) for v in page.items}
 
         def recheck():
             try:
                 fresh = fresh_versions(source_id)
             except SourceUnavailable:
                 return False
-            return served <= {(v.id, v.content_hash) for v in fresh.items}
+            return served <= {(v.id, v.content_hash, v.prior_version_id) for v in fresh.items}
 
         charged = admission is not None and bool(page.items)
         limits = admission.byte_limits if admission is not None else None

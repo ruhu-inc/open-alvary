@@ -256,10 +256,16 @@ async def scripted_model(request: Request) -> Response:
     if not answered and "[plain]" not in said:
         check = next((tool for tool in tools if "check_claim" in tool["name"]), None)
         if check:
+            if "[comparative]" in said:
+                return _tool_call(
+                    check["name"], {"anchor_id": "anc-ng-foi-s1-1", "quote": quote, "jurisdiction": "gh"}
+                )
             return _tool_call(check["name"], {"citation": CITATION, "quote": quote, "jurisdiction": "ng"})
         verifier = next((tool for tool in tools if tool["name"].endswith("verifier")), None)
         if verifier:
             ask = f"Check this quote of {CITATION}{' [altered]' if altered else ''}: {quote}"
+            if "[comparative]" in said:
+                ask += " [comparative]"
             properties = (verifier.get("parameters") or {}).get("properties") or {}
             wanted = (verifier.get("parameters") or {}).get("required") or list(properties)
             arguments = {

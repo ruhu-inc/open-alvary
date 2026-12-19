@@ -300,6 +300,11 @@ class Review:
         if head.get("details_sha256") != details_sha:
             return False
         reading, latest = self.library.reading(document["id"]), self.store.latest_pages(document["id"])
+        correction = self.store.structures_for([document["id"]]).get(document["id"])
+        if (correction or {}).get("revision", 0) != (head.get("structure_revision") or 0):
+            return False
+        if correction:
+            return self.state(document, text=True)["approved"]
         return covers(head, content.content_sha256(content.final_pages(reading, latest)), details_sha, record)
 
     def state(self, document: dict, text: bool = False, *, prefetched: dict | None = None) -> dict:
@@ -323,14 +328,50 @@ class Review:
         view = self.described(document, record, reading, component_record)
         sha, details_sha = content.content_sha256(final), content.details_sha256(record, component_record)
         head = approvals[0] if approvals else None
-        approved = covers(head, sha, details_sha, record)
+        correction = (
+            prefetched["structure"]
+            if prefetched is not None and "structure" in prefetched
+            else self.store.structures_for([document["id"]]).get(document["id"])
+        )
+        approved = covers(head, sha, details_sha, record) and (
+            (head or {}).get("structure_revision") or 0
+        ) == (correction or {}).get("revision", 0)
         readiness = content.readiness(reading, latest, content.details_state(record, view["missing"]))
         policy = routing.load_policy()
+        markers = []
+        if text:
+            from workbench import structure_edits, structure_inventory
+
+            if structure_edits.enabled(document["id"]):
+                markers = structure_inventory.scan(final)
         built = (
             publication.build(publication.as_confirmed(document, self.store, record=record), final, reading)
-            if text or policy
+            if text or policy or correction or (head or {}).get("reading_choice")
             else None
         )
+        original = built
+        if correction:
+            from workbench.structure_edits import apply_saved, source_state
+
+            built = apply_saved(
+                original,
+                correction,
+                sha,
+                details_sha,
+                source_state(reading, latest, record, component_record),
+            )
+            if built.errors or built.structure_sha256 != (head or {}).get("structure_sha256"):
+                approved = False
+        if approved and (head or {}).get("reading_choice"):
+            from workbench.reading_choice import snapshot
+
+            try:
+                actual = snapshot(
+                    document, {"text": built, "component": component}, self.library.provenance(document["id"])
+                )
+                approved = actual["reading"] == head["reading_choice"]["reading"]
+            except (OSError, KeyError, ValueError):
+                approved = False
         if built is not None:
             readiness["text"] = {"errors": len(built.errors), "warnings": len(built.warnings)}
             readiness["ready"] = readiness["ready"] and not built.errors
@@ -410,6 +451,9 @@ class Review:
             "record": record,
             "component": component,
             "component_record": component_record,
+            "structure_edit": correction,
+            "base_structure": original,
+            "printed_markers": markers,
             "content_sha256": sha,
             "details_sha256": details_sha,
             "approvals": approvals,

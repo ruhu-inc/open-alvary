@@ -86,6 +86,7 @@ class PostgresJournal:
         payload = hashlib.sha256(event.canonical()).hexdigest()
         try:
             with self.engine.begin() as conn:
+                conn.exec_driver_sql("SET LOCAL synchronous_commit=on")
                 # An EXCLUSIVE table lock requires UPDATE/DELETE/TRUNCATE privileges,
                 # which the append-only writer deliberately lacks. The database-scoped
                 # relation OID gives all backend instances the same transaction mutex

@@ -19,7 +19,7 @@ from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 from sqlalchemy import text
 from sqlalchemy.engine import Connection, Engine
 
-from operations.journal import Event
+from operations.journal import GENESIS, Event
 from rights.database import PolicyNamespace
 
 EPOCH_LOCK = 0x4F41_4550
@@ -48,6 +48,8 @@ def close_event_id(epoch_id: UUID) -> UUID:
 def all_events(journal):
     events, after = [], 0
     while batch := journal.read(after=after, limit=1000):
+        if any(event.revision_domain == "review" for _, event in batch):
+            raise RecoveryRequired("Use the catalogue journal, not the workbench journal")
         events.extend(batch)
         after = batch[-1][0].sequence
     return events
@@ -62,6 +64,8 @@ class Tables:
             q("recovery_record"),
         )
         self.floor, self.delivery = q("recovery_floor"), q("denial_delivery")
+        self.account = q("account_revision")
+        self.feed = q("feed_state", "changes")
         self.revision, self.head = q("publication_revision"), q("revision_head")
         self.metadata, self.staged = q("metadata_projection", "corpus"), q("staged_artifact", "staging")
         self.binding_table = q("version_binding")
@@ -102,6 +106,13 @@ def marker(epoch_id: UUID, kind: str, revision: int, event_id: UUID, occurred_at
     )
 
 
+def lock_allocators(conn, t):
+    revision = publication_revision(conn, t, lock=True)
+    if conn.scalar(text("SELECT to_regclass(:name)"), {"name": t.account}):
+        conn.execute(text(f"SELECT revision FROM {t.account} WHERE singleton FOR UPDATE"))
+    return revision
+
+
 def journal_known(conn, t: Tables) -> set:
     """Every journal event this database can explain: deliveries and epoch markers."""
     known = {row[0] for row in conn.execute(text(f"SELECT event_id FROM {t.delivery}"))}
@@ -138,8 +149,37 @@ def fence_if_behind_journal(conn, t: Tables, journal) -> None:
     raise RecoveryRequired("The journal is ahead of this database; recover before serving")
 
 
-def open_epoch(engine: Engine, ns: PolicyNamespace, journal) -> UUID:
+def _activation_ready(engine, activation_log):
+    from api.store import Conflict
+    from operations.activation import Activation
+    from operations.activation_postgres import configure
+
+    try:
+        decisions = configure(engine, activation_log)
+        if decisions is not None:
+            Activation(engine, decisions, uuid4()).reconcile()
+    except Conflict as exc:
+        raise RecoveryRequired("Activation history needs reconciliation before serving") from exc
+
+
+def _erasure_ready(conn, ns, tables):
+    # Before accounts were introduced there is no account domain to fence.
+    if not conn.scalar(text("SELECT to_regclass(:name)"), {"name": tables.account}):
+        return
+    from rights.account_restore import overdue
+
+    if overdue(conn, ns):
+        raise EpochRefused("Complete overdue account erasure before opening a serving epoch")
+    gate = ns.qualified(conn, "policy", "account_instance")
+    if conn.scalar(text("SELECT to_regclass(:gate)"), {"gate": gate}) and conn.scalar(
+        text(f"SELECT EXISTS(SELECT FROM {gate} WHERE database_oid=0)")
+    ):
+        raise EpochRefused("Repeat fenced recovery after erasure before opening a serving epoch")
+
+
+def open_epoch(engine: Engine, ns: PolicyNamespace, journal, *, activation_log=None) -> UUID:
     """Commit 'opening' with its marker values, journal the open marker, then commit 'open'."""
+    _activation_ready(engine, activation_log)
     with engine.begin() as conn:
         t = Tables(conn, ns)
         conn.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": EPOCH_LOCK})
@@ -147,6 +187,7 @@ def open_epoch(engine: Engine, ns: PolicyNamespace, journal) -> UUID:
             raise RecoveryRequired("Database instance requires recovery before serving")
         if conn.scalar(text(f"SELECT count(*) FROM {t.delivery} WHERE durability='pending'")):
             raise EpochRefused("Deliver pending denials before opening a serving epoch")
+        _erasure_ready(conn, ns, t)
         try:
             fence_if_behind_journal(conn, t, journal)
         except RecoveryRequired:
@@ -173,17 +214,41 @@ def open_epoch(engine: Engine, ns: PolicyNamespace, journal) -> UUID:
         else:
             row = active
     # Retry-safe: event ID, revision and timestamp all come from the committed 'opening' row.
-    receipt = journal.append(
-        marker(row.epoch_id, "epoch_open", row.open_revision, row.epoch_id, row.opened_at)
-    )
+    opening = marker(row.epoch_id, "epoch_open", row.open_revision, row.epoch_id, row.opened_at)
+    receipt = journal.append(opening)
+    if (
+        receipt.event_id != row.epoch_id
+        or receipt.payload_sha256 != hashlib.sha256(opening.canonical()).hexdigest()
+    ):
+        raise EpochRefused("Invalid serving epoch receipt")
+    _activation_ready(engine, activation_log)
     with engine.begin() as conn:
         t = Tables(conn, ns)
-        conn.execute(
+        # Appending the marker is outside the transaction. A denial or a restore
+        # may have intervened since the first check. Recheck at activation.
+        conn.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": EPOCH_LOCK})
+        if journal.receipt(row.epoch_id) != receipt:
+            raise EpochRefused("Serving marker unavailable")
+        try:
+            fence_if_behind_journal(conn, t, journal)
+        except RecoveryRequired:
+            conn.commit()
+            raise
+        # Never wait on external storage with the denial allocator locked.
+        lock_allocators(conn, t)
+        if not bound(conn, t):
+            raise RecoveryRequired("Database instance changed during opening")
+        if conn.scalar(text(f"SELECT count(*) FROM {t.delivery} WHERE durability='pending'")):
+            raise EpochRefused("Deliver pending denials before opening a serving epoch")
+        _erasure_ready(conn, ns, t)
+        changed = conn.execute(
             text(
                 f"UPDATE {t.epoch} SET state='open',open_sequence=:seq WHERE epoch_id=:id AND state='opening'"
             ),
             {"seq": receipt.sequence, "id": row.epoch_id},
         )
+        if changed.rowcount != 1:
+            raise EpochRefused("Opening was superseded")
     return row.epoch_id
 
 
@@ -202,7 +267,7 @@ def close_epoch(engine: Engine, ns: PolicyNamespace, journal) -> UUID:
             raise EpochRefused("No open serving epoch")
         if row.state == "open":
             # Holding the allocator row fences new denials while the checkpoint is fixed.
-            revision = publication_revision(conn, t, lock=True)
+            revision = lock_allocators(conn, t)
             if conn.scalar(text(f"SELECT count(*) FROM {t.delivery} WHERE durability='pending'")):
                 raise EpochRefused("Deliver pending denials before closing the serving epoch")
             row = conn.execute(
@@ -228,7 +293,7 @@ def close_epoch(engine: Engine, ns: PolicyNamespace, journal) -> UUID:
 
 
 def recover(
-    engine: Engine, ns: PolicyNamespace, journal, checkpoint: dict | None, reason: str
+    engine: Engine, ns: PolicyNamespace, journal, checkpoint: dict | None, reason: str, *, restored=False
 ) -> RecoveryResult:
     """Reconcile a restored or cloned database with the journal before any serving epoch."""
     reason = reason.strip()
@@ -237,14 +302,71 @@ def recover(
     watermark, head_chain = journal.high_watermark()  # verifies the whole chain
     events = all_events(journal)
     start = (checkpoint or {}).get("journal_sequence") or 0
+    if type(start) is not int or start < 0:
+        raise RecoveryRequired("Invalid backup checkpoint")
+    if len(events) != watermark or (events and events[-1][0].chain_sha256 != head_chain):
+        raise RecoveryRequired("Journal changed during recovery")
     with engine.begin() as conn:
         t = Tables(conn, ns)
         conn.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": EPOCH_LOCK})
         conn.execute(text(f"LOCK TABLE {t.revision} IN EXCLUSIVE MODE"))
+        if (
+            restored
+            and bound(conn, t)
+            and conn.scalar(
+                text(f"SELECT EXISTS (SELECT 1 FROM {t.epoch} WHERE state IN ('opening','open','closing'))")
+            )
+        ):
+            raise RecoveryRequired("Fence the active instance before restoring accounts or rotating the feed")
+        accounts = conn.scalar(text("SELECT to_regclass(:name)"), {"name": t.account})
+        if accounts:
+            conn.execute(text(f"LOCK TABLE {t.account} IN EXCLUSIVE MODE"))
         predicate = continuity(conn, t, journal, events, checkpoint, start, watermark)
+        if accounts:
+            floor = max((e.revision for _, e in events if e.revision_domain == "account"), default=0)
+            conn.execute(text(f"UPDATE {t.account} SET revision=greatest(revision,:floor)"), {"floor": floor})
+            person = ns.qualified(conn, "accounts", "person")
+            populated = conn.scalar(text(f"SELECT EXISTS(SELECT 1 FROM {person})"))
+            if populated and not restored:
+                raise RecoveryRequired("Use fenced restore recovery for a database with accounts")
+            if restored:
+                from rights.account_restore import overdue, restrict
+
+                predicate["account_recovery"] = restrict(conn, ns, [e for _, e in events])
+                # Account access is reset separately. Its previous credentials never
+                # reopen even when the publication history is fully accounted for.
+                predicate["account_recovery"]["overdue_erasure"] = overdue(conn, ns)
+                predicate["account_recovery"]["prior_accounts_present"] = bool(populated)
+                predicate["account_recovery"]["continuity_verified"] = False
+        if restored and conn.scalar(text("SELECT to_regclass(:name)"), {"name": t.feed}):
+            epoch = conn.scalar(
+                text(
+                    f"UPDATE {t.feed} SET epoch=gen_random_uuid(), epoch_started_at=statement_timestamp(), epoch_reason='Restore reconciliation' RETURNING epoch"
+                )
+            )
+            predicate["new_feed_epoch"] = str(epoch)
+        # Only a verified shared journal can support a clean publication branch.
+        # A gap affecting the shared chain continues to fence both domains.
+        account_sequence = predicate["checks"].pop("account_sequence_complete")
+        predicate["account_sequence_complete"] = account_sequence
         decision = "continuity_verified" if all(predicate["checks"].values()) else "conservative_reset"
+        predicate["publication_decision"] = decision
         recovery_id = uuid4()
         system_identifier, oid = instance(conn)
+        if restored and accounts:
+            gate = ns.qualified(conn, "policy", "account_instance")
+            if conn.scalar(text("SELECT to_regclass(:gate)"), {"gate": gate}):
+                conn.execute(
+                    text(
+                        f"INSERT INTO {gate}(system_identifier,database_oid) VALUES (:sid,:oid)"
+                        " ON CONFLICT(singleton) DO UPDATE SET system_identifier=excluded.system_identifier,"
+                        " database_oid=excluded.database_oid"
+                    ),
+                    {
+                        "sid": system_identifier,
+                        "oid": 0 if predicate["account_recovery"]["overdue_erasure"] else oid,
+                    },
+                )
         conn.execute(
             text(
                 f"INSERT INTO {t.record}(id,system_identifier,database_oid,decision,journal_sequence,"
@@ -266,8 +388,12 @@ def recover(
         # revision the journal has seen, preserving commit order equals revision order.
         floor = max([e.revision for _, e in events if e.revision_domain == "publication"], default=0)
         conn.execute(text(f"UPDATE {t.revision} SET revision=greatest(revision,:floor)"), {"floor": floor})
-        replay(conn, t, [e for r, e in events if r.sequence > start], recovery_id)
+        # A checkpoint from an unrelated history cannot exclude any denial.
+        replay_from = start if predicate["checks"]["checkpoint_in_journal"] else 0
+        replay(conn, t, [e for r, e in events if r.sequence > replay_from], recovery_id)
         reconcile_pending(conn, t, journal)
+        if journal.high_watermark() != (watermark, head_chain):
+            raise RecoveryRequired("Journal changed during reconciliation")
         if decision == "conservative_reset":
             conn.execute(
                 text(
@@ -301,8 +427,12 @@ def continuity(conn, t, journal, events, checkpoint, start, watermark) -> dict:
     checks = {}
     chain_at = next((r.chain_sha256 for r, _ in events if r.sequence == start), None)
     expected_chain = (checkpoint or {}).get("journal_chain")
-    checks["checkpoint_in_journal"] = start <= watermark and (
-        start == 0 or expected_chain is None or chain_at == expected_chain
+    checks["checkpoint_in_journal"] = (
+        start == 0
+        and expected_chain in (None, GENESIS)
+        or 0 < start <= watermark
+        and chain_at is not None
+        and chain_at == expected_chain
     )
     restored = conn.execute(
         text(f"SELECT epoch_id,state FROM {t.epoch} WHERE state IN ('opening','open','closing')")
@@ -311,7 +441,24 @@ def continuity(conn, t, journal, events, checkpoint, start, watermark) -> dict:
     # An 'opening' epoch without a journal marker never served. Every epoch that was open in the
     # backup, or opened after it, needs a durable clean-close marker; otherwise it was unclean.
     must_close = [r.epoch_id for r in restored if r.state != "opening" or r.epoch_id in by_id] + later
-    unclean = [str(epoch) for epoch in dict.fromkeys(must_close) if close_event_id(epoch) not in by_id]
+
+    def clean(epoch):
+        opened = by_id.get(epoch)
+        closed = by_id.get(close_event_id(epoch))
+        if not opened or not closed:
+            return False
+        first, opening = opened
+        last, closing = closed
+        return (
+            first.sequence < last.sequence
+            and opening.kind == "epoch_open"
+            and closing.kind == "epoch_close"
+            and opening.affected == closing.affected == (str(epoch),)
+            and opening.revision_domain == closing.revision_domain == "publication"
+            and closing.revision >= opening.revision
+        )
+
+    unclean = [str(epoch) for epoch in dict.fromkeys(must_close) if not clean(epoch)]
     checks["epochs_cleanly_closed"] = not unclean
     pending = conn.execute(
         text(
@@ -325,6 +472,22 @@ def continuity(conn, t, journal, events, checkpoint, start, watermark) -> dict:
         if (receipt := journal.receipt(row.event_id)) is None or receipt.payload_sha256 != payload_hash(row)
     ]
     checks["pending_denials_journaled"] = not unmatched
+    # A high watermark cannot prove that a restored, already acknowledged row
+    # is present at its original position in the independent journal.
+    durable = conn.execute(
+        text(
+            f"SELECT event_id,kind,affected,revision,revision_domain,occurred_at,erasure,journal_sequence,journal_chain FROM {t.delivery} WHERE durability='durable'"
+        )
+    )
+    checks["durable_receipts_match"] = all(
+        (pair := by_id.get(row.event_id)) is not None
+        and pair[0].sequence == row.journal_sequence
+        and pair[0].chain_sha256 == row.journal_chain
+        and pair[0].payload_sha256 == payload_hash(row)
+        for row in durable
+    )
+    account_revisions = [e.revision for _, e in events if e.revision_domain == "account"]
+    checks["account_sequence_complete"] = all(n == v for n, v in enumerate(account_revisions, 1))
     return {
         "checks": checks,
         "backup_checkpoint": start,
@@ -353,7 +516,7 @@ def payload_hash(row) -> str:
 def replay(conn, t, events, recovery_id):
     """Apply every journal denial idempotently; restoring access needs a fresh decision."""
     for event in events:
-        if event.kind not in {"publication_deny", "erasure"}:
+        if event.revision_domain != "publication" or event.kind not in {"publication_deny", "erasure"}:
             continue
         for scope in event.affected:
             collection = conn.scalar(
@@ -447,7 +610,13 @@ def main(argv=None) -> int:
                 restore_grants(conn, ns)
             result = {"grants": "restored"}
         elif args.action == "open":
-            result = {"epoch_id": str(open_epoch(engine, ns, journal))}
+            result = {
+                "epoch_id": str(
+                    open_epoch(
+                        engine, ns, journal, activation_log=os.environ.get("ALVARY_ACTIVATION_DATABASE_URL")
+                    )
+                )
+            }
         elif args.action == "close":
             result = {"epoch_id": str(close_epoch(engine, ns, journal))}
         else:
@@ -460,7 +629,7 @@ def main(argv=None) -> int:
                 if args.point_in_time
                 else json.loads(args.backup_metadata.read_text())["journal_checkpoint"]
             )
-            outcome = recover(engine, ns, journal, checkpoint, args.reason)
+            outcome = recover(engine, ns, journal, checkpoint, args.reason, restored=True)
             result = {
                 "recovery_id": str(outcome.recovery_id),
                 "decision": outcome.decision,

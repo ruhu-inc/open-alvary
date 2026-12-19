@@ -350,3 +350,34 @@ def test_a_release_that_leaves_a_field_empty_is_not_contradicted_when_the_record
     assert release_available(path, store)
     rewrite(path, "sources.jsonl", [{**sources[0], "summary": "Another summary."}, *sources[1:]])
     assert not release_available(path, store)  # one it states otherwise is
+
+
+def test_lineage_restriction_rechecks_published_bundles_and_new_exports(
+    cleared, store, tmp_path, monkeypatch
+):
+    first = cleared.versions[0]
+    child = first.model_copy(update={"id": "second-reading", "prior_version_id": first.id})
+    cleared.versions.append(child)
+    cleared.structure.append(
+        cleared.structure[0].model_copy(update={"id": "second-node", "version_id": child.id})
+    )
+    store.save(cleared)
+    output = tmp_path / "local"
+    write_release(cleared, output, "2026-10-05", "ng")
+    original = output / "2026-10-05/ng/corpus"
+    assert release_available(original, store)
+    policy = tmp_path / "lineage.json"
+    monkeypatch.setenv("ALVARY_LINEAGE_RESTRICTIONS_FILE", str(policy))
+    policy.write_text(json.dumps({"deny_reference": [], "deny_comparison": [first.id]}))
+    assert release_available(original, store)
+    policy.write_text(json.dumps({"deny_reference": [first.id], "deny_comparison": []}))
+    assert not release_available(original, store)
+    write_release(cleared, output, "2026-10-06", "ng")
+    sanitized = output / "2026-10-06/ng/corpus"
+    assert release_available(sanitized, store)
+    for path, expected in ((original, first.id), (sanitized, None)):
+        rows = (json.loads(line) for line in (path / "versions.jsonl").read_text().splitlines())
+        assert next(v for v in rows if v["id"] == child.id).get("prior_version_id") == expected
+    assert child.prior_version_id == first.id
+    policy.unlink()
+    assert not release_available(original, store)

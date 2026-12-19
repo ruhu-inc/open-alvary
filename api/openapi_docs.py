@@ -219,13 +219,16 @@ OPERATIONS: dict[str, dict] = {
         "words are never shortened. A part of a text that is not public answers like one that does "
         "not exist.",
         "path": {"anchor_id": "The part's ID, from a text's structure."},
+        "parameters": {
+            "as_of": "Qualify this source against changes recorded for this date. The words remain those of the cited edition. This does not establish the law on that date."
+        },
         "errors": MISSING | WITHDRAWN | TOO_LARGE,
     },
     "/sources/{source_id}/legal-changes": {
         "operationId": "get_legal_changes",
         "tag": "Catalogue",
         "summary": "Get a record's changes",
-        "description": "What later laws did to the record's words, newest first, a page at a time: the "
+        "description": "Changes affecting the record, newest first, a page at a time: the "
         "parts they substituted, repealed, amended in their words or renumbered, and the parts they "
         "inserted, each with the amending law and provision, the dates, and whether each published text of "
         "the record includes it. A repealed part may no longer be in force, and the published words of any "
@@ -335,12 +338,13 @@ OPERATIONS: dict[str, dict] = {
         "description": "Ranked legal evidence for a question, for an application that writes answers: each "
         "unit is a provision (or the text a part holds between its provisions, or a whole law's title and "
         "preamble), with its exact words or an excerpt within `max_evidence_bytes`, its byte span and "
-        "hashes to check it, what quoting it asks for, whether it was in force, the definitions it relies "
+        "hashes to check it, what quoting it asks for, the status assessment and its basis, the definitions it relies "
         "on, and why it ranks where it does. A query that cites a part, names a law or asks what a term "
         "means is routed to that first (`query.routes`). The same request over the same revisions gives "
         "the same answer. Nothing is generated: only published texts' words. Without `jurisdiction`, it "
         "covers your plan's jurisdictions. With `scope=applicable`, it also covers the regional and treaty law "
-        "that binds in the one jurisdiction asked about, and says how each unit relates to it.",
+        "that binds in the one jurisdiction asked about, and says how each unit relates to it. "
+        f"{CURRENTNESS_BASIS}",
         "parameters": {
             "q": "The question or words, 1 to 2,000 characters. It may be a citation (`NDPA s. 24(1)(a)`, "
             "`section 24 of the Nigeria Data Protection Act`, `Part V of the NDPA`), a page of one law "
@@ -384,8 +388,8 @@ OPERATIONS: dict[str, dict] = {
         "description": "Before showing an answer that cites the corpus: for each cited part (up to 100), "
         "whether it is still published with the same words (`span_mismatch` when its words don't hash to the "
         "`span_hash` sent), whether a newer text of the same edition "
-        "exists (with the same part's anchor there and whether its words changed), and whether it was in "
-        "force on a date. Given a `jurisdiction`, also whether the record binds there on that date "
+        "exists (with a successor anchor only for a verified match with identical wording), and whether the "
+        "record or provision was assessed as in force on a date, with the basis. Given a `jurisdiction`, also whether the record binds there on that date "
         "(`applicability`): a regional instrument through the country's reviewed membership and the "
         "instrument's legal effect, a treaty through the country's own ratification or accession. A part that "
         "is not public now and one that never was get the same answer, `unavailable`; only a part whose text "
@@ -1099,7 +1103,7 @@ FIELDS: dict[str, dict[str, str]] = {
         "licence": "The terms the text is published under.",
         "attribution_required": "Whether reuse must credit the source.",
         "attribution_text": "The credit to give, when one is required.",
-        "currentness": "Whether the part was in force, and what that rests on.",
+        "currentness": CURRENTNESS_BASIS,
         "authority": "The inputs to the authority signals.",
         "regional": "For a regional instrument: the organ that adopted it, its legal effect, the member states it binds and "
         "its transposition deadline, as its record states them.",
@@ -1374,12 +1378,12 @@ FIELDS: dict[str, dict[str, str]] = {
         "version_id": "The text version checked.",
         "locator": "The part's locator.",
         "newer_version_id": "The newer text, for `newer_version`.",
-        "newer_anchor_id": "The same locator's part in the newer text, when it has one.",
+        "newer_anchor_id": "A verified matching passage in the newer text, omitted when correspondence is uncertain.",
         "reason_code": "`merged`, with `result` `withdrawn`, when the part's record was merged into another "
         "record that is public; told to every caller.",
         "merged_into": "With `reason_code` `merged`: the record to use instead.",
-        "same_words": "Whether the part's words are identical in the newer text.",
-        "currentness": "Whether the part (or, for `newer_version`, the newer text's part) was in force.",
+        "same_words": "True for an identical verified passage. False when no match is verified.",
+        "currentness": f"For `newer_version`, the assessment concerns the newer text. {CURRENTNESS_BASIS}",
         "applicability": "With a `jurisdiction`: whether the record binds there on the date, and what that rests "
         "on.",
     },
@@ -1443,7 +1447,7 @@ FIELDS: dict[str, dict[str, str]] = {
         "in_this_text": "`yes`, `no`, `partly`, or `unknown` (not checked for this text).",
     },
     "SourceView": {
-        "changes_summary": "What later laws did to this record's words, before you read any part: how many "
+        "changes_summary": "How later laws affect this record, before you read any part: how many "
         "reviewed changes, the parts they touch (`affected`, up to 50, then `affected_more`), and how many "
         "no published text of it includes (`not_in_text`). Absent when none is recorded.",
         "id": "The record's ID, such as `ng-foi-act-2011`. It doesn't change.",
@@ -1811,7 +1815,7 @@ FIELDS: dict[str, dict[str, str]] = {
         "applicability": "With `scope=applicable`: the widening applied, and what it rests on and left out.",
     },
     "TextHit": {
-        "unapplied_changes_total": "How many later changes to this part's words its text may not include, when "
+        "unapplied_changes_total": "How many later changes affecting this part its text may not include, when "
         "any are recorded: read the part (Get one part of a text exactly) for what they are.",
         "anchor_id": "The part the passage is in: `/anchors/{anchor_id}` gives it whole.",
         "source_id": "The record.",
@@ -2110,7 +2114,7 @@ HEADERS = {
         "schema": {"type": "string"},
     },
     "UnappliedChanges": {
-        "description": "How many reviewed later changes to this law's words this text does not include, or may "
+        "description": "How many reviewed later changes affecting this law this text does not include, or may "
         "not: parts a later law substituted, repealed, amended or inserted. Absent when there are none. The "
         "words of those parts may not be the law's words now: see Get a record's changes "
         "(`/sources/{source_id}/legal-changes`).",

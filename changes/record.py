@@ -286,7 +286,11 @@ class _Recorder:
 
 
 def publish(
-    conn: Connection, work_ids: Iterable[str] | None = None, *, confidential: Iterable[str] = ()
+    conn: Connection,
+    work_ids: Iterable[str] | None = None,
+    *,
+    confidential: Iterable[str] = (),
+    status_changes: dict[str, list[str]] | None = None,
 ) -> int:
     """Append the events for what changed among these works (all when None); returns how many.
     Call inside the transaction that wrote the catalogue, after the writes. A work in ``confidential``
@@ -339,7 +343,9 @@ def publish(
     revisions = _rights_revisions(rec, scope)
     if state["baselined"]:
         for work_id in sorted(scope):
-            _compare(rec, work_id, now.get(work_id), previous.get(work_id))
+            _compare(
+                rec, work_id, now.get(work_id), previous.get(work_id), (status_changes or {}).get(work_id, ())
+            )
         for item in revisions:
             _rights_changed(rec, item, now.get(item["work_id"]))
     for work_id in sorted(scope):
@@ -392,7 +398,22 @@ def publish(
 
 def _insert(rec: _Recorder, revision: int, epoch) -> None:
     """Append the planned events under one publication revision of the feed's epoch."""
+    evidence = rec.conn.get_execution_options().get("publication_evidence")
     for event in rec.events:
+        if evidence is not None:
+            evidence.append(
+                {
+                    "id": str(event["event_id"]),
+                    "revision": event["event_revision"],
+                    "type": event["event_type"],
+                    "key": digest(event["logical_event_key"]),
+                    "work": digest(event.get("work_id")),
+                    "reviewed": event["reviewed_revision"],
+                    "publication": revision,
+                    "epoch": str(epoch),
+                    "payload": digest(event["payload"]),
+                }
+            )
         rec.conn.execute(
             text(
                 f"INSERT INTO {rec.t['change_event']} (event_id, event_revision, event_type, logical_event_key,"
@@ -1279,23 +1300,73 @@ def _version_diff(conn: Connection, version_id: str) -> dict | None:
     new = conn.scalar(select(versions.c.payload).where(versions.c.id == version_id)) or {}
     prior_id = new.get("prior_version_id")
     prior = conn.scalar(select(versions.c.payload).where(versions.c.id == prior_id)) if prior_id else None
-    if not prior:
+
+    def scope(v):
+        return (
+            v.get("source_id"),
+            v.get("language"),
+            v.get("component_role") or "main",
+            v.get("component_key") or "",
+        )
+
+    if not prior or scope(new) != scope(prior):
         return None
 
     def provisions(version):
         raw = version["canonical_text"].encode()
+        if hashlib.sha256(raw).hexdigest() != version["content_hash"]:
+            return None
+        nodes = {
+            n["id"]: n
+            for n in conn.scalars(select(structure.c.payload).where(structure.c.version_id == version["id"]))
+        }
         found = {}
-        for node in conn.scalars(select(structure.c.payload).where(structure.c.version_id == version["id"])):
+        for node in nodes.values():
+            start, end = node["start_byte"], node["end_byte"]
+            locator = node["locator"]
             if node.get("kind") in DIFF_SKIPPED:
                 continue
-            span = (
-                node.get("span_hash")
-                or hashlib.sha256(raw[node["start_byte"] : node["end_byte"]]).hexdigest()
-            )
-            found[node["locator"]] = (node["start_byte"], span)
+            branch = []
+            current = node
+            while current:
+                if len(branch) >= 64 or not (
+                    0 <= current["start_byte"] <= start < end <= current["end_byte"] <= len(raw)
+                ):
+                    return None
+                if (
+                    current["source_id"] != version["source_id"]
+                    or current["version_id"] != version["id"]
+                    or current["source_hash"] != version["content_hash"]
+                ):
+                    return None
+                if current["kind"] in ("contents", "contents_entry", "quotation", "notice"):
+                    break
+                branch.append(
+                    (
+                        current["kind"],
+                        current["locator"],
+                        current.get("label") or "",
+                        current.get("heading") or "",
+                    )
+                )
+                owner = current.get("parent_id")
+                if owner and owner not in nodes:
+                    return None
+                current = nodes.get(owner)
+            if current:
+                continue
+            if locator in found or raw[start] & 192 == 128 or (end < len(raw) and raw[end] & 192 == 128):
+                return None
+            span = hashlib.sha256(raw[start:end]).hexdigest()
+            if node.get("span_hash") and node["span_hash"] != span:
+                return None
+            found[locator] = (start, span, branch)
         return found
 
     now, before = provisions(new), provisions(prior)
+    if now is None or before is None or any(now[k][2] != before[k][2] for k in now.keys() & before.keys()):
+        # A reused locator in another legal scope needs a reviewed mapping.
+        return None
 
     def ordered(keys, where):
         return [k for k in sorted(keys, key=lambda k: (where[k][0], k))]
@@ -1400,7 +1471,7 @@ def _merges(conn: Connection, now: dict[str, dict], gone: list[str]) -> dict[str
     return {old: kept for old, kept in found.items() if old in gone}
 
 
-def _compare(rec: _Recorder, work_id: str, now: dict | None, before) -> None:
+def _compare(rec: _Recorder, work_id: str, now: dict | None, before, status_fields=()) -> None:
     was_visible = before is not None and before["visible"]
     if now and not was_visible:
         restored = before is not None
@@ -1458,7 +1529,11 @@ def _compare(rec: _Recorder, work_id: str, now: dict | None, before) -> None:
             else None,
         )
         return
-    if work_id not in rec.hushed and digest(now["projection"]) != before["projection_hash"]:
+    # Detail-only corrections are signalled without extending the persisted projection.
+    # Extending that hash would generate a correction for every record on deployment.
+    if work_id not in rec.hushed and (
+        status_fields or digest(now["projection"]) != before["projection_hash"]
+    ):
         # Each correction of a record is a new event, keyed by the projection it leaves, never the next
         # revision of an earlier one (G15): an earlier correction stays true, and a revision with
         # `supersedes` means the earlier one is replaced. As revisions, GET /changes/{event_id} (the latest
@@ -1470,6 +1545,7 @@ def _compare(rec: _Recorder, work_id: str, now: dict | None, before) -> None:
             for f in PUBLIC_FIELDS + PROJECTED_WHEN_SET
             if now["projection"].get(f) != before["projection"].get(f)
         )
+        changed = sorted([*changed, *status_fields])
         rec.add(
             "metadata_corrected",
             f"{work_id}:{digest(now['projection'])[:16]}",
@@ -1509,14 +1585,15 @@ def _text(rec, work_id, now, version_id, facts, *, first):
     payload = rec.conn.scalar(select(versions.c.payload).where(versions.c.id == version_id)) or {}
     # A text that names the one it replaces is no first text, whether or not that one is still public.
     first = first and not payload.get("prior_version_id")
+    diff = _version_diff(rec.conn, version_id)
     rec.add(
         "text_version_published",
         version_id,
         work_id,
         now,
         version={"id": version_id, **facts},
-        reason="first_text" if first else _reason(rec, version_id),
-        extra={"version_diff": diff} if (diff := _version_diff(rec.conn, version_id)) else None,
+        reason="first_text" if first else _reason(rec, version_id) if diff else "unknown",
+        extra={"version_diff": diff} if diff else None,
         # When the official file this text was read from was retrieved.
         observed_at=payload.get("retrieved_at"),
         summary=f"The text of {title} is now available."

@@ -159,6 +159,29 @@ def test_an_endpoint_that_does_not_echo_stays_unverified(world):
     assert not created["verification"]["verified"] and "challenge" in created["verification"]["error"]
 
 
+def test_unreconciled_instance_cannot_claim_or_send_a_queued_delivery(world):
+    created, _ = endpoint_with_monitor(world)
+    store, accounts, hooks, receiver, owner, organisation = world
+    change(store, "Pending delivery.")
+    worker.match(accounts)
+    before = delivery(accounts)
+    requests = list(receiver.requests)
+    with accounts.engine.begin() as conn:
+        instance = accounts.namespace.qualified(conn, "policy", "account_instance")
+        assert conn.execute(text(f"UPDATE {instance} SET database_oid = 0")).rowcount == 1
+    for task in (
+        lambda: deliver(accounts, hooks, Mailer(), BASE),
+        lambda: hooks.test(owner, organisation, created["endpoint"]["id"]),
+        lambda: hooks.verify(owner, organisation, created["endpoint"]["id"]),
+        lambda: worker.run(accounts, Mailer(), BASE, hooks),
+    ):
+        with pytest.raises(AccountError) as error:
+            task()
+        assert (error.value.code, error.value.status) == ("temporarily_unavailable", 503)
+    assert delivery(accounts) == before
+    assert receiver.requests == requests
+
+
 def test_a_match_is_delivered_signed_once(world):
     created, monitor = endpoint_with_monitor(world)
     store, accounts, hooks, receiver, owner, organisation = world
@@ -453,10 +476,11 @@ def test_deliveries_not_reached_within_the_time_budget_wait_for_the_next_run(wor
     assert deliver(accounts, hooks, Mailer(), BASE, now=now)["delivered"] == 2
 
 
-def test_a_failing_worker_step_does_not_stop_the_others_and_the_run_still_fails(world, monkeypatch):
+@pytest.mark.parametrize("failure", [RuntimeError("mail down"), AccountError("not_found", 404, "Gone")])
+def test_a_failing_worker_step_does_not_stop_the_others_and_the_run_still_fails(world, monkeypatch, failure):
     store, accounts, hooks, receiver, owner, organisation = world
     ran = []
-    monkeypatch.setattr(worker, "digests", lambda *a: (_ for _ in ()).throw(RuntimeError("mail down")))
+    monkeypatch.setattr(worker, "digests", lambda *a: (_ for _ in ()).throw(failure))
     monkeypatch.setattr(worker, "enforce_limits", lambda *a: ran.append("limits") or 0)
     monkeypatch.setattr(worker, "purge", lambda *a: ran.append("purge") or 0)
     with pytest.raises(worker.StepsFailed, match="digests"):

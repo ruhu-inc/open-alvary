@@ -6,6 +6,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { verifyReceipt } from "../clients/receipt/receipt.js";
 import {
+  supportedAnswer,
   installCheckClaimInterceptor,
   parseCitationAndQuote,
   looksLikeProof,
@@ -43,8 +44,9 @@ import {
   countriesNamed,
   countryOfSource,
   countryOfReceipt,
-  checkedLawNote,
+  checkedLawNote, receiptOrigin, quoteFound,
   scopeNote,
+  datedRequestNotice,
   runDeviceTurn,
 } from "../web/public/agents/runtime/device-pipeline.js";
 
@@ -134,6 +136,24 @@ describe("LC-16 fetch wrapper with McpClient", () => {
       interceptor.uninstall();
       globalThis.fetch = originalFetch;
     }
+  });
+
+  it("binds an own-key search and rejects a rewrite that adds a date or changes the scope", async () => {
+    const calls=[];
+    const host={fetch:async (url,init)=>{calls.push(JSON.parse(init.body).params.arguments);return new Response("{}");}};
+    const handler=installCheckClaimInterceptor({targetGlobal:host,scopeForTurn:()=>["ng"]});
+    const call=(name,args)=>host.fetch("/agents/mcp",{method:"POST",body:JSON.stringify({
+      method:"tools/call",id:1,params:{name,arguments:{query:"test",...args}},
+    })});
+    try {
+      await call("search_catalogue",{});
+      await call("retrieve_evidence",{});
+      for (const args of [{jurisdictions:["gh"]},{jurisdictions:[]},{jurisdictions:["ng","gh"]},
+        {scope:"applicable"},{as_of:"2025-11-01"}]) {
+        assert.equal((await (await call("retrieve_evidence",args)).json()).error.code,-32602);
+      }
+      assert.deepEqual(calls,[{query:"test",jurisdiction:"ng"},{query:"test",jurisdictions:["ng"]}]);
+    } finally {handler.uninstall();}
   });
 
   it("captures tool errors (rate_limited / paused / unavailable) via onToolError", async () => {
@@ -274,6 +294,14 @@ describe("web/public/agents/site-actions.js", () => {
 });
 
 describe("web/public/agents/receipt-card.js architecture & state mapping", () => {
+  it("an insertion beside quoted words does not assert a change to those words", () => {
+    const headline = bandHeadlineForReceipt({
+      status: "matches_as_published",
+      findings: { quote: "exact", qualifications: [{ statement: "S. 2A was inserted after s. 2" }] },
+    });
+    assert.match(headline, /found as published.*nearby part/);
+    assert.doesNotMatch(headline, /changed the words|in force/i);
+  });
   const cardSrc = fs.readFileSync(path.join(repoRoot, "web/public/agents/receipt-card.js"), "utf8");
 
   it("uses open Shadow DOM, adoptedStyleSheets, @container, @layer, ElementInternals, and no :host-context", () => {
@@ -498,7 +526,8 @@ describe("the thread: what is checked without AI, and what the AI's words may dr
     const made = [...siteSrc.matchAll(/this\._appendResult\(/g)].length;
     assert.ok(made >= 4, "expected the form, saved-proof, agent and restore paths");
     assert.match(siteSrc, /if \(!verification\.ok\) \{\s*this\._appendNotice\(verificationErrorMessage/);
-    assert.match(siteSrc, /if \(!verification\.ok\) continue;/);
+    assert.match(siteSrc, /if \(!verification\?\.ok\) \{\s*unavailable = true; continue;/);
+    assert.match(siteSrc, /if \(!await readable\(item\.receipt\.part\)\) \{\s*unavailable = true; continue;/);
   });
 });
 
@@ -873,18 +902,22 @@ describe("Ask AI searches only the countries a question names", () => {
     }
   });
 
-  it("searches each country named, and says which named one it did not", async () => {
+  it("searches all explicit countries or none", async () => {
     assert.deepEqual((await turn("Compare bail in Nigeria and Rwanda")).scopes.map(String).sort(), ["ng", "rw"]);
     assert.equal(scopeNote("Compare bail in Nigeria and Rwanda", SITE), "");
     const mixed = await turn("Can a Ghanaian open a company in Nigeria?");
-    assert.deepEqual(mixed.scopes, [["ng"]]);
-    assert.match(mixed.text, /searched the laws of Nigeria only, not Ghana\./);
+    assert.deepEqual(mixed.scopes, []);
+    assert.equal(mixed.prompts, 0);
+    assert.match(mixed.text, /did not look for an answer about Ghana/);
   });
 
-  it("says whose law it searched when the question names no country", async () => {
-    const { text, scopes } = await turn("How long can the police hold someone?");
-    assert.deepEqual(scopes, [["ng"]]);
-    assert.match(text, /searched the laws of Nigeria\. For Rwanda, name the country/);
+  it("requests scope without a default choice", async () => {
+    for (const q of ["How long can the police hold someone?", "Rules in Lagos?", "Rules in Kigali?", "Rules in Nigera?"]) {
+      const { text, scopes, prompts } = await turn(q);
+      assert.deepEqual(scopes, []);
+      assert.equal(prompts,0);
+      assert.match(text, /Which jurisdiction/);
+    }
   });
 
   it("tells apart countries whose names share words", () => {
@@ -920,7 +953,7 @@ describe("Ask AI searches only the countries a question names", () => {
   });
 
   // The sections of an own-key answer whose quotes were found, by record ID, as the page keeps them.
-  const foundIn = (...ids) => ids.map((id) => ({ country: countryOfSource(id), found: true }));
+  const foundIn = (...ids) => ids.map((id) => ({ country: countryOfSource(id), regional: /^(aa|ecowas)-/.test(id), found: true }));
   const NG = "The quote found is from the law of Nigeria.";
 
   it("says whose law an own-key answer's quotes are from, and warns for a country asked about and not found", () => {
@@ -952,7 +985,7 @@ describe("Ask AI searches only the countries a question names", () => {
   });
 
   it("names a regional or international text apart, and never as a country's law", () => {
-    assert.deepEqual(checkedLawNote("Bail in Ghana?", foundIn("aa-unit", "ecowas-law", "xx-id")), {
+    assert.deepEqual(checkedLawNote("Bail in Ghana?", foundIn("aa-unit", "ecowas-law")), {
       text: "The quotes found are from a regional or international text. No quote was found in the law of Ghana.",
       tone: "amber",
     });
@@ -995,11 +1028,28 @@ describe("Ask AI searches only the countries a question names", () => {
     assert.equal(countryOfReceipt(receipt("za-regional", "gh", "regional_direct")), null);
     assert.equal(countryOfReceipt(receipt("za-regional", "gh", "treaty_in_force_for_state")), null);
     assert.equal(countryOfReceipt(receipt("ecowas-treaty-1993", "gh", "non_binding")), null);
-    // The country asked for is not the section's country: another country's law keeps its own.
-    assert.equal(countryOfReceipt(receipt("ng-foi-act-2011", "gh", "comparative")), "ng");
-    assert.equal(countryOfReceipt(receipt("ng-foi-act-2011", "gh", null)), "ng");
-    // No finding: the ID's prefix, and no country for a regional body's or an unknown one.
-    assert.equal(countryOfReceipt(receipt("gh-act-998-2019-7a02c57e", null, null)), "gh");
+    // A prefix is insufficient for older signed receipts without a national finding.
+    assert.equal(countryOfReceipt(receipt("ng-foi-act-2011", "gh", "comparative")), null);
+    assert.equal(countryOfReceipt(receipt("ng-foi-act-2011", "gh", null)), null);
+    for (const status of ["does_not_bind", "not_in_force"]) {
+      const signed = { status, part: { source_id: "za-regional" },
+        findings: { quote: "exact", applicability: { relation: "comparative" } } };
+      const context = { source_id: "za-regional", jurisdiction_id: "ng" };
+      assert.equal(receiptOrigin(signed, { ...context, source_id: "wrong" }).country, null);
+      assert.equal(receiptOrigin(signed, { ...context, treaty: true }).regional, true);
+      const note = checkedLawNote("Ghana?", [{ ...receiptOrigin(signed, context), found: quoteFound(signed) }]);
+      assert.match(note.text, /Nigeria.*Ghana/);
+      assert.equal(note.tone, "amber");
+      signed.findings.quote = "absent";
+      assert.equal(quoteFound(signed), false);
+    }
+    for (const id of ["xx-local", "za-regional"]) {
+      const origin = receiptOrigin({ part: { source_id: id } });
+      const note = checkedLawNote("Ghana?", [{ ...origin, found: true }]);
+      assert.match(note.text, /jurisdiction is unknown/);
+      assert.doesNotMatch(note.text, /South Africa|regional or international/);
+    }
+    assert.equal(countryOfReceipt(receipt("gh-act-998-2019-7a02c57e", null, null)), null);
     assert.equal(countryOfReceipt(receipt("aa-ua-commercial", null, null)), null);
     assert.equal(countryOfReceipt(receipt("xx-id", null, null)), null);
     assert.equal(countryOfReceipt({}), null);
@@ -1012,5 +1062,200 @@ describe("Ask AI searches only the countries a question names", () => {
     assert.deepEqual(countriesForQuestion("bail in Ghana", ["ng", "gh"]), ["gh"]);
     assert.equal(scopeNote("bail in Ghana", ["ng", "gh"]), "");
     assert.equal(scopeNote("bail in Ghana", []), "");
+  });
+});
+
+
+describe("conclusions depend on complete checks", () => {
+  const quote="An application for inspection must be made in writing";
+  const answer="An inspection is allowed. “"+quote+"”";
+  const match={quote,found:true};
+  it("withholds on a failed, limited, truncated or absent check",()=>{
+    assert.doesNotMatch(supportedAnswer(answer,[match]), /An inspection is allowed/);
+    assert.match(supportedAnswer(answer,[match]), /application for inspection/);
+    const mixed = supportedAnswer(answer + " You are also exempt from tax.", [match]);
+    assert.doesNotMatch(mixed, /exempt from tax/);
+    assert.match(mixed, /withheld/);
+    for (const checks of [[],[match,{quote:"Another",found:false}],
+        [{...match,limitation:"not_in_force"}],[{...match,limitation:"does_not_bind"}],
+        [{quote:quote.slice(0,25),found:true}]]){
+      assert.doesNotMatch(supportedAnswer(answer,checks),/inspection/);
+    }
+    assert.doesNotMatch(supportedAnswer(answer,[match],1),/inspection/);
+    assert.doesNotMatch(supportedAnswer(answer+" “A second unsupported assertion is also inserted here.”",[match]),/inspection/);
+  });
+});
+
+describe("Ask AI fit, evidence and release checks", () => {
+  const quote = "An application for inspection must be made in writing";
+  const draft = "The section calls for a written application.";
+  const source = {
+    anchor_id:"a1", source_id:"s1", version_id:"v1", jurisdiction_id:"ng", language:"en",
+    unit:"provision", citation:"Example Act, s.1", text:quote + ".", complete:true,
+  };
+  const pack = (units) => ({
+    schema_version:"oa-evidence-1", status:"results", evidence:units,
+    coverage:{ incomplete_evidence:false, omitted_units:0, degraded:[], unsupported:[] },
+  });
+  const ask = async ({ units=[source], change, fit=() => ({ answers:true }), receipt, answer } = {}) => {
+    const {createHash} = await import("node:crypto");
+    const evidence = pack(units.map(u => ({ ...u, span_hash:createHash("sha256").update(u.text).digest("hex") })));
+    change?.(evidence);
+    const calls = [];
+    const prompts = [];
+    const result = await runDeviceTurn({
+      question:"How do I apply in Nigeria?", jurisdictions:["ng","rw"],
+      mcp:{callTool:async (name, args) => {
+        calls.push([name,args]);
+        if (name === "retrieve_evidence") return JSON.stringify(evidence);
+        const check = {status:"words_found",part:{...evidence.evidence[0]},findings:{quote:"exact"}};
+        receipt?.(check);
+        return JSON.stringify({receipt:check});
+      }},
+      model:{generateJson:async prompt => {
+        prompts.push(prompt);
+        if (prompt.startsWith("Decide whether")) return fit(prompt);
+        return answer || { covered:true,answer:draft,quotes:[{quote}] };
+      }},
+    });
+    return {...result, calls, prompts};
+  };
+
+  it("binds the actual draft, question and fifth unit to fit, and the quote to the exact anchor", async () => {
+    const units = [source,...Array.from({length:4},(_,i)=>({
+      ...source, anchor_id:"other"+i, text:"Distinct exception number " + i,
+    }))];
+    const ok = await ask({units});
+    assert.match(ok.text,/written application/);
+    assert.ok(ok.prompts[1].includes(draft));
+    assert.ok(ok.prompts[1].includes("Distinct exception number 3"));
+    assert.deepEqual(ok.calls[0][1].jurisdictions,["ng"]);
+    assert.deepEqual(ok.calls[1],["check_claim",{anchor_id:"a1",quote,jurisdiction:"ng",language:"en"}]);
+    const negative = await ask({units,fit:p=>({answers:!p.includes("Distinct exception number 3")})});
+    assert.doesNotMatch(negative.text,/written application/);
+    assert.equal(negative.calls.length,1);
+  });
+
+  it("withholds on a negative, incomplete, malformed, failed or timed out fit without retrying", async () => {
+    for (const fit of [()=>undefined,()=>null,()=>({answers:1}),()=>({}),()=>({answers:false}),
+      ()=>({answers:true,contrary:true}),()=>{throw Error("timeout")},()=>Promise.reject(Error("offline"))]) {
+      const output = await ask({fit});
+      assert.doesNotMatch(output.text,/written application/);
+      assert.equal(output.prompts.length,2);
+      assert.equal(output.calls.length,1);
+    }
+  });
+
+  it("keeps citation years and quoted dates distinct from historical requests", () => {
+    for (const title of ["Copyright Act 2022", "Act of 2022", "May I inspect the register?",
+        'What does “before March 2024” mean?']) assert.equal(datedRequestNotice(title), "");
+  });
+
+  for (const count of [3, 4, 5]) it("checks both countries with " + count + " available hits each", async () => {
+    const {createHash} = await import("node:crypto");
+    const unit = (country, n) => {
+      const text = country + " rule " + n + " requires a written application for inspection.";
+      return {...source, jurisdiction_id:country, anchor_id:country+n, text,
+        source_id:country, version_id:country+"-v", span_hash:createHash("sha256").update(text).digest("hex")};
+    };
+    const result = await runDeviceTurn({
+      question:"Compare inspection in Nigeria and Rwanda.", jurisdictions:["ng","rw"],
+      mcp:{callTool:async (name,args) => {
+        if (name === "retrieve_evidence") {
+          const units = Array.from({length:count},(_,i)=>unit(args.jurisdictions[0],i));
+          return JSON.stringify(pack(units.slice(0,args.max_units)));
+        }
+        return JSON.stringify({receipt:{status:"words_found",part:unit(args.jurisdiction,0),findings:{quote:"exact"}}});
+      }},
+      model:{generateJson:async prompt => prompt.startsWith("Decide whether") ? {answers:true} : {
+        covered:true, answer:"Both countries require a written application.",
+        quotes:["ng","rw"].map(country=>({quote:unit(country,0).text})),
+      }},
+    });
+    assert.equal(result.answer?.covered,true,result.text);
+    assert.equal(result.sections.length,6);
+    assert.deepEqual(result.checked.map(c=>[c.section.jurisdiction_id,c.found]),[["ng",true],["rw",true]]);
+  });
+
+  it("refuses a server that exceeds one country's budget even if the combined pack fits",async()=>{
+    const {createHash} = await import("node:crypto");
+    const result = await runDeviceTurn({
+      question:"Compare inspection in Nigeria and Rwanda.", jurisdictions:["ng","rw"],
+      mcp:{callTool:async (_,args) => {
+        const [country] = args.jurisdictions;
+        assert.equal(args.max_units,3);
+        return JSON.stringify(pack(Array.from({length:country==="rw"?4:2},(_,i)=>({
+          ...source, jurisdiction_id:country, anchor_id:country+i,
+          span_hash:createHash("sha256").update(source.text).digest("hex"),
+        }))));
+      }},
+    });
+    assert.equal(result.answer,null);
+    assert.deepEqual(result.sections,[]);
+  });
+
+  it("declines historical requests before calling a provider or searching a modern edition",async()=>{
+    for (const question of ["In Nigeria as of 1 August 2025?", "Au Rwanda en vigueur le 1 novembre 2025 ?",
+      "Ghana in 2025", "Nigeria on 2025-06-30",
+      "What was Nigeria's law on August 1, 2025?", "What was Nigeria's law in August 2025?",
+      "What was Nigeria's law before March 2024?", "Quelle était la loi au Rwanda en août 2025 ?",
+      "What did Nigeria's law say last year?", "Au Rwanda le 1er février 2024 ?",
+      "Quelle était la loi l’an dernier ?", "What applied on Aug. 1st, 2025?"]) {
+      assert.ok(datedRequestNotice(question), question);
+      const result=await runDeviceTurn({question,jurisdictions:["ng","rw","gh"]});
+      assert.match(result.text,/cannot verify the law on a requested date/);
+    }
+  });
+
+  it("does not let one favourable verdict approve additional unmarked claims", async () => {
+    for (const extra of [" The fee is waived.", " No fee applies!", "\nFree for everyone.", "; no fee applies", "免费。全部免费"]) {
+      const output = await ask({answer:{covered:true,answer:draft+extra,quotes:[{quote}]}});
+      assert.equal(output.answer.covered,false);
+      assert.equal(output.calls.length,1);
+      assert.doesNotMatch(output.text,/written application/);
+    }
+  });
+
+  it("does not submit out-of-scope, abbreviated or incomplete evidence to a model", async () => {
+    for (const change of [
+      e=>e.evidence[0].language="fr", e=>e.evidence[0].jurisdiction_id="rw",
+      e=>e.evidence[0].text="x".repeat(1200)+"except on Sunday",
+      e=>e.evidence[0].text+="Changed.", e=>e.evidence[0].complete=false,
+      e=>e.coverage.omitted_units=1, e=>e.coverage.degraded=["timeout"], e=>e.status="degraded",
+      e=>e.evidence[0].warnings=["stale"], e=>e.evidence[0].unapplied_changes_total=1,
+      e=>e.evidence[0].regional={},e=>delete e.evidence[0].version_id,
+      e=>e.evidence.push(e.evidence[0]), e=>e.evidence[0].unit="document",
+    ]) {
+      const output = await ask({change});
+      assert.equal(output.prompts.length,0);
+      assert.equal(output.calls.length,1);
+      assert.doesNotMatch(output.text,/written application/);
+    }
+  });
+
+  it("rejects an edition swap, ambiguity, failed check, omission or qualified receipt", async () => {
+    for (const receipt of [r=>r.part.anchor_id="a2",r=>r.part.version_id="v2",r=>r.part.language="fr",
+      r=>r.status="ambiguous",r=>r.status="not_in_force",r=>r.status="does_not_bind",
+      r=>r.findings.quote="with_omissions",r=>r.findings.qualifications_total=1,
+      r=>r.findings.newer_text={},r=>{throw Error("unavailable")}]) {
+      const output = await ask({receipt});
+      assert.doesNotMatch(output.text,/written application/);
+      assert.equal(output.answer.covered,false);
+    }
+  });
+
+  it("retains no questions, answer previews or payloads in Law check trace events or spans", async () => {
+    const { TraceBus } = await import("../web/public/agents/runtime/trace.js");
+    const bus = new TraceBus();
+    bus.metadataOnly = true;
+    const run = bus.start("run",{input:"secret-question",streamToken:"turn-stream-1"});
+    const tool = bus.start("tool",{parent:run, tool:"check_claim",args:{quote:"secret-quote"}});
+    bus.update(tool,{resultPreview:"secret-evidence"});
+    bus.note("agent_result",{parent:run,text:"secret-response"});
+    bus.fail(tool,new Error("secret-error"));
+    bus.end(run,{answerPreview:"secret-conclusion"});
+    const encoded = JSON.stringify([bus.export(), [...bus.spans.values()]]);
+    assert.doesNotMatch(encoded,/secret-/);
+    assert.match(encoded,/check_claim/);
   });
 });

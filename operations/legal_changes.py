@@ -17,6 +17,7 @@ reported. Reading the workbench's events can fail (a missing grant): the caller 
 events and changes as they are and says so.
 """
 
+from contextlib import nullcontext
 from datetime import date, datetime
 
 from sqlalchemy import text
@@ -111,12 +112,18 @@ def publish(
     held: set[str],
     *,
     dry_run: bool = False,
+    connection=None,
 ) -> dict:
     """Publish the reviewed events and their changes. ``heads``: each reviewed event's latest revision
     (``reviewed``); ``names``: reviewers' names by email; ``aliases``: workbench work id → published id;
     ``held``: published work ids that publish no events or changes (withheld names, privacy holds)."""
     from changes.record import current
 
+    if connection is None and not dry_run and heads:
+        from operations.activation_postgres import installed
+
+        if installed(engine):
+            raise legal_events.Refused("Legal changes require protected publication on this catalogue")
     report: dict = {"events": {"added": 0, "unchanged": 0}, "changes": {"added": 0, "updated": 0,
                     "unchanged": 0, "removed": 0}, "waiting": 0, "held": 0, "quarantined": []}  # fmt: skip
 
@@ -131,7 +138,7 @@ def publish(
         items.append((event_id, head, event))
     works = {e["affected_work"] for _, _, e in items if e["affected_work"]}
     amending = {e["asserting_work"] for _, _, e in items if e.get("asserting_work")}
-    with engine.connect() as conn:
+    with engine.connect() if connection is None else nullcontext(connection) as conn:
         public = set(current(conn, works | amending)) if works | amending else set()
         table = _table(conn)
         locators: dict[str, set[str]] = {}
@@ -139,6 +146,8 @@ def publish(
             try:
                 locators[work] = legal_events._locators(conn, work)
             except Exception:  # noqa: BLE001 - a work with no public text: provisions are not checked
+                if connection is not None:
+                    raise
                 locators[work] = set()
     if table is None:
         report["changes_table"] = "missing: the public migration 0061 has not run"
@@ -155,7 +164,7 @@ def publish(
         if not work or work not in public:
             report["waiting"] += 1
             continue
-        if work in held:
+        if work in held or event.get("asserting_work") in held:
             report["held"] += 1
             continue
         if event.get("supersedes") in refused:
@@ -181,7 +190,9 @@ def publish(
     # The changes first, so the change log's announcement of each event can name the amending law by its
     # citation (changes.record); then the events, one by one: a change whose event is refused is taken down.
     if table is not None:
-        _write_changes(engine, table, published_rows, report, dry_run, remove_others=False)
+        _write_changes(
+            engine, table, published_rows, report, dry_run, remove_others=False, connection=connection
+        )
     for event_id, head, event, reviewer, effect, work in eligible:
         if effect in FORCE_FREE:
             continue
@@ -189,7 +200,9 @@ def publish(
         file = {"events": [{**published, "id": event_id, "review_state": "reviewed", "reviewed_by": reviewer,
                             "reviewed_at": head["created_at"].isoformat()}]}  # fmt: skip
         try:
-            done = legal_events.publish(engine, legal_events.EventFile.model_validate(file), dry_run=dry_run)
+            done = legal_events.publish(
+                engine, legal_events.EventFile.model_validate(file), dry_run=dry_run, connection=connection
+            )
         except (legal_events.Refused, ValueError) as error:
             report["quarantined"].append({"event_id": event_id, "work": work, "reason": str(error)[:300]})
             published_rows.pop(event_id, None)
@@ -197,7 +210,16 @@ def publish(
         report["events"]["added"] += done["events_added"]
         report["events"]["unchanged"] += done["unchanged"]
     if table is not None:
-        _write_changes(engine, table, published_rows, report, dry_run, remove_others=True, write=False)
+        _write_changes(
+            engine,
+            table,
+            published_rows,
+            report,
+            dry_run,
+            remove_others=True,
+            write=False,
+            connection=connection,
+        )
     return report
 
 
@@ -217,12 +239,16 @@ def _write_changes(
     *,
     remove_others: bool,
     write: bool = True,
+    connection=None,
 ) -> None:
     """Write corpus.legal_change: new rows added and edited ones (an answer for another text) updated; with
     ``remove_others``, rows no longer published (held back, a work now held) removed. Each counted."""
     import json
 
-    with engine.connect() as conn, conn.begin() as transaction:
+    with (
+        engine.connect() if connection is None else nullcontext(connection) as conn,
+        conn.begin() if connection is None else conn.begin_nested() as transaction,
+    ):
         held_rows = {r.event_id: r for r in conn.execute(text(f"SELECT * FROM {table}"))}
         for event_id, row in rows.items() if write else ():
             values = {**row, "in_texts": json.dumps(row["in_texts"], sort_keys=True)}

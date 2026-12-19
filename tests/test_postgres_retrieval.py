@@ -222,7 +222,7 @@ def test_a_withdrawn_text_vanishes_from_retrieval_and_the_check(store, client):
     assert gone == {"index": 0, "result": "unavailable", "anchor_id": anchor.id}
 
 
-def test_the_check_finds_newer_texts_and_wrong_hashes(store, client):
+def test_the_check_finds_newer_texts_and_wrong_hashes(store, client, tmp_path, monkeypatch):
     _, version, nodes = publish_act(store, UNITS)
     corrected = [dict(u) for u in UNITS]
     corrected[5] = {"kind": "list_item", "text": "(b) from wages — café, naïve, 中文."}
@@ -242,9 +242,31 @@ def test_the_check_finds_newer_texts_and_wrong_hashes(store, client):
     assert answer.status_code == 200, answer.text
     first, second, wrong, missing = answer.json()["results"]
     assert first["result"] == "newer_version" and first["newer_version_id"] == newer.id
-    assert first["newer_anchor_id"] == newer_nodes["sec_1"].id and first["same_words"] is False
+    assert first.get("newer_anchor_id") is None and first["same_words"] is False
+    assert second["newer_anchor_id"] == newer_nodes["sec_2"].id
     assert second["result"] == "newer_version" and second["same_words"] is True
     assert wrong["result"] == "span_mismatch" and missing["result"] == "unavailable"
+    import json
+
+    policy = tmp_path / "lineage.json"
+    monkeypatch.setenv("ALVARY_LINEAGE_RESTRICTIONS_FILE", str(policy))
+    for hide in ("comparison", "reference"):
+        policy.write_text(
+            json.dumps(
+                {
+                    "deny_comparison": [version.id] if hide == "comparison" else [],
+                    "deny_reference": [version.id] if hide == "reference" else [],
+                }
+            )
+        )
+        answer = client.post("/currentness", json={"items": [{"anchor_id": nodes["sec_2"].id}]})
+        assert answer.status_code == 200, answer.text
+        checked = answer.json()["results"][0]
+        assert not checked.get("newer_anchor_id") and not checked.get("same_words")
+        if hide == "reference":
+            assert newer.id not in answer.text
+        else:
+            assert checked.get("newer_version_id") == newer.id
     assert client.post("/currentness", json={"items": []}).status_code == 400
     assert client.post("/currentness", json={"items": [{"locator": "sec_1"}]}).status_code == 400
 
@@ -519,3 +541,156 @@ def test_every_span_retrieve_can_quote_passes_the_check(store, client):
     }
     wrong = client.post("/currentness", json={"items": [{**items[0], "span_hash": "0" * 64}]}).json()
     assert wrong["results"][0]["result"] == "span_mismatch"
+
+
+@pytest.mark.parametrize("cause", ["timeout", "gap"])
+def test_mixed_check_discards_partial_results(store, client, tmp_path, monkeypatch, cause):
+    from test_mcp import rpc, rpc26
+
+    from retrieval.check import Checker, MappingGap
+
+    _, _, nodes = publish_act(store, UNITS)
+    ids = [nodes["sec_1"].id, "nod_prior_purge", nodes["sec_2"].id]
+    body = {"items": [{"anchor_id": key} for key in ids]}
+    locate = Checker._locate
+
+    def broken(self, item):
+        if item.anchor_id == ids[-1]:
+            if cause == "timeout":
+                raise TimeoutError("private store failure")
+            raise MappingGap()
+        return locate(self, item)
+
+    monkeypatch.setattr(Checker, "_locate", broken)
+    rest = client.post("/currentness", json=body)
+    assert rest.status_code == (503 if cause == "timeout" else 400), rest.text
+    assert "results" not in rest.json() and ids[0] not in rest.text
+    assert rest.json()["code"] == ("temporarily_unavailable" if cause == "timeout" else "invalid_input")
+    tools = TestClient(create_app(store, tmp_path))
+    for profile in (rpc, rpc26):
+        response = profile(tools, "tools/call", {"name": "check_currentness", "arguments": body})
+        data = response.json()
+        assert ids[0] not in response.text and "private store failure" not in response.text
+        if cause == "timeout":
+            assert response.status_code == 503 and "result" not in data, data
+            assert data["error"]["code"] == 10004
+            assert data["error"]["data"]["code"] == "temporarily_unavailable"
+        else:
+            assert response.status_code == 200 and data["result"]["isError"], data
+
+
+def test_candidates_with_identical_words_require_verified_role_language_scope(store):
+    from retrieval.check import MappingGap, counterpart
+
+    _, version, nodes = publish_act(store, UNITS)
+    rows = list(nodes.values())
+    one = nodes["sec_1"]
+    for updates in ({"component_role": "annex", "component_key": "annex-1"}, {"language": "fr"}):
+        with pytest.raises(MappingGap):
+            counterpart(version, one, rows, version.model_copy(update=updates), rows)
+    for updates in (
+        {"kind": "quotation"},
+        {"parent_id": "missing"},
+        {"start_byte": one.start_byte + 1},
+        {"span_hash": "0" * 64},
+    ):
+        others = [n.model_copy(update=updates) if n.id == one.id else n for n in rows]
+        with pytest.raises(MappingGap):
+            counterpart(version, one, rows, version, others)
+
+
+def test_an_unchanged_part_is_still_matched_after_a_part_is_inserted_before_it(store, client, tmp_path):
+    """Republication with an earlier insertion moves every later part's position. Its words and number
+    are the same, so the check names it in the newer text, alone or in a batch."""
+    from test_mcp import rpc
+
+    _, first, nodes = publish_act(store, UNITS)
+    inserted = {"kind": "paragraph", "text": "1A. The Board is established.", "notes": ["Board"]}
+    _, _, after = publish_act(store, UNITS[:2] + [inserted] + UNITS[2:], record=False)
+    assert after["sec_2"].order != nodes["sec_2"].order
+    body = {"items": [{"anchor_id": nodes["sec_1"].id}, {"anchor_id": nodes["sec_2"].id}]}
+    response = client.post("/currentness", json=body)
+    assert response.status_code == 200, response.text
+    for result, locator in zip(response.json()["results"], ("sec_1", "sec_2"), strict=True):
+        assert result["result"] == "newer_version" and result["same_words"] is True
+        assert result["newer_anchor_id"] == after[locator].id
+    tools = rpc(
+        TestClient(create_app(store, tmp_path)),
+        "tools/call",
+        {"name": "check_currentness", "arguments": body},
+    )
+    assert tools.status_code == 200 and not tools.json()["result"].get("isError")
+
+
+def test_a_replaced_part_with_no_verified_counterpart_names_no_successor(store, client, monkeypatch):
+    """The replaced text cannot be read any more, so the caller is told a newer text exists and is given
+    no part of it, and the other items of the batch are still answered."""
+    from retrieval import check
+
+    _, _, nodes = publish_act(store, UNITS)
+    publish_act(
+        store,
+        UNITS[:2] + [{"kind": "paragraph", "text": "1A. The Board is established."}] + UNITS[2:],
+        record=False,
+    )
+    real = check.counterpart
+
+    def gap(version, node, *rest):
+        if node.locator == "sec_2":
+            raise check.MappingGap
+        return real(version, node, *rest)
+
+    monkeypatch.setattr(check, "counterpart", gap)
+    body = {"items": [{"anchor_id": nodes["sec_1"].id}, {"anchor_id": nodes["sec_2"].id}]}
+    response = client.post("/currentness", json=body)
+    assert response.status_code == 200, response.text
+    one, two = response.json()["results"]
+    assert one["result"] == two["result"] == "newer_version" and one["newer_anchor_id"]
+    assert two.get("newer_anchor_id") is None and two["same_words"] is False
+
+
+@pytest.mark.parametrize("duplicate", [False, True])
+@pytest.mark.parametrize("still_public", [False, True])
+def test_reused_number_after_an_insertion_is_not_a_successor(
+    store, client, tmp_path, duplicate, still_public
+):
+    from test_mcp import rpc
+
+    _, original, nodes = publish_act(store, UNITS)
+    moved = (
+        UNITS[:6]
+        + [
+            {"kind": "paragraph", "text": "1A. A new board."},
+            UNITS[6],
+            {"kind": "paragraph", "text": "“Court” means a tax court."},
+        ]
+        + UNITS[6 if duplicate else 8 :]
+    )
+    _, latest, after = publish_act(store, moved, record=False)
+    assert after["sec_2"].heading == nodes["sec_2"].heading
+    if still_public:
+        corpus = store.load()
+        next(v for v in corpus.versions if v.id == original.id).verification_status = "verified"
+        next(r for r in corpus.rights if r.source_id == WORK).approved_content_hashes = [
+            original.content_hash,
+            latest.content_hash,
+        ]
+        store.save(corpus)
+        assert client.get("/anchors/" + nodes["sec_2"].id).status_code == 200
+    body = {"items": [{"anchor_id": nodes[key].id} for key in ("sec_1", "sec_2")]}
+    rest = client.post("/currentness", json=body)
+    tool = rpc(
+        TestClient(create_app(store, tmp_path)),
+        "tools/call",
+        {"name": "check_currentness", "arguments": body},
+    ).json()["result"]
+    if still_public:
+        assert rest.status_code == 400 and tool["isError"]
+        assert "correspondence" in tool["content"][0]["text"]
+    else:
+        assert rest.status_code == 200
+        assert json.loads(tool["content"][0]["text"]) == rest.json()
+        first, second = rest.json()["results"]
+        assert first["same_words"] and first["newer_anchor_id"] == after["sec_1"].id
+        assert second["result"] == "newer_version" and second["newer_version_id"] == latest.id
+        assert second.get("newer_anchor_id") is None and not second["same_words"]

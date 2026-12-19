@@ -47,9 +47,10 @@ from api.repositories import LegacyRepository, PublicUnavailable, ResultTooLarge
 from api.store import Store, check_legacy_authority
 from changes.feed import Withdrawals
 from changes.routes import create_router as create_changes_router
-from retrieval.check import Checker
+from retrieval.check import Checker, MappingGap
 from retrieval.pack import INCLUDE, Retriever
 from retrieval.pack import Request as EvidenceRequest
+from rights.lineage import restrictions
 from schema.public import (
     LEGAL_STATUS,
     AnchorView,
@@ -195,6 +196,10 @@ def create_v1_app(
                     return name, None
         return None
 
+    @app.exception_handler(MappingGap)
+    async def incompatible(request, exception):
+        return problem("invalid_input", request_id(request), detail=str(exception))
+
     @app.exception_handler(SourceUnavailable)
     async def missing(request, exception):
         found = await run_in_threadpool(withdrawn, request)
@@ -221,6 +226,7 @@ def create_v1_app(
     @app.exception_handler(SQLAlchemyError)
     @app.exception_handler(ValidationError)
     @app.exception_handler(PublicUnavailable)
+    @app.exception_handler(TimeoutError)
     @app.exception_handler(AdmissionUnavailable)
     async def unavailable(request, exception):
         return problem("temporarily_unavailable", request_id(request))
@@ -405,7 +411,7 @@ def create_v1_app(
         payload = page.model_dump_json().encode()
         if len(payload) > MAX_SINGLE_RESPONSE_BYTES:
             raise ResultTooLarge("This record's texts are larger than one response may be")
-        served = {(v.id, v.content_hash) for v in page.items}
+        served = {(v.id, v.content_hash, v.prior_version_id) for v in page.items}
 
         def recheck() -> bool:
             """Immediately before the first byte: every text read is still public (its rights record
@@ -415,7 +421,7 @@ def create_v1_app(
                     current = fresh.versions(source_id)
             except SourceUnavailable:
                 return False
-            return served <= {(v.id, v.content_hash) for v in current.items}
+            return served <= {(v.id, v.content_hash, v.prior_version_id) for v in current.items}
 
         # The tag covers the whole answer: the texts, their structure and the rights record.
         return checked(request, payload, recheck, f'"{hashlib.sha256(payload).hexdigest()}"')
@@ -497,8 +503,13 @@ def create_v1_app(
         )
 
     @app.get("/anchors/{anchor_id}")
-    def anchor(request: Request, anchor_id: str, service: LegacyCatalogue = Depends(catalogue)) -> AnchorView:
-        view = service.anchor(anchor_id)
+    def anchor(
+        request: Request,
+        anchor_id: str,
+        as_of: date | None = None,
+        service: LegacyCatalogue = Depends(catalogue),
+    ) -> AnchorView:
+        view = service.anchor(anchor_id, as_of=as_of) if as_of else service.anchor(anchor_id)
         _, source, _ = service.version(view.version_id)
         reach(request).admit(source.jurisdiction_id)
         payload = view.model_dump_json().encode()
@@ -655,6 +666,8 @@ def create_v1_app(
         served = checker.served
 
         def recheck() -> bool:
+            if restrictions() != checker.lineage:
+                return False
             with session() as fresh:
                 return all(fresh.readable(version_id) == content_hash for version_id, content_hash in served)
 

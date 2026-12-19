@@ -47,6 +47,9 @@ from workbench.store import (
     page_revision,
     publication_status,
     review_audit,
+    structure_command,
+    structure_followup,
+    structure_revision,
     warning_look,
     work_claim,
     work_release,
@@ -145,6 +148,9 @@ def report(store, current: content.Library, new: content.Library, profiles) -> d
 # Every column of the review database that holds a document or work key, and the keys held inside JSON:
 # the twelve tables of design 3.1, and those since. A table or key added to workbench.store that holds an id belongs here.
 KEY_COLUMNS = {
+    "structure_command": (structure_command, ("act_id",)),
+    "structure_followup": (structure_followup, ("act_id",)),
+    "structure_revision": (structure_revision, ("act_id",)),
     "page_revision": (page_revision, ("act_id",)),
     "detail_revision": (detail_revision, ("act_id",)),
     "component_detail_revision": (component_detail_revision, ("act_id",)),
@@ -209,11 +215,7 @@ def _approval_problems(store, current, new, review: Review, act_id: str) -> list
         problems.append("its text or details changed")
     head = (store.approvals(act_id) or [{}])[0]
     if head.get("text_sha256"):
-        from workbench import publication
-
-        reading = new.reading(act_id)
-        final = content.final_pages(reading, store.latest_pages(act_id))
-        built = publication.build(publication.as_confirmed(new.act(act_id), store), final, reading)
+        built = state["text"]
         if (head.get("text_sha256"), head.get("structure_sha256")) != (
             built.text_sha256,
             built.structure_sha256,

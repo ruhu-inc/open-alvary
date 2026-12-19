@@ -26,7 +26,7 @@ import {
   recordLinesForReceipt,
 } from "./receipt-card.js";
 import { renderReceiptPanel } from "./receipt-panel.js";
-import { checkedLawNote, countryOfReceipt } from "./runtime/device-pipeline.js";
+import { checkedLawNote, countriesForQuestion, datedRequestNotice, receiptOrigin, quoteFound, sameEdition, scopeNote } from "./runtime/device-pipeline.js";
 
 const STORAGE_KEY = "oa_law_check_thread_v2";
 // The most steps listed under one answer; a longer turn is cut at this many.
@@ -51,10 +51,13 @@ const AI_TURN_LIMIT_MS = 120_000;
  */
 export function parseCheckClaimEnvelope(result) {
   if (!result || typeof result !== "object") return null;
+  const source = result._meta?.["openalvary/source"];
+  const context = source ? { source } : {};
   if (result.structuredContent && typeof result.structuredContent === "object" && result.structuredContent.receipt) {
     return {
       receipt: result.structuredContent.receipt,
       claim: result.structuredContent.claim ?? null,
+      ...context,
     };
   }
   if (Array.isArray(result.content)) {
@@ -65,7 +68,7 @@ export function parseCheckClaimEnvelope(result) {
           try {
             const parsed = JSON.parse(trimmed);
             if (parsed && typeof parsed === "object" && parsed.receipt) {
-              return { receipt: parsed.receipt, claim: parsed.claim ?? null };
+              return { receipt: parsed.receipt, claim: parsed.claim ?? null, ...context };
             }
           } catch {
             // ignore non-JSON text part
@@ -280,15 +283,6 @@ export function providerErrorNotice(error, { model = "" } = {}) {
 class TurnStopped extends Error {}
 class TurnTimedOut extends Error {}
 
-function isFoundStatus(status) {
-  return (
-    status === "matches" ||
-    status === "matches_as_published" ||
-    status === "words_found" ||
-    status === "words_found_with_omissions"
-  );
-}
-
 function shortenWords(text, max) {
   const words = String(text || "").replace(/\s+/g, " ").trim();
   return words.length > max ? `${words.slice(0, max - 1).trimEnd()}\u2026` : words;
@@ -318,6 +312,7 @@ export function installCheckClaimInterceptor({
   mcpPath = MCP_PATH,
   onCheckClaim = null,
   onToolError = null,
+  scopeForTurn = null,
 } = {}) {
   const originalFetch = targetGlobal.fetch;
   if (typeof originalFetch !== "function") {
@@ -331,6 +326,22 @@ export function installCheckClaimInterceptor({
     if (method === "POST" && matchesMcpUrl(input, mcpPath) && typeof init?.body === "string") {
       try {
         const reqBody = JSON.parse(init.body);
+        const allowed = scopeForTurn?.();
+        const name = reqBody?.params?.name;
+        if (allowed && reqBody.method === "tools/call" && ["retrieve_evidence","search_catalogue"].includes(name)) {
+          const args = reqBody.params.arguments || {};
+          const one = name === "search_catalogue";
+          const requested = one ? (args.jurisdiction ? [args.jurisdiction] : allowed) : (args.jurisdictions || allowed);
+          if (!Array.isArray(requested) || requested.length !== 1 || !allowed.includes(requested[0]) ||
+              args.as_of != null || args.scope === "applicable") {
+            onToolError?.({code:"scope"});
+            return new Response(JSON.stringify({jsonrpc:"2.0",id:reqBody.id,error:{
+              code:-32602,message:"Search one requested jurisdiction at a time without changing date or scope.",
+            }}), {headers:{"Content-Type":"application/json"}});
+          }
+          reqBody.params.arguments = one ? {...args,jurisdiction:requested[0]} : {...args,jurisdictions:requested};
+          init = {...init,body:JSON.stringify(reqBody)};
+        }
         if (
           reqBody &&
           reqBody.method === "tools/call" &&
@@ -344,30 +355,25 @@ export function installCheckClaimInterceptor({
       }
     }
 
-    const resp = await originalFetch.call(this, input, init);
-
-    if (checkClaimArgs !== null && resp && resp.ok && typeof resp.clone === "function") {
-      try {
-        const cloned = resp.clone();
-        const text = await cloned.text();
-        const rpc = parseJsonRpcText(text);
-        const result = rpc?.result;
-        if (result) {
-          if (result.isError) {
-            const errInfo = parseToolError(result);
-            onToolError?.({ ...errInfo, arguments: checkClaimArgs });
-          } else {
-            const envelope = parseCheckClaimEnvelope(result);
-            if (envelope) {
-              onCheckClaim?.({ envelope, arguments: checkClaimArgs });
-            }
-          }
-        }
-      } catch {
-        // Never break the underlying MCP caller on observation errors
-      }
+    let resp;
+    try {
+      resp = await originalFetch.call(this, input, init);
+    } catch (error) {
+      if (checkClaimArgs) onToolError?.({ code:"unavailable", arguments:checkClaimArgs });
+      throw error;
     }
 
+    if (checkClaimArgs) {
+      let result;
+      try {
+        if (resp?.ok) result = parseJsonRpcText(await resp.clone().text())?.result;
+      } catch {
+        // Incomplete checks must be counted, even on an unreadable response.
+      }
+      const envelope = !result?.isError && parseCheckClaimEnvelope(result);
+      if (envelope) onCheckClaim?.({ envelope, arguments:checkClaimArgs });
+      else onToolError?.({ ...(result?.isError ? parseToolError(result) : {code:"unavailable"}), arguments:checkClaimArgs });
+    }
     return resp;
   };
 
@@ -642,7 +648,40 @@ function quotedPassages(block) {
   return passagesInQuotes(block.textContent);
 }
 
+function limitation(receipt) {
+  if (["does_not_bind", "not_in_force"].includes(receipt?.status)) return receipt.status;
+  if (quoteFound(receipt) && (!["matches", "words_found"].includes(receipt.status) ||
+      !["exact","normalised"].includes(receipt.findings?.quote) || receipt.findings?.newer_text ||
+      receipt.findings?.omitted?.length || receipt.findings?.qualifications?.length ||
+      receipt.findings?.qualifications_total)) return "qualified";
+  return null;
+}
+
+const WITHHELD_ANSWER = "The legal conclusion was withheld because the checks did not establish support for it.";
+
+// Never let a visitor-supplied quote or a matched fragment vouch for the model's answer.
+export function supportedAnswer(text, checks, failed = 0, support = null) {
+  const passages = [...passagesInQuotes(text), ...Array.from(text.matchAll(/^\s*>\s*(.+)$/gm), m=>m[1])];
+  const checked = checks.filter(c=>typeof c.quote === "string" && c.quote.trim());
+  const missing = passages.some(p=>!checked.some(c=>comparableWords(c.quote)===comparableWords(p)));
+  if (!failed && !missing && checked.length && checked.length === checks.length &&
+      checked.every(c=>c.found && !c.limitation)) {
+    if (Array.isArray(support) && support.length === checked.length &&
+        support.every(s => checked.filter(c => c.quote === s.quote && sameEdition(s.section, c.part)).length === 1) &&
+        checked.every(c => support.some(s => c.quote === s.quote && sameEdition(s.section, c.part)))) return text;
+    // Without a fit assessment show only verified words. Never copy prose
+    // from an own-key reply or trust a saved draft as a fresh assessment.
+    const words = checked.map(c => "> " + c.quote.replace(/\s+/g, " ").trim());
+    return [WITHHELD_ANSWER, "Verified wording only", ...words].join("\n\n");
+  }
+  if (!failed && !checked.length && !passages.length && /^(hello|hi|thanks|you.re welcome)[.! ]*$/i.test(text)) return text;
+  return WITHHELD_ANSWER;
+}
+
 const QUOTE_MARKS = {
+  qualified: "The wording has qualifications or omissions. Read the result card.",
+  does_not_bind: "Words found, but the provision is recorded as not binding in the jurisdiction checked",
+  not_in_force: "Words found, but the provision is recorded as not in force",
   found: "Open Alvary found these words in the published text",
   missing: "Open Alvary did not find these words in the published text",
   unchecked: "Open Alvary did not check these words",
@@ -656,17 +695,18 @@ const QUOTE_MARKS = {
 export function markAnswerQuotes(container, quotes = []) {
   const checks = (Array.isArray(quotes) ? quotes : [])
     .filter((q) => typeof q?.quote === "string" && comparableWords(q.quote).length >= 20)
-    .map((q) => ({ words: comparableWords(q.quote), found: Boolean(q.found) }));
+    .map((q) => ({ words: comparableWords(q.quote), found: Boolean(q.found), limitation: limitation({status:q.limitation}) }));
   for (const block of container.querySelectorAll(":scope > p, :scope > blockquote, :scope > ul > li, :scope > ol > li")) {
     const passages = quotedPassages(block);
     if (!passages.length) continue;
     let mark = "found";
     for (const passage of passages) {
       const words = comparableWords(passage);
-      const check = checks.find((c) => words.includes(c.words) || c.words.includes(words));
-      const state = !check ? "unchecked" : check.found ? "found" : "missing";
-      // One passage not found, then one not checked, outweighs the others.
-      if (state === "missing" || (state === "unchecked" && mark === "found")) mark = state;
+      // A checked fragment cannot vouch for additional words in the answer.
+      const matches = checks.filter((c) => c.words === words);
+      const warning = matches.find((c) => c.limitation)?.limitation;
+      const state = !matches.length ? "unchecked" : matches.some((c)=>!c.found) ? "missing" : warning || "found";
+      if (state === "missing" || (mark !== "missing" && (state === "unchecked" || mark === "found"))) mark = state;
     }
     block.classList.add("lc-quote-mark", `lc-quote-${mark}`);
     const label = document.createElement("span");
@@ -808,6 +848,7 @@ class LawCheckController {
     // 1. Install the LC-16 fetch wrapper at once, before any runtime loads, and the turn stopper
     // (Stop and the time limit) around it.
     installCheckClaimInterceptor({
+      scopeForTurn: () => this.activeAgentTurn?.scope,
       onCheckClaim: ({ envelope, arguments: args }) => {
         if (this.directCallCount > 0) return; // the page's own check handles its own result
         const work = this._handleInterceptedAgentReceipt(envelope, args);
@@ -1035,7 +1076,7 @@ class LawCheckController {
 
     // How many of Law check's laws have their text published now, from the site's own record answers
     // (has_full_text): the list names the laws Law check may check, not whether their text is out yet.
-    this._countPublished();
+    this.coverageReady = this._countPublished();
 
     if (datalist) {
       datalist.replaceChildren();
@@ -1053,7 +1094,7 @@ class LawCheckController {
     const summary = document.getElementById("coverage-summary");
     if (!summary) return;
     try {
-      const resp = await fetch("/site/v1/stats", { headers: { Accept: "application/json" } });
+      const resp = await fetch("/site/v1/stats", { headers: { Accept: "application/json" }, cache:"no-store", signal:AbortSignal.timeout(5000) });
       if (!resp.ok) return;
       const catalogue = (await resp.json())?.catalogue || {};
       const count = Number(catalogue.verified_texts);
@@ -1061,6 +1102,7 @@ class LawCheckController {
         .map((j) => (typeof j?.name === "string" ? j.name.trim() : ""))
         .filter((name) => name && name.length <= 60);
       if (!Number.isInteger(count) || count < 1) return;
+      this.searchable = [...new Set((catalogue.jurisdictions || []).filter(j=>j?.count>0 && /^[a-z]{2}$/.test(j.id)).map(j=>j.id))];
       const where = names.length ? ` from ${listInWords(names)}` : "";
       summary.textContent = `Laws and judgments${where}: ${count.toLocaleString("en")} published texts.`;
     } catch {
@@ -2177,7 +2219,7 @@ class LawCheckController {
     return li;
   }
 
-  _appendAi(text, summary, { save = true, reveal = true, steps = [], quotes = null } = {}) {
+  async _appendAi(text, summary, { save = true, reveal = true, steps = [], quotes = null } = {}) {
     const li = document.createElement("li");
     li.className = "lc-msg lc-msg-ai";
     const label = document.createElement("p");
@@ -2188,6 +2230,18 @@ class LawCheckController {
     // Each quoted passage is marked from this turn's signed checks: found, not found or not checked.
     const checks = Array.isArray(quotes) ? quotes.slice(0, 50) : null;
     renderAnswerText(body, text, { quotes: checks });
+    if (text === WITHHELD_ANSWER) {
+      const denied = checks?.find(c=>c.limitation);
+      const mark = denied?.limitation || (checks?.some(q=>!q.found) ? "missing" : "unchecked");
+      const words = mark === "unchecked" ? "Open Alvary did not check these words as support for the conclusion." : QUOTE_MARKS[mark];
+      const warning = document.createElement("p");
+      warning.classList.add("lc-quote-mark", "lc-quote-" + mark);
+      const label = document.createElement("span");
+      label.className = "lc-quote-label";
+      label.textContent = words;
+      warning.appendChild(label);
+      body.appendChild(warning);
+    }
     li.append(label, body);
     if (summary?.text) {
       const foot = document.createElement("p");
@@ -2212,16 +2266,18 @@ class LawCheckController {
       details.append(summaryEl, list);
       li.appendChild(details);
     }
-    this._appendItem(li, { reveal });
     if (save) {
-      this._save({
+      const snapshot = {
         t: "ai",
         text: shorten(text, 12000),
         summary: summary || null,
         steps: shown,
-        quotes: checks ? checks.map((q) => ({ quote: shorten(q.quote, 2000), found: Boolean(q.found) })) : null,
-      });
+        quotes: checks ? checks.map((q) => ({ quote: shorten(q.quote, 2000), found: Boolean(q.found), limitation: q.limitation || null })) : null,
+      };
+      snapshot.digest = await this._turnDigest(this.items,snapshot);
+      this._save(snapshot);
     }
+    this._appendItem(li, { reveal });
     return li;
   }
 
@@ -2421,7 +2477,43 @@ class LawCheckController {
     if (wide) renderReceiptPanel(panel, this.selectedCard, { tab: panel.dataset.tab });
   }
 
+  // Detect mixed, truncated or edited local turns. This checksum is not a signature.
+  // Authority still comes from the signed checks and a new lookup of every source.
+  async _turnDigest(items, answer) {
+    const start = items.findLastIndex(item => item?.t === "user" || item?.t === "divider" || item?.t === "ai");
+    if (start < 0 || items[start].t !== "user") return null;
+    const material = [items[start].text, items.slice(start+1).map(i=>i.receipt?.receipt_id),
+      answer.text, answer.summary, answer.quotes, answer.steps];
+    try {
+      const bytes = new TextEncoder().encode(JSON.stringify(material));
+      const hash = await crypto.subtle.digest("SHA-256",bytes);
+      return Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2,"0")).join("");
+    } catch { return null; }
+  }
+
+  async _stillReadable(part) {
+    // Check only the opaque pin with our catalogue. Never resend the question, quote or provider key.
+    if (!part?.anchor_id || !part.span_hash || this.isPaused) return false;
+    try {
+      const response = await fetch(MCP_PATH, {
+        method: "POST", cache: "no-store", signal: AbortSignal.timeout(5000),
+        headers: {"Content-Type":"application/json", Accept:"application/json", "MCP-Protocol-Version":"2025-06-18"},
+        body: JSON.stringify({jsonrpc:"2.0", id:++this._rpcId, method:"tools/call",
+          params:{name:"get_anchor",arguments:{anchor_id:part.anchor_id}}}),
+      });
+      if (!response.ok) return false;
+      const rpc = parseJsonRpcText(await response.text());
+      if (rpc?.error || !rpc?.result || rpc.result.isError) return false;
+      const view = rpc.result.structuredContent || JSON.parse(rpc.result.content[0].text);
+      return ["anchor_id","source_id","version_id","span_hash"].every(k => view[k] === part[k]) &&
+        !view.warnings?.length && !view.unapplied_changes_total;
+    } catch {
+      return false;
+    }
+  }
+
   async _restoreThread() {
+    const sequence = this.turnSeq;
     let saved = null;
     try {
       const raw = sessionStorage.getItem(STORAGE_KEY);
@@ -2446,25 +2538,53 @@ class LawCheckController {
     const jwks = hasResults ? await this._ensureJwks() : null;
     const lastResult = saved.map((item) => item?.t).lastIndexOf("result");
     const kept = [];
+    let checked = [], unavailable = false;
+    const lookup = new Map();
+    const readable = (part) => {
+      if (!part) return false;
+      const key = JSON.stringify([part.source_id, part.version_id, part.anchor_id, part.span_hash]);
+      if (!lookup.has(key) && lookup.size < 5) lookup.set(key, this._stillReadable(part));
+      return lookup.get(key) || false;
+    };
 
     for (let i = 0; i < saved.length; i++) {
+      if (this.turnSeq !== sequence) return;
       const item = saved[i];
       if (!item || typeof item !== "object") continue;
       if (item.t === "user") {
+        checked = [];
+        unavailable = false;
         this._appendUser(item, { save: false, reveal: false });
         kept.push(item);
       } else if (item.t === "ai" && typeof item.text === "string") {
-        // Answers saved before quotes were marked carry no checks, and are drawn without marks.
-        const quotes = Array.isArray(item.quotes) ? item.quotes : null;
-        this._appendAi(item.text, item.summary, { save: false, reveal: false, steps: item.steps, quotes });
+        const intact = item.digest && item.digest === await this._turnDigest(kept,item);
+        if (this.turnSeq !== sequence) return;
+        const valid = intact && !unavailable && checked.length && Array.isArray(item.quotes)
+          && item.quotes.length === checked.length
+          && checked.every((entry,j) => entry.quote && entry.quote === item.quotes[j]?.quote && entry.found === item.quotes[j]?.found && entry.limitation === (item.quotes[j]?.limitation ?? null));
+        const agentChecks = checked.filter(entry => entry.source === "agent");
+        checked = [];
+        if (!valid) {
+          this._appendDivider("An earlier AI answer is hidden because its sources could not be checked again.", {save:false,reveal:false});
+          continue;
+        }
+        // Earlier clients retained unsupported prose. Reapply today's policy to
+        // the reverified agent receipts, excluding the visitor's own checks.
+        const answer = supportedAnswer(item.text, agentChecks);
+        await this._appendAi(answer, item.summary, { save: false, reveal: false, steps: item.steps, quotes:item.quotes });
         kept.push(item);
       } else if (item.t === "divider" && typeof item.text === "string") {
+        checked = [];
         this._appendDivider(item.text, { save: false, reveal: false });
         kept.push(item);
-      } else if (item.t === "result" && item.receipt && jwks) {
-        // Every saved receipt is verified again before it is drawn (§10.3).
-        const verification = await verifyReceipt(item.receipt, jwks, { claim: item.claim });
-        if (!verification.ok) continue;
+      } else if (item.t === "result") {
+        const verification = item.receipt && jwks && await verifyReceipt(item.receipt, jwks, { claim: item.claim });
+        if (!verification?.ok) {unavailable = true; continue;}
+        if (item.source === "agent" || item.source === "yours") {
+          if (!await readable(item.receipt.part)) {unavailable = true; continue;}
+          checked.push({source:item.source,quote:item.claim?.quote,found:quoteFound(item.receipt),limitation:limitation(item.receipt)});
+        }
+        if (this.turnSeq !== sequence) return;
         this._appendResult(
           { receipt: item.receipt, claim: item.claim || null, verification, source: item.source || "form" },
           { persist: false, announce: false, reveal: false, collapsed: i !== lastResult },
@@ -2472,6 +2592,7 @@ class LawCheckController {
         kept.push(item);
       }
     }
+    if (this.turnSeq !== sequence) return;
     this.items = kept;
     if (kept.some((item) => item.t === "ai") && kept[kept.length - 1]?.t !== "divider") {
       // The page was reloaded: the thread is shown again, but the AI starts without it.
@@ -2828,6 +2949,7 @@ class LawCheckController {
           sandboxWorkerUrl: "/agents/runtime/sandbox-worker.js",
         });
         // The runtime's own chat is not shown, so its questions to the visitor are asked in this thread.
+        booted.trace.metadataOnly = true;
         booted.engine.onConsent = (info) => this._askConsent(info);
         this.runtime = { engine: booted.engine, trace: booted.trace };
         this.runtimeLoaded = true;
@@ -2928,6 +3050,12 @@ class LawCheckController {
   }
 
   async _runAiTurn(text, options = {}) {
+    const dated = datedRequestNotice(text);
+    if (dated) {
+      this._appendNotice(dated, "amber");
+      this._putQuestionBack(text);
+      return;
+    }
     // Stop (the Send button while an answer is coming) and the time limit both end the turn here.
     const stop = new AbortController();
     this.aiTurnStop = stop;
@@ -2946,6 +3074,21 @@ class LawCheckController {
         status.remove();
         this._appendNotice("The assistant could not be loaded. Checking a quote still works.", "amber");
         return;
+      }
+      if (!this.runtime.engine.onDeviceLLM && !options.hybridExample) {
+        await this.recordsReady;
+        await this.coverageReady;
+        if (stop.signal.aborted) throw stop.signal.reason === "timeout" ? new TurnTimedOut() : new TurnStopped();
+        const available = this.searchable || [];
+        turn.scope = countriesForQuestion(text, available);
+        if (!turn.scope.length) {
+          status.remove();
+          this._appendNotice(scopeNote(text,available) ||
+            "Search coverage could not be verified. Try again or check a quote directly.", "amber");
+          this._putQuestionBack(text);
+          if (!available.length) this.coverageReady = this._countPublished();
+          return;
+        }
       }
       let result = null;
       const steps = [];
@@ -2977,17 +3120,34 @@ class LawCheckController {
       turn.steps = steps;
       if (!result) throw new Error("The turn ended without an answer.");
       // Every receipt the agents fetched is verified and drawn before the answer is shown under them.
-      await Promise.allSettled(this.pendingAgentWork);
+      const outcomes = await Promise.allSettled(this.pendingAgentWork);
+      turn.failed += outcomes.filter(o => o.status === "rejected").length;
+      const agentQuotes = turn.quotes.slice();
+      // A visitor check may take time. Revalidate the answer's sources after it,
+      // and never let the visitor's card count as evidence for the assistant.
+      await this._checkVisitorQuotes(text, turn);
+      const pins = new Map();
+      for (const {part, found} of agentQuotes) {
+        if (!found || !part) continue;
+        const key = JSON.stringify([part.anchor_id,part.source_id,part.version_id,part.span_hash]);
+        if (pins.size >= 5 && !pins.has(key)) { turn.recheckFailed = true; break; }
+        if (!pins.has(key)) pins.set(key, this._stillReadable(part));
+      }
+      if ((await Promise.all(pins.values())).some(ok => !ok)) turn.recheckFailed = true;
+      if (stop.signal.aborted) throw stop.signal.reason === "timeout" ? new TurnTimedOut() : new TurnStopped();
       this.turnStopper?.end();
       status.remove();
       // A quote the visitor wrote in the question is checked too, on the section the agents found,
       // so a wrong quote of theirs gets its own card and not only the AI's correction.
-      await this._checkVisitorQuotes(text, turn);
-      const answer = cleanAnswerText(result.text) || "The AI gave no written answer.";
-      this._appendAi(answer, this._answerSummary(turn, answer, text), { steps: turn.steps, quotes: turn.quotes });
+      const draft = cleanAnswerText(result.text) || "The AI gave no written answer.";
+      const pipeline = this.runtime.engine.onDeviceLLM || options.hybridExample;
+      const answer = result.sourceNotice && pipeline && !turn.failed && !agentQuotes.length
+        ? draft : supportedAnswer(draft, agentQuotes, turn.failed || turn.recheckFailed, pipeline ? result.support : null);
+      const summary = this._answerSummary(turn, draft, text);
+      await this._appendAi(answer, summary, { steps: turn.steps, quotes: turn.quotes });
       this._announce(
         turn.checked > 0
-          ? `Answer ready. ${turn.checked} ${turn.checked === 1 ? "quote" : "quotes"} checked: ${turn.found} found, ${turn.notFound} not found.`
+          ? `Answer ready. ${summary.text}`
           : "Answer ready. Nothing in this answer was checked.",
       );
     } catch (err) {
@@ -3056,7 +3216,7 @@ class LawCheckController {
     for (const quote of passages) {
       const claim = { anchor_id: part.anchor_id, quote, ...pickClaimScope(part.jurisdiction, null) };
       const entry = await this._runDirectCheck(claim, { source: "yours" });
-      if (entry) turn.quotes.push({ quote, found: isFoundStatus(entry.receipt.status) });
+      if (entry) turn.quotes.push({ quote, found: quoteFound(entry.receipt), limitation: limitation(entry.receipt) });
     }
   }
 
@@ -3067,7 +3227,7 @@ class LawCheckController {
       const quotes = passagesInQuotes(answer).length > 0 || /^\s*>/m.test(answer);
       return quotes
         ? { text: "Nothing in this answer was checked.", tone: "red" }
-        : { text: "This answer quotes no law, so there was nothing to check.", tone: "" };
+        : { text: "No legal source was verified for this answer.", tone: "amber" };
     }
     const parts = [`This answer: ${turn.checked} ${turn.checked === 1 ? "quote" : "quotes"} checked`];
     if (turn.checked > 0) parts.push(`${turn.found} found, ${turn.notFound} not found`);
@@ -3076,18 +3236,24 @@ class LawCheckController {
     // Whose law the quotes found are from is said under every answer, never left to the card's small
     // print: a question about Ghana answered from Nigeria's law is a warning.
     const law = checkedLawNote(question, turn.parts);
-    return law.text ? { text: `${summary} ${law.text}`, tone: law.tone } : { text: summary, tone: "" };
+    const warnings = [...new Set((turn.quotes || []).filter(q=>q.found && q.limitation)
+      .map(q=>QUOTE_MARKS[q.limitation]+ "."))];
+    if (turn.recheckFailed) warnings.push("Source access could not be confirmed again. The conclusion was withheld.");
+    return { text: [summary,law.text,...warnings].filter(Boolean).join(" "), tone: warnings.length ? "amber" : law.tone || "" };
   }
 
   async _handleInterceptedAgentReceipt(envelope, args) {
+    const turn = this.activeAgentTurn;
     const jwks = await this._ensureJwks();
+    if (!turn || turn !== this.activeAgentTurn) return;
     if (!jwks) {
       this._appendNotice("Could not load Open Alvary's key list to check the signature. Try again.", "amber");
       if (this.activeAgentTurn) this.activeAgentTurn.failed += 1;
       return;
     }
-    const claim = envelope.claim || args || null;
+    const claim = args || envelope.claim || null;
     const verification = await verifyReceipt(envelope.receipt, jwks, { claim });
+    if (turn !== this.activeAgentTurn) return;
     if (!verification.ok) {
       this._appendNotice(verificationErrorMessage(verification.reason), "red");
       if (this.activeAgentTurn) this.activeAgentTurn.failed += 1;
@@ -3095,10 +3261,14 @@ class LawCheckController {
     }
     this._appendResult({ receipt: envelope.receipt, claim, verification, source: "agent" }, { persist: true, announce: false });
     if (this.activeAgentTurn) {
-      this.activeAgentTurn.checked += 1;
-      const status = envelope.receipt.status;
-      const found = isFoundStatus(status);
-      const part = envelope.receipt.part;
+      const { part, findings, status } = envelope.receipt;
+      const found = quoteFound(envelope.receipt);
+      const absent = findings?.quote === "absent" && ["wording_differs","not_in_force","does_not_bind"].includes(status);
+      if (!part?.anchor_id || !claim?.quote || (!found && !absent)) {
+        turn.failed++;
+        return;
+      }
+      turn.checked++;
       if (part?.anchor_id) {
         this.activeAgentTurn.parts.push({
           anchor_id: part.anchor_id,
@@ -3107,23 +3277,23 @@ class LawCheckController {
           // Whether the quote was found, and whose law the section is: a quote not found is no
           // evidence that a country's law was checked.
           found,
-          country: countryOfReceipt(envelope.receipt),
+          ...receiptOrigin(envelope.receipt, envelope.source),
         });
       }
       if (found) this.activeAgentTurn.found += 1;
       else this.activeAgentTurn.notFound += 1;
-      if (typeof claim?.quote === "string") this.activeAgentTurn.quotes.push({ quote: claim.quote, found });
+      if (typeof claim?.quote === "string") this.activeAgentTurn.quotes.push({ part, quote: claim.quote, found, limitation: limitation(envelope.receipt) });
     }
   }
 
   _handleInterceptedAgentError(errInfo) {
+    if (this.activeAgentTurn) this.activeAgentTurn.failed += 1;
     if (errInfo.code === "paused") {
       this._setPaused();
       return;
     }
     if (errInfo.code === "unavailable") this._appendUnavailableNotice();
     else this._appendNotice("One quote could not be checked now.", "red");
-    if (this.activeAgentTurn) this.activeAgentTurn.failed += 1;
   }
 
   _showGlobalBanner(text, tone = "amber") {

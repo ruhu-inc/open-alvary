@@ -19,7 +19,7 @@ from sqlalchemy.engine import Engine
 
 from accounts import mail
 from accounts.ids import new_id
-from accounts.store import Accounts
+from accounts.store import AccountError, Accounts
 from changes import webhooks
 from changes.feed import Feed, _Visibility
 from changes.watches import MATCHER, Watches, plan_limits, stored_filters
@@ -36,6 +36,7 @@ def match(accounts: Accounts) -> int:
     """Append inbox items for changes committed since the checkpoint; returns how many."""
     matched = 0
     with accounts.engine.begin() as conn:
+        accounts._require_instance(conn)
         conn.execute(text("SELECT pg_advisory_xact_lock(hashtextextended('open-alvary:matcher', 0))"))
         checkpoint_table = accounts._t(conn, "matcher_checkpoint")
         feed = Feed(conn, None)
@@ -129,6 +130,7 @@ def confirm_epoch(accounts: Accounts) -> None:
     """After a feed reset: continue from the new epoch's current end. Changes lost with the
     restore are not notified (SUB recovery)."""
     with accounts.engine.begin() as conn:
+        accounts._require_instance(conn)
         feed = Feed(conn, None)
         conn.execute(text(f"DELETE FROM {accounts._t(conn, 'matcher_checkpoint')}"))
         conn.execute(
@@ -185,6 +187,7 @@ def digests(accounts: Accounts, mailer: mail.Mailer, base: str, now: datetime | 
     watches = Watches(accounts)
     sent = 0
     with accounts.engine.connect() as conn:
+        accounts._require_instance(conn)
         people = conn.execute(
             text(
                 f"SELECT DISTINCT m.person_id, m.email AS cadence FROM {accounts._t(conn, 'watch_member')} m"
@@ -194,6 +197,7 @@ def digests(accounts: Accounts, mailer: mail.Mailer, base: str, now: datetime | 
         ).all()
     for person_id, cadence in people:
         with accounts.engine.begin() as conn:
+            accounts._require_instance(conn)
             conn.execute(
                 text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
                 {"k": f"open-alvary:digest:{person_id}:{cadence}"},
@@ -271,6 +275,7 @@ def _digest(accounts, watches, conn, mailer, base, person_id, cadence, now) -> i
                 shown.append((group["name"], events, stop))
         stop_all = f"{base}/console/unsubscribe/{watches.issue_token(conn, person_id, None)}"
         message = mail.digest(person.email, cadence, shown, total - (PER_EMAIL - room), base, stop_all)
+        accounts._require_instance(conn)
         outcome = "sent" if mailer.send(message) else "failed"
     conn.execute(
         text(
@@ -287,6 +292,7 @@ def enforce_limits(accounts: Accounts, mailer: mail.Mailer, base: str) -> int:
     """After a plan goes down, pause the newest watches above its limit and tell the owners."""
     paused_total = 0
     with accounts.engine.connect() as conn:
+        accounts._require_instance(conn)
         organisations = conn.execute(
             text(
                 f"SELECT organisation_id, count(*) FROM {accounts._t(conn, 'watch')} WHERE state = 'active' GROUP BY 1"
@@ -294,6 +300,7 @@ def enforce_limits(accounts: Accounts, mailer: mail.Mailer, base: str) -> int:
         ).all()
     for organisation_id, active in organisations:
         with accounts.engine.begin() as conn:
+            accounts._require_instance(conn)
             limit = plan_limits(accounts.access(organisation_id, conn))["watches"]
             if active <= limit:
                 continue
@@ -325,6 +332,7 @@ def purge(accounts: Accounts) -> int:
     unsubscribe links when they expire."""
     removed = 0
     with accounts.engine.begin() as conn:
+        accounts._require_instance(conn)
         for table, condition in (
             ("inbox_item", "matched_at < statement_timestamp() - interval '400 days'"),
             ("digest", "expires_at < statement_timestamp()"),
@@ -371,7 +379,13 @@ def run(accounts: Accounts, mailer: mail.Mailer, base: str, hooks: "webhooks.Web
     for name, step in steps:
         try:
             result[name] = step()
-        except Exception:
+        except Exception as exc:
+            # Expiry withdrawals remain independent. A recovery fence or stale
+            # checkpoint must stop all subsequent delivery steps.
+            if isinstance(exc, EpochChanged) or (
+                isinstance(exc, AccountError) and exc.code == "temporarily_unavailable"
+            ):
+                raise
             log.exception("The worker's %s step failed", name)
             failed.append(name)
     if failed:

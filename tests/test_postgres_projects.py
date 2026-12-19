@@ -189,7 +189,11 @@ def test_the_calling_key_names_its_project_and_exports_include_projects(accounts
 def test_migration_gives_every_organisation_a_default_and_fills_every_credential_and_usage_row(pg_engine):
     migrate(pg_engine, "0062")
     before = store_for(pg_engine)
-    owner, organisation = person(before)
+    # The old schema predates the instance check. Keep it active after upgrade.
+    from unittest.mock import patch
+
+    with patch.object(before, "_require_instance", return_value=None):
+        owner, organisation = person(before)
     grant(before, organisation)
     # A key as the code before projects writes it: no project.
     made = keys.generate()

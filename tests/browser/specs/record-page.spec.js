@@ -462,3 +462,214 @@ test.describe("a record with nothing to read", () => {
     await expect(page.locator(".pub-reader, .pub-problem")).toHaveCount(0);
   });
 });
+
+test("a copied provision names the edition and refuses stale or substituted links", async ({page,context,browserName})=>{
+  if(browserName==="chromium") await context.grantPermissions(["clipboard-read","clipboard-write"],{origin:SITE});
+  await page.goto(LAW);
+  const panel=page.locator(".provision-tools");
+  await panel.locator("summary").click();
+  await panel.locator("select").selectOption({index:1});
+  await expect(panel.locator("input")).toHaveCount(0); // no public date field before the dated-wording decision
+  await panel.getByText("Check source",{exact:true}).click();
+  await expect(panel.locator(".checked-provision")).toContainText("Source wording. Check for later changes.");
+  const url=await panel.locator("a").getAttribute("href");
+  const pinned=new URL(url);
+  expect(pinned.searchParams.get("version")).toBeTruthy();
+  expect(pinned.searchParams.get("pin")).toBeTruthy();
+  if(browserName==="chromium"){
+    await panel.getByText("Copy provision",{exact:true}).click();
+    await expect(panel.getByRole("status")).toContainText("copied");
+    expect(await page.evaluate(()=>navigator.clipboard.readText())).toContain(url);
+    const excerpt=await panel.locator(".provision-wording").evaluate(el=>{
+      const range=document.createRange();
+      range.setStart(el.firstChild,0);
+      range.setEnd(el.firstChild,8);
+      window.getSelection().removeAllRanges();
+      window.getSelection().addRange(range);
+      return range.toString();
+    });
+    await panel.getByText("Copy selected excerpt with source").click();
+    await expect(panel.getByRole("status")).toContainText("Excerpt and source copied");
+    const copy=await page.evaluate(()=>navigator.clipboard.readText());
+    expect(copy).toContain("Excerpt. The link opens the whole provision.\n"+excerpt+"\n");
+    expect(copy).toContain(url);
+  }
+  const dated=new URL(url);
+  dated.searchParams.set("on","9999-12-31"); // a date in a link is ignored
+  await page.goto(dated.href);
+  await expect(page.getByText(/date in this link could not be checked/)).toBeVisible();
+  await page.reload();
+  await expect(panel.locator("select")).toHaveValue(pinned.searchParams.get("pin"));
+  await page.route("**/passage?*",r=>r.fulfill({status:404,body:"{}"}));
+  await panel.getByText("Copy provision",{exact:true}).click();
+  await expect(panel.getByRole("status")).toContainText("Unable to verify");
+  await expect(panel.locator(".checked-provision")).toHaveCount(0);
+  pinned.searchParams.set("version","ver-missing");
+  await page.goto(pinned.href);
+  await expect(page.getByRole("heading",{level:1})).toHaveText("This edition or provision is unavailable.");
+  await expect(page.locator(".pub-text")).toHaveCount(0);
+  await expect(page.locator(".provision-tools")).toHaveCount(0);
+});
+
+test("sharing and printing use the checked source and say to check for later changes", async ({page,browserName})=>{
+  await page.addInitScript(()=>{
+    Object.defineProperty(navigator,"share",{value:async data=>{window.shared=data;}});
+    window.print=()=>{window.printed=document.querySelector(".print-provision")?.textContent;};
+  });
+  await page.goto(LAW);
+  const panel=page.locator(".provision-tools");
+  await panel.locator("summary").click();
+  await panel.locator("select").selectOption({index:1});
+  await panel.getByText("Check source",{exact:true}).click();
+  const incoming=new URL(await panel.locator("a").getAttribute("href"));
+  incoming.searchParams.set("on","2020-01-01");
+  incoming.searchParams.set("as_of","2020-01-01");
+  await page.goto(incoming.href);
+  await page.reload();
+  await expect(panel.locator("input")).toHaveCount(0);
+  await panel.getByText("Share provision",{exact:true}).click();
+  await expect(panel.getByRole("status")).toContainText("Review the checked source");
+  expect(await page.evaluate(()=>window.shared)).toBeUndefined();
+  await expect(panel.locator(".checked-provision")).toContainText("Jurisdiction RW");
+  await panel.getByText("Share provision",{exact:true}).click();
+  await expect.poll(()=>page.evaluate(()=>window.shared?.text)).toContain("Source wording. Check for later changes.");
+  const shared=await page.evaluate(()=>window.shared);
+  expect(new URL(shared.url).searchParams.has("on")).toBe(false);
+  expect(new URL(shared.url).searchParams.has("as_of")).toBe(false);
+  expect(shared.text).not.toContain("Changes checked for");
+  await panel.getByText("Print with source",{exact:true}).click();
+  await expect.poll(()=>page.evaluate(()=>window.printed)).toBe(shared.text+"\n"+shared.url);
+  await page.emulateMedia({media:"print"});
+  await expect(page.locator(".print-provision")).toBeVisible();
+  await expect(panel).toBeHidden();
+  if(browserName==="chromium"){
+    const pdf=await page.pdf({format:"A4",path:process.env.OA_TEST_PDF});
+    expect(pdf.length).toBeGreaterThan(1500);
+  }
+  await page.evaluate(()=>window.dispatchEvent(new Event("afterprint")));
+  await page.emulateMedia({media:"screen"});
+  await expect(page.locator(".print-provision")).toHaveCount(0);
+  await page.route("**/passage?*",r=>r.fulfill({status:404,body:"{}"}));
+  await page.evaluate(()=>{window.shared=null;window.printed=null;});
+  for(const name of ["Share provision","Print with source"]){
+    await panel.getByText(name,{exact:true}).click();
+    await expect(panel.getByRole("status")).toContainText("Unable to verify");
+    await expect(panel.locator(".checked-provision")).toHaveCount(0);
+    expect(await page.evaluate(()=>[window.shared,window.printed])).toEqual([null,null]);
+  }
+});
+
+test("a changed qualification requires another look before sharing", async ({page})=>{
+  await page.addInitScript(()=>Object.defineProperty(navigator,"share",{value:async data=>{window.shared=data;}}));
+  await page.goto(LAW);
+  const panel=page.locator(".provision-tools");
+  await panel.locator("summary").click();
+  await panel.locator("select").selectOption({index:1});
+  await panel.getByText("Check source",{exact:true}).click();
+  await expect(panel.locator(".checked-provision")).toBeVisible();
+  await page.route("**/passage?*",async route=>{
+    const response=await route.fetch();
+    const source=await response.json();
+    await route.fulfill({response,json:{...source,warnings:["New evidence requires review."],context_hash:"f".repeat(64)}});
+  });
+  await panel.getByText("Share provision",{exact:true}).click();
+  await expect(panel.getByRole("status")).toContainText("information changed");
+  await expect(panel.locator(".checked-provision")).toContainText("New evidence");
+  expect(await page.evaluate(()=>window.shared)).toBeUndefined();
+  await panel.getByText("Share provision",{exact:true}).click();
+  await expect.poll(()=>page.evaluate(()=>window.shared?.text)).toContain("New evidence");
+});
+
+test("contents navigation clears a previous quote pin and its preview, including the copied href", async ({page})=>{
+  await page.goto(LAW + "?lang=en");
+  const panel=page.locator(".provision-tools");
+  await panel.locator("summary").click();
+  await panel.locator("select").selectOption({index:1});
+  await panel.getByText("Check source",{exact:true}).click();
+  const url=await panel.locator("a").getAttribute("href");
+  await page.goto(url);
+  await panel.getByText("Check source",{exact:true}).click();
+  await expect(panel.locator(".checked-provision")).toBeVisible();
+  const link=contents(page).getByRole("link",{name:"Article 3: Entries in the register"});
+  expect(await link.getAttribute("href")).not.toContain("pin=");
+  await link.click();
+  await expect(page).toHaveURL(/#article-3$/);
+  expect(new URL(page.url()).searchParams.has("pin")).toBe(false);
+  await expect(panel.locator(".checked-provision")).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator("#article-3")).toBeVisible();
+  const bad=new URL(url);
+  bad.searchParams.append("lang","en");
+  bad.searchParams.append("lang","fr");
+  await page.goto(bad.href);
+  await expect(page.getByRole("heading",{level:1})).toHaveText("This edition or provision is unavailable.");
+});
+
+test("an unavailable date leaves a working link to the same record", async ({page})=>{
+  await page.goto(LAW+"?lang=en&on=2025-06-30");
+  await expect(page.getByRole("heading",{level:1})).toHaveText("The requested reading is unavailable for this date.");
+  await expect(text(page)).toHaveCount(0);
+  await page.getByRole("link",{name:"Open the record"}).click();
+  await expect(text(page)).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole("heading",{level:1})).toHaveText("The requested reading is unavailable for this date.");
+  await expect(text(page)).toHaveCount(0);
+});
+
+test("a dated preview copies its warning and rejects a changed review", async ({page,context,browserName}) => {
+  const day="2025-08-01";
+  const warning="No consolidated wording has been verified for 1 August 2025. This quotation is from the original enactment.";
+  let broken=false;
+  let datedContext;
+  if(browserName==="chromium") await context.grantPermissions(["clipboard-read","clipboard-write"],{origin:SITE});
+  // Exercise an opt-in response only. Normal reader tests require the capability to be absent.
+  await page.route(/\/site\/v1\/sources\/[^/]+\/text(\?|$)/, async route=>{
+    const url=new URL(route.request().url());
+    const date=url.searchParams.get("as_of");
+    url.searchParams.delete("as_of");
+    const response=await route.fetch({url:url.href});
+    await route.fulfill({response,json:{...await response.json(),dated_passages:true,dated_readings:true,
+      ...(date?{dated_context:datedContext}:{})}});
+  });
+  await page.route("**/passage?*",async route=>{
+    const url=new URL(route.request().url());
+    expect(url.searchParams.get("as_of")).toBe(day);
+    url.searchParams.delete("as_of");
+    const response=await route.fetch({url:url.href});
+    const pin=await response.json();
+    datedContext={
+      version:pin.version_id,language:pin.language,anchor:pin.anchor_id,locator:pin.locator,
+      edition:"original",edition_day:"2025-01-01",requested_day:day,reviewed_through:broken?"2025-07-01":"2025-11-02",
+      source_only:true,warnings:[warning],
+    };
+    await route.fulfill({response,json:{...pin,as_of:day,warnings:[...pin.warnings,warning],dated_context:datedContext}});
+  });
+  await page.goto(LAW);
+  const panel=page.locator(".provision-tools");
+  await panel.locator("summary").click();
+  await panel.locator("select").selectOption({index:1});
+  await panel.locator("input").fill(day);
+  await panel.getByText("Check source",{exact:true}).click();
+  const preview=panel.locator(".checked-provision");
+  await expect(preview).toContainText(warning);
+  const words=await panel.locator(".provision-wording").textContent();
+  expect(words).not.toContain(warning);
+  if(browserName==="chromium"){
+    await panel.getByText("Copy provision",{exact:true}).click();
+    await expect(panel.getByRole("status")).toContainText("copied");
+    const copy=await page.evaluate(()=>navigator.clipboard.readText());
+    for (const line of [words,warning,"on="+day,"Review through 2025-11-02","Printed original dated 2025-01-01"])
+      expect(copy).toContain(line);
+  }
+  const copiedLink=await preview.locator("a").first().getAttribute("href");
+  await page.goto(copiedLink);
+  await page.reload();
+  await expect(page.locator(".pub-missed")).toContainText(warning);
+  await expect(panel.locator("input")).toHaveValue(day);
+  await panel.getByText("Check source",{exact:true}).click();
+  await expect(panel.locator(".provision-wording")).toHaveText(words);
+  broken=true;
+  await panel.getByText("Copy provision",{exact:true}).click();
+  await expect(panel.getByRole("status")).toContainText("Nothing was copied or shared");
+  await expect(preview).toHaveCount(0);
+});

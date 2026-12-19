@@ -740,6 +740,8 @@ def test_a_part_over_the_plans_limit_is_charged_as_the_refusal_it_gets(cleared, 
     )
     small = _call(client, "get_anchor", {"anchor_id": "test-node"}).json()["result"]
     assert small["isError"] is False and json.loads(small["content"][0]["text"])["anchor_id"] == "test-node"
+    dated = _call(client, "get_anchor", {"anchor_id": "test-node", "as_of": "2025-06-30"}).json()["result"]
+    assert dated["isError"] is False and json.loads(dated["content"][0]["text"])["anchor_id"] == "test-node"
 
 
 def test_law_check_runs_on_any_plan_whose_project_hides_withdrawals_and_keeps_parts_small(cleared, store):

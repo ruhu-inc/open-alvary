@@ -462,7 +462,7 @@ def _changed_clause(qualifications: list[dict] | None) -> str:
     first = qualifications[0]["statement"]
     more = len(qualifications) - 1
     tail = (
-        f" {more} more later change{'s' if more > 1 else ''} to these words {'are' if more > 1 else 'is'} recorded."
+        f" {more} more later change{'s' if more > 1 else ''} affecting this passage {'are' if more > 1 else 'is'} recorded."
         if more
         else ""
     )
@@ -778,6 +778,7 @@ def verify_claim(
     allowed_source_ids: set[str] | None = None,
     today: date | None = None,
     check_jurisdiction: Callable[[str], None] | None = None,
+    tool_meta: dict | None = None,
 ) -> dict:
     """Deterministically verify a legal claim against the public catalogue and return a signed receipt."""
     today_utc = today or datetime.now(UTC).date()
@@ -1133,7 +1134,7 @@ def verify_claim(
         "newer_text": newer_text,
     }
     # Later changes to the part's words its text may not include (Phase 2B): the receipt is oa-receipt-2
-    # and says so; its force is unchanged (an amended part is in force).
+    # and reports the effect independently of the currentness assessment.
     changed = getattr(chk, "unapplied_changes", None) or ()
     if changed:
         findings["qualifications"] = [
@@ -1169,4 +1170,13 @@ def verify_claim(
     else:
         status = "words_found"
 
-    return finish(status, part=part, findings=findings)
+    response = finish(status, part=part, findings=findings)
+    # UI context outside the signed receipt and the tool's structured output.
+    # Only attach it for the same source the signed result discloses.
+    if tool_meta is not None and (response["receipt"].get("part") or {}).get("source_id") == source.id:
+        tool_meta["openalvary/source"] = {
+            "source_id": source.id,
+            "jurisdiction_id": source.jurisdiction_id,
+            "treaty": source.treaty is not None,
+        }
+    return response

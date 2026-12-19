@@ -10,6 +10,7 @@ from pathlib import Path
 
 from api.store import ROOT, Store, engine_for
 from exports.identity import validate_release_id
+from rights.lineage import restrictions
 from rights.policy import public_corpus, told_rights
 from schema.models import Corpus
 
@@ -95,6 +96,12 @@ def write_release(
         }
         (stage / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
         # Same-filesystem atomic publication; never overwrite an existing release.
+        lineage = restrictions()
+        if any(
+            v.get("prior_version_id") and not lineage.reference(v["prior_version_id"])
+            for v in data["versions"]
+        ):
+            raise ValueError("Version disclosure changed during export. Rebuild the release.")
         stage.rename(destination)
     return destination
 

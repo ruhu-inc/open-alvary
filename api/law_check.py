@@ -180,7 +180,12 @@ LAW_CHECK_TOOLS = [
                     "minLength": 1,
                     "maxLength": 160,
                     "description": "The part's anchor_id from resolve_citation or retrieve_evidence.",
-                }
+                },
+                "as_of": {
+                    "type": "string",
+                    "format": "date",
+                    "description": "Check recorded changes on this date. The words remain those of the cited edition.",
+                },
             },
             "required": ["anchor_id"],
             "additionalProperties": False,

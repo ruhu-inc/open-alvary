@@ -344,3 +344,55 @@ def test_ai_integration_surfaces_obey_standing_rules():
             cleaned = re.sub(r"\bcountry['’]s\s+law\b", "", line, flags=re.I)
             cleaned = re.sub(r"\b(billing|location)\s+country\b", "", cleaned, flags=re.I)
             assert not re.search(r"\bcountry\b", cleaned, re.I), f"{path.name}:{lineno}: {line.strip()}"
+
+
+def test_receipts_and_nested_fields_distinguish_wording_from_effect():
+    from api.store import ROOT
+    from scripts.docs_reference import documents
+
+    docs = documents()
+    for text in (
+        docs["mcp-tools.json"],
+        docs["openapi.json"],
+        *((ROOT / "web/public/agents" / name).read_text() for name in ("receipt.js", "receipt-card.js")),
+    ):
+        assert not re.search(
+            r"later law changed (the words checked|these words|them)|Whether the part .*?was in force", text
+        )
+
+
+def test_release_check_refuses_either_undated_changelog_entry(tmp_path, monkeypatch):
+    from scripts import docs_reference
+
+    data = tmp_path / "data"
+    data.mkdir()
+    (tmp_path / "content").mkdir()
+    monkeypatch.setattr(docs_reference, "DATA", data)
+    monkeypatch.setattr(docs_reference, "documents", lambda: {})
+    page = tmp_path / "content" / "changelog.md"
+    for heading, marker, expected in [
+        ("18 December 2026", "DATE TO BE SET AT RELEASE", 1),
+        ("DATE TO BE SET AT RELEASE", "18 December 2026", 1),
+        ("18 December 2026", "19 December 2026", 1),
+        ("31 February 2027", "31 February 2027", 1),
+        ("18 December 2026", "18 December 2026", 0),
+    ]:
+        page.write_text(
+            f"## {heading}\n- Correction to the entry of 7 December 2026\n"
+            f"## 7 December 2026\n(Corrected on {marker}: this sentence was wrong. See that entry.)"
+        )
+        assert docs_reference.main(["--release"]) == expected
+
+
+def test_public_release_checks_the_exact_build_directory():
+    from api.store import ROOT
+
+    deploy = (
+        (ROOT / "deployment/gcp/public_service.sh").read_text().split("deploy() {", 1)[1].split("\n}", 1)[0]
+    )
+    assert (
+        deploy.index("git archive HEAD")
+        < deploy.index("scripts.docs_reference --release")
+        < deploy.index("builds submit")
+    )
+    assert 'cd "$context"' in deploy

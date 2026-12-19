@@ -21,8 +21,10 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { provisions, validReview, dateLines, type DatedReview } from "./provision";
 import { ChevronDown } from "lucide-react";
 import {
+  anchorForLocator,
   foldsAway,
   languageStatement,
   layoutText,
@@ -55,6 +57,10 @@ export type ListedText = {
 };
 type Missed = ("version" | "language")[];
 type ReaderAnswer = {
+  quote_provisions?: boolean;
+  dated_passages?: boolean;
+  dated_readings?: boolean;
+  dated_context?: DatedReview;
   schema: string;
   text: Omit<TextVersion, "canonical_text"> | null; // null: the record has no public text
   texts: ListedText[];
@@ -67,6 +73,9 @@ type ReaderAnswer = {
 };
 
 export type Reading = {
+  datedPassages?: boolean;
+  datedNotice?: string;
+  provisions: TextNode[];
   texts: ListedText[];
   version: TextVersion;
   laid: Laid | null; // null: the text has no structure, and is shown as plain text
@@ -84,6 +93,7 @@ export type TextState =
   | "ready"
   | "none"
   | "gone"
+  | "dated-unavailable"
   | "outdated"
   | "too-large"
   | "busy"
@@ -113,9 +123,13 @@ function nameInAddress(
   keepAnchor: boolean,
 ) {
   const query = new URLSearchParams(location.search);
+  if (!keepAnchor) {
+    query.delete("pin");
+    query.delete("on");
+  }
   if (text.language) query.set("lang", text.language);
   else query.delete("lang");
-  if (texts.filter((other) => other.language === text.language).length > 1)
+  if (query.has("pin") || texts.filter((other) => other.language === text.language).length > 1)
     query.set("version", text.id);
   else query.delete("version");
   const named = query.toString();
@@ -162,6 +176,7 @@ class Refused extends Error {
 // What a refusal means for the reader, by its code and never by its status alone.
 function stateOf(problem: unknown): TextState {
   if (!(problem instanceof Refused)) return "failed";
+  if (problem.code === "dated_unavailable") return "dated-unavailable";
   if (problem.status === 404 || problem.code === "unavailable") return "gone";
   if (problem.code === "result_too_large") return "too-large";
   if (
@@ -232,7 +247,38 @@ export function useReading(source: string): {
       { signal: controller.signal },
     )
       .then(async (response) => {
-        if (response.ok) return response.json() as Promise<ReaderAnswer>;
+        if (response.ok) {
+          const initial = await response.json() as ReaderAnswer;
+          const params = new URLSearchParams(location.search);
+          const day = params.get("on");
+          if (version || !params.has("on")) return initial;
+          if (!initial.dated_readings) {
+            // Pinned source links carry their own unchecked-date warning.
+            if (params.has("pin")) return initial;
+            throw new Refused(409, "dated_unavailable");
+          }
+          // Do not paint the ordinary default, even briefly, during a dated lookup.
+          if (!day || !link.language.value || link.version.odd ||
+              ["on","lang","pin","version"].some(k => params.getAll(k).length > 1))
+            throw new Refused(400, "dated_unavailable");
+          query.set("as_of", day);
+          const selected = await fetch("/site/v1/sources/" + encodeURIComponent(source) +
+            "/text?" + query, { cache:"no-store", signal:controller.signal });
+          if (!selected.ok) {
+            if (selected.status === 429 || selected.status >= 500)
+              throw new Refused(selected.status, "temporarily_unavailable");
+            throw new Refused(selected.status, "dated_unavailable");
+          }
+          const checked = await selected.json() as ReaderAnswer;
+          const review = checked.dated_context;
+          if (!checked.text || checked.missed?.length || checked.text.language !== link.language.value ||
+              (link.version.value && link.version.value !== checked.text.id) ||
+              !validReview(review, day, checked.text.id, link.language.value) ||
+              (params.has("pin") && review.anchor !== params.get("pin")) ||
+              !checked.nodes.some(n => n.id === review.anchor && n.locator === review.locator))
+            throw new Refused(409, "dated_unavailable");
+          return checked;
+        }
         const problem = await response.json().catch(() => ({}));
         throw new Refused(response.status, String(problem?.code ?? ""));
       })
@@ -240,7 +286,30 @@ export function useReading(source: string): {
         if (controller.signal.aborted) return;
         if (answer?.schema !== SCHEMA)
           return setHeld({ source, state: "outdated" });
+        if (!answer.text && new URLSearchParams(location.search).has("pin"))
+          return setHeld({ source, state: "gone" });
         if (!answer.text) return setHeld({ source, state: "none", answer });
+        const pin = new URLSearchParams(location.search);
+        if (!version && pin.has("pin")) {
+          const candidate = {
+            ...answer.text,
+            canonical_text: answer.canonical_text ?? "",
+          };
+          const node = provisions(nodesFor(candidate, answer.nodes)).find(
+            (n) => n.id === pin.get("pin"),
+          );
+          if (
+            !node?.locator ||
+            answer.missed?.length ||
+            answer.text.id !== pin.get("version") ||
+            ["pin", "version", "lang", "on"].some((k) => pin.getAll(k).length > 1) ||
+            (pin.has("lang") && pin.get("lang") !== answer.text.language) ||
+            (pin.has("on") &&
+              !/^\d{4}-\d{2}-\d{2}$/.test(pin.get("on") ?? "")) ||
+            location.hash !== "#" + anchorForLocator(node.locator)
+          )
+            return setHeld({ source, state: "gone" });
+        }
         answers.set(answer.text.id, answer);
         if (version) {
           setHeld({ source, state: "ready", answer });
@@ -295,17 +364,25 @@ export function useReading(source: string): {
         : null,
     [answer],
   );
+  const nodes = useMemo(
+    () => (text ? nodesFor(text, answer?.nodes) : []),
+    [text, answer],
+  );
   const laid = useMemo(() => {
     if (!text) return null;
-    const nodes = nodesFor(text, answer?.nodes);
     return nodes.length ? layoutText(text.canonical_text, nodes) : null;
-  }, [text, answer]);
+  }, [text, nodes]);
   return {
     state: mine.state,
     retry: () => setWant({ source, version, attempt: attempt + 1 }),
     reading:
       answer && text && mine.state === "ready"
         ? {
+            datedPassages: answer.dated_passages === true,
+            datedNotice: answer.dated_context
+              ? [...dateLines(answer.dated_context), ...answer.dated_context.warnings].join(" · ")
+              : undefined,
+            provisions: answer.quote_provisions === false ? [] : provisions(nodes),
             texts: answer.texts,
             version: text,
             laid,
@@ -398,7 +475,10 @@ export function TextLanguages({ reading }: { reading: Reading }) {
     // Group by component_key (null/"main" for main document), sorted strictly by integer component_order.
     const groups = new Map<string, ListedText[]>();
     for (const t of texts) {
-      const key = t.component_role && t.component_role !== "main" ? (t.component_key || t.id) : "__main__";
+      const key =
+        t.component_role && t.component_role !== "main"
+          ? t.component_key || t.id
+          : "__main__";
       const list = groups.get(key) ?? [];
       list.push(t);
       groups.set(key, list);
@@ -411,11 +491,15 @@ export function TextLanguages({ reading }: { reading: Reading }) {
     });
     const currentGroupKey =
       current.component_role && current.component_role !== "main"
-        ? (current.component_key || current.id)
+        ? current.component_key || current.id
         : "__main__";
     const currentGroup = groups.get(currentGroupKey) ?? [];
     const keysOf = (role: string) =>
-      orderedGroups.filter(([k, list]) => k !== "__main__" && list[0]?.component_role === role).map(([k]) => k);
+      orderedGroups
+        .filter(
+          ([k, list]) => k !== "__main__" && list[0]?.component_role === role,
+        )
+        .map(([k]) => k);
     const annexKeys = keysOf("annex");
     const opinionKeys = keysOf("opinion");
     // Numbered within this record, never by the Gazette issue's own count ("annex-7" of a law's only annex).
@@ -423,12 +507,16 @@ export function TextLanguages({ reading }: { reading: Reading }) {
       keys.length <= 1 ? word : `${word} ${keys.indexOf(key) + 1}`;
     return (
       <div className="pub-component-switcher">
-        <nav className="doc-languages pub-components" aria-label="Document components">
+        <nav
+          className="doc-languages pub-components"
+          aria-label="Document components"
+        >
           {orderedGroups.map(([key, groupTexts]) => {
             // Prefer the version matching the active language; gracefully fall back to available language with badge.
             const preferred =
-              groupTexts.find((t) => (t.language ?? "").toLowerCase() === activeLang) ??
-              groupTexts[0];
+              groupTexts.find(
+                (t) => (t.language ?? "").toLowerCase() === activeLang,
+              ) ?? groupTexts[0];
             const isFallbackLang =
               Boolean(activeLang) &&
               (preferred.language ?? "").toLowerCase() !== activeLang;
@@ -436,11 +524,13 @@ export function TextLanguages({ reading }: { reading: Reading }) {
             // A title only where a reviewer gave one (the publisher sends no other).
             const label =
               key === "__main__"
-                ? (opinionKeys.length ? "Lead judgment" : "Main text")
-                : (preferred.component_title ||
-                    (preferred.component_role === "annex"
-                      ? numbered("Annex", annexKeys, key)
-                      : numbered("Opinion", opinionKeys, key)));
+                ? opinionKeys.length
+                  ? "Lead judgment"
+                  : "Main text"
+                : preferred.component_title ||
+                  (preferred.component_role === "annex"
+                    ? numbered("Annex", annexKeys, key)
+                    : numbered("Opinion", opinionKeys, key));
             return (
               <a
                 key={key}
@@ -448,7 +538,13 @@ export function TextLanguages({ reading }: { reading: Reading }) {
                 aria-current={isCurrent ? "true" : undefined}
                 className={isCurrent ? "current" : undefined}
                 onClick={(event) => {
-                  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                  if (
+                    event.metaKey ||
+                    event.ctrlKey ||
+                    event.shiftKey ||
+                    event.altKey
+                  )
+                    return;
                   event.preventDefault();
                   reading.choose(preferred);
                 }}
@@ -469,7 +565,10 @@ export function TextLanguages({ reading }: { reading: Reading }) {
           })}
         </nav>
         {currentGroup.length > 1 ? (
-          <nav className="doc-languages pub-languages" aria-label="Language versions">
+          <nav
+            className="doc-languages pub-languages"
+            aria-label="Language versions"
+          >
             {currentGroup.map((text) => (
               <a
                 key={text.id}
@@ -479,7 +578,13 @@ export function TextLanguages({ reading }: { reading: Reading }) {
                 aria-current={text.id === current.id ? "true" : undefined}
                 className={text.id === current.id ? "current" : undefined}
                 onClick={(event) => {
-                  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                  if (
+                    event.metaKey ||
+                    event.ctrlKey ||
+                    event.shiftKey ||
+                    event.altKey
+                  )
+                    return;
                   event.preventDefault();
                   reading.choose(text);
                 }}
@@ -748,6 +853,12 @@ export function TextContents({ reading }: { reading: Reading }) {
   const entries = reading.laid?.contents ?? [];
   if (!entries.length) return null;
   const shown = !narrow || open;
+  // A link to a different provision must not inherit a conflicting pin,
+  // even when opened in a new tab or copied from the context menu.
+  const base = new URL(location.href);
+  base.searchParams.delete("pin");
+  base.searchParams.delete("on");
+  const address = base.pathname + base.search;
   return (
     <nav className="info-panel doc-contents pub-contents" aria-label="Contents">
       <h2 className="panel-title">
@@ -775,7 +886,7 @@ export function TextContents({ reading }: { reading: Reading }) {
             className={entry.part ? "doc-contents-part" : undefined}
           >
             <a
-              href={"#" + entry.id}
+              href={address + "#" + entry.id}
               onClick={(event) => {
                 if (
                   event.metaKey ||
@@ -791,8 +902,9 @@ export function TextContents({ reading }: { reading: Reading }) {
                 history.replaceState(
                   history.state,
                   "",
-                  location.pathname + location.search + "#" + entry.id,
+                  address + "#" + entry.id,
                 );
+                window.dispatchEvent(new Event("oa-provision-navigation"));
                 target.scrollIntoView({ block: "start" });
                 target.focus({ preventScroll: true });
               }}

@@ -585,3 +585,22 @@ table.publishing th, table.publishing td { text-align: left; padding: .35rem .5r
 .reported-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .5rem; }
 .reported-banner { border-left: 4px solid var(--medium); }
 .reader-reports td { vertical-align: top; }
+
+/* Structure review keeps page evidence and the keyboard selection together. */
+.structure-source-pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1rem; }
+.structure-source-pair > div { min-width:0; overflow-wrap:anywhere; }
+.structure-source-pair h5 { font-size:1rem; margin:.7rem 0; }
+.structure-source-pair textarea { min-height:16rem; resize:vertical; }
+.structure-original { max-height:55vh; overflow:auto; background:var(--panel); }
+.structure-original img { max-width:none; }
+.structure-zoom { display:flex; gap:.45rem; flex-wrap:wrap; align-items:center; margin:.5rem 0; }
+.structure-source-pair :focus-visible { outline:2px solid currentColor; outline-offset:2px; }
+@media(max-width: 850px) {
+  .structure-source-pair { grid-template-columns:minmax(0,1fr); }
+  .structure-original { max-height:35vh; }
+}
+
+.structure-markers, .structure-followups { overflow-wrap:anywhere; margin:1rem 0; }
+.structure-markers select, .structure-followups textarea { width:100%; max-width:100%; }
+.structure-markers button, .structure-followups button { margin:.5rem .5rem .5rem 0; }
+.structure-followups input { width:6rem; }

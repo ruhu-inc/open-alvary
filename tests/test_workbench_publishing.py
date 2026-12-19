@@ -136,14 +136,14 @@ def test_where_a_document_stands_is_said_in_words():
     assert judgment["text"] == "Text not published: the text decision covers act, constitution only."
     published = publishing.standing(act, state(), row(text="public", text_since=NOW), texts)
     assert published["text"] == "Text public since 2026-10-26."
-    # A text the approval no longer binds never stays, whichever decisions stand.
+    # Replacement needs a successful publication. A withdrawal is independent.
     public_text = row(text="public", text_since=NOW)
     again = state(at=NOW + timedelta(hours=2))
     assert publishing.standing(act, again, public_text, texts)["text"] == (
-        "The text approved now replaces the one public at the next run."
+        "The earlier text stays public until replaced or withdrawn."
     )
     assert publishing.standing(act, again, public_text, DECIDED)["text"].startswith(
-        "The text public now comes down at the next run."
+        "The earlier text stays public unless withdrawn."
     )
     held_now = publishing.standing({**act, "text_held": {"note": "masked"}}, state(), public_text, texts)
     assert "comes down at the next run" in held_now["text"]
@@ -171,16 +171,26 @@ def test_where_a_document_stands_is_said_in_words():
 def test_a_database_from_before_gains_the_approval_a_document_stands_under(tmp_path):
     """The publisher's login cannot alter a table: the workbench adds the column when it starts, and until
     a run has written it nothing is taken to have been published under an approval."""
-    from sqlalchemy import inspect, text
+    from sqlalchemy import create_engine, inspect, text
 
     from operations import publish
     from workbench import store as workbench_store
 
-    engine = workbench_store.connect(f"sqlite:///{tmp_path / 'before.db'}")
+    # Start from the old layout itself. Dropping a new column would make the test
+    # fail before upgrade even ran against the previous code.
+    engine = create_engine(f"sqlite:///{tmp_path / 'before.db'}")
     with engine.begin() as db:
-        db.execute(text("ALTER TABLE publication_status DROP COLUMN approved_at"))
-    workbench_store._upgrade(engine)
-    assert "approved_at" in {c["name"] for c in inspect(engine).get_columns("publication_status")}
+        db.execute(
+            text("""CREATE TABLE publication_status (
+            document_id VARCHAR PRIMARY KEY, work VARCHAR, jurisdiction VARCHAR,
+            details VARCHAR, text VARCHAR, reason TEXT, details_since TIMESTAMP,
+            text_since TIMESTAMP, run_id INTEGER, updated_at TIMESTAMP)""")
+        )
+    workbench_store._make_schema(engine)
+    workbench_store._make_schema(engine)
+    assert {"approved_at", "publication_evidence"} <= {
+        c["name"] for c in inspect(engine).get_columns("publication_status")
+    }
     log = publish.PublicationLog(engine)
     written = {"document_id": "rw-law-1", "work": "rw-law-1", "jurisdiction": "rw", "details": "public",
                "text": "public", "reason": ""}  # fmt: skip
@@ -410,3 +420,38 @@ def publishing_limit():
     from workbench.store import PUBLISH_TIME_LIMIT
 
     return PUBLISH_TIME_LIMIT
+
+
+def test_blocked_approval_does_not_claim_an_earlier_record_as_its_own():
+    status = row(publication_evidence={"record": {"revision": 1}}, reason="missing link")
+    now = state()
+    now["head"]["revision"] = 2
+    result = publishing.standing({"id": "rw-law-1"}, now, status, DECIDED)
+    assert "earlier record is public" in result["words"]
+    assert publishing.short("approved", status, DECIDED, head=now["head"]) == result["state"] == "blocked"
+
+
+def test_incomplete_history_is_public_with_an_action_and_denials_still_win():
+    status = row(text="public", publication_evidence=None)
+    for approved in (False, True):
+        where = publishing.standing({}, state(approved=approved), status, DECIDED)
+        assert where["state"] == "evidence_waits" and "public" in where["words"]
+        assert ("next run" in where["words"]) == approved
+        assert publishing.short("approved" if approved else "out_of_date", status, DECIDED) == where["state"]
+    assert publishing.standing({}, state(decision="revoked"), status, DECIDED)["state"] == "taken_down_next"
+    assert publishing.short(None, status, DECIDED) == "taken_down_next"
+    assert (
+        publishing.standing({}, state(approved=False, anonymisation="partial"), status, DECIDED)["state"]
+        == "taken_down_next"
+    )
+
+
+@pytest.mark.skipif(NODE is None, reason="node not installed")
+def test_runs_list_names_every_unresolved_document():
+    said = _run_node(
+        _harness_preamble()
+        + 'console.log(JSON.stringify(sandbox.runWords({summary:{publication_evidence_missing:["rw-a","rw-b"],'
+        'publication_versions_to_check:{"rw-a":["ver-a1","ver-a2"]}}})));'
+    )
+    assert "2 public documents" in said and "rw-a, rw-b" in said
+    assert "Compare rw-a with ver-a1, ver-a2" in said

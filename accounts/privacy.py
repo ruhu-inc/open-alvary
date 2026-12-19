@@ -62,6 +62,20 @@ def deletion_check(accounts: Accounts, person_id: str) -> dict:
     return plan
 
 
+def remove_preferences(conn, accounts, person_id):
+    """Closure erases private watch queries immediately, including on restore."""
+    t = accounts._t
+    # Their monitors (with their filters and matches) and email settings go now.
+    for table, column in (
+        ("watch", "owner_person_id"),
+        ("watch_member", "person_id"),
+        ("inbox_read", "person_id"),
+        ("notification_pref", "person_id"),
+        ("unsubscribe_token", "person_id"),
+    ):
+        conn.execute(text(f"DELETE FROM {t(conn, table)} WHERE {column} = :p"), {"p": person_id})
+
+
 def close_account(accounts: Accounts, person_id: str, context=None, billing=None) -> dict:
     """Delete the account now (MAC-14): refused while it is the sole owner of a shared organisation.
     ``billing`` (accounts.billing.Billing) first cancels in Stripe any subscription of an organisation the
@@ -114,15 +128,7 @@ def close_account(accounts: Accounts, person_id: str, context=None, billing=None
                 context=context,
             )
             accounts._sync_seat_grace(conn, organisation["id"])
-        # Their monitors (with their filters and matches) and email settings go now.
-        for table, column in (
-            ("watch", "owner_person_id"),
-            ("watch_member", "person_id"),
-            ("inbox_read", "person_id"),
-            ("notification_pref", "person_id"),
-            ("unsubscribe_token", "person_id"),
-        ):
-            conn.execute(text(f"DELETE FROM {t(conn, table)} WHERE {column} = :p"), {"p": person_id})
+        remove_preferences(conn, accounts, person_id)
         conn.execute(
             text(
                 f"UPDATE {t(conn, 'console_session')} SET revoked_at = statement_timestamp()"
@@ -401,7 +407,7 @@ def purge(accounts: Accounts, deleter: ProviderDeleter | None = None, now: datet
             conn,
             f"SELECT p.id, array_agg(i.issuer || ' ' || i.subject) FILTER (WHERE i.id IS NOT NULL) AS identities"
             f" FROM {t(conn, 'person')} p LEFT JOIN {t(conn, 'identity')} i ON i.person_id = p.id"
-            " WHERE p.state = 'closed' AND p.closed_at < :cut GROUP BY p.id",
+            " WHERE p.state = 'closed' AND p.closed_at <= :cut GROUP BY p.id",
             cut=now - CLOSED_KEPT,
         )
     for person in closed:

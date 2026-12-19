@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse, Response
 from sqlalchemy.engine import Connection
 
 from changes.feed import Feed, FeedError, Filters, Tokens, atom, rss
+from rights.lineage import restrictions
 
 
 def site_origin(request: Request) -> str:
@@ -83,8 +84,14 @@ def create_router(
         # Keyed: the credential gate admitted a key or token for this request (/api/v1 only).
         keyed = getattr(request.state, "access", None) is not None
         try:
+            before = restrictions()
             with connect() as conn:
-                return work(Feed(conn, tokens(), origin(request), keyed=keyed))
+                result = work(Feed(conn, tokens(), origin(request), keyed=keyed))
+            if before != restrictions():
+                raise FeedError(
+                    503, "temporarily_unavailable", "The disclosure decision changed. Retry the request."
+                )
+            return result
         except FeedError as error:
             return problem(error, request)
 

@@ -1,0 +1,568 @@
+"""Reviewed boundaries on immutable canonical bytes. Structural operations never edit page units."""
+
+import hmac
+import json
+import os
+import secrets
+from copy import deepcopy
+from datetime import UTC, datetime
+from hashlib import sha256
+
+from fastapi import HTTPException, Request
+from sqlalchemy import select
+
+from workbench import auth, claims, publication, structure_changes, structure_followups, structure_inventory
+from workbench.serialize import Issue
+from workbench.store import (
+    command_current,
+    lock_review,
+    session_authorized,
+    structure_command,
+    structure_followup,
+    structure_revision,
+    structure_tasks,
+)
+
+
+def digest(data):
+    return sha256(
+        json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+
+
+def basis(text, content, details):
+    return digest([content, details, text.profile_id, text.rules_id, text.text_sha256, text.structure_sha256])
+
+
+def source_state(reading, latest, record, component):
+    """No routing assignments, reviewer labels or audit-sample flags in the digest."""
+    return {
+        "source_sha256": reading.get("input_sha256"),
+        "pages": [
+            [page["page"], (latest.get(page["page"]) or {}).get("revision", 0)] for page in reading["pages"]
+        ],
+        "details_revision": (record or {}).get("revision", 0),
+        "component_revision": (component or {}).get("revision", 0),
+    }
+
+
+def evidence(base, result, source, prior, change):
+    return {
+        "source": source,
+        "prior_revision": prior,
+        "text_sha256": result.text_sha256,
+        "rules": result.rules_id,
+        "profile": result.profile_id,
+        "machine_sha256": base.structure_sha256,
+        "result_sha256": result.structure_sha256,
+        "nodes": result.structure.canonical(),
+        "changes": change["changes"],
+        "ranges": structure_changes.partition(result),
+    }
+
+
+def offset_for_selection(value, position):
+    # A DOM selection counts UTF-16 code units. Never round a split surrogate,
+    # strip leading spaces, or apply a different Unicode normalization.
+    if type(position) is not int or position < 0 or position > 2 * len(value):
+        raise ValueError("Select a character in the reviewed text.")
+    raw = value.encode("utf-16-le")
+    if position * 2 > len(raw):
+        raise ValueError("The selection is outside the reviewed text.")
+    try:
+        return len(raw[: position * 2].decode("utf-16-le").encode())
+    except UnicodeDecodeError as exc:
+        raise ValueError("The selection splits a Unicode character.") from exc
+
+
+def enabled(act_id):
+    """Limit new corrections to named pilot documents. Existing revisions still render."""
+    ids = {i.strip() for i in os.getenv("ALVARY_STRUCTURE_EDIT_DOCUMENTS", "").split(",") if i.strip()}
+    return act_id in ids or "*" in ids
+
+
+def impact(before, after):
+    if before.serialized.text.encode() != after.serialized.text.encode():
+        raise ValueError("A structure edit cannot change the source bytes.")
+    source = {node["locator"]: node for node in before.structure.canonical()}
+    changed = {node["locator"]: node for node in after.structure.canonical()}
+    if len(changed) != len(after.structure.nodes):
+        raise ValueError("Two parts share the same locator.")
+    delta = sorted(k for k in source.keys() | changed.keys() if source.get(k) != changed.get(k))
+    links = sorted(
+        {
+            node["locator"]
+            for node in [*source.values(), *changed.values()]
+            if node.get("target") in delta or (node.get("target") and node["locator"] in delta)
+        }
+    )
+    for node in after.structure.nodes:
+        if node.target and node.target not in changed and node.target in source:
+            raise ValueError("Relink contents before removing a target.")
+        if node.parent and not node.parent.start <= node.start < node.end <= node.parent.end:
+            raise ValueError("A provision falls outside its parent.")
+        if any(a.end > b.start for a, b in zip(node.children, node.children[1:], strict=False)):
+            raise ValueError("The change would overlap adjacent provisions.")
+    pages = set()
+    for key in set(delta) | set(links):
+        for node in (source.get(key), changed.get(key)):
+            if node and node["page_start"] and node["page_end"]:
+                pages.update(range(node["page_start"], node["page_end"] + 1))
+    return {
+        "affected_pages": sorted(pages),
+        "destinations": [
+            {
+                "entry": key,
+                "before": source.get(source.get(key, {}).get("target")),
+                "after": changed.get(changed.get(key, {}).get("target")),
+            }
+            for key in links
+        ],
+        "word_changes": int(before.text_sha256 != after.text_sha256),
+        "changed_parts": delta,
+        "affected_links": links,
+        "changes": [{"before": source.get(k), "after": changed.get(k)} for k in delta],
+    }
+
+
+def incoming(db, work, changed_parts):
+    """Summarise live review references without disclosing a foreign draft or author.
+
+    Test the target on the newest revision, including moves away from this work.
+    A replacement with the same count must still invalidate the preview.
+    """
+    from collections import Counter
+
+    from sqlalchemy import func
+
+    from workbench.store import citation_revision, instruction_revision, legal_event_revision
+
+    changed = set(changed_parts)
+    counts = Counter()
+    bindings = []
+    for kind, table, key, targets in (
+        (
+            "citation",
+            citation_revision,
+            "citation_id",
+            citation_revision.c.citation["cited_work"].as_string() == work,
+        ),
+        ("instruction", instruction_revision, "instruction_id", instruction_revision.c.target_work == work),
+        (
+            "legal event",
+            legal_event_revision,
+            "event_id",
+            (legal_event_revision.c.affected_work == work)
+            | (
+                legal_event_revision.c.affected_work.is_(None)
+                & (legal_event_revision.c.event["affected_work"].as_string() == work)
+            ),
+        ),
+    ):
+        identity = table.c[key]
+        heads = select(func.max(table.c.id)).group_by(identity)
+        query = select(table).where(
+            table.c.id.in_(heads), targets, table.c.status.not_in(("withdrawn", "rejected"))
+        )
+        for row in db.execute(query).mappings():
+            if kind == "citation":
+                locations = [row["citation"].get("cited_locator")]
+            elif kind == "instruction":
+                locations = [row["instruction"].get("target")]
+            else:
+                event = row["event"]
+                locations = [*(event.get("locators") or []), (event.get("change") or {}).get("insert_after")]
+            for locator in changed.intersection(locations):
+                counts[kind, locator] += 1
+                bindings.append([kind, locator, row[key], row["revision"]])
+    return {
+        "incoming": [
+            {"kind": kind, "locator": part, "count": n} for (kind, part), n in sorted(counts.items())
+        ],
+        "reference_digest": digest(sorted(bindings)),
+    }
+
+
+def merge_previous(text, locator):
+    """Fold a false split into its preceding peer, preserving complete children."""
+    node = structure_changes._lookup(text, locator)
+    parent = node.parent
+    if not parent or node.kind not in structure_changes.LEVELS or node.order == 0:
+        raise ValueError("Choose adjacent provisions at the same level.")
+    prior = parent.children[node.order - 1]
+    if prior.kind != node.kind or node.opens_at is not None:
+        raise ValueError("Check the inline label or the preceding level first.")
+    if any(n.target == node.locator for n in text.structure.nodes):
+        raise ValueError("Relink contents before removing a target.")
+    prior.end, prior.page_end = node.end, node.page_end
+    for i in node.leaves:
+        if i not in prior.leaves:
+            prior.leaves.append(i)
+            if i in node.trim:
+                prior.trim[i] = node.trim[i]
+    for child in node.children:
+        structure_changes._attach(prior, child)
+    structure_changes._order(prior)
+    del parent.children[node.order]
+    structure_changes._order(parent)
+
+
+def split(text, at):
+    return structure_changes.start_provision(text, at)
+
+
+def _offset(base, op):
+    if "start_section" in op:
+        return op["start_section"]
+    return offset_for_selection(base.serialized.text, op["start_character"])
+
+
+def _boundary_evidence(base, at):
+    """Exact source unit plus surrounding UTF-8 bytes, without inferring scan coordinates."""
+    raw = base.serialized.text.encode()
+    leaf = next(leaf for leaf in base.serialized.leaves if leaf.start <= at < leaf.end)
+    return {
+        "page": leaf.page,
+        "unit": leaf.unit,
+        "byte": at,
+        "before": raw[:at].decode()[-120:],
+        "unit_line": raw[leaf.start : at].count(b"\n") + 1,
+        "after": raw[at : leaf.end].decode()[:120],
+    }
+
+
+def corrected(base, operations, *, legacy=False):
+    if not isinstance(operations, list) or len(operations) > 100:
+        raise ValueError("Supply at most 100 changes.")
+    text = deepcopy(base)
+    for i, op in enumerate(operations, 1):
+        try:
+            if not isinstance(op, dict):
+                raise ValueError("Invalid operation.")
+            if set(op) == {"start_section"}:
+                structure_changes.start_provision(text, op["start_section"], legacy=legacy)
+            elif "start_character" in op and set(op) <= {"start_character", "kind", "numbering_exception"}:
+                structure_changes.start_provision(
+                    text,
+                    _offset(base, op),
+                    op.get("kind", "section"),
+                    op.get("numbering_exception", False),
+                    legacy=legacy,
+                )
+            elif set(op) == {"move", "parent", "kind"}:
+                structure_changes.reparent(text, op["move"], op["parent"], op["kind"])
+            elif set(op) == {"scope", "first", "last"}:
+                if op["scope"] == "list":
+                    structure_changes.mark_list(text, op["first"], op["last"])
+                else:
+                    structure_changes.mark_scope(text, op["first"], op["last"], op["scope"])
+            elif set(op) == {"merge_previous"}:
+                merge_previous(text, op["merge_previous"])
+            elif set(op) == {"entry", "target"}:
+                by = {n.locator: n for n in text.structure.nodes}
+                a, b = op["entry"], op["target"]
+                if not isinstance(a, str) or not isinstance(b, str) or a not in by or b not in by:
+                    raise ValueError("Both nodes must be in this text.")
+                entry, target = by[a], by[b]
+                if (
+                    entry.kind != "contents_entry"
+                    or target.kind != "section"
+                    or target.start <= entry.end
+                    or not target.label
+                    or entry.label.strip(". ") != target.label.strip(". ")
+                ):
+                    raise ValueError("The contents entry must name that printed section.")
+                entry.target = b
+            else:
+                raise ValueError("Unknown structure operation.")
+            if len({n.locator for n in text.structure.nodes}) != len(text.structure.nodes):
+                raise ValueError("Two parts share the same locator.")
+            structure_changes.partition(text)
+        except ValueError as exc:
+            raise ValueError(f"Change {i}. {exc}") from exc
+    try:
+        impact(base, text)
+        if operations:
+            structure_changes.refresh(text)
+    except ValueError as exc:
+        if not operations:
+            raise
+        raise ValueError(f"After change {len(operations)}. {exc}") from exc
+    return text
+
+
+def apply_saved(base, row, content, details, source):
+    if not row or not row["operations"]:
+        return base
+    if row["base_digest"] == basis(base, content, details):
+        try:
+            saved = row.get("evidence")
+            legacy = saved is None or (isinstance(saved, dict) and "references" not in saved)
+            result = corrected(base, row["operations"], legacy=legacy)
+            # Earlier revisions predate the evidence column. Continue comparing their
+            # base and approval digest without claiming retrospective evidence.
+            if saved is None or (
+                isinstance(saved, dict)
+                and saved.get("source") == source
+                and saved.get("result_sha256") == result.structure_sha256
+                and saved.get("nodes") == result.structure.canonical()
+                and saved.get("prior_revision") == row["revision"] - 1
+                and saved.get("text_sha256") == result.text_sha256
+                and digest(saved.get("ranges")) == digest(structure_changes.partition(result))
+            ):
+                return result
+        except ValueError:
+            pass
+    base.issues.append(
+        Issue(
+            "error",
+            "stale_structure",
+            None,
+            None,
+            "Source or rules changed. Recompare the saved boundaries or revert to the machine structure.",
+        )
+    )
+    return base
+
+
+def register(app, store, state, act_or_404, still_approved):
+    def check(db, who, act, request):
+        key, _ = claims._extract_work_id(act)
+        holder = claims._held(db, key)
+        token = request.headers.get("X-Claim-Token", "")
+        if (
+            claims.claims_mode() != "enforce"
+            or not holder
+            or not holder.live
+            or holder.task != "review"
+            or holder.account != who["email"]
+            or not token
+            or not hmac.compare_digest(holder.token_hash, claims.digest(token))
+            or claims.is_label_blocked(db, holder.account, holder.label)
+        ):
+            raise HTTPException(403, "A current review claim for this work is required.")
+        claims.check_approved_guard(db, [act["id"]], who, still_approved)
+        return holder.token_hash
+
+    def run(request, act_id, action, body):
+        who = auth.current(request, store, write=action != "read", role="reviewer")
+        act = act_or_404(act_id)
+        author = who["email"]
+        if action != "read" and not enabled(act_id):
+            raise HTTPException(403, "Structure editing is disabled for this document.")
+        with store.engine.begin() as db:
+            if action == "save":
+                lock_review(db, act_id)
+            if not session_authorized(db, who, "reviewer"):
+                raise HTTPException(403, "The current review role or session has changed.")
+            claim_id = check(db, who, act, request)
+            followup = "followup" in body
+            if not followup and set(body) - {"base", "reason", "operations", "command", "comparison"}:
+                raise HTTPException(422, "Unknown fields in this structure request.")
+            if followup and set(body) - {"base", "reason", "followup", "command", "comparison"}:
+                raise HTTPException(422, "Review one task separately from any structural change.")
+            if action == "save":
+                command = body.get("command")
+                if not isinstance(command, str):
+                    raise HTTPException(422, "Preview first.")
+                row = (
+                    db.execute(
+                        select(structure_command).where(
+                            structure_command.c.id == command,
+                            structure_command.c.act_id == act_id,
+                            structure_command.c.author == author,
+                        )
+                    )
+                    .mappings()
+                    .first()
+                )
+                if not row or not command_current(row["issued_at"]):
+                    raise HTTPException(409, "Preview expired. Compare again.")
+                if (
+                    digest(
+                        [
+                            body.get("base"),
+                            {"followup": body["followup"]} if followup else body.get("operations"),
+                            body.get("reason"),
+                            body.get("comparison"),
+                        ]
+                    )
+                    != row["digest"]
+                ):
+                    raise HTTPException(409, "The proposed edit changed.")
+                if followup:
+                    prior = db.scalar(
+                        select(structure_followup.c.revision).where(
+                            structure_followup.c.command == command,
+                            structure_followup.c.act_id == act_id,
+                            structure_followup.c.author == author,
+                        )
+                    )
+                    if prior:
+                        return {
+                            "followup_revision": prior,
+                            "replayed": True,
+                            "open_tasks": len(structure_tasks(db, act_id)),
+                        }
+                prior = db.scalar(
+                    select(structure_revision.c.revision).where(structure_revision.c.command == command)
+                )
+                if prior:
+                    try:
+                        live = state(act, text=True)
+                        current = {
+                            "revision": (live.get("structure_edit") or {}).get("revision", 0),
+                            "approved": live["approved"],
+                            "approval_revision": (live.get("head") or {}).get("revision", 0),
+                        }
+                    except Exception:
+                        current = None
+                    return {"revision": prior, "replayed": True, "current": current}
+            now = state(act, text=True)
+            text = now["text"]
+            saved = now.get("structure_edit") or {}
+            revision = saved.get("revision", 0)
+            base = now["base_structure"]
+            key = basis(base, now["content_sha256"], now["details_sha256"])
+            source = source_state(now["reading"], now["latest"], now["record"], now["component_record"])
+            stale = any(issue.code == "stale_structure" for issue in text.errors)
+            followup_revision = structure_followups.version(db, act_id)
+            source_key = digest([key, source])
+            comparison = digest(
+                [
+                    key,
+                    followup_revision,
+                    digest(now["printed_markers"]),
+                    claim_id,
+                    source,
+                    revision,
+                    (now.get("head") or {}).get("revision"),
+                    text.structure_sha256,
+                    now["component"].get("revision", 0),
+                    now["readiness"].get("ready"),
+                ]
+            )
+            if action == "read":
+                return {
+                    "base": comparison,
+                    "draft_scope": digest(["structure-draft", act_id, claim_id, who["token_hash"]]),
+                    "followups": structure_followups.history(db, act_id, source_key, text.structure_sha256),
+                    "revision": revision,
+                    "operations": saved.get("operations", []),
+                    "current": publication.canonical(text),
+                    "markers": structure_inventory.compare(now["printed_markers"], text),
+                    "source": publication.canonical(base),
+                    "units": [
+                        {
+                            "page": u.page,
+                            "unit": u.unit,
+                            "role": u.role,
+                            "start": u.start,
+                            "end": u.end,
+                            "last_page": u.last_page,
+                            "joined": bool(u.joined),
+                        }
+                        for u in base.serialized.leaves
+                    ],
+                    "stale": stale,
+                }
+            if body.get("base") != comparison:
+                raise HTTPException(409, "Source, approval or revision changed. Reload the comparison.")
+            operations = body.get("operations")
+            reason = body.get("reason")
+            if not isinstance(reason, str) or not reason.strip() or len(reason) > 1000:
+                raise HTTPException(422, "Give a reason of at most 1,000 characters.")
+            if followup:
+                return structure_followups.run(
+                    db,
+                    store,
+                    body,
+                    now,
+                    act_id,
+                    author,
+                    source_key,
+                    followup_revision,
+                    action == "preview",
+                    digest,
+                )
+            if operations == saved.get("operations", []) and not stale:
+                raise HTTPException(422, "There is no structure change.")
+            if not base.rules_id or act.get("text_held"):
+                raise HTTPException(422, "This text cannot be structurally edited.")
+            try:
+                result = corrected(base, operations)
+                if result.structure_sha256 == text.structure_sha256 and not stale:
+                    raise ValueError("The proposed boundaries and links are unchanged.")
+                change = impact(text, result)
+                proof = evidence(base, result, source, revision, change)
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
+            work, _ = claims._extract_work_id(act)
+            change.update(incoming(db, work, change["changed_parts"]))
+            proof["references"] = {"digest": change["reference_digest"], "unresolved": change["incoming"]}
+            outcome = digest([comparison, proof, operations, reason, change["reference_digest"]])
+            if action == "preview":
+                command = secrets.token_hex(24)
+                db.execute(
+                    structure_command.insert().values(
+                        id=command,
+                        act_id=act_id,
+                        author=author,
+                        issued_at=datetime.now(UTC),
+                        digest=digest([comparison, operations, reason, outcome]),
+                    )
+                )
+                return {
+                    "command": command,
+                    "comparison": outcome,
+                    "proposed": publication.canonical(result),
+                    "markers": structure_inventory.compare(now["printed_markers"], result),
+                    **change,
+                    "approval_revision": (now.get("head") or {}).get("revision"),
+                    "warnings": [issue.message for issue in result.warnings],
+                    "source_sha256": base.serialized.content_hash,
+                    "boundaries": [
+                        _boundary_evidence(base, _offset(base, op)) | {"kind": op.get("kind", "section")}
+                        for op in operations
+                        if "start_section" in op or "start_character" in op
+                    ],
+                    "errors": len(result.errors),
+                }
+            if body.get("comparison") != outcome:
+                raise HTTPException(409, "Preview changed. Compare again.")
+            db.execute(
+                structure_revision.insert().values(
+                    act_id=act_id,
+                    revision=revision + 1,
+                    author=author,
+                    created_at=datetime.now(UTC),
+                    operations=operations,
+                    command=command,
+                    reason=reason,
+                    base_digest=key,
+                    evidence=proof,
+                )
+            )
+            store._audit(
+                db, author, "structure_saved", act_id, None, {"revision": revision + 1, "digest": outcome}
+            )
+            return {
+                "revision": revision + 1,
+                "replayed": False,
+                "approved": False,
+                "structure_sha256": result.structure_sha256,
+                "errors": len(result.errors),
+                "warnings": len(result.warnings),
+            }
+
+    @app.get("/api/documents/{act_id}/structure")
+    def read(request: Request, act_id: str):
+        return run(request, act_id, "read", {})
+
+    @app.post("/api/documents/{act_id}/structure/preview")
+    def compare(request: Request, act_id: str, body: dict):
+        return run(request, act_id, "preview", body)
+
+    @app.post("/api/documents/{act_id}/structure")
+    def save(request: Request, act_id: str, body: dict):
+        return run(request, act_id, "save", body)

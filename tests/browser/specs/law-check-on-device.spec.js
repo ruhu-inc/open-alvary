@@ -30,7 +30,7 @@ function installFakeNano(page, { availability = "available" } = {}) {
       let quote = words.slice(0, 12).join(" ");
       if (question.includes("[wrapped]")) quote = `'${quote}'`;
       if (question.includes("[altered]")) quote = quote.replace(/\b(shall|any|is|a|the)\b/, (w) => ({ shall: "may", any: "every", is: "was", a: "one", the: "a" })[w]);
-      return { covered: true, answer: "Under this section, the right described belongs to every person. Plain answer from the stand-in model.", quotes: [{ quote }] };
+      return { covered: true, answer: "Plain answer from the stand-in model.", quotes: [{ quote }] };
     };
     globalThis.__nanoPrompts = [];
     let current = status;
@@ -70,17 +70,28 @@ test.beforeEach(async ({ page, baseURL }) => {
 // The local server's small catalogue has no search index, so its search finds nothing. The search
 // step is answered here with the local catalogue's real section 1(1); the check that follows is real.
 const FOI_SECTION = {
+  version_id: "ver-ng-foi-2011-local-1",
+  source_id: "ng-foi-act-2011",
+  language: "en", complete: true, unit: "provision",
   anchor_id: "anc-ng-foi-s1-1",
   jurisdiction_id: "ng",
   citation: "Freedom of Information Act 2011, s. 1(1)",
-  text: "(1) Notwithstanding anything contained in any other Act, law or regulation, the right of any person to access or request information, whether or not contained in any written form, which is in the custody or possession of any public official, agency or institution howsoever described, is established.",
+  text: "(1) Notwithstanding anything contained in any other Act, law or regulation, the right of any person to access or request information, whether or not contained in any written form, which is in the custody or possession of any public official, agency or institution howsoever described, is established.\n",
 };
+async function fixturePack() {
+  const { createHash } = await import("node:crypto");
+  const span_hash = createHash("sha256").update(FOI_SECTION.text).digest("hex");
+  return {
+    schema_version: "oa-evidence-1", status: "results", evidence: [{ ...FOI_SECTION, span_hash }],
+    coverage: { degraded:[], unsupported:[], incomplete_evidence:false, omitted_units:0 },
+  };
+}
 async function stubSearch(page) {
   await page.route("**/agents/mcp", async (route) => {
     const body = route.request().postDataJSON?.() || {};
     if (body?.params?.name !== "retrieve_evidence") return route.fallback();
     await page.evaluate((scope) => { (globalThis.__searchScopes ||= []).push(scope); }, body.params.arguments.jurisdictions || null).catch(() => {});
-    const result = { schema_version: "oa-evidence-1", status: "ok", evidence: [FOI_SECTION] };
+    const result = await fixturePack();
     return route.fulfill({
       contentType: "application/json",
       body: JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { content: [{ type: "text", text: JSON.stringify(result) }], isError: false } }),
@@ -109,12 +120,22 @@ test.describe("Ask AI with Gemini Nano on this computer", () => {
     expect(page.outside).toEqual([]);
   });
 
+  test("a city alone cannot select a law or spend a model call", async ({ page }) => {
+    await installFakeNano(page);
+    await stubSearch(page);
+    await page.goto("/agents/#ask");
+    await ask(page, "I live in Lagos. Who can ask for information?");
+    await expect(page.locator(".lc-ai-text")).toContainText("Which jurisdiction should I use?");
+    expect(await page.evaluate(() => globalThis.__searchScopes || [])).toEqual([]);
+    expect(await page.evaluate(() => globalThis.__nanoPrompts)).toEqual([]);
+  });
+
   test("with no key, Ask AI uses the on-device model and every quotation gets a receipt @smoke", async ({ page }) => {
     await installFakeNano(page);
     await stubSearch(page);
     await page.goto("/agents/#ask");
     await expect(page.locator("#provider-pill-label")).toHaveText("Gemini Nano · on this computer");
-    await ask(page, "Who can ask for information under the Freedom of Information Act?");
+    await ask(page, "In Nigeria, who can ask for information under the Freedom of Information Act?");
 
     const answer = page.locator(".lc-msg-ai");
     await expect(answer).toHaveCount(1);
@@ -132,7 +153,7 @@ test.describe("Ask AI with Gemini Nano on this computer", () => {
     expect(prompts[0]).toMatch(/=== \(Nigeria\) Freedom of Information Act 2011, s\. 1\(1\) ===/);
     // Sections are not numbered, so the model cannot take a list number for the law's.
     expect(prompts[0]).not.toMatch(/\[1\]/);
-    // One search, in the first country the site lists, as the question names none.
+    // The question named only Nigeria.
     expect(await page.evaluate(() => globalThis.__searchScopes)).toEqual([["ng"]]);
     expect(page.outside).toEqual([]);
 
@@ -147,7 +168,7 @@ test.describe("Ask AI with Gemini Nano on this computer", () => {
     await installFakeNano(page);
     await stubSearch(page);
     await page.goto("/agents/#ask");
-    await ask(page, "Who can ask for information? [altered]");
+    await ask(page, "In Nigeria, who can ask for information? [altered]");
     await expect(page.locator(".lc-msg-ai")).toHaveCount(1);
     await expect(bands(page).first()).toContainText("Quoted words not found");
   });
@@ -156,7 +177,7 @@ test.describe("Ask AI with Gemini Nano on this computer", () => {
     await installFakeNano(page);
     await stubSearch(page);
     await page.goto("/agents/#ask");
-    await ask(page, "Who can ask for information? [wrapped]");
+    await ask(page, "In Nigeria, who can ask for information? [wrapped]");
     await expect(page.locator(".lc-msg-ai")).toHaveCount(1);
     await expect(bands(page).first()).toContainText("Quoted words found");
   });
@@ -172,7 +193,7 @@ test.describe("Ask AI with Gemini Nano on this computer", () => {
       });
     });
     await page.goto("/agents/#ask");
-    await ask(page, "Who can ask for information?");
+    await ask(page, "In Nigeria, who can ask for information?");
     await expect(page.locator("#thread-list")).toContainText("Too many questions from your connection just now. Try again in 40 seconds.");
   });
 
@@ -189,11 +210,11 @@ test.describe("Ask AI with Gemini Nano on this computer", () => {
           body: JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { isError: true, content: [{ type: "text", text: "rate_limited: try again in 2 seconds." }], structuredContent: { code: "rate_limited", retry_after_seconds: 2 } } }),
         });
       }
-      const result = { schema_version: "oa-evidence-1", status: "ok", evidence: [FOI_SECTION] };
+      const result = await fixturePack();
       return route.fulfill({ contentType: "application/json", body: JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { content: [{ type: "text", text: JSON.stringify(result) }], isError: false } }) });
     });
     await page.goto("/agents/#ask");
-    await ask(page, "Who can ask for information?");
+    await ask(page, "In Nigeria, who can ask for information?");
     await expect(page.getByText("Waiting 2 seconds for Open Alvary's limit, then continuing…")).toBeVisible();
     await expect(page.locator(".lc-msg-ai")).toHaveCount(1);
     await expect(bands(page).first()).toContainText("Quoted words found");
@@ -204,7 +225,7 @@ test.describe("Ask AI with Gemini Nano on this computer", () => {
     await installFakeNano(page);
     await stubSearch(page);
     await page.goto("/agents/#ask");
-    await ask(page, "Can my landlord lock my shop? [none]");
+    await ask(page, "In Nigeria, can my landlord lock my shop? [none]");
     // Whatever the model wrote, nothing it says about the law is shown without a checked quotation.
     await expect(page.locator(".lc-msg-ai .lc-ai-text")).toContainText("The published sections found do not answer this question.");
     await expect(page.locator(".lc-msg-ai .lc-ai-text")).not.toContainText("Open Alvary has no published section on this.");
@@ -219,7 +240,7 @@ test.describe("Ask AI with Gemini Nano on this computer", () => {
     await installFakeNano(page);
     await stubSearch(page);
     await page.goto("/agents/#ask");
-    await ask(page, "Can my landlord lock me out of my shop? [unfit]");
+    await ask(page, "In Nigeria, can my landlord lock me out of my shop? [unfit]");
     await expect(page.locator(".lc-msg-ai .lc-ai-text")).toContainText("The published sections found do not answer this question.");
     await expect(page.locator(".lc-msg-ai .lc-ai-text")).not.toContainText("Plain answer from the stand-in model.");
     await expect(page.locator(".lc-msg-ai .lc-ai-text")).toContainText("Try naming the law or the country");
@@ -322,7 +343,7 @@ test.describe("the page's examples, answered by Gemini in the cloud where Gemini
       expect(model).toEqual({ app: "open-alvary-hybrid", mode: "prefer_on_device", model: "gemini-3.5-flash-lite", limited: true });
     }
     // Only the example question went to the model, with the published section.
-    expect(firebase.prompts[0]).toContain("Question: What is the minimum age of marriage under the Child's Rights Act?");
+    expect(firebase.prompts[0]).toContain("Question: In Nigeria, what is the minimum age of marriage under the Child's Rights Act?");
     expect(page.outside).toEqual([]);
   });
 

@@ -22,8 +22,16 @@ from pathlib import Path
 from uuid import UUID
 
 FORMAT = "open-alvary-journal-1"
-KINDS = {"publication_deny", "erasure", "epoch_open", "epoch_close"}
-DOMAINS = {"publication", "account"}
+KINDS = {
+    "publication_deny",
+    "erasure",
+    "epoch_open",
+    "epoch_close",
+    "account_deny",
+    "subscription_deny",
+    "review_deny",
+}
+DOMAINS = {"publication", "account", "review"}
 OPAQUE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}\Z")
 GENESIS = "0" * 64
 
@@ -53,6 +61,12 @@ class Event:
     def __post_init__(self):
         if (
             self.kind not in KINDS
+            or (
+                self.kind in {"account_deny", "subscription_deny"}
+                and (self.revision_domain != "account" or len(self.affected) != 2)
+            )
+            or ((self.kind == "review_deny") != (self.revision_domain == "review"))
+            or (self.kind == "review_deny" and (len(self.affected) != 2 or self.revision < 1))
             or self.revision_domain not in DOMAINS
             or not 1 <= len(self.affected) <= 1000
             or not all(OPAQUE_ID.fullmatch(a) for a in self.affected)

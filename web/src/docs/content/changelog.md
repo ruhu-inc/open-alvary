@@ -7,6 +7,13 @@ Changes that affect how you use the API and the MCP server, newest first. New fi
 
 ## DATE TO BE SET AT RELEASE
 
+- Passage cursors last 15 minutes and belong to one query, scope, page size, interface and catalogue snapshot. Restart the search if a cursor expires or the index changes.
+- An unavailable citation check returns HTTP 503 (MCP error 10004). An ambiguous correspondence for a readable pin requires a new check of the source. For a retired pin, a newer edition can be identified without a successor part. The passage lookup accepts `as_of` for checking the selected source.
+
+- A change to the detailed legal status, its note or assessment date can now trigger `metadata_corrected` even when the broad status stays the same. The event names the fields. Fetch the record for the new values.
+
+- An ordinary edit awaiting approval keeps the last safe publication available. Revocation, withheld names and other restrictions still take precedence. A checked legal status can change while an edit waits.
+
 - Correction to the entry of 7 December 2026 on `unapplied_changes`. One sentence there, now marked, was wrong about force. A repeal is a change too, and a repealed part may no longer be in force. A change can also be a renumbering, or a part inserted next to the part you read, which leaves that part's words as they were. Read the fields this way. A later law may affect the part read, a part inside it, its numbering or a part next to it. Read each change's recorded effect, the parts it names, its date and whether the text read includes it. `currentness` gives a `state` and a `basis`: a `basis` of `record` is the status of the whole record, and does not establish the status of one part. This corrects how to read `unapplied_changes` and `currentness` only. The response format is unchanged: no field, value or route was added, renamed or removed. See [Sections a later law changed](/docs/records#sections-a-later-law-changed).
 
 ## 9 December 2026

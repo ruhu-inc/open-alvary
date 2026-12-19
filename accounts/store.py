@@ -338,9 +338,18 @@ class Accounts:
         return access.get("state") == "active" and bool({"rest", "mcp"} & set(includes))
 
     # ---------- the runtime's view ----------
+    def _permitted(self, conn):
+        return bool(conn.scalar(text(f"SELECT {self._fn(conn, 'accounts_permitted')}()")))
+
+    def _require_instance(self, conn):
+        if not self._permitted(conn):
+            raise AccountError("temporarily_unavailable", 503, "Account access is paused during recovery.")
+
     def check_credential(self, request: dict) -> dict:
         """The narrow database check (check_credential): organisation, credential, tier and scope."""
         with self.engine.begin() as conn:
+            if not self._permitted(conn):
+                return {"ok": False, "code": "temporarily_unavailable"}
             return conn.scalar(
                 text(f"SELECT {self._fn(conn, 'check_credential')}(CAST(:r AS jsonb))"),
                 {"r": json.dumps(request)},
@@ -438,6 +447,7 @@ class Accounts:
         (MAC-08): an email already used by another account is refused, not linked."""
         email = canonical_email(email)
         with self.engine.begin() as conn:
+            self._require_instance(conn)
             person = (
                 conn.execute(
                     text(
@@ -769,6 +779,7 @@ class Accounts:
         token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
         signed_in = "LEAST(CAST(:at AS timestamptz), statement_timestamp())"
         with self.engine.begin() as conn:
+            self._require_instance(conn)
             conn.execute(
                 text(
                     f"INSERT INTO {self._t(conn, 'console_session')} (token_hash, person_id, csrf, expires_at,"
@@ -793,6 +804,8 @@ class Accounts:
         if not token or len(token) > 100:
             return None
         with self.engine.begin() as conn:
+            if not self._permitted(conn):
+                return None
             row = (
                 conn.execute(
                     text(
@@ -918,6 +931,8 @@ class Accounts:
     def take_flow(self, state: str, browser: str) -> dict | None:
         """The flow this browser started, once, within 10 minutes."""
         with self.engine.begin() as conn:
+            if not self._permitted(conn):
+                return None
             row = (
                 conn.execute(
                     text(
@@ -1983,6 +1998,7 @@ class Accounts:
         if key_id is None:
             raise AccountError("invalid_credentials", 401, "This admin key is not valid.")
         with self.engine.begin() as conn:
+            self._require_instance(conn)
             answer = conn.scalar(
                 text(f"SELECT {self._fn(conn, 'check_admin_key')}(CAST(:r AS jsonb))"),
                 {

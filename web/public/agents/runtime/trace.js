@@ -14,6 +14,19 @@ export class TraceBus extends EventTarget {
     this.spans = new Map();
   }
 
+  _fields(fields) {
+    if (!this.metadataOnly) return fields;
+    const kept = {};
+    for (const k of ["parent", "agent", "network", "tool", "toolKind", "status", "streamToken", "invocation"]) {
+      const v = fields[k];
+      if (typeof v === "string" && /^[a-zA-Z0-9_.:-]{1,80}$/.test(v)) kept[k] = v;
+    }
+    if (/^Waiting \d+ seconds? for Open Alvary's limit, then continuing…$/.test(fields.message)) {
+      kept.message = fields.message;
+    }
+    return kept;
+  }
+
   _emit(ev) {
     ev.seq = SEQ++;
     ev.t = performance.now();
@@ -24,6 +37,7 @@ export class TraceBus extends EventTarget {
 
   // Open a span; returns an id used to close it.
   start(kind, fields = {}) {
+    fields = this._fields(fields);
     const id = `s${SEQ}`;
     const span = { id, kind, parent: fields.parent ?? null, status: "running", ...fields };
     span.startedAt = performance.now();
@@ -35,6 +49,7 @@ export class TraceBus extends EventTarget {
   // Attach incremental info to a running span (e.g. a stream chunk).
   // Emits the full merged span so each event is self-contained for the UI.
   update(id, fields = {}) {
+    fields = this._fields(fields);
     const span = this.spans.get(id);
     if (!span) return;
     Object.assign(span, fields);
@@ -42,6 +57,7 @@ export class TraceBus extends EventTarget {
   }
 
   end(id, fields = {}) {
+    fields = this._fields(fields);
     const span = this.spans.get(id);
     if (!span) return;
     Object.assign(span, fields, { status: fields.status || "ok" });
@@ -55,7 +71,7 @@ export class TraceBus extends EventTarget {
 
   // A point-in-time event with no duration (e.g. progress, info).
   note(kind, fields = {}) {
-    this._emit({ phase: "note", kind, ...fields });
+    this._emit({ phase: "note", kind, ...this._fields(fields) });
   }
 
   export() {

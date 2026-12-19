@@ -28,6 +28,15 @@ REGISTRY="$(az acr list --resource-group "$GROUP" --query "[0].name" --output ts
 [[ -n "$REGISTRY" ]] || { echo "No registry in $GROUP: apply env/ first" >&2; exit 1; }
 COMMIT="$(git rev-parse --short HEAD)"
 
+context="$(mktemp -d)"
+trap 'rm -rf "$context"' EXIT
+git archive HEAD | tar -x -C "$context"
+if [[ "$WHAT" == public ]]; then
+  python=python3
+  if [[ -x "$PWD/.venv/bin/python" ]]; then python="$PWD/.venv/bin/python"; fi
+  (cd "$context" && "$python" -B -m scripts.docs_reference --release)
+fi
+
 case "$WHAT" in
   public) NAME=public-service DOCKERFILE=deployment/public-service.Dockerfile ;;
   workbench) NAME=workbench DOCKERFILE=deployment/workbench.Dockerfile ;;
@@ -37,9 +46,6 @@ case "$WHAT" in
 esac
 [[ -f "$DOCKERFILE" ]] || { echo "No $DOCKERFILE at this commit" >&2; exit 1; }
 
-context="$(mktemp -d)"
-trap 'rm -rf "$context"' EXIT
-git archive HEAD | tar -x -C "$context"
 az acr build --registry "$REGISTRY" --image "$NAME:$COMMIT" --file "$context/$DOCKERFILE" "$context" --output none
 IMAGE="$(az acr show --name "$REGISTRY" --query loginServer --output tsv)/$NAME:$COMMIT"
 echo "Built $IMAGE"

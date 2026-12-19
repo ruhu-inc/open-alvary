@@ -1,6 +1,6 @@
 """The check operation (RSV-08): before an answer that cites Open Alvary leaves a client, it confirms
 each cited part is still public with the same bytes, says when a newer text of the same expression
-exists (with the same locator's anchor there), and gives the part's currentness at a date; asked with a
+exists (with a verified corresponding anchor), and gives the part's currentness at a date; asked with a
 jurisdiction, also whether the record binds there on that date (api.applicable: bound, not_bound or
 unknown, with its basis). A part that is not public now and one that never was are the same answer:
 unavailable (DAT-06); only for a keyed caller is a part whose text was public and was withdrawn for a
@@ -17,7 +17,72 @@ from api.catalogue import LegacyCatalogue, SourceUnavailable, expression_id
 from retrieval.legal_time import Events
 from retrieval.pack import dataset_revision
 from retrieval.qualifications import Qualifier
+from rights.lineage import restrictions
 from schema.public import CheckItem, CheckPage, CheckResult, NodeViewRecord, VersionViewRecord
+
+
+class MappingGap(Exception):
+    """A legacy client cannot represent a permitted pin without a verified successor."""
+
+    def __init__(self):
+        super().__init__("No verified passage correspondence. Check the original source separately.")
+
+
+def edition(v):
+    return expression_id(v), v.component_role or "main", v.component_key or ""
+
+
+def verified_path(version, node, nodes):
+    """Reject cross-edition, ambiguous, non-provision and invalid or detached ranges."""
+    by_id = {n.id: n for n in nodes}
+    if by_id.get(node.id) != node or len(nodes) != len(by_id):
+        raise MappingGap
+    raw = version.canonical_text.encode()
+    path = []
+    seen = set()
+    while True:
+        span = raw[node.start_byte : node.end_byte]
+        if (
+            node.id in seen
+            or node.kind in {"contents", "contents_entry", "quotation"}
+            or node.source_id != version.source_id
+            or node.version_id != version.id
+            or node.source_hash != version.content_hash
+            or not span
+            or node.end_byte > len(raw)
+            # Legacy rows predate span hashes. Validate the containing immutable source instead.
+            or (node.span_hash is None and hashlib.sha256(raw).hexdigest() != version.content_hash)
+            or (node.span_hash is not None and hashlib.sha256(span).hexdigest() != node.span_hash)
+            or sum(n.locator == node.locator for n in nodes) != 1
+        ):
+            raise MappingGap
+        try:
+            span.decode()
+        except UnicodeDecodeError as exc:
+            raise MappingGap from exc
+        seen.add(node.id)
+        # Position among siblings is not identity: a part inserted earlier moves every later one.
+        path.append((node.kind, node.locator, node.label, node.heading))
+        if not node.parent_id:
+            return path
+        parent = by_id.get(node.parent_id)
+        if not parent or parent.start_byte > node.start_byte or parent.end_byte < node.end_byte:
+            raise MappingGap
+        node = parent
+
+
+def counterpart(version, node, nodes, newest, others):
+    if edition(version) != edition(newest):
+        raise MappingGap
+    there = next((n for n in others if n.locator == node.locator), None)
+    if not there or verified_path(version, node, nodes) != verified_path(newest, there, others):
+        raise MappingGap
+    # Reused numbers and even headings are common. Without a reviewed mapping, a
+    # structural match alone cannot establish continuity when the wording changed.
+    old = version.canonical_text.encode()[node.start_byte : node.end_byte]
+    if old != newest.canonical_text.encode()[there.start_byte : there.end_byte]:
+        raise MappingGap
+    return there
 
 
 class Checker:
@@ -95,27 +160,27 @@ class Checker:
             self._labellers[key] = self.service.labeller(*key)
         return self._labellers[key].label(source)
 
-    def _newest(self, version, source) -> object:
+    def _newest(self, version, source, lineage) -> object:
         """The latest public text of the same expression that descends from ``version`` (by
         prior_version_id), or ``version`` itself."""
-        expression = expression_id(version)
+        expression = edition(version)
         _, rights = self.service._require(source.id)
-        public = [v for v in self.service._approved(source, rights) if expression_id(v) == expression]
+        public = [v for v in self.service._approved(source, rights) if edition(v) == expression]
         children: dict[str, list] = {}
         for candidate in public:
             if candidate.prior_version_id:
                 children.setdefault(candidate.prior_version_id, []).append(candidate)
         at, seen = version, {version.id}
         while children.get(at.id):
-            following = sorted(children[at.id], key=lambda v: v.id)
-            nxt = next((v for v in following if v.id not in seen), None)
-            if nxt is None:
-                break
+            following = children[at.id]
+            if not lineage.comparison(at.id) or len(following) != 1 or following[0].id in seen:
+                raise MappingGap
+            nxt = following[0]
             seen.add(nxt.id)
             at = nxt
         return at
 
-    def _replaced(self, item: CheckItem):
+    def _replaced(self, item: CheckItem, lineage):
         """For a part of a text that is not public: (that text, its record, the part, the latest public text
         of the same expression that descends from it), when its record is public and there is one. A record
         whose privacy review does not clear its texts has none, and a text published in place of one
@@ -133,12 +198,24 @@ class Checker:
         public = {v.id: v for v in self.service._approved(source, rights)}
         texts = {text["id"]: text for text in repository.rows("versions", source_id=source_id)}
         children: dict[str, list[str]] = {}
+        if version_id not in texts:
+            return None
+        scope = edition(VersionViewRecord.model_validate(texts[version_id]))
         for text in texts.values():
-            if text.get("language") == texts[version_id].get("language") and text.get("prior_version_id"):
+            if text.get("prior_version_id") and edition(VersionViewRecord.model_validate(text)) == scope:
                 children.setdefault(text["prior_version_id"], []).append(text["id"])
         newest, waiting, seen = None, [version_id], {version_id}
+        comparable = True
         while waiting:
-            for child in sorted(children.get(waiting.pop(0), [])):
+            parent = waiting.pop(0)
+            following = children.get(parent, [])
+            if following and not lineage.reference(parent):
+                return None
+            if following and not lineage.comparison(parent):
+                comparable = False
+            if len(following) > 1:
+                return None
+            for child in following:
                 if child not in seen:
                     seen.add(child)
                     waiting.append(child)
@@ -151,14 +228,17 @@ class Checker:
             if row
             else next((n for n in self._structure(version) if n.locator == item.locator), None)
         )
-        return (version, source, node, newest) if node is not None else None
+        return (version, source, node, newest, comparable) if node is not None else None
 
     def check(self, items: tuple[CheckItem, ...]) -> CheckPage:
         results = []
+        self.lineage = lineage = restrictions()
         for index, item in enumerate(items):
+            comparable = True
             located, newest = self._locate(item), None
+            original_public = located is not None
             if located is None:
-                replaced = self._replaced(item)
+                replaced = self._replaced(item, lineage)
                 if replaced is None:
                     kept = self.merged(item) if self.merged is not None else None
                     told = kept is not None or (self.withdrawn is not None and self.withdrawn(item))
@@ -168,13 +248,11 @@ class Checker:
                                                reason_code="merged" if kept else None,
                                                merged_into=kept))  # fmt: skip
                     continue
-                *located, newest = replaced
+                *located, newest, comparable = replaced
             version, source, node = located
             self.jurisdictions.add(source.jurisdiction_id)
             # What is read must still be public when the answer leaves: never the replaced text's words.
             self.served.add(((newest or version).id, (newest or version).content_hash))
-            raw = version.canonical_text.encode()
-            span = raw[node.start_byte : node.end_byte]
             base = {"index": index, "anchor_id": node.id, "version_id": version.id, "locator": node.locator}
             if item.span_hash is not None and not self._quoted(version, node, item.span_hash):
                 results.append(CheckResult(result="span_mismatch", **base))
@@ -185,14 +263,14 @@ class Checker:
                 source, version, node.locator, within, item.as_of, self.today, self._structure(version)
             )
             # The words cited: later changes to them the cited text may not include (Phase 2B). The part's
-            # force stays as currentness says: an amended part is in force.
+            # status depends on the assessment and its basis.
             changed = self.qualifier.fields(
                 source, version, node.locator, within, self._structure(version), item.as_of
             )
             currentness = qualified(currentness, changed)
             base = {**base, **changed}
             applicability = self._applicability(item, source)
-            newest = newest or self._newest(version, source)
+            newest = newest or self._newest(version, source, lineage)
             if newest.id == version.id:
                 results.append(
                     CheckResult(
@@ -200,14 +278,24 @@ class Checker:
                     )
                 )
                 continue
-            there = next((n for n in self._structure(newest) if n.locator == node.locator), None)
-            newer = newest.canonical_text.encode()
+            try:
+                there = (
+                    counterpart(version, node, self._structure(version), newest, self._structure(newest))
+                    if comparable
+                    else None
+                )
+            except MappingGap:
+                # A readable pin with no verified mapping cannot be expressed by oa-check-1.
+                if original_public:
+                    raise
+                there = None
+            self.served.add((newest.id, newest.content_hash))
             results.append(
                 CheckResult(
                     result="newer_version",
                     newer_version_id=newest.id,
                     newer_anchor_id=there.id if there else None,
-                    same_words=there is not None and newer[there.start_byte : there.end_byte] == span,
+                    same_words=there is not None,
                     currentness=qualified(
                         self.events.currentness(
                             source,
@@ -233,7 +321,7 @@ def qualified(currentness, changed: dict):
     if not total:
         return currentness
     line = (
-        f"{total} later change{'s' if total > 1 else ''} to these words "
+        f"{total} later change{'s' if total > 1 else ''} affecting this passage "
         f"{'are' if total > 1 else 'is'} recorded that the cited text may not include: see unapplied_changes."
     )
     return currentness.model_copy(update={"reasons": (*currentness.reasons, line)})

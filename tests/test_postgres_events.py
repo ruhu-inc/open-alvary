@@ -177,3 +177,22 @@ def test_an_event_given_again_with_an_edited_quote_is_refused_and_a_chain_is_wri
     file = events.EventFile.model_validate({"events": [third, second, first]})
     assert [e.id for e in events.superseding_order(file.events)] == ids
     assert publish(store, third, second, first)["events_added"] == 3
+
+
+def test_protected_catalogue_refuses_direct_additions_but_accepts_withdrawals(store):
+    from operations import legal_changes
+    from operations.activation_postgres import install
+
+    publish_act(store, UNITS)
+    existing = an_event("commenced", "2023-06-12")
+    publish(store, existing)
+    install(store.engine, catalogue=True, authority=uuid.uuid4())
+    extra = an_event("repealed", "2024-03-01")
+    assert publish(store, extra, dry_run=True)["events_added"] == 1
+    with pytest.raises(events.Refused, match="protected publication"):
+        publish(store, extra)
+    with pytest.raises(events.Refused, match="protected publication"):
+        legal_changes.publish(store.engine, {extra["id"]: {"event": extra}}, {}, {}, set())
+    assert len(changes(store)) == 1
+    assert publish(store, {**existing, "review_state": "withdrawn"})["events_withdrawn"] == 1
+    assert len(changes(store)) == 2

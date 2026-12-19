@@ -4049,3 +4049,19 @@ header nav a {
 .change-mark { user-select: none; }
 .change-mark:hover, .change-mark:focus-visible { text-decoration: underline; }
 @media print { .change-mark { display: none; } }
+
+.provision-tools { margin-block: 1rem; padding: .75rem 1rem; border: 1px solid currentColor; border-radius: .375rem; }
+.provision-tools summary { cursor: pointer; }
+.provision-controls { display:flex; gap:.75rem; flex-wrap:wrap; align-items:end; margin-top:.75rem; }
+.provision-controls label { display:grid; gap:.25rem; max-width:100%; min-width:0; }
+.provision-controls :is(select, input, button) { font:inherit; min-width:0; max-width:100%; padding:.4rem; }
+.checked-provision { white-space:pre-wrap; overflow-wrap:anywhere; }
+@media print {
+  .provision-tools:not(:has(.checked-provision)), .provision-tools :is(summary,.provision-controls,[role="status"]) { display:none; }
+}
+
+.print-provision { display: none; }
+@media print {
+  body:has(> .print-provision) > :not(.print-provision) { display: none !important; }
+  body > .print-provision { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }
+}

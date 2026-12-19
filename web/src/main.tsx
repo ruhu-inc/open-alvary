@@ -1,3 +1,4 @@
+import { Provision } from "./provision";
 import React, { useContext, useEffect, useRef, useState } from "react";
 import { ChangesPage } from "./changes";
 import { CurrentLaw, type History } from "./history";
@@ -303,7 +304,7 @@ function App() {
           ) : pathname === "/browse" ? (
             <Browse route={route} />
           ) : sourceId !== null ? (
-            <Reader id={sourceId} />
+            <Reader key={route} id={sourceId} />
           ) : pathname === "/coverage" ? (
             <CoveragePage />
           ) : pathname === "/changes" ? (
@@ -837,7 +838,20 @@ function Reader({ id }: { id: string }) {
   }, [source.mergedInto]);
   if (source.mergedInto) return <Feedback />;
   // A missing record is not found, not a failure to try again (findings 2026-11-16, item 18).
-  if (source.status === 404 || source.status === 410 || text.state === "gone") return <NotFound record />;
+  if (source.status === 404 || source.status === 410) return <NotFound record />;
+  if (text.state === "dated-unavailable" && source.data)
+    return <div className="page">
+      <h1>The requested reading is unavailable for this date.</h1>
+      <p>No substitute has been opened. You can still check the record and its available editions.</p>
+      <a href={"/sources/" + encodeURIComponent(id)}>Open the record</a>
+    </div>;
+  if (text.state === "gone" && new URLSearchParams(location.search).has("pin") && source.data)
+    return <div className="page">
+      <h1>This edition or provision is unavailable.</h1>
+      <p>No substitute has been opened. Check the record for other available editions.</p>
+      <a href={"/sources/" + encodeURIComponent(id)}>Open the record</a>
+    </div>;
+  if (text.state === "gone") return <NotFound record />;
   if (!source.data)
     return (
       <div className="page">
@@ -888,6 +902,7 @@ function Reader({ id }: { id: string }) {
                   </a>{" "}
                   prevails where the two differ.
                 </p>
+                {reading.datedNotice && <p className="pub-missed" role="status">{reading.datedNotice}</p>}
                 {reading.line ? (
                   <p className="pub-missed" role="status">
                     {reading.line}
@@ -900,6 +915,8 @@ function Reader({ id }: { id: string }) {
                 />
                 <TextLanguages reading={reading} />
                 <TextLanguageStatement reading={reading} />
+                {!reading.pending && !reading.failed && !reading.line &&
+                  <Provision key={reading.version.id} jurisdiction={s.jurisdiction_id} source={id} version={reading.version} nodes={reading.provisions} dated={reading.datedPassages}/>}
                 <ChangeMarks.Provider value={changeMarks(changes.data, reading.version.content_hash)}>
                   <PublishedText reading={reading} />
                 </ChangeMarks.Provider>

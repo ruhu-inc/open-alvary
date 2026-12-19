@@ -31,9 +31,10 @@ from api.search import normalize_citation
 from api.search import words as search_words
 from changes.feed import Feed, FeedError, Filters, Withdrawals
 from changes.routes import tokens
-from retrieval.check import Checker
+from retrieval.check import Checker, MappingGap
 from retrieval.pack import Request as EvidenceRequest
 from retrieval.pack import Retriever
+from rights.lineage import restrictions
 from schema.public import CheckRequest, SearchPage
 
 PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26")
@@ -131,7 +132,7 @@ TOOLS = [
         "description": "Preview (may change): deterministically checks exact quoted words only against a named "
         "part of a text Open Alvary publishes and what Open Alvary's record lists about its status on a date "
         "(and whether it is recorded as binding in a jurisdiction), returning a publisher-signed oa-receipt-1 receipt (oa-receipt-2, status matches_as_published, where a "
-        "later law changed the words checked) beside the claim. Does not judge paraphrases and gives no legal "
+        "later change may affect the passage, its numbering or a nearby part) beside the claim. Does not judge paraphrases and gives no legal "
         "advice.",
         "inputSchema": {
             "type": "object",
@@ -193,10 +194,10 @@ TOOLS = [
         "title": "Check cited parts",
         "description": "Before showing an answer that cites the corpus: for each cited part, whether it is "
         "still published with the same words (unchanged), whether a newer text of the same edition exists "
-        "(newer_version, with the same part's anchor_id there and whether its words changed), whether the "
+        "(newer_version, with newer_anchor_id only for a verified match with identical wording), whether the "
         "span_hash sent is wrong (span_mismatch) or the part is not public (unavailable; with a key, "
-        "withdrawn instead when its text was public and was withdrawn for a reason that may be told); whether it "
-        "was in force on a date; and, given a jurisdiction, whether the record binds there on that date "
+        "withdrawn instead when its text was public and was withdrawn for a reason that may be told); whether "
+        "the record or provision was assessed as in force on a date, with the basis; and, given a jurisdiction, whether the record binds there on that date "
         "(applicability: bound, not_bound or unknown, with the memberships, legal effect or treaty party "
         "entry it rests on). Absence of a recorded link or treatment does not prove none exists. "
         f"{CURRENTNESS_BASIS}",
@@ -250,7 +251,12 @@ TOOLS = [
                     "minLength": 1,
                     "maxLength": 160,
                     "description": "The part's ID, from a text's structure.",
-                }
+                },
+                "as_of": {
+                    "type": "string",
+                    "format": "date",
+                    "description": "Qualify this source against changes recorded for this date. The words remain those of the cited edition. This does not establish the law on that date.",
+                },
             },
             "required": ["anchor_id"],
             "additionalProperties": False,
@@ -291,7 +297,7 @@ TOOLS = [
     {
         "name": "get_legal_changes",
         "title": "Get a source's changes",
-        "description": "What later laws did to a source's words, newest first: the parts they substituted, "
+        "description": "Changes affecting a source, newest first: the parts they substituted, "
         "repealed, amended in their words or renumbered, and parts they inserted, with the amending law and "
         "provision, the date, and whether each published text of the source includes the change. A repealed "
         "part may no longer be in force, and the published words of any other changed part may not be "
@@ -806,7 +812,7 @@ def _summary_text(name: str, payload: dict) -> str:
         )
     if name == "get_legal_changes":
         return _truncate_utf8(
-            f"{payload.get('source_id', '')}: {payload.get('total', 0)} reviewed change(s) to its words."
+            f"{payload.get('source_id', '')}: {payload.get('total', 0)} reviewed change(s) affecting this record."
         )
     if name == "list_expressions":
         items = payload.get("items") or []
@@ -1149,6 +1155,7 @@ def create_router(
         return parts.netloc.lower() == normalize_host(effective_host)
 
     def call_tool(
+        tool_meta,
         name,
         arguments,
         plan: Reach,
@@ -1165,7 +1172,7 @@ def create_router(
         get_anchor refuses a larger part before any of it is written, so the refusal is what the
         organisation's data a day is charged for, not the words it never receives."""
         try:
-            return read_tool(name, arguments, plan, keyed, allowed_source_ids, anchor_text_bytes)
+            return read_tool(tool_meta, name, arguments, plan, keyed, allowed_source_ids, anchor_text_bytes)
         except LookupError:
             if isinstance(arguments, dict):
                 with catalogue_factory() as service:
@@ -1184,6 +1191,7 @@ def create_router(
             raise
 
     def read_tool(
+        tool_meta,
         name,
         arguments,
         plan: Reach,
@@ -1309,11 +1317,14 @@ def create_router(
                     return None
                 plan.admit(service.source(source_id).jurisdiction_id)
                 return _bounded(service.expressions(source_id).model_dump(mode="json"))
-            if name == "get_anchor" and set(arguments) == {"anchor_id"}:
+            if name == "get_anchor" and set(arguments) in ({"anchor_id"}, {"anchor_id", "as_of"}):
+                as_of = _date(arguments.get("as_of"))
+                if as_of is False or ("as_of" in arguments and as_of is None):
+                    return None
                 anchor_id = arguments["anchor_id"]
                 if not isinstance(anchor_id, str) or not 1 <= len(anchor_id) <= 160:
                     return None
-                view = service.anchor(anchor_id)
+                view = service.anchor(anchor_id, as_of=as_of) if as_of else service.anchor(anchor_id)
                 if allowed_source_ids is not None and view.source_id not in allowed_source_ids:
                     raise LookupError("Source not available")
                 plan.admit(service.source(view.source_id).jurisdiction_id)
@@ -1368,7 +1379,9 @@ def create_router(
                     jurisdictions = None if scope is None else tuple(sorted(scope))
                 widened = applicable(jurisdictions[0], as_of, None) if "scope" in arguments else None
                 filters = text_index.Filters(jurisdictions=jurisdictions, language=language, as_of=as_of)
-                page = service.search_text(query, filters, limit=limit, cursor=cursor, scope=widened)
+                page = service.search_text(
+                    query, filters, limit=limit, cursor=cursor, scope=widened, interface="mcp"
+                )
                 payload = page.model_dump(mode="json")
                 if unnamed_search:
                     notice = _scoped_search_notice(plan, allowed_source_ids)
@@ -1528,6 +1541,7 @@ def create_router(
                         service,
                         arguments,
                         signer=active_signer,
+                        tool_meta=tool_meta,
                         allowed_source_ids=allowed_source_ids,
                         check_jurisdiction=admit_once,
                     )
@@ -1562,6 +1576,15 @@ def create_router(
             if name == "get_coverage" and not arguments:
                 return service.coverage().model_dump(mode="json")
         return None
+
+    def guarded_tool(tool_meta, name, *args):
+        if name not in {"check_claim", "check_currentness", "get_change", "list_changes"}:
+            return call_tool(tool_meta, name, *args)
+        policy = restrictions()
+        result = call_tool(tool_meta, name, *args)
+        if policy != restrictions():
+            raise TimeoutError("The disclosure decision changed.")
+        return result
 
     @router.post("/mcp")
     async def mcp(request: Request):
@@ -1868,9 +1891,11 @@ def create_router(
             )
             try:
                 # Database work runs in a worker thread, never on the event loop.
+                tool_meta = {}
                 payload = await asyncio.wait_for(
                     run_in_threadpool(
-                        call_tool,
+                        guarded_tool,
+                        tool_meta,
                         params["name"],
                         params.get("arguments", {}),
                         reach(request),
@@ -1880,13 +1905,13 @@ def create_router(
                     ),
                     timeout=tool_timeout,
                 )
-            except TimeoutError:
+            except (TimeoutError, *unavailable):
                 return JSONResponse(
                     status_code=503,
                     content=_error(
                         id_,
                         10004,
-                        "Tool execution timed out. Try again shortly.",
+                        "The service is temporarily unavailable. Try again shortly.",
                         {
                             "code": "temporarily_unavailable",
                             "retryable": True,
@@ -1906,18 +1931,11 @@ def create_router(
                         include_result_type=is_2026,
                     ),
                 )
+            except MappingGap as gap:
+                return _result(id_, _tool_error("invalid_input", str(gap), include_result_type=is_2026))
             except TooLarge as refused:
                 return _result(
                     id_, _tool_error("result_too_large", str(refused), include_result_type=is_2026)
-                )
-            except unavailable:
-                return _result(
-                    id_,
-                    _tool_error(
-                        "temporarily_unavailable",
-                        "Catalogue authority unavailable",
-                        include_result_type=is_2026,
-                    ),
                 )
             except FeedError as refused:
                 return _result(
@@ -1999,10 +2017,14 @@ def create_router(
                         "resultType": "complete",
                         "content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}],
                         "structuredContent": payload,
+                        **({"_meta": tool_meta} if tool_meta else {}),
                         "isError": False,
                     },
                 )
-            return _result(id_, _tool_result(payload))
+            result = _tool_result(payload)
+            if tool_meta:
+                result["_meta"] = tool_meta
+            return _result(id_, result)
 
         if is_2026:
             return JSONResponse(

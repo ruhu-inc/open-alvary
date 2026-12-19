@@ -1051,8 +1051,8 @@ def test_all_13_status_rows(cat: LegacyCatalogue, signer: ReceiptSigner, monkeyp
         "same_words": False,
     }
 
-    # Replaced text WITH matching part in newest text -> receipt for newest part + newer_text set
-    r_repl_ok = _assert_valid_response(
+    # Even an exact quote from the new section must not rebind an old pin by number alone.
+    unlinked = _assert_valid_response(
         verify_claim(
             cat,
             {
@@ -1064,9 +1064,25 @@ def test_all_13_status_rows(cat: LegacyCatalogue, signer: ReceiptSigner, monkeyp
         ),
         signer,
     )
-    assert r_repl_ok.status == "words_found"
-    assert r_repl_ok.part.anchor_id == "anc-repl-new-s1"
-    assert r_repl_ok.findings.newer_text["version_id"] == "ver-repl-new"
+    assert unlinked.status == "part_not_found" and unlinked.part is None
+    assert unlinked.findings.newer_text == {
+        "version_id": "ver-repl-new",
+        "anchor_id": None,
+        "same_words": False,
+    }
+    direct = _assert_valid_response(
+        verify_claim(
+            cat,
+            {
+                "anchor_id": "anc-repl-new-s1",
+                "quote": "Corrected wording of section one in the newest public text of the Act.",
+            },
+            signer=signer,
+            today=TODAY,
+        ),
+        signer,
+    )
+    assert direct.status == "words_found" and direct.part.anchor_id == "anc-repl-new-s1"
 
     # Row 7: not_in_force (repealed Act)
     r7 = _assert_valid_response(

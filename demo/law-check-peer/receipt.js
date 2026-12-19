@@ -6,7 +6,7 @@
  */
 
 export const RECEIPT_SCHEMA_VERSION = "oa-receipt-1";
-// oa-receipt-2: the part checked carries reviewed later changes to its words that the text checked may
+// oa-receipt-2: the part checked has reviewed changes affecting it or a nearby part that this version may
 // not include; such a receipt never says the words are the law's words now (status matches_as_published).
 export const RECEIPT_SCHEMA_VERSIONS = Object.freeze(["oa-receipt-1", "oa-receipt-2"]);
 export const RECEIPT_KEYS_URL =
@@ -24,7 +24,7 @@ const STATUS_SUMMARIES = Object.freeze({
   matches:
     "Quoted words found; recorded as in force from reviewed legal events.",
   matches_as_published:
-    "Quoted words found as published; a later law changed these words, and this text may not include the change.",
+    "Quoted words found as published; a later change may affect this passage or a nearby part, and this text may not include the change.",
   words_found:
     "Quoted words found; in-force status is not confirmed from reviewed legal events.",
   words_found_with_omissions:

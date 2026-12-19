@@ -70,7 +70,7 @@ def catalogue(store, work, title, language):
 
 def publish_act(
     store, units, *, work=WORK, title="Example Act, 2023", language="en", effective_from=None, record=True,
-    pages=None,
+    pages=None, correction=None,
 ):  # fmt: skip
     """A catalogue record and a reviewed text published through operations.publish; ``record=False``
     publishes another text of a record already catalogued; ``pages`` gives the text on several pages."""
@@ -95,6 +95,8 @@ def publish_act(
     text = publication.build(
         {"id": work, "jurisdiction": "ng", "type": "act"}, pages or [{"page": 1, "units": units}]
     )
+    if correction is not None:
+        text = correction(text)
     item = publish.ApprovedText(
         document_id=work, work=work, language=language, document_type="act", text=text,
         approver="Ada Reviewer", approved_at=now - timedelta(minutes=5), effective_from=effective_from,
@@ -518,3 +520,98 @@ def test_a_date_selects_the_text_in_force_and_never_one_without_a_date():
     assert picked.status == "selected" and picked.version_id == "ver_a" and chosen == [copies[3]]
     other = SimpleNamespace(**{**vars(copies[0]), "id": "ver_other", "content_hash": "d" * 64})
     assert select_versions([*copies, other])[0].reason == "several_texts"  # other words stay an alternative
+
+
+def test_unsettled_selection_never_publishes_partial_text(store, monkeypatch):
+    catalogue(store, WORK, "Example Act, 2023", "en")
+    monkeypatch.setattr(publish, "SETTLEMENT_LIMIT", 1)
+    with pytest.raises(publish.Refused, match="did not stabilise"):
+        publish_act(store, UNITS, record=False)
+    assert not store.load().versions and not store.load().structure
+
+
+@pytest.mark.parametrize("link", ["sec_1", "sec_2", "sec_1__subsec_2"])
+def test_contradicted_contents_edge_is_not_served_or_retargeted(store, tmp_path, link):
+    from rights.policy import public_corpus
+
+    units = [
+        UNITS[0],
+        {"kind": "paragraph", "text": "Arrangement of Sections"},
+        {"kind": "list_item", "marker": "1.", "text": "Loans"},
+        *UNITS[1:],
+    ]
+
+    def printed(text):
+        next(n for n in text.structure.nodes if n.kind == "contents_entry").target = link
+        return text
+
+    _, version, nodes = publish_act(store, units, correction=printed)
+    raw = store.load()
+    entry = next(n for n in raw.structure if n.kind == "contents_entry")
+    stored = nodes[link].id
+    assert entry.target_node_id == stored
+    expected = stored if link == "sec_1" else None
+    client = TestClient(create_v1_app(store, tmp_path, lambda: []))
+    page = client.get(f"/versions/{version.id}/structure").json()
+    assert next(n for n in page["items"] if n["id"] == entry.id)["target_node_id"] == expected
+    assert next(n for n in public_corpus(raw).structure if n.id == entry.id).target_node_id == expected
+    assert next(n for n in store.load().structure if n.id == entry.id).target_node_id == stored
+    assert client.get(f"/versions/{version.id}/text").content == version.canonical_text.encode()
+
+
+@pytest.mark.parametrize(
+    "scope", ["schedule", "annex", "notice", "opinion", "order", "quotation", "duplicate", "part"]
+)
+def test_identical_numbers_in_separate_scopes_are_not_public_destinations(store, scope):
+    from rights.policy import checked_contents
+
+    units = [
+        UNITS[0],
+        {"kind": "paragraph", "text": "Arrangement of Sections"},
+        {"kind": "list_item", "marker": "1.", "text": "Loans"},
+        *UNITS[1:],
+    ]
+    _, _, nodes = publish_act(store, units)
+    original = list(nodes.values())
+    entry = next(n for n in original if n.kind == "contents_entry")
+    target = nodes["sec_1"]
+    assert entry.target_node_id == target.id
+    if scope == "duplicate":
+        original.append(target.model_copy(update={"id": "another", "locator": "sec_1_2"}))
+    else:
+        wrapper = target.model_copy(update={"id": "scope", "locator": "scope", "kind": scope, "label": "A"})
+        original = [
+            n if n.id != target.id else n.model_copy(update={"parent_id": wrapper.id}) for n in original
+        ] + [wrapper]
+    checked = next(n for n in checked_contents(original) if n.id == entry.id)
+    assert checked.target_node_id == (target.id if scope == "part" else None)
+    assert entry.target_node_id == target.id
+
+
+def test_lineage_permission_changed_before_send_blocks_the_stale_body(cleared, store, tmp_path, monkeypatch):
+    import json
+
+    first = cleared.versions[0]
+    child = first.model_copy(update={"id": "next-version", "prior_version_id": first.id})
+    cleared.versions.append(child)
+    cleared.structure.append(
+        cleared.structure[0].model_copy(update={"id": "next-node", "version_id": child.id})
+    )
+    store.save(cleared)
+    client = TestClient(create_v1_app(store, tmp_path, lambda: []))
+    path = f"/sources/{first.source_id}/versions"
+    policy = tmp_path / "lineage.json"
+    monkeypatch.setenv("ALVARY_LINEAGE_RESTRICTIONS_FILE", str(policy))
+    policy.write_text(json.dumps({"deny_reference": [], "deny_comparison": []}))
+    read = LegacyCatalogue.versions
+
+    def hide_after_reading(self, *args, **kwargs):
+        answer = read(self, *args, **kwargs)
+        policy.write_text(json.dumps({"deny_reference": [first.id], "deny_comparison": []}))
+        return answer
+
+    monkeypatch.setattr(LegacyCatalogue, "versions", hide_after_reading)
+    response = client.get(path)
+    assert response.status_code == 503 and first.id not in response.text
+    fresh = client.get(path)
+    assert fresh.status_code == 200 and all(not v.get("prior_version_id") for v in fresh.json()["items"])

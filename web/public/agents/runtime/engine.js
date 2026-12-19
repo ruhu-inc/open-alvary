@@ -537,7 +537,14 @@ export class Engine {
       notify,
       jurisdictions: config.jurisdictions || [],
     });
-    return { text: result.text };
+    // The device pipeline returns its own fixed scope/refusal message here.
+    return {
+      text: result.text,
+      sourceNotice: !result.answer?.covered && !result.checked.length,
+      // Ephemeral. The controller reconciles every checked quote with a
+      // signature-verified receipt before displaying even this limited summary.
+      support: result.answer?.covered ? result.checked.map(c => ({ section:c.section, quote:c.quote })) : null,
+    };
   }
 
   async run(userText, { slyData } = {}) {
@@ -628,6 +635,12 @@ export class Engine {
         : await runAgent(ctx, this.top.network.findFrontMan(), message, runSpan, ctx_chain(ctx, this.top));
       _turnControl?.close();
       result.turnId = runSpan;
+      if (this.trace.metadataOnly) {
+        // The host owns presentation and replay. Do not send unchecked
+        // assistant prose or a prior visitor question to the next provider.
+        this.trace.end(runSpan);
+        return result;
+      }
       this.rememberActionPresentation(result);
       // Persist this turn so the next turn has conversation context.
       this.history.push({ role: "user", content: message });

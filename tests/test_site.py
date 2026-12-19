@@ -9,6 +9,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from urllib.parse import quote, urlsplit
 from xml.etree import ElementTree
 
@@ -296,21 +297,30 @@ def test_an_instance_walks_the_records_for_the_sitemap_once_at_a_time(
     assert client.get("/sitemap.xml").status_code == 200  # and the next walk goes ahead
 
 
+@pytest.fixture
+def measured_walk(monkeypatch):
+    # Only the sitemap guard sees this clock. Database or scheduler delays
+    # otherwise get multiplied by 49 along with a sleep in the test.
+    now = 100.0
+    monkeypatch.setattr(site, "time", SimpleNamespace(monotonic=lambda: now))
+    walk = LegacyRepository.public_source_ids
+
+    def takes_a_while(self, *args, **kwargs):
+        nonlocal now
+        now += 0.05
+        return walk(self, *args, **kwargs)
+
+    monkeypatch.setattr(LegacyRepository, "public_source_ids", takes_a_while)
+
+
 def test_a_longer_walk_earns_a_longer_rest_and_nothing_is_kept_meanwhile(
-    catalogue, store, tmp_path, monkeypatch
+    catalogue, store, tmp_path, measured_walk
 ):
     store.save(catalogue)
     client = TestClient(create_service(store, tmp_path))
-    walk = LegacyRepository.public_source_ids
-
-    def takes_a_while(self, limit):
-        time.sleep(0.05)
-        return walk(self, limit)
-
-    monkeypatch.setattr(LegacyRepository, "public_source_ids", takes_a_while)
     assert client.get("/sitemap.xml").status_code == 200
     rested = client.get("/sitemap.xml")  # 0.05 seconds' walk: about 2.5 seconds' rest
-    assert rested.status_code == 503 and 2 <= int(rested.headers["retry-after"]) <= 4
+    assert rested.status_code == 503 and rested.headers["retry-after"] == "3"
     assert "/sources/" not in rested.text
     assert client.get("/site/v1/sources").status_code == 200  # the website goes on regardless
 
@@ -410,21 +420,14 @@ def test_a_file_past_the_last_is_not_found(catalogue, store, tmp_path, no_rest):
     ("first", "then"), [("/sitemap.xml", "/sitemap-1.xml"), ("/sitemap-1.xml", "/sitemap.xml")]
 )
 def test_the_index_and_the_files_share_one_walk_at_a_time_and_its_rest(
-    catalogue, store, tmp_path, monkeypatch, first, then
+    catalogue, store, tmp_path, measured_walk, first, then
 ):
     store.save(catalogue)
     client = TestClient(create_service(store, tmp_path))
-    walk = LegacyRepository.public_source_ids
-
-    def takes_a_while(self, limit, offset=0):
-        time.sleep(0.05)
-        return walk(self, limit, offset)
-
-    monkeypatch.setattr(LegacyRepository, "public_source_ids", takes_a_while)
     assert client.get(first).status_code == 200
     rested = client.get(then)
     assert rested.status_code == 503 and rested.json()["code"] == "temporarily_unavailable"
-    assert 2 <= int(rested.headers["retry-after"]) <= 4
+    assert rested.headers["retry-after"] == "3"
     assert "/sources/" not in rested.text
 
 

@@ -181,8 +181,29 @@ def test_current_resource_verifier_tracks_replacement_and_new_trigger(pg_engine,
 
     with pg_engine.connect() as conn:
         verify(conn)
-    # 0058 added public_usage_totals(), 0059 organisation_seat_limit()
-    assert "150 installed" in capsys.readouterr().out
+    # 0070 adds enforce_recovery_hold. The 0071 bounce triggers reuse account_restriction.
+    assert "154 installed" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "DROP TRIGGER recovery_hold ON {accounts}.person",
+        "ALTER TABLE {accounts}.notification_pref DISABLE TRIGGER restrict_bounce_update",
+        "ALTER TABLE {accounts}.watch_member ENABLE REPLICA TRIGGER restrict_insert",
+    ],
+)
+def test_verifier_refuses_lost_account_guards(pg_engine, statement):
+    migrate(pg_engine)
+    from scripts.verify_sql_resources import verify
+
+    with pg_engine.connect() as conn:
+        ns = PolicyNamespace(conn.scalar(text("SELECT current_schema()")))
+        schema = ns.qualified(conn, "accounts", "person").rsplit(".", 1)[0]
+        conn.execute(text(statement.format(accounts=schema)))
+        with pytest.raises(ValueError, match="Account recovery trigger"):
+            verify(conn)
+        conn.rollback()
 
 
 @pytest.mark.parametrize(

@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Check a section boundary · Open Alvary pilot</title>
+<style>
+body{max-width:48rem;margin:2rem auto;padding:0 1rem;background:#fafaf7;color:#162f3a;font:1rem/1.6 system-ui}
+a{color:#074d53}h1,h2,pre{font-family:Georgia,serif;font-weight:400}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:1.25rem;border-left:3px solid #397468;padding-left:1rem}
+button,select{font:inherit;padding:.6rem;background:white;color:#074d53;border:1px solid #779090;border-radius:.25rem;max-width:100%}
+button{cursor:pointer}button:disabled{opacity:.5}#start{background:#13514d;color:white}nav{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:1rem}
+:focus-visible{outline:3px solid #ac5700;outline-offset:3px}
+</style>
+<header><a href="/">Return to the fictional reader</a></header>
+<main>
+<h1>Where does section 3 begin?</h1>
+<p>This exercise uses one body paragraph. Changing a boundary leaves its words and margin notes untouched. Saved practice stays in this tab.</p>
+<h2>Source wording</h2><pre id="body"></pre>
+<label>Start a section at <select id="line" disabled></select></label>
+<nav aria-label="Edit boundaries"><button id="start" disabled>Start section here</button>
+<button id="undo" disabled>Undo</button><button id="redo" disabled>Redo</button><button id="save" disabled>Save practice</button></nav>
+<p role="status" aria-live="polite" id="message"></p>
+<h2>Reader preview</h2><div id="result"></div>
+</main>
+<script type="module">
+const get=id=>document.getElementById(id), key='oa.pilot.boundary';
+let source, saved=null, split=null, redo=null, busy=false;
+function render(message){
+  get('message').textContent=message;
+  get('start').disabled=busy||!!split;
+  get('undo').disabled=busy||!split;
+  get('redo').disabled=busy||!redo;
+  get('save').disabled=busy||split===saved;
+  get('result').replaceChildren();
+  const bytes=new TextEncoder().encode(source.text);
+  const spans=split?.ranges??[[0,bytes.length-1]];
+  spans.forEach(([a,b],i)=>{
+    const title=document.createElement("strong"), text=document.createElement("pre");
+    title.textContent="Section "+(i+2)+" · bytes ["+a+", "+b+")";
+    text.textContent=new TextDecoder('utf-8',{fatal:true}).decode(bytes.slice(a,b));
+    get('result').append(title,text);
+  });
+}
+async function check(offset,restoring=false){
+  busy=true;render('Checking the source…');
+  try{
+    const response=await fetch('/exercise/split?'+new URLSearchParams({offset,revision:source.revision}));
+    if(!response.ok)throw Error();
+    split=await response.json();
+    if(restoring)saved=split;
+    redo=null;busy=false;
+    render(restoring?"Reopened saved boundaries.":"Section 3 starts at byte "+offset+". The contents link now opens that line.");
+    if(!restoring)get('undo').focus();
+  }catch{
+    busy=false;render('Boundary rejected. Check the quotation and the source revision.');
+    get('line').focus();
+  }
+}
+get('start').onclick=()=>check(Number(get('line').value));
+get('undo').onclick=()=>{redo=split;split=null;render('Split undone.');get('redo').focus()};
+get('redo').onclick=()=>{split=redo;redo=null;render('Split restored.');get('undo').focus()};
+get('save').onclick=()=>{
+  try{
+    if(split)sessionStorage.setItem(key,JSON.stringify({revision:source.revision,offset:split.ranges[1][0]}));
+    else sessionStorage.removeItem(key);
+    saved=split;render("Practice saved to this tab.");
+  }catch{render("Save failed. The preview remains available.")}
+};
+try{
+  source=await (await fetch('/exercise/source')).json();
+  get('body').textContent=source.text;
+  let start=0;
+  for(const line of source.text.trimEnd().split("\n")){
+    get('line').add(new Option(line,String(start)));
+    start+=new TextEncoder().encode(line+'\n').length;
+  }
+  get('line').disabled=false;
+  const old=JSON.parse(sessionStorage.getItem(key));
+  if(old&&old.revision===source.revision)await check(old.offset,true);
+  else render(old?'Source changed. Review the boundary again.':'Select the outer section, outside the quotation.');
+}catch{get('message').textContent='Could not open the exercise.'}
+</script>
+</html>

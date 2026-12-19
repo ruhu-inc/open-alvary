@@ -17,10 +17,12 @@ which reach only the published corpus. Who may act, and the fresh passkey check,
 import argparse
 import os
 import re
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 
 from accounts import keys, mail, policies
 from accounts.store import AccountError, Accounts, Context
@@ -364,12 +366,24 @@ class AccessAdmin:
 
     # --- suspension and recovery --------------------------------------------------------------
 
+    @contextmanager
+    def _state_change(self):
+        try:
+            with self.accounts.engine.begin() as conn:
+                yield conn
+        except DBAPIError as error:
+            if getattr(error.orig, "sqlstate", None) == "OA701":
+                raise AccountError(
+                    "conflict", 409, "Restore reconciliation is required before reopening access."
+                ) from error
+            raise
+
     def set_organisation(self, action: Action, organisation_id: str, change: str) -> str:
         """Suspend an organisation (its keys and apps are refused at once) or restore it: active
         again, or ownerless when no active person owns it."""
         if change not in STATES:
             raise AccountError("invalid_input", 400, "Suspend or restore.")
-        with self.accounts.engine.begin() as conn:
+        with self._state_change() as conn:
             org = self._t(conn, "organisation")
             state = conn.scalar(
                 text(f"SELECT state FROM {org} WHERE id = :o FOR UPDATE"), {"o": organisation_id}
@@ -405,7 +419,7 @@ class AccessAdmin:
         """Suspend a person (signed out everywhere; their keys and apps are refused) or restore them."""
         if change not in STATES:
             raise AccountError("invalid_input", 400, "Suspend or restore.")
-        with self.accounts.engine.begin() as conn:
+        with self._state_change() as conn:
             people = self._t(conn, "person")
             state = conn.scalar(
                 text(f"SELECT state FROM {people} WHERE id = :p FOR UPDATE"), {"p": person_id}

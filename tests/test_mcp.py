@@ -821,3 +821,53 @@ def test_later_changes_name_no_off_list_record_and_shrink_near_the_cap():
     assert len(trimmed["unapplied_changes"]) == CHANGES_NEAR_CAP and trimmed["unapplied_changes_total"] == 5
     small = {"evidence": [{"unapplied_changes": many[:5], "unapplied_changes_total": 5}]}
     assert len(_fewer_changes(small)["evidence"][0]["unapplied_changes"]) == 5
+
+
+@pytest.mark.parametrize("caller", [rpc, rpc26])
+@pytest.mark.parametrize("after", [False, True])
+def test_catalogue_outage_discards_even_a_completed_tool(store, catalogue, caller, after):
+    store.save(catalogue)
+
+    @contextmanager
+    def session():
+        if not after:
+            raise PublicUnavailable("private diagnostic")
+        with store.engine.begin() as connection:
+            yield LegacyCatalogue(LegacyRepository(connection))
+        raise PublicUnavailable("private diagnostic")
+
+    app = FastAPI()
+    app.include_router(create_router(session, (PublicUnavailable,)))
+    response = caller(TestClient(app), "tools/call", {"name": "get_coverage", "arguments": {}})
+    assert response.status_code == 503, response.text
+    assert response.headers["cache-control"] == "no-store"
+    payload = response.json()
+    assert payload["error"]["code"] == 10004 and "result" not in payload
+    assert payload["error"]["data"]["request_id"] == response.headers["x-request-id"]
+    assert "private diagnostic" not in response.text
+
+
+@pytest.mark.parametrize("caller", [rpc, rpc26])
+def test_changed_disclosure_discards_complete_result_before_mcp_response(
+    store, cleared, tmp_path, monkeypatch, caller
+):
+    store.save(cleared)
+    policy = tmp_path / "lineage.json"
+    monkeypatch.setenv("ALVARY_LINEAGE_RESTRICTIONS_FILE", str(policy))
+    policy.write_text(json.dumps({"deny_reference": [], "deny_comparison": []}))
+
+    @contextmanager
+    def session():
+        with store.engine.connect() as connection:
+            yield LegacyCatalogue(LegacyRepository(connection))
+        policy.write_text(json.dumps({"deny_reference": ["test-version"], "deny_comparison": []}))
+
+    app = FastAPI()
+    app.include_router(create_router(session, (PublicUnavailable,)))
+    answer = caller(
+        TestClient(app),
+        "tools/call",
+        {"name": "check_currentness", "arguments": {"items": [{"anchor_id": "test-node"}]}},
+    )
+    assert answer.status_code == 503 and answer.json()["error"]["code"] == 10004
+    assert "result" not in answer.json() and "test-node" not in answer.text

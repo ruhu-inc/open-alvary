@@ -90,6 +90,24 @@ def standing(
     approved = bool(now.get("approved"))
     public = bool(status and status["details"] == "public")
     since = status and status.get("details_since")
+    if public and "publication_evidence" in status and status["publication_evidence"] is None:
+        from operations import publish
+
+        if head.get("decision") != "revoked" and not publish.names_withheld(now):
+            action = (
+                "The next run will check the current approval. If this remains listed, compare the older public versions with the source."
+                if approved
+                else "Check the document and its public versions before approving any edits."
+            )
+            return {
+                "state": "evidence_waits",
+                "words": "The record is public. Its approval history is incomplete. " + action,
+                "text": _text_words(act, kind_of(now), status, decided, False)
+                if act.get("text_held")
+                else "Text public."
+                if status["text"] == "public"
+                else None,
+            }
     if not approved:
         if public and kept(now, status):
             has_text = status["text"] == "public"
@@ -141,11 +159,22 @@ def standing(
     if "refused" in decided["catalogue"]:
         return {
             "state": "blocked",
-            "words": f"Approved, but not published: {decided['catalogue']['refused']}",
+            "words": (
+                f"An earlier publication is public. This approval is blocked. {decided['catalogue']['refused']}"
+                if public
+                else f"Approved, but not published: {decided['catalogue']['refused']}"
+            ),
             "text": None,
         }
     approved_at = head.get("created_at")
     changed = bool(approved_at and status and _after(approved_at, status["updated_at"]))
+    if public and status.get("publication_evidence") and pending_record(status, head):
+        return {
+            "state": "blocked" if status.get("reason") and not changed else "next_run",
+            "words": "An earlier record is public. This approval has not replaced it. "
+            + (status.get("reason") or ""),
+            "text": _text_words(act, kind_of(now), status, decided, True),
+        }
     if status and status["details"] == "blocked" and not changed:
         # The latest run looked at this approval and could not publish it: say why, not "next run".
         return {
@@ -165,19 +194,23 @@ def standing(
     return {"state": "public", "words": f"Public since {_day(since)}.", "text": text}
 
 
+def pending_record(status, head):
+    """A blocked run's end time says nothing about which revision reached readers."""
+    record = (status.get("publication_evidence") or {}).get("record") or {}
+    if record.get("revision") is not None and head.get("revision") is not None:
+        return record.get("answered_through", record["revision"]) != head["revision"]
+    return bool(record.get("at") and head.get("created_at") and _after(head["created_at"], record["at"]))
+
+
 def _text_words(act: dict, kind: str, status: dict | None, decided: dict, pending: bool) -> str:
     public = bool(status and status["text"] == "public")
     if act.get("text_held"):
         comes_down = " The text public now comes down at the next run." if public else ""
         return f"Text held: words are masked in the source; only the details are published.{comes_down}"
     if public and pending:
-        # What was published is not what is approved now: it never stays, whatever can replace it.
         if "refused" in decided["text"]:
-            return (
-                f"The text public now comes down at the next run. Its replacement is not published: "
-                f"{decided['text']['refused']}"
-            )
-        return "The text approved now replaces the one public at the next run."
+            return f"The earlier text stays public unless withdrawn. Its replacement is blocked. {decided['text']['refused']}"
+        return "The earlier text stays public until replaced or withdrawn."
     if "refused" in decided["text"]:
         if public:
             return (
@@ -224,41 +257,52 @@ def edit(now: dict, history=None) -> dict | None:
     if not publish.edit_waits({"head": head, "approved": now.get("approved")}):
         return None
     approvals = history() if history else now.get("approvals") or ()
-    revoked = [a["created_at"] for a in approvals if a["decision"] == "revoked"]
-    return {
-        "withheld": publish.names_withheld(now),
-        "approved_at": head.get("created_at"),
-        "revoked_at": max(map(publish._aware, revoked), default=None),
-        "masked": bool((head.get("materials") or {}).get("withheld_wording")),
-    }
+    # Carry only decision ordering and the withholding digest. No reviewer or private text.
+    decisions = []
+    for row in [head, *approvals]:
+        decisions.append(
+            {
+                "created_at": row.get("created_at"),
+                "revision": row.get("revision"),
+                "decision": row["decision"],
+                "materials": {"withheld_wording": (row.get("materials") or {}).get("withheld_wording")},
+            }
+        )
+    return {"withheld": publish.names_withheld(now), "decisions": decisions}
 
 
 def kept(now: dict, status: dict | None, found: dict | None = None) -> bool:
-    """Whether a document changed after its approval stays public as approved at the next run: the
-    publisher's own rule (operations.publish, stays_public and why_not_kept), read from what the latest run
-    recorded. `found` is edit(now) where it was worked out before."""
+    """Use the same publication proof and intervening decisions as the publisher."""
     from operations import publish
 
     found = found or now.get("edit") or edit(now)
-    if not found or found["withheld"]:
+    if not found or found["withheld"] or not status:
         return False
-    approved_at = publish._aware(found["approved_at"]) if found["approved_at"] else None
-    return (
-        publish.why_not_kept(publish.stood_under(status), approved_at, found["revoked_at"], found["masked"])
-        is None
-    )
+    proof = publish.record_proof(status)
+    evidence = status.get("publication_evidence") or {}
+    if not proof and not evidence.get("versions"):
+        return False
+    revoked, unsafe, _ = publish.restrictions(found["decisions"], proof)
+    return not revoked and not unsafe
 
 
 def short(
-    row_approval: str | None, status: dict | None, decided: dict, found: dict | None = None
+    row_approval: str | None, status: dict | None, decided: dict, found: dict | None = None, *, head=None
 ) -> str | None:
     """A document's publication in one word for the list: public, next_run, blocked, public_edited (changed
     after its approval and kept: `found` is its edit(now)), taken_down_next, text_withdrawn. The same words
     as the document's own page gives (standing)."""
     public = bool(status and status["details"] == "public")
+    if public and "publication_evidence" in status and status["publication_evidence"] is None:
+        if row_approval in (None, "revoked") or (found and found.get("withheld")):
+            return "taken_down_next"
+        return "evidence_waits"
     if row_approval == "approved":
         if "refused" in decided["catalogue"] or (status and status["details"] == "blocked"):
             return "blocked"
+        if public and head and pending_record(status, head):
+            changed = head.get("created_at") and _after(head["created_at"], status["updated_at"])
+            return "blocked" if status.get("reason") and not changed else "next_run"
         return "public" if public else "next_run"
     if public and row_approval == "out_of_date" and kept({}, status, found):
         return "public_edited"
@@ -355,12 +399,14 @@ def install(app: FastAPI, store, library, state, relying) -> None:
                     pages_by_act = store.latest_pages_for(miss_ids)
                     details_by_work = store.latest_details_for(miss_works)
                     approvals_by_act = store.latest_approvals_for(miss_ids)
+                    structures_by_act = store.structures_for(miss_ids)
 
                     def _load_one(
                         item: tuple[str, str, tuple],
                         _pages=pages_by_act,
                         _details=details_by_work,
                         _approvals=approvals_by_act,
+                        _structures=structures_by_act,
                     ) -> tuple[str, dict, dict] | None:
                         act_id, wid, stamp = item
                         act = library.act(act_id)
@@ -373,6 +419,7 @@ def install(app: FastAPI, store, library, state, relying) -> None:
                             "record": _details.get(act.get("work") or act_id),
                             "component_record": comp_by_act.get(act_id),
                             "approvals": _approvals.get(act_id, []),
+                            "structure": _structures.get(act_id),
                         }
                         now = state(act, prefetched=prefetched)
                         # Keep only the compact fields standing() needs so large reading/final payloads

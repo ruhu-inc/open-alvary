@@ -270,7 +270,7 @@ def test_every_take_down_a_run_makes_is_in_the_change_log(store, both_decisions,
     cited = {"anchor_id": node.id, "span_hash": node.span_hash}
     [answer] = bare.post("/currentness", json={"items": [cited]}).json()["results"]
     assert answer["result"] == "newer_version" and answer["newer_version_id"] == new.id
-    assert answer["same_words"] is False and answer["newer_anchor_id"]
+    assert answer["same_words"] is False and answer.get("newer_anchor_id") is None
     assert "text" not in answer
     wrong = {"anchor_id": node.id, "span_hash": "0" * 64}
     assert (
@@ -292,8 +292,9 @@ def test_every_take_down_a_run_makes_is_in_the_change_log(store, both_decisions,
     assert [e["event_type"] for e in changes if e["version_id"]] == ["text_version_published"]
     assert any(e["change_reason"] == "source_revision" for e in changes)
     assert readable(new.id) and readable(latest.id)
-    check = bare.post("/currentness", json={"items": [{"version_id": new.id, "locator": "sec_1"}]}).json()
-    assert check["results"][0]["result"] == "newer_version"
+    # This pin is still public. Changed words and a reused number cannot prove a successor.
+    check = bare.post("/currentness", json={"items": [{"version_id": new.id, "locator": "sec_1"}]})
+    assert check.status_code == 400 and "correspondence" in check.json()["detail"]
 
 
 def test_names_withheld_later_take_the_texts_down_with_nothing_told(store, both_decisions, tmp_path):  # noqa: F811

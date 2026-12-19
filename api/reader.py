@@ -8,6 +8,8 @@ where spans and parents agree, so that is confirmed here for every text, and a t
 sent with no nodes and shown plain.
 """
 
+import hashlib
+import json
 from collections.abc import Sequence
 from datetime import UTC, date, datetime
 
@@ -17,7 +19,26 @@ UNSENT = frozenset({"definition", "quotation"})  # the page lays their words out
 JUDGMENT = frozenset({"opinion", "order"})
 
 
-def reader_text(texts: Sequence, record_language=None, version_id=None, language=None):
+def choice_key(value):
+    """Opaque catalogue keys. Same canonical encoding as the activation journal."""
+    return hashlib.sha256(
+        json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+
+
+def choice_scope(version):
+    return choice_key([version.language, version.component_role or "main", version.component_key])
+
+
+def reader_text(
+    texts: Sequence,
+    record_language=None,
+    version_id=None,
+    language=None,
+    *,
+    preferences=None,
+    component=False,
+):
     """The text the record page opens among a record's public ones (PRD-03), and how it was chosen:
     ``(text, matched, missed)``. The one named by ID; else the latest in the language asked for; else the
     latest in the record's own language; else the latest in the first language by code. ``missed`` lists
@@ -34,7 +55,17 @@ def reader_text(texts: Sequence, record_language=None, version_id=None, language
                 group = main_group
         replaced = {t.prior_version_id for t in group if t.prior_version_id}
         # Texts that name each other as replaced leave none: then all of them count.
-        return max([t for t in group if t.id not in replaced] or group, key=age, default=None)
+        candidates = [t for t in group if t.id not in replaced] or group
+        chosen = max(candidates, key=age, default=None)
+        if chosen and preferences:
+            # A default never crosses the eligible language/component boundary
+            # and never takes priority over a requested public version.
+            scope = choice_scope(chosen)
+            allowed = {choice_key(t.id): t for t in candidates if choice_scope(t) == scope}
+            for key in preferences.get(scope, []):
+                if key in allowed:
+                    return allowed[key]
+        return chosen
 
     missed = []
     if version_id is not None:
@@ -42,6 +73,12 @@ def reader_text(texts: Sequence, record_language=None, version_id=None, language
             if text.id == version_id:
                 return text, "version", []  # the language, if one was sent too, is not looked at
         missed.append("version")
+    if preferences and not component:
+        # A named annex can still open by id. Losing the main must never
+        # promote an annex or a separate opinion into its place.
+        texts = [t for t in texts if t.component_role in (None, "main")]
+        if not texts:
+            return None, None, None
     if language is not None:
         if found := latest(language):
             return found, "language", missed

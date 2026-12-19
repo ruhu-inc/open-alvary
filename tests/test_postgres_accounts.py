@@ -929,7 +929,11 @@ def test_migration_ends_duplicate_grants_keeping_the_one_last_active(pg_engine):
         ns = PolicyNamespace(conn.scalar(text("SELECT current_schema()")))
     store = Accounts(pg_engine, ns, key_pepper=PEPPER)
     store.set_tiers([TIER])
-    owner, first = person(store)
+    # Seed a historical 0061 database, before the 0069 instance binding exists.
+    from unittest.mock import patch
+
+    with patch.object(store, "_require_instance", return_value=None):
+        owner, first = person(store)
     second = store.create_organisation(owner, "Second")
     grant(store, first)
     grant(store, second)

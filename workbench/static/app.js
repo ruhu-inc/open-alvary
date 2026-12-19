@@ -208,8 +208,28 @@ function updateClaimExpiry(workId, expiresAt) {
   } catch { /* ignore unavailable localStorage */ }
 }
 
+function clearStructureDrafts(workId=null,actId=null) {
+  try {
+    for(let i=sessionStorage.length-1;i>=0;i--){
+      const key=sessionStorage.key(i);
+      if(!key?.startsWith("oa-structure:"))continue;
+      let draft;
+      try {draft=JSON.parse(sessionStorage.getItem(key));} catch { /* discard unreadable drafts */ }
+      if(!draft?.scope || ((!workId || draft.work===workId) && (!actId || draft.document===actId))){
+        sessionStorage.removeItem(key);
+      }
+    }
+  } catch { /* browser storage unavailable */ }
+  for(const node of document.querySelectorAll("[data-structure-work]")){
+    if((!workId || workId===node.dataset.structureWork) && (!actId || actId===node.dataset.structureDoc)){
+      node.replaceChildren(el("p",{role:"alert",text:"Review access ended. Reload the document to check your assignment."}));
+    }
+  }
+}
+
 function removeClaimTokensForWork(workId) {
   if (!workId) return;
+  clearStructureDrafts(workId);
   try {
     const remove = [];
     for (let i = 0; i < localStorage.length; i++) {
@@ -292,6 +312,7 @@ function startClaimHeartbeat(workId, onRenew, onLost) {
         if (onRenew) onRenew(result.data.expires_at);
       } else if (!result.ok && result.status >= 400 && result.status < 500 && result.status !== 429) {
         stopClaimHeartbeat();
+        clearStructureDrafts(workId);
         if (onLost) onLost(result);
       }
     } catch {
@@ -331,6 +352,9 @@ async function api(path, { method = "GET", body } = {}) {
     await proxyRenewed();
     return api(path, { method, body });
   }
+  if(response.status===401)clearStructureDrafts();
+  const deniedStructure=response.status===403 && /^\/api\/documents\/([^/]+)\/structure(?:\/preview)?$/.exec(path);
+  if(deniedStructure)clearStructureDrafts(null,decodeURIComponent(deniedStructure[1]));
   if (response.status === 401 && path !== "/api/me") {
     rememberForms();
     app.me = null;
@@ -497,6 +521,7 @@ async function loadMe() {
 async function signOut() {
   if (app.dirty && !confirm("Discard unsaved changes and sign out?")) return;
   stopClaimHeartbeat();
+  clearStructureDrafts();
   await api("/auth/logout", { method: "POST" });
   app.dirty = false;
   location.replace("/?signed_out=1");
@@ -523,7 +548,7 @@ for (const kind of ["input", "change"]) {
   }, true);
 }
 const formFields = () => [...document.querySelectorAll("#main input, #main textarea, #main select")]
-  .filter((field) => !["hidden", "file", "password"].includes(field.type));
+  .filter((field) => !field.closest("[data-structure-work]") && !["hidden", "file", "password"].includes(field.type));
 const fieldId = (field, index) => [index, field.tagName, field.type, field.name || field.getAttribute("aria-label") || field.placeholder || ""].join("|");
 
 function rememberForms() {
@@ -653,7 +678,7 @@ const TYPE_LABEL = {
   ruling: "Ruling",
 };
 // A document's place in public view, in the list (workbench/publishing.py: short).
-const PUBLICATION_PILL = { public: ["ok", "public"], next_run: ["medium", "public at next run"], blocked: ["warn", "not publishable"], public_edited: ["medium", "public, change not approved"], taken_down_next: ["warn", "comes down at next run"], text_withdrawn: ["warn", "text withdrawn"] };
+const PUBLICATION_PILL = { evidence_waits: ["warn", "public, check history"], public: ["ok", "public"], next_run: ["medium", "public at next run"], blocked: ["warn", "not publishable"], public_edited: ["medium", "public, change not approved"], taken_down_next: ["warn", "comes down at next run"], text_withdrawn: ["warn", "text withdrawn"] };
 const ACTION_LABEL = { page_saved: "saved", details_saved: "saved the details of", act_approved: "approved", act_revoked: "revoked approval of", signed_in: "signed in", signed_out: "signed out", operator_saved: "updated operator", sign_in_refused: "was refused sign-in", warning_looked_at: "looked at a warning in", warning_shown_again: "put back a warning in" };
 
 const STATUS_CLASS = { "Approved": "ok", "Approval out of date": "warn", "Ready for approval": "ok", "Not started": "medium", "In review": "medium" };
@@ -867,10 +892,9 @@ function claimBanner(actId, serverClaim, redraw, options = {}) {
   const roles = (app.me && app.me.roles) || [];
   const state = resolveClaimState(actId, serverClaim);
   if (!state) {
-    // An approved work is offered to agent accounts only, for its status (people take a claim on their
-    // first save, and an approved document's own banner stayed empty for them before).
+    // People can take a review claim before correcting an approved boundary.
     const agent = Boolean(app.me && app.me.agent);
-    if (claimsMode() !== "enforce" || (approved && !agent) || !roles.includes("reviewer")) return null;
+    if (claimsMode() !== "enforce" || (approved && !agent && !options.boundaries) || !roles.includes("reviewer")) return null;
     const targetWorkId = workId || actId;
     const banner = el("div", { class: "claim-banner unclaimed" });
     const existingLabel = getTabLabel();
@@ -886,10 +910,9 @@ function claimBanner(actId, serverClaim, redraw, options = {}) {
     });
     // "status" for legal status research or a Details-only fix: releasing a "review" claim as done draws
     // audit pages in the claimant's name, so claim for review only when the pages are being reviewed.
-    // An approved work is claimed for its status only: a status and its changes are outside the approval,
-    // and the server refuses any other task on it (claim_named_work).
+    // An agent account may only claim an approved work for status research.
     const taskSelect = el("select", { name: "task", class: "claim-task-select", "aria-label": "Task" },
-      approved ? null : el("option", { value: "review", text: "review — pages and printed details" }),
+      approved && agent ? null : el("option", { value: "review", text: "review — pages and printed details" }),
       el("option", { value: "status", text: "status — legal status research" }));
     const claimBtn = el("button", { class: "small primary", text: "Claim this work", on: { click: async () => {
       const label = labelInput ? setTabLabel(labelInput.value) : getTabLabel();
@@ -928,6 +951,7 @@ function claimBanner(actId, serverClaim, redraw, options = {}) {
           return;
         }
         toast("You hold this work.");
+        if (options.boundaries) return redraw();
         banner.replaceWith(claimBanner(actId, {
           work_id: claimedWorkId,
           account: app.me && app.me.email,
@@ -1089,7 +1113,7 @@ async function actView(actId) {
     el("div", { class: "card" },
       el("h2", { text: act.title }),
       compBar,
-      claimBanner(actId, data.claim, () => actView(actId), { workId: (act && act.work) || actId, approved: Boolean(current) }),
+      claimBanner(actId, data.claim, () => actView(actId), { boundaries: !act.text_held, workId: (act && act.work) || actId, approved: Boolean(current) }),
       el("p", { class: "muted", text: readingDescription(data) }),
       act.text_held ? el("div", { class: "notice warn" },
         el("strong", { text: "Text held: review the details only. " }),
@@ -1111,6 +1135,7 @@ async function actView(actId) {
     editorialSummary(actId),
     act.type === "judgment" || act.type === "ruling" ? citationsSummary(actId) : null,
     textCheckCard(actId, data.text_check),
+    act.text_held ? null : boundaryCard(actId, data),
     findReplaceCard(actId),
     approvalPanel(actId, data, current),
   );
@@ -1186,7 +1211,7 @@ function standingPanel(standing) {
 function publicationLine(where, { link = true } = {}) {
   if (!where || where.state === "not_approved") return null;
   const tone = { public: "ok", public_edited: "medium", next_run: "medium", waiting_main: "medium", blocked: "warn", taken_down_next: "warn", taken_down: "warn", text_withdrawn: "warn" }[where.state] || "medium";
-  const label = { public: "Public", public_edited: "Public as approved", next_run: "Next run", waiting_main: "Waiting for Main Law", blocked: "Not publishable", taken_down_next: "Comes down", taken_down: "Taken down", text_withdrawn: "Text withdrawn" }[where.state] || where.state;
+  const label = { evidence_waits: "Check history", public: "Public", public_edited: "Public as approved", next_run: "Next run", waiting_main: "Waiting for Main Law", blocked: "Not publishable", taken_down_next: "Comes down", taken_down: "Taken down", text_withdrawn: "Text withdrawn" }[where.state] || where.state;
   return el("div", { class: "publication-line" },
     pill(tone, label), " ", el("span", { text: where.words }),
     where.text ? el("div", { class: "muted small", text: where.text }) : null,
@@ -1285,6 +1310,412 @@ const ISSUE_ORDER = Object.keys(ISSUES);
 function describeCounts(counts) {
   const parts = Object.entries(counts || {}).map(([kind, n]) => `${n} ${kind}${n === 1 ? "" : "s"}`);
   return parts.length ? parts.join(", ") : "no structure found";
+}
+
+// Structure corrections use immutable UTF-8 offsets. Each preview is recomputed by
+// the server and must be signed independently. No page or margin note is rewritten.
+function describeStructure(change) {
+  const label = node => node ? node.locator + (node.heading ? " " + node.heading : "") + " · page " + node.page_start + " · bytes " + node.start_byte + "–" + node.end_byte +
+    (node.target ? " → " + node.target : "") : "Absent";
+  return el("div",{},
+    el("p",{text:change.word_changes+" wording changes. "+change.affected_links.length+" contents links affected."}),
+    change.affected_pages?.length && el("p",{text:"Pages to recheck "+summarise(change.affected_pages)}),
+    ...(change.incoming || []).map(link=>el("p",{text:"Recheck "+link.count+" incoming "+link.kind+
+      (link.count===1?"":"s")+" for "+link.locator+". Links are not reassigned automatically."})),
+    ...(change.destinations || []).map(link=>el("p",{text:link.entry+" opens "+label(link.before)+" → "+label(link.after)})),
+    ...change.changes.map(pair=>el("p",{dir:"auto",text:label(pair.before)+" → "+label(pair.after)})));
+}
+
+function boundaryCard(actId, data) {
+  const claimed = data.structure_edit_enabled && claimsMode() === "enforce" && data.claim?.task === "review" && getClaimForDoc(actId) && app.me.roles.includes("reviewer");
+  if (!claimed && !data.structure_revision) return null;
+  const path = "/api/documents/" + encodeURIComponent(actId);
+  const panel = el("div");
+  const status = el("p", {role:"status", "aria-live":"polite"});
+  const button = (text, click) => el("button", {type:"button", text, on:{click}});
+  const load = button(claimed ? "Review boundaries and links" : "Inspect saved structure", async () => {
+    if (panel.childElementCount && app.dirty && !confirm("Reload the saved reading? Your draft will remain in this tab.")) return;
+    load.disabled = true;
+    let r;
+    try { r = await api(path + (claimed ? "/structure" : "/canonical")); }
+    catch (error) { status.textContent = error.message; return; }
+    finally { load.disabled = false; }
+    if (!r.ok) {status.textContent = message(r); return;}
+    const current = claimed ? r.data.current : r.data;
+    if (current.structure_sha256 !== data.text_check.structure_sha256) {
+      status.textContent = "The structure has changed. Reload the document."; return;
+    }
+    const bytes = new TextEncoder().encode(current.text);
+    const decode = new TextDecoder("utf-8", {fatal:true});
+    let focusText;
+    const render = state => {
+      const list = el("div");
+      for (const n of state.nodes.filter(n=>n.kind!=="document")) {
+        const label = n.kind === "contents_entry" ? "Contents " + n.label + " → " + (n.target || "missing")
+          : n.kind[0].toUpperCase()+n.kind.slice(1)+" "+(n.label || n.locator)+" · page "+n.page_start;
+        list.append(el("details",{},el("summary",{text:label}),
+          claimed && button("Show in reviewed words",()=>focusText(n.start_byte,n.end_byte)) ,
+          n.page_start && el("a",{href:"#/doc/"+encodeURIComponent(actId)+"/page/"+n.page_start,text:"Review page "+n.page_start,target:"_blank",rel:"noopener"}),
+          el("p",{dir:"auto",style:"white-space:pre-wrap;overflow-wrap:anywhere",text:decode.decode(bytes.subarray(n.start_byte,n.end_byte))})));
+      }
+      return list;
+    };
+    const edit=current.correction;
+    panel.replaceChildren();
+    if(edit) panel.append(el("h4",{text:"Changes from the machine reading"}),
+      el("p",{text:edit.author+" · "+edit.reason}),
+      edit.stale ? el("p",{role:"alert",text:"Source changed. Recheck this correction before approval."}) : describeStructure(edit));
+    panel.append(el("h4",{text:"Current structure"}),render(current));
+    if (!claimed) return;
+    const reason = el("textarea",{rows:2,maxlength:1000});
+    const line = el("select",{"aria-label":"New section line",style:"max-width:100%"});
+    let start = 0;
+    for (const words of current.text.split("\n")) {
+      if (/^\d+[A-Z]?\.\s/.test(words)) line.append(el("option",{value:String(start),text:words.slice(0,100)}));
+      start += new TextEncoder().encode(words+"\n").length;
+    }
+    const entries = el("select",{"aria-label":"Printed contents entry"});
+    const targets = el("select",{"aria-label":"Target section"});
+    const result = el("div");
+    let operations = r.data.operations, past = [], future = [], comparison, generation = 0;
+    const draftId="oa-structure:"+app.me.email+":"+actId;
+    const workId=data.claim?.work_id || getClaimForDoc(actId)?.work_id || actId;
+    const draftBox=el("div");
+    const taskReason=el("textarea",{rows:2,maxlength:1000});
+    const changedTree=()=>Boolean(reason.value || JSON.stringify(operations)!==JSON.stringify(r.data.operations));
+    const remember=()=>{
+      app.dirty=changedTree() || Boolean(taskReason.value);
+      try {
+        if (changedTree()) sessionStorage.setItem(draftId,JSON.stringify({
+          base:r.data.base,scope:r.data.draft_scope,work:workId,document:actId,
+          operations,reason:reason.value,at:new Date().toISOString()
+        }));
+        else sessionStorage.removeItem(draftId);
+      } catch { /* The unsaved-work guard still applies. */ }
+    };
+    const change = next => {past.push(operations); operations = next; future = []; invalidate(); remember();};
+    const reviewed=el("textarea",{readonly:true,rows:8,dir:"auto",value:current.text,
+      style:"width:100%;max-width:100%","aria-label":"Reviewed source words"});
+    reviewed.setSelectionRange(0,0);
+    const levels=["section","subsection","paragraph","subparagraph"];
+    const splitKind=choice("New provision level",levels.map(k=>[k,k]));
+    const exception=el("input",{type:"checkbox"});
+    const splitAt=button("Start section at cursor",()=>{
+      const op={start_character:reviewed.selectionStart};
+      if(splitKind.value!=="section") op.kind=splitKind.value;
+      else if(exception.checked) op.numbering_exception=true;
+      change([...operations,op]);
+      exception.checked=false;
+    });
+    splitKind.addEventListener("change",()=>{
+      exception.checked=false;
+      exception.disabled=splitKind.value!=="section";
+      splitAt.textContent="Start "+splitKind.value+" at cursor";
+    });
+    const original=el("div",{class:"structure-original",tabindex:"0",role:"region","aria-label":"Printed evidence"});
+    const evidenceNote=el("p",{role:"status"});
+    const locationNote=el("p",{"aria-live":"polite"});
+    const openPage=el("a",{text:"Open page editor",target:"_blank",rel:"noopener"});
+    const zoom=el("output",{"aria-label":"Source zoom"});
+    let image=null, imagePage=0, magnification=100, shownNodes=current.nodes;
+    const scale=n=>{
+      magnification=Math.max(75,Math.min(400,n));
+      zoom.textContent=magnification+"%";
+      if(image)image.style.width=magnification+"%";
+    };
+    const showSource=()=>{
+      if(!controls.open)return;
+      const prefix=reviewed.value.slice(0,reviewed.selectionStart);
+      if(/[\uD800-\uDBFF]$/.test(prefix)){
+        locationNote.textContent="Place the cursor at a complete character.";
+        openPage.hidden=true;
+        image=null;imagePage=0;original.replaceChildren();evidenceNote.textContent="";
+        return;
+      }
+      const at=new TextEncoder().encode(prefix).length;
+      const region=r.data.units.find(u=>u.start<=at && at<u.end);
+      if(!region){
+        locationNote.textContent="Between source units. Place the cursor on a printed label.";
+        openPage.hidden=true;
+        image=null;imagePage=0;original.replaceChildren();evidenceNote.textContent="";
+        return;
+      }
+      const lineNumber=decode.decode(bytes.subarray(region.start,at)).split("\n").length;
+      const pages=region.page+(region.last_page!==region.page?"–"+region.last_page:"");
+      locationNote.textContent="Page "+pages+" · reviewed unit "+(region.unit+1)+
+        " · line "+lineNumber+" · byte "+at+" · "+region.role+
+        (region.joined?" · joined across pages":"");
+      const owner=shownNodes.findLast(n=>n.start_byte<=at && at<n.end_byte);
+      if(owner)locationNote.textContent+=" · "+owner.locator;
+      openPage.href="#/doc/"+encodeURIComponent(actId)+"/page/"+region.page;
+      openPage.hidden=false;
+      if(imagePage===region.page)return;
+      imagePage=region.page;
+      const scan=el("img",{alt:"Original page "+region.page});
+      image=scan;
+      scale(magnification);
+      evidenceNote.textContent="Loading the original…";
+      scan.onload=()=>{if(image===scan)evidenceNote.textContent="Line numbers refer to reviewed words. Check the printed location on the page.";};
+      scan.onerror=()=>{if(image===scan){scan.hidden=true;evidenceNote.textContent="Original page unavailable. The printed location cannot be checked here."; }};
+      original.replaceChildren(scan);
+      scan.src=path+"/pages/"+region.page+"/image";
+    };
+    focusText=(start,end=start)=>{
+      controls.open=true;
+      reviewed.focus();
+      const point=decode.decode(bytes.subarray(0,start)).length;
+      reviewed.setSelectionRange(point,point+decode.decode(bytes.subarray(start,end)).length);
+      showSource();
+    };
+    for(const name of ["select","click","keyup"])reviewed.addEventListener(name,showSource);
+    line.addEventListener("change",()=>focusText(Number(line.value)));
+    const sourcePair=el("div",{class:"structure-source-pair"},
+      el("div",{},el("h5",{text:"Original page"}),
+        el("div",{class:"structure-zoom"},button("Zoom out",()=>scale(magnification-25)),zoom,
+          button("Zoom in",()=>scale(magnification+25)),button("Fit page",()=>scale(100))),
+        original,evidenceNote),
+      el("div",{},el("h5",{text:"Reviewed words"}),locationNote,reviewed,openPage,
+        el("p",{},el("label",{},"New provision level ",splitKind)),
+        el("label",{},exception," The printed numbering skips a section. Explain why below."),splitAt));
+
+    function choice(name,opts) {
+      return el("select",{"aria-label":name,style:"max-width:100%"},
+        opts.map(([value,text])=>el("option",{value,text})));
+    }
+    const markerSelect=choice("Printed marker",[]);
+    const markerInfo=el("p",{role:"status"});
+    let markers=r.data.markers;
+    function goMarker(delta=0){
+      if(!markers.length)return;
+      const previous=markerSelect.selectedIndex;
+      markerSelect.selectedIndex=Math.min(markers.length-1,Math.max(0,markerSelect.selectedIndex+delta));
+      if(previous!==markerSelect.selectedIndex)resetTask();
+      const m=markers[markerSelect.selectedIndex];
+      markerInfo.textContent="Page "+m.page+" · unit "+(m.unit+1)+" · "+m.role+
+        (Array.isArray(m.detail)?" · row "+(m.detail[0]+1)+" column "+(m.detail[1]+1):"")+
+        " · "+m.status+" · "+(m.owner || "check the original");
+      if(m.byte!==null)focusText(m.byte,m.byte+new TextEncoder().encode(m.label).length);
+      else{
+        markerInfo.append(" ",el("a",{href:"#/doc/"+encodeURIComponent(actId)+"/page/"+m.page,
+          text:"Review this page separately",target:"_blank",rel:"noopener"}));
+        markerInfo.focus();
+      }
+    }
+    function listMarkers(next){
+      const index=markerSelect.selectedIndex;
+      markers=next;
+      markerInfo.replaceChildren();
+      markerSelect.replaceChildren(...markers.map((m,i)=>el("option",{value:String(i),
+        text:"p. "+m.page+" · "+m.status+" · "+m.snippet})));
+      if(index>=0 && index<markers.length)markerSelect.selectedIndex=index;
+    }
+    listMarkers(markers);
+    markerInfo.tabIndex=-1;
+    markerSelect.addEventListener("change",()=>goMarker());
+    const navigator=el("div",{class:"structure-markers"},
+      el("p",{text:"Check printed markers against the original. Suggestions can include quotations, lists and ordinary sentences."}),
+      markerSelect,button("Previous marker",()=>goMarker(-1)),button("Show marker",()=>goMarker()),
+      button("Next marker",()=>goMarker(1)),markerInfo);
+    const options=current.nodes.map(n=>[n.locator,n.kind+" "+(n.label || n.locator)+" · page "+n.page_start+" · "+n.locator]);
+    const first=choice("First part",options.slice(1));
+    const last=choice("Last part",options.slice(1));
+    const scope=choice("Mark as",["quotation","notice","schedule","opinion","list"].map(k=>[k,k]));
+    const mark=button("Mark printed range",()=>change([...operations,{scope:scope.value,first:first.value,last:last.value}]));
+    const moving=choice("Part to move",options.slice(1));
+    const parent=choice("New parent",options);
+    const kind=choice("Provision level",levels.map(k=>[k,k]));
+    const move=button("Change level or parent",()=>change([...operations,{move:moving.value,parent:parent.value,kind:kind.value}]));
+    const controls=el("details",{},el("summary",{text:"More boundary and scope corrections"}),
+      markers.length>0 && navigator,
+      el("p",{text:"Place the cursor before the printed number. The words here are read-only."}),sourcePair,
+      el("p",{},el("label",{},"First part ",first)," ",el("label",{},"Last part ",last)," ",el("label",{},"Mark as ",scope)," ",mark),
+      el("p",{text:"Marking a range removes its separate provision addresses. Inspect every affected link in the preview."}),
+      el("p",{},el("label",{},"Part to move ",moving)," ",el("label",{},"New parent ",parent)," ",el("label",{},"Provision level ",kind)," ",move));
+    controls.addEventListener("toggle",showSource);
+    const split = button("Start section here",()=>change([...operations,{start_section:Number(line.value)}]));
+    split.disabled=!line.options.length;
+    const merge = button("Merge section with previous",()=>change([...operations,{merge_previous:targets.value}]));
+    const mergePart=button("Merge with previous item",()=>change([...operations,{merge_previous:moving.value}]));
+    controls.append(el("p",{},mergePart," Combines the selected part with its preceding peer. Preview before saving."));
+    const link = button("Relink entry",()=>change([...operations,{entry:entries.value,target:targets.value}]));
+    const undo = button("Undo",()=>{future.push(operations); operations=past.pop(); invalidate(); remember(); redo.focus();});
+    const redo = button("Redo",()=>{past.push(operations); operations=future.pop(); invalidate(); remember(); undo.focus();});
+    const compare = button("Preview changes",async()=>{
+      const ticket=++generation;
+      const body={base:r.data.base,operations,reason:reason.value};
+      let answer;
+      comparison=null;
+      save.disabled=true;
+      try { answer=await api(path+"/structure/preview",{method:"POST",body}); }
+      catch (error) { if(ticket===generation)status.textContent=error.message; return; }
+      if(ticket!==generation)return;
+      if(!answer.ok){status.textContent=message(answer);return;}
+      const {command,comparison:hash,proposed}=answer.data;
+      comparison={...body,command,comparison:hash};
+      populate(proposed.nodes);
+      listMarkers(answer.data.markers);
+      const evidence=answer.data.boundaries.map(span=>el("div",{},
+        el("a",{href:"#/doc/"+encodeURIComponent(actId)+"/page/"+span.page,
+          text:"Check page "+span.page+" at byte "+span.byte,target:"_blank",rel:"noopener"}),
+        el("p",{style:"white-space:pre-wrap;overflow-wrap:anywhere"},
+          span.before,el("strong",{text:"⟦"+span.kind+" starts⟧"}),span.after)));
+      result.replaceChildren(el("h4",{text:"Proposed structure"}),describeStructure(answer.data),
+        ...answer.data.warnings.map(text=>el("p",{text})),...evidence,render(proposed));
+      status.textContent="No words changed. Check the proposed boundaries and links before saving.";
+      save.disabled=false;
+      save.focus();
+    });
+    const save=button("Save for independent approval",async()=>{
+      if(!comparison)return;
+      if(taskReason.value){status.textContent="Save the task separately or clear its reason first.";return;}
+      const body=comparison;
+      save.disabled=true;
+      const controls=[...panel.querySelectorAll("button,select,textarea"), load];
+      const enabled=controls.filter(control=>!control.disabled);
+      for(const control of enabled)control.disabled=true;
+      let answer;
+      try { answer=await api(path+"/structure",{method:"POST",body}); }
+      catch { answer=null; }
+      if(!answer?.ok || !answer.data?.revision){
+        for(const control of enabled)control.disabled=false;
+        status.textContent=answer && !answer.ok ? message(answer) :
+          "Save unconfirmed. Retry the same save to check whether it succeeded.";
+        save.disabled=body!==comparison;
+        return;
+      }
+      if (answer.data.replayed) {
+        const latest=answer.data.current;
+        toast("Previously saved at revision "+answer.data.revision+". "+(latest?
+          "Revision "+latest.revision+" is "+(latest.approved?"approved.":"awaiting approval."):"Current state unconfirmed."));
+      } else toast("Structure saved. Independent approval is required.");
+      try {sessionStorage.removeItem(draftId);} catch { /* storage unavailable */ }
+      if(panel.isConnected){
+        app.dirty=false;
+        try {await actView(actId);}
+        catch {if(panel.isConnected)status.textContent="Saved. Reload the document to check its current state.";}
+      }
+    });
+    function invalidate(){
+      generation++; comparison=null; result.replaceChildren(); save.disabled=true;
+      undo.disabled=!past.length; redo.disabled=!future.length;
+      status.textContent=operations.length+" structural edits in the proposed revision.";
+      populate(JSON.stringify(operations)===JSON.stringify(r.data.operations)?current.nodes:r.data.source.nodes);
+    }
+    function populate(nodes){
+      shownNodes=nodes;
+      listMarkers(r.data.markers);
+      showSource();
+      function refill(select,items) {
+        const prior=select.value;
+        select.replaceChildren(...items.map(n=>el("option",{value:n.locator,
+          text:n.kind+" "+(n.label || n.locator)+" "+n.heading+" · page "+n.page_start+" · "+n.locator})));
+        if(items.some(n=>n.locator===prior))select.value=prior;
+      }
+      refill(entries,nodes.filter(n=>n.kind==="contents_entry"));
+      refill(targets,nodes.filter(n=>n.kind==="section"));
+      for(const select of [first,last,moving])refill(select,nodes.slice(1));
+      refill(parent,nodes);
+      merge.disabled=!targets.options.length;
+      link.disabled=!entries.options.length||!targets.options.length;
+    }
+    reason.addEventListener("input",()=>{invalidate();remember();});
+    invalidate();
+    try {
+      const draft=JSON.parse(sessionStorage.getItem(draftId));
+      if(draft && (draftExpired(draft) || draft.scope!==r.data.draft_scope)){
+        sessionStorage.removeItem(draftId);
+      }else if(draft && Array.isArray(draft.operations)){
+        if (draft.base===r.data.base) {
+          draftBox.append(button("Restore unsaved structure draft",()=>{
+            reason.value=draft.reason;change(draft.operations);draftBox.replaceChildren();compare.focus();
+          }));
+        } else {
+          draftBox.append(el("details",{},el("summary",{text:"A draft for an earlier comparison needs manual review"}),
+            el("p",{text:draft.reason}),el("pre",{style:"white-space:pre-wrap",text:JSON.stringify(draft.operations,null,2)})));
+        }
+        draftBox.append(button("Discard unsaved structure draft",()=>{
+          sessionStorage.removeItem(draftId);draftBox.replaceChildren();app.dirty=false;
+        }));
+      }
+    } catch { /* No valid draft in this session. */ }
+    const actions=[["mixed_language","Prepare separate languages"],["mixed_instrument","Prepare separate instruments"]];
+    if(markers.length)actions.push(["check_marker","Refer the selected marker"],["keep_marker","Record why the marker stays inside"]);
+    for(const item of r.data.followups.filter(x=>x.open && x.author!==app.me.email)){
+      actions.push(["close-"+item.revision,"Resolve task "+item.revision+" after checking"]);
+    }
+    const action=choice("Structure task",actions);
+    const from=el("input",{type:"number",step:1,min:1,value:1});
+    const to=el("input",{type:"number",step:1,min:1,value:1});
+    const pages=el("p",{},el("label",{},"First page ",from)," ",el("label",{},"Last page ",to));
+    const taskStatus=el("p",{role:"status"});
+    let receipt=null,taskGeneration=0;
+    function taskInput(){
+      const kind=action.value;
+      if(kind.startsWith("close-"))return {kind:"resolve",revision:Number(kind.slice(6))};
+      if(kind.startsWith("mixed_"))return {kind,first:from.valueAsNumber,last:to.valueAsNumber};
+      return {kind,index:markerSelect.selectedIndex};
+    }
+    function resetTask(){
+      taskGeneration++;receipt=null;record.disabled=true;taskStatus.replaceChildren();
+      pages.hidden=!action.value.startsWith("mixed_");
+      remember();
+    }
+    const reviewTask=button("Preview task",async()=>{
+      resetTask();
+      if(changedTree()){taskStatus.textContent="Save or undo your boundary edits and clear the correction reason first.";return;}
+      const ticket=taskGeneration;
+      const body={base:r.data.base,reason:taskReason.value,followup:taskInput()};
+      let answer;
+      try {answer=await api(path+"/structure/preview",{method:"POST",body});}
+      catch(error){if(ticket===taskGeneration)taskStatus.textContent=error.message;return;}
+      if(ticket!==taskGeneration)return;
+      if(!answer.ok){taskStatus.textContent=message(answer);return;}
+      const {command,comparison,evidence}=answer.data;
+      receipt={...body,command,comparison};
+      taskStatus.textContent=action.selectedOptions[0].text+" · pages "+evidence.pages.join("–")+
+        (evidence.marker?" · "+evidence.marker.snippet:"")+" · "+body.reason+
+        ". This records a private review decision. It does not change the published text.";
+      record.disabled=false;
+    });
+    const record=button("Record task decision",async()=>{
+      if(!receipt || changedTree() || JSON.stringify(taskInput())!==JSON.stringify(receipt.followup)){
+        resetTask();taskStatus.textContent="Check the selection and preview again.";return;
+      }
+      const enabled=[load,...panel.querySelectorAll("button,input,select,textarea")].filter(c=>!c.disabled);
+      for(const c of enabled)c.disabled=true;
+      let answer;
+      try{answer=await api(path+"/structure",{method:"POST",body:receipt});}catch{answer=null;}
+      for(const c of enabled)c.disabled=false;
+      if(!answer?.ok || !answer.data?.followup_revision){
+        taskStatus.textContent=answer && !answer.ok?message(answer):"Save unconfirmed. Retry this decision.";
+        return;
+      }
+      toast("Decision recorded. Open structure tasks remaining "+answer.data.open_tasks+".");
+      if(panel.isConnected){
+        app.dirty=false;
+        try {await actView(actId);}
+        catch {if(panel.isConnected)status.textContent="Saved. Reload the document to check its current state.";}
+      }
+    });
+    record.disabled=true;
+    for(const control of [action,from,to,taskReason,markerSelect])control.addEventListener("input",resetTask);
+    const followups=el("details",{class:"structure-followups"},
+      el("summary",{text:"Preparation and marker checks ("+r.data.followups.filter(x=>x.open).length+" open)"}),
+      el("p",{text:"Refer mixed texts or an uncertain marker to a second reviewer. An open task prevents a new approval. Use Revoke separately for a withdrawal."}),
+      ...r.data.followups.map(t=>el("p",{dir:"auto",text:"#"+t.revision+" · "+t.kind.replaceAll("_"," ")+
+        (t.resolves?" #"+t.resolves:"")+" · "+(t.open?"Open":"Recorded")+" · pages "+t.pages.join("–")+
+        (t.marker?" · "+t.marker.snippet:"")+" · "+t.author+" · "+t.reason+
+        (t.stale?" · Earlier reading. Recheck against the current pages.":"")})),
+      action,pages,el("label",{},"Evidence for this task",taskReason),reviewTask,taskStatus,record);
+    panel.append(draftBox,el("p",{},line," ",split),controls,followups,el("p",{},entries," ",targets," ",link," ",merge),
+      el("p",{},undo," ",redo," ",button("Restore machine structure",()=>change([]))),
+      el("label",{},"Reason for correction",reason),compare,result,save);
+    if (r.data.stale) status.textContent="The source or rules changed. Recheck the proposed boundaries against the new text, or restore the machine structure.";
+    line.focus();
+  });
+  return el("section",{class:"card","data-structure-work":data.claim?.work_id || getClaimForDoc(actId)?.work_id || actId,
+    "data-structure-doc":actId},el("h3",{text:"Section boundaries and contents"}),
+    el("p",{text:"Structure revision "+data.structure_revision+". Correct wording and margin notes in the page editor."}), load,status,panel);
 }
 
 function textCheckCard(actId, text) {
@@ -1572,7 +2003,8 @@ function approvalPanel(actId, data, current) {
   if (ready.details.confirmed && ready.details.record_problem) blockers.append(el("li", {}, `Document details do not make a valid record (${ready.details.record_problem}): `, el("a", { href: `#/doc/${encodeURIComponent(actId)}/details`, text: "review the details" })));
   if (ready.text && ready.text.errors) blockers.append(el("li", { text: `${ready.text.errors} problem${ready.text.errors === 1 ? "" : "s"} in the text's structure: see Text and structure above` }));
   if (ready.status_pending) blockers.append(el("li", {}, `${ready.status_pending_message || "Legal status: research pending."} `, el("a", { href: `#/doc/${encodeURIComponent(actId)}/changes`, text: "Status and changes" })));
-  panel.append(ready.ready ? el("p", {}, pill("ok", "Ready for approval")) : el("div", {}, el("p", { text: "Before approval:" }), blockers));
+  if(data.structure_tasks)blockers.append(el("li",{text:"Open structure tasks require a second reviewer. The existing publication decision is unchanged."}));
+  panel.append(ready.ready && !data.structure_tasks ? el("p", {}, pill("ok", "Ready for approval")) : el("div", {}, el("p", { text: "Before approval:" }), blockers));
   if (data.publication_url_missing) {
     panel.append(el("p", {
       class: "notice warn",
@@ -1580,6 +2012,13 @@ function approvalPanel(actId, data, current) {
     }));
   }
   if (canApprove) {
+    const edit = data.structure_comparison;
+    if (edit) {
+      panel.append(el("h4", { text: "Changes from the machine reading" }),
+        el("p", { text: edit.author + " · revision " + edit.revision + " · " + edit.reason }),
+        edit.stale ? el("p", { role:"alert", text:"Review the saved structure again before approval." })
+          : describeStructure(edit));
+    }
     const basis = el("textarea", { rows: 3, value: (data.approvals[0] && data.approvals[0].rights_basis) || data.act.rights_basis || "" });
     const boxes = Object.entries(data.materials).map(([key, label]) => {
       const box = el("input", { type: "checkbox", "data-key": key });
@@ -1587,13 +2026,65 @@ function approvalPanel(actId, data, current) {
     });
     const note = el("textarea", { rows: 2, placeholder: "Note for the record (optional)" });
     const expected = data.approvals.length ? data.approvals[0].revision : 0;
+    const choice = data.reading_choice;
+    const prefer = el("input",{type:"checkbox"});
+    const independent = el("input",{type:"checkbox"});
+    const reason = el("textarea",{rows:2,"aria-label":"Evidence for the reading choice"});
+    if (choice?.unavailable) panel.append(el("p",{role:"alert",text:"Could not compare the other readings. Reload before approval."}));
+    const parent = el("select",{"aria-label":"Earlier version"}, el("option",{value:"",text:"Choose an earlier version"}));
+    if (choice?.existing_merge?.length) {
+      const ids=choice.existing_merge.map(p=>p.version);
+      panel.append(el("p",{text:"Signed relationship · Replaces "+ids.slice(0,-1).join(", ")+" and "+ids.at(-1)+". Check publication status separately."}));
+    }
+    const replacements=[];
+    const competes = choice?.others?.length > 0 || choice?.parents?.length > 0;
+    if (competes) {
+      const different = !choice.rank && (choice.parents.length || choice.others.some(r=>r.different_words));
+      panel.append(el("h4",{text:"Reading to open"}),
+        el("p",{text:"Ordinary approval prefers "+choice.ordinary+" among the eligible readings."}),
+        ...choice.others.map(r=>el("p",{},el("a",{href:"#/doc/"+encodeURIComponent(r.document),text:r.document}),
+          " · approval "+r.revision+(r.waiting?" · last published reading, edit pending":"")+" · "+(r.different_words?"different words":r.different_structure?"different structure":"same reading"))),
+        choice.others.length ? el("label",{},prefer," Open this reading instead ("+actId+")") : null);
+      if (choice.parents.length) {
+        for(const p of choice.parents) parent.append(el("option",{value:p.version,text:p.version+" · approval "+p.revision}));
+        panel.append(el("label",{},"This corrects or revises a previously published version",parent));
+      }
+      if(choice.parents.length>1){
+        const group=el("fieldset",{},el("legend",{text:"Replace several earlier versions together"}),
+          el("p",{text:"Only for a replacement derived from every selected version. Each selected version will retire when the replacement becomes readable. No single predecessor or comparison will be shown publicly."}));
+        for(const p of choice.parents){
+          const input=el("input",{type:"checkbox",value:p.version});
+          replacements.push(input);
+          group.append(el("label",{},input," Replace "+p.version+" · approval "+p.revision));
+        }
+        panel.append(group);
+      }
+      if(different) panel.append(el("label",{},independent," This is an independent alternative in this edition. A separate edition needs its own record."));
+      panel.append(el("label",{},"Evidence for the reading choice",reason));
+    }
+    let pendingDecision;
     const send = async (decision) => {
       const materials = Object.fromEntries(boxes.map(({ key, box }) => [key, box.checked]));
       // What this page showed: the server approves only if the document is still exactly that.
-      const shown = { content_sha256: data.content_sha256, details_sha256: data.details_sha256, text_sha256: data.text_check && data.text_check.text_sha256 };
-      const result = await api(`/api/documents/${encodeURIComponent(actId)}/approval`, { method: "POST", body: { expected_revision: expected, decision, rights_basis: basis.value, materials, note: note.value, ...(decision === "approved" ? { shown } : {}) } });
+      const shown = { content_sha256: data.content_sha256, details_sha256: data.details_sha256, text_sha256: data.text_check && data.text_check.text_sha256, structure_sha256: data.text_check?.structure_sha256, structure_revision: data.structure_revision };
+      const path = `/api/documents/${encodeURIComponent(actId)}/approval`;
+      const body = { expected_revision: expected, decision, rights_basis: basis.value, materials, note: note.value, ...(decision === "approved" ? { shown, comparison:data.comparison,
+        ...(competes ? {open_reading:prefer.checked,revision_of:parent.value || null,
+          ...(replacements.some(p=>p.checked)?{merged_from:replacements.filter(p=>p.checked).map(p=>p.value)}:{}),
+          independent_reading:independent.checked,reading_reason:reason.value} : {}) } : {}) };
+      const intent = JSON.stringify(body);
+      if (pendingDecision?.intent !== intent) {
+        const prepared=await api(path+"/preview",{method:"POST",body});
+        if (!prepared.ok) return toast(message(prepared));
+        pendingDecision={intent,command:prepared.data.command};
+      }
+      const result=await api(path,{method:"POST",body:{...body,command:pendingDecision.command}});
       if (!result.ok) return toast(message(result));
-      toast(decision === "approved" ? "Approved and recorded" : "Approval revoked");
+      if (result.data.replayed) {
+        const current=result.data.current;
+        toast("Previously recorded at revision "+result.data.revision+". "+(current ?
+          "Revision "+current.revision+" is "+(current.approved?"approved":current.decision==="revoked"?"revoked":"awaiting approval")+".":"Current state unconfirmed."));
+      } else toast(decision === "approved" ? "Approved and recorded" : "Approval revoked");
       if (location.hash === address) actView(actId);
     };
     // Names withheld: the approver confirms what the catalogue will show, exactly as it will show it.
@@ -1612,7 +2103,7 @@ function approvalPanel(actId, data, current) {
       el("h4", { text: `Verification (confirm each against ${data.act.type === "judgment" || data.act.type === "ruling" ? "the official source" : "the gazette"})` }), el("div", { class: "materials" }, boxes.map((b) => b.row)),
       note,
       el("p", {},
-        el("button", { class: "primary", text: "Approve this document", disabled: !ready.ready, on: { click: () => send("approved") } }), " ",
+        el("button", { class: "primary", text: "Approve this document", disabled: !ready.ready || Boolean(data.structure_tasks || edit?.stale || choice?.unavailable), on: { click: () => send("approved") } }), " ",
         // Offered while an approval stands, current or not: a document changed after its approval stays
         // public as approved, and revoking is how it is taken down.
         current || (data.approvals[0] && data.approvals[0].decision === "approved") ? el("button", { text: "Revoke approval", on: { click: () => confirm(current ? "Revoke the approval of this document?" : "Revoke the approval of this document? What is public of it comes down at the next run.") && send("revoked") } }) : null),
@@ -2398,7 +2889,7 @@ function rowsEditor(columns, rows, onChange, { suggested = {}, pageLink = null, 
 // --- the work queue (CPR-06) ------------------------------------------------------------------------
 
 const TASK_PRIORITY = { high: ["high", "high flags"], full: ["medium", "review"], flags: ["warn", "flags"], proposal: ["role", "proposal"] };
-const TASK_KINDS = [["", "All work"], ["review", "Pages to review"], ["details", "Details only (text held)"], ["flags", "Flags to resolve"], ["events", "Legal events"], ["instructions", "Amendment instructions"], ["citations", "Citations"]];
+const TASK_KINDS = [["", "All work"], ["review", "Pages to review"], ["details", "Details only (text held)"], ["flags", "Flags to resolve"], ["events", "Legal events"], ["instructions", "Amendment instructions"], ["citations", "Citations"], ["structure", "Structure and preparation"]];
 
 // One task in words, with a link to where it is done. Pages to review are listed alike whatever the
 // reason (an audit page is one of them: CPR-01).
@@ -2412,6 +2903,7 @@ function taskLine(t) {
     return el("span", {}, el("a", { href: `#/doc/${id}/page/${t.pages[0]}`, text: what }), el("span", { class: "muted", text: ` · pages ${pageRuns(t.pages.slice(0, 60))}${t.pages.length > 60 ? "…" : ""}` }));
   }
   if (t.kind === "events") return el("a", { href: `#/doc/${id}/events`, text: `${t.count} legal event${s} to review` });
+  if (t.kind === "structure") return el("a",{href:"#/doc/"+id,text:t.count+" structure task"+s+" for a second reviewer"});
   if (t.kind === "citations") return el("a", { href: `#/doc/${id}/citations`, text: `${t.count} citation${s} to confirm or reject` });
   return el("a", { href: `#/doc/${id}/instructions`, text: t.step === "second_review" ? `${t.count} instruction${s} awaiting a second editor` : `${t.count} instruction${s} to review` });
 }
@@ -2583,7 +3075,7 @@ async function queueView() {
     }
     const { data } = result;
     const c = data.counts;
-    for (const option of kind.options) option.textContent = `${TASK_KINDS.find(([v]) => v === option.value)[1]}${option.value ? ` (${c[option.value]})` : ""}`;
+    for (const option of kind.options) option.textContent = `${TASK_KINDS.find(([v]) => v === option.value)[1]}${option.value ? ` (${c[option.value] || 0})` : ""}`;
     rows.replaceChildren(...(data.tasks.length ? data.tasks.map((t) => {
       const claimPill = t.claim && claimsOn()
         ? el("span", { class: "pill medium", title: [t.claim.account, t.claim.expires_at].filter(Boolean).join(" · "), text: `held by ${t.claim.label} until ${formatClockUtc(t.claim.expires_at)}` })
@@ -2631,7 +3123,7 @@ function editorialSummary(actId) {
   Promise.all([api(`/api/documents/${id}/events`), api(`/api/documents/${id}/instructions`)]).then(([events, instructions]) => {
     if (!events.ok || !instructions.ok) { line.textContent = ""; return; }
     line.textContent = `Legal events: ${tally(events.data.events, EVENT_STATUS)}. Amendment instructions: ${tally(instructions.data.instructions, INSTRUCTION_STATUS)}.`;
-  });
+  }, () => { if(line.isConnected)line.textContent="The event and amendment counts could not be loaded. Reopen the document to retry."; });
   return el("div", { class: "card" },
     el("h3", { text: "Legal events and amendments" }),
     el("p", { class: "muted", text: "When this law and its provisions came into force, were repealed or suspended (proposed from its text, checked by you), and, for an amending law, the instructions that consolidate the law it amends." }),
@@ -4376,7 +4868,16 @@ function saveBar(view) {
     const numbers = view.detail.pages.map((p) => p.page);
     const next = numbers[numbers.indexOf(view.pageNumber) + 1];
     if (thenNext && next) location.hash = `#/doc/${encodeURIComponent(view.actId)}/page/${next}`;
-    else pageView(view.actId, view.pageNumber);
+    else {
+      const address=location.hash;
+      try { await pageView(view.actId,view.pageNumber); }
+      catch {
+        if(location.hash===address && app.me){
+          view.expected=result.data.revision;
+          toast("The revision was saved. Reopen this page to check the latest reading.");
+        }
+      }
+    }
   };
   const canEdit = app.me.roles.includes("reviewer");
   // Under a routing decision a flagged page is done once every flag is resolved (CPR-01): saved without
@@ -4444,6 +4945,11 @@ function runWords(run) {
   }
   if (run.summary && run.summary.covered_by) parts.push(`included in run ${run.summary.covered_by}`);
   if (run.summary && (run.summary.not_in_collection || []).length) parts.push(`approved but not in the collection: ${run.summary.not_in_collection.join(", ")}`);
+  const missing = run.summary?.publication_evidence_missing || [];
+  if (missing.length) parts.push(`Check approval history for ${missing.length} public ${missing.length === 1 ? "document" : "documents"} (${missing.join(", ")})`);
+  for (const [doc, versions] of Object.entries(run.summary?.publication_versions_to_check || {})) {
+    parts.push(`Compare ${doc} with ${versions.join(", ")}`);
+  }
   if (run.error) parts.push(run.error);
   return parts.join(" · ") || "—";
 }

@@ -2831,3 +2831,41 @@ def test_document_response_flags_mirror_source_and_missing_publication_url(world
     assert saved.status_code == 200
     after = reviewer.get(f"/api/documents/{ACT}").json()
     assert after["publication_url_missing"] is False
+
+
+def test_moved_margin_note_survives_correction_reload_and_public_preview(world):
+    browser = signed_in(world, "reviewer@example.org")
+    first = {"kind": "paragraph", "text": "Opening words."}
+    second = {"kind": "paragraph", "text": "The rules apply."}
+    note = {"notes": ["Application."]}
+    assert save(browser, units=[first | note, second]).status_code == 200
+    corrected = [first, second | note | {"text": "The regulations apply."}]
+    assert save(browser, expected=1, units=corrected).status_code == 200
+    assert save(browser, expected=1, units=[first | note, second]).status_code == 409
+    for _ in range(2):
+        preview = browser.get(f"/api/documents/{ACT}/public-preview").json()
+        assert preview["pages"][0]["blocks"] == corrected
+
+
+def test_restore_retires_review_access_even_after_operator_returns(world, monkeypatch):
+    store, _ = world
+    email = "reviewer@example.org"
+    old = signed_in(world, email)
+    store.add_passkey(
+        email, dict(credential_id="lost", public_key="public", algorithm=-7, sign_count=0), "key"
+    )
+    store.issue_enrolment(email)
+    from workbench import admin
+
+    monkeypatch.setattr(admin.settings, "load", lambda: None)
+    monkeypatch.setattr(admin, "engine_from_environment", lambda: store.engine)
+    args = ["restrict-restored-copy", "--incident", "exercise", "--offline-database"]
+    with pytest.raises(SystemExit):
+        admin.main([*args, "different"])
+    assert store.operator(email) and store.passkeys(email)
+    assert admin.main([*args, store.engine.url.database]) == 0
+    assert store.operator(email) is None
+    assert not store.passkeys(email)
+    store.reactivate(email)
+    assert old.get(f"/api/documents/{ACT}").status_code == 401
+    assert signed_in(world, email).get(f"/api/documents/{ACT}").is_success

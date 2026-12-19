@@ -238,6 +238,7 @@ SERVICE = Login(
     },
     (
         "policy.accounts_access(text)",
+        "policy.accounts_permitted()",
         "policy.check_admin_key(jsonb)",
         "policy.check_credential(jsonb)",
         "policy.organisation_seat_limit(text)",  # seat counts (migration 0059); runs as its caller
@@ -304,6 +305,7 @@ JOBS = Login(
     },
     (
         "policy.accounts_access(text)",
+        "policy.accounts_permitted()",
         "policy.allocate_publication_revision()",
         "policy.organisation_seat_limit(text)",  # the seat grace (migration 0059); runs as its caller
         "accounts.traffic_months(date, integer, integer)",

@@ -144,6 +144,24 @@ def test_private_watches_stay_private_and_shared_ones_need_a_team_plan(world):
     watches.set_email(colleague, organisation, shared["id"], "daily")  # their own email, their choice
 
 
+def test_unreconciled_instance_cannot_email_a_due_digest(world):
+    store, accounts, watches = world
+    owner, organisation = person(accounts, "amina")
+    watches.create(owner, organisation, {"name": "Nigeria", "filters": NIGERIA, "email": "weekly"})
+    worker.match(accounts)
+    change(store, "Pending digest.")
+    assert worker.match(accounts) == 1
+    with accounts.engine.begin() as conn:
+        instance = accounts.namespace.qualified(conn, "policy", "account_instance")
+        assert conn.execute(text(f"UPDATE {instance} SET database_oid = 0")).rowcount == 1
+    mailer = Mailer()
+    with pytest.raises(AccountError, match="paused"):
+        worker.digests(accounts, mailer, BASE, now=datetime.now(UTC) + timedelta(days=8))
+    assert not mailer.sent
+    with accounts.engine.connect() as conn:
+        assert conn.scalar(text(f"SELECT count(*) FROM {accounts._t(conn, 'digest')}")) == 0
+
+
 def test_a_digest_groups_matches_carries_one_click_unsubscribe_and_never_repeats(world):
     store, accounts, watches = world
     owner, organisation = person(accounts, "amina")
@@ -253,6 +271,10 @@ def test_a_feed_reset_stops_matching_until_the_operator_confirms(world, monkeypa
     admin.main(["new-epoch", "--reason", "Restore drill"])
     with pytest.raises(worker.EpochChanged):
         worker.match(accounts)
+    with monkeypatch.context() as isolated:
+        isolated.setattr(worker, "digests", lambda *a: pytest.fail("Sent before epoch confirmation"))
+        with pytest.raises(worker.EpochChanged):
+            worker.run(accounts, Mailer(), BASE)
     worker.confirm_epoch(accounts)
     change(store, "After the reset.")
     assert worker.match(accounts) == 1

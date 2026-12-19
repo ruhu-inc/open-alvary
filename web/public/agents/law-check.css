@@ -825,6 +825,14 @@ main:focus {
 .lc-ai-text .lc-quote-found {
   border-inline-start-color: var(--green-fg);
 }
+.lc-ai-text .lc-quote-does_not_bind,
+.lc-ai-text .lc-quote-not_in_force {
+  border-inline-start-color: var(--amber-fg);
+}
+.lc-quote-does_not_bind > .lc-quote-label,
+.lc-quote-not_in_force > .lc-quote-label {
+  color: var(--amber-fg);
+}
 .lc-ai-text .lc-quote-missing {
   border-inline-start-color: var(--ink);
 }

@@ -376,8 +376,13 @@ def build_store(folder: Path) -> Store:
 
 
 def build_app(folder: Path, dist: Path = DIST) -> FastAPI:
+    return serve_site(create_site_app(build_store(folder), folder), dist)
+
+
+def serve_site(site: FastAPI, dist: Path = DIST) -> FastAPI:
+    """Serve an isolated test site and the same built reader from one origin."""
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
-    app.mount("/site/v1", create_site_app(build_store(folder), folder))
+    app.mount("/site/v1", site)
 
     @app.get("/{path:path}")
     def page(path: str, request: Request) -> Response:

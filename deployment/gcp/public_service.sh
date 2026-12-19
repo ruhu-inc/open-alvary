@@ -305,6 +305,10 @@ deploy() {
   trap 'rm -rf "$context"' RETURN
   # Built from the commit itself (git archive): nothing untracked or private can enter the build.
   git archive HEAD | tar -x -C "$context"
+  # Check the exact files being submitted, including both correction dates.
+  local python=python3
+  if [[ -x "$PWD/.venv/bin/python" ]]; then python="$PWD/.venv/bin/python"; fi
+  (cd "$context" && "$python" -B -m scripts.docs_reference --release)
   "${GC[@]}" builds submit "$context" --region="$REGION" \
     --service-account="projects/$PROJECT/serviceAccounts/$BUILDER_EMAIL" \
     --config="$context/deployment/gcp/public-service.cloudbuild.yaml" --substitutions="_IMAGE=$IMAGE"

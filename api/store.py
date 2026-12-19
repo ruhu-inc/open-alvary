@@ -134,6 +134,9 @@ class Store:
         }
         return corpus
 
+    def _write_transaction(self):
+        return self.engine.begin()
+
     def save(
         self, corpus: Corpus, confidential: Iterable[str] = (), *, lift_privacy_block: bool = False
     ) -> None:
@@ -144,7 +147,8 @@ class Store:
         given, loaded = corpus, corpus._loaded
         corpus = Corpus.model_validate(corpus.model_dump(mode="json"))
         written: dict[tuple[str, str], str] = {}
-        with self.engine.begin() as conn:
+        status_changes: dict[str, list[str]] = {}
+        with self._write_transaction() as conn:
             check_legacy_authority(conn, write=True)
             if conn.dialect.name == "postgresql":  # one catalogue write at a time, on any instance
                 conn.execute(
@@ -184,6 +188,16 @@ class Store:
                         )
                     ):
                         raise ValueError(f"{name} are immutable; create a new version")
+                    # Compare the locked source, even on the first write after upgrade.
+                    # Only field names reach the recorder. Never put status notes in event data.
+                    if name == "sources" and old is not None:
+                        changed = [
+                            field
+                            for field in ("legal_status_detail", "status_as_of", "status_note")
+                            if old.get(field) != payload.get(field)
+                        ]
+                        if changed:
+                            status_changes[model.id] = changed
                     row = {
                         "id": model.id,
                         "payload": payload,
@@ -197,7 +211,12 @@ class Store:
             from changes.record import publish
 
             affected = {s.id for s in corpus.sources} | {r.source_id for r in corpus.rights}
-            publish(conn, affected | {v.source_id for v in corpus.versions}, confidential=confidential)
+            publish(
+                conn,
+                affected | {v.source_id for v in corpus.versions},
+                confidential=confidential,
+                status_changes=status_changes,
+            )
         if loaded is not None:  # saved: what it holds is now what the store holds of it
             given._loaded = loaded | written
 

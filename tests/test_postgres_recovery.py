@@ -295,3 +295,65 @@ def test_in_place_restore_is_detected_from_the_journal_and_fenced(foundation, tm
         assert states == ["abandoned"]
         with pytest.raises(RecoveryRequired):
             open_epoch(restored.engine, f.ns, journal)
+
+
+def test_a_denial_during_opening_prevents_the_final_activation(foundation, tmp_path):
+    f = foundation
+    journal = FileJournal(tmp_path)
+    f.decision(redistribute_metadata="allow")
+    recover(f.engine, f.ns, journal, None, "Synthetic initial binding")
+
+    class NewDenial:
+        def __getattr__(self, name):
+            return getattr(journal, name)
+
+        def append(self, event):
+            receipt = journal.append(event)
+            f.decision(revision=2, redistribute_metadata="deny")
+            return receipt
+
+    with pytest.raises(EpochRefused, match="pending"):
+        open_epoch(f.engine, f.ns, NewDenial())
+    assert epochs(f) == ["opening"] and not metadata_visible(f)
+    assert deliver(f, journal).pending == 0
+    open_epoch(f.engine, f.ns, journal)
+    assert epochs(f) == ["open"] and not metadata_visible(f)
+    assert sum(event.kind == "epoch_open" for _, event in journal.read()) == 1
+
+
+@pytest.mark.parametrize("chain", [None, "f" * 64])
+def test_unproven_checkpoint_does_not_skip_a_suspension(foundation, tmp_path, chain):
+    f = foundation
+    j = FileJournal(tmp_path)
+    f.decision(redistribute_metadata="allow")
+    f.release()
+    with snapshot(f) as restored:
+        f.release("suspend_metadata", expected=1)
+        deliver(f, j)
+        seq, _ = j.high_watermark()
+        assert seq > 0
+        r = recover(
+            restored.engine, f.ns, j, {"journal_sequence": seq, "journal_chain": chain}, "Wrong checkpoint"
+        )
+        assert r.decision == "conservative_reset"
+        with restored.engine.connect() as conn:
+            table = f.name(conn, "corpus", "metadata_projection")
+            assert conn.scalar(text(f"SELECT suspended FROM {table} WHERE work_id=:w"), {"w": f.work})
+
+
+def test_an_unrelated_event_using_a_close_id_is_not_a_clean_close(foundation, tmp_path):
+    from rights.recovery import close_event_id
+
+    f = foundation
+    j = FileJournal(tmp_path)
+    f.decision(redistribute_metadata="allow")
+    serve(f, j)
+    opening = j.read()[0][1]
+    j.append(
+        replace(
+            opening, event_id=close_event_id(opening.event_id), kind="epoch_close", affected=(str(uuid4()),)
+        )
+    )
+    result = recover(f.engine, f.ns, j, None, "Mismatched close")
+    assert result.decision == "conservative_reset"
+    assert result.predicate["unclean_epochs"] == [str(opening.event_id)]

@@ -283,7 +283,9 @@ def test_tampered_backup_and_secret_key_on_backup_host_are_rejected(drill, tmp_p
     assert destination.names() == []
     metadata = create(drill["source"], public, destination, drill["tools"], datetime.now(UTC))
     stored = Path(offhost / metadata["backup"])
-    stored.write_bytes(stored.read_bytes()[:-1] + b"\0")
+    # Ciphertext may already end in zero. Flip a bit so this always tampers with the backup.
+    original = stored.read_bytes()
+    stored.write_bytes(original[:-1] + bytes([original[-1] ^ 1]))
     with pytest.raises(BackupError, match="integrity"):
         restore_verify(metadata["backup"], destination, secret, drill["target"], drill["tools"])
 

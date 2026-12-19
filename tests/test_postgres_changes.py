@@ -1123,7 +1123,9 @@ def test_every_revision_of_a_public_records_rights_record_is_announced(feed, cle
     assert all((e["work"] or {}).get("id") != hidden for e in of_type(client, "rights_changed"))
 
 
-def test_a_text_that_replaces_another_names_the_provisions_it_adds_removes_and_changes(feed, cleared):
+def test_a_text_that_replaces_another_names_the_provisions_it_adds_removes_and_changes(
+    feed, cleared, tmp_path, monkeypatch
+):
     from hashlib import sha256
 
     from schema.models import StructureNode
@@ -1171,6 +1173,81 @@ def test_a_text_that_replaces_another_names_the_provisions_it_adds_removes_and_c
         "changed": ["section/1"],
         "truncated": False,
     }
+
+    from api.catalogue import LegacyCatalogue
+    from api.repositories import LegacyRepository
+    from changes.feed import Filters, Tokens
+    from rights.policy import public_corpus
+
+    with store.engine.connect() as conn:
+        original_projection = Feed(conn, None).event(event["event_id"])
+        assert original_projection["version_diff"] == event["version_diff"]
+    policy = tmp_path / "lineage.json"
+    with monkeypatch.context() as changes:
+        changes.setenv("ALVARY_LINEAGE_RESTRICTIONS_FILE", str(policy))
+        for hidden in (False, True):
+            policy.write_text(
+                json.dumps(
+                    {
+                        "deny_comparison": ["test-version"] if not hidden else [],
+                        "deny_reference": ["test-version"] if hidden else [],
+                    }
+                )
+            )
+            with store.engine.connect() as conn:
+                feed_reader = Feed(conn, Tokens({"local": b"4" * 32}, "local"), keyed=True)
+                single = feed_reader.event(event["event_id"])
+                events = feed_reader.page(Filters.parse({"type": ["text_version_published"]}))["events"]
+                assert next(e for e in events if e["event_id"] == event["event_id"]) == single
+                assert single["version_diff"] is None
+                assert single["change_reason"] == ("unknown" if hidden else "extraction_correction")
+                versions = LegacyCatalogue(LegacyRepository(conn)).versions(work).items
+            for items in (versions, public_corpus(store.load()).versions):
+                assert next(v for v in items if v.id == replacement.id).prior_version_id == (
+                    None if hidden else "test-version"
+                )
+        policy.unlink()
+        with store.engine.connect() as conn:
+            assert Feed(conn, None).event(event["event_id"])["version_diff"] is None
+    assert next(v for v in store.load().versions if v.id == replacement.id).prior_version_id == "test-version"
+    with store.engine.connect() as conn:
+        assert Feed(conn, None).event(event["event_id"]) == original_projection
+
+    def retire_parent(corpus):
+        next(r for r in corpus.rights if r.source_id == work).approved_content_hashes = [digest]
+
+    # The publisher retires the replaced text in the same run: the comparison is still delivered.
+    edit(store, retire_parent)
+    [replayed] = [
+        e for e in of_type(client, "text_version_published") if e["version"]["id"] == "test-version-2"
+    ]
+    assert replayed["event_id"] == event["event_id"]
+    assert replayed["version_diff"] == event["version_diff"]
+
+    # Both texts are withdrawn in confidence; only the newer one returns. The earlier one is not named again.
+    edit(store, lambda c: setattr(rights_of(c, work), "privacy_status", "blocked"))
+
+    def clear(corpus):
+        rights_of(corpus, work).privacy_status = "cleared"
+
+    edit(store, clear, lift=True)
+    again = [e for e in of_type(client, "text_version_published") if e["version"]["id"] == "test-version-2"]
+    assert again and all(e["version_diff"] is None for e in again)
+
+    # Reauthorising both versions does not clear a confidentiality cutoff on a past comparison.
+    from changes.feed import Filters, Tokens
+
+    old_hash = cleared.versions[0].content_hash
+    edit(store, lambda c: setattr(rights_of(c, work), "approved_content_hashes", [old_hash, digest]))
+    for retire in (False, True):
+        if retire:
+            edit(store, retire_parent)
+        for keyed in (False, True):
+            with store.engine.connect() as conn:
+                replay = Feed(conn, Tokens({"local": b"1" * 32}, "local"), keyed=keyed)
+                events = replay.page(Filters.parse({"type": ["text_version_published"]}))["events"]
+            old = next(e for e in events if e["event_id"] == event["event_id"])
+            assert old["version_diff"] is None
 
 
 def test_a_country_losing_its_last_record_or_gaining_its_first_is_a_coverage_change(feed):
@@ -1811,3 +1888,126 @@ def test_a_merge_into_a_record_later_withdrawn_in_confidence_names_neither(surfa
         for event in feed_withdrawals(client, path, **extra):
             assert "merged_into" not in event["withdrawal"], path
             assert event["work"] is None or event["work"]["id"] not in (kept,), path
+
+
+def test_status_only_updates_announce_field_names_once_and_no_note_values(feed):
+    store, client = feed
+    work = "ng-foi-act-2011"
+
+    def status(corpus):
+        source = next(s for s in corpus.sources if s.id == work)
+        source.legal_status_detail = "partly_in_force"
+        source.status_note = "Fictional identifying note"
+        source.status_as_of = datetime(2026, 12, 7).date()
+
+    edit(store, status)
+    edit(store, status)
+    [event] = of_type(client, "metadata_corrected")
+    assert event["changed_fields"] == ["legal_status_detail", "status_as_of", "status_note"]
+    assert not event.get("previous")
+    assert "Fictional identifying note" not in json.dumps(events(store), default=str)
+
+
+def test_comparison_page_batches_visibility_and_retirement_checks(feed, cleared):
+    from hashlib import sha256
+    from time import monotonic
+
+    from sqlalchemy import event
+
+    from changes.feed import Filters, Tokens
+
+    store, _ = feed
+    source, rights, version, node = (
+        cleared.sources[0],
+        cleared.rights[0],
+        cleared.versions[0],
+        cleared.structure[0],
+    )
+    works = [f"ng-example-{i}" for i in range(200)]
+    for work in works:
+        cleared.sources.append(
+            source.model_copy(update={"id": work, "title": f"Sample {work}", "citation": work})
+        )
+        cleared.rights.append(rights.model_copy(update={"id": "rights-" + work, "source_id": work}))
+        cleared.versions.append(version.model_copy(update={"id": "old-" + work, "source_id": work}))
+        cleared.structure.append(
+            node.model_copy(update={"id": "n-" + work, "source_id": work, "version_id": "old-" + work})
+        )
+    store.save(cleared)
+    tokens = Tokens({"local": b"1" * 32}, "local")
+    filters = Filters.parse({"type": ["text_version_published"]})
+    with store.engine.connect() as conn:
+        resume = Feed(conn, tokens).page(filters, limit=200, start_now=True)["resume_token"]
+    words = version.canonical_text + " New."
+    digest = sha256(words.encode()).hexdigest()
+    for work in works:
+        cleared.versions.append(
+            version.model_copy(
+                update={
+                    "id": "new-" + work,
+                    "source_id": work,
+                    "canonical_text": words,
+                    "content_hash": digest,
+                    "prior_version_id": "old-" + work,
+                }
+            )
+        )
+        cleared.structure.append(
+            node.model_copy(
+                update={
+                    "id": "next-" + work,
+                    "source_id": work,
+                    "version_id": "new-" + work,
+                    "source_hash": digest,
+                    "end_byte": len(words.encode()),
+                }
+            )
+        )
+        rights_of(cleared, work).approved_content_hashes = [digest]
+    store.save(cleared)
+    for keyed in (False, True):
+        statements = []
+        with store.engine.connect() as conn:
+            event.listen(conn, "before_cursor_execute", lambda *args, log=statements: log.append(args[2]))
+            start = monotonic()
+            page = Feed(conn, tokens, keyed=keyed).page(filters, limit=200, resume=resume)
+            print("Comparison page", keyed, len(statements), round(monotonic() - start, 3))
+        assert len(page["events"]) == 200
+        assert all(e["version_diff"]["prior_version_id"] == "old-" + e["work"]["id"] for e in page["events"])
+        assert len(statements) < 30
+
+
+@pytest.mark.parametrize("disagreement", ["parent", "role", "heading", "label"])
+def test_matching_locator_alone_does_not_prove_a_feed_comparison(feed, cleared, disagreement):
+    from changes.record import _version_diff
+
+    store, client = feed
+    store.save(cleared)
+    work = cleared.versions[0].source_id
+    new = cleared.versions[0].model_copy(update={"id": "second-reading", "prior_version_id": "test-version"})
+    node = cleared.structure[0].model_copy(update={"id": "second-node", "version_id": new.id})
+    extras = []
+    if disagreement == "parent":
+        extras.append(node.model_copy(update={"id": "schedule", "kind": "schedule", "locator": "sch_2"}))
+        node = node.model_copy(update={"parent_id": "schedule"})
+    else:
+        node = node.model_copy(
+            update={
+                "role": {"kind": "article"},
+                "heading": {"heading": "Other duty"},
+                "label": {"label": "17."},
+            }[disagreement]
+        )
+
+    def apply(c):
+        c.versions.append(new)
+        c.structure.extend([*extras, node])
+
+    edit(store, apply)
+    with store.engine.connect() as conn:
+        assert _version_diff(conn, new.id) is None
+    rows = [e for e in of_type(client, "text_version_published") if e["version"]["id"] == new.id]
+    assert rows and all(
+        e["work"]["id"] == work and e["version_diff"] is None and e["change_reason"] == "unknown"
+        for e in rows
+    )

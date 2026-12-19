@@ -703,7 +703,7 @@ def create_app(
     def recorded(approval: dict) -> dict:
         """An approval as the workbench shows it: without the routing plan it bound, whose audit sample
         reviewers must not see (CPR-01: audit pages are reviewed blind)."""
-        shown = {k: v for k, v in approval.items() if k != "routing"}
+        shown = {k: v for k, v in approval.items() if k not in {"routing", "reading_choice"}}
         return {k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in shown.items()}
 
     def with_status(row: dict) -> dict:
@@ -754,16 +754,18 @@ def create_app(
             pages = store.latest_pages_for(ids)
             records = store.latest_details_for([details_key(document) for document in chunk])
             approvals = store.latest_approvals_for(ids)
+            structures = store.structures_for(ids)
             statuses = store.latest_statuses([details_key(document) for document in chunk])
             last_events = store.latest_events_for(ids) if events else {}
 
             def one(document: dict, pages=pages, records=records, approvals=approvals, last=last_events,
-                    statuses=statuses):  # fmt: skip
+                    statuses=statuses, structures=structures):  # fmt: skip
                 prefetched = {
                     "latest": pages.get(document["id"], {}),
                     "record": records.get(details_key(document)),
                     "component_record": components.get(document["id"]),
                     "approvals": approvals.get(document["id"], []),
+                    "structure": structures.get(document["id"]),
                     "status_row": (statuses.get(details_key(document)) or {}).get("latest"),
                 }
                 return build(document, prefetched, last.get(document["id"]))
@@ -927,7 +929,7 @@ def create_app(
     def work_queue(request: Request, kind: str = "", offset: int = 0, limit: int = 100):
         """The work waiting across documents (workbench.queue): pages to review, flags to resolve and
         proposals to review, each with its document, kind, priority and age; optionally of one kind."""
-        auth.current(request, store)
+        who = auth.current(request, store)
         tasks = all_page_tasks()
 
         def document_of(act_id: str) -> dict:
@@ -943,6 +945,14 @@ def create_app(
             name: sum(t["kind"] == name for t in tasks)
             for name in ("review", "details", "flags", "events", "instructions", "citations")
         }
+        if who["operator"]["roles"] & {"reviewer", "approver"}:
+            pending = structure_followups.tasks(store)
+            if pending:
+                counts["structure"] = len(pending)
+                tasks.extend(
+                    queue.task(document_of(doc), "structure", "proposal", count, queue.aware(since))
+                    for doc, (count, since) in pending.items()
+                )
         chosen = queue.ordered([t for t in tasks if not kind or t["kind"] == kind])
         limit, offset, moment = max(1, min(limit, 500)), max(0, offset), datetime.now(UTC)
         live_claims = {c["work_id"]: c for c in claims.list_claims(store, include_expired=False)}
@@ -996,6 +1006,13 @@ def create_app(
             code = row.get("jurisdiction") or ""
             if code not in decided:
                 decided[code] = publishing_section.decisions(code)
+        published = [
+            row["id"]
+            for row in shown
+            if row.get("approval") == "approved"
+            and (statuses.get(row["id"]) or {}).get("publication_evidence")
+        ]
+        heads = store.latest_approvals_for(published) if published else {}
         shown = [
             {
                 **row,
@@ -1008,6 +1025,7 @@ def create_app(
                     publishing_section.edit(state(library.act(row["id"])))
                     if row.get("approval") == "out_of_date"
                     else None,
+                    head=(heads.get(row["id"]) or [None])[0],
                 ),
             }
             for row in shown
@@ -1034,8 +1052,10 @@ def create_app(
 
     @app.get("/api/documents/{act_id}")
     def act_detail(request: Request, act_id: str):
-        auth.current(request, store)
+        who = auth.current(request, store)
         act = act_or_404(act_id)
+        claim = current_claim(details_key(act))
+        can_compare = can_read_comparison(who, claim)
         now = state(act, text=True)
         reading, latest = now["reading"], now["latest"]
         todo = to_do(now["readiness"])  # audit pages are "review" pages, like full ones (CPR-01)
@@ -1099,13 +1119,19 @@ def create_app(
             "publication_url_missing": not bool((values.get("publication.url") or "").strip()),
             "readiness": blind(now["readiness"]),
             "text_check": warning_looks.summary(now["text"], store, act_id),
+            "comparison": signing_context(act_id, now),
+            "reading_choice": choice_panel(act_id, now) if "approver" in who["operator"]["roles"] else None,
+            "structure_comparison": saved_comparison(act_id, now) if can_compare else None,
+            "structure_edit_enabled": can_compare and structure_edits.enabled(act_id),
+            "structure_tasks": structure_followups.outstanding(store, act_id) if can_compare else 0,
+            "structure_revision": (now.get("structure_edit") or {}).get("revision", 0),
             "content_sha256": now["content_sha256"],
             "details_sha256": now["details_sha256"],
             "approved": now["approved"],
             "approvals": [recorded(a) for a in now["approvals"]],
             "materials": content.materials_for(act, withheld=wording is not None),
             "withheld_wording": wording,
-            "claim": current_claim(details_key(act)),
+            "claim": claim,
             "publication": publishing_section.standing(
                 act,
                 now,
@@ -1115,11 +1141,49 @@ def create_app(
             ),
         }
 
+    from workbench import structure_edits, structure_followups
+
+    structure_edits.register(app, store, state, act_or_404, still_approved)
+
+    def can_read_comparison(who, claim):
+        roles = who["operator"]["roles"]
+        if "approver" in roles:
+            return True
+        if "reviewer" not in roles:
+            return False
+        return not claim or claim["account"] != who["email"] or claim["task"] == "review"
+
+    def saved_comparison(act_id, now):
+        edit = now.get("structure_edit")
+        if not edit:
+            return None
+        evidence = {"author": edit["author"], "reason": edit["reason"], "revision": edit["revision"]}
+        if any(e.code == "stale_structure" for e in now["text"].errors):
+            return evidence | {"stale": True}
+        try:
+            change = structure_edits.impact(now["base_structure"], now["text"])
+            work, _ = claims._extract_work_id(act_or_404(act_id))
+            with store.engine.connect() as db:
+                links = structure_edits.incoming(db, work, change["changed_parts"])
+            return evidence | {"stale": False} | change | links
+        except ValueError:
+            # Do not lose the document or the option to revoke on a stale comparison.
+            return evidence | {"stale": True}
+
     @app.get("/api/documents/{act_id}/canonical")
     def canonical(request: Request, act_id: str):
         """The exact text and nodes publishing would write from the pages as they now stand."""
-        auth.current(request, store)
-        return publication.canonical(state(act_or_404(act_id), text=True)["text"])
+        who = auth.current(request, store)
+        act = act_or_404(act_id)
+        now = state(act, text=True)
+        result = publication.canonical(now["text"])
+        if (
+            now.get("structure_edit")
+            and can_read_comparison(who, current_claim(details_key(act)))
+            and (comparison := saved_comparison(act_id, now))
+        ):
+            result["correction"] = comparison
+        return result
 
     @app.get("/api/documents/{act_id}/pages/{page}")
     def page_detail(request: Request, act_id: str, page: int):
@@ -1316,10 +1380,116 @@ def create_app(
             )
         return {"revision": revision}
 
+    from workbench import reading_choice
+
+    def choice_panel(act_id, now):
+        if "choice_panel" not in now:
+            act = act_or_404(act_id)
+            work = details_key(act)
+            if not reading_choice.enabled(work) or act.get("text_held") or withheld_wording(act, now):
+                return None
+            try:
+                now["choice_panel"] = reading_choice.comparison(
+                    act, now, work_documents(work), library, state, store.publication_statuses()
+                )
+            except Exception:
+                # A missing sibling must never hide the option to revoke.
+                now["choice_panel"] = {"unavailable": True}
+        return now["choice_panel"]
+
+    def choice_for_signature(act_id, now, body):
+        panel = choice_panel(act_id, now)
+        if not panel:
+            if any(row.get("reading_choice") for row in now["approvals"]):
+                act = act_or_404(act_id)
+                if not act.get("text_held") and not withheld_wording(act, now):
+                    raise HTTPException(409, "Enable the comparison for this work before signing.")
+            if any(
+                k in body
+                for k in (
+                    "open_reading",
+                    "independent_reading",
+                    "reading_reason",
+                    "revision_of",
+                    "merged_from",
+                )
+            ):
+                raise HTTPException(409, "Reading selection is unavailable for this document.")
+            return None
+        if panel.get("unavailable"):
+            raise HTTPException(409, "The other readings could not be compared. Reload before approval.")
+        try:
+            return reading_choice.signed(panel, body)
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
+
+    def followup_version(act_id):
+        with store.engine.connect() as db:
+            return structure_followups.version(db, act_id)
+
+    def signing_context(act_id, now):
+        return structure_edits.digest(
+            [
+                now["content_sha256"],
+                now["details_sha256"],
+                now["text"].text_sha256,
+                now["text"].structure_sha256,
+                saved_comparison(act_id, now) or 0,
+                followup_version(act_id),
+                choice_panel(act_id, now) or 0,
+                (now.get("head") or {}).get("revision", 0),
+                (store.latest_component_details(act_id) or {}).get("revision", 0),
+                now["readiness"].get("ready"),
+            ]
+        )
+
+    @app.post("/api/documents/{act_id}/approval/preview")
+    def prepare_approval(request: Request, act_id: str, body: dict = JSON_BODY):
+        who = auth.current(request, store, write=True, role="approver")
+        act = act_or_404(act_id)
+        if body.get("decision") not in ("approved", "revoked") or "command" in body:
+            raise HTTPException(422, "Choose a decision.")
+        if body["decision"] == "approved":
+            now = state(act, text=True)
+            if structure_followups.outstanding(store, act_id):
+                raise HTTPException(409, "Resolve the outstanding structure review tasks before approval.")
+            if (saved_comparison(act_id, now) or {}).get("stale"):
+                raise HTTPException(409, "Review the saved structure again before approval.")
+            choice_for_signature(act_id, now, body)
+            if body.get("comparison") != signing_context(act_id, now):
+                raise HTTPException(409, "The comparison changed. Reload the document.")
+        return {
+            "command": store.prepare_signature(
+                act_id, who["email"], structure_edits.digest(["signature", body])
+            )
+        }
+
     @app.post("/api/documents/{act_id}/approval")
     def approve(request: Request, act_id: str, body: dict = JSON_BODY):
         who = auth.current(request, store, write=True, role="approver")
         act = act_or_404(act_id)
+        key = body.pop("command", None)
+        payload = structure_edits.digest(["signature", body])
+        if key is not None:
+            if not isinstance(key, str) or len(key) != 48:
+                raise HTTPException(409, "Unknown command.")
+            try:
+                prior = store.signature_receipt(act_id, who["email"], key, payload)
+            except Conflict as exc:
+                raise HTTPException(409, str(exc)) from exc
+            if prior:
+                current = None
+                try:
+                    latest = state(act, text=True)
+                    current = {
+                        "revision": latest["head"]["revision"],
+                        "decision": latest["head"]["decision"],
+                        "approved": latest["approved"],
+                    }
+                except Exception:
+                    # The immutable receipt is still useful if the live comparison fails.
+                    current = None
+                return {"revision": prior, "replayed": True, "current": current}
         now = state(act, text=True)
         decision = body.get("decision")
         if decision not in {"approved", "revoked"}:
@@ -1328,7 +1498,11 @@ def create_app(
         basis = str(body.get("rights_basis", "")).strip()[:2000]
         wording = withheld_wording(act, now)
         required = content.materials_for(act, withheld=wording is not None)
+        selection = None
         if decision == "approved":
+            selection = choice_for_signature(act_id, now, body)
+            if selection and (not key or body.get("comparison") != signing_context(act_id, now)):
+                raise HTTPException(409, "Compare the available readings before signing.")
             ready = now["readiness"]
             if not ready["ready"]:
                 only_status_pending = (
@@ -1364,6 +1538,15 @@ def create_app(
                 "details_sha256": now["details_sha256"],
                 "text_sha256": now["text"].text_sha256,
             }
+            edit = now.get("structure_edit")
+            if edit:
+                if edit["author"] == who["email"]:
+                    raise HTTPException(403, "A different approver must check this structure correction.")
+                if not key:
+                    raise HTTPException(409, "Compare the structure revision before signing.")
+                current["structure_revision"] = edit["revision"]
+            if edit or "structure_sha256" in shown:
+                current["structure_sha256"] = now["text"].structure_sha256
             if any(shown.get(key) != value for key, value in current.items()):
                 raise HTTPException(
                     409,
@@ -1379,11 +1562,20 @@ def create_app(
                 act_id,
                 int(body.get("expected_revision", -1)),
                 who["email"],
+                command_id=key,
+                command_digest=payload,
+                signing_session=who,
+                work_key=details_key(act),
+                reading_choice=selection,
+                compare=(lambda: signing_context(act_id, state(act, text=True)) == body.get("comparison"))
+                if decision == "approved"
+                else None,
                 decision=decision,
                 content_sha256=now["content_sha256"],
                 details_sha256=now["details_sha256"],
                 text_sha256=now["text"].text_sha256,
                 structure_sha256=now["text"].structure_sha256,
+                structure_revision=(now.get("structure_edit") or {}).get("revision"),
                 serialization_profile=now["text"].profile_id,
                 structure_rules=now["text"].rules_id,
                 rights_basis=basis,

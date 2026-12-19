@@ -369,5 +369,23 @@
     "requires": [
       "policy.check_admin_key"
     ]
+  },
+  {
+    "revision": "0068",
+    "anchor": "policy.account_restriction",
+    "file": "v0068.sql",
+    "requires": ["policy.account_restriction", "policy.account_revision", "policy.denial_delivery"]
+  },
+  {
+    "revision": "0069",
+    "anchor": "policy.accounts_permitted",
+    "file": "v0069.sql",
+    "requires": ["policy.accounts_permitted", "policy.bind_first_account", "policy.account_instance"]
+  },
+  {
+    "revision": "0070",
+    "anchor": "policy.account_recovery_hold",
+    "file": "v0070.sql",
+    "requires": ["policy.account_recovery_hold", "policy.enforce_recovery_hold"]
   }
 ]

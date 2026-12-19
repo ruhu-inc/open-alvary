@@ -76,6 +76,22 @@ def test_the_local_server_checks_a_quote_with_the_real_verifier_and_the_committe
     receipt = json.loads(found["content"][0]["text"])["receipt"]
     assert receipt["findings"]["quote"] in {"exact", "normalised"}
     assert receipt["part"]["source_id"] == law_check_local.SOURCE_ID
+    assert {"jurisdiction_id", "treaty"}.isdisjoint(receipt["part"])
+    assert found["_meta"]["openalvary/source"]["source_id"] == receipt["part"]["source_id"]
+    comparative = _call(
+        client,
+        "check_claim",
+        {
+            "anchor_id": receipt["part"]["anchor_id"],
+            "quote": law_check_local.TRUE_QUOTE,
+            "jurisdiction": "gh",
+        },
+    )
+    other = json.loads(comparative["content"][0]["text"])["receipt"]
+    assert other["status"] == "does_not_bind"
+    assert other["findings"]["quote"] == "exact"
+    assert {"jurisdiction_id", "treaty"}.isdisjoint(other["part"])
+    assert comparative["_meta"]["openalvary/source"]["jurisdiction_id"] == "ng"
 
     altered = _call(
         client,

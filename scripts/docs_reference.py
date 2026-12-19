@@ -5,11 +5,14 @@ copies match.
 
     python -m scripts.docs_reference          write the copies
     python -m scripts.docs_reference --check  exit 1 if they differ
+    python -m scripts.docs_reference --release  also reject an undated correction
 """
 
 import json
+import re
 import sys
 import tempfile
+from datetime import date
 from pathlib import Path
 
 from sqlalchemy import create_engine
@@ -37,13 +40,38 @@ def documents() -> dict[str, str]:
     }
 
 
+def correction_dated(page: str) -> bool:
+    """Check the correction's heading and its reference in the original entry."""
+    if "DATE TO BE SET AT RELEASE" in page:
+        return False
+    entries = re.split(r"^## ", page, flags=re.M)[1:]
+    corrections = [entry for entry in entries if "Correction to the entry of 7 December 2026" in entry]
+    original = [entry for entry in entries if entry.startswith("7 December 2026\n")]
+    if len(corrections) != 1 or len(original) != 1:
+        return False
+    heading = corrections[0].splitlines()[0]
+    if re.findall(r"\(Corrected on ([^:\n]+): this sentence was wrong\.", original[0]) != [heading]:
+        return False
+    match = re.fullmatch(r"([1-9]\d?) ([A-Za-z]+) (\d{4})", heading)
+    if not match:
+        return False
+    months = "January February March April May June July August September October November December".split()
+    try:
+        return date(int(match[3]), months.index(match[2]) + 1, int(match[1])) > date(2026, 12, 7)
+    except ValueError:
+        return False
+
+
 def main(argv: list[str]) -> int:
     stale = [
         name
         for name, text in documents().items()
         if not (DATA / name).is_file() or (DATA / name).read_text() != text
     ]
-    if "--check" in argv:
+    if "--release" in argv and not correction_dated((DATA.parent / "content/changelog.md").read_text()):
+        print("Set the same valid release date in the correction heading and the 7 December entry.")
+        return 1
+    if "--check" in argv or "--release" in argv:
         for name in stale:
             print(f"web/src/docs/data/{name} is out of date: run python -m scripts.docs_reference")
         return 1 if stale else 0

@@ -1,0 +1,32 @@
+DROP TRIGGER restrict_delete ON {{accounts}}.person;
+DROP TRIGGER restrict_update ON {{accounts}}.person;
+DROP TRIGGER restrict_delete ON {{accounts}}.organisation;
+DROP TRIGGER restrict_update ON {{accounts}}.organisation;
+DROP TRIGGER restrict_delete ON {{accounts}}.membership;
+DROP TRIGGER restrict_update ON {{accounts}}.membership;
+DROP TRIGGER restrict_delete ON {{accounts}}.project_member;
+DROP TRIGGER restrict_update ON {{accounts}}.project_member;
+DROP TRIGGER restrict_delete ON {{accounts}}.console_session;
+DROP TRIGGER restrict_update ON {{accounts}}.console_session;
+DROP TRIGGER restrict_delete ON {{accounts}}.admin_key;
+DROP TRIGGER restrict_update ON {{accounts}}.admin_key;
+DROP TRIGGER restrict_delete ON {{accounts}}.api_key;
+DROP TRIGGER restrict_update ON {{accounts}}.api_key;
+DROP TRIGGER restrict_delete ON {{accounts}}.client_grant;
+DROP TRIGGER restrict_update ON {{accounts}}.client_grant;
+DROP TRIGGER restrict_delete ON {{accounts}}.watch;
+DROP TRIGGER restrict_delete ON {{accounts}}.watch_member;
+DROP TRIGGER restrict_update ON {{accounts}}.watch_member;
+DROP TRIGGER restrict_insert ON {{accounts}}.watch_member;
+DROP TRIGGER restrict_delete ON {{accounts}}.notification_pref;
+DROP TRIGGER restrict_update ON {{accounts}}.notification_pref;
+DROP TRIGGER restrict_insert ON {{accounts}}.notification_pref;
+DROP TRIGGER restrict_delete ON {{accounts}}.webhook_key;
+DROP TRIGGER restrict_update ON {{accounts}}.webhook_key;
+DROP TRIGGER restrict_delete ON {{accounts}}.webhook_endpoint;
+DROP TRIGGER restrict_update ON {{accounts}}.webhook_endpoint;
+DROP FUNCTION {{policy}}.account_restriction();
+DROP TABLE {{policy}}.account_revision;
+ALTER TABLE {{policy}}.denial_delivery DROP CONSTRAINT denial_domain_revision, DROP CONSTRAINT denial_kind_domain,
+ ADD CONSTRAINT denial_delivery_revision_key UNIQUE(revision),
+ ADD CONSTRAINT denial_delivery_kind_check CHECK (kind IN ('publication_deny','erasure'));

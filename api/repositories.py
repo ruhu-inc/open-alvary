@@ -22,6 +22,7 @@ from sqlalchemy import (
     select,
     text,
     true,
+    tuple_,
     union_all,
 )
 from sqlalchemy import table as sql_table
@@ -621,6 +622,21 @@ class LegacyRepository:
         if not hashes:
             return
         table = tables["versions"]
+        yield from self._version_gates(
+            and_(table.c.source_id == source_id, table.c.payload["content_hash"].as_string().in_(hashes))
+        )
+
+    def version_gates_for(self, pairs) -> Iterator[VersionGate]:
+        """Keep every approved hash scoped to its own work when reading a page of events."""
+        from itertools import batched
+
+        table = tables["versions"]
+        key = tuple_(table.c.source_id, table.c.payload["content_hash"].as_string())
+        for batch in batched(pairs, 1000):
+            yield from self._version_gates(key.in_(batch))
+
+    def _version_gates(self, where) -> Iterator[VersionGate]:
+        table = tables["versions"]
         fields = ("content_hash", "verification_status", "content_verifier", "content_verified_at")
         statement = (
             select(
@@ -628,11 +644,7 @@ class LegacyRepository:
                 table.c.source_id,
                 *(table.c.payload[key].as_string().label(key) for key in fields),
             )
-            .where(
-                table.c.source_id == source_id,
-                self._identity_matches(table),
-                table.c.payload["content_hash"].as_string().in_(hashes),
-            )
+            .where(where, self._identity_matches(table))
             .order_by(table.c.id)
         )
         cursor = None
@@ -646,6 +658,22 @@ class LegacyRepository:
             if len(rows) < BATCH_SIZE:
                 return
             cursor = rows[-1]["id"]
+
+    def reading_preferences(self, work_hash):
+        db = self.connection
+        if db.dialect.name != "postgresql" or not db.scalar(
+            text("SELECT to_regclass('oa_reading_choice') IS NOT NULL")
+        ):
+            return None
+        return (
+            db.scalar(
+                text(
+                    "SELECT preferences FROM oa_reading_choice WHERE work_hash=:work ORDER BY revision DESC LIMIT 1"
+                ),
+                {"work": work_hash},
+            )
+            or {}
+        )
 
     def text_details(self, source_id: str, hashes: tuple[str, ...]) -> list[TextDetails]:
         """The details of a source's texts under these hashes, in ID order, without their words (PRD-06).

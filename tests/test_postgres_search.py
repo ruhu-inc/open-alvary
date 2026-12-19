@@ -1065,3 +1065,116 @@ def test_the_roles_that_search_and_publish_can_use_the_index_of_heavy_words(vari
             for role in roles.values():
                 conn.execute(text(f"DROP OWNED BY {quote(role)}"))
                 conn.execute(text(f"DROP ROLE {quote(role)}"))
+
+
+def test_quality_eleven_passages_continue_independently_over_rest_and_mcp(store, client, tmp_path):
+    import json
+
+    from test_quality_machine import call
+
+    from api.main import create_app
+
+    _, _, nodes = publish_act(
+        store, [{"kind": "paragraph", "text": f"{i}. This permit requires inspection."} for i in range(1, 12)]
+    )
+    mcp = TestClient(create_app(store, tmp_path))
+
+    def machine(**params):
+        response = call(mcp, "search_text", query="permit", limit=10, **params)
+        assert not response["isError"], response
+        return json.loads(response["content"][0]["text"])
+
+    def both(fetch):
+        first = fetch()
+        assert len(first["items"]) == 10 and first["next_cursor"]
+        last = fetch(cursor=first["next_cursor"])
+        assert len(last["items"]) == 1 and last["next_cursor"] is None
+        return [
+            (item["anchor_id"], item["start_byte"], item["end_byte"])
+            for item in first["items"] + last["items"]
+        ]
+
+    found = both(lambda **params: search(client, "permit", limit=10, **params))
+    assert {i[0] for i in found} == {nodes[f"sec_{i}"].id for i in range(1, 12)}
+    assert both(machine) == found
+    rest = search(client, "permit", limit=10)["next_cursor"]
+    tool = machine()["next_cursor"]
+    assert rest != tool
+
+    def continue_page(**changes):
+        return client.get("/search/text", params={"q": "permit", "cursor": rest, "limit": 10} | changes)
+
+    from api.catalogue import _cursor
+
+    # Older clients may finish a new search unchanged. Never reinterpret an
+    # offset-only cursor as a continuation of an unverified search snapshot.
+    legacy = _cursor(10, "hits")
+    for cursor in (legacy, rest):
+        response = mcp.post(
+            "/mcp",
+            json={
+                "jsonrpc": "2.0",
+                "id": 7,
+                "method": "tools/call",
+                "params": {
+                    "name": "search_text",
+                    "arguments": {"query": "permit", "limit": 10, "cursor": cursor},
+                },
+            },
+        ).json()
+        assert response["error"]["code"] == -32602 and "result" not in response
+    for change in (
+        {"cursor": legacy},
+        {"q": "inspection"},
+        {"limit": 5},
+        {"language": "en"},
+        {"cursor": tool},
+        {"cursor": rest + "."},
+    ):
+        assert continue_page(**change).status_code == 400
+    publish_act(
+        store,
+        [{"kind": "paragraph", "text": f"{i}. This permit now requires inspection."} for i in range(1, 12)],
+        record=False,
+    )
+    assert continue_page().status_code == 400
+
+
+def test_cursor_expires_at_fifteen_minutes_and_binds_applicable_law_even_with_identical_filters(store):
+    from datetime import UTC, datetime, timedelta
+    from types import SimpleNamespace
+
+    from api.catalogue import InvalidSearch, _passage_cursor
+    from api.text_index import Filters
+    from schema.public import ApplicableScope
+
+    publish_act(store, [{"kind": "paragraph", "text": f"{i}. A permit."} for i in range(1, 4)])
+    issued = datetime(2026, 12, 18, 12, tzinfo=UTC)
+    scope = ApplicableScope(
+        jurisdiction_id="ng", as_of=issued.date(), date_basis="today", membership="unknown", admitted=0
+    )
+    other = scope.model_copy(update={"jurisdiction_id": "rw"})
+    with store.engine.connect() as conn:
+
+        def page(statement, seconds, **kw):
+            return _passage_cursor(
+                conn,
+                "permit",
+                Filters(),
+                SimpleNamespace(statement=statement),
+                1,
+                "rest",
+                issued + timedelta(seconds=seconds),
+                **kw,
+            )
+
+        token = page(scope, 0, offset=1)
+        assert page(scope, 899, cursor=token) == 1
+        for statement, age in (
+            (scope, -1),
+            (scope, 900),
+            (other, 0),
+            (scope.model_copy(update={"date_basis": "as_of"}), 1),
+        ):
+            with pytest.raises(InvalidSearch):
+                page(statement, age, cursor=token)

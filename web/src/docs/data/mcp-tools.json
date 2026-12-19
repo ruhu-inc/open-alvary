@@ -2,7 +2,7 @@
   {
     "name": "check_claim",
     "title": "Check a legal claim and issue a signed receipt",
-    "description": "Preview (may change): deterministically checks exact quoted words only against a named part of a text Open Alvary publishes and what Open Alvary's record lists about its status on a date (and whether it is recorded as binding in a jurisdiction), returning a publisher-signed oa-receipt-1 receipt (oa-receipt-2, status matches_as_published, where a later law changed the words checked) beside the claim. Does not judge paraphrases and gives no legal advice.",
+    "description": "Preview (may change): deterministically checks exact quoted words only against a named part of a text Open Alvary publishes and what Open Alvary's record lists about its status on a date (and whether it is recorded as binding in a jurisdiction), returning a publisher-signed oa-receipt-1 receipt (oa-receipt-2, status matches_as_published, where a later change may affect the passage, its numbering or a nearby part) beside the claim. Does not judge paraphrases and gives no legal advice.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -766,7 +766,7 @@
   {
     "name": "check_currentness",
     "title": "Check cited parts",
-    "description": "Before showing an answer that cites the corpus: for each cited part, whether it is still published with the same words (unchanged), whether a newer text of the same edition exists (newer_version, with the same part's anchor_id there and whether its words changed), whether the span_hash sent is wrong (span_mismatch) or the part is not public (unavailable; with a key, withdrawn instead when its text was public and was withdrawn for a reason that may be told); whether it was in force on a date; and, given a jurisdiction, whether the record binds there on that date (applicability: bound, not_bound or unknown, with the memberships, legal effect or treaty party entry it rests on). Absence of a recorded link or treatment does not prove none exists. currentness gives a state and a basis: a basis of record is the status of the whole record, and does not establish the status of one part.",
+    "description": "Before showing an answer that cites the corpus: for each cited part, whether it is still published with the same words (unchanged), whether a newer text of the same edition exists (newer_version, with newer_anchor_id only for a verified match with identical wording), whether the span_hash sent is wrong (span_mismatch) or the part is not public (unavailable; with a key, withdrawn instead when its text was public and was withdrawn for a reason that may be told); whether the record or provision was assessed as in force on a date, with the basis; and, given a jurisdiction, whether the record binds there on that date (applicability: bound, not_bound or unknown, with the memberships, legal effect or treaty party entry it rests on). Absence of a recorded link or treatment does not prove none exists. currentness gives a state and a basis: a basis of record is the status of the whole record, and does not establish the status of one part.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1662,6 +1662,11 @@
           "minLength": 1,
           "maxLength": 160,
           "description": "The part's ID, from a text's structure."
+        },
+        "as_of": {
+          "type": "string",
+          "format": "date",
+          "description": "Qualify this source against changes recorded for this date. The words remain those of the cited edition. This does not establish the law on that date."
         }
       },
       "required": [
@@ -2762,7 +2767,7 @@
   {
     "name": "get_legal_changes",
     "title": "Get a source's changes",
-    "description": "What later laws did to a source's words, newest first: the parts they substituted, repealed, amended in their words or renumbered, and parts they inserted, with the amending law and provision, the date, and whether each published text of the source includes the change. A repealed part may no longer be in force, and the published words of any other changed part may not be current. A later law may affect the part read, a part inside it, its numbering or a part next to it. Read each change's recorded effect, the parts it names, its date and whether the text read includes it. For one part, ask check_currentness. currentness gives a state and a basis: a basis of record is the status of the whole record, and does not establish the status of one part. With locator, only the changes that reach that part. Only changes a reviewer has checked; none listed does not prove a law was never amended. A page at a time.",
+    "description": "Changes affecting a source, newest first: the parts they substituted, repealed, amended in their words or renumbered, and parts they inserted, with the amending law and provision, the date, and whether each published text of the source includes the change. A repealed part may no longer be in force, and the published words of any other changed part may not be current. A later law may affect the part read, a part inside it, its numbering or a part next to it. Read each change's recorded effect, the parts it names, its date and whether the text read includes it. For one part, ask check_currentness. currentness gives a state and a basis: a basis of record is the status of the whole record, and does not establish the status of one part. With locator, only the changes that reach that part. Only changes a reviewer has checked; none listed does not prove a law was never amended. A page at a time.",
     "inputSchema": {
       "type": "object",
       "properties": {

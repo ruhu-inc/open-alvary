@@ -3,7 +3,7 @@ title: Follow changes
 description: Keep a copy current, subscribe to a feed, or get notified when the catalogue changes.
 ---
 
-Every change to the catalogue is recorded, in the order it was made. There are three ways to follow them:
+The feed records the events listed below in publication order. There are three ways to follow them:
 
 | Way | Best for | Needs |
 |---|---|---|
@@ -41,6 +41,8 @@ Each change carries `schema_version` (`change-event-1`). New kinds of change and
 If we correct a change itself, for example the date of a legal effect, or withdraw a legal effect we recorded, it keeps its `event_id`, its `event_revision` goes up, `change_reason` is `corrected`, and `supersedes` names the revision it replaces. So store changes by **(`feed_epoch`, `event_id`, `event_revision`)**, keep the highest revision of each change, and never apply the same one twice.
 
 A `metadata_corrected` is different: it records a correction of the record, not of an earlier change. Each correction is a new change with its own `event_id`, and an earlier one stays true (it says what was corrected then, with its `previous` values), so apply every one.
+
+A status correction can leave the broad `legal_status` unchanged. The feed names the changed fields, including `legal_status_detail`, `status_note` or `status_as_of`. Read the record again for their values. Earlier feed entries may omit detail-only corrections.
 
 ## Keep a copy current
 
@@ -121,7 +123,7 @@ A later text of the same record names the one it replaces in `prior_version_id`,
 
 | `scope_disclosure` | `action` | What to do |
 |---|---|---|
-| `named`, with `version` | `stop_serving` | Stop serving the text in `version`. `reason_code` says why: `rights_changed` (its rights record changed or lapsed) or `correction` (no current approval binds it: its approval was withdrawn or lapsed, or a corrected text replaces it). A corrected text, if there is one, arrives as a new `text_version_published`. |
+| `named`, with `version` | `stop_serving` | Stop serving the text in `version`. `reason_code` says why: `rights_changed` (its rights record changed or lapsed) or `correction` (no current approval binds it: its approval was revoked, its text was held or a published correction replaces it). A corrected text, if there is one, arrives as a new `text_version_published`. |
 | `named`, `version` null | `stop_serving` | With a key only: the record in `work` is no longer public because its rights record changed (`reason_code` `rights_changed`). Stop serving it and every text of it. |
 | `named`, `reason_code` `merged` | `stop_serving` | To everyone: the record in `work` proved to be the same legal work as the record in `merged_into` (the same judgment published twice, say) and was merged into it. Stop serving the old ID and use `merged_into`; the kept record lists the old ID in `former_ids`. Reading the old ID answers `410` [`withdrawn`](/docs/errors#withdrawn) with `reason_code` `merged` and `merged_into`. |
 | `revalidate_releases` | `revalidate` | A record stopped being public, and which one is not said. Check each record you hold: one that answers `404` or `410` is no longer public; stop serving it. |

@@ -33,6 +33,15 @@ else
   git merge-base --is-ancestor "$REVISION" main 2>/dev/null || { echo "$REVISION is not on main" >&2; exit 1; }
 fi
 
+context="$(mktemp -d)"
+trap 'rm -rf "$context"' EXIT
+git archive "$REVISION" | tar -x -C "$context"
+if [[ "$WHAT" == public ]]; then
+  python=python3
+  if [[ -x "$PWD/.venv/bin/python" ]]; then python="$PWD/.venv/bin/python"; fi
+  (cd "$context" && "$python" -B -m scripts.docs_reference --release)
+fi
+
 HERE="$(cd "$(dirname "$0")" && pwd)"
 tfvar() {  # name: its quoted value in env/<environment>.tfvars, else nothing
   sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*\"\([^\"]*\)\".*/\1/p" "$HERE/env/${ENVIRONMENT}.tfvars" 2>/dev/null | head -1
@@ -62,9 +71,6 @@ esac
 git cat-file -e "$REVISION:$DOCKERFILE" 2>/dev/null || { echo "No $DOCKERFILE at $COMMIT" >&2; exit 1; }
 IMAGE="${REGION}-docker.pkg.dev/${PROJECT}/open-alvary/${NAME}:${COMMIT}"
 
-context="$(mktemp -d)"
-trap 'rm -rf "$context"' EXIT
-git archive "$REVISION" | tar -x -C "$context"
 "${GC[@]}" builds submit "$context" --region="$REGION" \
   --service-account="projects/$PROJECT/serviceAccounts/$BUILDER" \
   --gcs-source-staging-dir="gs://${PROJECT}_cloudbuild/source" \

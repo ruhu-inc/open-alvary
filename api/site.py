@@ -12,6 +12,7 @@ This path makes bulk copying slow and visible; it cannot make it impossible, sin
 shows can be read by a program behaving like a browser.
 """
 
+import hashlib
 import json
 import math
 import os
@@ -20,6 +21,7 @@ import threading
 import time
 from collections.abc import Callable, Iterable, Sequence
 from contextlib import contextmanager
+from datetime import date
 from html import escape
 from pathlib import Path
 from typing import Any
@@ -58,6 +60,10 @@ MAX_PAGES = 25
 MAX_TEXT_BYTES = 2 * 1024 * 1024  # one answer of the record page's text (PRD-05)
 MAX_REPORT_BYTES = 2048  # a reader report: up to 300 characters of words and a few names
 ACCESS = {"all", "open", "metadata"}
+# No public date selector before the dated-wording decision (QD05): the record page asks for the source
+# edition only. The dated read stays in the API and MCP, where it is documented.
+DATED_PASSAGES = False
+QUOTE_PROVISIONS = os.environ.get("ALVARY_QUOTE_PROVISIONS", "on") == "on"
 FILTER_VALUE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._:-]{0,63}")
 TEXT_ASKED = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}")  # an ID, as the schema bounds one
 TITLES = {
@@ -238,6 +244,8 @@ def create_site_app(
     admission: AdmissionConfig | None = None,
     traffic: Traffic | None = None,
     reports: Reports | None = None,
+    *,
+    dated_reviews=None,
 ) -> FastAPI:
     app = _base(admission, store)
     ledger = (
@@ -357,7 +365,7 @@ def create_site_app(
             "language_name": language[0].get("name") if language else None,
         }
 
-    def _text(request: Request, source_id: str, payload: bytes, served: tuple[str, str] | None):
+    def _text(request: Request, source_id: str, payload: bytes, served: tuple[str, str] | None, verify=None):
         """A record's text as read, sent only if it is still public when sending starts (REL-01).
         ``served`` is the text's ID and hash, or None where the answer holds no text."""
         if len(payload) > MAX_TEXT_BYTES:
@@ -367,7 +375,9 @@ def create_site_app(
         def recheck():
             try:
                 with catalogue() as fresh:
-                    return fresh.still_served(source_id, *(served or ()))
+                    return fresh.still_served(source_id, *(served or ())) and (
+                        verify is None or verify(fresh)
+                    )
             except SourceUnavailable:
                 return False
 
@@ -416,16 +426,165 @@ def create_site_app(
         """The record page's text (PRD-02): one public text with what the page lays it out from, as
         ``reader-1``. `version` or `language` ask for one; a text the record does not have is not an
         error: the answer says what was missed and holds the text the page opens instead."""
-        _only(request, "version", "language")
+        dated = DATED_PASSAGES and QUOTE_PROVISIONS and dated_reviews is not None
+        _only(request, "version", "language", *(("as_of",) if dated else ()))
         asked = {name: request.query_params.get(name) for name in ("version", "language")}
         for name, value in asked.items():
             if value is not None and not TEXT_ASKED.fullmatch(value):
                 raise SiteProblem(400, "invalid_input", f"{name} is not a valid value")
+        if dated and "as_of" in request.query_params:
+            from api.dated_reading import read
+
+            try:
+                day = date.fromisoformat(request.query_params["as_of"])
+                if (
+                    not asked["language"]
+                    or day.isoformat() != request.query_params["as_of"]
+                    or any(len(request.query_params.getlist(k)) != 1 for k in request.query_params)
+                ):
+                    raise ValueError
+            except ValueError as exc:
+                raise SiteProblem(
+                    400, "invalid_input", "Name one language and one day in YYYY-MM-DD form."
+                ) from exc
+
+            def resolve(service):
+                return read(service, dated_reviews, source_id, asked["language"], day, asked["version"])
+
+            with catalogue() as service:
+                answer = resolve(service)
+            shown = answer["text"]
+            return _text(
+                request,
+                source_id,
+                text_payload(answer),
+                (shown["id"], shown["content_hash"]),
+                verify=lambda fresh: resolve(fresh) == answer,
+            )
         with catalogue() as service:
             answer = service.reading(source_id, version_id=asked["version"], language=asked["language"])
+            stamp = getattr(service, "preference_stamp", None)
+        # Omit the capability by default so older and cached responses also fail closed.
+        if not QUOTE_PROVISIONS:
+            answer = answer | {"quote_provisions": False}
+        elif DATED_PASSAGES:
+            answer = answer | {"dated_passages": True}
+            if dated_reviews is not None:
+                answer["dated_readings"] = True
         payload = text_payload(answer)
         shown = answer["text"]
-        return _text(request, source_id, payload, (shown["id"], shown["content_hash"]) if shown else None)
+        served = (shown["id"], shown["content_hash"]) if shown else None
+        return _text(
+            request,
+            source_id,
+            payload,
+            served,
+            verify=(lambda fresh: fresh.reading_preferences(source_id) == stamp)
+            if stamp is not None
+            else None,
+        )
+
+    @app.get("/sources/{source_id}/passage")
+    def passage(source_id: str, request: Request):
+        """One exact provision. Never fall back to a different text or language."""
+        if not QUOTE_PROVISIONS:
+            raise SourceUnavailable("Passage unavailable")
+        _only(request, "version", "anchor", *(("as_of",) if DATED_PASSAGES else ()))
+        q = request.query_params
+        if any(len(q.getlist(k)) != 1 for k in q) or not all(
+            TEXT_ASKED.fullmatch(q.get(k, "")) for k in ("version", "anchor")
+        ):
+            raise SiteProblem(400, "invalid_input", "Name one edition and one passage.")
+        try:
+            day = date.fromisoformat(q["as_of"]) if "as_of" in q else None
+            if day and day.isoformat() != q["as_of"]:
+                raise ValueError
+        except ValueError as exc:
+            raise SiteProblem(400, "invalid_input", "Use a date in YYYY-MM-DD form.") from exc
+
+        def resolve(service):
+            row = service.repository.node(q["anchor"])
+            if not row or row["source_id"] != source_id or row["version_id"] != q["version"]:
+                raise SourceUnavailable("Passage unavailable")
+            view = service.anchor(q["anchor"], as_of=day)
+            if view.kind not in {"section", "article", "regulation", "rule"}:
+                raise SourceUnavailable("Passage unavailable")
+            edition, source, _ = service.version(view.version_id)
+            context = None
+            if dated_reviews is not None and day:
+                from api.dated_reading import choose
+
+                context = choose(
+                    service, dated_reviews, source_id, edition.language, day, explicit=edition.id
+                )
+                if context["anchor"] != view.anchor_id:
+                    raise SourceUnavailable("The provision has no matching date review")
+            return (
+                context,
+                view,
+                edition.language,
+                edition.effective_from,
+                edition.effective_until,
+                source.jurisdiction_id,
+            )
+
+        with catalogue() as service:
+            snapshot = resolve(service)
+            context, view, language, since, until, jurisdiction = snapshot
+        payload = {
+            k: getattr(view, k)
+            for k in (
+                "version_id",
+                "anchor_id",
+                "locator",
+                "citation",
+                "text",
+                "start_byte",
+                "end_byte",
+                "content_hash",
+                "span_hash",
+                "official_url",
+                "attribution_text",
+                "attribution_required",
+                "warnings",
+                "unapplied_changes_total",
+            )
+        }
+        payload["jurisdiction"] = jurisdiction
+        payload["language"] = language
+        payload["effective_from"] = since.isoformat() if since else None
+        payload["effective_until"] = until.isoformat() if until else None
+        payload["as_of"] = q.get("as_of")
+        payload["warnings"] = list(view.warnings or ())
+        payload["warnings"].extend(c.statement for c in (view.unapplied_changes or ()))
+        if day and since and day < since:
+            payload["warnings"].append(
+                "This edition starts after the requested day. It is shown only as a source."
+            )
+        if day and until and day >= until:
+            payload["warnings"].append(
+                "This edition ended by the requested day. It is shown only as a source."
+            )
+        if context:
+            payload["dated_context"] = context
+            from api.dated_reading import INCOMPLETE
+
+            if INCOMPLETE in context["warnings"]:
+                # Never use a hidden supporting instrument to explain the gap.
+                payload["warnings"] = []
+                payload["unapplied_changes_total"] = None
+            payload["warnings"].extend(context["warnings"])
+        payload["warnings"] = list(dict.fromkeys(payload["warnings"]))
+        payload["context_hash"] = hashlib.sha256(
+            text_payload(payload) + view.model_dump_json().encode()
+        ).hexdigest()
+        return _text(
+            request,
+            source_id,
+            text_payload(payload),
+            (view.version_id, view.content_hash),
+            verify=lambda fresh: resolve(fresh) == snapshot,
+        )
 
     @app.post("/sources/{source_id}/cited")
     def cited(source_id: str, request: Request):

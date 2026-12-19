@@ -363,6 +363,7 @@ class Webhooks:
         return membership
 
     def _endpoint(self, conn, person_id, organisation_id, endpoint_id, *, lock=False):
+        self.accounts._require_instance(conn)
         membership = self._membership(conn, person_id, organisation_id)
         if not valid(endpoint_id, "whe"):
             raise AccountError("not_found", 404, "No such webhook endpoint.")
@@ -891,6 +892,7 @@ def deliver(
     counts = {"delivered": 0, "failed": 0, "withheld": 0, "abandoned": 0}
     with accounts.engine.begin() as conn:
         table = accounts._t(conn, "webhook_delivery")
+        accounts._require_instance(conn)
         counts["abandoned"] = conn.execute(
             text(
                 f"UPDATE {table} SET state = 'abandoned', finished_at = :now WHERE state = 'pending'"
@@ -921,7 +923,9 @@ def deliver(
             break
         try:
             result = _attempt(accounts, hooks, mailer, base, delivery_id, now)
-        except Exception:
+        except Exception as exc:
+            if isinstance(exc, AccountError) and exc.code == "temporarily_unavailable":
+                raise
             log.exception("Delivery %s failed in the worker", delivery_id)
             result = _attempt_failed(accounts, delivery_id, now)
         counts[result] = counts.get(result, 0) + 1
@@ -980,6 +984,7 @@ def _attempt_failed(accounts, delivery_id, now) -> str:
 
 def _attempt(accounts, hooks, mailer, base, delivery_id, now) -> str:
     with accounts.engine.connect() as conn:
+        accounts._require_instance(conn)
         row = dict(
             conn.execute(
                 text(

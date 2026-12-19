@@ -1215,8 +1215,14 @@ class Collection:
         return self.docs[act["id"]].get("role", "main")
 
     # the review store
+    def legal_event_revisions(self):
+        return []
+
     def latest_statuses(self, works):
         return {d["work"]: {"checked": d["status"]} for d in self.docs.values() if d.get("status")}
+
+    def publication_fenced(self):
+        return False
 
     def approved_ids(self):
         return set(self.docs)

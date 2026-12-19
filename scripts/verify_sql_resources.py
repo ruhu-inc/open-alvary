@@ -104,8 +104,56 @@ def verify_authority(conn, ns, installed):
     )
     if disabled:
         raise ValueError("A policy, journal, fence or append-only trigger is disabled")
+    verify_account_triggers(conn, ns)
     if provisioned:
         verify_capability_grants(conn, ns, roles, rows)
+
+
+def verify_account_triggers(conn, ns):
+    """An intact function cannot record a denial if its trigger has disappeared.
+
+    Check the table, event, timing, policy function, arguments and presence of
+    the guard against the pinned recovery migrations. No account rows are read.
+    """
+    actual = {
+        (r.relname, r.tgname): r
+        for r in conn.execute(
+            text("""
+        SELECT c.relname,g.tgname,p.proname,g.tgtype,g.tgargs,g.tgqual IS NOT NULL AS guarded
+        FROM pg_catalog.pg_trigger g JOIN pg_catalog.pg_class c ON c.oid=g.tgrelid
+        JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+        JOIN pg_catalog.pg_proc p ON p.oid=g.tgfoid
+        JOIN pg_catalog.pg_namespace f ON f.oid=p.pronamespace
+        WHERE n.nspname=:accounts AND f.nspname=:policy AND NOT g.tgisinternal
+          AND g.tgenabled IN ('O','A')
+        """),
+            {"accounts": ns.schema("accounts"), "policy": ns.schema("policy")},
+        )
+    }
+    pattern = re.compile(
+        r"CREATE TRIGGER (\w+) (BEFORE|AFTER) ([^;]*?) ON \{\{accounts\}\}\.(\w+)\s+"
+        r"FOR EACH ROW\s+(WHEN [^;]*?\s+)?EXECUTE FUNCTION \{\{policy\}\}\.(\w+)\(([^;]*)\);"
+    )
+    for revision in ("v0068", "v0069", "v0070", "v0071"):
+        root = files("rights").joinpath("sql", revision)
+        ddl = root.joinpath(json.loads(root.joinpath("manifest.json").read_text())["ddl"]).read_text()
+        expected = pattern.findall(ddl)
+        if not expected or len(expected) != ddl.count("CREATE TRIGGER "):
+            raise ValueError("Unrecognised account trigger definition in reviewed bundle")
+        for name, timing, events, table, guard, function, arguments in expected:
+            mask = 1 | (2 if timing == "BEFORE" else 0)
+            for operation, bit in (("INSERT", 4), ("DELETE", 8), ("UPDATE", 16)):
+                if operation in events:
+                    mask |= bit
+            args = b"".join(arg.encode() + b"\x00" for arg in re.findall("'([^']*)'", arguments))
+            row = actual.get((table, name))
+            if row is None or (row.proname, row.tgtype, bytes(row.tgargs), row.guarded) != (
+                function,
+                mask,
+                args,
+                bool(guard),
+            ):
+                raise ValueError(f"Account recovery trigger missing or changed: {table}.{name}")
 
 
 GRANT = re.compile(r"GRANT (.+?) ON (FUNCTION )?(.+) TO (.+?);?$", re.S)

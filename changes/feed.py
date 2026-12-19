@@ -35,6 +35,7 @@ from changes.record import (
     namespace,
     rights_summary,
 )
+from rights.lineage import restrictions
 from rights.policy import PRIVACY_REASON
 from schema.models import Source
 
@@ -390,7 +391,7 @@ class Feed:
             .mappings()
             .all()
         )
-        visible = _Visibility(self.conn)
+        visible = _Visibility(self.conn, rows)
         events, last = [], position
         for row in rows:
             last = (row["publication_revision"], row["event_id"], row["event_revision"])
@@ -486,7 +487,7 @@ class Feed:
             .mappings()
             .all()
         )
-        visible, found = _Visibility(self.conn), []
+        visible, found = _Visibility(self.conn, rows), []
         for row in rows:
             shown = self.project(dict(row), visible)
             if shown is not None and filters.selects(dict(row), shown):
@@ -512,7 +513,7 @@ class Feed:
             .mappings()
             .all()
         )
-        visible, shown, newest = _Visibility(self.conn), 0, None
+        visible, shown, newest = _Visibility(self.conn, rows), 0, None
         for row in rows:
             if self.project(dict(row), visible) is not None:
                 shown += 1
@@ -664,6 +665,16 @@ class Feed:
                 "content_hash": facts.get("content_hash"),
                 "language": facts.get("language"),
             }
+        parent = (
+            (payload.get("version_diff") or {}).get("prior_version_id")
+            if kind == "text_version_published"
+            else None
+        )
+        disclosed = bool(parent and named and visible.parent_permitted(row, work))
+        reason = row["change_reason"]
+        if parent and not disclosed:
+            reason = "unknown"
+            summary = "A new text version was published."
         return {
             "schema_version": payload.get("schema_version", "change-event-1"),
             "event_id": str(row["event_id"]),
@@ -686,7 +697,7 @@ class Feed:
             if named and kind in WITH_RIGHTS_REVISION
             else None,
             "changed_fields": changed_fields if named or kind in BODY_EVENTS else [],
-            "change_reason": row["change_reason"],
+            "change_reason": reason,
             "supersedes": {
                 "event_id": str(row["supersedes_event_id"]),
                 "event_revision": row["supersedes_revision"],
@@ -704,7 +715,12 @@ class Feed:
             "suspension": suspension,
             # A correction's previous values, only for fields that can never have been withheld.
             "previous": payload.get("previous", {}) if named and kind == "metadata_corrected" else {},
-            "version_diff": payload.get("version_diff") if kind == "text_version_published" else None,
+            # Re-check both sides on every delivery. The stored comparison may predate a denial. A text
+            # replaced in the ordinary way is no longer readable and may still be named; one withdrawn in
+            # confidence may not.
+            "version_diff": (
+                payload.get("version_diff") if disclosed and visible.lineage.comparison(parent) else None
+            ),
             # A new revision of the record's rights record: {revision, decision} (G15).
             "rights": rights,
         }
@@ -950,9 +966,13 @@ class Withdrawals:
 class _Visibility:
     """Current public state, looked up once per work per request."""
 
-    def __init__(self, conn):
+    def __init__(self, conn, rows=()):
         self.conn, self.works, self.names = conn, {}, {}
         self._withdrawals: Withdrawals | None = None
+        self.lineage = restrictions()
+        self.cutoffs = {}
+        self.parents = {}
+        self.prepare_comparisons(rows)
 
     def told(self, row: dict) -> dict | None:
         """Withdrawals.told, for a withdrawal event of a record that is no longer public."""
@@ -965,6 +985,73 @@ class _Visibility:
         if self._withdrawals is None:
             self._withdrawals = Withdrawals(self.conn)
         return self._withdrawals._withheld(work_id)
+
+    def prepare_comparisons(self, rows):
+        """Load the privacy boundary and prior-version history once per page.
+        A later publication must never unlock comparisons from before a privacy withdrawal.
+        """
+        pairs = {
+            (row["work_id"], prior)
+            for row in rows
+            if row["event_type"] == "text_version_published"
+            if (prior := (row["payload"].get("version_diff") or {}).get("prior_version_id"))
+        }
+        if not pairs:
+            return
+        if self._withdrawals is None:
+            self._withdrawals = Withdrawals(self.conn)
+        log = self._withdrawals
+        events = log.t["change_event"]
+        works = list({w for w, _ in pairs})
+        self.load_works(works)
+        for work in works:
+            self.cutoffs[work] = log.withheld[work] = 0
+        for work, cutoff, record in self.conn.execute(
+            text(
+                f"SELECT work_id, max(publication_revision),"
+                " max(publication_revision) FILTER (WHERE version_id IS NULL)"
+                f" FROM {events} WHERE work_id = ANY(:works) AND event_type = 'withdrawal'"
+                " AND coalesce(payload #>> '{withdrawal,reason_code}', '') <> ALL(:told)"
+                " GROUP BY work_id"
+            ),
+            {"works": works, "told": list(DISCLOSED_REASONS)},
+        ):
+            self.cutoffs[work] = cutoff
+            log.withheld[work] = record or 0
+        self.parents.update(dict.fromkeys(pairs))
+        for state in self.conn.execute(
+            text(
+                f"SELECT e.work_id, e.version_id,"
+                " max(publication_revision) FILTER (WHERE event_type = 'text_version_published') AS announced,"
+                " max(publication_revision) FILTER (WHERE event_type = 'withdrawal'"
+                " AND payload #>> '{withdrawal,reason_code}' = ANY(:told)) AS retired,"
+                " e.version_id = ANY(s.readable_versions) AS readable"
+                f" FROM {events} e JOIN {log.t['published_state']} s USING (work_id)"
+                " WHERE s.visible AND e.version_id = ANY(:ids)"
+                " GROUP BY e.work_id, e.version_id, s.readable_versions"
+            ),
+            {"ids": list({v for _, v in pairs}), "told": list(DISCLOSED_REASONS)},
+        ):
+            self.parents[state.work_id, state.version_id] = state
+
+    def parent_permitted(self, row, work):
+        prior = (row["payload"].get("version_diff") or {}).get("prior_version_id")
+        if not self.lineage.reference(prior):
+            return False
+        key = (row["work_id"], prior)
+        if key not in self.parents:
+            self.prepare_comparisons([row])
+        cutoff = self.cutoffs[row["work_id"]]
+        state = self.parents[key]
+        if cutoff and (
+            row["publication_revision"] <= cutoff
+            or not state
+            or not cutoff < (state.announced or 0) <= row["publication_revision"]
+        ):
+            return False
+        if prior in work["versions"]:
+            return True
+        return bool(state and not state.readable and (state.retired or 0) > max(cutoff, state.announced or 0))
 
     def merged_into(self, row: dict) -> str | None:
         """For a merge's withdrawal event: the public record it went into, unless that record, or this one,
@@ -980,6 +1067,25 @@ class _Visibility:
         ):
             return None
         return kept
+
+    def load_works(self, works):
+        """Batch the live policy checks for comparisons. No source text is fetched."""
+        from api.repositories import LegacyRepository
+        from api.store import tables
+        from rights.policy import decide
+
+        repository = LegacyRepository(self.conn)
+        now = datetime.now(UTC)
+        self.works.update(dict.fromkeys(works))
+        allowed = {}
+        for source, rights in repository.sources(where=tables["sources"].c.id.in_(works)):
+            if decide(rights, now=now).metadata:
+                allowed[source.id] = rights
+                self.works[source.id] = {"projection": source.model_dump(mode="json"), "versions": set()}
+        pairs = ((w, h) for w, rights in allowed.items() for h in rights.approved_content_hashes)
+        for gate in repository.version_gates_for(pairs):
+            if decide(allowed[gate.source_id], gate, now=now).full_text:
+                self.works[gate.source_id]["versions"].add(gate.id)
 
     def work(self, work_id):
         if work_id not in self.works:

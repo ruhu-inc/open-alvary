@@ -1,8 +1,11 @@
 """Fail-closed public projection shared by HTTP and release generation."""
 
+import re
+from collections import Counter
 from datetime import UTC, datetime
 from typing import Protocol
 
+from rights.lineage import restrictions
 from schema.models import PRIVACY_CLEARED, Corpus, Model, Permission, RightsRecord, RightsStatus
 
 PRIVACY_REASON = "Privacy review is incomplete"
@@ -98,6 +101,77 @@ def told_rights(record: RightsRecord) -> dict:
     return row
 
 
+def checked_contents(nodes):
+    """Drop contradicted printed links in the public view. Never infer a replacement."""
+    if not any(n.target_node_id for n in nodes):
+        return nodes
+    by_id = {n.id: n for n in nodes}
+
+    def numbering(n):
+        return n.version_id, n.parent_id, (n.label or "").strip(". ").casefold()
+
+    occurrences = Counter(numbering(n) for n in nodes if n.kind in ("section", "article"))
+
+    # A schedule or a separate opinion may have its own section 1. A match by
+    # number alone cannot carry an entry across that independent scope.
+    def scope(node):
+        for _ in range(64):
+            if node.kind in ("schedule", "annex", "opinion", "order", "notice"):
+                return node.id
+            if not node.parent_id:
+                return None
+            node = by_id.get(node.parent_id)
+            if not node:
+                break
+        return False
+
+    def usable(entry):
+        target = by_id.get(entry.target_node_id)
+        if (
+            target is None
+            or target.version_id != entry.version_id
+            or target.source_id != entry.source_id
+            or target.source_hash != entry.source_hash
+            or target.start_byte < entry.end_byte
+            or target.end_byte <= target.start_byte
+        ):
+            return False
+        label = (entry.label or "").strip(". ").casefold()
+        # Bare decimal section entries must name the same printed provision.
+        # A matching subsection number is not a substitute.
+        if re.fullmatch(r"[0-9]+[a-z]?", label) and (
+            target.kind not in ("section", "article")
+            or (target.label or "").strip(". ").casefold() != label
+            or occurrences[numbering(target)] != 1
+            or scope(entry) is False
+            or scope(entry) != scope(target)
+        ):
+            return False
+        for _ in range(64):
+            if target.kind in ("quotation", "contents", "contents_entry"):
+                return False
+            if not target.parent_id:
+                return True
+            child = target
+            target = by_id.get(target.parent_id)
+            if (
+                not target
+                or target.version_id != entry.version_id
+                or target.source_id != entry.source_id
+                or target.source_hash != entry.source_hash
+                or not target.start_byte <= child.start_byte < child.end_byte <= target.end_byte
+            ):
+                return False
+        return False
+
+    return [
+        n.model_copy(update={"target_node_id": None})
+        if n.kind == "contents_entry" and n.target_node_id and not usable(n)
+        else n
+        for n in nodes
+    ]
+
+
 def public_corpus(corpus: Corpus, *, metadata_only: bool = False) -> Corpus:
     # Revalidate mutable inputs before crossing a publication boundary.
     corpus = Corpus.model_validate(corpus.model_dump(mode="json"))
@@ -108,10 +182,13 @@ def public_corpus(corpus: Corpus, *, metadata_only: bool = False) -> Corpus:
         for v in corpus.versions
         if not metadata_only and v.source_id in source_ids and decide(rights.get(v.source_id), v).full_text
     ]
+    lineage = restrictions()
     version_ids = {v.id for v in versions}
     # A text whose earlier version is no longer public names none here, so what is released stands alone.
     versions = [
-        v.model_copy(update={"prior_version_id": None}) if v.prior_version_id not in version_ids else v
+        v.model_copy(update={"prior_version_id": None})
+        if v.prior_version_id not in version_ids
+        else lineage.project(v)
         for v in versions
     ]
     nodes = [n for n in corpus.structure if n.version_id in version_ids]
@@ -123,7 +200,7 @@ def public_corpus(corpus: Corpus, *, metadata_only: bool = False) -> Corpus:
         languages=corpus.languages,
         sources=sources,
         versions=versions,
-        structure=nodes,
+        structure=checked_contents(nodes),
         rights=[r for r in corpus.rights if r.source_id in source_ids],
         citations=[
             c

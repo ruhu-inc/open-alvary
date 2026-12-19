@@ -163,6 +163,61 @@ component_detail_revision = Table(
     UniqueConstraint("act_id", "revision"),
 )
 
+structure_revision = Table(
+    "structure_revision",
+    metadata,
+    Column("act_id", String(160), primary_key=True),
+    Column("revision", Integer, primary_key=True),
+    Column("author", String(320), nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("base_digest", String(64), nullable=False),
+    Column("evidence", JSON),
+    Column("operations", JSON, nullable=False),
+    Column("reason", Text, nullable=False),
+    Column("command", String(64), unique=True, nullable=False),
+)
+
+# Private review tasks never create, split or withdraw a published work.
+structure_followup = Table(
+    "structure_followup",
+    metadata,
+    Column("act_id", String(160), primary_key=True),
+    Column("revision", Integer, primary_key=True),
+    Column("author", String(320), nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("kind", String(32), nullable=False),
+    Column("resolves", Integer),
+    Column("evidence", JSON, nullable=False),
+    Column("reason", Text, nullable=False),
+    Column("command", String(64), unique=True, nullable=False),
+    UniqueConstraint("act_id", "resolves"),
+)
+
+
+def structure_tasks(db, act_id=None):
+    t = structure_followup
+    closed = t.alias()
+    query = select(t).where(
+        t.c.kind.in_(("mixed_language", "mixed_instrument", "check_marker")),
+        ~select(closed.c.revision)
+        .where(closed.c.act_id == t.c.act_id, closed.c.resolves == t.c.revision)
+        .exists(),
+    )
+    if act_id is not None:
+        query = query.where(t.c.act_id == act_id)
+    return db.execute(query.order_by(t.c.act_id, t.c.revision)).mappings().all()
+
+
+structure_command = Table(
+    "structure_command",
+    metadata,
+    Column("id", String(64), primary_key=True),
+    Column("act_id", String(160), nullable=False),
+    Column("author", String(320), nullable=False),
+    Column("digest", String(64), nullable=False),
+    Column("issued_at", DateTime(timezone=True), nullable=False),
+)
+
 approval = Table(
     "approval",
     metadata,
@@ -175,6 +230,9 @@ approval = Table(
     # What publishing will write (TXP-01): the canonical text and structure, and the rules that made them.
     Column("text_sha256", String(64)),
     Column("structure_sha256", String(64)),
+    Column("structure_revision", Integer),
+    Column("command_id", String(64)),
+    Column("reading_choice", JSON),
     Column("serialization_profile", String(60)),
     Column("structure_rules", String(60)),
     Column("rights_basis", Text, nullable=False),
@@ -267,6 +325,27 @@ citation_revision = Table(
     Column("author", String(320), nullable=False),
     Column("created_at", DateTime(timezone=True), nullable=False),
     UniqueConstraint("citation_id", "revision"),
+)
+
+review_denial = Table(
+    "review_denial",
+    metadata,
+    Column("revision", Integer, primary_key=True, autoincrement=False),
+    Column("event_id", String(36), nullable=False, unique=True),
+    Column("kind", String(50), nullable=False),
+    Column("subject", String(64), nullable=False),
+    Column("at", DateTime(timezone=True), nullable=False),
+    Column("sequence", Integer, unique=True),
+    Column("chain", String(64)),
+)
+
+publication_fence = Table(
+    "publication_fence",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("at", DateTime(timezone=True), nullable=False),
+    Column("incident", String(200), nullable=False),
+    Column("released_at", DateTime(timezone=True)),
 )
 
 audit = Table(
@@ -423,6 +502,8 @@ publication_status = Table(
     # edit waits, what is public stays only if no revocation is later than this (operations.publish,
     # settle_edits). Null where a run has not found it public under an approval.
     Column("approved_at", DateTime(timezone=True)),
+    # Separate proof for the catalogue and each version actually served. NULL denotes legacy rows.
+    Column("publication_evidence", JSON),
 )
 PUBLISHER = "review_publisher"
 PUBLISHER_READS = (
@@ -431,10 +512,46 @@ PUBLISHER_READS = (
     "detail_revision",
     "component_detail_revision",
     "approval",
+    "structure_revision",
+    "publication_fence",
     "work_status_revision",  # the checked legal status, published apart from the approval (Phase 2A)
     "legal_event_revision",  # reviewed legal events and changes, published every run (Phase 2B)
 )
 PUBLISHER_WRITES = ("publication_run", "publication_status")
+
+
+def session_authorized(db, who, role):
+    """Hold the authority and session stable for a protected review transaction."""
+    account = (
+        db.execute(select(operator).where(operator.c.email == who["email"]).with_for_update(read=True))
+        .mappings()
+        .first()
+    )
+    if not account or not account["active"] or role not in account["roles"].split(","):
+        return False
+    if any(bool(who["operator"].get(k)) != bool(account[k]) for k in ("agent", "may_change_approved")):
+        return False
+    row = db.execute(
+        select(session)
+        .where(
+            session.c.token_hash == who["token_hash"],
+            session.c.email == who["email"],
+            session.c.ended_at.is_(None),
+        )
+        .with_for_update(read=True)
+    ).first()
+    if not row:
+        return False
+    idle, age = session_limits(dict(account) | {"roles": set(account["roles"].split(","))})
+    current = now()
+    return current - _aware(row.last_seen) <= idle and current - _aware(row.created_at) <= age
+
+
+def lock_review(db, act_id):
+    if db.dialect.name == "postgresql":
+        db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:doc, 1843))"), {"doc": act_id})
+    elif db.dialect.name == "sqlite":
+        db.exec_driver_sql("BEGIN IMMEDIATE")
 
 
 class Conflict(Exception):
@@ -479,6 +596,11 @@ def unit_word_count(units: list[dict]) -> int:
         else:
             count += len(str(unit.get("text") or "").split())
     return count
+
+
+def command_current(issued_at: datetime) -> bool:
+    """SQLite returns a naive UTC time. PostgreSQL may return a local offset."""
+    return timedelta(0) <= now() - _aware(issued_at) < timedelta(days=1)
 
 
 def _aware(value: datetime) -> datetime:
@@ -595,11 +717,15 @@ def _upgrade(engine: Engine) -> None:
     a transaction and waits five seconds for its lock at most: a start that cannot get it fails, and is
     tried again, rather than hold the others up."""
     added = {
-        "publication_status": {"approved_at": "TIMESTAMP WITH TIME ZONE"},
+        "structure_revision": {"evidence": "JSON"},
+        "publication_status": {"approved_at": "TIMESTAMP WITH TIME ZONE", "publication_evidence": "JSON"},
         "approval": {
             "details_sha256": "VARCHAR(64)",
             "text_sha256": "VARCHAR(64)",
             "structure_sha256": "VARCHAR(64)",
+            "structure_revision": "INTEGER",
+            "command_id": "VARCHAR(64)",
+            "reading_choice": "JSON",
             "serialization_profile": "VARCHAR(60)",
             "structure_rules": "VARCHAR(60)",
             "routing": "JSON",
@@ -715,6 +841,36 @@ class Store:
 
     # --- operators and audit -----------------------------------------------------------------
 
+    def restrict_after_restore(self, *, incident: str) -> None:
+        """Offline recovery only. Never trust operators or factors from the restored snapshot."""
+        if not incident.strip() or len(incident) > 200:
+            raise ValueError("A bounded incident reference is required")
+        at = now()
+        with self.engine.begin() as db:
+            db.execute(operator.update().values(active=False))
+            db.execute(
+                session.update()
+                .where(session.c.ended_at.is_(None))
+                .values(
+                    ended_at=at, challenge=None, challenge_at=None, challenge_purpose=None, passkey_at=None
+                )
+            )
+            db.execute(passkey.update().where(passkey.c.revoked_at.is_(None)).values(revoked_at=at))
+            db.execute(enrolment.update().where(enrolment.c.used_at.is_(None)).values(used_at=at))
+            for table in (work_claim, auth_flow, structure_command):
+                db.execute(table.delete())
+            db.execute(publication_fence.insert().values(at=at, incident=incident.strip()))
+            self._audit(db, "restore", "restore_restricted", detail={"incident": incident.strip()})
+
+    def publication_fenced(self):
+        with self.engine.connect() as db:
+            return (
+                db.scalar(
+                    select(publication_fence.c.id).where(publication_fence.c.released_at.is_(None)).limit(1)
+                )
+                is not None
+            )
+
     def add_operator(
         self,
         email: str,
@@ -760,6 +916,9 @@ class Store:
                     or bool(existing.agent) != new_agent
                     or bool(existing.may_change_approved) != new_may_change
                 ):
+                    from workbench.restrictions import queue
+
+                    queue(db, "operator_changed")
                     db.execute(
                         update(session)
                         .where(session.c.email == email, session.c.ended_at.is_(None))
@@ -850,6 +1009,10 @@ class Store:
         }
 
     def _audit(self, db, actor: str, action: str, act_id=None, page=None, detail=None) -> None:
+        from workbench.restrictions import ACCESS, queue
+
+        if action in ACCESS:
+            queue(db, action)
         db.execute(
             insert(audit).values(
                 at=now(), actor=actor, action=action, act_id=act_id, page=page, detail=detail or {}
@@ -1722,6 +1885,22 @@ class Store:
 
     # --- approvals -----------------------------------------------------------------------------
 
+    def structures_for(self, ids):
+        t = structure_revision
+        latest = (
+            select(t.c.act_id, func.max(t.c.revision).label("last"))
+            .where(t.c.act_id.in_(ids))
+            .group_by(t.c.act_id)
+            .subquery()
+        )
+        with self.engine.connect() as db:
+            return {
+                r["act_id"]: dict(r)
+                for r in db.execute(
+                    select(t).join(latest, (latest.c.act_id == t.c.act_id) & (latest.c.last == t.c.revision))
+                ).mappings()
+            }
+
     def approvals(self, act_id: str) -> list[dict]:
         query = select(approval).where(approval.c.act_id == act_id).order_by(approval.c.revision.desc())
         with self.engine.connect() as db:
@@ -1750,8 +1929,80 @@ class Store:
                     out[row.act_id] = [dict(row._mapping)]
         return out
 
-    def record_approval(self, act_id: str, expected: int, author: str, **values) -> int:
+    def prepare_signature(self, act_id, author, payload):
+        key = secrets.token_hex(24)
         with self.engine.begin() as db:
+            db.execute(
+                structure_command.delete().where(structure_command.c.issued_at <= now() - timedelta(days=1))
+            )
+            db.execute(
+                insert(structure_command).values(
+                    id=key, author=author, act_id=act_id, issued_at=now(), digest=payload
+                )
+            )
+        return key
+
+    def signature_receipt(self, act_id, author, key, payload, db=None):
+        if db is None:
+            with self.engine.begin() as tx:
+                lock_review(tx, act_id)
+                return self.signature_receipt(act_id, author, key, payload, tx)
+        t = structure_command
+        issued = db.execute(
+            select(t).where(t.c.act_id == act_id, t.c.author == author, t.c.id == key)
+        ).first()
+        if not issued or not command_current(issued.issued_at):
+            raise Conflict("Expired comparison. Review the document again.")
+        if issued.digest != payload:
+            raise Conflict("The proposed decision changed. Compare again.")
+        return db.scalar(
+            select(approval.c.revision).where(
+                approval.c.act_id == act_id, approval.c.author == author, approval.c.command_id == key
+            )
+        )
+
+    def record_approval(
+        self,
+        act_id: str,
+        expected: int,
+        author: str,
+        *,
+        command_id=None,
+        command_digest=None,
+        compare=None,
+        signing_session=None,
+        work_key=None,
+        **values,
+    ) -> int:
+        with self.engine.begin() as db:
+            if work_key and db.dialect.name == "postgresql":
+                db.execute(
+                    text("SELECT pg_advisory_xact_lock(hashtextextended(:work, 1844))"), {"work": work_key}
+                )
+            lock_review(db, act_id)
+            if signing_session is not None and (
+                author != signing_session["email"] or not session_authorized(db, signing_session, "approver")
+            ):
+                raise Conflict("Your signing authority has changed. Sign in again.")
+            if command_id:
+                if self.signature_receipt(act_id, author, command_id, command_digest, db):
+                    raise Conflict("Already recorded. Retry to refresh the current state.")
+                if compare and not compare():
+                    raise Conflict("Document or eligibility changed. Compare again.")
+                values["command_id"] = command_id
+            if values["decision"] == "approved":
+                if structure_tasks(db, act_id):
+                    raise Conflict("Resolve the outstanding structure review tasks before approval.")
+                revision = (
+                    db.scalar(
+                        select(func.max(structure_revision.c.revision)).where(
+                            structure_revision.c.act_id == act_id
+                        )
+                    )
+                    or 0
+                )
+                if (values.get("structure_revision") or 0) != revision:
+                    raise Conflict("Structure changed. Refresh the comparison.")
             current = (
                 db.execute(select(func.max(approval.c.revision)).where(approval.c.act_id == act_id)).scalar()
                 or 0
@@ -1763,6 +2014,10 @@ class Store:
                     act_id=act_id, revision=expected + 1, author=author, created_at=now(), **values
                 )
             )
+            if values["decision"] == "revoked":
+                from workbench.restrictions import queue
+
+                queue(db, "approval_revoked", act_id, expected + 1)
             self._audit(
                 db,
                 author,

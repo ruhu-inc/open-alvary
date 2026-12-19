@@ -25,6 +25,21 @@ def main(argv=None) -> int:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     sub = parser.add_subparsers(dest="action", required=True)
+    delivery = sub.add_parser(
+        "review-denials", help="Verify or dispatch restrictions to the dedicated workbench journal."
+    )
+    delivery.add_argument("command", choices=("verify", "dispatch"))
+    delivery.add_argument("--workbench", required=True)
+    delivery.add_argument("--journal", required=True)
+    reset = sub.add_parser(
+        "restrict-restored-copy", help="Offline only. Retire all restored access before re-enrolment."
+    )
+    reset.add_argument("--incident", required=True)
+    reset.add_argument(
+        "--offline-database",
+        required=True,
+        help="Exact database name or SQLite path of the isolated restored copy",
+    )
     add = sub.add_parser("add")
     add.add_argument("email")
     add.add_argument("--name", required=True)
@@ -151,7 +166,49 @@ def main(argv=None) -> int:
 
         return structure_check.main(None, args)  # files only: no database
     settings.load()
-    store = Store(engine_from_environment())
+    if args.action == "review-denials":
+        import json
+        import os
+
+        from sqlalchemy import create_engine, text
+        from sqlalchemy.pool import NullPool
+
+        from operations.journal_postgres import PostgresJournal
+        from workbench.restrictions import reconcile
+
+        if args.workbench == args.journal:
+            parser.error("Configure a dedicated review journal database")
+        try:
+            from contextlib import ExitStack
+
+            # Never bootstrap schemas or refresh grants as a side effect of checking.
+            with ExitStack() as cleanup:
+                engine = create_engine(os.environ["ALVARY_REVIEW_DATABASE_URL"], poolclass=NullPool)
+                cleanup.callback(engine.dispose)
+                journal = create_engine(os.environ["ALVARY_REVIEW_JOURNAL_DATABASE_URL"], poolclass=NullPool)
+                cleanup.callback(journal.dispose)
+                for service, expected in ((engine, args.workbench), (journal, args.journal)):
+                    with service.connect() as db:
+                        if (
+                            db.dialect.name != "postgresql"
+                            or db.scalar(text("SELECT current_database()")) != expected
+                        ):
+                            parser.error("Wrong review or journal database")
+                result = reconcile(engine, PostgresJournal(journal), deliver=args.command == "dispatch")
+        except Exception:
+            parser.error("Review denials could not be verified. Keep recovery restrictions in place.")
+        print(json.dumps(result))
+        return 1 if result["pending"] or result["uncovered_revocations"] else 0
+    engine = engine_from_environment()
+    if args.action == "restrict-restored-copy":
+        if not args.offline_database or args.offline_database != engine.url.database:
+            parser.error("The named offline copy does not match the configured workbench database.")
+        if not args.incident.strip() or len(args.incident) > 200:
+            parser.error("Give a bounded incident reference.")
+        Store(engine).restrict_after_restore(incident=args.incident)
+        print("Restored access restricted. Keep offline until operator authority has been verified.")
+        return 0
+    store = Store(engine)
     if args.action == "add":
         store.add_operator(
             args.email,

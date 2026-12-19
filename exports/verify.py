@@ -15,6 +15,7 @@ from pathlib import Path
 from api.repositories import LegacyRepository
 from api.store import Store, check_legacy_authority
 from exports import integrity
+from rights.lineage import restrictions
 from rights.policy import decide, told_rights
 from schema.models import Corpus, RightsRecord, Source
 
@@ -127,17 +128,22 @@ def _still_public(directory: Path, repository: LegacyRepository) -> bool:
             released = RightsRecord.model_validate(row).model_dump(mode="json", exclude={"privacy_status"})
             if released != told_rights(RightsRecord.model_validate(current)):
                 return False
-    claims = ((row["id"], row["content_hash"]) for row in _rows(directory, "versions"))
+    lineage = restrictions()
+    claims = (
+        (row["id"], row["content_hash"], row.get("prior_version_id")) for row in _rows(directory, "versions")
+    )
     for batch in batched(claims, BATCH):
-        gates = repository.gates_of_versions([version_id for version_id, _ in batch])
+        gates = repository.gates_of_versions([version_id for version_id, _, _ in batch])
         rights = repository.public_rights({gate.source_id for gate in gates.values()})
-        for version_id, content_hash in batch:
+        for version_id, content_hash, parent in batch:
+            if parent and not lineage.reference(parent):
+                return False
             gate = gates.get(version_id)
             if gate is None or gate.content_hash != content_hash or gate.source_id not in rights:
                 return False
             if not decide(RightsRecord.model_validate(rights[gate.source_id]), gate).full_text:
                 return False
-    return True
+    return lineage == restrictions()
 
 
 def release_available(directory: Path, current: Store) -> bool:

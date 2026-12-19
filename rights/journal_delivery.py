@@ -52,7 +52,7 @@ def dispatch(conn: Connection, ns: PolicyNamespace, journal, limit: int = 100) -
     rows = conn.execute(
         text(f"""
         SELECT event_id,kind,affected,revision,revision_domain,occurred_at,erasure
-        FROM {table} WHERE durability='pending' ORDER BY revision LIMIT :limit
+        FROM {table} WHERE durability='pending' ORDER BY revision,revision_domain LIMIT :limit
         """),
         {"limit": limit},
     ).all()

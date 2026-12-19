@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Open Alvary · Dated research exercise</title>
+<style>
+body{max-width:45rem;margin:clamp(1rem,6vw,6rem) auto;padding:0 1rem;color:#162f3a;background:#fafaf7;font:1rem/1.55 system-ui}
+h1,h2,blockquote{font-family:Georgia,serif;font-weight:normal}h1{font-size:2.2rem}header{color:#265750}
+fieldset{border:0;padding:0;display:flex;flex-wrap:wrap;gap:1rem}label{display:grid;gap:.3rem}
+select,button,a{font:inherit;color:#074d53;padding:.65rem .8rem}select,button{border:1px solid #779090;border-radius:.3rem;background:white}button{cursor:pointer}button:disabled{opacity:.6}#copy{background:#13514d;color:white}
+article{padding:.5rem 1rem 1rem;background:white;border:1px solid #d9e0db;border-top:3px solid #397468}
+blockquote{font-size:1.55rem;white-space:pre-wrap;margin:1.5rem 0}#limitations{border-left:3px solid #b56a15;padding-left:1rem}
+nav{display:flex;gap:.5rem;flex-wrap:wrap;margin-top:1rem}a{display:inline-block;text-underline-offset:.22rem}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}
+:focus-visible{outline:3px solid #ab5200;outline-offset:.2rem}#message{min-height:1.6rem}
+@media print{fieldset,nav,details,#message{display:none}article[hidden]{display:none}}
+</style>
+<header>Open Alvary · Fictional example for local review <a href="/exercise">Check a section boundary</a></header>
+<main>
+<h1>Which text can I quote?</h1>
+<fieldset><legend>Find a provision</legend>
+<label>Document<select id="document">
+<option value="dated">Permit Act</option><option value="pilot">Amending Act</option>
+<option value="translation">Translation of amendment A</option><option value="annex">Annex</option>
+</select></label>
+<label>Language<select id="language"><option value="en">English</option><option value="fr">Français</option></select></label>
+<label>Requested date<select id="day"></select></label>
+<label>Provision<select id="section"></select></label>
+</fieldset>
+<p role="status" id="message" aria-live="polite"></p>
+<article hidden>
+<h2 id="heading" tabindex="-1"></h2>
+<p id="dates"></p>
+<blockquote id="words"></blockquote>
+<div id="limitations"></div>
+<nav aria-label="Use this source"><button id="copy">Copy quotation</button><a id="link">Open pinned provision</a>
+<button id="print">Print</button><button id="share">Share</button></nav>
+<details><summary>Review what will be copied</summary><pre id="preview" tabindex="0"></pre></details>
+</article>
+</main>
+<script>
+const el=id=>document.getElementById(id), article=document.querySelector('article');
+let revision=0, current;
+const initial=new URLSearchParams(location.search);
+function options(id,values,key) {
+  el(id).replaceChildren(...values.map(v=>new Option(v,v)));
+  if(values.includes(key)) el(id).value=key;
+}
+function configure(start=false) {
+  const doc=el('document').value, pilot=['pilot','annex'].includes(doc);
+  options('day',pilot?['2099-06-30','2099-07-01']:['2025-06-30','2025-08-01','2025-11-01'],
+    start?initial.get('day')||'2025-08-01':doc==='translation'?'2025-11-01':null);
+  options('section',doc==='annex'?['1']:doc==='pilot'?['3','2']:['3'],start?initial.get('section'):null);
+}
+function clear(message) {
+  article.hidden=true;
+  for(const id of ['heading','dates','words','limitations','preview']) el(id).textContent='';
+  el('link').removeAttribute('href');
+  current=null;
+  el('message').textContent=message;
+}
+async function post(url,q) {
+  const response=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(q)});
+  if(!response.ok) throw Error('This reference is unavailable. Check the date, language and source.');
+  return response.json();
+}
+async function show(start=false){
+  const ticket=++revision;
+  clear('Checking the source…');
+  const q={document:el('document').value,language:el('language').value,day:el('day').value,section:Number(el('section').value)};
+  if(start&&initial.has('pin'))q.pin=initial.get('pin');
+  try{
+    const value=await post('/read',q);
+    if(ticket!==revision)return;
+    current={value,q:{...q,pin:value.pin}};
+    el('heading').textContent=value.label+' · '+value.edition;
+    el('dates').textContent='Requested '+value.requested+' · Reviewed through '+value.cutoff+' · '+value.language;
+    el('words').textContent=value.text;
+    el('words').lang=value.language;
+    el('limitations').textContent=value.warnings.join(' ');
+    el('link').href=value.link;
+    el('preview').textContent=value.copy;
+    article.hidden=false;
+    el('message').textContent='Source loaded. '+value.warnings.join(' ');
+    history.replaceState(null,'',value.link);
+    if(start&&q.pin)el('heading').focus();
+  }catch(e){if(ticket===revision)clear(e.message)}
+}
+for(const select of document.querySelectorAll('select'))select.onchange=()=>{
+  if(select.id==='document')configure();
+  show();
+};
+for(const action of ['copy','print','share'])el(action).onclick=async()=>{
+  const ticket=revision;
+  if(!current)return;
+  const {value,q}=current;
+  let checked;
+  try{
+    checked=await post('/copy?comparison='+value.comparison,q);
+    if(ticket!==revision)return;
+    if(checked.copy!==value.copy)throw Error();
+  }catch(e){if(ticket===revision)clear('The source changed. Refresh before copying.');return}
+  try{
+    if(action==='copy')await navigator.clipboard.writeText(checked.copy);
+    if(action==='share')await navigator.share({text:checked.copy});
+    if(action==='print')window.print();
+    if(ticket===revision&&action==='copy')el('message').textContent='Quotation and qualifications copied.';
+  }catch(e){
+    if(ticket!==revision)return;
+    document.querySelector('details').open=true;
+    el('preview').focus();
+    el('message').textContent='Select the complete quotation and qualifications below.';
+  }
+};
+el('share').hidden=!navigator.share;
+for(const id of ['document','language'])if(initial.has(id))el(id).value=initial.get(id);
+configure(true);show(true);
+</script>
+</html>

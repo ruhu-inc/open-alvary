@@ -1,6 +1,5 @@
 """Legal-status plan, Phase 2B (sections 4.2, 4.5, 9.2–9.4): an assistant reading an amended part through
-the API or MCP is told its words may not be current, the same way on every surface, while the part stays in
-force; a text recorded as including the change is not qualified; a historical read is told of a later
+the API or MCP is told about a relevant change independently of the part's status; a text recorded as including the change is not qualified; a historical read is told of a later
 change the text includes; an insertion qualifies its neighbour; the record says what was changed before any
 part is read."""
 
@@ -149,7 +148,8 @@ def test_every_change_is_listed_newest_first_with_each_text(store, tmp_path):
     assert client.get(f"/sources/{WORK}/legal-changes", params={"cursor": "nonsense"}).status_code == 400
 
 
-def test_a_claim_quoting_substituted_words_gets_an_oa_receipt_2(store):
+@pytest.mark.parametrize("effect", ["substituted", "inserted"])
+def test_a_claim_quoting_a_qualified_passage_gets_an_oa_receipt_2(store, effect):
     """9.5: Law check never certifies words a later law substituted as the law's words now."""
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric import ec
@@ -161,7 +161,8 @@ def test_a_claim_quoting_substituted_words_gets_an_oa_receipt_2(store):
 
     _, version, nodes = publish_act(store, UNITS, effective_from=date(2023, 6, 12))
     commenced(store)
-    record(store, change("substituted", in_texts={version.content_hash: "no"}))
+    scope = {"locators": (), "inserted": ["s. 2A"], "insert_after": "sec_2"} if effect == "inserted" else {}
+    record(store, change(effect, in_texts={version.content_hash: "no"}, **scope))
     pem = ec.generate_private_key(ec.SECP256R1()).private_bytes(
         serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
     )
@@ -181,8 +182,14 @@ def test_a_claim_quoting_substituted_words_gets_an_oa_receipt_2(store):
         )
     receipt = changed["receipt"]
     assert receipt["schema_version"] == "oa-receipt-2" and receipt["status"] == "matches_as_published"
-    assert receipt["findings"]["qualifications"][0]["statement"] == SENTENCE
-    assert SENTENCE in receipt["statement"] and "as published" in receipt["statement"]
+    qualification = receipt["findings"]["qualifications"][0]["statement"]
+    if effect == "inserted":
+        assert qualification.startswith("S. 2A was inserted after s. 2")
+        assert receipt["findings"]["quote"] == "exact"
+        assert "changed the words" not in receipt["statement"]
+    else:
+        assert qualification == SENTENCE
+    assert qualification in receipt["statement"] and "as published" in receipt["statement"]
     assert (
         unchanged["receipt"]["schema_version"] == "oa-receipt-1"
         and unchanged["receipt"]["status"] == "matches"
@@ -199,3 +206,142 @@ def test_the_raw_text_and_structure_say_how_many_changes_they_do_not_include(sto
            change("repealed", locators=("sec_3",), in_texts={version.content_hash: "yes"}))  # fmt: skip
     assert client.get(f"/versions/{version.id}/text").headers["X-Unapplied-Changes"] == "1"
     assert client.get(f"/versions/{version.id}/structure").headers["X-Unapplied-Changes"] == "1"
+
+
+def test_dated_provision_reader_matches_api_and_never_falls_back(store, tmp_path, monkeypatch):
+    from api import site as site_module
+    from api.site import create_site_app
+
+    assert site_module.DATED_PASSAGES is False  # off until the dated-wording decision
+    _, version, nodes = publish_act(store, UNITS, effective_from=date(2023, 6, 12))
+    commenced(store)
+    record(store, change("substituted", in_texts={version.content_hash: "yes"}))
+    client = TestClient(create_v1_app(store, tmp_path, lambda: []))
+    site = TestClient(create_site_app(store, tmp_path))
+    p = f"/sources/{WORK}/passage"
+    q = {"anchor": nodes["sec_2"].id, "version": version.id, "as_of": "2023-12-01"}
+    original = client.get("/anchors/" + q["anchor"], params={"as_of": q["as_of"]})
+    assert original.is_success, original.text
+    view = original.json()
+    assert "after the date asked" in view["warnings"][0]
+    assert site.get(p, params=q).status_code == 400
+    assert "dated_passages" not in site.get(f"/sources/{WORK}/text").json()
+    from api.main import create_app
+
+    mcp = TestClient(create_app(store, tmp_path))
+    rpc = mcp.post(
+        "/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "method": "tools/call",
+            "id": 1,
+            "params": {"name": "get_anchor", "arguments": {"anchor_id": q["anchor"], "as_of": q["as_of"]}},
+        },
+    )
+    assert rpc.status_code == 200, rpc.text
+    import json
+
+    assert json.loads(rpc.json()["result"]["content"][0]["text"])["warnings"] == view["warnings"]
+    monkeypatch.setattr(site_module, "DATED_PASSAGES", True)
+    assert site.get(f"/sources/{WORK}/text").json()["dated_passages"] is True
+    got = site.get(p, params=q)
+    assert got.is_success, got.text
+    data = got.json()
+    for field in ("span_hash", "content_hash", "text", "citation", "official_url", "anchor_id", "version_id"):
+        assert data[field] == view[field]
+    assert view["warnings"][0] in data["warnings"]
+    assert site.get(p, params=q | {"version": "ver_other"}).status_code == 404
+    assert site.get(p, params=q | {"as_of": "2024-02-30"}).status_code == 400
+    assert site.get(p + "?version=other", params=list(q.items()) + [("version", "other")]).status_code == 400
+
+
+@pytest.mark.parametrize("language", ["en", "fr"])
+def test_history_source_pins_agree_across_all_three_dates(store, tmp_path, language, monkeypatch):
+    """An explicit original pin never follows a later translation or a renumbering."""
+    import json
+
+    from api import site as site_module
+    from api.main import create_app
+    from api.site import create_site_app
+
+    monkeypatch.setattr(site_module, "DATED_PASSAGES", True)
+    from demo.quality.reader import ORIGINAL
+
+    words = ORIGINAL[language]
+    _, edition, nodes = publish_act(
+        store,
+        [*UNITS[:4], {"kind": "paragraph", "text": words}],
+        language=language,
+        effective_from=date(2025, 1, 1),
+    )
+    record(
+        store,
+        change(
+            "substituted",
+            locators=("sec_3",),
+            date_from="2025-07-01",
+            in_texts={edition.content_hash: "no"},
+            asserting_citation="Amendment A",
+        ),
+    )
+    client = TestClient(create_v1_app(store, tmp_path, lambda: []))
+    site = TestClient(create_site_app(store, tmp_path))
+    mcp = TestClient(create_app(store, tmp_path))
+    anchor = nodes["sec_3"].id
+    for day, affected in [("2025-06-30", False), ("2025-08-01", True), ("2025-11-01", True)]:
+        query = {"as_of": day}
+        rest = client.get("/anchors/" + anchor, params=query)
+        assert rest.is_success, rest.text
+        view = rest.json()
+        response = site.get(
+            f"/sources/{WORK}/passage", params=query | {"anchor": anchor, "version": edition.id}
+        )
+        assert response.is_success, response.text
+        page = response.json()
+        rpc = mcp.post(
+            "/mcp",
+            json={
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {"name": "get_anchor", "arguments": query | {"anchor_id": anchor}},
+            },
+        )
+        machine = json.loads(rpc.json()["result"]["content"][0]["text"])
+        for field in (
+            "span_hash",
+            "content_hash",
+            "text",
+            "start_byte",
+            "end_byte",
+            "version_id",
+            "anchor_id",
+            "citation",
+        ):
+            assert page[field] == view[field] == machine[field]
+        assert page["text"].strip() == words
+        assert page["version_id"] == edition.id and page["as_of"] == day
+        assert machine.get("warnings") == view.get("warnings")
+        # A reviewed future change is disclosed separately, never applied to the source words.
+        [entry] = view["unapplied_changes"]
+        assert entry["timing"] == ("in_effect" if affected else "prospective")
+        assert entry["in_this_text"] == "no"
+        assert ("after the date asked" in entry["statement"]) == (not affected)
+        assert entry["statement"] in page["warnings"] and "Amendment A" in entry["statement"]
+        assert all(w in page["warnings"] for w in view.get("warnings", []))
+
+
+def test_the_record_page_route_takes_no_date_while_the_date_field_is_off(store, tmp_path, monkeypatch):
+    from api.site import create_site_app
+
+    _, version, nodes = publish_act(store, UNITS, effective_from=date(2023, 6, 12))
+    site = TestClient(create_site_app(store, tmp_path))
+    query = {"anchor": nodes["sec_2"].id, "version": version.id}
+    plain = site.get(f"/sources/{WORK}/passage", params=query)
+    assert plain.is_success and plain.json()["as_of"] is None
+    for day in ("2023-12-01", "1900-01-01", "9999-12-31"):
+        assert site.get(f"/sources/{WORK}/passage", params=query | {"as_of": day}).status_code == 400
+    monkeypatch.setattr("api.site.QUOTE_PROVISIONS", False)
+    assert site.get(f"/sources/{WORK}/passage", params=query).status_code == 404
+    ordinary = site.get(f"/sources/{WORK}/text")
+    assert ordinary.is_success and ordinary.json()["quote_provisions"] is False

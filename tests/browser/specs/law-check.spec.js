@@ -44,6 +44,11 @@ async function checkQuote(page, quote, citation = CITATION) {
 
 /** Save a key for the scripted stand-in through the runtime's own key store, then open Ask AI. */
 async function useScriptedProvider(page) {
+  // Offer both jurisdictions so a stand-in's cross-country result still
+  // exercises the receipt warning after jurisdiction preflight.
+  await page.route("**/site/v1/stats",route=>route.fulfill({json:{catalogue:{
+    verified_texts:2, jurisdictions:[{id:"ng",name:"Nigeria",count:1},{id:"gh",name:"Ghana",count:1}],
+  }}}));
   await page.goto("/agents/");
   await page.evaluate(async () => {
     const byok = await import("/agents/runtime/byok.js");
@@ -516,7 +521,7 @@ test.describe("choosing an AI provider and model", () => {
 test.describe("asking the AI, on the challenge runtime with a scripted model", () => {
   test("the agents check the quote, the card comes first, then the answer and the count @smoke", async ({ page }) => {
     await useScriptedProvider(page);
-    await ask(page, "What does section 1(1) of the Freedom of Information Act 2011 say?");
+    await ask(page, "In Nigeria, what does section 1(1) of the Freedom of Information Act 2011 say?");
 
     const answer = page.locator(".lc-msg-ai");
     await expect(answer).toHaveCount(1);
@@ -533,11 +538,10 @@ test.describe("asking the AI, on the challenge runtime with a scripted model", (
     expect(order).toEqual(["lc-msg-user", "lc-msg-result", "lc-msg-ai"]);
 
     await expect(answer.locator(".lc-ai-label")).toHaveText("AI's answer. Only quotes with a result card were checked.");
-    await expect(answer.locator(".lc-ai-text")).toContainText("Section 1(1) of the Freedom of Information Act 2011 says");
-    // What a model writes is text: its HTML is shown as written and its card block is not drawn.
-    await expect(answer.locator(".lc-ai-text")).toContainText("<b>This tag must show as text.</b>");
+    await expect(answer.locator(".lc-ai-text")).toContainText("Verified wording only");
+    await expect(answer.locator(".lc-ai-text")).toContainText("legal conclusion was withheld");
+    await expect(page.locator("body")).not.toContainText("This tag must show as text.");
     await expect(answer.locator(".lc-ai-text b")).toHaveCount(0);
-    // (The runtime's own trace, inside "Show the agents at work", may quote the raw reply as text.)
     await expect(page.locator("#thread-list").getByText("Checked: found")).toHaveCount(0);
     await expect(page.locator(".ns-presentation")).toHaveCount(0);
     await expect(answer.locator(".lc-ai-summary")).toHaveText(
@@ -560,7 +564,7 @@ test.describe("asking the AI, on the challenge runtime with a scripted model", (
 
   test("a quote the AI got wrong is shown as not found, and counted so", async ({ page }) => {
     await useScriptedProvider(page);
-    await ask(page, "What does section 1(1) say? [altered]");
+    await ask(page, "In Nigeria, what does section 1(1) say? [altered]");
     await expect(page.locator(".lc-msg-ai")).toHaveCount(1);
     await expect(bands(page).first()).toContainText("Quoted words not found");
     await expect(page.locator(".lc-ai-summary")).toHaveText(
@@ -580,6 +584,55 @@ test.describe("asking the AI, on the challenge runtime with a scripted model", (
     await page.reload();
     await expect(page.locator(".lc-ai-summary")).toContainText("No quote was found in the law of Ghana.");
     await expect(page.locator(".lc-ai-summary")).toHaveAttribute("data-tone", "amber");
+    expect(page.outside).toEqual([]);
+  });
+
+  test("an edited cached answer cannot borrow a genuine check", async ({page}) => {
+    await useScriptedProvider(page);
+    await ask(page, "In Ghana, who can ask a public body for information?");
+    await expect(page.locator(".lc-ai-summary")).toContainText("law of Nigeria");
+    await page.waitForFunction(()=>JSON.parse(sessionStorage.oa_law_check_thread_v2).some(i=>i.t==="ai" && i.digest));
+    await page.evaluate(()=>{
+      const items=JSON.parse(sessionStorage.oa_law_check_thread_v2);
+      items.find(i=>i.t==="ai").text="Unverified substitute";
+      sessionStorage.oa_law_check_thread_v2=JSON.stringify(items);
+    });
+    await page.reload();
+    await expect(page.locator(".lc-divider").last()).toContainText("sources could not be checked again");
+    await expect(page.locator(".lc-msg-ai")).toHaveCount(0);
+  });
+
+  test("a restored answer is withheld if the pinned source cannot be rechecked", async ({page}) => {
+    await useScriptedProvider(page);
+    await ask(page, "In Ghana, who can ask a public body for information?");
+    await expect(page.locator(".lc-ai-summary")).toContainText("law of Nigeria");
+    await page.route("**/agents/mcp",route=>{
+      const msg=route.request().postDataJSON();
+      if(msg?.params?.name!=="get_anchor")return route.fallback();
+      expect(Object.keys(msg.params.arguments)).toEqual(["anchor_id"]);
+      return route.fulfill({status:503,body:"{}"});
+    });
+    await page.reload();
+    await expect(page.locator(".lc-divider").last()).toContainText("sources could not be checked again");
+    await expect(page.locator(".lc-msg-ai")).toHaveCount(0);
+    await expect(bands(page)).toHaveCount(0);
+  });
+
+  test("an exact foreign quote remains found even when the receipt says it does not bind", async ({ page }) => {
+    await useScriptedProvider(page);
+    await ask(page, "In Ghana, who can ask for information? [comparative]");
+    const summary = page.locator(".lc-ai-summary");
+    await expect(bands(page).first()).toContainText("not binding in Ghana");
+    await expect(summary).toContainText("recorded as not binding");
+    await expect(page.locator(".lc-msg-ai .lc-quote-found")).toHaveCount(0);
+    await expect(summary).toContainText("1 quote checked, 1 found, 0 not found");
+    await expect(summary).toContainText("The quote found is from the law of Nigeria. No quote was found in the law of Ghana.");
+    await expect(summary).toHaveAttribute("data-tone", "amber");
+    await page.reload();
+    await expect(summary).toContainText("law of Nigeria");
+    await expect(summary).toContainText("recorded as not binding");
+    await expect(page.locator(".lc-msg-ai .lc-quote-found")).toHaveCount(0);
+    await expect(summary).toHaveAttribute("data-tone", "amber");
     expect(page.outside).toEqual([]);
   });
 
@@ -605,10 +658,25 @@ test.describe("asking the AI, on the challenge runtime with a scripted model", (
     await expect(page.locator(".lc-ai-summary")).not.toHaveAttribute("data-tone", "amber");
   });
 
-  test("a question about a place the page does not know still shows whose law was checked", async ({ page }) => {
+  test("unknown, ambiguous and unavailable scopes do not reach the own-key provider", async ({ page }) => {
     await useScriptedProvider(page);
-    await ask(page, "In Tamale, who can ask a public body for information?");
-    await expect(page.locator(".lc-ai-summary")).toContainText("The quote found is from the law of Nigeria.");
+    const calls=[];
+    page.on("request",req=>{
+      if (req.url().includes("/test-llm/") || (req.url().endsWith("/agents/mcp") &&
+          req.postDataJSON()?.method==="tools/call")) calls.push(req.url());
+    });
+    for(const place of ["Tamale","Accra","Nigera","Uganda","Ghana and Uganda"]){
+      const question="In "+place+", who can ask for information?";
+      await ask(page,question);
+      await expect(page.locator(".lc-msg-note").last()).toContainText(place.includes("Uganda")?"did not look":"Which jurisdiction");
+      await expect(messageBox(page)).toHaveValue(question);
+    }
+    const dated="In Nigeria, what was the law as of 1 August 2025?";
+    await ask(page,dated);
+    await expect(page.locator(".lc-msg-note").last()).toContainText("cannot verify the law on a requested date");
+    await expect(messageBox(page)).toHaveValue(dated);
+    expect(calls).toEqual([]);
+    await expect(page.locator(".lc-msg-ai,oa-receipt")).toHaveCount(0);
   });
 
   test("a quote that was not found is no proof of whose law was checked", async ({ page }) => {
@@ -622,7 +690,7 @@ test.describe("asking the AI, on the challenge runtime with a scripted model", (
 
   test("an answer with no check says so in red", async ({ page }) => {
     await useScriptedProvider(page);
-    await ask(page, "What does section 1(1) say? [plain]");
+    await ask(page, "In Nigeria, what does section 1(1) say? [plain]");
     const summary = page.locator(".lc-ai-summary");
     await expect(summary).toHaveText("Nothing in this answer was checked.");
     await expect(summary).toHaveAttribute("data-tone", "red");
@@ -643,18 +711,38 @@ test.describe("accessibility rules", () => {
   });
 
   test("a thread with a found card, a not-found card and the open composer has none", async ({ page, browserName }) => {
-    // In Playwright's Firefox the page crashes when the scanner runs on this screen inside this
-    // suite ("Page crashed"), though the same steps in a file of their own scan cleanly and every
-    // other Firefox test of this screen passes. Not understood yet. The scan runs in Chromium and
-    // WebKit, and Firefox still runs the scans of the first screen and of the key dialog.
-    test.fixme(browserName === "firefox", "The accessibility scanner crashes Playwright's Firefox on this screen.");
     await page.goto("/agents/");
     await page.getByRole("button", { name: "Try a true quote" }).click();
     await expect(bands(page).first()).toBeVisible();
     await checkQuote(page, ALTERED_QUOTE);
     await expect(bands(page)).toHaveCount(2);
     await messageBox(page).click();
-    expect(serious(await new AxeBuilder({ page }).analyze())).toEqual([]);
+    if (browserName === "firefox") {
+      // Firefox crashes inside axe's ARIA inspection on the running thread.
+      // Scan the rendered DOM without scripts. Check the live state on both sides.
+      const before = await bands(page).allTextContents();
+      const controls = () => page.locator("button:visible,input:visible,textarea:visible,select:visible")
+        .evaluateAll(items => items.map(el => [el.tagName, el.id, el.getAttribute("aria-label"), el.textContent]));
+      const visible = await controls();
+      // A light DOM clone alone would leave both result cards empty.
+      const shadows = await page.locator("oa-receipt").evaluateAll(cards =>
+        cards.map(card => card.shadowRoot.innerHTML));
+      const html = await page.evaluate(() => {
+        const copy = document.documentElement.cloneNode(true);
+        copy.querySelectorAll("script").forEach(el => el.remove());
+        return "<!doctype html>" + copy.outerHTML;
+      });
+      await page.setContent(html);
+      await page.locator("oa-receipt").evaluateAll((cards, views) => {
+        cards.forEach((card, i) => { card.shadowRoot.innerHTML = views[i]; });
+      }, shadows);
+      await messageBox(page).focus();
+      await expect(messageBox(page)).toBeFocused();
+      expect(await bands(page).allTextContents()).toEqual(before);
+      expect(await controls()).toEqual(visible);
+    }
+    expect(serious(await new AxeBuilder({page}).analyze())).toEqual([]);
+    expect(page.outside).toEqual([]);
   });
 
   test("the key dialog has none", async ({ page }) => {
@@ -780,15 +868,15 @@ test.describe("what a person testing the page found (2026-11-28)", () => {
 
   test("each quoted passage of an answer says whether Open Alvary found it", async ({ page }) => {
     await useScriptedProvider(page);
-    await ask(page, "What does section 1(1) of the Freedom of Information Act 2011 say?");
+    await ask(page, "In Nigeria, what does section 1(1) of the Freedom of Information Act 2011 say?");
     await expect(page.locator(".lc-msg-ai")).toHaveCount(1);
     await expect(page.locator(".lc-msg-ai .lc-quote-found")).toContainText("Open Alvary found these words");
 
-    await ask(page, "What does section 1(1) say? [altered]");
+    await ask(page, "In Nigeria, what does section 1(1) say? [altered]");
     await expect(page.locator(".lc-msg-ai")).toHaveCount(2);
     await expect(page.locator(".lc-msg-ai").nth(1).locator(".lc-quote-missing")).toContainText("did not find these words");
 
-    await ask(page, "What does section 1(1) say? [plain]");
+    await ask(page, "In Nigeria, what does section 1(1) say? [plain]");
     await expect(page.locator(".lc-msg-ai")).toHaveCount(3);
     await expect(page.locator(".lc-msg-ai").nth(2).locator(".lc-quote-unchecked")).toContainText("did not check these words");
 
@@ -814,29 +902,29 @@ test.describe("when the AI provider has a bad moment (2026-11-28)", () => {
 
   test("a busy provider is named as busy, in plain words, with its own message and no JSON", async ({ page }) => {
     await useScriptedProvider(page);
-    await ask(page, "What does section 1(1) say? [busy]");
+    await ask(page, "In Nigeria, what does section 1(1) say? [busy]");
     await expect(notice(page)).toContainText("Your AI provider is busy and could not answer just now.");
     await expect(notice(page)).toContainText("The model is overloaded. Please try again later.");
     await expect(notice(page)).not.toContainText("{");
     await expect(notice(page)).not.toContainText("Check the key");
-    await expect(messageBox(page)).toHaveValue("What does section 1(1) say? [busy]");
+    await expect(messageBox(page)).toHaveValue("In Nigeria, what does section 1(1) say? [busy]");
   });
 
   test("a key over its limit is told how long to wait", async ({ page }) => {
     await useScriptedProvider(page);
-    await ask(page, "What does section 1(1) say? [quota]");
+    await ask(page, "In Nigeria, what does section 1(1) say? [quota]");
     await expect(notice(page)).toContainText("Your AI key has reached its provider's limit for now. Wait about 31 seconds");
   });
 
   test("Stop ends an answer at once and puts the question back", async ({ page }) => {
     await useScriptedProvider(page);
-    await ask(page, "What does section 1(1) say? [slow]");
+    await ask(page, "In Nigeria, what does section 1(1) say? [slow]");
     await expect(send(page)).toHaveText("Stop");
     await expect(send(page)).not.toHaveAttribute("aria-disabled", "true");
     await send(page).click();
     await expect(notice(page)).toHaveText(/Stopped\. Your question is back in the box\./);
     await expect(send(page)).toHaveText("Send");
-    await expect(messageBox(page)).toHaveValue("What does section 1(1) say? [slow]");
+    await expect(messageBox(page)).toHaveValue("In Nigeria, what does section 1(1) say? [slow]");
     await expect(page.locator(".lc-msg-status")).toHaveCount(0);
   });
 
@@ -845,14 +933,14 @@ test.describe("when the AI provider has a bad moment (2026-11-28)", () => {
     await page.evaluate(() => {
       globalThis.lawCheckTurnLimitMs = 1500;
     });
-    await ask(page, "What does section 1(1) say? [slow]");
+    await ask(page, "In Nigeria, what does section 1(1) say? [slow]");
     await expect(notice(page)).toContainText("took longer than 2 seconds, so the question was stopped");
     await expect(send(page)).toHaveText("Send");
   });
 
   test("a quote in the question is checked too, on the section the AI found", async ({ page }) => {
     await useScriptedProvider(page);
-    await ask(page, `Is this what section 1(1) says? "${ALTERED_QUOTE}"`);
+    await ask(page, `In Nigeria, is this what section 1(1) says? "${ALTERED_QUOTE}"`);
     await expect(page.locator(".lc-msg-ai")).toHaveCount(1);
     await expect(bands(page)).toHaveCount(2);
     await expect(page.locator(".lc-msg-caption").nth(1)).toHaveText("Your quote, checked by Open Alvary on the section the AI found");

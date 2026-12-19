@@ -55,12 +55,13 @@ def test_the_search_path_bundle_covers_what_a_login_can_run_and_changes_only_the
     manifest = json.loads((folder / "manifest.json").read_text())
     pinned = {entry["signature"] for entry in manifest["functions"]}
     # A function a login can run that came after the bundle is created with the same path from the start.
-    for later in ("v0058", "v0060", "v0066"):
+    for later in ("v0058", "v0060", "v0066", "v0069"):
         added = json.loads((ROOT / "rights/sql" / later / "manifest.json").read_text())
         ddl = (ROOT / "rights/sql" / later / added["ddl"]).read_text()
         for entry in added["new_functions"]:
             assert "SECURITY DEFINER SET search_path TO 'pg_catalog', 'pg_temp'" in ddl, entry["signature"]
-            pinned.add(entry["signature"])
+            if entry["signature"] != "bind_first_account()":  # trigger only, never login-callable
+                pinned.add(entry["signature"])
     runs_as_owner = {
         function.split(".", 1)[1]
         for login in logins.LOGINS.values()

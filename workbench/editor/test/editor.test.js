@@ -948,3 +948,25 @@ test("table commands on a selection from a paragraph into a table do nothing rat
     assert.doesNotThrow(() => apply(state, commands[name]), name);
   }
 });
+
+test("a correction preserves the moved margin note on save, reopen and preview conversion", () => {
+  const units = [
+    { kind: "paragraph", text: "Opening words." },
+    { kind: "paragraph", text: "The rules apply." },
+  ];
+  let state = stateOf(units);
+  state = select(state, inWords(state.doc, 0));
+  state = press(state, "Mod-Alt-n");
+  state = state.apply(state.tr.insertText("Application."));
+  state = press(state, "Alt-Shift-ArrowDown");
+  state = press(state, "Alt-Shift-ArrowUp");
+  assert.deepEqual(fromDoc(state.doc)[0].notes, ["Application."]);
+  state = press(state, "Alt-Shift-ArrowDown");
+  state = select(state, inWords(state.doc, 1, 4), inWords(state.doc, 1, 9));
+  state = state.apply(state.tr.insertText("regulations"));
+  const saved = JSON.parse(JSON.stringify(fromDoc(state.doc)));
+  const reopened = stateOf(saved);
+  assert.deepEqual(fromDoc(reopened.doc), [
+    units[0], { kind: "paragraph", text: "The regulations apply.", notes: ["Application."] },
+  ]);
+});

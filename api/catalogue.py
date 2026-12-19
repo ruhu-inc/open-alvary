@@ -2,8 +2,10 @@
 
 import base64
 import hashlib
+import json
 import re
 from collections import Counter
+from dataclasses import asdict
 from datetime import UTC, date, datetime
 from functools import cache
 from typing import Protocol
@@ -24,7 +26,8 @@ from api.repositories import (
 from api.search import normalize_citation as normalize_citation
 from api.search import words
 from changes.record import namespace
-from rights.policy import decide, told_decision
+from rights.lineage import restrictions
+from rights.policy import checked_contents, decide, told_decision
 from schema.dates import within
 from schema.jurisdictions import catalogue_entry, registry
 from schema.models import Citation, Corpus
@@ -146,6 +149,44 @@ def bodies_on(
             state, relied = "unknown", [m for m, on in mine if on is None]
         found[body] = tuple(MembershipBasis(id=m.id, body_id=body, held=state) for m in relied)
     return found
+
+
+def _passage_cursor(conn, query, filters, scope, limit, interface, now, *, cursor=None, offset=None):
+    """A short-lived continuation of one specific search, never an access grant."""
+    from changes.feed import Feed
+
+    invalid = InvalidSearch("Invalid or expired passage cursor. Restart the search.")
+    stamp = int(now.timestamp())
+    if cursor is not None:
+        if not isinstance(cursor, str) or not re.fullmatch(r"[0-9]{10}\.[0-9]{1,6}\.[0-9a-f]{64}", cursor):
+            raise invalid
+        started, index, _ = cursor.split(".")
+        if not 0 <= stamp - int(started) < 900:
+            raise invalid
+        stamp, offset = int(started), int(index)
+    if not text_index.available(conn):
+        raise invalid
+    feed = Feed(conn, None)
+    state = [
+        interface,
+        query,
+        asdict(filters),
+        scope.statement.model_dump(mode="json") if scope is not None else None,
+        limit,
+        stamp,
+        offset,
+        feed.state()["epoch"],
+        feed.high(),
+        text_index.built(conn),
+        text_index.ANALYZER,
+    ]
+    key = hashlib.sha256(json.dumps(state, sort_keys=True, default=str).encode()).hexdigest()
+    token = f"{stamp}.{offset}.{key}"
+    if cursor is None:
+        return token
+    if token != cursor or offset <= 0 or offset > MAX_HIT_OFFSET or offset % limit:
+        raise invalid
+    return offset
 
 
 def _cursor(offset: int, kind: str = "edges") -> str:
@@ -315,6 +356,24 @@ def _latest_readings(versions: list) -> list:
             latest[key] = v
     kept = {v.id for v in latest.values()}
     return [v for v in readings if v.id in kept]
+
+
+def legacy_preference(versions, preferences, today):
+    """Represent a main in the existing grouped contract only when truthful."""
+    readings = _latest_readings(versions)
+    in_force = [v for v in readings if _in_force(v, today)]
+    if len(readings) == 1:
+        preferred, reason = readings[0].id, "only_text"
+    elif len(in_force) == 1 and all(v.effective_from for v in readings):
+        preferred, reason = in_force[0].id, "in_force_today"
+    else:
+        return None, "dates_unknown" if any(v.effective_from is None for v in readings) else "several_texts"
+    if preferences:
+        main = [v for v in versions if v.component_role in (None, "main")]
+        selected, _, _ = reader.reader_text(main, language=versions[0].language, preferences=preferences)
+        if not selected or selected.id != preferred:
+            raise SourceUnavailable("No compatible main reading")
+    return preferred, reason
 
 
 def select_versions(versions: list, as_of=None, language=None) -> tuple[VersionSelection, list]:
@@ -693,17 +752,27 @@ class LegacyCatalogue:
             selection, versions = select_versions(versions, as_of, language)
         return self._version_page(source, rights, versions, selection, editions)
 
+    def reading_preferences(self, source_id):
+        if hasattr(self.repository, "reading_preferences"):
+            return self.repository.reading_preferences(reader.choice_key(source_id))
+        return None
+
     def reading(self, source_id, *, version_id=None, language=None) -> dict:
         """One public text of a source as the website's record page reads it (``reader-1``, PRD-04): the
         text ``reader.reader_text`` chooses, chosen from the texts' details so that no other text is read
         (PRD-06), with its nodes checked against it as every answer's are."""
         source, rights = self._require(source_id)
+        # Take the preference stamp before the details pass. A second metadata
+        # pass at send time would violate the reader's single-scan guarantee.
+        self.preference_stamp = self.reading_preferences(source.id)
         texts = [
             details
             for details in self.repository.text_details(source.id, rights.approved_content_hashes)
             if decide(rights, details, now=self.now).full_text
         ]
-        chosen, matched, missed = reader.reader_text(texts, source.language, version_id, language)
+        chosen, matched, missed = reader.reader_text(
+            texts, source.language, version_id, language, preferences=self.preference_stamp
+        )
         if chosen is None:
             notice = "No version has passed both rights and content review."
             return reader.answer(None, (), texts, None, None, notice)
@@ -801,8 +870,13 @@ class LegacyCatalogue:
                     )
                 )
             versions = labelled
+        lineage = restrictions()
         return VersionPage(
-            items=tuple(versions), rights=rights.told(), structure=nodes, notice=notice, selection=selection
+            items=tuple(lineage.project(v) for v in versions),
+            rights=rights.told(),
+            structure=tuple(checked_contents(nodes)),
+            notice=notice,
+            selection=selection,
         )
 
     def expressions(self, source_id) -> ExpressionPage:
@@ -815,16 +889,9 @@ class LegacyCatalogue:
             editions.setdefault(version.language, []).append(version)
         today = datetime.now(UTC).date()
         items = []
+        preferences = self.reading_preferences(source.id)
         for language, versions in sorted(editions.items()):
-            readings = _latest_readings(versions)
-            in_force = [v for v in readings if _in_force(v, today)]
-            if len(readings) == 1:
-                preferred, reason = readings[0].id, "only_text"
-            elif len(in_force) == 1 and all(v.effective_from for v in readings):
-                preferred, reason = in_force[0].id, "in_force_today"
-            else:
-                undated = any(v.effective_from is None for v in readings)
-                preferred, reason = None, "dates_unknown" if undated else "several_texts"
+            preferred, reason = legacy_preference(versions, preferences, today)
             authority, evidence = edition_authority(source, language)
             items.append(
                 ExpressionView(
@@ -868,7 +935,7 @@ class LegacyCatalogue:
                 steps, at = steps + 1, parents.get(at)
             return steps
 
-        return sorted(nodes, key=lambda n: (n.start_byte, -n.end_byte, depth(n), n.order))
+        return sorted(checked_contents(nodes), key=lambda n: (n.start_byte, -n.end_byte, depth(n), n.order))
 
     def structure(self, version_id: str, *, limit: int = 100, cursor: str | None = None) -> StructurePage:
         version, _, _ = self.version(version_id)
@@ -920,7 +987,7 @@ class LegacyCatalogue:
             raise PublicUnavailable("Anchor span hash mismatch")
         return span, span_hash
 
-    def anchor(self, anchor_id: str) -> AnchorView:
+    def anchor(self, anchor_id: str, *, as_of: date | None = None) -> AnchorView:
         """One part of a public text exactly. Each node of a published version is an anchor (DAT-06)."""
         row = self.repository.node(anchor_id)
         if row is None:
@@ -931,7 +998,7 @@ class LegacyCatalogue:
         if len(span) > MAX_ANCHOR_BYTES:
             raise ResultTooLarge("This part is larger than one response may be; read it from the text")
         cited = self._pinpoint(node, source.document_type)
-        changed = self._changed(source, version, node)
+        changed = self._changed(source, version, node, as_of)
         return AnchorView(
             anchor_id=node.id,
             source_id=node.source_id,
@@ -958,7 +1025,7 @@ class LegacyCatalogue:
             **changed,
         )
 
-    def _changed(self, source, version, node) -> dict:
+    def _changed(self, source, version, node, as_of=None) -> dict:
         """Later changes to a part's words its text may not include (legal-status plan, Phase 2B), with the
         warning that says so; nothing when none is recorded."""
         from retrieval.qualifications import Qualifier
@@ -967,7 +1034,7 @@ class LegacyCatalogue:
         within = [n.locator for n in nodes if node.start_byte <= n.start_byte and n.end_byte <= node.end_byte
                   and n.locator != node.locator]  # fmt: skip
         changed = Qualifier(self.repository.connection, self, self.now.date()).fields(
-            source, version, node.locator, within, nodes, None
+            source, version, node.locator, within, nodes, as_of
         )
         if not changed:
             return {}
@@ -1417,7 +1484,14 @@ class LegacyCatalogue:
         return unapplied(changes, locator, (), (), None, self.now.date(), version.content_hash)[1] or None
 
     def search_text(
-        self, query: str, filters: text_index.Filters, *, limit: int = 25, cursor=None, scope=None
+        self,
+        query: str,
+        filters: text_index.Filters,
+        *,
+        limit: int = 25,
+        cursor=None,
+        scope=None,
+        interface="rest",
     ):
         """A page of the passages of published texts that match ``query`` (OA-S1), best first by the
         documented ranking (api.text_index). A query that reads as a citation of a part is resolved, not
@@ -1433,10 +1507,9 @@ class LegacyCatalogue:
             raise InvalidSearch("Search term must not be blank")
         if not 1 <= limit <= 100:
             raise InvalidSearch("Invalid page bounds")
-        offset = _offset(cursor, "hits")
-        if offset > MAX_HIT_OFFSET:
-            raise InvalidSearch("Invalid cursor")
         conn, notices = self.repository.connection, []
+        page_key = (conn, query, filters, scope, limit, interface, self.now)
+        offset = _passage_cursor(*page_key, cursor=cursor) if cursor is not None else 0
         citation = self.citations(query, as_of=filters.as_of, language=filters.language)
         if not citation.matches or any(not filters.admits(m.jurisdiction_id, m.id) for m in citation.matches):
             citation = None
@@ -1541,7 +1614,7 @@ class LegacyCatalogue:
             total=total,
             total_exact=found.exact,
             items=tuple(items),
-            next_cursor=_cursor(next_offset, "hits")
+            next_cursor=_passage_cursor(*page_key, offset=next_offset)
             if next_offset < total and next_offset <= MAX_HIT_OFFSET
             else None,
             citation=citation,
