@@ -130,7 +130,6 @@ def test_inclusion_for_a_later_edition_is_recorded_without_rewriting_the_reviewe
     assert answer_on(reviewer, TWIN, saved["event_id"]) == "no"
 
 
-@pytest.mark.xfail(strict=True, reason="D4-03 header text lands in its own change")
 def test_the_public_header_description_does_not_promise_completeness():
     """D4-03: "Absent when there are none" reads as an all-clear when nobody has checked."""
     from api.openapi_docs import HEADERS

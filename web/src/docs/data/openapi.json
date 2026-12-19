@@ -15129,7 +15129,7 @@
         }
       },
       "UnappliedChanges": {
-        "description": "How many reviewed later changes affecting this law this text does not include, or may not: parts a later law substituted, repealed, amended or inserted. Absent when there are none. The words of those parts may not be the law's words now: see Get a record's changes (`/sources/{source_id}/legal-changes`).",
+        "description": "How many reviewed later changes affecting this law this text is not recorded as including: parts a later law substituted, repealed, amended or inserted, where the reviewed answer for this text is no, partly or not checked. The words of those parts may not be the law's words now: see Get a record's changes (`/sources/{source_id}/legal-changes`). Absent when no reviewed change is counted for this text. Its absence does not show that the list of changes is complete or that the text is current: changes not yet reviewed are not counted.",
         "schema": {
           "type": "integer",
           "minimum": 1
