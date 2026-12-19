@@ -3302,8 +3302,10 @@ async function eventsView(actId) {
     // A hint, never an answer: a copy from another version, an answer the event or the words moved past,
     // or one kept before answers were per edition.
     const known = (item && item.inclusion) || {};
-    const hint = known.suggested ? ` (${known.stale ? "answered before the change or the text was edited" : "copied from another version"}: ${IN_TEXT_LABEL[known.suggested] || known.suggested}; choose to confirm)`
-      : known.legacy ? ` (answered earlier, before each edition was answered on its own: ${IN_TEXT_LABEL[known.legacy] || known.legacy}; choose to confirm)` : "";
+    const standing = known.status === "proposed" ? " (proposed: another account reviews it before it is published)"
+      : known.status === "reviewed" ? " (reviewed)" : "";
+    const hint = standing + (known.suggested ? ` (${known.stale ? "answered before the change or the text was edited" : "copied from another version"}: ${IN_TEXT_LABEL[known.suggested] || known.suggested}; choose to confirm)`
+      : known.legacy ? ` (answered earlier, before each edition was answered on its own: ${IN_TEXT_LABEL[known.legacy] || known.legacy}; choose to confirm)` : "");
     const changeNote = el("textarea", { rows: 2, maxlength: 1000, value: ch.note || "", placeholder: "What the boxes above cannot say (optional)", on: { input: touched } });
     const changeOf = () => {
       const names = insertedNames.value.split(",").map((x) => x.trim()).filter(Boolean);
@@ -3330,6 +3332,8 @@ async function eventsView(actId) {
     const send = async (status) => {
       if (status === "rejected" && !confirm("Reject this event? It stays in the record and is never exported.")) return;
       const body = { expected_revision: item ? item.revision : 0, status, event: read(), comment: comment.value };
+      // The answer's revision this tab showed: a save over an answer someone gave since is refused (409).
+      if (item && item.inclusion) body.inclusion_revision = item.inclusion.revision;
       if (item) body.event_id = item.event_id;
       const result = await api(`/api/documents/${id}/events`, { method: "POST", body });
       if (!result.ok) return toast(message(result));
@@ -3459,7 +3463,8 @@ async function lawChangesView(actId) {
   // An approver reviews or rejects a proposal here, unchanged, as on Legal events; editing stays there.
   const decide = async (e, status) => {
     if (status === "rejected" && !confirm("Reject this change? It stays in the record and is never published.")) return;
-    const result = await api(`/api/documents/${id}/events`, { method: "POST", body: { event_id: e.event_id, expected_revision: e.revision, status, event: e.event, comment: "" } });
+    const result = await api(`/api/documents/${id}/events`, { method: "POST", body: { event_id: e.event_id, expected_revision: e.revision, status, event: e.event, comment: "",
+      ...(e.inclusion ? { inclusion_revision: e.inclusion.revision } : {}) } });
     if (!result.ok) return toast(message(result));
     toast(status === "reviewed" ? "Reviewed and recorded in your name" : "Rejected");
     if (location.hash === address) lawChangesView(actId);

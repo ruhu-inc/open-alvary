@@ -252,3 +252,36 @@ def test_the_database_refuses_a_reviewed_batch_copy(world):
         store.save_inclusion("approver@example.org", values)
     with pytest.raises(Conflict):
         store.save_inclusion("approver@example.org", {**values, "origin": "direct", "answer": "maybe"})
+
+
+def test_a_stale_tab_cannot_overwrite_an_answer_saved_since(world):
+    """AG-S1-01: the editor sends the answer's revision it showed; a save from a tab that showed an older
+    one is refused, on an ordinary save as on an answer beside a reviewed event."""
+    first = signed_in(world, "reviewer@example.org")
+    other = signed_in(world, "second@example.org")
+    saved = save_on(first, ACT, "yes", 0)
+    shown = inclusion_on(first, ACT, saved["event_id"])["revision"]
+    later = save_on(other, ACT, "no", saved["revision"], saved["event_id"])
+    body = {"expected_revision": later["revision"], "status": "proposed", "event_id": saved["event_id"],
+            "inclusion_revision": shown, "event": {**EVENT, "change": {**EVENT["change"], "in_this_text": "yes"}}}  # fmt: skip
+    stale = first.post(f"/api/documents/{ACT}/events", json=body)
+    assert stale.status_code == 409 and "revision 2, not 1" in stale.text
+    assert answer_on(first, ACT, saved["event_id"]) == "no"
+
+
+def test_an_agent_cannot_answer_for_an_edition_beside_a_reviewed_event(world, monkeypatch):
+    """AG-S1-02: agents propose events while they are proposals; once reviewed, answers are a person's."""
+    with_twin(world, monkeypatch)
+    store, _ = world
+    store.add_operator("agent@example.org", "Agent", {"reviewer"}, agent=True)
+    reviewer = signed_in(world, "reviewer@example.org")
+    approver = signed_in(world, "approver@example.org")
+    saved = save_on(reviewer, ACT, "yes", 0)
+    event = reviewer.get(f"/api/documents/{ACT}/events").json()["events"][0]
+    reviewed = save_event(approver, event["event"], "reviewed", saved["revision"], saved["event_id"])
+    agent = signed_in(world, "agent@example.org")
+    body = {"expected_revision": reviewed.json()["revision"], "status": "proposed", "event_id": saved["event_id"],
+            "event": {**EVENT, "change": {**EVENT["change"], "in_this_text": "no"}}}  # fmt: skip
+    assert agent.post(f"/api/documents/{TWIN}/events", json=body).status_code == 403
+    bad = {**body, "inclusion_revision": "two"}
+    assert reviewer.post(f"/api/documents/{TWIN}/events", json=bad).status_code == 422

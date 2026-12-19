@@ -569,6 +569,8 @@ def install(app: FastAPI, store, library, review) -> None:
                 decision = decision_values(event_id, act, fields, text, answer, "direct", "proposed")
             elif status == "reviewed":
                 decision = reviewed_decision(current, who, fields, text, answer, event_id, act)
+            if decision is not None and "inclusion_revision" in body:
+                decision["expected"] = shown_revision(body)  # the answer's revision the tab showed
         try:
             revision = store.save_legal_event(
                 event_id,
@@ -587,6 +589,12 @@ def install(app: FastAPI, store, library, review) -> None:
         except Conflict as error:
             raise HTTPException(409, str(error)) from error
         return {"event_id": event_id, "revision": revision}
+
+    def shown_revision(body: dict) -> int:
+        try:
+            return int(body["inclusion_revision"])
+        except (TypeError, ValueError) as error:
+            raise HTTPException(422, "inclusion_revision must be a whole number") from error
 
     def latest_decision(event_id: str, document_id: str) -> dict | None:
         return inclusion.latest(store.inclusion_decisions([event_id])).get((event_id, document_id))
@@ -626,8 +634,8 @@ def install(app: FastAPI, store, library, review) -> None:
     def answered(request, act, act_id, who, head, status, answer, text, body) -> dict:
         """An answer for one document beside a reviewed event, which stays as it is: proposed by a
         reviewer, then reviewed by another account (an approver)."""
-        if who["operator"].get("agent") and status != "proposed":
-            raise HTTPException(403, AGENT_EVENT_REFUSED)
+        # Agents never reach here: save_event refuses them anything on an event no longer proposed
+        # (AGENT_EVENT_REFUSED), so a later edition's answer on a reviewed event is a person's.
         if (head["event"].get("affected_work") or head["work"]) != review.details_key(act):
             raise HTTPException(409, "In this text? is answered on a text of the law the change is made to")
         event_id, fields = head["event_id"], head["event"]
@@ -645,7 +653,7 @@ def install(app: FastAPI, store, library, review) -> None:
                     409, "Review an answer another account gave for this text, as it was given"
                 )
         if "inclusion_revision" in body:
-            values["expected"] = int(body["inclusion_revision"])
+            values["expected"] = shown_revision(body)
         claimed(request, act, act_id, who, approver_action=status == "reviewed")
         try:
             saved = store.save_inclusion(who["email"], values)
