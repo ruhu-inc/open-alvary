@@ -1207,6 +1207,10 @@ describe("Ask AI fit, evidence and release checks", () => {
       "Interpret section 3.2.10, 03.04.26", "Interpret section 3.2.10 and 03.04.26",
       "Interpret section 3.2.10, 19.12.26", "Explain section 3.2.10 to 03.04.26",
       "see 3.2.10", "sections 3.2.10, 3.2.11 and 19.12.26",
+      // A labelled first reference that is date-shaped is not a provision address.
+      "section 03.04.26", "s.03.04.26", "What does section 03.04.26 say?", "art. 03.04.26 et 3.2.11",
+      "section 3.2.10, section 03.04.26", "sections 3.2.10 to 03.04.26 in Ghana", "section 2025.08.01",
+      "article 01.08.2025", "règlement 03.04.26",
       "Nigeria on 19/12/2026?", "What applied in Ghana on 03/04/26?",
       "Au Rwanda le 19/12/2026 ?", "Nigeria on 2025/8/1?", "Ghana on 1.8.2025?",
       "Nigeria on 19 - 12 - 2026?",

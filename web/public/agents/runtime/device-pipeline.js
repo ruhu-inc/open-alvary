@@ -348,12 +348,17 @@ const PROVISION_REF = new RegExp(
 const PROVISION_CONTINUATION =
   /\s*(,|;|—|–|-|&|\b(?:and|or|to|et|ou|a)\b)\s*(\d+(?:\.\d{1,3}){2,})(?![\p{L}\p{N}])/giu;
 
+// Leading zeros (03.04.26) or a four-digit part (2025.08.01, 01.08.2025) make a dotted number
+// date-shaped. A provision label in front of it does not make it an address.
+function isDateShaped(address) {
+  return address.split(".").some((part) => (part.length > 1 && part.startsWith("0")) || part.length === 4);
+}
+
 function isProvisionContinuation(first, next) {
   const firstParts = first.split(".");
   const nextParts = next.split(".");
-  // Date-shaped continuations (leading zeros such as 03.04.26, or 4-digit years) stay unmasked.
-  if (nextParts.some((part) => part.length > 1 && part.startsWith("0"))) return false;
-  if (nextParts.some((part) => part.length === 4)) return false;
+  // Date-shaped continuations stay unmasked.
+  if (isDateShaped(next)) return false;
   // Genuine lists and ranges share their parent provision prefix (e.g. 3.2.10 and 3.2.11, 12.1.15 — 12.1.20).
   return (
     firstParts.length === nextParts.length &&
@@ -369,7 +374,9 @@ export function datedRequestNotice(question) {
   // Only mask decimal addresses introduced by a provision label and same-prefix continuations.
   // Ambiguous bare triples (e.g. "see 3.2.10") and date-shaped continuations (e.g. ", 19.12.26"
   // or "to 03.04.26") remain unmasked so the pipeline fails safe before retrieval or model calls.
-  const prose = folded.replace(PROVISION_REF, (_match, first, tail) => {
+  const prose = folded.replace(PROVISION_REF, (match, first, tail) => {
+    // A date-shaped first reference keeps the whole match, so the date checks below see it.
+    if (isDateShaped(first)) return " " + match.slice(match.indexOf(first));
     if (!tail) return " ";
     let kept = "";
     let maskedAll = true;
