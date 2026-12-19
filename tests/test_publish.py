@@ -1935,6 +1935,23 @@ def test_no_catalogue_write_makes_a_merged_id_public_again(both_decisions, store
         assert snapshot(store) == before
 
 
+def test_a_merge_written_without_taking_the_merged_record_down_is_refused(both_decisions, store, tmp_path):
+    """AG-AR09-01: a direct writer that names a public ID in another record's former_ids must take that ID
+    out of public view in the same write, as publishing's merge does; otherwise nothing is written."""
+    from api.store import MergedRefused
+
+    collection = Collection(tmp_path)
+    collection.add("rw-a", "rw-a")
+    collection.add("rw-w", "rw-w", words="Another.", raw="6" * 64)
+    collection.run(store)
+    before = snapshot(store)
+    corpus = store.load()
+    next(s for s in corpus.sources if s.id == "rw-a").former_ids = ["rw-w"]  # rw-w left public
+    with pytest.raises(MergedRefused):
+        store.save(corpus)
+    assert snapshot(store) == before
+
+
 def test_a_merge_into_a_record_that_is_not_public_is_an_ordinary_take_down(both_decisions, store, tmp_path):
     collection = Collection(tmp_path)
     collection.add("rw-a", "rw-a")

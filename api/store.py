@@ -263,6 +263,11 @@ class Store:
                         conn.execute(table.insert().values(**row))
                     else:
                         conn.execute(table.update().where(table.c.id == model.id).values(**row))
+            # An ID this write merges leaves public view in it, as publishing's merge does (AG-AR09-01): the
+            # saved corpus is the whole catalogue after the write, its untouched rows as stored.
+            public_now = {r.source_id for r in corpus.rights if r.metadata_public}
+            if still_public := sorted({work for work, _kept in merges} & public_now):
+                raise MergedRefused(f"{', '.join(still_public)} merged but left public: {MERGED_REFUSED}")
             # Each ID this write merges, kept for good in the same transaction (migration 0073).
             ledger = _merged_identity_table(conn) if merges else None
             for work, kept in merges if ledger else ():

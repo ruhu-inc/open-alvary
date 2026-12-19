@@ -1929,7 +1929,7 @@ def test_merges_published_before_migration_0073_are_kept_by_it(pg_engine):
     store = Store(pg_engine)
     seed(store)
     work, kept = (s.id for s in store.load().sources[:2])
-    edit(store, lambda c: setattr(next(s for s in c.sources if s.id == kept), "former_ids", [work]))
+    _merge(store, work, kept)  # as publishing merges: named on the kept record, out of public view
     migrate(pg_engine)
     assert ledger(store) == {work: kept}
 
