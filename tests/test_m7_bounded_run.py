@@ -111,3 +111,38 @@ def test_a_legal_status_checked_since_the_last_run_is_published_by_the_next(both
     # Checked before the last run began: that run published it, and the next has nothing to do.
     collection.docs["rw-doc-1"]["status"] = checked | {"created_at": datetime.now(UTC) - timedelta(days=1)}
     assert collection.run(store)["scope"] == {"bounded": True, "works": 0}
+
+
+def test_a_record_an_operator_withdrew_with_no_text_public_is_still_seen(both_decisions, store, tmp_path):  # noqa: F811
+    """Names withheld: the record is public and no text of it is. An operator's withdrawal of the record
+    alone shows only as the record differing from what the log says the last run left."""
+    collection = catalogue(tmp_path, works=2)
+    collection.add("rw-case", "rw-case", record=named_judgment(True), anonymisation="partial")
+    collection.run(store)
+    collection.run(store)
+    assert "rw-case" in public_records(store)
+    corpus = store.load()
+    corpus.rights = [
+        r.model_copy(update={"privacy_status": "blocked", "metadata_public": False})
+        if r.source_id == "rw-case"
+        else r
+        for r in corpus.rights
+    ]
+    store.save(corpus)
+    summary = collection.run(store)
+    assert summary["scope"] == {"bounded": True, "works": 1}
+    assert collection.statuses()["rw-case"]["details"] == "blocked"
+
+
+def test_an_edit_undone_is_said_on_its_document_at_the_next_run(both_decisions, store, tmp_path):  # noqa: F811
+    from test_publish import edit
+
+    collection = catalogue(tmp_path, works=3)
+    collection.run(store)
+    edit(collection, "rw-doc-1", "An unapproved draft.")
+    collection.run(store)
+    assert collection.statuses()["rw-doc-1"]["reason"] == publish.EDIT_WAITS
+    collection.docs["rw-doc-1"].update(built=collection.docs["rw-doc-1"]["bound"], approved=True)
+    summary = collection.run(store)
+    assert summary["scope"] == {"bounded": True, "works": 1}
+    assert collection.statuses()["rw-doc-1"]["reason"] == ""
