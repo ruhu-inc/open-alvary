@@ -168,6 +168,53 @@ class Store:
         }
         return corpus
 
+    def load_works(self, work_ids: Iterable[str]) -> Corpus:
+        """Only what routine publication of these works reads (S2 M7 step 1, AR20): the reference tables
+        (jurisdictions, authorities, languages), each named work's source, rights, versions, structure,
+        citations and translations, every link (amendment) touching it, and the source and rights of the
+        work at a link's other end, which a link cannot be checked without. No other work's texts or nodes
+        are read. One consistent read, recorded like load() so save() refuses a row changed since; save()
+        writes only rows changed, so a bounded corpus saves just as a whole one does."""
+        ids = sorted(set(work_ids))
+        with self.engine.begin() as conn:
+            check_legacy_authority(conn, write=False)
+
+            def payloads(name: str, column: str, keys) -> list[dict]:
+                table, keys, found = tables[name], sorted(set(keys)), []
+                for start in range(0, len(keys), 500):
+                    chunk = keys[start : start + 500]
+                    found += conn.scalars(
+                        select(table.c.payload).where(table.c[column].in_(chunk)).order_by(table.c.id)
+                    ).all()
+                return found
+
+            rows: dict[str, list] = {
+                name: list(conn.scalars(select(tables[name].c.payload).order_by(tables[name].c.id)))
+                for name in ("jurisdictions", "authorities", "languages")
+            }
+            amendments = {
+                p["id"]: p
+                for column in ("source_id", "target_source_id")
+                for p in payloads("amendments", column, ids)
+            }
+            rows["amendments"] = [amendments[key] for key in sorted(amendments)]
+            linked = {p[end] for p in rows["amendments"] for end in ("source_id", "target_source_id")}
+            rows["sources"] = payloads("sources", "id", set(ids) | linked)
+            rows["rights"] = payloads("rights", "source_id", set(ids) | linked)
+            for name in ("versions", "structure", "citations"):
+                rows[name] = payloads(name, "source_id", ids)
+            version_ids = [p["id"] for p in rows["versions"]]
+            rows["translations"] = payloads("translations", "source_version_id", version_ids)
+        for name in rows:
+            rows[name].sort(key=lambda payload: payload["id"])
+        corpus = Corpus.model_validate(rows)
+        corpus._loaded = {
+            (name, payload["id"]): _digest(payload)
+            for name, payloads_ in rows.items()
+            for payload in payloads_
+        }
+        return corpus
+
     def _write_transaction(self):
         return self.engine.begin()
 
@@ -263,9 +310,22 @@ class Store:
                         conn.execute(table.insert().values(**row))
                     else:
                         conn.execute(table.update().where(table.c.id == model.id).values(**row))
-            # An ID this write merges leaves public view in it, as publishing's merge does (AG-AR09-01): the
-            # saved corpus is the whole catalogue after the write, its untouched rows as stored.
+            # An ID this write merges leaves public view in it, as publishing's merge does (AG-AR09-01). A
+            # bounded corpus (load_works) may not hold the merged work: its stored rights row answers then.
             public_now = {r.source_id for r in corpus.rights if r.metadata_public}
+            held = {r.source_id for r in corpus.rights}
+            outside = sorted({work for work, _kept in merges} - held)
+            if outside:
+                rights_table = tables["rights"]
+                public_now |= {
+                    source_id
+                    for source_id, payload in conn.execute(
+                        select(rights_table.c.source_id, rights_table.c.payload).where(
+                            rights_table.c.source_id.in_(outside)
+                        )
+                    )
+                    if (payload or {}).get("metadata_public")
+                }
             if still_public := sorted({work for work, _kept in merges} & public_now):
                 raise MergedRefused(f"{', '.join(still_public)} merged but left public: {MERGED_REFUSED}")
             # Each ID this write merges, kept for good in the same transaction (migration 0073).
