@@ -1846,7 +1846,14 @@ def take_down_texts(corpus: Corpus, texts: Texts, recorded_only=False) -> dict:
             else {h for h in record.approved_content_hashes if h not in all_hashes and h not in bound}
         )
         hold = work in texts.withheld and record.privacy_status in PRIVACY_CLEARED
-        if not gone and not stray and not hold and not any(item.denied for item in mine):
+        named_leaving = set(record.approved_versions) & {item.version for item in mine}
+        if (
+            not gone
+            and not stray
+            and not hold
+            and not any(item.denied for item in mine)
+            and not named_leaving
+        ):
             continue
         for item in mine:
             if item.denied and item.content_hash not in gone:
@@ -1858,8 +1865,8 @@ def take_down_texts(corpus: Corpus, texts: Texts, recorded_only=False) -> dict:
                     report["withdrawn"].append(f"{work} ({item.language})")
                     report["denied"].append(item.version)
                 continue
-            if item.content_hash not in gone:
-                continue  # the same bytes are public in another version of the work
+            if item.content_hash not in gone and item.version not in named_leaving:
+                continue  # the same bytes are public in another version of the work, granted by hash
             if item.why == "replaced":
                 report["superseded"].append(item.version)
             elif f"{work} ({item.language})" not in report["withdrawn"]:
@@ -1869,7 +1876,9 @@ def take_down_texts(corpus: Corpus, texts: Texts, recorded_only=False) -> dict:
             report["in_confidence"].append(work)
         remaining = [h for h in record.approved_content_hashes if h not in gone | stray]
         # A version that stops being served leaves the grant by version too, each on its own (AR21).
-        down = {item.version for item in mine if item.denied or item.content_hash in gone}
+        # Every text no current approval binds leaves it, a replaced one too, even where a twin keeps its
+        # words public (AG-S1S2A-02): the twin's grant is its own.
+        down = {item.version for item in mine}
         down |= {v.id for v in versions if v.content_hash in gone | stray}
         still = [v for v in record.approved_versions if v not in down]
         if record.approved_versions and not still:

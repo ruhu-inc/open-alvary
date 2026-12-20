@@ -64,6 +64,17 @@ def test_the_gates_count_only_named_versions_as_decide_does(store):
         assert LegacyRepository(conn).published_counts(now)["ng"] == (1, 1)
 
 
+def test_a_version_refused_by_name_is_withdrawn_as_a_correction(store):
+    """AG-S1S2A-01: its own grant was taken back while the rights record stands, so the withdrawal says
+    correction, as it does when a hash leaves; not rights_changed."""
+    from changes.record import _withdrawn_because
+
+    a, b = unnamed_twin(store)
+    with store.engine.connect() as conn:
+        assert _withdrawn_because(conn, WORK, b.id) == "correction"
+        assert _withdrawn_because(conn, WORK, a.id) == "rights_changed"  # still granted: not a correction
+
+
 def test_before_migration_0074_the_catalogue_reads_the_records_instead_of_the_gates(store):
     """Without gate_granted the gates cannot hold a record to its named versions, so they are not used."""
     from api.repositories import LegacyRepository

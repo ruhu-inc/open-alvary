@@ -210,3 +210,28 @@ def test_the_grant_by_version_is_never_told():
     assert "approved_versions" not in told_rights(record)
     view = RightsViewRecord.model_validate(record.model_dump(mode="json"))
     assert view.approved_versions == ("ver_main",) and "approved_versions" not in view.model_dump(mode="json")
+
+
+def test_a_replaced_version_leaves_the_grant_though_its_twin_keeps_the_words(
+    both_decisions,  # noqa: F811
+    store,
+    tmp_path,
+    monkeypatch,
+):
+    """AG-S1S2A-02: a text no approval binds any more (here replaced) stops being served by its own name,
+    even where a twin keeps the same words public; the twin keeps its grant and the hash."""
+    from operations import publish
+
+    collection = Collection(tmp_path)
+    collection.add("rw-law-en", "rw-law", "en", raw="7" * 64)
+    collection.add("rw-law-fr", "rw-law", "fr", raw="8" * 64)
+    collection.run(store)
+    corpus = store.load()
+    english, french = (next(v for v in corpus.versions if v.language == x) for x in ("en", "fr"))
+    gone = publish.Unbound(english.id, "rw-law", "en", english.content_hash, "replaced")
+    monkeypatch.setattr(publish, "unbound_texts", lambda corpus, texts: [gone])
+    report = publish.take_down_texts(corpus, publish.Texts())
+    record = next(r for r in corpus.rights if r.source_id == "rw-law")
+    assert record.approved_versions == [french.id] and record.approved_content_hashes == [french.content_hash]
+    assert report["superseded"] == [english.id]
+    assert not decide(record, english).full_text and decide(record, french).full_text

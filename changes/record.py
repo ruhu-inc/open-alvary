@@ -1434,8 +1434,10 @@ def _withdrawn_because(conn: Connection, work_id: str, version_id: str) -> str:
     until = record.get("expires_at")
     if until and datetime.fromisoformat(until) <= datetime.now(UTC):
         return "rights_changed"
-    if record.get("status") in ("OPEN", "OPEN_WITH_CONDITIONS") and version.get("content_hash") not in (
-        record.get("approved_content_hashes") or []
+    named = record.get("approved_versions") or []
+    if record.get("status") in ("OPEN", "OPEN_WITH_CONDITIONS") and (
+        version.get("content_hash") not in (record.get("approved_content_hashes") or [])
+        or (named and version_id not in named)  # a record that names its versions took this one back
     ):
         return "correction"
     return "rights_changed"
