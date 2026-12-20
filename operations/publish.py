@@ -79,7 +79,7 @@ from api.search import normalize_citation
 from api.store import MERGED_REFUSED, Store, engine_for
 from ingestion import settings
 from operations import record_page
-from rights.policy import PRIVACY_CLEARED
+from rights.policy import PRIVACY_CLEARED, served_by_hash
 from rights.policy import decide as rights_decision
 from schema.jurisdictions import catalogue_entry, registry
 from schema.models import (
@@ -1810,9 +1810,7 @@ def _granted_versions(record, granted_before, before, served: set[str]):
     (``served``, as Texts.verified credits them), beside those it granted already. A record that granted by
     hash alone until now first names the versions it served then, so naming them takes nothing down and
     opens nothing new."""
-    listed = set(granted_before.approved_versions) or {
-        v.id for v in before if rights_decision(granted_before, v).full_text
-    }
+    listed = set(granted_before.approved_versions) or set(served_by_hash(granted_before, before))
     granted = sorted(listed | served)
     if granted == record.approved_versions:
         return record
@@ -3539,7 +3537,14 @@ class Line:
 
     def _public(self, record: RightsRecord, new: Sequence[SourceVersion] = ()) -> list[SourceVersion]:
         """This place's versions that are public after this run, with `new` stored."""
-        after = SimpleNamespace(versions=[*self.work, *new], rights=[record])
+        versions = [*self.work, *new]
+        # Planning simulates by hash: every version it looks at with a granted hash is named on the copy it
+        # plans with, so decide answers as the hash rule would; the record written names only what served.
+        hashes = set(record.approved_content_hashes)
+        record = record.model_copy(
+            update={"approved_versions": sorted({v.id for v in versions if v.content_hash in hashes})}
+        )
+        after = SimpleNamespace(versions=versions, rights=[record])
         take_down_texts(after, self.texts)
         hashes = set(after.rights[0].approved_content_hashes)
         public = [
@@ -3627,8 +3632,9 @@ def _settle(before, texts, groups, source, record, decision, linked: bool, store
             others = [v for other, (_item, new) in made.items() if other != key for v, _nodes in new]
             line = Line([*before, *others], texts, items, stored)
             theirs = text_rights(record, decision, [*record.approved_content_hashes, key[-1]])
-            # Planning asks what this approval would open, so it grants by its hash here; the versions it
-            # actually served are then named on the record (_granted_versions).
+            # Planning asks what this approval would open, by hash (Line._public reads hashes, never
+            # decide); only the versions it actually served are then named on the record
+            # (_granted_versions), and the record written is checked against them.
             theirs = theirs.model_copy(update={"approved_versions": []})
             opened = line.opened(theirs)
             if any(i.reading_rank for i in items):

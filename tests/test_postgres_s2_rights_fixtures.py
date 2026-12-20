@@ -106,3 +106,43 @@ def test_the_change_list_and_summary_never_borrow_one_texts_label_for_the_others
     [item] = client.get(f"/sources/{WORK}/legal-changes").json()["items"]
     assert item["affected"] == "document"
     assert client.get(f"/sources/{WORK}").json()["changes_summary"]["affected"] == ["document"]
+
+
+@pytest.mark.fresh_migrations
+def test_migration_0076_names_what_each_hash_only_record_served_and_nothing_more(pg_engine):
+    """Phase D cutover: a record stored with hashes only is named with exactly the verified versions its
+    hashes served, so the strict rule takes nothing down; an unverified twin is not named, and no change
+    is announced."""
+    from test_postgres import migrate
+
+    from api.store import Store, seed
+    from schema.models import SourceVersion
+
+    migrate(pg_engine, "0075")
+    store = Store(pg_engine)
+    seed(store)
+    _, a, _ = publish_act(store, UNITS)
+    rejected = a.model_copy(update={"id": "ver_" + "f" * 32, "verification_status": "rejected"})
+    with store.engine.begin() as conn:
+        conn.execute(tables["versions"].insert().values(id=rejected.id, source_id=WORK, language=rejected.language,
+                                                        payload=SourceVersion.model_validate(rejected).model_dump(mode="json")))  # fmt: skip
+        payload = conn.scalar(
+            __import__("sqlalchemy").text("SELECT payload FROM rights WHERE source_id = :w"), {"w": WORK}
+        )
+        payload.pop("approved_versions", None)  # as stored before versions were named
+        conn.execute(
+            tables["rights"].update().where(tables["rights"].c.source_id == WORK).values(payload=payload)
+        )
+    events_before = _events(store)
+    migrate(pg_engine)
+    record = next(r for r in store.load().rights if r.source_id == WORK)
+    assert record.approved_versions == [a.id]
+    assert _events(store) == events_before
+
+
+def _events(store):
+    from changes.record import namespace
+
+    with store.engine.connect() as conn:
+        table = namespace(conn).qualified(conn, "changes", "change_event")
+        return conn.scalar(__import__("sqlalchemy").text(f"SELECT count(*) FROM {table}"))

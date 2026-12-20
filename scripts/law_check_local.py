@@ -53,6 +53,7 @@ from api.receipts import ReceiptSigner
 from api.repositories import LegacyRepository, PublicUnavailable
 from api.service import AGENTS_CSP, BASE_SECURITY_HEADERS
 from api.store import Store, metadata
+from rights.policy import served_by_hash
 from schema.models import Corpus, RightsRecord, SourceVersion, StructureNode
 from scripts.law_check_site import AGENTS_DIR, file_for_origin
 
@@ -162,6 +163,10 @@ def _store() -> Store:
                 approved_content_hashes=[digest],
                 metadata_public=True,
                 metadata_basis="Local test fixture",
+            )
+            # Published, so granted by name as a publishing run grants it (S1 Slice 2 Phase D).
+            corpus.rights[index] = corpus.rights[index].model_copy(
+                update={"approved_versions": served_by_hash(corpus.rights[index], corpus.versions)}
             )
             break
     store.save(Corpus.model_validate(corpus.model_dump()))

@@ -114,13 +114,13 @@ EDGE_ORDER = [
 # approved hash stay outside the joins (OFFSET 0): the planner cannot tell they nearly always pass, and would
 # look up each record's source one at a time if it took them for rare. Telling IDs apart needs no locale, and
 # sorting them by one took two thirds of the time. A record that names its versions (migration 0074,
-# S1 Slice 2) grants each by its ID, so a text with the same words that it does not name is not counted.
+# S1 Slice 2) grants each by its ID; a record that names none grants none (Phase D, migration 0076).
 READ_NOW_FOR = """
         gate_verified_at::timestamptz <= :now
         AND gate_reviewed_at::timestamptz <= :now
         AND (gate_expires_at IS NULL OR gate_expires_at::timestamptz > :now)
         AND gate_approved::jsonb ? gate_content_hash
-        AND (gate_granted IS NULL OR gate_granted::jsonb ? {version})
+        AND coalesce(gate_granted::jsonb ? {version}, false)
 """
 READ_NOW = READ_NOW_FOR.format(version="gate_version_id")
 PUBLISHED_COUNTS = text(

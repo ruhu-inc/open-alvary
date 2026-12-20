@@ -76,9 +76,10 @@ def decide(
     else:
         if version.content_hash not in record.approved_content_hashes:
             reasons.append("This exact content hash has not been approved")
-        # A record that names its versions grants each by its ID; a hash alone then grants none (AR21).
+        # A version is granted by its ID; a hash alone grants none (AR21, Phase D). Records stored before
+        # versions were named are named once from what they served (served_by_hash, migration 0076).
         granted = getattr(record, "approved_versions", ())
-        if granted and getattr(version, "id", None) not in granted:
+        if getattr(version, "id", None) not in granted:
             reasons.append("This exact version has not been approved")
         if (
             version.verification_status != "verified"
@@ -88,6 +89,23 @@ def decide(
         ):
             reasons.append("Independent content verification is incomplete")
     return Decision(metadata=metadata, full_text=not reasons, reasons=reasons)
+
+
+def served_by_hash(record: RightsRecord, versions) -> list[str]:
+    """The cutover to grants by version (S1 Slice 2 Phase D): the versions a record that names none yet
+    served by its hashes alone, so naming them takes nothing down and opens nothing new. Used once per
+    record (publishing's first run on it, migration 0076); never a grant in itself."""
+    hashes = set(record.approved_content_hashes)
+    named = record.model_copy(
+        update={
+            "approved_versions": sorted(
+                {v.id for v in versions if v.source_id == record.source_id and v.content_hash in hashes}
+            )
+        }
+    )
+    return [
+        v for v in named.approved_versions if decide(named, next(x for x in versions if x.id == v)).full_text
+    ]
 
 
 def told_decision(decision: Decision) -> Decision:

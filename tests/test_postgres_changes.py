@@ -1161,6 +1161,7 @@ def test_a_text_that_replaces_another_names_the_provisions_it_adds_removes_and_c
         corpus.structure.extend(nodes)
         rights = next(r for r in corpus.rights if r.source_id == work)
         rights.approved_content_hashes = [*rights.approved_content_hashes, digest]
+        rights.approved_versions = sorted({*rights.approved_versions, replacement.id})  # by name (Phase D)
 
     edit(store, publish_replacement)
     [event] = [e for e in of_type(client, "text_version_published") if e["version"]["id"] == "test-version-2"]
@@ -1995,7 +1996,15 @@ def test_comparison_page_batches_visibility_and_retirement_checks(feed, cleared)
         cleared.sources.append(
             source.model_copy(update={"id": work, "title": f"Sample {work}", "citation": work})
         )
-        cleared.rights.append(rights.model_copy(update={"id": "rights-" + work, "source_id": work}))
+        cleared.rights.append(
+            rights.model_copy(
+                update={
+                    "id": "rights-" + work,
+                    "source_id": work,
+                    "approved_versions": ["new-" + work, "old-" + work],
+                }
+            )
+        )
         cleared.versions.append(version.model_copy(update={"id": "old-" + work, "source_id": work}))
         cleared.structure.append(
             node.model_copy(update={"id": "n-" + work, "source_id": work, "version_id": "old-" + work})
@@ -2069,6 +2078,8 @@ def test_matching_locator_alone_does_not_prove_a_feed_comparison(feed, cleared, 
     def apply(c):
         c.versions.append(new)
         c.structure.extend([*extras, node])
+        record = next(r for r in c.rights if r.source_id == work)
+        record.approved_versions = sorted({*record.approved_versions, new.id})  # published: named (Phase D)
 
     edit(store, apply)
     with store.engine.connect() as conn:

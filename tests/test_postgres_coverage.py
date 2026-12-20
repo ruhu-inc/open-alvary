@@ -111,6 +111,8 @@ def add_record(corpus, template, rights_changes=(), version_changes=(), approve=
             "id": f"rights-{source.id}",
             "source_id": source.id,
             "approved_content_hashes": [v.content_hash for v in versions] if approve else [],
+            # Published, so granted by name as a run grants (S1 Slice 2 Phase D).
+            "approved_versions": sorted(v.id for v in versions) if approve else [],
             **dict(rights_changes),
         }
     )

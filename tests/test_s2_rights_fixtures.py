@@ -18,7 +18,6 @@ from test_publish import decisions as decisions  # noqa: F401
 from rights.policy import decide
 from schema.models import Permission, RightsRecord, RightsStatus, SourceVersion
 
-SLICE2 = pytest.mark.xfail(strict=True, reason="S1 Slice 2: grants still name content hashes (POL-T21, AR21)")
 NOW = datetime(2026, 12, 19, 12, 0, tzinfo=UTC)
 WORDS = "The Fund shall lend."
 SHA = sha256(WORDS.encode()).hexdigest()
@@ -45,8 +44,9 @@ def granted(work="rw-law", hashes=(SHA,), **more):
 
 def test_a_grant_on_one_work_never_covers_a_sibling_work_with_the_same_words():
     """POL-T21: no sibling grant transfers (a grant is the work's own)."""
-    assert decide(granted("rw-law"), version("ver_a"), now=NOW).full_text
-    assert not decide(granted("rw-law"), version("ver_b", work="rw-other"), now=NOW).full_text
+    record = granted("rw-law", approved_versions=["ver_a", "ver_b"])
+    assert decide(record, version("ver_a"), now=NOW).full_text
+    assert not decide(record, version("ver_b", work="rw-other"), now=NOW).full_text
 
 
 @pytest.mark.parametrize("revoked", ["rw-law-en", "rw-law-fr"])
@@ -90,7 +90,6 @@ def test_an_annex_comes_down_with_its_main_law_even_with_the_same_words(
     assert collection.statuses()["rw-annex"]["details"] == "taken_down"
 
 
-@SLICE2
 def test_a_bare_hash_is_not_a_grant():
     """AR21, POL-T21: "An approval list of hashes cannot confer permission." A record that grants only a
     hash serves no version, whichever version carries those bytes; a grant must name the version."""
@@ -148,16 +147,20 @@ def test_a_record_granted_by_hash_before_names_what_it_served_and_opens_nothing_
     store,
     tmp_path,
 ):
-    """The first run after this change takes nothing down and serves nothing that was not served."""
-    from rights.policy import public_corpus
+    """Phase D: a record stored with hashes only serves nothing (fail closed); migration 0076 names what it
+    served beforehand. If one is ever met, the next run names what its hashes served, and no more."""
+    from rights.policy import public_corpus, served_by_hash
 
     collection = Collection(tmp_path)
     collection.add("rw-law-en", "rw-law", "en", raw="7" * 64)
     collection.run(store)
-    corpus = store.load()
-    next(r for r in corpus.rights if r.source_id == "rw-law").approved_versions = []  # as stored before
-    store.save(corpus)
     served = sorted(v.id for v in public_corpus(store.load()).versions)
+    corpus = store.load()
+    record = next(r for r in corpus.rights if r.source_id == "rw-law")
+    record.approved_versions = []  # as stored before versions were named
+    assert served_by_hash(record, corpus.versions) == served
+    store.save(corpus)
+    assert public_corpus(store.load()).versions == []
     collection.run(store)
     assert sorted(v.id for v in public_corpus(store.load()).versions) == served
     assert rights_of(store).approved_versions == served

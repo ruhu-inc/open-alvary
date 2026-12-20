@@ -304,6 +304,9 @@ def test_tool_filtering_and_bounds(cleared, store):
         *big_corpus.rights[0].approved_content_hashes,
         digest,
     ]
+    big_corpus.rights[0].approved_versions = sorted(
+        {*big_corpus.rights[0].approved_versions, "test-version-big"}
+    )
     store.save(big_corpus)
 
     anchor_resp = client.post(
@@ -700,6 +703,7 @@ def _with_part(cleared, words: str, node_id: str):
         )
     )
     corpus.rights[0].approved_content_hashes = [*corpus.rights[0].approved_content_hashes, digest]
+    corpus.rights[0].approved_versions = sorted({*corpus.rights[0].approved_versions, f"{node_id}-version"})
     return corpus
 
 

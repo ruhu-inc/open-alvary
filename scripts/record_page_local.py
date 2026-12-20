@@ -38,6 +38,7 @@ from starlette.responses import FileResponse, PlainTextResponse, Response
 
 from api.site import create_site_app
 from api.store import Store, metadata
+from rights.policy import served_by_hash
 from schema.models import (
     Authority,
     Corpus,
@@ -362,6 +363,11 @@ def corpus() -> Corpus:
     for index, rights in enumerate(held.rights):
         if rights.source_id == PLAIN_ID:
             held.rights[index] = _rights(rights.id, PLAIN_ID, [plain.content_hash], now)
+    # Published texts, so each is granted by name as a publishing run grants it (S1 Slice 2 Phase D).
+    for index, rights in enumerate(held.rights):
+        held.rights[index] = rights.model_copy(
+            update={"approved_versions": served_by_hash(rights, held.versions)}
+        )
     return Corpus.model_validate(held.model_dump())
 
 

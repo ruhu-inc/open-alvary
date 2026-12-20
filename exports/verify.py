@@ -150,7 +150,10 @@ def _still_public(directory: Path, repository: LegacyRepository) -> bool:
             current = rights.get(row["source_id"])
             if current is None:
                 return False
-            released = RightsRecord.model_validate(row).model_dump(mode="json", exclude={"privacy_status"})
+            released = RightsRecord.model_validate(row).model_dump(
+                mode="json",
+                exclude={"privacy_status", "approved_versions"},  # neither is ever told
+            )
             if released != told_rights(RightsRecord.model_validate(current)):
                 return False
     lineage = restrictions()

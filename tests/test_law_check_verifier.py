@@ -840,6 +840,12 @@ def _build_test_catalogue(store, base_catalogue: Corpus) -> LegacyCatalogue:
         )
     corpus.rights.append(_make_rights("ng-two-readings", hashes))
 
+    # Published texts, each granted by name as a publishing run grants it (S1 Slice 2 Phase D).
+    from rights.policy import served_by_hash
+
+    corpus.rights = [
+        r.model_copy(update={"approved_versions": served_by_hash(r, corpus.versions)}) for r in corpus.rights
+    ]
     store.save(corpus)
     conn = store.engine.connect()
     return LegacyCatalogue(LegacyRepository(conn))

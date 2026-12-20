@@ -39,7 +39,9 @@ def whole_corpus_answer(directory, corpus):
         all(s["id"] in sources for s in rows["sources"])
         and all((v["id"], v["content_hash"]) in versions for v in rows["versions"])
         and all(
-            RightsRecord.model_validate(r).model_dump(mode="json", exclude={"privacy_status"})
+            RightsRecord.model_validate(r).model_dump(
+                mode="json", exclude={"privacy_status", "approved_versions"}
+            )
             == rights.get(r["source_id"])
             for r in rows["rights"]
         )
@@ -361,6 +363,7 @@ def test_lineage_restriction_rechecks_published_bundles_and_new_exports(
     cleared.structure.append(
         cleared.structure[0].model_copy(update={"id": "second-node", "version_id": child.id})
     )
+    cleared.rights[0].approved_versions = sorted({*cleared.rights[0].approved_versions, child.id})  # by name
     store.save(cleared)
     output = tmp_path / "local"
     write_release(cleared, output, "2026-10-05", "ng")

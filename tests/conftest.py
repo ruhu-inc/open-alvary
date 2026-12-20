@@ -78,6 +78,7 @@ def cleared(catalogue):
         legal_note="Synthetic fixture only",
         database_rights_notes="Synthetic fixture only",
         approved_content_hashes=[digest],
+        approved_versions=[version.id],  # granted by name, as a publishing run grants (S1 Slice 2)
         metadata_public=True,
         metadata_basis="Synthetic test metadata",
     )
