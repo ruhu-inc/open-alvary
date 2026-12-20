@@ -91,8 +91,10 @@ def test_the_change_list_and_summary_never_borrow_one_texts_label_for_the_others
     one text, so they give the locator, never the label of whichever text happens to come first."""
     from test_postgres_unapplied_changes import change, record
 
+    # Both texts name their whole document with a heading of their own, so either one's label is wrong
+    # for the other whichever comes first (AG-S1DONE-03).
     english = [
-        {"kind": "heading", "text": "PART I PRELIMINARY"},
+        {"kind": "heading", "text": "THE EXAMPLE ACT"},
         {"kind": "paragraph", "text": "1. The Fund shall lend."},
     ]
     french = [
@@ -126,6 +128,10 @@ def test_migration_0076_names_what_each_hash_only_record_served_and_nothing_more
     with store.engine.begin() as conn:
         conn.execute(tables["versions"].insert().values(id=rejected.id, source_id=WORK, language=rejected.language,
                                                         payload=SourceVersion.model_validate(rejected).model_dump(mode="json")))  # fmt: skip
+        # Verified, but with no verifier recorded: its verification is not complete (AG-S1DONE-01).
+        unattested = {**a.model_dump(mode="json"), "id": "ver_" + "e" * 32, "content_verifier": None}
+        conn.execute(tables["versions"].insert().values(id=unattested["id"], source_id=WORK,
+                                                        language=a.language, payload=unattested))  # fmt: skip
         payload = conn.scalar(
             __import__("sqlalchemy").text("SELECT payload FROM rights WHERE source_id = :w"), {"w": WORK}
         )

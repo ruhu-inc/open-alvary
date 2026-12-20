@@ -354,9 +354,3 @@ class Qualifier:
             "unapplied_changes": tuple(UnappliedChange(**e) for e in entries),
             "unapplied_changes_total": total,
         }
-
-    def summary(self, source, versions, nodes) -> dict | None:
-        changes = self.changes.of(source.id)
-        if not changes:
-            return None
-        return summary(changes, [v.id for v in versions], labeller(nodes, source.document_type))
