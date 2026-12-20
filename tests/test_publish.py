@@ -1809,7 +1809,7 @@ def test_a_text_approved_as_it_stands_stays_public_though_this_run_could_not_bui
     collection.add("rw-law", "rw-law")
     collection.run(store)
     collection.docs["rw-law"]["built"] = approved_text("Read differently under new rules.").text
-    monkeypatch.setattr(publish, "run_inputs", lambda countries: "new rules")  # a deploy: the run is full
+    monkeypatch.setattr(publish, "run_inputs", lambda *_: "new rules")  # a deploy: the run is full
     summary = collection.run(store)["countries"]["rw"]
     assert "approve it again" in summary["texts_skipped"]["rw-law"]
     assert public_texts(store) == [("rw-law", "en")] and summary["texts"]["withdrawn"] == 0
@@ -2903,7 +2903,7 @@ def test_a_run_names_each_public_text_too_large_for_the_record_page_and_says_so_
     sizes = _largest_answers(store)
     assert sizes["rw-long"] > sizes["rw-short"]
     monkeypatch.setattr(site, "MAX_TEXT_BYTES", sizes["rw-long"] - 1)
-    monkeypatch.setattr(publish, "run_inputs", lambda countries: "new rules")  # a deploy: the run is full
+    monkeypatch.setattr(publish, "run_inputs", lambda *_: "new rules")  # a deploy: the run is full
     why = f"its answer is up to {sizes['rw-long']:,} bytes; the page reads at most {sizes['rw-long'] - 1:,}"
     before = snapshot(store)
     for dry_run in (True, False):
