@@ -84,3 +84,25 @@ def test_before_migration_0074_the_catalogue_reads_the_records_instead_of_the_ga
         conn.execute(__import__("sqlalchemy").text("ALTER TABLE rights DROP COLUMN gate_granted"))
         assert LegacyRepository(conn).published_counts(__import__("datetime").datetime.now()) is None
         conn.rollback()
+
+
+def test_the_change_list_and_summary_never_borrow_one_texts_label_for_the_others(store, tmp_path):
+    """S1 (brief step 5): two texts of one law that cite a part differently. The record's views name no
+    one text, so they give the locator, never the label of whichever text happens to come first."""
+    from test_postgres_unapplied_changes import change, record
+
+    english = [
+        {"kind": "heading", "text": "PART I PRELIMINARY"},
+        {"kind": "paragraph", "text": "1. The Fund shall lend."},
+    ]
+    french = [
+        {"kind": "heading", "text": "PARTIE I PRÉLIMINAIRES"},
+        {"kind": "paragraph", "text": "1. Le Fonds prête."},
+    ]
+    publish_act(store, english)
+    publish_act(store, french, language="fr", record=False)
+    record(store, change("substituted", locators=("document",)))
+    client = TestClient(create_v1_app(store, tmp_path, lambda: []))
+    [item] = client.get(f"/sources/{WORK}/legal-changes").json()["items"]
+    assert item["affected"] == "document"
+    assert client.get(f"/sources/{WORK}").json()["changes_summary"]["affected"] == ["document"]

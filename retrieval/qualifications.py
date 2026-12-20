@@ -294,6 +294,22 @@ def labeller(nodes, document_type: str | None) -> Callable[[str], str]:
     return label
 
 
+def shared_labeller(structures, document_type: str | None) -> Callable[[str], str]:
+    """A locator as every public text of the record that has it cites it, for a view that names no one
+    text (a record's change list and summary; S1, Q04-T3): never one text's label borrowed for the others.
+    Where the texts that have it cite it differently, the locator itself, which names no text's wording."""
+    labels = [(labeller(nodes, document_type), {n.locator for n in nodes}) for nodes in structures]
+    cache: dict[str, str] = {}
+
+    def label(locator: str) -> str:
+        if locator not in cache:
+            found = {cite(locator) for cite, held in labels if locator in held}
+            cache[locator] = found.pop() if len(found) == 1 else (locator or "")
+        return cache[locator]
+
+    return label
+
+
 class Qualifier:
     """Qualifies reads for one request: the reviewed changes of each work, the amending provisions' anchors
     where the amending law is public, and the fields each surface adds."""

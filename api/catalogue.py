@@ -518,13 +518,12 @@ class LegacyCatalogue:
         """Every reviewed change by a later law to a record's words, newest first, a page at a time; with
         ``locator``, those that reach that part (as a read of it is qualified). Each says whether each
         published text of the record includes it (legal-status plan, Phase 2B)."""
-        from retrieval.qualifications import Qualifier, labeller, reaches
+        from retrieval.qualifications import Qualifier, reaches, shared_labeller
 
         source, rights = self._require(source_id)
         changes = self._changes_reader().of(source.id)
         versions = list(self._approved(source, rights))
-        nodes = self._ordered_nodes(versions[0]) if versions else []
-        label = labeller(nodes, source.document_type)
+        label = shared_labeller([self._ordered_nodes(v) for v in versions], source.document_type)
         later = {c.supersedes: c.event_id for c in changes if c.supersedes}
         found = [c for c in changes if locator is None or reaches(c, locator)]
         found.sort(key=lambda c: (c.date_from or date.max, c.event_id), reverse=True)
@@ -575,14 +574,14 @@ class LegacyCatalogue:
 
     def _changes_summary(self, source, rights):
         """What later laws did to the record's words, before any part is read (Phase 2B)."""
-        from retrieval.qualifications import labeller, summary
+        from retrieval.qualifications import shared_labeller, summary
 
         changes = self._changes_reader().of(source.id)
         if not changes:
             return None
         versions = list(self._approved(source, rights))
-        nodes = self._ordered_nodes(versions[0]) if versions else []
-        found = summary(changes, [v.id for v in versions], labeller(nodes, source.document_type))
+        label = shared_labeller([self._ordered_nodes(v) for v in versions], source.document_type)
+        found = summary(changes, [v.id for v in versions], label)
         return ChangesSummary(**found) if found else None
 
     def _access(self, access, jurisdiction):
