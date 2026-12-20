@@ -1,8 +1,7 @@
 """S1 Slice 2 on PostgreSQL: the grant by version on every read path (AR21, POL-T21).
 
 Phase A names the versions a record grants and rights.policy.decide holds every read that goes through it
-to that list. The gate columns of migration 0045 still read the hash only, so a count taken from them can
-name a version decide refuses: Phase B. That test is strict-xfail until then.
+to that list. Phase B (migration 0074) holds the gate columns' counts and "has a text" answers to it too.
 """
 
 import pytest
@@ -16,7 +15,6 @@ from api.store import tables
 from api.v1 import create_v1_app
 
 pytestmark = pytest.mark.postgres
-PHASE_B = pytest.mark.xfail(strict=True, reason="S1 Slice 2 Phase B: SQL gates still grant by hash")
 
 
 def unnamed_twin(store):
@@ -40,13 +38,38 @@ def test_a_version_the_record_does_not_name_is_not_served(store, tmp_path):
     assert [v["id"] for v in client.get(f"/sources/{WORK}/versions").json()["items"]] == [a.id]
 
 
-@PHASE_B
-def test_the_published_counts_count_only_named_versions(store):
+def test_the_gates_count_only_named_versions_as_decide_does(store):
+    """Phase B (migration 0074): the counts and "has a text" answers from the gate columns agree with
+    rights.policy.decide on a record that names its versions; one it does not name is not counted."""
     from datetime import UTC, datetime
 
     from api.repositories import LegacyRepository
+    from rights.policy import decide
+
+    a, b = unnamed_twin(store)
+    now = datetime.now(UTC)
+    corpus = store.load()
+    record = next(r for r in corpus.rights if r.source_id == WORK)
+    assert [
+        v.id for v in corpus.versions if v.source_id == WORK and decide(record, v, now=now).full_text
+    ] == [a.id]
+    with store.engine.connect() as conn:
+        repository = LegacyRepository(conn)
+        assert repository.published_counts(now)["ng"] == (1, 1)
+        assert repository.readable_among([WORK], now) == {WORK}
+    corpus = store.load()
+    next(r for r in corpus.rights if r.source_id == WORK).approved_versions = [b.id]  # only the unserved twin
+    store.save(corpus)
+    with store.engine.connect() as conn:
+        assert LegacyRepository(conn).published_counts(now)["ng"] == (1, 1)
+
+
+def test_before_migration_0074_the_catalogue_reads_the_records_instead_of_the_gates(store):
+    """Without gate_granted the gates cannot hold a record to its named versions, so they are not used."""
+    from api.repositories import LegacyRepository
 
     unnamed_twin(store)
-    with store.engine.connect() as conn:
-        counts = LegacyRepository(conn).published_counts(datetime.now(UTC))
-    assert counts["ng"] == (1, 1)
+    with store.engine.begin() as conn:
+        conn.execute(__import__("sqlalchemy").text("ALTER TABLE rights DROP COLUMN gate_granted"))
+        assert LegacyRepository(conn).published_counts(__import__("datetime").datetime.now()) is None
+        conn.rollback()

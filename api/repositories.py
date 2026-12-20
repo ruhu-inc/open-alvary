@@ -113,18 +113,21 @@ EDGE_ORDER = [
 # (tests/test_postgres_coverage.py holds it to decide's answers). The tests on the time of asking and the
 # approved hash stay outside the joins (OFFSET 0): the planner cannot tell they nearly always pass, and would
 # look up each record's source one at a time if it took them for rare. Telling IDs apart needs no locale, and
-# sorting them by one took two thirds of the time.
-READ_NOW = """
+# sorting them by one took two thirds of the time. A record that names its versions (migration 0074,
+# S1 Slice 2) grants each by its ID, so a text with the same words that it does not name is not counted.
+READ_NOW_FOR = """
         gate_verified_at::timestamptz <= :now
         AND gate_reviewed_at::timestamptz <= :now
         AND (gate_expires_at IS NULL OR gate_expires_at::timestamptz > :now)
         AND gate_approved::jsonb ? gate_content_hash
+        AND (gate_granted IS NULL OR gate_granted::jsonb ? {version})
 """
+READ_NOW = READ_NOW_FOR.format(version="gate_version_id")
 PUBLISHED_COUNTS = text(
     f"""
     SELECT jurisdiction_id, count(DISTINCT source_id COLLATE "C") AS sources, count(*) AS versions FROM (
         SELECT s.jurisdiction_id, v.source_id, v.gate_content_hash, v.gate_verified_at,
-               r.gate_reviewed_at, r.gate_expires_at, r.gate_approved
+               r.gate_reviewed_at, r.gate_expires_at, r.gate_approved, r.gate_granted, v.id AS gate_version_id
         FROM versions v
         JOIN rights r ON r.source_id = v.source_id
         JOIN sources s ON s.id = v.source_id
@@ -139,7 +142,7 @@ PUBLISHED_COUNTS = text(
 READABLE = f"""
     SELECT DISTINCT source_id COLLATE "C" AS source_id FROM (
         SELECT v.source_id, v.gate_content_hash, v.gate_verified_at,
-               r.gate_reviewed_at, r.gate_expires_at, r.gate_approved
+               r.gate_reviewed_at, r.gate_expires_at, r.gate_approved, r.gate_granted, v.id AS gate_version_id
         FROM versions v
         JOIN rights r ON r.source_id = v.source_id
         WHERE v.gate_text AND r.gate_text
@@ -173,7 +176,7 @@ MATCHED = f"""
     ), readable AS (
         SELECT DISTINCT source_id COLLATE "C" AS source_id FROM (
             SELECT v.source_id, v.gate_content_hash, v.gate_verified_at,
-                   r.gate_reviewed_at, r.gate_expires_at, r.gate_approved
+                   r.gate_reviewed_at, r.gate_expires_at, r.gate_approved, r.gate_granted, v.id AS gate_version_id
             FROM {{texts}}
             WHERE v.gate_text AND r.gate_text
             OFFSET 0
@@ -245,8 +248,10 @@ class LegacyRepository:
             self._has_gates = self.connection.dialect.name == "postgresql" and bool(
                 self.connection.scalar(
                     text(
-                        "SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('rights')"
-                        " AND attname = 'gate_text' AND NOT attisdropped"
+                        # gate_granted (migration 0074) too: without it the gates cannot hold a record
+                        # to the versions it names, so the records are read instead.
+                        "SELECT count(*) = 2 FROM pg_attribute WHERE attrelid = to_regclass('rights')"
+                        " AND attname IN ('gate_text', 'gate_granted') AND NOT attisdropped"
                     )
                 )
             )
@@ -422,7 +427,8 @@ class LegacyRepository:
                     JOIN rights r ON r.source_id = v.source_id
                     JOIN sources s ON s.id = v.source_id
                     WHERE v.source_id = ANY(CAST(:ids AS text[]))
-                      AND v.gate_text AND r.gate_text AND s.gate_identity AND {READ_NOW}
+                      AND v.gate_text AND r.gate_text AND s.gate_identity
+                      AND {READ_NOW_FOR.format(version="v.id")}
                     """
                 ),
                 {"ids": list(ids), "now": now},
