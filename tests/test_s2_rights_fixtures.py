@@ -99,7 +99,11 @@ def test_a_bare_hash_is_not_a_grant():
         assert not decide(record, version(vid, **more), now=NOW).full_text, vid
 
 
-@SLICE2
+@pytest.mark.xfail(
+    strict=True,
+    reason="Phase C option A deferred by the owner (20 Dec 2026): no record grants quoting apart from full "
+    "text yet; stored quotes are bound to their exact version instead (option B)",
+)
 def test_a_full_text_grant_is_not_a_grant_to_quote():
     """AR21: "A grant to quote is distinct from full-text." The decision must say what operation it
     permits; today it has only metadata and full text."""

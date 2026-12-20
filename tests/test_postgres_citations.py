@@ -374,3 +374,54 @@ def test_a_citations_words_are_served_only_from_their_own_public_text_and_never_
         *related(v1, CITED, kind="cited_by")["items"],
     ):
         assert "quote" not in item and "printed" not in item
+
+
+def test_a_quote_is_served_only_while_the_very_version_it_was_taken_from_is_public(store, v1):
+    """S1 Slice 2 Phase C (option B, AR21): a stored quote names the version it was taken from. A twin
+    with the same words does not keep it served once that version is withdrawn by name."""
+    from api.store import tables
+
+    case_law(store)
+    publish(store, to_act())
+    corpus = store.load()
+    quoted = next(v for v in corpus.versions if v.source_id == CITING)
+    twin = quoted.model_copy(update={"id": "ver_" + "d" * 32})
+    nodes = [
+        n.model_copy(update={"id": n.id + "-twin", "version_id": twin.id,
+                             "parent_id": n.parent_id and n.parent_id + "-twin",
+                             "target_node_id": n.target_node_id and n.target_node_id + "-twin"})
+        for n in corpus.structure if n.version_id == quoted.id
+    ]  # fmt: skip
+    with store.engine.begin() as conn:
+        conn.execute(tables["versions"].insert().values(id=twin.id, source_id=CITING, language=twin.language,
+                                                         payload=twin.model_dump(mode="json")))  # fmt: skip
+        for n in nodes:
+            conn.execute(tables["structure"].insert().values(id=n.id, source_id=CITING, version_id=twin.id,
+                                                              payload=n.model_dump(mode="json")))  # fmt: skip
+    corpus = store.load()
+    record = next(r for r in corpus.rights if r.source_id == CITING)
+    record.approved_versions = sorted({*record.approved_versions, quoted.id, twin.id})
+    store.save(corpus)
+    [both] = related(v1, ACT, kind="cited_by")["items"]
+    assert both["quote"] == to_act()["quote"]
+    corpus = store.load()
+    record = next(r for r in corpus.rights if r.source_id == CITING)
+    record.approved_versions = [twin.id]  # the quoted version withdrawn by name; its twin stays public
+    store.save(corpus)
+    [stale] = related(v1, ACT, kind="cited_by")["items"]
+    assert "quote" not in stale and "printed" not in stale
+
+
+def test_a_treatment_passage_names_its_version_and_an_older_row_keeps_the_hash_rule(store, v1):
+    """Phase C: a treatment's passage records its version too; a row recorded before 0075 has none and is
+    served by its hash, as before (nothing it served is taken away, nothing new is opened)."""
+    case_law(store)
+    publish(store, to_judgment(overruling()))
+    version = next(v.id for v in store.load().versions if v.source_id == CITING)
+    with store.engine.begin() as conn:
+        t = {n: namespace(conn).qualified(conn, "corpus", n) for n in ("citation", "judicial_treatment")}
+        assert conn.scalar(text(f"SELECT source_version_id FROM {t['judicial_treatment']}")) == version
+        assert conn.scalar(text(f"SELECT source_version_id FROM {t['citation']}")) == version
+        conn.execute(text(f"UPDATE {t['citation']} SET source_version_id = NULL"))
+    [older] = related(v1, CITED, kind="cited_by")["items"]
+    assert older["quote"] == PARAGRAPH_3

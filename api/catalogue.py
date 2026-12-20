@@ -227,11 +227,22 @@ def _withholds_names(source) -> bool:
     return NAME_WITHHELD in words
 
 
+def _from_public(row: dict, kind: str, public_texts: set[str]) -> bool:
+    """Whether the words in ``row`` (``printed`` or ``quoted``) were taken from a text public now: the very
+    version they name (S1 Slice 2 Phase C, AR21), or, for a row recorded before versions were named, a
+    public text with their hash."""
+    version = row.get(f"{kind}_version")
+    if version is not None:
+        return version in public_texts
+    return row.get(f"{kind}_from") in public_texts
+
+
 def _asserted(row: dict, public_texts: set[str], names_withheld: bool = False) -> dict:
     """A judgment's reviewed citation or treatment as a relationship's fields: its paragraph, the part it
     cites, the review, and its words only while the very text of the citing judgment they were taken from
-    is public (``public_texts``: the content hashes of its public texts). A citation's words name the case
-    it cites, so they are never served while that case withholds names (findings 2026-11-16, item 33)."""
+    is public (``public_texts``: the IDs and content hashes of its public texts). A citation's words name
+    the case it cites, so they are never served while that case withholds names (findings 2026-11-16,
+    item 33)."""
     review = {
         "level": row["level"],
         "reviewed_by": row["reviewed_by"],
@@ -248,8 +259,10 @@ def _asserted(row: dict, public_texts: set[str], names_withheld: bool = False) -
         "citing_pinpoint": row["citing_pinpoint"],
         "cited_locator": row["cited_locator"],
         "cited_pinpoint": row["cited_pinpoint"],
-        "printed": row["printed"] if row.get("printed_from") in public_texts and not names_withheld else None,
-        "quote": row["quote"] if row.get("quoted_from") in public_texts and not names_withheld else None,
+        "printed": row["printed"]
+        if _from_public(row, "printed", public_texts) and not names_withheld
+        else None,
+        "quote": row["quote"] if _from_public(row, "quoted", public_texts) and not names_withheld else None,
         "opinion": row.get("opinion"),
         "review": review,
     }
@@ -702,7 +715,7 @@ class LegacyCatalogue:
         # A citation's words are the citing judgment's text: shown only while that text is public.
         citing = {link["citing_work"] for _, _, link in edges if isinstance(link, dict)}
         readable = {
-            work: {version.content_hash for version in self._approved(*pair)}
+            work: {key for version in self._approved(*pair) for key in (version.id, version.content_hash)}
             for work, pair in self._public(citing).items()
         }
         # A case whose names are withheld shows NAME_WITHHELD in its title or citation (operations.publish).

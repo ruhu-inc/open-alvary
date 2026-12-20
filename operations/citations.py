@@ -335,6 +335,7 @@ def _parts(service, work_id: str) -> dict[str, dict]:
                     "pinpoint": service._pinpoint(node, source.document_type, by_id) or node.locator,
                     "order": order,
                     "text": version.content_hash,
+                    "version": version.id,
                 },
             )
     return found
@@ -465,10 +466,10 @@ def publish(engine, citations: CitationFile, *, dry_run: bool = False) -> dict:
                         f"INSERT INTO {t['citation']} (citation_id, citing_work, citing_locator, citing_pinpoint,"
                         " citing_order, cited_work, cited_locator, cited_pinpoint, cited_order, printed, quote,"
                         " evidence_url, extraction, review_state, reviewed_by, reviewer_role, reviewed_at,"
-                        " source_sha256)"
+                        " source_sha256, source_version_id)"
                         " VALUES (:id, :citing_work, :citing_locator, :citing_pinpoint, :citing_order, :cited_work,"
                         " :cited_locator, :cited_pinpoint, :cited_order, :printed, :quote, :url, :extraction,"
-                        " 'reviewed', :by, :role, :at, :source)"
+                        " 'reviewed', :by, :role, :at, :source, :source_version)"
                     ),
                     {
                         "id": citation.id, "citing_work": citation.citing_work,
@@ -482,6 +483,7 @@ def publish(engine, citations: CitationFile, *, dry_run: bool = False) -> dict:
                         "role": citation.reviewer_role, "at": citation.reviewed_at,
                         # Its words are served only while this very text of the citing judgment is public.
                         "source": paragraph["text"],
+                        "source_version": paragraph["version"],  # that very version (Phase C, AR21)
                     },
                 )  # fmt: skip
                 report["citations_added"] += 1
@@ -504,9 +506,9 @@ def publish(engine, citations: CitationFile, *, dry_run: bool = False) -> dict:
                     text(
                         f"INSERT INTO {t['judicial_treatment']} (treatment_id, citation_id, treatment, opinion,"
                         " quote, review_state, reviewed_by, reviewer_role, reviewer_qualification, reviewed_at,"
-                        " source_sha256)"
+                        " source_sha256, source_version_id)"
                         " VALUES (:id, :citation, :kind, :opinion, :quote, 'reviewed', :by, :role, :qualification,"
-                        " :at, :source)"
+                        " :at, :source, :source_version)"
                     ),
                     {
                         "id": treatment.id, "citation": citation.id, "kind": treatment.kind,
@@ -514,6 +516,9 @@ def publish(engine, citations: CitationFile, *, dry_run: bool = False) -> dict:
                         "role": treatment.reviewer_role, "qualification": treatment.reviewer_qualification,
                         "at": treatment.reviewed_at,
                         "source": (part_of(citation.citing_work, citation.citing_locator) or {}).get("text"),
+                        "source_version": (part_of(citation.citing_work, citation.citing_locator) or {}).get(
+                            "version"
+                        ),
                     },
                 )  # fmt: skip
                 report["treatments_added"] += 1
