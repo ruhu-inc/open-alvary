@@ -5,6 +5,8 @@ import json
 import logging
 import os
 from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 from sqlalchemy import JSON, Column, ForeignKey, MetaData, String, Table, create_engine, event, select, text
@@ -144,6 +146,20 @@ def merged_ids(conn: Connection) -> set[str]:
     return found
 
 
+@dataclass(frozen=True)
+class Inventory:
+    """What Store.inventory reads: keys, rights records and public flags, no text (S2 M7 step 3)."""
+
+    places: dict[str, str]  # work -> its jurisdiction
+    flagged: set[str]  # works whose rights record says metadata_public
+    records: set[str]  # works whose record is public (rights.policy.decide(record).metadata)
+    cleared: set[str]  # works whose privacy review is cleared or redacted
+    reviewed: set[tuple[str, str]]  # (work, language) with a reviewed text its record approves by hash
+    served: set[tuple[str, str]]  # (work, language) with a reviewed text the public projection serves now
+    versions: dict[str, tuple[str, str]]  # version -> (work, content hash)
+    rows: int  # rows read, as the run reports its inventory check
+
+
 def _digest(payload) -> str:
     return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
@@ -219,6 +235,80 @@ class Store:
             for payload in payloads_
         }
         return corpus
+
+    def inventory(self) -> "Inventory":
+        """What a bounded run must still see country-wide (S2 M7 step 3; AR20's separate inventory check,
+        counted on the run): each work's place, its rights record (small: no text), and of each version only
+        its keys and what the public projection reads (rights.policy.decide). No title, text or node is
+        read. One snapshot, like load_works."""
+        from types import SimpleNamespace
+
+        from rights.policy import decide
+        from schema.models import RightsRecord
+
+        rights, versions, sources = tables["rights"], tables["versions"], tables["sources"]
+        v = versions.c.payload
+        with self.engine.begin() as conn:
+            if conn.dialect.name == "postgresql":
+                conn.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"))
+            check_legacy_authority(conn, write=False)
+            places = dict(conn.execute(select(sources.c.id, sources.c.jurisdiction_id)).all())
+            granted = list(conn.scalars(select(rights.c.payload)))
+            keys = conn.execute(
+                select(
+                    versions.c.id,
+                    versions.c.source_id,
+                    versions.c.language,
+                    v["content_hash"].as_string(),
+                    v["serialization_profile"].as_string(),
+                    v["verification_status"].as_string(),
+                    v["content_verifier"].as_string(),
+                    v["content_verified_at"].as_string(),
+                )
+            ).all()
+        records = {payload["source_id"]: RightsRecord.model_validate(payload) for payload in granted}
+        light = [
+            SimpleNamespace(
+                id=vid, source_id=work, language=language, content_hash=sha, serialization_profile=profile,
+                verification_status=status, content_verifier=verifier,
+                content_verified_at=datetime.fromisoformat(at.replace("Z", "+00:00")) if at else None,
+            )
+            for vid, work, language, sha, profile, status, verifier, at in keys
+        ]  # fmt: skip
+        return Inventory(
+            places=places,
+            flagged={work for work, r in records.items() if r.metadata_public},
+            records={work for work, r in records.items() if decide(r).metadata},
+            cleared={work for work, r in records.items() if r.privacy_status in ("cleared", "redacted")},
+            reviewed={
+                (x.source_id, x.language)
+                for x in light
+                if x.serialization_profile
+                and x.verification_status == "verified"
+                and x.source_id in records
+                and x.content_hash in records[x.source_id].approved_content_hashes
+            },
+            served={
+                (x.source_id, x.language)
+                for x in light
+                if x.serialization_profile and decide(records.get(x.source_id), x).full_text
+            },
+            versions={x.id: (x.source_id, x.content_hash) for x in light},
+            rows=len(places) + len(granted) + len(light),
+        )
+
+    def linked(self, works: Iterable[str]) -> set[str]:
+        """The works at either end of a link (amendment) touching these works: keys only."""
+        table, works, found = tables["amendments"], sorted(set(works)), set()
+        with self.engine.connect() as conn:
+            for start in range(0, len(works), 500):
+                chunk = works[start : start + 500]
+                for column in (table.c.source_id, table.c.target_source_id):
+                    for row in conn.execute(
+                        select(table.c.source_id, table.c.target_source_id).where(column.in_(chunk))
+                    ):
+                        found.update(row)
+        return found
 
     def _write_transaction(self):
         return self.engine.begin()

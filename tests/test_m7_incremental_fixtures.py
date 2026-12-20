@@ -1,12 +1,11 @@
 """S2 (M7) prerequisite tests for AR20 and C2-T20: routine publication reads only what changed. Not product code.
 
-The passing test is the reference oracle the incremental path must keep matching: a run that changes one
-work leaves the catalogue exactly as a clean full replay of the same approvals would. The strict-xfail
-tests state the AR20 bound and fail loudly once routine runs stop materialising the whole catalogue;
-their marker then comes off.
+The reference oracle the incremental path must keep matching: a run that changes one work leaves the
+catalogue exactly as a clean full replay of the same approvals would. The AR20 bound: what a routine run
+materialises (Store.load and Store.load_works alike) holds no unrelated work and does not grow with the
+catalogue. They were strict xfails until S2 M7 step 3.
 """
 
-import pytest
 from test_publish import Collection, public_records, public_texts, snapshot
 from test_publish import both_decisions as both_decisions  # noqa: F401
 from test_publish import decisions as decisions  # noqa: F401
@@ -14,7 +13,6 @@ from test_publish import decisions as decisions  # noqa: F401
 from api import store as store_module
 from api.store import Store
 
-AR20 = pytest.mark.xfail(strict=True, reason="S2 M7 AR20: routine runs still load the whole catalogue")
 WORKS = 12
 
 
@@ -26,17 +24,17 @@ def catalogue(tmp_path, works=WORKS):
 
 
 def materialised(monkeypatch):
-    """Every catalogue row a Store.load() hands back, by the work it belongs to."""
+    """Every catalogue row Store.load() or Store.load_works() hands back, by the work it belongs to."""
     seen: list[str] = []
-    real = store_module.Store.load
+    real, bounded = store_module.Store.load, store_module.Store.load_works
 
-    def counting(self):
-        corpus = real(self)
+    def count(corpus):
         for name in ("sources", "rights", "versions", "structure", "citations"):
             seen.extend(getattr(row, "source_id", None) or row.id for row in getattr(corpus, name))
         return corpus
 
-    monkeypatch.setattr(store_module.Store, "load", counting)
+    monkeypatch.setattr(store_module.Store, "load", lambda self: count(real(self)))
+    monkeypatch.setattr(store_module.Store, "load_works", lambda self, ids: count(bounded(self, ids)))
     return seen
 
 
@@ -66,7 +64,6 @@ def test_a_run_that_changes_one_work_matches_a_clean_full_replay(both_decisions,
     engine.dispose()
 
 
-@AR20
 def test_a_routine_run_materialises_no_unrelated_work(both_decisions, store, tmp_path, monkeypatch):  # noqa: F811
     """C2-T20: for a fixed affected set, no unrelated work's payloads or nodes are materialised."""
     collection = catalogue(tmp_path)
@@ -76,9 +73,9 @@ def test_a_routine_run_materialises_no_unrelated_work(both_decisions, store, tmp
     collection.run(store)
     unrelated = {work for work in seen if work.startswith("rw-law-") and work != "rw-law-3"}
     assert unrelated == set()
+    assert "rw-law-3" in seen  # the changed work was read: the run was not empty
 
 
-@AR20
 def test_what_a_routine_run_reads_does_not_grow_with_the_catalogue(
     both_decisions, store, tmp_path, monkeypatch
 ):  # noqa: F811
@@ -96,7 +93,7 @@ def test_what_a_routine_run_reads_does_not_grow_with_the_catalogue(
         collection.run(target)
         counts.append(len(seen))
         monkeypatch.undo()
-    assert counts[1] == counts[0]
+    assert counts[1] == counts[0] > 0, counts
 
 
 def _fresh_store():
