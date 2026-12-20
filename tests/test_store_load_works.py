@@ -6,6 +6,7 @@ the merge checks still holding for a merged work outside the bounded set.
 """
 
 import pytest
+from sqlalchemy import event
 from test_publish import Collection
 from test_publish import both_decisions as both_decisions  # noqa: F401
 from test_publish import decisions as decisions  # noqa: F401
@@ -87,3 +88,26 @@ def test_a_merge_through_a_bounded_corpus_must_still_take_the_merged_work_down(s
     corpus.sources[0].former_ids = [merged]
     with pytest.raises(MergedRefused):
         store.save(corpus)
+
+
+def test_the_outside_rights_lookup_is_batched_like_load_works(store, cleared):
+    """AG-M7S1-02: a save merging more works than one batch reads their rights 500 at a time, and the
+    merged work in a later batch still refuses the save."""
+
+    store.save(cleared)
+    kept, merged = cleared.sources[0].id, cleared.sources[1].id
+    corpus = store.load_works([kept])
+    corpus.sources[0].former_ids = [f"aa-merged-{n:04d}" for n in range(700)] + [merged]
+    sizes = []
+
+    def count(conn, cursor, statement, parameters, *args):
+        if "FROM rights" in statement and "source_id IN" in statement:
+            sizes.append(statement.count("?") + statement.count("%("))
+
+    event.listen(store.engine, "before_cursor_execute", count)
+    try:
+        with pytest.raises(MergedRefused):
+            store.save(corpus)
+    finally:
+        event.remove(store.engine, "before_cursor_execute", count)
+    assert len(sizes) == 2 and max(sizes) <= 500, sizes

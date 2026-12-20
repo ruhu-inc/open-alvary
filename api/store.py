@@ -177,6 +177,11 @@ class Store:
         writes only rows changed, so a bounded corpus saves just as a whole one does."""
         ids = sorted(set(work_ids))
         with self.engine.begin() as conn:
+            # One snapshot for every statement below (AG-M7S1-01): under READ COMMITTED a save committed
+            # between two of them would be half seen. Not READ ONLY: the legacy authority check below
+            # takes a FOR SHARE row lock, which PostgreSQL refuses in a read-only transaction.
+            if conn.dialect.name == "postgresql":
+                conn.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"))
             check_legacy_authority(conn, write=False)
 
             def payloads(name: str, column: str, keys) -> list[dict]:
@@ -315,13 +320,13 @@ class Store:
             public_now = {r.source_id for r in corpus.rights if r.metadata_public}
             held = {r.source_id for r in corpus.rights}
             outside = sorted({work for work, _kept in merges} - held)
-            if outside:
-                rights_table = tables["rights"]
+            rights_table = tables["rights"]
+            for start in range(0, len(outside), 500):  # batched like load_works (AG-M7S1-02)
                 public_now |= {
                     source_id
                     for source_id, payload in conn.execute(
                         select(rights_table.c.source_id, rights_table.c.payload).where(
-                            rights_table.c.source_id.in_(outside)
+                            rights_table.c.source_id.in_(outside[start : start + 500])
                         )
                     )
                     if (payload or {}).get("metadata_public")
