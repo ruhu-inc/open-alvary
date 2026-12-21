@@ -1,0 +1,28 @@
+{
+  "scope": "NG. Historical simulation only. Central Bank of Nigeria. Original summaries of scheduled rates, not reproductions. Check official documents. No lawyer approval.",
+  "documents": [
+    {
+      "id": "G",
+      "title": "Guide to Charges, printed p.21, 10.7.1–2",
+      "url": "https://www.cbn.gov.ng/Out/2019/CCD/Guide%20to%20Charges%20by%20Banks%20Other%20Financial%20and%20Non-Financial%20Institutions%20eff%20Jan%201%202020.pdf",
+      "sha256": "124c6ae15e29776ff5b4e03962ab1d37e04811697feadab9bd14d0ba29f76950",
+      "effective": "2020-01-01",
+      "facts": "For domestic other-bank withdrawals the first three in a month are free and the charge thereafter is NGN 35. At the issuing bank there is no fee."
+    },
+    {
+      "id": "C",
+      "title": "FPR/DIR/GEN/CIR/001/002, 10 February 2025, p.1, ATM table and withdrawal of free allowance",
+      "url": "https://www.cbn.gov.ng/Out/2025/FPRD/ATM%20FEE%20CIRCULAR.pdf",
+      "sha256": "06c6c4d374ccbf2d1fdc0d81148f46bde965e5f35e159452e38547870344cb8a",
+      "effective": "2025-03-01",
+      "facts": "Replaces G for these fees. Issuing bank machines remain free. No monthly free allowance for other-bank ATMs. At another bank, NGN 100 for NGN 20,000 on-site. Only another bank's off-site ATM can add a surcharge up to NGN 500."
+    },
+    {
+      "id": "F",
+      "title": "CBN ATM fee FAQs, questions 2–5 and 8, pp.1–2",
+      "url": "https://www.cbn.gov.ng/Out/2025/CCD/FAQs%20on%20Revised%20ATM%20transaction%20fees2.pdf",
+      "sha256": "178e81b197ebb72aa4386e30f23aae4344a366330150367402c7362eeb224b1a",
+      "facts": "Explanatory only. The March schedule leaves an issuing bank's own off-site ATM free too."
+    }
+  ]
+}

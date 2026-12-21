@@ -21,6 +21,12 @@ structured, versioned public data, for people and machines.
 | `deployment/`, `scripts/` | how it is built and run |
 | `tests/` | the tests; the legal text in them is invented |
 
+## OpenAlvaryBench
+
+[OpenAlvaryBench](benchmarks/open-alvary-bench/) evaluates how legal AI agents handle changes in law
+and evidence. Its first research study, [After the Update](benchmarks/open-alvary-bench/after-the-update/),
+includes a runnable Nigerian ATM fee demonstration.
+
 ## Law check with Gemini Nano on your computer
 
 [Law check](https://open.alvary.ai/agents/) checks quoted words against the published text and returns a
