@@ -47,6 +47,7 @@ from workbench import (
     content,
     details,
     editorial,
+    inventory,
     privileged,
     publication,
     queue,
@@ -117,6 +118,11 @@ def create_app(
     `relying` binds passkeys to the workbench's address (workbench.passkeys.RelyingParty)."""
     # Work done before a new copy takes visitors (filled in below; see warm_summaries).
     at_start: list = []
+    # The documents served: the verified inventory generation (AR23), read before anything else, where the
+    # library can serve one (workbench.content.Library); a test's own library lists its documents itself.
+    served = inventory.Served(store, library) if hasattr(library, "adopt") else None
+    if served is not None:
+        served.ensure()
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -967,6 +973,8 @@ def create_app(
             "limit": limit,
             "counts": counts,
             "tasks": [_with_claim(t) for t in chosen[offset : offset + limit]],
+            # Which verified generation of the collections this is, and whether a newer one waits.
+            **({"inventory": served.ensure().shown()} if served is not None else {}),
         }
 
     @app.get("/api/documents")
@@ -2981,7 +2989,7 @@ def from_environment() -> FastAPI:
     config = auth.OIDCConfig.from_environment()
     return create_app(
         Store(engine_from_environment()),
-        content.Library(),
+        content.Library(tolerant=True),
         auth.OIDC(config) if config else None,
         dev_login=auth.dev_login_enabled(),
         access=access_section.from_environment(),

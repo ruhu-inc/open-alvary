@@ -209,7 +209,7 @@ def test_every_review_table_that_holds_an_id_is_read_by_the_gate():
         if {"act_id", "work", "work_id", "document_id", "target_work"} & set(table.c.keys())
     }
     read = {table.name for table, _ in impact.KEY_COLUMNS.values()}
-    assert keyed == read
+    assert keyed - set(impact.MIRRORS) == read and set(impact.MIRRORS) <= keyed
 
 
 def test_the_manifests_are_copied_before_a_switch():

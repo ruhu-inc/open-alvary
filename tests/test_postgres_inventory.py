@@ -1,0 +1,29 @@
+"""S2 M7 step 6 on PostgreSQL (AR23): the inventory's head under copies that start at once."""
+
+import pytest
+from test_c6_t23_inventory_fixtures import collection, everything, generations, instance, world
+from test_postgres_multi_agent import scratch_url as scratch_url  # noqa: F401
+from test_postgres_multi_agent import together
+
+from workbench import content, inventory
+
+pytestmark = pytest.mark.postgres
+
+
+def test_copies_starting_at_once_expose_one_generation(tmp_path, monkeypatch, scratch_url):  # noqa: F811
+    store, _place, _entries = world(tmp_path, monkeypatch, url=scratch_url)
+    libraries = [content.Library(tmp_path / "first", tolerant=True) for _ in range(6)]
+    found = together(6, lambda n: inventory.refresh(store, libraries[n]))
+    assert all(isinstance(status, inventory.Status) for status in found), found
+    assert {(s.state, s.generation) for s in found} == {("current", 1)}
+    assert [state for _, state in generations(store)].count("verified") == 1
+
+
+def test_the_oracle_and_a_partial_manifest_on_postgresql(tmp_path, monkeypatch, scratch_url):  # noqa: F811
+    store, place, entries = world(tmp_path, monkeypatch, url=scratch_url)
+    before = everything(instance(tmp_path, store))
+    assert everything(instance(tmp_path, store)) == before
+    collection(place, entries[:6], "rw-test")
+    client = instance(tmp_path, store)
+    assert everything(client) == before
+    assert client.get("/api/queue").json()["inventory"]["state"] == "updating"
