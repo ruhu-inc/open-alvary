@@ -115,11 +115,7 @@ def candidate(library, head: dict[str, dict], allow_removals: int = 0):
                     reasons.append(f"{doc_id}: still listed by {key}, but its reading is missing")
                 continue  # listed, not read yet: not served until it is
             entries[doc_id] = (key, listed)
-    # A collection that could not be read keeps what it had; an ID listed twice is still served once.
-    kept = {key for key, _s, _w in unreadable}
-    for doc_id, row in head.items():
-        if row["collection"] in kept and doc_id not in entries:
-            entries[doc_id] = (row["collection"], row["entry"])
+    # A collection that could not be read refuses the candidate (above): the head keeps its documents.
     for key, _s, _w in unreadable:
         fingerprints[key] = {"unreadable": True}
     removed = sorted(set(head) - set(entries))
