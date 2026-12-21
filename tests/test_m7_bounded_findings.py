@@ -226,3 +226,46 @@ def test_a_published_link_no_approval_states_is_withdrawn(both_decisions, tmp_pa
     pair.each(stale)
     pair.run("a link nobody states")
     assert "link-rw-law-a-cites-rw-law-b" not in pair.links()
+
+
+def test_f01_a_link_from_abroad_cites_its_works_new_official_link(both_decisions, tmp_path):  # noqa: F811
+    """AG-M7S23F-01: ke-law-b states amended_by rw-law-a; rw-law-a's official link changes alone. Kenya
+    publishes before Rwanda, so the link is rebuilt one run later, in a bounded run as in a full one."""
+    from schema.record import Publication
+
+    publish.decide("ke", "Ada Reviewer", 12, [], "", "")
+    publish.decide_text("ke", "Ada Reviewer", 12, EVIDENCE, **TEXT_DECISION)
+    kenya = relating(
+        "amended_by",
+        "rw-law-a",
+        place=Place(code="ke", name="Kenya", level="national"),
+        identity=Identity(family="legislation", type="law", work_uri="/akn/ke/act/2026/9", title="Act"),
+    )
+    pair = Pair(tmp_path)
+    pair.each(lambda c, s: c.add("ke-doc-b", "ke-law-b", jurisdiction="ke", record=kenya, raw="6" * 64))
+    pair.each(lambda c, s: c.add("rw-doc-a", "rw-law-a", words="Amending.", raw="5" * 64))
+    pair.run("first")
+    pair.run("the link")
+    moved = rwanda_law(
+        publications=(
+            Publication(
+                kind="gazette", name="Official Gazette", url="https://www.minijust.gov.rw/new-gazette"
+            ),
+        )
+    )
+    pair.each(lambda c, s: c.docs["rw-doc-a"].update(record=moved, approved_at=datetime.now(UTC)))
+    pair.run("rw-law-a's link changed")
+    pair.run("the link cites it")
+    assert pair.run("again") == ("ok",) and pair.last_scope() == {"bounded": True, "works": 0}
+
+
+def test_f02_a_status_stored_normalised_does_not_plan_its_work_every_run(both_decisions, tmp_path):  # noqa: F811
+    """AG-M7S23F-02: a checked status whose link and note a Source stores normalised plans its work once."""
+    pair = Pair(tmp_path)
+    checked = {"legal_status": "repealed", "as_of": "2026-12-01", "note": "  padded note  ",
+               "evidence_url": "https://EXAMPLE.ORG:443/law", "created_at": datetime.now(UTC)}  # fmt: skip
+    pair.each(lambda c, s: c.add("rw-doc-1", "rw-law-1", status=checked))
+    pair.each(lambda c, s: c.add("rw-doc-2", "rw-law-2", words="Two.", raw="3" * 64))
+    pair.run("first")
+    pair.run("settled")
+    assert pair.run("again") == ("ok",) and pair.last_scope() == {"bounded": True, "works": 0}

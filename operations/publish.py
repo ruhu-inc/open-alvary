@@ -3366,16 +3366,21 @@ def _bounded_scope(readings, previous, store, last, inventory, told, inputs=None
                 continue
             would = published_status(item.record, item.status, bool(withheld_names(item.record)))
             shown = inventory.statuses.get(item.work) or {}
-            if any(_plain(would.get(f)) != _plain(shown.get(f)) for f in STATUS_FIELDS):
+            if any(_as_stored(f, would.get(f)) != _plain(shown.get(f)) for f in STATUS_FIELDS):
                 also.append((item.work, "its published legal status is not the one it has now"))
         # Links: one this country's approvals state between works the catalogue holds that is not stored and
         # checked, or one stored between two of its approved works that neither states any more.
         stated = _stated_links(probe.approved, inventory.places)
         for link_id, (newer, older, _kind) in stated.items():
-            if not (inventory.links.get(link_id) or (None, None, False))[2]:
+            _s, _t, verified, evidence = inventory.links.get(link_id) or (None, None, False, None)
+            if not verified:
                 also += [(work, "a link its approval states is not published") for work in (newer, older)]
+            elif evidence != inventory.urls.get(newer):  # it cites its asserting work's official link
+                also += [
+                    (work, "a link cites an official link its work no longer has") for work in (newer, older)
+                ]
         approved_works = {item.work for item in probe.approved}
-        for link_id, (source, target, verified) in inventory.links.items():
+        for link_id, (source, target, verified, _evidence) in inventory.links.items():
             if (
                 link_id.startswith("link-")
                 and verified
@@ -3410,6 +3415,29 @@ def _bounded_scope(readings, previous, store, last, inventory, told, inputs=None
 def _plain(value):
     """A status field as stored and as built compared alike: a date or a link as its text, none as None."""
     return None if value is None else str(value)
+
+
+_STATUS_ADAPTERS: dict = {}
+
+
+def _as_stored(field: str, value):
+    """A status field as a Source would store it (AG-M7S23F-02): a link normalised as HttpUrl does, text
+    stripped as the models strip it, in its JSON form. A value no Source would take reads as itself, so it
+    differs from what is stored and the work is planned: a full run would refuse it the same way."""
+    if value is None:
+        return None
+    from pydantic import ConfigDict, TypeAdapter
+
+    adapter = _STATUS_ADAPTERS.get(field)
+    if adapter is None:
+        annotation = Source.model_fields[field].annotation
+        adapter = _STATUS_ADAPTERS[field] = TypeAdapter(
+            annotation, config=ConfigDict(str_strip_whitespace=True)
+        )
+    try:
+        return _plain(adapter.dump_python(adapter.validate_python(value), mode="json"))
+    except ValueError:
+        return _plain(value)
 
 
 def run(

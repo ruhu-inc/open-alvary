@@ -169,7 +169,8 @@ class Inventory:
     reviewed: set[tuple[str, str]]  # (work, language) with a reviewed text its record approves by hash
     served: set[tuple[str, str]]  # (work, language) with a reviewed text the public projection serves now
     versions: dict[str, tuple[str, str]]  # version -> (work, content hash)
-    links: dict[str, tuple[str, str, bool]]  # link -> (source, target, verified)
+    links: dict[str, tuple[str, str, bool, str | None]]  # link -> (source, target, verified, evidence url)
+    urls: dict[str, str]  # work -> its official link (Source.canonical_url), as stored
     statuses: dict[str, dict]  # work -> its published status (STATUS_FIELDS)
     expires: dict[str, datetime]  # work -> when its rights review expires
     rows: int  # rows read, as the run reports its inventory check
@@ -298,22 +299,26 @@ class Store:
                 conn.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"))
             check_legacy_authority(conn, write=False)
             status_fields = STATUS_FIELDS
-            places, statuses = {}, {}
+            places, statuses, urls = {}, {}, {}
             for row in conn.execute(
-                select(sources.c.id, sources.c.jurisdiction_id, *(src[f].as_string() for f in status_fields))
-            ):
-                places[row[0]] = row[1]
-                statuses[row[0]] = dict(zip(status_fields, row[2:], strict=True))
+                select(
+                    sources.c.id, sources.c.jurisdiction_id, src["canonical_url"].as_string(),
+                    *(src[f].as_string() for f in status_fields),
+                )
+            ):  # fmt: skip
+                places[row[0]], urls[row[0]] = row[1], row[2]
+                statuses[row[0]] = dict(zip(status_fields, row[3:], strict=True))
             granted = list(conn.scalars(select(rights.c.payload)))
             records = {payload["source_id"]: RightsRecord.model_validate(payload) for payload in granted}
             stated = {
-                row[0]: (row[1], row[2], bool(row[3]))
+                row[0]: (row[1], row[2], bool(row[3]), row[4])
                 for row in conn.execute(
                     select(
                         links.c.id,
                         links.c.source_id,
                         links.c.target_source_id,
                         links.c.payload["verified"].as_boolean(),
+                        links.c.payload["evidence_url"].as_string(),
                     )
                 )
             }
@@ -381,6 +386,7 @@ class Store:
             },
             versions={x.id: (x.source_id, x.content_hash) for x in light},
             links=stated,
+            urls=urls,
             statuses=statuses,
             expires={work: r.expires_at for work, r in records.items() if r.expires_at},
             rows=len(places) + len(granted) + len(light) + len(stated),

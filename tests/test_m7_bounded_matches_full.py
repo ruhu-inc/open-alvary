@@ -73,7 +73,7 @@ def catalogue_rows(store):
             for v in corpus.versions
         ),
         "nodes": len(corpus.structure),
-        "links": sorted((a.id, a.verified) for a in corpus.amendments),
+        "links": sorted((a.id, a.verified, str(a.evidence_url)) for a in corpus.amendments),
         "citations": sorted((c.id, c.value) for c in corpus.citations),
     }
 
