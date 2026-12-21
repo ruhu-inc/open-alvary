@@ -540,7 +540,7 @@ inventory_document = Table(
     metadata,
     Column("generation", Integer, ForeignKey("inventory_generation.id"), primary_key=True),
     Column("document_id", String(160), primary_key=True),
-    Column("collection", String(160), nullable=False),
+    Column("collection", Text, nullable=False),  # its folder or cache folder (inventory.source_key)
     Column("work", String(160), nullable=False),
     Column("entry_sha256", String(64), nullable=False),  # its manifest entry: what changed, and when
     Column("entry", JSON, nullable=False),  # the manifest entry as the queue reads it

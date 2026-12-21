@@ -29,3 +29,20 @@ def test_the_oracle_and_a_partial_manifest_on_postgresql(tmp_path, monkeypatch, 
     client = instance(tmp_path, store)
     assert everything(client) == before
     assert client.get("/api/queue").json()["inventory"]["state"] == "updating"
+
+
+def test_a_long_collection_folder_fits_on_postgresql(tmp_path, monkeypatch, scratch_url):  # noqa: F811
+    """F6: the collection's key is its folder, stored whole (it was VARCHAR(160))."""
+    deep = tmp_path.joinpath(*(["a-rather-long-folder-name"] * 10))
+    deep.mkdir(parents=True)
+    store, _place, _entries = world(deep, monkeypatch, url=scratch_url)
+    assert len(str(deep / "rw")) > 235
+    assert instance(deep, store).get("/api/queue").json()["inventory"]["state"] == "current"
+
+
+def test_copies_starting_at_once_leave_no_generation_building(tmp_path, monkeypatch, scratch_url):  # noqa: F811
+    """F7: on PostgreSQL too, a copy that lost the race marks its generation refused."""
+    store, _place, _entries = world(tmp_path, monkeypatch, url=scratch_url)
+    libraries = [content.Library(tmp_path / "first", tolerant=True) for _ in range(6)]
+    together(6, lambda n: inventory.refresh(store, libraries[n]))
+    assert "building" not in [state for _, state in generations(store)]

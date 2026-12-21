@@ -3,12 +3,14 @@
 The oracle: two fresh instances give the same complete order, the same as one computed independently
 from the manifests; pages put together give that order once each; manifest order does not matter; and
 serving a page reads no collection file. Then AR23: a partial, corrupt or changing manifest, a removed
-reading and a duplicated ID neither delete documents nor pass as current (strict xfails until step 6).
+reading and a duplicated ID neither delete documents nor pass as current. Then Antigravity's findings on
+5a97ab0b (F1-F10), each named in its test.
 """
 
 import builtins
 import json
 import pathlib
+from datetime import UTC, datetime
 
 from fastapi.testclient import TestClient
 
@@ -240,27 +242,25 @@ def test_an_operator_allows_a_large_removal_by_its_count(tmp_path, monkeypatch):
     assert len(everything(instance(tmp_path, store))) == 6
 
 
-def test_a_manifest_that_changes_while_it_is_read_is_not_exposed(tmp_path, monkeypatch):
+def test_a_manifest_that_changes_on_disk_while_it_is_read_is_not_exposed(tmp_path, monkeypatch):
+    """F1: the watermark reads each manifest again from its file after the candidate is written."""
     from workbench import inventory
 
     store, place, entries = world(tmp_path, monkeypatch)
     instance(tmp_path, store)
+    collection(place, [*entries, entry(99)], "rw-test")  # a document added: a new generation to write
     library = content.Library(tmp_path / "first", tolerant=True)
-    library.collections[-1][0]["documents"].append(entry(99))
-    (place / "rw-doc-099.reading.json").write_text(json.dumps(READING))
-    real, reads = inventory.candidate, []
+    real = inventory._write_rows
 
-    def changing(lib, head, allow=0):
-        reads.append(1)
-        if len(reads) == 2:  # someone edits the manifest between the two reads
-            lib.collections[-1][0]["documents"].append(entry(98))
-            (place / "rw-doc-098.reading.json").write_text(json.dumps(READING))
-        return real(lib, head, allow)
+    def edited_meanwhile(conn, rows):
+        real(conn, rows)
+        collection(place, [*entries, entry(99), entry(98)], "rw-test")  # someone saves the manifest again
 
-    monkeypatch.setattr(inventory, "candidate", changing)
+    monkeypatch.setattr(inventory, "_write_rows", edited_meanwhile)
     status = inventory.refresh(store, library)
-    assert status.state == "updating" and "a manifest changed while it was read" in status.reasons
-    assert generations(store)[-1][1] == "refused"
+    assert (status.generation, status.state) == (1, "updating")
+    assert any("changed while it was read" in why for why in status.reasons)
+    assert generations(store) == [(1, "verified"), (2, "refused")]
 
 
 def test_a_changed_work_mapping_is_a_new_generation(tmp_path, monkeypatch):
@@ -299,22 +299,226 @@ def test_two_instances_exposing_the_same_documents_at_once_agree(tmp_path, monke
 
 
 def test_an_instance_overtaken_by_a_different_generation_serves_it_and_says_so(tmp_path, monkeypatch):
+    """F5: the head moves only from the generation it was checked against, on SQLite as on PostgreSQL."""
+    from sqlalchemy import insert, update
+
     from workbench import inventory
+    from workbench.store import inventory_generation, inventory_head
 
     store, place, entries = world(tmp_path, monkeypatch)
     instance(tmp_path, store)  # generation 1
-    library = content.Library(tmp_path / "first", tolerant=True)  # reads all 24
-    collection(place, entries[:-1], "rw-test")  # then one leaves, and another copy starts on that
-    real, other = inventory.candidate, []
+    collection(place, entries[:-1], "rw-test")
+    library = content.Library(tmp_path / "first", tolerant=True)
+    real = inventory.changed_since_read
 
-    def meanwhile(lib, head, allow=0):
+    def another_copy_moves_the_head(lib, sources):
+        with store.engine.begin() as other:
+            moved = other.execute(
+                insert(inventory_generation).values(
+                    state="verified", started_at=datetime.now(UTC), sources={}, digest="theirs", reasons=[]
+                )
+            ).inserted_primary_key[0]
+            other.execute(update(inventory_head).values(generation=moved))
+        return real(lib, sources)
+
+    monkeypatch.setattr(inventory, "changed_since_read", another_copy_moves_the_head)
+    mine = inventory.refresh(store, library)
+    assert (mine.generation, mine.state) == (3, "updating")  # never overwritten by this copy
+    assert generations(store) == [(1, "verified"), (2, "refused"), (3, "verified")]
+
+
+class FakeBucket:
+    """A corpus-store bucket in memory (ingestion.corpus_store's get and list), which can go away."""
+
+    def __init__(self, files: dict[str, bytes]):
+        self.files, self.down = files, False
+
+    def get(self, name: str) -> bytes:
+        if self.down:
+            raise ConnectionError("the bucket is out of reach")
+        return self.files[name]
+
+    def exists(self, name: str) -> bool:
+        if self.down:
+            raise ConnectionError("the bucket is out of reach")
+        return name in self.files
+
+    def list(self, prefix: str):
+        if self.down:
+            raise ConnectionError("the bucket is out of reach")
+        return [name for name in self.files if name.startswith(prefix)]
+
+
+def remote_world(tmp_path, monkeypatch):
+    entries = [entry(n) for n in range(8)]
+    bucket = FakeBucket({"rw/manifest.json": json.dumps({"jurisdiction": "rw", "collection": "rw-remote",
+                                                          "documents": entries}).encode()})  # fmt: skip
+    for e in entries:
+        bucket.files[f"rw/{e['id']}.reading.json"] = json.dumps(READING).encode()
+        bucket.files[f"rw/{e['id']}.document.json"] = json.dumps({"id": e["id"]}).encode()
+    monkeypatch.setattr(content, "_store", lambda name: bucket)
+    monkeypatch.setenv("ALVARY_REVIEW_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setenv("ALVARY_REVIEW_COLLECTIONS", "gs://open-alvary-test/rw/")
+    (tmp_path / "first").mkdir(exist_ok=True)
+    store = Store(connect(f"sqlite:///{tmp_path / 'review.db'}"))
+    store.add_operator(REVIEWER, "Reviewer", {"reviewer"})
+    return store, bucket, entries
+
+
+def test_a_bucket_out_of_reach_keeps_its_documents_with_their_bucket(tmp_path, monkeypatch):
+    """F2: a remote collection that cannot be read is served from the head with its bucket, so a reading
+    already fetched is found in the cache and the original is still known to be in the bucket."""
+    store, bucket, entries = remote_world(tmp_path, monkeypatch)
+    first = instance(tmp_path, store)
+    before = everything(first)
+    doc = entries[0]["id"]
+    content.Library(tmp_path / "first", tolerant=True).reading(doc)  # fetched into the cache
+    bucket.down = True
+    library = content.Library(tmp_path / "first", tolerant=True)
+    client = TestClient(create_app(store, library, dev_login=True), base_url="http://127.0.0.1")
+    assert client.post("/auth/dev", json={"email": REVIEWER}).status_code == 200
+    assert client.get("/api/queue").json()["inventory"]["state"] == "updating"
+    assert everything(client) == before
+    assert library.has_original(doc)  # its bucket is known: the original is there by design
+    assert library.manifest_for(doc)["_remote"]["bucket"] == "open-alvary-test"
+    assert library._here(doc, ".reading.json").exists()  # the reading fetched before is found, not fetched
+
+
+def test_a_first_collection_mirrored_from_a_bucket_out_of_reach_does_not_stop_the_start(
+    tmp_path, monkeypatch
+):
+    """F2: ALVARY_REVIEW_STAGING naming a bucket: its mirror failing is an unreadable collection."""
+    store, bucket, _entries = remote_world(tmp_path, monkeypatch)
+    bucket.down = True
+    library = content.Library("gs://open-alvary-test/first/", tolerant=True)
+    assert [place for place, _s, _w in library.unreadable][0] == "gs://open-alvary-test/first/"
+    try:
+        content.Library("gs://open-alvary-test/first/")
+    except ConnectionError:
+        pass
+    else:
+        raise AssertionError("a strict library must still fail on it")
+
+
+def test_a_collection_left_out_of_the_settings_keeps_its_documents(tmp_path, monkeypatch):
+    """F3: every document of a collection leaving is refused, and the head's documents are served from
+    where the head recorded them."""
+    store, place, entries = world(tmp_path, monkeypatch)
+    other = collection(tmp_path / "rw-2", [entry(n) for n in range(100, 112)], "rw-second")
+    monkeypatch.setenv("ALVARY_REVIEW_COLLECTIONS", f"{place}:{other}")
+    before = everything(instance(tmp_path, store))
+    assert len({i for i, *_ in before}) == 36
+    monkeypatch.setenv("ALVARY_REVIEW_COLLECTIONS", str(place))  # the second left out
+    library = content.Library(tmp_path / "first", tolerant=True)
+    client = TestClient(create_app(store, library, dev_login=True), base_url="http://127.0.0.1")
+    assert client.post("/auth/dev", json={"email": REVIEWER}).status_code == 200
+    assert client.get("/api/queue").json()["inventory"]["state"] == "updating"
+    assert everything(client) == before
+    assert library.reading("rw-doc-105")["pages"]
+
+
+def test_an_emptied_small_collection_is_refused(tmp_path, monkeypatch):
+    """F4: five documents leaving of five is not within MAX_REMOVED_FLOOR."""
+    store, place, entries = world(tmp_path, monkeypatch, count=5)
+    before = everything(instance(tmp_path, store))
+    collection(place, [], "rw-test")
+    client = instance(tmp_path, store)
+    assert client.get("/api/queue").json()["inventory"]["state"] == "updating"
+    assert everything(client) == before
+
+
+def test_a_long_collection_folder_fits(tmp_path, monkeypatch):
+    """F6: a collection's key is its folder: a long one (a bucket's cache folder) is stored whole."""
+    deep = tmp_path.joinpath(*(["a-rather-long-folder-name"] * 10))
+    deep.mkdir(parents=True)
+    store, _place, _entries = world(deep, monkeypatch)
+    assert len(str(deep / "rw")) > 235
+    assert instance(deep, store).get("/api/queue").json()["inventory"]["state"] == "current"
+
+
+def test_copies_starting_first_at_once_leave_no_generation_building(tmp_path, monkeypatch):
+    """F7: the copy whose first head loses the race marks its generation refused."""
+    from workbench import inventory
+
+    store, _place, _entries = world(tmp_path, monkeypatch)
+    real, other = inventory.changed_since_read, []
+
+    def first_meanwhile(lib, sources):
         if not other:
             other.append(None)
             other[0] = inventory.refresh(store, content.Library(tmp_path / "first", tolerant=True))
-        return real(lib, head, allow)
+        return real(lib, sources)
 
-    monkeypatch.setattr(inventory, "candidate", meanwhile)
-    mine = inventory.refresh(store, library)
-    assert other[0] == inventory.Status(2, "current")
-    assert (mine.generation, mine.state) == (2, "updating")  # never overwritten by an older reading
-    assert [state for _, state in generations(store)] == ["verified", "verified"]
+    monkeypatch.setattr(inventory, "changed_since_read", first_meanwhile)
+    mine = inventory.refresh(store, content.Library(tmp_path / "first", tolerant=True))
+    assert other[0].state == mine.state == "current" and other[0].generation == mine.generation
+    assert "building" not in [state for _, state in generations(store)]
+
+
+def test_a_document_one_collection_lists_unread_opens_from_the_one_that_read_it(tmp_path, monkeypatch):
+    """F8: the copy served is the one with its reading, whatever order the collections come in."""
+    store, place, entries = world(tmp_path, monkeypatch)
+    unread = tmp_path / "rw-0"
+    unread.mkdir()
+    listed = [entries[3], entry(200)]  # rw-doc-003 listed here without its reading; one more with it
+    (unread / "manifest.json").write_text(
+        json.dumps({"jurisdiction": "rw", "collection": "rw-0", "documents": listed})
+    )
+    (unread / "rw-doc-200.reading.json").write_text(json.dumps(READING))
+    monkeypatch.setenv("ALVARY_REVIEW_COLLECTIONS", f"{unread}:{place}")
+    library = content.Library(tmp_path / "first", tolerant=True)
+    client = TestClient(create_app(store, library, dev_login=True), base_url="http://127.0.0.1")
+    assert client.post("/auth/dev", json={"email": REVIEWER}).status_code == 200
+    assert client.get("/api/queue").json()["inventory"]["duplicates"] == ["rw-doc-003"]
+    assert library.staging_for("rw-doc-003") == place and library.reading("rw-doc-003")["pages"]
+    assert [d["id"] for d in library.documents()].count("rw-doc-003") == 1
+
+
+def test_the_queue_page_says_it_is_updating_rather_than_nothing_waiting():
+    """F9: the work queue shows the inventory's state."""
+    script = (pathlib.Path(content.__file__).parent / "static" / "app.js").read_text()
+    view = script.split("async function queueView()")[1].split("\nasync function ")[0]
+    assert 'data.inventory.state === "updating"' in view
+    assert (
+        "The list of documents is updating" in view and 'updating ? "Updating…" : "Nothing waiting."' in view
+    )
+
+
+def test_a_generation_not_written_whole_is_refused(tmp_path, monkeypatch):
+    """F10 (M2): the head moves only to a generation whose rows are all there."""
+    from workbench import inventory
+
+    store, place, entries = world(tmp_path, monkeypatch)
+    instance(tmp_path, store)
+    collection(place, [*entries, entry(99)], "rw-test")
+    real = inventory._write_rows
+    monkeypatch.setattr(inventory, "_write_rows", lambda conn, rows: real(conn, rows[:-2]))
+    status = inventory.refresh(store, content.Library(tmp_path / "first", tolerant=True))
+    assert (status.generation, status.state) == (1, "updating")
+    assert generations(store) == [(1, "verified"), (2, "refused")]
+
+
+def test_a_library_is_strict_unless_asked(tmp_path, monkeypatch):
+    """F10 (M6): publishing and the tools build it strict: a corrupt manifest stops them."""
+    _store, place, _entries = world(tmp_path, monkeypatch)
+    (place / "manifest.json").write_text("{not json")
+    try:
+        content.Library(tmp_path / "first")
+    except json.JSONDecodeError:
+        pass
+    else:
+        raise AssertionError("a strict library read a corrupt manifest")
+
+
+def test_a_refused_start_reports_the_duplicates_it_serves(tmp_path, monkeypatch):
+    """F10: refused, the duplicates said are the served head's, not the candidate's."""
+    store, place, entries = world(tmp_path, monkeypatch)
+    other = collection(tmp_path / "rw-2", [entries[-1]], "rw-second")
+    monkeypatch.setenv("ALVARY_REVIEW_COLLECTIONS", f"{place}:{other}")
+    assert instance(tmp_path, store).get("/api/queue").json()["inventory"]["duplicates"] == [
+        entries[-1]["id"]
+    ]
+    collection(other, [entries[-1], entries[-2]], "rw-second")
+    (place / "manifest.json").write_text("{not json")
+    body = instance(tmp_path, store).get("/api/queue").json()["inventory"]
+    assert body == {"generation": 1, "state": "updating", "duplicates": [entries[-1]["id"]]}

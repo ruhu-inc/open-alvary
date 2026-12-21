@@ -3085,6 +3085,7 @@ async function queueView() {
   kind.value = remember("queue-kind") || "";
   const rows = el("tbody");
   const pager = el("div", { class: "pager" });
+  const notice = el("div");
   const summary = el("p", { class: "muted", text: "Work in documents already started first, the pages with high flags at the top, then pages to review, flags to resolve, and proposals to review; within each, what has waited longest." });
   const PAGE = 100;
   let offset = 0;
@@ -3119,6 +3120,14 @@ async function queueView() {
     }
     const { data } = result;
     const c = data.counts;
+    // The collections' list of documents could not be checked at this start (workbench.inventory): what
+    // is shown is the last checked list, never an empty queue taken for no work.
+    const updating = data.inventory && data.inventory.state === "updating";
+    notice.replaceChildren(...(updating
+      ? [el("p", { role: "status", class: "pill warn", text: data.total
+        ? "The list of documents is updating: this is the last checked list."
+        : "The list of documents is updating. Work will appear here once it is checked." })]
+      : []));
     for (const option of kind.options) option.textContent = `${TASK_KINDS.find(([v]) => v === option.value)[1]}${option.value ? ` (${c[option.value] || 0})` : ""}`;
     rows.replaceChildren(...(data.tasks.length ? data.tasks.map((t) => {
       const claimPill = t.claim && claimsOn()
@@ -3130,7 +3139,7 @@ async function queueView() {
         el("td", {}, el("a", { href: `#/doc/${encodeURIComponent(t.id)}`, text: t.title })),
         el("td", { class: "muted", text: t.since ? ago(t.since) : "not started", title: t.since ? new Date(t.since).toLocaleString() : "" }));
     })
-      : [el("tr", {}, el("td", { colspan: 4, class: "muted", text: "Nothing waiting." }))]));
+      : [el("tr", {}, el("td", { colspan: 4, class: "muted", text: updating ? "Updating…" : "Nothing waiting." }))]));
     const last = Math.min(data.offset + data.tasks.length, data.total);
     pager.replaceChildren(
       el("span", { class: "muted", text: data.total ? `${data.offset + 1}–${last} of ${data.total}` : "" }),
@@ -3142,6 +3151,7 @@ async function queueView() {
     app.me.roles.includes("reviewer") && claimsOn() ? claimNextPanel() : null,
     el("div", { class: "card" },
       el("div", { class: "doc-tools" }, el("h3", { text: "Work queue" }), kind),
+      notice,
       summary,
       el("table", { class: "list queue" }, el("thead", {}, el("tr", {}, ["Priority", "Task", "Document", "Waiting since"].map((h) => el("th", { text: h })))), rows),
       pager));

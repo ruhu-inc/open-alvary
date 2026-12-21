@@ -16,6 +16,7 @@ import subprocess
 import tempfile
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 from ingestion import cited_names, first_collection, layout_parser, native, render
@@ -121,9 +122,9 @@ def mirror(place: str) -> Path:
     images only when missing. Returns the folder to use as the collection's staging."""
     from ingestion.corpus_store import split
 
+    root = mirror_root(place)
     bucket, prefix = split(place)
     store = _store(bucket)
-    root = cache_root() / "mirror" / bucket.replace("://", "/", 1) / prefix
     for name in store.list(prefix):
         relative = Path(name[len(prefix) :])
         if not relative.parts or ".." in relative.parts or name.endswith("/"):
@@ -136,6 +137,14 @@ def mirror(place: str) -> Path:
         partial.write_bytes(store.get(name))
         partial.replace(target)
     return root
+
+
+def mirror_root(place: str) -> Path:
+    """Where mirror() keeps a place's copy, found without reaching the store."""
+    from ingestion.corpus_store import split
+
+    bucket, prefix = split(place)
+    return cache_root() / "mirror" / bucket.replace("://", "/", 1) / prefix
 
 
 _LAST_TRIM_AT = 0.0
@@ -221,8 +230,17 @@ class Library:
         place = staging or os.environ.get("ALVARY_REVIEW_STAGING") or first_collection.STAGING
         # A place in the corpus store ("az://<account>/<container>/collections/ng/") is mirrored.
         is_place = isinstance(place, str) and place.startswith(("gs://", "az://"))
-        self.staging = mirror(place) if is_place else Path(place)
         self.unreadable: list[tuple[str, Path | None, str]] = []
+        if not is_place:
+            self.staging = Path(place)
+        elif not tolerant:
+            self.staging = mirror(place)
+        else:
+            try:
+                self.staging = mirror(place)
+            except Exception as error:  # the store is out of reach: the last copy is there, not current
+                self.staging = mirror_root(place)
+                self.unreadable.append((place, self.staging, f"{type(error).__name__}: {error}"[:300]))
         try:
             self.manifest = first_collection.load_manifest()
         except Exception as error:
@@ -258,32 +276,66 @@ class Library:
         their manifests (the details only a document's own page needs are left out)."""
         return self._documents
 
-    def adopt(self, entries: list[tuple[str, dict]]) -> None:
-        """Serve these documents (workbench.inventory: the verified generation, as (collection, entry))
-        instead of what the manifests list now. Each is found in its collection's folder, its manifest
-        read or not."""
+    def rereaders(self) -> dict[str, Callable[[], list[dict]]]:
+        """For each collection, how to read its manifest's documents again from its file or bucket (the
+        inventory's watermark), by the key workbench.inventory names it with."""
+        from workbench.inventory import source_key
+
+        def first():
+            return first_collection.load_manifest()["documents"]
+
+        def remote(bucket, prefix):
+            return lambda: json.loads(_store(bucket).get(f"{prefix}manifest.json"))["documents"]
+
+        def local(staging):
+            return lambda: json.loads((staging / "manifest.json").read_text())["documents"]
+
+        found = {}
+        for index, (manifest, staging) in enumerate(self.collections):
+            where = manifest.get("_remote")
+            found[source_key(staging)] = (
+                first if index == 0 else remote(where["bucket"], where["prefix"]) if where else local(staging)
+            )
+        return found
+
+    def adopt(self, rows: dict[str, dict], sources: dict[str, dict]) -> None:
+        """Serve the verified generation (workbench.inventory: its documents by ID, each with the
+        collection it came from, and what each collection's manifest said besides its documents) instead of
+        what the manifests list now. A collection that cannot be read now, or was left out, is found where
+        the generation recorded it, its bucket included."""
+        by_key: dict[str, list[dict]] = {}
+        for doc_id in sorted(rows):
+            by_key.setdefault(rows[doc_id]["collection"], []).append(rows[doc_id]["entry"])
+        self.collections = [
+            ({**(sources.get(key) or {}).get("header", {}), "documents": documents}, Path(key))
+            for key, documents in by_key.items()
+        ]
+        self._documents = [rows[doc_id]["entry"] for doc_id in sorted(rows)]
+        self._index = {e["id"]: e for e in self._documents}
+        self._places = {
+            document["id"]: (manifest, staging) for manifest, staging in self.collections
+            for document in manifest["documents"]
+        }  # fmt: skip
+
+    def keep_one(self, rows: dict[str, dict]) -> None:
+        """One document per ID, from the collection the verified generation chose (the first that has its
+        reading); the others that list it are reported by workbench.inventory."""
         from workbench.inventory import source_key
 
         places = {source_key(s): (m, s) for m, s in self.collections}
-        for place, staging, _why in self.unreadable:
-            places.setdefault(source_key(staging, place), ({"documents": []}, staging))
-        found = [(key, e) for key, e in entries if key in places]
-        self._documents = [e for _key, e in found]
-        self._index = {e["id"]: e for _key, e in found}
-        self._places = {e["id"]: places[key] for key, e in found}
-
-    def drop_duplicates(self) -> None:
-        """One document per ID: the first collection that lists it (workbench.inventory reports the rest)."""
-        first: dict[str, dict] = {}
-        places: dict[str, tuple[dict, Path]] = {}
-        for manifest, staging in self.collections:
-            for document in manifest["documents"]:
-                places.setdefault(document["id"], (manifest, staging))
+        seen, kept = set(), []
         for document in self._documents:
-            first.setdefault(document["id"], document)
-        self._documents = list(first.values())
-        self._index = dict(first)
-        self._places.update(places)
+            doc_id = document["id"]
+            if doc_id in seen:
+                continue
+            seen.add(doc_id)
+            chosen = rows.get(doc_id)
+            if chosen is not None and chosen["collection"] in places:
+                document = chosen["entry"]
+                self._places[doc_id] = places[chosen["collection"]]
+            self._index[doc_id] = document
+            kept.append(document)
+        self._documents = kept
 
     def has(self, act_id: str) -> bool:
         return act_id in self._index

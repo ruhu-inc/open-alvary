@@ -2,20 +2,23 @@
 
 The collections' manifests are outside the review database and can be missing, corrupt or cut short. The
 queue must never take that for documents leaving. At each start the workbench reads the manifests into a
-candidate generation and checks it against the one it serves (the head):
+candidate generation and checks it against the one it serves (the head). The candidate is refused when:
 
-- a manifest that cannot be read keeps its collection's documents as they were;
-- a document still listed whose reading went missing is an inconsistency, not a removal;
-- more documents leaving at once than MAX_REMOVED_SHARE of the head (at least MAX_REMOVED_FLOOR), as a
-  cut-short manifest would look, waits for an operator (``python -m workbench.inventory rebuild
-  --allow-removals N``);
-- a manifest that changed while it was read is read again at the next start;
-- an ID two collections list is one document, from the first collection that lists it, and is reported.
+- a collection's manifest (or, for a first collection in the corpus store, its mirror) cannot be read;
+- a document still listed has lost its reading;
+- too many documents would leave at once: more than MAX_REMOVED_SHARE of the head (at least
+  MAX_REMOVED_FLOOR), every document of the head, or every document of one collection (a manifest cut
+  short, emptied, or a collection dropped from ALVARY_REVIEW_COLLECTIONS). An operator who has looked lets
+  it through with ``python -m workbench.inventory rebuild --allow-removals N``;
+- a manifest read again from its file or bucket after the candidate is written differs from what was read
+  (the watermark).
 
-A candidate with any of these is refused: the head stays, the library serves the head's documents
-(Library.adopt), and the queue says it is updating. Otherwise it is written whole, then exposed by moving
-the head in one transaction, and the library goes on serving what it read, which is what the head now
-holds. A candidate equal to the head writes nothing. No queue page reads a manifest.
+Refused, the head stays, the library serves the head's documents from the collections the head recorded
+(Library.adopt), and the queue says it is updating. Otherwise the candidate is written whole and exposed by
+moving the head from the generation it was checked against, in one transaction: a head another copy moved
+meanwhile is never overwritten. A candidate equal to the head writes nothing. An ID two collections list is
+served once, from the first collection that has its reading, and is reported. No queue page reads a
+manifest.
 """
 
 import argparse
@@ -23,6 +26,7 @@ import hashlib
 import json
 import logging
 import threading
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
@@ -61,49 +65,64 @@ def source_key(staging, place=None) -> str:
     return str(staging if staging is not None else place)
 
 
-def _read(library) -> tuple[list[tuple[str, dict, object]], list[tuple[str, object, str]]]:
-    """The readable collections as (key, manifest, staging) and the unreadable as (key, staging, why)."""
-    readable = [(source_key(s), m, s) for m, s in library.collections]
-    unreadable = [(source_key(s, place), s, why) for place, s, why in library.unreadable]
-    return readable, unreadable
+def _header(manifest: dict) -> dict:
+    """What a manifest says besides its documents: kept with each generation, so a collection that cannot
+    be read, or was dropped, is still found where its readings are (Library.adopt)."""
+    return {k: v for k, v in manifest.items() if k not in ("documents", "acts")}
 
 
-def _head(conn) -> tuple[int | None, str | None, dict[str, dict]]:
-    row = conn.execute(select(inventory_head.c.generation)).first()
-    if row is None:
-        return None, None, {}
-    generation = row.generation
-    digest = conn.scalar(select(inventory_generation.c.digest).where(inventory_generation.c.id == generation))
+@dataclass
+class Head:
+    generation: int | None = None
+    digest: str | None = None
+    rows: dict[str, dict] = field(default_factory=dict)
+    sources: dict[str, dict] = field(default_factory=dict)
+    duplicates: list[str] = field(default_factory=list)
+
+
+def _head(conn) -> Head:
+    generation = conn.scalar(select(inventory_head.c.generation))
+    if generation is None:
+        return Head()
+    row = conn.execute(
+        select(
+            inventory_generation.c.digest, inventory_generation.c.sources, inventory_generation.c.duplicates
+        ).where(inventory_generation.c.id == generation)
+    ).first()
     rows = conn.execute(
         select(inventory_document).where(
             inventory_document.c.generation == generation, inventory_document.c.tombstone.is_(False)
         )
     ).all()
-    return generation, digest, {r.document_id: dict(r._mapping) for r in rows}
+    return Head(generation, row.digest, {r.document_id: dict(r._mapping) for r in rows}, row.sources or {},
+                list(row.duplicates or []))  # fmt: skip
 
 
-def served(store: Store) -> tuple[int | None, list[tuple[str, dict]]]:
-    """The head generation and its documents, in ID order: (collection, entry as its manifest listed it)."""
+def served(store: Store) -> Head:
+    """The head generation: its documents and the collections it recorded."""
     with store.engine.connect() as conn:
-        generation, _digest, rows = _head(conn)
-    return generation, [(rows[i]["collection"], rows[i]["entry"]) for i in sorted(rows)]
+        return _head(conn)
 
 
-def candidate(library, head: dict[str, dict], allow_removals: int = 0):
-    """The documents the manifests list now, beside the head: (entries by ID, tombstones, duplicates,
-    source fingerprints, reasons to refuse)."""
-    readable, unreadable = _read(library)
-    reasons = [f"{key}: its manifest could not be read ({why})" for key, _s, why in unreadable]
+def candidate(library, head: Head, allow_removals: int = 0):
+    """The documents the manifests list now, beside the head: (entries by ID as (collection, entry),
+    tombstones, duplicates, sources, reasons to refuse)."""
+    reasons = [
+        f"{source_key(s, place)}: its collection could not be read ({why})"
+        for place, s, why in library.unreadable
+    ]
+    unreadable = {source_key(s, place) for place, s, _why in library.unreadable}
     entries: dict[str, tuple[str, dict]] = {}
-    duplicates: set[str] = set()
-    fingerprints = {}
-    for key, manifest, staging in readable:
+    listed_by: Counter = Counter()
+    sources = {}
+    for manifest, staging in library.collections:
+        key = source_key(staging)
         documents = manifest.get("documents") or []
-        fingerprints[key] = {"sha256": _sha(documents), "documents": len(documents)}
+        sources[key] = {"sha256": _sha(documents), "documents": len(documents), "header": _header(manifest)}
         for document in documents:
             doc_id = document["id"]
+            listed_by[doc_id] += 1
             if doc_id in entries:
-                duplicates.add(doc_id)
                 continue
             listed = {
                 **document,
@@ -111,127 +130,182 @@ def candidate(library, head: dict[str, dict], allow_removals: int = 0):
                 "collection": manifest.get("collection"),
             }
             if not (manifest.get("_remote") or (staging / f"{doc_id}.reading.json").exists()):
-                if doc_id in head:
+                if doc_id in head.rows and head.rows[doc_id]["collection"] == key:
                     reasons.append(f"{doc_id}: still listed by {key}, but its reading is missing")
                 continue  # listed, not read yet: not served until it is
             entries[doc_id] = (key, listed)
-    # A collection that could not be read refuses the candidate (above): the head keeps its documents.
-    for key, _s, _w in unreadable:
-        fingerprints[key] = {"unreadable": True}
-    removed = sorted(set(head) - set(entries))
-    limit = max(MAX_REMOVED_FLOOR, int(len(head) * MAX_REMOVED_SHARE))
-    if len(removed) > limit and allow_removals < len(removed):
-        reasons.append(
-            f"{len(removed)} of {len(head)} documents would leave at once, more than {limit}: a manifest "
-            f"cut short looks like this. If it is right: python -m workbench.inventory rebuild "
-            f"--allow-removals {len(removed)}"
-        )
-    return entries, removed, sorted(duplicates), fingerprints, reasons
+    for key in unreadable:
+        sources[key] = {
+            "unreadable": True,
+            **({"header": head.sources[key]["header"]} if key in head.sources else {}),
+        }
+    duplicates = sorted(doc_id for doc_id, n in listed_by.items() if n > 1)
+    removed = sorted(set(head.rows) - set(entries))
+    if allow_removals < len(removed):
+        limit = max(MAX_REMOVED_FLOOR, int(len(head.rows) * MAX_REMOVED_SHARE))
+        before = Counter(row["collection"] for row in head.rows.values())
+        after = Counter(key for key, _entry in entries.values())
+        emptied = sorted(key for key in before if not after.get(key))
+        if len(removed) > limit or len(removed) == len(head.rows) or emptied:
+            why = f"{len(removed)} of {len(head.rows)} documents would leave at once"
+            why += f", every one of {', '.join(emptied)}" if emptied else ""
+            reasons.append(
+                f"{why}: a manifest cut short or a collection left out looks like this. If it is right: "
+                f"python -m workbench.inventory rebuild --allow-removals {len(removed)}"
+            )
+    return entries, removed, duplicates, sources, reasons
 
 
 def _digest(entries) -> str:
     return _sha([[doc_id, key, _sha(entry)] for doc_id, (key, entry) in sorted(entries.items())])
 
 
+def changed_since_read(library, sources: dict[str, dict]) -> str | None:
+    """The watermark: each manifest read again from its file or bucket. Why it no longer matches what the
+    candidate was built from, or None."""
+    for key, reread in library.rereaders().items():
+        if sources.get(key, {}).get("unreadable"):
+            continue
+        try:
+            documents = reread()
+        except Exception as error:  # noqa: BLE001 - any failure to read it again refuses the candidate
+            return f"{key}: its manifest could not be read again ({type(error).__name__})"
+        if _sha(documents) != sources.get(key, {}).get("sha256"):
+            return f"{key}: its manifest changed while it was read"
+    return None
+
+
+def _write_rows(conn, rows: list[dict]) -> None:
+    for start in range(0, len(rows), 500):
+        conn.execute(insert(inventory_document), rows[start : start + 500])
+
+
+def _refuse(store: Store, generation: int, reasons: list[str]) -> None:
+    with store.engine.begin() as conn:
+        conn.execute(
+            update(inventory_generation)
+            .where(inventory_generation.c.id == generation, inventory_generation.c.state == "building")
+            .values(state="refused", finished_at=datetime.now(UTC), reasons=reasons)
+        )
+
+
 def refresh(store: Store, library, *, allow_removals: int = 0) -> Status:
     """Read the manifests into a candidate and expose it if it checks, else keep the head (module doc)."""
     started = datetime.now(UTC)
-    with store.engine.connect() as conn:
-        base, base_digest, head = _head(conn)
-    entries, removed, duplicates, fingerprints, reasons = candidate(library, head, allow_removals)
-    # The watermark: a manifest changed while it was read is not exposed half old, half new.
-    again = candidate(library, head, allow_removals)[3]
-    if again != fingerprints:
-        reasons.append("a manifest changed while it was read")
+    head = served(store)
+    entries, removed, duplicates, sources, reasons = candidate(library, head, allow_removals)
     digest = _digest(entries)
+    if not reasons and digest == head.digest:
+        why = changed_since_read(library, sources)
+        if why is None:
+            return _settled(store, head, digest, duplicates)
+        reasons.append(why)
     if reasons:
         with store.engine.begin() as conn:
             conn.execute(
                 insert(inventory_generation).values(
-                    state="refused", started_at=started, finished_at=datetime.now(UTC), sources=fingerprints,
+                    state="refused", started_at=started, finished_at=datetime.now(UTC), sources=sources,
                     digest=digest, documents=len(entries), tombstones=len(removed), duplicates=duplicates,
                     reasons=reasons,
                 )
             )  # fmt: skip
-        for reason in reasons:
-            log.warning("inventory: %s", reason)
-        return Status(base, "updating", duplicates, reasons)
-    if digest == base_digest:
-        with store.engine.connect() as conn:
-            if conn.scalar(select(inventory_head.c.generation)) == base:
-                return Status(base, "current", duplicates)
-        return _overtaken(store, digest, duplicates)
+        return _updating(store, reasons)
     with store.engine.begin() as conn:
         generation = conn.execute(
             insert(inventory_generation).values(
-                state="building", started_at=started, sources=fingerprints, digest=digest,
+                state="building", started_at=started, sources=sources, digest=digest,
                 documents=len(entries), tombstones=len(removed), duplicates=duplicates, reasons=[],
             )
         ).inserted_primary_key[0]  # fmt: skip
+    try:
         rows = [
             {"generation": generation, "document_id": doc_id, "collection": key, "work": entry.get("work") or doc_id,
              "entry_sha256": _sha(entry), "entry": entry, "tombstone": False}
             for doc_id, (key, entry) in sorted(entries.items())
         ] + [
-            {"generation": generation, "document_id": doc_id, "collection": head[doc_id]["collection"],
-             "work": head[doc_id]["work"], "entry_sha256": head[doc_id]["entry_sha256"],
-             "entry": head[doc_id]["entry"], "tombstone": True}
+            {"generation": generation, "document_id": doc_id, "collection": head.rows[doc_id]["collection"],
+             "work": head.rows[doc_id]["work"], "entry_sha256": head.rows[doc_id]["entry_sha256"],
+             "entry": head.rows[doc_id]["entry"], "tombstone": True}
             for doc_id in removed
         ]  # fmt: skip
-        for start in range(0, len(rows), 500):
-            conn.execute(insert(inventory_document), rows[start : start + 500])
-    try:
         with store.engine.begin() as conn:
-            # Exposed only over the head it was checked against, and only whole.
-            if conn.dialect.name == "postgresql":
-                current = conn.scalar(select(inventory_head.c.generation).with_for_update())
-            else:
-                current = conn.scalar(select(inventory_head.c.generation))
-            written = conn.scalar(
-                select(func.count())
-                .select_from(inventory_document)
-                .where(
-                    inventory_document.c.generation == generation, inventory_document.c.tombstone.is_(False)
-                )
-            )
-            now = datetime.now(UTC)
-            if current == base and written == len(entries):
-                conn.execute(
-                    update(inventory_generation)
-                    .where(inventory_generation.c.id == generation)
-                    .values(state="verified", finished_at=now)
-                )
-                if current is None:
-                    conn.execute(
-                        insert(inventory_head).values(singleton=True, generation=generation, exposed_at=now)
-                    )
-                else:
-                    conn.execute(update(inventory_head).values(generation=generation, exposed_at=now))
-                return Status(generation, "current", duplicates)
+            _write_rows(conn, rows)
+        if why := changed_since_read(library, sources):
+            _refuse(store, generation, [why])
+            return _updating(store, [why])
+        exposed = _expose(store, generation, head, entries)
+        if exposed:
+            return Status(generation, "current", duplicates)
+        if exposed is False:
+            return _updating(store, [f"generation {generation} was not written whole"])
+    except IntegrityError:  # two first heads at once: the other one won
+        pass
+    finally:
+        _refuse(store, generation, ["another instance exposed one meanwhile"])  # only if still building
+    return _overtaken(store, digest)
+
+
+def _expose(store: Store, generation: int, head: Head, entries) -> bool | None:
+    """Move the head to ``generation`` if it is still where it was checked against and the generation was
+    written whole: True; False when it was not written whole; None if another copy moved the head."""
+    with store.engine.begin() as conn:
+        written = conn.scalar(
+            select(func.count())
+            .select_from(inventory_document)
+            .where(inventory_document.c.generation == generation, inventory_document.c.tombstone.is_(False))
+        )
+        if written != len(entries):
+            why = f"written {written} of {len(entries)} documents"
             conn.execute(
                 update(inventory_generation)
                 .where(inventory_generation.c.id == generation)
-                .values(state="refused", finished_at=now, reasons=["another instance exposed one meanwhile"])
+                .values(state="refused", finished_at=datetime.now(UTC), reasons=[why])
             )
-    except IntegrityError:  # two first heads at once: the other one won
-        pass
-    return _overtaken(store, digest, duplicates)
+            return False
+        now = datetime.now(UTC)
+        if head.generation is None:
+            conn.execute(insert(inventory_head).values(singleton=True, generation=generation, exposed_at=now))
+        else:
+            moved = conn.execute(
+                update(inventory_head)
+                .where(inventory_head.c.singleton.is_(True), inventory_head.c.generation == head.generation)
+                .values(generation=generation, exposed_at=now)
+            )
+            if moved.rowcount != 1:
+                return None
+        conn.execute(
+            update(inventory_generation)
+            .where(inventory_generation.c.id == generation)
+            .values(state="verified", finished_at=now)
+        )
+    return True
 
 
-def _overtaken(store: Store, digest: str, duplicates: list[str]) -> Status:
+def _updating(store: Store, reasons: list[str]) -> Status:
+    """Refused: the head served now (another copy may have moved it), said as updating."""
+    for reason in reasons:
+        log.warning("inventory: %s", reason)
+    head = served(store)
+    return Status(head.generation, "updating", head.duplicates, reasons)
+
+
+def _settled(store: Store, head: Head, digest: str, duplicates: list[str]) -> Status:
+    """Nothing changed: current if the head is still the one read, else as another copy left it."""
+    if served(store).generation == head.generation:
+        return Status(head.generation, "current", duplicates)
+    return _overtaken(store, digest)
+
+
+def _overtaken(store: Store, digest: str) -> Status:
     """Another instance exposed a generation while this one read (copies starting after a release). It is
     never overwritten: the same documents are current; others are served from it, said as updating, until
     the next start or rebuild reads the manifests again."""
-    with store.engine.connect() as conn:
-        current = conn.scalar(select(inventory_head.c.generation))
-        theirs = conn.scalar(
-            select(inventory_generation.c.digest).where(inventory_generation.c.id == current)
-        )
-    if current is not None and theirs == digest:
-        return Status(current, "current", duplicates)
+    head = served(store)
+    if head.generation is not None and head.digest == digest:
+        return Status(head.generation, "current", head.duplicates)
     why = "another instance exposed a different generation meanwhile"
     log.warning("inventory: %s", why)
-    return Status(current, "updating", duplicates, [why])
+    return Status(head.generation, "updating", head.duplicates, [why])
 
 
 class Served:
@@ -246,11 +320,12 @@ class Served:
         with self._lock:
             if self.status is None:
                 self.status = refresh(self.store, self.library)
+                head = served(self.store)
                 if self.status.state != "current":
                     # The manifests as read now are not served: the verified generation is.
-                    self.library.adopt(served(self.store)[1])
+                    self.library.adopt(head.rows, head.sources)
                 elif self.status.duplicates:
-                    self.library.drop_duplicates()
+                    self.library.keep_one(head.rows)
             return self.status
 
 
