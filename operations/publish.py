@@ -77,7 +77,7 @@ from sqlalchemy import text as sql_text
 from api import reader
 from api.catalogue import NAME_WITHHELD
 from api.search import normalize_citation
-from api.store import MERGED_REFUSED, Store, engine_for
+from api.store import MERGED_REFUSED, STATUS_FIELDS, Store, engine_for
 from ingestion import settings
 from operations import record_page
 from rights.policy import PRIVACY_CLEARED, served_by_hash
@@ -827,17 +827,16 @@ WITHHELD = {
 NOT_PUBLISHED = "not a relationship kind the catalogue publishes yet"
 
 
-def catalogue_links(approved: list[Approved], sources: dict[str, Source]) -> list[Amendment]:
-    """The links between catalogued works from their reviewed details: what each repeals, amends,
-    supersedes, commences, transposes, domesticates, implements, ratifies, cites or is made under, and
-    the same links stated from the other end. Each is checked (a reviewer confirmed the details) and
-    cites the asserting instrument's official link; a link to a work the catalogue does not hold is left
-    out, and so are the kinds withheld_relations reports."""
-    links: dict[str, Amendment] = {}
+def _stated_links(approved: list[Approved], known) -> dict[str, tuple[str, str, str]]:
+    """Each link the approvals' reviewed relations state, by ID: (newer, older, kind). Only between two works in
+    ``known`` (the catalogue's sources) when given, as catalogue_links publishes them."""
+    links: dict[str, tuple[str, str, str]] = {}
     for item in approved:
         for relation in item.record.relations:
             other = PUBLISHED_WORK_ALIASES.get(relation.target.work_uri, relation.target.work_uri)
-            if not other or other == item.work or other not in sources or item.work not in sources:
+            if not other or other == item.work:
+                continue
+            if known is not None and (other not in known or item.work not in known):
                 continue
             if relation.kind in FORWARD:
                 newer, older, kind = item.work, other, FORWARD[relation.kind]
@@ -845,16 +844,28 @@ def catalogue_links(approved: list[Approved], sources: dict[str, Source]) -> lis
                 newer, older, kind = other, item.work, BACKWARD[relation.kind]
             else:
                 continue
-            link_id = f"link-{newer}-{kind}-{older}"
-            links[link_id] = Amendment(
-                id=link_id,
-                source_id=newer,
-                target_source_id=older,
-                kind=kind,
-                evidence_url=sources[newer].canonical_url,
-                verified=True,
-            )
-    return sorted(links.values(), key=lambda link: link.id)
+            links[f"link-{newer}-{kind}-{older}"] = (newer, older, kind)
+    return links
+
+
+def catalogue_links(approved: list[Approved], sources: dict[str, Source]) -> list[Amendment]:
+    """The links between catalogued works from their reviewed details: what each repeals, amends,
+    supersedes, commences, transposes, domesticates, implements, ratifies, cites or is made under, and
+    the same links stated from the other end. Each is checked (a reviewer confirmed the details) and
+    cites the asserting instrument's official link; a link to a work the catalogue does not hold is left
+    out, and so are the kinds withheld_relations reports."""
+    links = [
+        Amendment(
+            id=link_id,
+            source_id=newer,
+            target_source_id=older,
+            kind=kind,
+            evidence_url=sources[newer].canonical_url,
+            verified=True,
+        )
+        for link_id, (newer, older, kind) in _stated_links(approved, sources).items()
+    ]
+    return sorted(links, key=lambda link: link.id)
 
 
 def withheld_relations(approved: list[Approved]) -> list[dict]:
@@ -2321,17 +2332,32 @@ class PublicationLog:
             return {row.document_id: dict(row._mapping) for row in db.execute(select(publication_status))}
 
     def last_outcome(self, before: int) -> tuple[str, dict, datetime | None] | None:
-        """How the latest run that ended before run ``before`` ended (succeeded or failed), its summary and
-        when it started."""
+        """How the latest run that ended before run ``before`` ended (succeeded or failed), its summary, and
+        when the latest run that succeeded reconciling the whole catalogue started (None if not within
+        FULL_EVERY)."""
+        since = datetime.now(UTC) - FULL_EVERY
         with self.engine.connect() as db:
-            row = db.execute(
+            rows = db.execute(
                 select(publication_run.c.status, publication_run.c.summary, publication_run.c.started_at)
                 .where(publication_run.c.id < before)
                 .where(publication_run.c.status.in_(("succeeded", "failed")))
                 .order_by(publication_run.c.id.desc())
-                .limit(1)
-            ).first()
-        return None if row is None else (row.status, row.summary or {}, _aware(row.started_at))
+                .limit(400)
+            ).all()
+        if not rows:
+            return None
+        full = next(
+            (
+                _aware(row.started_at)
+                for row in rows
+                if row.status == "succeeded"
+                and row.started_at
+                and _aware(row.started_at) >= since
+                and ((row.summary or {}).get("scope") or {}).get("bounded") is not True
+            ),
+            None,
+        )
+        return rows[0].status, rows[0].summary or {}, full
 
     def record(self, run: int, rows: list[dict], previous: dict[str, dict]) -> None:
         """Each document's standing after this run, keeping when it first became public."""
@@ -3178,26 +3204,46 @@ def _public_count(reading: Reading, inventory) -> int:
     return len(records | (readable & ({key[0] for key in binding} | absent)))
 
 
-# How far the review database's clock may be from the publisher's: a status checked this close to the last
-# run's start is published again.
-STATUS_SKEW = timedelta(hours=1)
-# The code a run's outcome rests on: a change to any of it (a deploy) makes the next run a full one.
-RULES = (
-    "operations/publish.py",
-    "operations/affected.py",
-    "operations/record_page.py",
-    "workbench/serialize.py",
-    "rights/policy.py",
-    "schema/models.py",
-    "api/store.py",
-    "api/site.py",
+# The code a run's outcome rests on: every Python file of these packages, and the schema's data files. A
+# deploy that changes any of them makes the next run a full one (AG-M7S23-02: a list of chosen files missed
+# the text builder). test_m7_bounded_findings checks every module a run loads is among them.
+RULE_PACKAGES = (
+    "accounts",
+    "api",
+    "changes",
+    "exports",
+    "ingestion",
+    "operations",
+    "retrieval",
+    "rights",
+    "schema",
+    "workbench",
 )
+# A bounded run is a full one again when none has reconciled the whole catalogue for this long: whatever
+# changed outside the log and the inventory's view (a direct edit of a catalogue row) is put right weekly.
+FULL_EVERY = timedelta(days=7)
+
+
+def rule_files() -> list[str]:
+    root = Path(__file__).resolve().parents[1]
+    found = [
+        path.relative_to(root).as_posix()
+        for package in RULE_PACKAGES
+        for path in (root / package).rglob("*.py")
+        if "__pycache__" not in path.parts
+    ]
+    found += [path.relative_to(root).as_posix() for path in (root / "schema").rglob("*.json")]
+    return sorted(found)
+
+
+def _file_digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def run_inputs(countries, readings=()) -> str | None:
     """A digest of what a run's outcome rests on besides the approvals, the log and the catalogue: each
     country's catalogue and text decisions as they stand now (an expired one reads as its refusal), the
-    work aliases, the code of RULES and the approvers' names as the review database gives them (a record
+    work aliases, the code (rule_files) and the approvers' names as the review database gives them (a record
     names its reviewer). A bounded run needs the same as the last run that succeeded
     (_bounded_scope); None when it cannot be read, and the run is then full."""
     root = Path(__file__).resolve().parents[1]
@@ -3210,7 +3256,7 @@ def run_inputs(countries, readings=()) -> str | None:
 
     try:
         state = {
-            "rules": {name: hashlib.sha256((root / name).read_bytes()).hexdigest() for name in RULES},
+            "rules": {name: _file_digest(root / name) for name in rule_files()},
             "aliases": PUBLISHED_WORK_ALIASES,
             "approvers": sorted({item.approver for reading in readings for item in reading.approved}),
             "decisions": {
@@ -3251,19 +3297,35 @@ def _bounded_scope(readings, previous, store, last, inventory, told, inputs=None
     write, an expiry), and one with names withheld that the change log still names (still_naming)."""
     from operations import affected
 
-    status, summary, started = last or (None, {}, None)
-    if status != "succeeded" or started is None:
+    status, summary, full_at = last or (None, {}, None)
+    if status != "succeeded":
         return None, "the last run did not succeed" if status else "no run has ended yet"
+    if full_at is None:
+        return None, f"no full reconciliation in the last {FULL_EVERY.days} days"
     if inputs is None or (summary or {}).get("inputs") != inputs:
         return None, "the decisions or the rules changed since the last run"
     if unreconciled(previous):
         return None, "documents published before evidence was kept"
     held, merged = privacy_holds(store), merged_identities(store)
-    probes, works = [], set()
+    now = datetime.now(UTC)
+    expiring = {work for work, at in inventory.expires.items() if at <= now}
+    probes = []
     for reading in readings:
         probe = copy.deepcopy(reading)
         account_for_log(probe, previous)
-        country = reading.jurisdiction
+        probes.append(probe)
+    # Every work a reviewed relation of any country names, by the work it names (catalogue_links, both
+    # directions): a work published or changed brings in the works whose relations point at it (AR20's
+    # inbound references; AG-M7S23-01).
+    inbound: dict[str, set[str]] = {}
+    for probe in probes:
+        for item in probe.approved:
+            for newer, older, _kind in _stated_links([item], None).values():
+                inbound.setdefault(newer, set()).add(item.work)
+                inbound.setdefault(older, set()).add(item.work)
+    works = set()
+    for probe in probes:
+        country = probe.jurisdiction
         also = []
         shown_texts = set()
         for row in previous.values():
@@ -3297,13 +3359,30 @@ def _bounded_scope(readings, previous, store, last, inventory, told, inputs=None
             row = previous.get(document)
             if row is not None and bool(act.get("text_held")) != (row.get("text") == "held"):
                 also.append((probe.work(document), "its text was held or released in the collection"))
-        # A legal status is checked outside the approval (Approved.status): one checked since the last run
-        # began, or with no time to tell, is published by this one.
-        since = started - STATUS_SKEW
+        # A legal status is checked outside the approval (Approved.status): a public record whose status as
+        # this run would publish it differs from the one it shows (set, changed or cleared; AG-M7S23-03).
         for item in probe.approved:
-            checked = item.status or {}
-            if checked and not (isinstance(at := checked.get("created_at"), datetime) and _aware(at) < since):
-                also.append((item.work, "its legal status was checked since the last run"))
+            if item.work not in inventory.flagged:
+                continue
+            would = published_status(item.record, item.status, bool(withheld_names(item.record)))
+            shown = inventory.statuses.get(item.work) or {}
+            if any(_plain(would.get(f)) != _plain(shown.get(f)) for f in STATUS_FIELDS):
+                also.append((item.work, "its published legal status is not the one it has now"))
+        # Links: one this country's approvals state between works the catalogue holds that is not stored and
+        # checked, or one stored between two of its approved works that neither states any more.
+        stated = _stated_links(probe.approved, inventory.places)
+        for link_id, (newer, older, _kind) in stated.items():
+            if not (inventory.links.get(link_id) or (None, None, False))[2]:
+                also += [(work, "a link its approval states is not published") for work in (newer, older)]
+        approved_works = {item.work for item in probe.approved}
+        for link_id, (source, target, verified) in inventory.links.items():
+            if (
+                link_id.startswith("link-")
+                and verified
+                and link_id not in stated
+                and {source, target} <= approved_works
+            ):
+                also += [(work, "a published link no approval states") for work in (source, target)]
         approved = {}
         for item in probe.approved:
             approved.setdefault(item.work, []).append(item)
@@ -3315,16 +3394,22 @@ def _bounded_scope(readings, previous, store, last, inventory, told, inputs=None
                 for item in approved.get(work, ())
                 for r in item.record.relations
             }
-            return (store.linked(found) | targets) - {None, ""}
+            pointing = {source for work in found for source in inbound.get(work, ())}
+            return (store.linked(found) | targets | pointing) - {None, ""}
 
         found = affected.plan(
-            probe, previous, held=held, merged=merged, linked=linked, catalogue=inventory, also=also
-        )
+            probe, previous, held=held, merged=merged, expiring=expiring & approved_works, linked=linked,
+            catalogue=inventory, also=also,
+        )  # fmt: skip
         if found.full:
             return None, found.reasons.get("*", "the plan is unsure")
         works |= found.works
-        probes.append(probe)
     return (frozenset(works), probes), None
+
+
+def _plain(value):
+    """A status field as stored and as built compared alike: a date or a link as its text, none as None."""
+    return None if value is None else str(value)
 
 
 def run(

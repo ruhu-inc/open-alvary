@@ -57,6 +57,43 @@ def test_load_works_reads_one_snapshot_under_a_concurrent_save(store):  # noqa: 
         store.save(bounded)
 
 
+def test_the_inventory_reads_versions_from_their_gate_columns(store):  # noqa: F811
+    """AG-M7S23-04: on PostgreSQL the inventory's walk of every version reads no payload, which holds the
+    text; only the versions a rights record grants are read for their profile, once each, in batches. What
+    it finds is what the whole catalogue says."""
+    from operations.publish import _public_reviewed_texts
+    from rights.policy import decide
+
+    case_law(store)
+    seen = []
+
+    def watch(conn, cursor, statement, *args):
+        if "versions" in statement:
+            seen.append(statement)
+
+    event.listen(store.engine, "before_cursor_execute", watch)
+    try:
+        inventory = store.inventory()
+    finally:
+        event.remove(store.engine, "before_cursor_execute", watch)
+    walks = [s for s in seen if "gate_content_hash" in s and "information_schema" not in s]
+    assert len(walks) == 1 and "payload" not in walks[0]
+    profile_reads = [s for s in seen if "payload" in s]
+    assert profile_reads and all(" IN " in s.upper() for s in profile_reads)
+    corpus = store.load()
+    rights = {r.source_id: r for r in corpus.rights}
+    assert inventory.versions == {v.id: (v.source_id, v.content_hash) for v in corpus.versions}
+    assert inventory.reviewed == {(v.source_id, v.language) for v in _public_reviewed_texts(corpus)} != set()
+    assert inventory.served == {
+        (v.source_id, v.language)
+        for v in corpus.versions
+        if v.serialization_profile and decide(rights.get(v.source_id), v).full_text
+    }
+    assert (
+        inventory.statuses[ACT]["legal_status"] == next(s for s in corpus.sources if s.id == ACT).legal_status
+    )
+
+
 def test_a_stale_bounded_writer_is_refused_on_postgresql(store):  # noqa: F811
     case_law(store)
     first, second = store.load_works([ACT]), store.load_works([ACT])

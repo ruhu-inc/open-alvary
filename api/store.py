@@ -9,7 +9,19 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from sqlalchemy import JSON, Column, ForeignKey, MetaData, String, Table, create_engine, event, select, text
+from sqlalchemy import (
+    JSON,
+    Column,
+    ForeignKey,
+    MetaData,
+    String,
+    Table,
+    create_engine,
+    event,
+    literal_column,
+    select,
+    text,
+)
 from sqlalchemy.engine import Connection, Engine, make_url
 
 from schema.models import Corpus
@@ -157,7 +169,29 @@ class Inventory:
     reviewed: set[tuple[str, str]]  # (work, language) with a reviewed text its record approves by hash
     served: set[tuple[str, str]]  # (work, language) with a reviewed text the public projection serves now
     versions: dict[str, tuple[str, str]]  # version -> (work, content hash)
+    links: dict[str, tuple[str, str, bool]]  # link -> (source, target, verified)
+    statuses: dict[str, dict]  # work -> its published status (STATUS_FIELDS)
+    expires: dict[str, datetime]  # work -> when its rights review expires
     rows: int  # rows read, as the run reports its inventory check
+
+
+# The fields of a source that say its legal status (operations.publish.published_status).
+STATUS_FIELDS = ("legal_status", "legal_status_detail", "status_as_of", "status_note", "status_evidence")
+
+
+def _has_gates(conn: Connection) -> bool:
+    """Whether versions carries migration 0045's gate columns (PostgreSQL only)."""
+    if conn.dialect.name != "postgresql":
+        return False
+    return bool(
+        conn.scalar(
+            text(
+                "SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema() "
+                "AND table_name = 'versions' AND column_name IN ('gate_text', 'gate_content_hash', 'gate_verified_at')"
+            )
+        )
+        == 3
+    )
 
 
 def _digest(payload) -> str:
@@ -238,40 +272,92 @@ class Store:
 
     def inventory(self) -> "Inventory":
         """What a bounded run must still see country-wide (S2 M7 step 3; AR20's separate inventory check,
-        counted on the run): each work's place, its rights record (small: no text), and of each version only
-        its keys and what the public projection reads (rights.policy.decide). No title, text or node is
-        read. One snapshot, like load_works."""
+        counted on the run): each work's place and published status, its rights record (small: no text), each
+        link's ends, and of each version only its keys and what the public projection reads
+        (rights.policy.decide). No title, text or node is read. On PostgreSQL a version's flags come from
+        the gate columns of migration 0045, so its payload, which holds the text, is read only for a version
+        some rights record grants by hash, and then once (AG-M7S23-04). One snapshot, like load_works."""
         from types import SimpleNamespace
 
         from rights.policy import decide
         from schema.models import RightsRecord
 
-        rights, versions, sources = tables["rights"], tables["versions"], tables["sources"]
-        v = versions.c.payload
+        rights, versions, sources, links = (
+            tables["rights"],
+            tables["versions"],
+            tables["sources"],
+            tables["amendments"],
+        )
+        v, src = versions.c.payload, sources.c.payload
+
+        def when(at):
+            return datetime.fromisoformat(at.replace("Z", "+00:00")) if at else None
+
         with self.engine.begin() as conn:
             if conn.dialect.name == "postgresql":
                 conn.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"))
             check_legacy_authority(conn, write=False)
-            places = dict(conn.execute(select(sources.c.id, sources.c.jurisdiction_id)).all())
+            status_fields = STATUS_FIELDS
+            places, statuses = {}, {}
+            for row in conn.execute(
+                select(sources.c.id, sources.c.jurisdiction_id, *(src[f].as_string() for f in status_fields))
+            ):
+                places[row[0]] = row[1]
+                statuses[row[0]] = dict(zip(status_fields, row[2:], strict=True))
             granted = list(conn.scalars(select(rights.c.payload)))
-            keys = conn.execute(
-                select(
-                    versions.c.id,
-                    versions.c.source_id,
-                    versions.c.language,
-                    v["content_hash"].as_string(),
-                    v["serialization_profile"].as_string(),
-                    v["verification_status"].as_string(),
-                    v["content_verifier"].as_string(),
-                    v["content_verified_at"].as_string(),
+            records = {payload["source_id"]: RightsRecord.model_validate(payload) for payload in granted}
+            stated = {
+                row[0]: (row[1], row[2], bool(row[3]))
+                for row in conn.execute(
+                    select(
+                        links.c.id,
+                        links.c.source_id,
+                        links.c.target_source_id,
+                        links.c.payload["verified"].as_boolean(),
+                    )
                 )
-            ).all()
-        records = {payload["source_id"]: RightsRecord.model_validate(payload) for payload in granted}
+            }
+            if _has_gates(conn):
+                keys = [
+                    (vid, work, language, sha, None, "verified" if gate else None, "gate" if gate else None, when(at))
+                    for vid, work, language, sha, gate, at in conn.execute(
+                        select(versions.c.id, versions.c.source_id, versions.c.language,
+                               literal_column("gate_content_hash"), literal_column("gate_text"),
+                               literal_column("gate_verified_at"))
+                    )
+                ]  # fmt: skip
+                wanted = sorted(
+                    vid for vid, work, _l, sha, *_ in keys
+                    if work in records and sha in records[work].approved_content_hashes
+                )  # fmt: skip
+                profiles = {}
+                for start in range(0, len(wanted), 500):
+                    profiles |= dict(
+                        conn.execute(
+                            select(versions.c.id, v["serialization_profile"].as_string()).where(
+                                versions.c.id.in_(wanted[start : start + 500])
+                            )
+                        ).all()
+                    )
+                keys = [
+                    (vid, w, lang, sha, profiles.get(vid), *rest) for vid, w, lang, sha, _p, *rest in keys
+                ]
+            else:
+                keys = [
+                    (vid, work, language, sha, profile, status, verifier, when(at))
+                    for vid, work, language, sha, profile, status, verifier, at in conn.execute(
+                        select(
+                            versions.c.id, versions.c.source_id, versions.c.language,
+                            v["content_hash"].as_string(), v["serialization_profile"].as_string(),
+                            v["verification_status"].as_string(), v["content_verifier"].as_string(),
+                            v["content_verified_at"].as_string(),
+                        )
+                    )
+                ]  # fmt: skip
         light = [
             SimpleNamespace(
                 id=vid, source_id=work, language=language, content_hash=sha, serialization_profile=profile,
-                verification_status=status, content_verifier=verifier,
-                content_verified_at=datetime.fromisoformat(at.replace("Z", "+00:00")) if at else None,
+                verification_status=status, content_verifier=verifier, content_verified_at=at,
             )
             for vid, work, language, sha, profile, status, verifier, at in keys
         ]  # fmt: skip
@@ -294,7 +380,10 @@ class Store:
                 if x.serialization_profile and decide(records.get(x.source_id), x).full_text
             },
             versions={x.id: (x.source_id, x.content_hash) for x in light},
-            rows=len(places) + len(granted) + len(light),
+            links=stated,
+            statuses=statuses,
+            expires={work: r.expires_at for work, r in records.items() if r.expires_at},
+            rows=len(places) + len(granted) + len(light) + len(stated),
         )
 
     def linked(self, works: Iterable[str]) -> set[str]:

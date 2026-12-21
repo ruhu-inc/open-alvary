@@ -1809,7 +1809,14 @@ def test_a_text_approved_as_it_stands_stays_public_though_this_run_could_not_bui
     collection.add("rw-law", "rw-law")
     collection.run(store)
     collection.docs["rw-law"]["built"] = approved_text("Read differently under new rules.").text
-    monkeypatch.setattr(publish, "run_inputs", lambda *_: "new rules")  # a deploy: the run is full
+    # The text builder deployed changed (workbench/structure.py): the digest of the code a run rests on
+    # changes with it, so this run is full (AG-M7S23-02).
+    real = publish._file_digest
+    monkeypatch.setattr(
+        publish,
+        "_file_digest",
+        lambda path: "deployed" if path.as_posix().endswith("workbench/structure.py") else real(path),
+    )
     summary = collection.run(store)["countries"]["rw"]
     assert "approve it again" in summary["texts_skipped"]["rw-law"]
     assert public_texts(store) == [("rw-law", "en")] and summary["texts"]["withdrawn"] == 0

@@ -2,7 +2,7 @@
 
 Each seed builds one random catalogue twice, each with its own catalogue and review database, and applies
 the same random history to both: new texts, revocations, approvals given again, edits that wait, documents
-added, gone or merged, links, an operator's privacy block or withdrawal, an expired rights review. One
+added, gone or merged, links, reviewed relations (both directions, to works published later or abroad), an operator's privacy block or withdrawal, an expired rights review. One
 side runs as the publish job does (bounded where the plan allows), the other with ``full=True``. After
 every run both must hold the same public records and texts, the same catalogue rows (IDs and times
 aside), the same standing for every document and the same outcome, a refusal included.
@@ -31,7 +31,7 @@ from test_publish import decisions as decisions  # noqa: F401
 
 from operations import publish
 from schema.models import Amendment
-from schema.record import Identity, Place
+from schema.record import Identity, Place, Reference, Relation
 
 START = int(os.getenv("OA_M7_START", "0"))
 COUNT = int(os.getenv("OA_M7_COUNT", "12"))
@@ -91,6 +91,51 @@ def outcome(collection, store, **options):
     except publish.Refused as refused:
         return ("refused", str(refused)), None
     return ("ok",), summary
+
+
+class Pair:
+    """A fixed history on two catalogues, the job's run and a full reconciliation, compared after each run
+    (test_m7_bounded_findings)."""
+
+    def __init__(self, tmp_path):
+        self.sides = []
+        for name in ("bounded", "full"):
+            (tmp_path / name).mkdir()
+            self.sides.append((Collection(tmp_path / name), _fresh()))
+        self.summary = None
+
+    def each(self, change):
+        for collection, store in self.sides:
+            change(collection, store)
+
+    def run(self, step):
+        (bounded, bstore), (full, fstore) = self.sides
+        ours, self.summary = outcome(bounded, bstore)
+        theirs, _ = outcome(full, fstore, full=True)
+        assert ours == theirs, step
+        assert public_records(bstore) == public_records(fstore), step
+        assert public_texts(bstore) == public_texts(fstore), step
+        assert catalogue_rows(bstore) == catalogue_rows(fstore), step
+        assert standing(bounded) == standing(full), step
+        return ours
+
+    def last_scope(self):
+        return (self.summary or {}).get("scope")
+
+    def links(self) -> set[str]:
+        return {a.id for a in self.sides[0][1].load().amendments if a.verified}
+
+    def status(self, work):
+        return next(s for s in self.sides[0][1].load().sources if s.id == work).legal_status_detail
+
+    def expired(self, work):
+        now = datetime.now(UTC)
+        return [
+            bool(r.expires_at and r.expires_at <= now)
+            for _c, store in self.sides
+            for r in store.load().rights
+            if r.source_id == work
+        ]
 
 
 class Twin:
@@ -171,6 +216,9 @@ def change_once(twin, rng):
             "status",
             "held",
             "rename",
+            "relate",
+            "relate",
+            "unstatus",
         ]
     )
     stamp = datetime.now(UTC)
@@ -247,6 +295,25 @@ def change_once(twin, rng):
             "created_at": stamp,
         }  # fmt: skip
         twin.each(lambda c, s: c.docs[doc].update(status=checked))
+    elif kind == "unstatus":
+        twin.each(lambda c, s: c.docs[doc].pop("status", None))
+    elif kind == "relate":  # a reviewed relation, to a work published, later published, or abroad
+        targets = [f"rw-law-{n}" for n in range(twin.works)] + [
+            f"rw-new-{twin.added + 1}",
+            "ke-law-0",
+            "rw-case",
+        ]
+        target = rng.choice(targets)
+        relation = Relation(
+            kind=rng.choice(["cites", "amends", "amended_by", "domesticated_by", "repealed_by"]),
+            target=Reference(citation=target, work_uri=target),
+        )
+
+        def relate(c, s):
+            record = c.docs[doc]["record"] or rwanda_law()
+            c.docs[doc]["record"] = record.model_copy(update={"relations": (relation,)})
+
+        twin.each(relate)
     elif kind == "held":
         hold = None if rng.random() < 0.4 else {"note": "Awaiting the official copy."}
         twin.each(lambda c, s: c.docs[doc].update(text_held=hold))
