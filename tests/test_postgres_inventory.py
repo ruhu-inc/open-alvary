@@ -15,8 +15,10 @@ def test_copies_starting_at_once_expose_one_generation(tmp_path, monkeypatch, sc
     libraries = [content.Library(tmp_path / "first", tolerant=True) for _ in range(6)]
     found = together(6, lambda n: inventory.refresh(store, libraries[n]))
     assert all(isinstance(status, inventory.Status) for status in found), found
-    assert {(s.state, s.generation) for s in found} == {("current", 1)}
-    assert [state for _, state in generations(store)].count("verified") == 1
+    # Whichever copy wrote first, one generation is exposed and every copy serves it.
+    verified = [gid for gid, state in generations(store) if state == "verified"]
+    assert len(verified) == 1
+    assert {(s.state, s.generation) for s in found} == {("current", verified[0])}
 
 
 def test_the_oracle_and_a_partial_manifest_on_postgresql(tmp_path, monkeypatch, scratch_url):  # noqa: F811
