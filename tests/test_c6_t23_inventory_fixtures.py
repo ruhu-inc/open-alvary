@@ -522,3 +522,17 @@ def test_a_refused_start_reports_the_duplicates_it_serves(tmp_path, monkeypatch)
     (place / "manifest.json").write_text("{not json")
     body = instance(tmp_path, store).get("/api/queue").json()["inventory"]
     assert body == {"generation": 1, "state": "updating", "duplicates": [entries[-1]["id"]]}
+
+
+def test_a_document_two_collections_read_opens_from_the_one_the_head_chose(tmp_path, monkeypatch):
+    """F8: listing, files and the queue agree on one copy: the first collection with its reading."""
+    store, place, entries = world(tmp_path, monkeypatch)
+    first = collection(tmp_path / "rw-0", [dict(entries[3], title="First copy")], "rw-0")
+    monkeypatch.setenv("ALVARY_REVIEW_COLLECTIONS", f"{first}:{place}")
+    library = content.Library(tmp_path / "first", tolerant=True)
+    client = TestClient(create_app(store, library, dev_login=True), base_url="http://127.0.0.1")
+    assert client.post("/auth/dev", json={"email": REVIEWER}).status_code == 200
+    assert client.get("/api/queue").json()["inventory"]["duplicates"] == ["rw-doc-003"]
+    assert library.staging_for("rw-doc-003") == first
+    assert library.listed("rw-doc-003")["title"] == "First copy"
+    assert [d["id"] for d in library.documents()].count("rw-doc-003") == 1
