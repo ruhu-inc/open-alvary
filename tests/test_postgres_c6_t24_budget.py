@@ -1,11 +1,10 @@
-"""S2 M7 step 7 prerequisite tests for C6-T24: the connection and policy budget. Not product code.
+"""S2 M7 step 7 (C6-T24): the connection and policy budget.
 
-The passing tests prove what already holds and must keep holding: a pooled connection carries nothing from
-one transaction to the next (no cross-request state, whoever borrows it next), and the structural
-authority's pool is bounded and reused. The strict xfail states what does not hold yet: a catalogue pool
-opened without an admission budget is SQLAlchemy's default (5 + 10 overflow, a 30 s wait), so in
-persistent mode a pool that is used up makes a request wait past any deadline instead of failing closed.
-Its marker comes off with the fix. The other C6-T24 cases are mapped to existing tests in the step 7 plan.
+A pooled connection carries nothing from one transaction to the next (no cross-request state, whoever
+borrows it next); a deadline ends the query in the database too; and in persistent mode a catalogue pool
+opened without an admission budget is fixed (api.store.DEFAULT_POOL_SIZE, no overflow, 5 s), so a pool used
+up fails a request within its deadline. That last was a strict xfail until step 7: SQLAlchemy's default was
+5 + 10 overflow and a 30 s wait. The other C6-T24 cases are mapped to existing tests in the step 7 plan.
 """
 
 import time
@@ -18,10 +17,6 @@ from test_postgres_activation import connection_url
 from api.store import engine_for
 
 pytestmark = pytest.mark.postgres
-
-C6_T24 = pytest.mark.xfail(
-    strict=True, reason="S2 M7 C6-T24: a catalogue pool without an admission budget is unbounded in time"
-)
 
 
 def test_a_pooled_connection_carries_nothing_to_the_next_borrower(pg_engine):  # noqa: F811
@@ -70,7 +65,6 @@ def test_a_request_deadline_ends_the_query_in_the_database_too(pg_engine):  # no
         engine.dispose()
 
 
-@C6_T24
 def test_a_catalogue_pool_in_persistent_mode_fails_closed_within_a_request_deadline(pg_engine, monkeypatch):  # noqa: F811
     """Exhaustion: every connection of a catalogue pool checked out, the next request is refused within a
     request's deadline (at most 5 s, as an admission-budgeted pool is), not after 30 s or by overflowing the

@@ -58,6 +58,11 @@ tables = {
 }
 
 
+# A persistent process's catalogue pool when no admission budget sizes it: SQLAlchemy's base size, no
+# overflow, and the same 5 s wait as a budgeted pool.
+DEFAULT_POOL_SIZE = 5
+
+
 def engine_for(url: str | None = None, pool_size: int | None = None) -> Engine:
     mode = os.getenv("ALVARY_RUNTIME_MODE", "development")
     if mode not in {"development", "persistent"}:
@@ -81,6 +86,12 @@ def engine_for(url: str | None = None, pool_size: int | None = None) -> Engine:
     # caller sent reaches a log through an exception (OA-A2); nor does a row (ENGINE_LOGGING_NAME).
     live["hide_parameters"] = True
     live["logging_name"] = ENGINE_LOGGING_NAME
+    if pool_size is None and mode == "persistent":
+        # No admission budget names this process's share (a worker, a job, an operator command): it gets a
+        # fixed pool all the same, never SQLAlchemy's default of 5 plus 10 overflow and a 30 s wait, so a
+        # pool used up fails a request within its deadline and never takes more than the database's budget
+        # counts for it (C6-T24; AdmissionConfig.other_workers).
+        pool_size = DEFAULT_POOL_SIZE
     if pool_size is not None and not url.startswith("sqlite"):
         # A fixed, budgeted pool: no overflow beyond the share approved for this replica.
         engine = create_engine(url, pool_size=pool_size, max_overflow=0, pool_timeout=5, **live)
