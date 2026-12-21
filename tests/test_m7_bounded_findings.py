@@ -203,3 +203,26 @@ def test_a_withheld_work_the_change_log_still_names_is_not_counted_as_out_of_dat
         pair.each(lambda c, s, n=n: edit(c, f"rw-doc-{n}", "An unapproved draft."))
     assert pair.run("named in the log, and seven edits") == ("ok",)
     assert "rw-case" not in public_records(pair.sides[0][1])
+
+
+def test_a_published_link_no_approval_states_is_withdrawn(both_decisions, tmp_path):  # noqa: F811
+    """A reviewed link stored between two approved works (an older run's, or written outside a run) that
+    neither approval states comes down, kept unchecked, as a full run withdraws it."""
+    from schema.models import Amendment
+
+    pair = Pair(tmp_path)
+    pair.each(lambda c, s: c.add("rw-doc-a", "rw-law-a"))
+    pair.each(lambda c, s: c.add("rw-doc-b", "rw-law-b", words="Other.", raw="8" * 64))
+    pair.run("first")
+
+    def stale(c, s):
+        corpus = s.load()
+        corpus.amendments.append(Amendment(
+            id="link-rw-law-a-cites-rw-law-b", source_id="rw-law-a", target_source_id="rw-law-b", kind="cites",
+            evidence_url="https://example.org/a", verified=True,
+        ))  # fmt: skip
+        s.save(corpus)
+
+    pair.each(stale)
+    pair.run("a link nobody states")
+    assert "link-rw-law-a-cites-rw-law-b" not in pair.links()
