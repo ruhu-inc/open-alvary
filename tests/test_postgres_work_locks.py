@@ -226,3 +226,42 @@ def test_after_a_lost_acknowledgement_the_same_save_again_adds_nothing(store):  
     after_first = revisions(store)
     store.save(retitled(store, ACT, "Committed, reply lost"), bounded=True)  # the caller tries again
     assert revisions(store) == after_first
+
+
+def test_the_lock_keys_are_sorted_and_cover_both_ends_of_every_link(store):  # noqa: F811
+    from schema.models import Amendment
+
+    case_law(store)
+    corpus = store.load()
+    corpus.amendments.append(
+        Amendment(id="amendment-ends", source_id=CITING, target_source_id=ACT, kind="amends",
+                  effective_date="2024-01-01", evidence_url="https://example.org/e", verified=True)
+    )  # fmt: skip
+    store.save(corpus)
+    keys = work_lock_keys(store.load_works([CITING]))
+    assert keys == sorted(keys) and f"open-alvary:work:{ACT}" in keys
+    # A save of CITING waits for a writer holding ACT, the other end of its link.
+    release = holding(store, f"SELECT pg_advisory_xact_lock({WORK_LOCK})", {"key": f"open-alvary:work:{ACT}"})
+    done, errors = in_thread(
+        lambda: store.save(retitled(store, CITING, "Waits for its link end"), bounded=True)
+    )
+    try:
+        assert not done.wait(1.5)
+    finally:
+        release()
+    assert done.wait(10) and errors == []
+
+
+def test_a_whole_catalogue_save_takes_the_exclusive_lock_before_it_writes(store, monkeypatch):  # noqa: F811
+    """Not only through the change log's own fence: with the log out of the way, it still waits."""
+    from changes import record
+
+    case_law(store)
+    monkeypatch.setattr(record, "publish", lambda *args, **kwargs: 0)
+    release = holding(store, f"SELECT pg_advisory_xact_lock_shared({CATALOGUE_LOCK})")
+    done, errors = in_thread(lambda: store.save(retitled(store, ACT, "Whole, no log")))
+    try:
+        assert not done.wait(1.5)
+    finally:
+        release()
+    assert done.wait(10) and errors == []
