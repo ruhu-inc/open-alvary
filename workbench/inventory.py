@@ -167,10 +167,16 @@ def changed_since_read(library, sources: dict[str, dict]) -> str | None:
         if sources.get(key, {}).get("unreadable"):
             continue
         try:
-            documents = reread()
+            manifest = reread()
         except Exception as error:  # noqa: BLE001 - any failure to read it again refuses the candidate
             return f"{key}: its manifest could not be read again ({type(error).__name__})"
-        if _sha(documents) != sources.get(key, {}).get("sha256"):
+        recorded = sources.get(key, {})
+        # Its documents and what it says besides them (AG-M7S6AF-01): a header the generation keeps is
+        # what Library.adopt finds the collection by. The place the library added itself (_remote) is not
+        # in the file.
+        header = {k: v for k, v in _header(manifest).items() if k != "_remote"}
+        kept = {k: v for k, v in (recorded.get("header") or {}).items() if k != "_remote"}
+        if _sha(manifest.get("documents") or []) != recorded.get("sha256") or _sha(header) != _sha(kept):
             return f"{key}: its manifest changed while it was read"
     return None
 
@@ -217,6 +223,7 @@ def refresh(store: Store, library, *, allow_removals: int = 0) -> Status:
                 documents=len(entries), tombstones=len(removed), duplicates=duplicates, reasons=[],
             )
         ).inserted_primary_key[0]  # fmt: skip
+    failure = ["another instance exposed one meanwhile"]
     try:
         rows = [
             {"generation": generation, "document_id": doc_id, "collection": key, "work": entry.get("work") or doc_id,
@@ -240,8 +247,11 @@ def refresh(store: Store, library, *, allow_removals: int = 0) -> Status:
             return _updating(store, [f"generation {generation} was not written whole"])
     except IntegrityError:  # two first heads at once: the other one won
         pass
+    except Exception as error:  # anything else: the generation is refused for what happened (AG-M7S6AF-02)
+        failure = [f"it failed while being written ({type(error).__name__})"]
+        raise
     finally:
-        _refuse(store, generation, ["another instance exposed one meanwhile"])  # only if still building
+        _refuse(store, generation, failure)  # only if still building
     return _overtaken(store, digest)
 
 

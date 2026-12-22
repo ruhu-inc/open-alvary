@@ -276,19 +276,19 @@ class Library:
         their manifests (the details only a document's own page needs are left out)."""
         return self._documents
 
-    def rereaders(self) -> dict[str, Callable[[], list[dict]]]:
-        """For each collection, how to read its manifest's documents again from its file or bucket (the
-        inventory's watermark), by the key workbench.inventory names it with."""
+    def rereaders(self) -> dict[str, Callable[[], dict]]:
+        """For each collection, how to read its manifest again from its file or bucket (the inventory's
+        watermark), by the key workbench.inventory names it with."""
         from workbench.inventory import source_key
 
         def first():
-            return first_collection.load_manifest()["documents"]
+            return first_collection.load_manifest()
 
         def remote(bucket, prefix):
-            return lambda: json.loads(_store(bucket).get(f"{prefix}manifest.json"))["documents"]
+            return lambda: json.loads(_store(bucket).get(f"{prefix}manifest.json"))
 
         def local(staging):
-            return lambda: json.loads((staging / "manifest.json").read_text())["documents"]
+            return lambda: json.loads((staging / "manifest.json").read_text())
 
         found = {}
         for index, (manifest, staging) in enumerate(self.collections):

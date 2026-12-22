@@ -536,3 +536,51 @@ def test_a_document_two_collections_read_opens_from_the_one_the_head_chose(tmp_p
     assert library.staging_for("rw-doc-003") == first
     assert library.listed("rw-doc-003")["title"] == "First copy"
     assert [d["id"] for d in library.documents()].count("rw-doc-003") == 1
+
+
+def test_a_header_edit_while_the_manifest_is_read_is_caught_too(tmp_path, monkeypatch):
+    """AG-M7S6AF-01: the watermark compares what a manifest says besides its documents as well."""
+    from workbench import inventory
+
+    store, place, entries = world(tmp_path, monkeypatch)
+    instance(tmp_path, store)
+    collection(place, [*entries, entry(99)], "rw-test")
+    library = content.Library(tmp_path / "first", tolerant=True)
+    real = inventory._write_rows
+
+    def header_edited(conn, rows):
+        real(conn, rows)
+        manifest = json.loads((place / "manifest.json").read_text())
+        (place / "manifest.json").write_text(json.dumps(manifest | {"objects": "moved/"}))
+
+    monkeypatch.setattr(inventory, "_write_rows", header_edited)
+    status = inventory.refresh(store, library)
+    assert status.state == "updating" and any("changed while it was read" in why for why in status.reasons)
+
+
+def test_a_failure_while_writing_is_recorded_as_that_failure(tmp_path, monkeypatch):
+    """AG-M7S6AF-02: a generation that fails while being written says so, not that it lost a race."""
+    from sqlalchemy import select
+
+    from workbench import inventory
+    from workbench.store import inventory_generation
+
+    store, place, entries = world(tmp_path, monkeypatch)
+    instance(tmp_path, store)
+    collection(place, [*entries, entry(99)], "rw-test")
+
+    def broken(conn, rows):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(inventory, "_write_rows", broken)
+    try:
+        inventory.refresh(store, content.Library(tmp_path / "first", tolerant=True))
+    except OSError:
+        pass
+    with store.engine.connect() as conn:
+        state, reasons = conn.execute(
+            select(inventory_generation.c.state, inventory_generation.c.reasons).order_by(
+                inventory_generation.c.id.desc()
+            )
+        ).first()
+    assert state == "refused" and reasons == ["it failed while being written (OSError)"]
