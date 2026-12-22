@@ -77,7 +77,7 @@ from sqlalchemy import text as sql_text
 from api import reader
 from api.catalogue import NAME_WITHHELD
 from api.search import normalize_citation
-from api.store import MERGED_REFUSED, STATUS_FIELDS, Store, engine_for
+from api.store import MERGED_REFUSED, STATUS_FIELDS, Conflict, Store, engine_for
 from ingestion import settings
 from operations import record_page
 from rights.policy import PRIVACY_CLEARED, served_by_hash
@@ -3178,7 +3178,13 @@ class _Scoped:
         return self._real.load_works(self.works)
 
     def save(self, corpus: Corpus, confidential=(), *, lift_privacy_block: bool = False) -> None:
-        self._real.save(corpus, confidential=confidential, lift_privacy_block=lift_privacy_block)
+        try:
+            self._real.save(
+                corpus, confidential=confidential, lift_privacy_block=lift_privacy_block, bounded=True
+            )
+        except Conflict as conflict:
+            conflict.bounded_run = True  # run() starts again from fresh evidence, once
+            raise
 
 
 def _inventory_of(store):
@@ -3440,12 +3446,24 @@ def _as_stored(field: str, value):
         return _plain(value)
 
 
-def run(
+def run(review, library, review_store, public_store, log: "PublicationLog", **options) -> dict:
+    """A publishing run (_run_once). A bounded run that meets a row another writer changed under its work
+    locks (api.store.Conflict) is recorded as failed and started again from fresh evidence, once (AR20);
+    after a failed run the next is a full one."""
+    try:
+        return _run_once(review, library, review_store, public_store, log, **options)
+    except Conflict as conflict:
+        if not getattr(conflict, "bounded_run", False) or options.get("dry_run"):
+            raise
+    return _run_once(review, library, review_store, public_store, log, **options)
+
+
+def _run_once(
     review,
     library,
     review_store,
     public_store,
-    log: PublicationLog,
+    log: "PublicationLog",
     *,
     activation_log=None,
     allow_take_downs=0,

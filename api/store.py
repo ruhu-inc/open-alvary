@@ -409,22 +409,38 @@ class Store:
         return self.engine.begin()
 
     def save(
-        self, corpus: Corpus, confidential: Iterable[str] = (), *, lift_privacy_block: bool = False
+        self,
+        corpus: Corpus,
+        confidential: Iterable[str] = (),
+        *,
+        lift_privacy_block: bool = False,
+        bounded: bool = False,
     ) -> None:
         """Write the corpus and, in the same transaction, what it changed in the public change log. A work
         in ``confidential`` that this write takes out of public view is withdrawn for a reason that must not
         be told (changes.record.publish). Only a save that says ``lift_privacy_block`` may take a record out
-        of an operator's privacy block (migration 0054); no publishing run or seed says it."""
+        of an operator's privacy block (migration 0054); no publishing run or seed says it.
+
+        On PostgreSQL a save holds the catalogue lock (CATALOGUE_LOCK) exclusively: one at a time. A
+        ``bounded`` save (a routine run's, from Store.load_works: S2 M7 step 4, AR20) holds it shared,
+        with a lock per work it holds taken in ID order (work_lock_keys), then checks every row it read is
+        still as read: saves of different works commit at once, a save of the same work waits, and any
+        whole-catalogue writer excludes them all."""
         given, loaded = corpus, corpus._loaded
         corpus = Corpus.model_validate(corpus.model_dump(mode="json"))
         written: dict[tuple[str, str], str] = {}
         status_changes: dict[str, list[str]] = {}
+        bounded = bounded and loaded is not None
         with self._write_transaction() as conn:
             check_legacy_authority(conn, write=True)
-            if conn.dialect.name == "postgresql":  # one catalogue write at a time, on any instance
-                conn.execute(
-                    text("SELECT pg_advisory_xact_lock(hashtextextended('open-alvary:catalogue', 0))")
-                )
+            if conn.dialect.name == "postgresql":
+                if bounded:
+                    conn.execute(text(f"SELECT pg_advisory_xact_lock_shared({CATALOGUE_LOCK})"))
+                    for key in work_lock_keys(corpus):
+                        conn.execute(text(f"SELECT pg_advisory_xact_lock({WORK_LOCK})"), {"key": key})
+                    _recheck(conn, loaded)
+                else:  # one whole-catalogue write at a time, on any instance
+                    conn.execute(text(f"SELECT pg_advisory_xact_lock({CATALOGUE_LOCK})"))
                 if lift_privacy_block:
                     conn.execute(text("SELECT set_config('open_alvary.lift_privacy_block', 'on', true)"))
             # AR09, under the write lock: no merged ID becomes public again as its own record, whatever
@@ -536,9 +552,52 @@ class Store:
                 affected | {v.source_id for v in corpus.versions},
                 confidential=confidential,
                 status_changes=status_changes,
+                late_fence=bounded,
             )
         if loaded is not None:  # saved: what it holds is now what the store holds of it
             given._loaded = loaded | written
+
+
+# The catalogue lock every whole-catalogue writer holds exclusively and a bounded save holds shared, and the
+# lock of one work (or of one reference row) a bounded save holds exclusively (Store.save).
+CATALOGUE_LOCK = "hashtextextended('open-alvary:catalogue', 0)"
+WORK_LOCK = "hashtextextended(:key, 0)"
+
+
+def work_lock_keys(corpus: Corpus) -> list[str]:
+    """The locks a bounded save takes, sorted, so two saves never wait on each other in a circle: every
+    work the corpus holds (load_works read them all: the named works and both ends of their links), every
+    ID merged into one of them, and each reference row (jurisdiction, authority, language) it holds. A key
+    needs no row, so a work not yet created is fenced too."""
+    works = {s.id for s in corpus.sources} | {r.source_id for r in corpus.rights}
+    works |= {v.source_id for v in corpus.versions} | {n.source_id for n in corpus.structure}
+    works |= {c.source_id for c in corpus.citations}
+    works |= {w for a in corpus.amendments for w in (a.source_id, a.target_source_id)}
+    works |= {old for s in corpus.sources for old in s.former_ids}
+    keys = {f"open-alvary:work:{w}" for w in works}
+    keys |= {f"open-alvary:{name}:{m.id}" for name in ("jurisdictions", "authorities", "languages")
+             for m in getattr(corpus, name)}  # fmt: skip
+    return sorted(keys)
+
+
+def _recheck(conn: Connection, loaded: dict[tuple[str, str], str]) -> None:
+    """Under the work locks: every row the corpus was read with is still as read (AR20, "recheck the plan
+    and input revisions under the fence"), not only the rows this save writes."""
+    by_table: dict[str, list[str]] = {}
+    for name, row_id in loaded:
+        by_table.setdefault(name, []).append(row_id)
+    for name, ids in by_table.items():
+        table, found = tables[name], {}
+        ids = sorted(ids)
+        for start in range(0, len(ids), 500):
+            chosen = select(table.c.id, table.c.payload).where(table.c.id.in_(ids[start : start + 500]))
+            found |= {row_id: payload for row_id, payload in conn.execute(chosen)}
+        for row_id in ids:
+            if row_id not in found or _digest(found[row_id]) != loaded[(name, row_id)]:
+                raise Conflict(
+                    f"The catalogue changed while this was prepared ({name} {row_id}): nothing was written. "
+                    "Run it again."
+                )
 
 
 # What the catalogue says to readers about a source; its file stays the authority for these.

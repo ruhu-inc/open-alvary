@@ -146,3 +146,28 @@ def test_an_edit_undone_is_said_on_its_document_at_the_next_run(both_decisions, 
     summary = collection.run(store)
     assert summary["scope"] == {"bounded": True, "works": 1}
     assert collection.statuses()["rw-doc-1"]["reason"] == ""
+
+
+def test_a_bounded_run_that_meets_a_conflict_starts_again_once_from_fresh_evidence(
+    both_decisions, store, tmp_path, monkeypatch
+):  # noqa: F811
+    """AR20: on changed membership restart from fresh evidence. The run is recorded failed and started
+    again; after a failed run the next is full, so it reconciles whatever the other writer changed."""
+    from api import store as store_module
+
+    collection = catalogue(tmp_path, works=3)
+    collection.run(store)
+    collection.approve("rw-doc-1", "Changed.")
+    real, met = store_module.Store.save, []
+
+    def conflict_once(self, corpus, *args, bounded=False, **kwargs):
+        if bounded and not met:
+            met.append(True)
+            raise store_module.Conflict("The catalogue changed while this was prepared (sources rw-law-1)")
+        return real(self, corpus, *args, bounded=bounded, **kwargs)
+
+    monkeypatch.setattr(store_module.Store, "save", conflict_once)
+    summary = collection.run(store)
+    assert met and summary["scope"] == {"bounded": False, "why": "the last run did not succeed"}
+    assert [r["status"] for r in collection.runs()][-2:] == ["failed", "succeeded"]
+    assert collection.statuses()["rw-doc-1"]["text"] == "public"

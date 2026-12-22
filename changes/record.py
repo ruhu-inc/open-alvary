@@ -291,11 +291,18 @@ def publish(
     *,
     confidential: Iterable[str] = (),
     status_changes: dict[str, list[str]] | None = None,
+    late_fence: bool = False,
 ) -> int:
     """Append the events for what changed among these works (all when None); returns how many.
     Call inside the transaction that wrote the catalogue, after the writes. A work in ``confidential``
     that stops being public is withdrawn for a reason that must not be told (privacy, a legal or court
-    order, or another confidential reason): its withdrawal never names it."""
+    order, or another confidential reason): its withdrawal never names it.
+
+    The feed is fenced by its state row, held to commit, so events commit in revision order. By default
+    the fence, and the whole-catalogue lock with it, is taken first. With ``late_fence`` (a bounded save,
+    whose works the caller holds locked: api.store.Store.save) the comparison of these works runs before
+    it, and only what reads beyond them (coverage, memberships, suspensions) and the revision and events
+    come after (S2 M7 step 4)."""
     if conn.dialect.name != "postgresql":
         return 0
     rec = _Recorder(conn, confidential)
@@ -310,17 +317,29 @@ def publish(
     keeps_treatments = (
         conn.scalar(text("SELECT to_regclass(:t)"), {"t": rec.t["treatment_state"]}) is not None
     )
-    state = (
-        conn.execute(
-            text(
-                "SELECT epoch, baselined"
-                + (", links_baselined" if keeps_links else "")
-                + f" FROM {rec.t['feed_state']} FOR UPDATE"
+
+    def read_state(lock: bool):
+        return (
+            conn.execute(
+                text(
+                    "SELECT epoch, baselined"
+                    + (", links_baselined" if keeps_links else "")
+                    + f" FROM {rec.t['feed_state']}"
+                    + (" FOR UPDATE" if lock else "")
+                )
             )
+            .mappings()
+            .one()
         )
-        .mappings()
-        .one()
-    )
+
+    late = late_fence and work_ids is not None
+    if not late:
+        conn.execute(text("SELECT pg_advisory_xact_lock(hashtextextended('open-alvary:catalogue', 0))"))
+    state = read_state(lock=not late)
+    if late and not state["baselined"]:
+        late = False  # a baseline covers everything: the whole catalogue, under its exclusive lock
+        conn.execute(text("SELECT pg_advisory_xact_lock(hashtextextended('open-alvary:catalogue', 0))"))
+        state = read_state(lock=True)
     if not state["baselined"]:
         work_ids = None  # the baseline covers everything
     now = current(conn, work_ids)
@@ -354,6 +373,13 @@ def publish(
     from api import text_index
 
     text_index.sync(conn, now, None if work_ids is None else set(work_ids))
+    if late:
+        # The fence, from here to commit: what follows reads beyond these works, and allocates the revision.
+        fenced = read_state(lock=True)
+        if dict(fenced) != dict(state):
+            from api.store import Conflict
+
+            raise Conflict("The change feed changed state while this was prepared: nothing was written.")
     _coverage(rec, record_events=state["baselined"])
     links = []
     if keeps_links:
