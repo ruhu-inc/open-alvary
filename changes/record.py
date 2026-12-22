@@ -285,6 +285,28 @@ class _Recorder:
         return event
 
 
+CATALOGUE_LOCK_SQL = "SELECT pg_advisory_xact_lock(hashtextextended('open-alvary:catalogue', 0))"
+
+
+def fence_catalogue(conn: Connection) -> None:
+    """The whole-catalogue write lock (api.store.CATALOGUE_LOCK), exclusively, to commit. Every writer of
+    the catalogue or the change log outside a bounded Store.save takes it first, before any row lock, so a
+    bounded save (which holds it shared, then row locks) never waits on it in a circle (AG-M7S4-03)."""
+    if conn.dialect.name == "postgresql":
+        conn.execute(text(CATALOGUE_LOCK_SQL))
+
+
+def feed_baselined(conn: Connection) -> bool:
+    """Whether the change feed has its baseline; False where there is no change log. Read with no lock: a
+    baseline, once made, is never unmade."""
+    if conn.dialect.name != "postgresql":
+        return False
+    table = namespace(conn).qualified(conn, "changes", "feed_state")
+    if conn.scalar(text("SELECT to_regclass(:t)"), {"t": table}) is None:
+        return False
+    return bool(conn.scalar(text(f"SELECT baselined FROM {table}")))
+
+
 def publish(
     conn: Connection,
     work_ids: Iterable[str] | None = None,
@@ -334,12 +356,14 @@ def publish(
 
     late = late_fence and work_ids is not None
     if not late:
-        conn.execute(text("SELECT pg_advisory_xact_lock(hashtextextended('open-alvary:catalogue', 0))"))
+        fence_catalogue(conn)
     state = read_state(lock=not late)
     if late and not state["baselined"]:
-        late = False  # a baseline covers everything: the whole catalogue, under its exclusive lock
-        conn.execute(text("SELECT pg_advisory_xact_lock(hashtextextended('open-alvary:catalogue', 0))"))
-        state = read_state(lock=True)
+        # A bounded save holds the catalogue lock shared; it may not take it exclusively here (two would
+        # deadlock: AG-M7S4-02). api.store.Store.save never makes a save bounded before the baseline.
+        from api.store import Conflict
+
+        raise Conflict("The change feed has no baseline yet: run it as a whole-catalogue write.")
     if not state["baselined"]:
         work_ids = None  # the baseline covers everything
     now = current(conn, work_ids)

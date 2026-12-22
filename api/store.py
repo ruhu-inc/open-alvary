@@ -176,6 +176,44 @@ class Inventory:
     rows: int  # rows read, as the run reports its inventory check
 
 
+REFERENCE_TABLES = ("jurisdictions", "authorities", "languages")
+
+
+def _read_works(conn: Connection, ids: list[str]) -> dict[str, list[dict]]:
+    """What Store.load_works reads of these works (its docstring), each table's payloads in ID order. Also
+    what a bounded save reads again under its locks (_recheck)."""
+
+    def payloads(name: str, column: str, keys) -> list[dict]:
+        table, keys, found = tables[name], sorted(set(keys)), []
+        for start in range(0, len(keys), 500):
+            chunk = keys[start : start + 500]
+            found += conn.scalars(
+                select(table.c.payload).where(table.c[column].in_(chunk)).order_by(table.c.id)
+            ).all()
+        return found
+
+    rows: dict[str, list] = {
+        name: list(conn.scalars(select(tables[name].c.payload).order_by(tables[name].c.id)))
+        for name in REFERENCE_TABLES
+    }
+    amendments = {
+        p["id"]: p
+        for column in ("source_id", "target_source_id")
+        for p in payloads("amendments", column, ids)
+    }
+    rows["amendments"] = [amendments[key] for key in sorted(amendments)]
+    linked = {p[end] for p in rows["amendments"] for end in ("source_id", "target_source_id")}
+    rows["sources"] = payloads("sources", "id", set(ids) | linked)
+    rows["rights"] = payloads("rights", "source_id", set(ids) | linked)
+    for name in ("versions", "structure", "citations"):
+        rows[name] = payloads(name, "source_id", ids)
+    version_ids = [p["id"] for p in rows["versions"]]
+    rows["translations"] = payloads("translations", "source_version_id", version_ids)
+    for name in rows:
+        rows[name].sort(key=lambda payload: payload["id"])
+    return rows
+
+
 # The fields of a source that say its legal status (operations.publish.published_status).
 STATUS_FIELDS = ("legal_status", "legal_status_detail", "status_as_of", "status_note", "status_evidence")
 
@@ -193,6 +231,19 @@ def _has_gates(conn: Connection) -> bool:
         )
         == 3
     )
+
+
+def privacy_held(conn: Connection) -> set[str]:
+    """The works an operator held back before they were ever public (corpus.privacy_hold); none where there
+    is no table."""
+    if conn.dialect.name != "postgresql":
+        return set()
+    from changes.record import namespace
+
+    table = namespace(conn).qualified(conn, "corpus", "privacy_hold")
+    if conn.scalar(text("SELECT to_regclass(:t)"), {"t": table}) is None:
+        return set()
+    return set(conn.scalars(text(f"SELECT work_id FROM {table}")))
 
 
 def _digest(payload) -> str:
@@ -234,35 +285,7 @@ class Store:
             if conn.dialect.name == "postgresql":
                 conn.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"))
             check_legacy_authority(conn, write=False)
-
-            def payloads(name: str, column: str, keys) -> list[dict]:
-                table, keys, found = tables[name], sorted(set(keys)), []
-                for start in range(0, len(keys), 500):
-                    chunk = keys[start : start + 500]
-                    found += conn.scalars(
-                        select(table.c.payload).where(table.c[column].in_(chunk)).order_by(table.c.id)
-                    ).all()
-                return found
-
-            rows: dict[str, list] = {
-                name: list(conn.scalars(select(tables[name].c.payload).order_by(tables[name].c.id)))
-                for name in ("jurisdictions", "authorities", "languages")
-            }
-            amendments = {
-                p["id"]: p
-                for column in ("source_id", "target_source_id")
-                for p in payloads("amendments", column, ids)
-            }
-            rows["amendments"] = [amendments[key] for key in sorted(amendments)]
-            linked = {p[end] for p in rows["amendments"] for end in ("source_id", "target_source_id")}
-            rows["sources"] = payloads("sources", "id", set(ids) | linked)
-            rows["rights"] = payloads("rights", "source_id", set(ids) | linked)
-            for name in ("versions", "structure", "citations"):
-                rows[name] = payloads(name, "source_id", ids)
-            version_ids = [p["id"] for p in rows["versions"]]
-            rows["translations"] = payloads("translations", "source_version_id", version_ids)
-        for name in rows:
-            rows[name].sort(key=lambda payload: payload["id"])
+            rows = _read_works(conn, ids)
         corpus = Corpus.model_validate(rows)
         corpus._loaded = {
             (name, payload["id"]): _digest(payload)
@@ -415,6 +438,7 @@ class Store:
         *,
         lift_privacy_block: bool = False,
         bounded: bool = False,
+        works: Iterable[str] | None = None,
     ) -> None:
         """Write the corpus and, in the same transaction, what it changed in the public change log. A work
         in ``confidential`` that this write takes out of public view is withdrawn for a reason that must not
@@ -422,23 +446,32 @@ class Store:
         of an operator's privacy block (migration 0054); no publishing run or seed says it.
 
         On PostgreSQL a save holds the catalogue lock (CATALOGUE_LOCK) exclusively: one at a time. A
-        ``bounded`` save (a routine run's, from Store.load_works: S2 M7 step 4, AR20) holds it shared,
-        with a lock per work it holds taken in ID order (work_lock_keys), then checks every row it read is
-        still as read: saves of different works commit at once, a save of the same work waits, and any
-        whole-catalogue writer excludes them all."""
+        ``bounded`` save (a routine run's, of the corpus Store.load_works read for ``works``: S2 M7 step 4,
+        AR20) holds it shared, with a lock per work it holds and per reference row it writes, and a shared
+        lock per reference row it only read, taken in ID order (lock_plan). It then reads those works
+        again and refuses if anything differs from what it read, a row added since included (_recheck):
+        saves of different works commit at once, a save of
+        the same work waits, and any whole-catalogue writer excludes them all. Before the change feed has
+        its baseline every save is exclusive: a baseline covers the whole catalogue."""
         given, loaded = corpus, corpus._loaded
         corpus = Corpus.model_validate(corpus.model_dump(mode="json"))
         written: dict[tuple[str, str], str] = {}
         status_changes: dict[str, list[str]] = {}
-        bounded = bounded and loaded is not None
+        scope = sorted(set(works)) if works is not None else None
+        bounded = bounded and loaded is not None and scope is not None
         with self._write_transaction() as conn:
             check_legacy_authority(conn, write=True)
             if conn.dialect.name == "postgresql":
+                # Read without a lock: a baseline is made once, never unmade (AG-M7S4-02).
+                from changes.record import feed_baselined
+
+                bounded = bounded and feed_baselined(conn)
                 if bounded:
                     conn.execute(text(f"SELECT pg_advisory_xact_lock_shared({CATALOGUE_LOCK})"))
-                    for key in work_lock_keys(corpus):
-                        conn.execute(text(f"SELECT pg_advisory_xact_lock({WORK_LOCK})"), {"key": key})
-                    _recheck(conn, loaded)
+                    for key, exclusive in lock_plan(corpus, loaded):
+                        mode = "pg_advisory_xact_lock" if exclusive else "pg_advisory_xact_lock_shared"
+                        conn.execute(text(f"SELECT {mode}({WORK_LOCK})"), {"key": key})
+                    _recheck(conn, loaded, scope)
                 else:  # one whole-catalogue write at a time, on any instance
                     conn.execute(text(f"SELECT pg_advisory_xact_lock({CATALOGUE_LOCK})"))
                 if lift_privacy_block:
@@ -452,6 +485,13 @@ class Store:
                 and (loaded is None or loaded.get(("rights", r.id)) != _digest(r.model_dump(mode="json")))
             ]
             merged = merged_ids(conn) & set(changed_public) if changed_public else set()
+            # An operator's hold (corpus.privacy_hold), read under the lock: it may be newer than what the
+            # caller planned from (AG-M7S4-04). Only lift-privacy-block takes a work out of it.
+            held_back = (
+                privacy_held(conn) & set(changed_public)
+                if changed_public and not lift_privacy_block
+                else set()
+            )
             merges: list[tuple[str, str]] = []
             for name, table in tables.items():
                 for model in getattr(corpus, name):
@@ -476,6 +516,16 @@ class Store:
                         and payload["source_id"] in merged
                     ):
                         raise MergedRefused(f"{payload['source_id']} was {MERGED_REFUSED}")
+                    if (
+                        name == "rights"
+                        and payload.get("metadata_public")
+                        and not (old or {}).get("metadata_public")
+                        and payload["source_id"] in held_back
+                    ):
+                        raise Conflict(
+                            f"{payload['source_id']} was held back by an operator while this was prepared: "
+                            "nothing was written. Run it again."
+                        )
                     if name == "sources":
                         gained = set(payload.get("former_ids") or ()) - set(
                             (old or {}).get("former_ids") or ()
@@ -559,45 +609,63 @@ class Store:
 
 
 # The catalogue lock every whole-catalogue writer holds exclusively and a bounded save holds shared, and the
-# lock of one work (or of one reference row) a bounded save holds exclusively (Store.save).
+# lock of one work or one reference row a bounded save holds (Store.save, lock_plan).
 CATALOGUE_LOCK = "hashtextextended('open-alvary:catalogue', 0)"
 WORK_LOCK = "hashtextextended(:key, 0)"
 
 
-def work_lock_keys(corpus: Corpus) -> list[str]:
-    """The locks a bounded save takes, sorted, so two saves never wait on each other in a circle: every
-    work the corpus holds (load_works read them all: the named works and both ends of their links), every
-    ID merged into one of them, and each reference row (jurisdiction, authority, language) it holds. A key
-    needs no row, so a work not yet created is fenced too."""
+def lock_plan(corpus: Corpus, loaded: dict | None = None) -> list[tuple[str, bool]]:
+    """The locks a bounded save takes, each key with whether it is exclusive, sorted by key so two saves
+    never wait on each other in a circle. Exclusive: every work the corpus holds (load_works read them all:
+    the named works and both ends of their links), every ID merged into one of them, and each reference
+    row (jurisdiction, authority, language) it adds or changes from what was ``loaded``. Shared: each
+    reference row it read and leaves as read. Every save reads them all, so an exclusive lock on each would
+    make all bounded saves one at a time (AG-M7S4-01); shared, they let saves run together while a save
+    that changes one waits for those that read it. A key needs no row, so a work or reference row not yet
+    created is fenced too."""
+    exclusive = set(work_lock_keys(corpus, loaded))
+    shared = {
+        f"open-alvary:{name}:{m.id}" for name in REFERENCE_TABLES for m in getattr(corpus, name)
+    } - exclusive
+    return sorted([(key, True) for key in exclusive] + [(key, False) for key in shared])
+
+
+def work_lock_keys(corpus: Corpus, loaded: dict | None = None) -> list[str]:
+    """The exclusive keys of lock_plan, sorted."""
     works = {s.id for s in corpus.sources} | {r.source_id for r in corpus.rights}
     works |= {v.source_id for v in corpus.versions} | {n.source_id for n in corpus.structure}
     works |= {c.source_id for c in corpus.citations}
     works |= {w for a in corpus.amendments for w in (a.source_id, a.target_source_id)}
     works |= {old for s in corpus.sources for old in s.former_ids}
     keys = {f"open-alvary:work:{w}" for w in works}
-    keys |= {f"open-alvary:{name}:{m.id}" for name in ("jurisdictions", "authorities", "languages")
-             for m in getattr(corpus, name)}  # fmt: skip
+    loaded = loaded or {}
+    keys |= {
+        f"open-alvary:{name}:{m.id}"
+        for name in REFERENCE_TABLES
+        for m in getattr(corpus, name)
+        if loaded.get((name, m.id)) != _digest(m.model_dump(mode="json"))
+    }
     return sorted(keys)
 
 
-def _recheck(conn: Connection, loaded: dict[tuple[str, str], str]) -> None:
-    """Under the work locks: every row the corpus was read with is still as read (AR20, "recheck the plan
-    and input revisions under the fence"), not only the rows this save writes."""
-    by_table: dict[str, list[str]] = {}
-    for name, row_id in loaded:
-        by_table.setdefault(name, []).append(row_id)
-    for name, ids in by_table.items():
-        table, found = tables[name], {}
-        ids = sorted(ids)
-        for start in range(0, len(ids), 500):
-            chosen = select(table.c.id, table.c.payload).where(table.c.id.in_(ids[start : start + 500]))
-            found |= {row_id: payload for row_id, payload in conn.execute(chosen)}
-        for row_id in ids:
-            if row_id not in found or _digest(found[row_id]) != loaded[(name, row_id)]:
-                raise Conflict(
-                    f"The catalogue changed while this was prepared ({name} {row_id}): nothing was written. "
-                    "Run it again."
-                )
+def _recheck(conn: Connection, loaded: dict[tuple[str, str], str], works: list[str]) -> None:
+    """Under the work locks: these works read again as load_works read them, and the result is what the
+    corpus was read with (AR20, "recheck the plan and input revisions under the fence"). A row changed or
+    gone since refuses the save, and so does a row added since (AG-M7S4-04: a link added to a locked work).
+    Reference rows are checked only for change: one added beside them is another save's."""
+    now = {
+        (name, payload["id"]): _digest(payload)
+        for name, payloads in _read_works(conn, works).items()
+        for payload in payloads
+    }
+    read = {key for key in loaded if key[0] not in REFERENCE_TABLES}
+    added = {key for key in now if key[0] not in REFERENCE_TABLES} - read
+    changed = sorted(key for key in loaded if now.get(key) != loaded[key]) + sorted(added)
+    if changed:
+        name, row_id = changed[0]
+        raise Conflict(
+            f"The catalogue changed while this was prepared ({name} {row_id}): nothing was written. Run it again."
+        )
 
 
 # What the catalogue says to readers about a source; its file stays the authority for these.

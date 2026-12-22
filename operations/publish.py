@@ -3180,7 +3180,11 @@ class _Scoped:
     def save(self, corpus: Corpus, confidential=(), *, lift_privacy_block: bool = False) -> None:
         try:
             self._real.save(
-                corpus, confidential=confidential, lift_privacy_block=lift_privacy_block, bounded=True
+                corpus,
+                confidential=confidential,
+                lift_privacy_block=lift_privacy_block,
+                bounded=True,
+                works=self.works,
             )
         except Conflict as conflict:
             conflict.bounded_run = True  # run() starts again from fresh evidence, once

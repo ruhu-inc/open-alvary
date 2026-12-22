@@ -171,3 +171,18 @@ def test_a_bounded_run_that_meets_a_conflict_starts_again_once_from_fresh_eviden
     assert met and summary["scope"] == {"bounded": False, "why": "the last run did not succeed"}
     assert [r["status"] for r in collection.runs()][-2:] == ["failed", "succeeded"]
     assert collection.statuses()["rw-doc-1"]["text"] == "public"
+
+
+def test_a_routine_runs_save_is_bounded_to_the_works_its_plan_named():
+    """S2 M7 step 4 (AG-M7S4-04): Store.save rechecks exactly these works under its locks; without them
+    it saves as a whole-catalogue write."""
+    seen = {}
+
+    class Real:
+        engine = None
+
+        def save(self, corpus, **kwargs):
+            seen.update(kwargs)
+
+    publish._Scoped(Real(), ["rw-law-2", "rw-law-1"]).save("corpus", lift_privacy_block=False)
+    assert seen["bounded"] is True and set(seen["works"]) == {"rw-law-1", "rw-law-2"}

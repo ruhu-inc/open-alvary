@@ -158,7 +158,7 @@ def publish(engine, source: Path | None = None, *, dry_run: bool = False) -> dic
     """Make the catalogue's memberships and suspensions the register's reviewed ones and announce what
     changed, in one transaction. Returns what was (or, in a dry run, would be) done."""
     from api.store import check_legacy_authority, tables
-    from changes.record import namespace
+    from changes.record import fence_catalogue, namespace
     from changes.record import publish as record
 
     held_register = register(source)
@@ -169,6 +169,7 @@ def publish(engine, source: Path | None = None, *, dry_run: bool = False) -> dic
         if conn.dialect.name != "postgresql":
             raise Refused("Memberships are published to the PostgreSQL catalogue.")
         check_legacy_authority(conn, write=True)
+        fence_catalogue(conn)  # before any row lock (AG-M7S4-03)
         ns = namespace(conn)
         table = ns.qualified(conn, "corpus", "membership")
         suspended = ns.qualified(conn, "corpus", "membership_suspension")

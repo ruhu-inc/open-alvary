@@ -32,7 +32,7 @@ import json
 from sqlalchemy import select, text, update
 
 from api.store import check_legacy_authority, engine_for, tables
-from changes.record import current, namespace, publish, sweep, withhold
+from changes.record import current, fence_catalogue, namespace, publish, sweep, withhold
 
 
 def main(argv=None) -> int:
@@ -54,6 +54,9 @@ def main(argv=None) -> int:
     if engine.dialect.name != "postgresql":
         raise SystemExit("The change log lives in PostgreSQL")
     with engine.begin() as conn:
+        if args.command != "status":
+            # Exclusively, before any row lock: a bounded save holds it shared, then row locks (AG-M7S4-03).
+            fence_catalogue(conn)
         ns = namespace(conn)
         state, events = (ns.qualified(conn, "changes", n) for n in ("feed_state", "change_event"))
         if args.command == "sweep":
