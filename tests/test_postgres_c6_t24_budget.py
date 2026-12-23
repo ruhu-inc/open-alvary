@@ -13,6 +13,7 @@ import pytest
 from sqlalchemy import text
 from test_postgres import pg_engine as pg_engine  # noqa: F401
 from test_postgres_activation import connection_url
+from test_postgres_api_v1 import api as api  # noqa: F401
 
 from api.store import engine_for
 
@@ -85,3 +86,65 @@ def test_a_catalogue_pool_in_persistent_mode_fails_closed_within_a_request_deadl
         for conn in held:
             conn.close()
         engine.dispose()
+
+
+def test_a_whole_mcp_tool_call_past_its_deadline_ends_its_query_in_the_database(api, pg_engine, monkeypatch):  # noqa: F811
+    """G1 (step 7 plan): downstream termination through a full MCP tool call. The caller gets the safe 503
+    at the deadline; the tool's own query, still running in its worker thread, is ended by the database
+    (statement_timeout from the same deadline), its connection goes back to the pool, and the next call
+    is answered."""
+    import threading
+
+    from test_postgres_api_v1 import grant, key, rpc
+
+    from api.repositories import LegacyRepository
+
+    client, accounts, person, organisation = api
+    grant(accounts, organisation)
+    headers = key(accounts, person, organisation)
+    real, slow = LegacyRepository.source, {"on": True, "ended": threading.Event(), "error": None}
+
+    def slow_source(self, source_id):
+        if slow["on"]:
+            try:
+                self.connection.execute(text("SELECT pg_sleep(20) /* g1-slow-tool */"))
+            except Exception as error:  # noqa: BLE001 - the test reads it
+                slow["error"] = error
+                raise
+            finally:
+                slow["ended"].set()
+        return real(self, source_id)
+
+    monkeypatch.setattr(LegacyRepository, "source", slow_source)
+    service = client.app
+
+    async def one_second(scope, receive, send):
+        if scope["type"] == "http":
+            scope.setdefault("state", {})["tool_deadline"] = time.monotonic() + 1.0
+        await service(scope, receive, send)
+
+    from fastapi.testclient import TestClient
+
+    call = rpc("tools/call", {"name": "get_source", "arguments": {"source_id": "ng-foi-act-2011"}})
+    with TestClient(one_second) as tight:
+        started = time.monotonic()
+        answer = tight.post("/mcp", json=call, headers=headers)
+        assert (
+            answer.status_code == 503 and answer.json()["error"]["data"]["code"] == "temporarily_unavailable"
+        )
+        assert time.monotonic() - started < 2.5
+        assert "result" not in answer.json()
+        # The query itself ended in the database, near the deadline, not after its 20 s.
+        assert slow["ended"].wait(3), "the tool's query was still running after its deadline"
+        assert "statement timeout" in str(slow["error"])
+        with pg_engine.connect() as watcher:
+            running = watcher.scalar(
+                text(
+                    "SELECT count(*) FROM pg_stat_activity WHERE state = 'active'"
+                    " AND query LIKE '%g1-slow-tool%' AND pid <> pg_backend_pid()"
+                )
+            )
+        assert running == 0
+        slow["on"] = False
+        again = tight.post("/mcp", json=call, headers=headers).json()
+        assert not again["result"]["isError"]  # the pooled connection was returned and works
