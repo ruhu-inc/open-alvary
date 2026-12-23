@@ -59,6 +59,7 @@ import argparse
 import copy
 import hashlib
 import json
+import logging
 import os
 import re
 import unicodedata
@@ -110,6 +111,9 @@ from workbench.store import PUBLISH_TIME_LIMIT, STOPPED_RUN, publication_run, pu
 from workbench.store import Store as ReviewStore
 
 DECISIONS = Path(__file__).resolve().parents[1] / "ingestion" / "decisions"
+logger = logging.getLogger(__name__)
+
+
 DEFAULT_BASIS = (
     "Independently authored bibliographic catalogue entry, from the reviewed details of the work, with "
     "a link to the official publication; no source text, headnotes or compilation copied."
@@ -2319,26 +2323,45 @@ class PublicationLog:
             ).inserted_primary_key[0]
         return run, "schedule", None
 
-    def finish(self, run: int, status: str, summary: dict, error: str | None = None) -> None:
+    def finish(self, run: int, status: str, summary: dict, error: str | None = None) -> bool:
+        """Records how a running run ended, with what it reconciled and its inputs as typed columns. A run
+        the next start already recorded as stopped (past PUBLISH_TIME_LIMIT) keeps that: a late end never
+        overwrites it (AR22, the stale writer). Returns whether it was recorded."""
+        bounded = (summary.get("scope") or {}).get("bounded")
+        scope = {True: "bounded", False: "full"}.get(bounded) if isinstance(bounded, bool) else None
+        inputs = summary.get("inputs") if isinstance(summary.get("inputs"), str) else None
         with self.engine.begin() as db:
-            db.execute(
+            done = db.execute(
                 update(publication_run)
-                .where(publication_run.c.id == run)
-                .values(status=status, finished_at=datetime.now(UTC), summary=summary, error=error)
+                .where(publication_run.c.id == run, publication_run.c.status == "running")
+                .values(
+                    status=status, finished_at=datetime.now(UTC), summary=summary, error=error, scope=scope,
+                    inputs=inputs,
+                )
+            ).rowcount  # fmt: skip
+        if not done:
+            logger.warning(
+                "Run %s was already recorded as ended; its %s end is not written over it", run, status
             )
+        return bool(done)
 
     def statuses(self) -> dict[str, dict]:
         with self.engine.connect() as db:
             return {row.document_id: dict(row._mapping) for row in db.execute(select(publication_status))}
 
-    def last_outcome(self, before: int) -> tuple[str, dict, datetime | None] | None:
-        """How the latest run that ended before run ``before`` ended (succeeded or failed), its summary, and
+    def last_outcome(self, before: int) -> tuple[str, str | None, datetime | None] | None:
+        """How the latest run that ended before run ``before`` ended (succeeded or failed), its inputs, and
         when the latest run that succeeded reconciling the whole catalogue started (None if not within
-        FULL_EVERY)."""
+        FULL_EVERY). Read from the typed columns: a run whose scope is unknown is not a full one."""
         since = datetime.now(UTC) - FULL_EVERY
         with self.engine.connect() as db:
             rows = db.execute(
-                select(publication_run.c.status, publication_run.c.summary, publication_run.c.started_at)
+                select(
+                    publication_run.c.status,
+                    publication_run.c.inputs,
+                    publication_run.c.started_at,
+                    publication_run.c.scope,
+                )  # fmt: skip
                 .where(publication_run.c.id < before)
                 .where(publication_run.c.status.in_(("succeeded", "failed")))
                 .order_by(publication_run.c.id.desc())
@@ -2353,11 +2376,11 @@ class PublicationLog:
                 if row.status == "succeeded"
                 and row.started_at
                 and _aware(row.started_at) >= since
-                and ((row.summary or {}).get("scope") or {}).get("bounded") is not True
+                and row.scope == "full"
             ),
             None,
         )
-        return rows[0].status, rows[0].summary or {}, full
+        return rows[0].status, rows[0].inputs, full
 
     def record(self, run: int, rows: list[dict], previous: dict[str, dict]) -> None:
         """Each document's standing after this run, keeping when it first became public."""
@@ -3307,12 +3330,12 @@ def _bounded_scope(readings, previous, store, last, inventory, told, inputs=None
     write, an expiry), and one with names withheld that the change log still names (still_naming)."""
     from operations import affected
 
-    status, summary, full_at = last or (None, {}, None)
+    status, last_inputs, full_at = last or (None, None, None)
     if status != "succeeded":
         return None, "the last run did not succeed" if status else "no run has ended yet"
     if full_at is None:
         return None, f"no full reconciliation in the last {FULL_EVERY.days} days"
-    if inputs is None or (summary or {}).get("inputs") != inputs:
+    if inputs is None or last_inputs != inputs:
         return None, "the decisions or the rules changed since the last run"
     if unreconciled(previous):
         return None, "documents published before evidence was kept"

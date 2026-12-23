@@ -2910,7 +2910,7 @@ def test_a_run_names_each_public_text_too_large_for_the_record_page_and_says_so_
     sizes = _largest_answers(store)
     assert sizes["rw-long"] > sizes["rw-short"]
     monkeypatch.setattr(site, "MAX_TEXT_BYTES", sizes["rw-long"] - 1)
-    monkeypatch.setattr(publish, "run_inputs", lambda *_: "new rules")  # a deploy: the run is full
+    monkeypatch.setattr(publish, "run_inputs", lambda *_: "f" * 64)  # a deploy: the run is full
     why = f"its answer is up to {sizes['rw-long']:,} bytes; the page reads at most {sizes['rw-long'] - 1:,}"
     before = snapshot(store)
     for dry_run in (True, False):
