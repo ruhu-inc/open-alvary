@@ -16,6 +16,7 @@ import os
 import re
 import tempfile
 import threading
+import time
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime
@@ -480,6 +481,19 @@ def _verify_continuity(db) -> tuple[str, int, str, str]:
     return authority_id, head_seq, head_event_id, head_chain
 
 
+def _statement_ms() -> int:
+    """Four seconds at most, and never past what is left of the request's deadline (AG-M7S7-02)."""
+    from api.structure_guard import current_deadline
+
+    deadline = current_deadline()
+    if deadline is None:
+        return 4000
+    remaining = int((deadline - time.monotonic()) * 1000)
+    if remaining <= 0:
+        raise ValueError("Structural authority unavailable: the request deadline was reached")
+    return max(1, min(4000, remaining))
+
+
 @contextmanager
 def _database(write=False):
     if SETTING in os.environ:
@@ -487,7 +501,7 @@ def _database(write=False):
     try:
         engine = _pool_for(os.environ[DATABASE])
         with engine.begin() as db:
-            db.exec_driver_sql("SET LOCAL statement_timeout='4s'")
+            db.exec_driver_sql(f"SET LOCAL statement_timeout='{_statement_ms()}ms'")
             if db.scalar(text("SELECT pg_is_in_recovery()")):
                 raise ValueError("A replica cannot establish current structural decisions")
             if write:

@@ -148,3 +148,100 @@ def test_a_whole_mcp_tool_call_past_its_deadline_ends_its_query_in_the_database(
         slow["on"] = False
         again = tight.post("/mcp", json=call, headers=headers).json()
         assert not again["result"]["isError"]  # the pooled connection was returned and works
+
+
+SEARCH_TOOLS = [
+    ("search_text", {"query": "freedom of information"}),
+    ("retrieve_evidence", {"query": "freedom of information"}),
+    ("search_catalogue", {"query": "freedom"}),
+]
+
+
+@pytest.mark.parametrize(("tool", "arguments"), SEARCH_TOOLS)
+def test_a_search_tool_past_its_deadline_ends_its_query_in_the_database(
+    api, pg_engine, monkeypatch, tool, arguments
+):  # noqa: F811
+    """AG-M7S7-01: a search through api.text_index keeps the caller's tighter timeout instead of widening it
+    to its own 10 s, so a slow search ends at the deadline in the database too."""
+    import threading
+    from contextlib import contextmanager
+
+    from fastapi.testclient import TestClient
+    from test_postgres_api_v1 import grant, key, rpc
+
+    from api import text_index
+
+    client, accounts, person, organisation = api
+    grant(accounts, organisation)
+    headers = key(accounts, person, organisation)
+    real, slow = (
+        text_index._deadline,
+        {"entered": threading.Event(), "ended": threading.Event(), "error": None},
+    )
+
+    @contextmanager
+    def slow_search(conn):
+        with real(conn):
+            slow["entered"].set()
+            try:
+                conn.execute(text("SELECT pg_sleep(20) /* g1-slow-search */"))
+            except Exception as error:  # noqa: BLE001 - the test reads it
+                slow["error"] = error
+                raise
+            finally:
+                slow["ended"].set()
+            yield
+
+    monkeypatch.setattr(text_index, "_deadline", slow_search)
+    service = client.app
+
+    async def one_second(scope, receive, send):
+        if scope["type"] == "http":
+            scope.setdefault("state", {})["tool_deadline"] = time.monotonic() + 1.0
+        await service(scope, receive, send)
+
+    with TestClient(one_second) as tight:
+        answer = tight.post(
+            "/mcp", json=rpc("tools/call", {"name": tool, "arguments": arguments}), headers=headers
+        )
+        assert slow["entered"].wait(3), f"{tool} did not reach the search"
+        assert answer.status_code == 503 and "result" not in answer.json()
+        assert slow["ended"].wait(3), "the search query was still running after its deadline"
+        assert "statement timeout" in str(slow["error"])
+        with pg_engine.connect() as watcher:
+            running = watcher.scalar(
+                text(
+                    "SELECT count(*) FROM pg_stat_activity WHERE state = 'active'"
+                    " AND query LIKE '%g1-slow-search%' AND pid <> pg_backend_pid()"
+                )
+            )
+        assert running == 0
+
+
+def test_a_search_never_widens_a_timeout_already_set(pg_engine):  # noqa: F811
+    from api import text_index
+
+    with pg_engine.begin() as conn:
+        conn.execute(text("SET LOCAL statement_timeout = '300ms'"))
+        assert text_index._statement_ms(conn) == 300
+        conn.execute(text("SET LOCAL statement_timeout = 0"))
+        assert text_index._statement_ms(conn) == text_index.TIMEOUT_MS
+
+
+def test_the_final_policy_read_keeps_to_what_is_left_of_the_deadline():
+    """AG-M7S7-02: four seconds at most, never past the request's deadline; past it, refused."""
+    from api.structure_guard import CURRENT_DEADLINE
+    from rights import structure_holds
+
+    assert structure_holds._statement_ms() == 4000
+    token = CURRENT_DEADLINE.set(time.monotonic() + 0.5)
+    try:
+        assert 1 <= structure_holds._statement_ms() <= 500
+    finally:
+        CURRENT_DEADLINE.reset(token)
+    token = CURRENT_DEADLINE.set(time.monotonic() - 1)
+    try:
+        with pytest.raises(ValueError, match="deadline"):
+            structure_holds._statement_ms()
+    finally:
+        CURRENT_DEADLINE.reset(token)

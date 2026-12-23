@@ -702,13 +702,35 @@ def _every_term(readings: dict[str, list[str]]) -> tuple[list[_Arm], dict]:
     return arms, params
 
 
+def _statement_ms(conn: Connection) -> int:
+    """TIMEOUT_MS, narrowed to the statement_timeout already set (0 is none) and to what is left of the
+    request's deadline; a deadline already passed refuses."""
+    import time
+
+    from api.structure_guard import current_deadline
+
+    limits = [TIMEOUT_MS]
+    current = int(conn.scalar(text("SELECT setting FROM pg_settings WHERE name = 'statement_timeout'")) or 0)
+    if current > 0:
+        limits.append(current)
+    deadline = current_deadline()
+    if deadline is not None:
+        remaining = int((deadline - time.monotonic()) * 1000)
+        if remaining <= 0:
+            raise TimeoutError("The request deadline was reached.")
+        limits.append(remaining)
+    return max(1, min(limits))
+
+
 @contextmanager
 def _deadline(conn: Connection):
     """The statements of one search: each within TIMEOUT_MS, and planned for its values to let the index say
     which units match, with memory enough to name each unit and not just its page. Otherwise every unit's words
-    are read and matched again. What this sets aside ends with it."""
+    are read and matched again. What this sets aside ends with it. The timeout is TIMEOUT_MS at most, and
+    never wider than the caller's own (a request's deadline, api.mcp's catalogue_session) or what is left
+    of the request's deadline (AG-M7S7-01)."""
     settings = {
-        "statement_timeout": str(TIMEOUT_MS),
+        "statement_timeout": str(_statement_ms(conn)),
         "enable_seqscan": "off",
         "work_mem": SEARCH_MEMORY,
         "plan_cache_mode": "force_custom_plan",
