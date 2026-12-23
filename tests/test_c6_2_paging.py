@@ -25,3 +25,44 @@ def test_every_walk_mode_meets_the_same_workload_and_offsets_agree(monkeypatch):
     assert route["skipped"] + route["duplicated"] > 0  # the probe sees offset paging's traversal errors
     checked = report["indexed-keyset-checked"]
     assert not checked["finished"] or checked["skipped"] == checked["duplicated"] == 0
+
+
+def test_at_the_c5_mix_a_short_keyset_walk_restarting_on_crossing_finishes_reading_each_once(monkeypatch):
+    """AG-M7S6BF R3: a walk that restarts on every page never finishes; one that restarts only on a
+    crossing does, at this depth and rate."""
+    monkeypatch.setenv("ALVARY_REVIEW_COLLECTIONS", "")
+    monkeypatch.setenv("ALVARY_REVIEW_CLAIMS", "off")
+    checked = probe.walk(300, limit=20, every=5)["indexed-keyset-checked"]
+    assert checked["finished"] and checked["skipped"] == checked["duplicated"] == 0
+    assert checked["restarts"] < checked["page_reads"] // 2
+
+
+def test_a_checked_page_leaves_the_queue_and_a_held_claim_shows_on_its_task(tmp_path, monkeypatch):
+    """AG-M7S6BF R1, R2: the probe's saves carry the page's own reading hash, so they change the queue as a
+    reviewer's would; a claim held across a page read is visible on it."""
+    monkeypatch.setenv("ALVARY_REVIEW_CLAIMS", "warn")
+    store, browser, listed, fresh = probe.world(tmp_path, 300)
+    three = next(listed[n]["id"] for n in fresh if listed[n]["page_count"] == 3)
+    one = next(listed[n]["id"] for n in fresh if listed[n]["page_count"] == 1)
+
+    def pages(document):
+        return [tuple(t.get("pages") or ()) for t in probe.whole(browser) if t["id"] == document]
+
+    probe.start(store, three)
+    probe.start(store, one)
+    assert pages(three) == [(2, 3)] and pages(one) == []
+    held = browser.post("/api/queue/claim-next", json={"task": "review", "label": "c62-held"}).json()
+    assert any(
+        t.get("claim")
+        for t in probe.whole(browser)
+        if t["id"] in {held["work_id"], *[d["id"] for d in held["documents"]]}
+    )
+
+
+def test_two_steps_open_on_one_work_are_two_obligations():
+    """AG-M7S6BF R3: an instruction waiting for its review and another for its second review on one work."""
+    task = {"id": "rw-doc-000001", "kind": "instructions", "priority": "proposal", "step": "review"}
+    works = {"rw-doc-000001": "rw-work-000000"}
+    first = probe.obligations(task, works)
+    second = probe.obligations({**task, "step": "second_review"}, works)
+    assert first != second and first[0][1] == second[0][1] == "rw-work-000000"

@@ -108,7 +108,7 @@ def world(root: pathlib.Path, count: int, url: str | None = None):
     rng.shuffle(order)
     worked, proposing = order[:WORKED], order[WORKED : WORKED + EVENT_WORKS]
     for n in worked:
-        start(store, listed[n]["id"])
+        save(store, listed[n]["id"], 1, "needs_attention")  # worked on: it stays in the queue, in front
     browser = client(root, store)
     for n in proposing:
         for day in ("2024-06-12", "2024-07-01"):
@@ -124,15 +124,20 @@ def client(root: pathlib.Path, store: Store) -> TestClient:
     return browser
 
 
-def start(store: Store, document: str) -> None:
-    store.save_page(document, 1, 0, REVIEWER, reading_sha256="a" * 64,
-                    units=[{"kind": "paragraph", "text": "Article 1."}], status="needs_attention",
+def page_sha(page: int) -> str:
+    """The hash the workbench checks a saved page against (workbench.content.reading_sha256)."""
+    return content.reading_sha256(reading(page)["pages"][page - 1])
+
+
+def save(store: Store, document: str, page: int, status: str = "checked") -> None:
+    store.save_page(document, page, 0, REVIEWER, reading_sha256=page_sha(page),
+                    units=[{"kind": "paragraph", "text": f"Article {page}."}], status=status,
                     resolutions={})  # fmt: skip
 
 
-def check(store: Store, document: str) -> None:
-    store.save_page(document, 1, 1, REVIEWER, reading_sha256="a" * 64,
-                    units=[{"kind": "paragraph", "text": "Article 1."}], status="checked", resolutions={})  # fmt: skip
+def start(store: Store, document: str) -> None:
+    """Its first page checked: the document's task moves to the front with what is left, or leaves."""
+    save(store, document, 1)
 
 
 def propose(browser: TestClient, document: str, day: str) -> None:
@@ -157,11 +162,11 @@ def identity(task: dict, works: dict) -> tuple:
 
 def obligations(task: dict, works: dict) -> list[tuple]:
     """What a reader must see once (C6.1, an obligation by its underlying document and page, or its work and
-    kind): a page task's pages (a document nobody has opened: all of them), a proposal task's work. So a
+    kind and step): a page task's pages (a document nobody has opened: all of them), a proposal task's work. So a
     priority move, which changes a task's group, keeps its pages the same obligations."""
-    family, ident, kind, _ = identity(task, works)
+    family, ident, kind, step = identity(task, works)
     if family == "proposal":
-        return [("proposal", ident, kind)]
+        return [("proposal", ident, kind, step)]
     pages = task.get("pages") or range(1, (task.get("count") or 0) + 1)
     return [("page", ident, page) for page in pages]
 
@@ -234,7 +239,9 @@ def fixture(url: str | None, root: pathlib.Path):
 def load(engine, table, tasks: list[dict], works: dict) -> None:
     with engine.begin() as db:
         db.execute(table.delete())
-        db.execute(table.insert(), [dict(zip(COLUMNS, full_key(t, works), strict=True)) for t in tasks])
+        rows = [dict(zip(COLUMNS, full_key(t, works), strict=True)) for t in tasks]
+        random.Random(SEED + 2).shuffle(rows)  # out of order: the page's ORDER BY must do the work
+        db.execute(table.insert(), rows)
         if engine.dialect.name == "postgresql":
             db.execute(text(f"ANALYZE {table.name}"))
 
@@ -418,23 +425,39 @@ def walk_one(mode: str, root: pathlib.Path, count: int, limit: int, every: int) 
     engine, table = fixture(None, root)
     rng, fresh = random.Random(SEED + 1), list(fresh)
     started = [d["id"] for d in listed if d["id"] not in {listed[n]["id"] for n in fresh}]
+    saved = {d: {1} for d in started}  # the pages checked so far
     done = {"moves": 0, **dict.fromkeys(MOVES, 0)}
+    holding: dict = {}
 
     def move() -> None:
-        """Moves cycle: a document nobody opened is started (its first page saved: the rest split off and
-        all move to the front); a worked-on page is checked (its task leaves or shrinks); an event is
-        proposed (a proposal task joins, or grows and waits longer); a work is claimed and released."""
+        """Moves cycle: a document nobody opened is started (its first page checked: its task moves to the
+        front with the pages left, or leaves); a worked-on document's next page is checked (its task shrinks
+        or leaves); an event is proposed (a proposal task joins, or grows and waits longer); a work is claimed,
+        and held across the next page read, then released at the next move."""
+        if holding:
+            body = {
+                "outcome": "abandoned",
+                "reason": "c62 walk",
+                "token": holding["token"],
+                "label": holding["label"],
+            }
+            assert browser.post(f"/api/claims/{holding['work_id']}/release", json=body).status_code == 200
+            holding.clear()
         kind = MOVES[done["moves"] % len(MOVES)]
         done["moves"] += 1
         if kind == "start" and fresh:
             document = listed[fresh.pop(rng.randrange(len(fresh)))]["id"]
             start(store, document)
             started.append(document)
+            saved[document] = {1}
         elif kind == "check":
-            try:
-                check(store, rng.choice(started))
-            except Exception:  # noqa: BLE001 - already checked: no move this time
+            open_ = [d for d in started if len(saved[d]) < documents[d]["page_count"]]
+            if not open_:
                 return
+            document = rng.choice(open_)
+            page = min(set(range(1, documents[document]["page_count"] + 1)) - saved[document])
+            save(store, document, page)
+            saved[document].add(page)
         elif kind == "propose":
             propose(browser, rng.choice(listed)["id"], f"2025-01-{1 + done['moves'] % 28:02d}")
         elif kind == "claim":
@@ -442,9 +465,7 @@ def walk_one(mode: str, root: pathlib.Path, count: int, limit: int, every: int) 
             answer = browser.post("/api/queue/claim-next", json={"task": "review", "label": label})
             if answer.status_code != 200:
                 return
-            held = answer.json()
-            body = {"outcome": "abandoned", "reason": "c62 walk", "token": held["token"], "label": label}
-            assert browser.post(f"/api/claims/{held['work_id']}/release", json=body).status_code == 200
+            holding.update(answer.json(), label=label)
         else:
             return
         done[kind] += 1
