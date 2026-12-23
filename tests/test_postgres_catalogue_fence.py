@@ -97,3 +97,60 @@ def test_publishing_memberships_fences_the_catalogue_first(store, tmp_path):  # 
     seed(store)
     register = write(tmp_path / "memberships.json", FIXTURE, SUSPENSIONS)
     waits_before_writing(store, lambda: memberships.publish(store.engine, register))
+
+
+def test_building_the_section_index_fences_the_catalogue_first(store):  # noqa: F811
+    """AG-M7S4F-01: text_index.ensure, which the change and retrieval workers run, rebuilds beside the
+    catalogue; it takes the catalogue lock before any row lock."""
+    from api import text_index
+    from changes.record import namespace
+
+    case_law(store)
+    with store.engine.begin() as conn:
+        state = namespace(conn).qualified(conn, "changes", "text_index_state")
+        conn.execute(text(f"UPDATE {state} SET built = false"))
+
+    def build():
+        with store.engine.begin() as conn:
+            assert text_index.ensure(conn)
+
+    waits_before_writing(store, build)
+
+
+def test_withholding_a_withdrawal_fences_the_catalogue_first_whoever_calls_it(store):  # noqa: F811
+    """AG-M7S4F-03: changes.record.withhold fences itself, not only through changes.admin."""
+    from changes.record import withhold
+
+    case_law(store)
+
+    def call():
+        with store.engine.begin() as conn:
+            withhold(conn, ACT)
+
+    waits_before_writing(store, call)
+
+
+def test_a_late_fence_publish_on_an_unbaselined_feed_refuses_and_never_waits_for_the_exclusive_lock(store):  # noqa: F811
+    """AG-M7S4F-02: changes.record.publish itself, not only through Store.save, never upgrades the catalogue
+    lock a bounded save holds shared: it refuses at once."""
+    import time
+
+    from api.store import Conflict
+    from changes import record
+
+    case_law(store)
+    with store.engine.begin() as conn:
+        table = record.namespace(conn).qualified(conn, "changes", "feed_state")
+        conn.execute(text(f"UPDATE {table} SET baselined = false"))
+    release = holding(store, f"SELECT pg_advisory_xact_lock_shared({CATALOGUE_LOCK})")  # another bounded save
+    try:
+        began = time.monotonic()
+        with pytest.raises(Conflict, match="no baseline"), store.engine.begin() as conn:
+            conn.execute(
+                text("SET LOCAL lock_timeout = '3s'")
+            )  # a wait for the exclusive lock fails, not hangs
+            conn.execute(text(f"SELECT pg_advisory_xact_lock_shared({CATALOGUE_LOCK})"))  # as Store.save does
+            record.publish(conn, [ACT], late_fence=True)
+        assert time.monotonic() - began < 1.5
+    finally:
+        release()

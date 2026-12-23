@@ -492,6 +492,7 @@ def withhold(conn: Connection, work_id: str) -> int:
     say): append a withdrawal of it that names nothing, which changes.feed.Withdrawals then reads as its
     latest. Copies and answers already delivered cannot be recalled. Returns the events appended: 1, or
     0 when the record is public, never was, or its latest withdrawal is confidential already."""
+    fence_catalogue(conn)  # before its row locks, whoever calls it (AG-M7S4F-03); held already is no harm
     rec = _Recorder(conn)
     held = conn.execute(
         text(f"SELECT visible, projection FROM {rec.t['published_state']} WHERE work_id = :w FOR UPDATE"),

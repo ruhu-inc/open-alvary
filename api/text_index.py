@@ -559,6 +559,11 @@ def ensure(conn: Connection) -> bool:
     state = conn.execute(text(f"SELECT built, analyzer FROM {_tables(conn)[1]}")).one()
     if state.built and state.analyzer == ANALYZER:
         return False
+    # A whole rebuild writes beside the catalogue: the whole-catalogue lock first, before any row lock, as
+    # every writer outside a bounded save takes it (changes.record.fence_catalogue; AG-M7S4F-01).
+    from changes.record import fence_catalogue
+
+    fence_catalogue(conn)
     sync(conn, None, None)
     return True
 
