@@ -25,7 +25,9 @@ def test_issue_and_three_notices_share_evidence_without_merging_identity_or_perm
     raw = b"Synthetic issue only.\nNotice A: test.\nNotice B: test.\nNotice C: test."
     with f.engine.begin() as conn:
         conn.execute(
-            text("INSERT INTO authorities(id,jurisdiction_id,payload) VALUES ('synthetic-issuer','ng','{}')")
+            text(
+                """INSERT INTO authorities(id,jurisdiction_id,payload) VALUES ('synthetic-issuer','ng','{"id": "synthetic-issuer", "jurisdiction_id": "ng"}')"""
+            )
         )
         for scope, kind in ((issue_scope, "gazette"), (item_scope, "guidance")):
             conn.execute(

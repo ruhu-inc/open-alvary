@@ -382,34 +382,29 @@ def test_a_term_no_database_can_hold_fails_as_it_did(pg_engine, cleared, term):
     assert type(now.value) is type(was.value)
 
 
-def test_a_row_that_is_not_what_it_says_stays_out(pg_engine, cleared):
+def test_a_row_that_is_not_what_it_says_is_refused(pg_engine, cleared):
+    """Before migration 0077 the readers left such a row out; now the database refuses to store it."""
+    from sqlalchemy.exc import IntegrityError
+
     add_records(cleared, ["Décret 1", "Decree 2"], own=("title", "alias"))
     Store(pg_engine).save(cleared)
+    changes = [
+        ("sources", '{"id": "elsewhere"}', cleared.sources[-1].id),
+        ("citations", '{"source_id": "elsewhere"}', cleared.citations[-1].id),
+        ("citations", '{"id": "elsewhere"}', cleared.citations[-2].id),
+    ]
     with pg_engine.begin() as conn:
-        conn.execute(
-            text(
-                'UPDATE sources SET payload = (payload::jsonb || \'{"id": "elsewhere"}\')::json'
-                " WHERE id = :id"
-            ),
-            {"id": cleared.sources[-1].id},
-        )
-        conn.execute(
-            text(
-                'UPDATE citations SET payload = (payload::jsonb || \'{"source_id": "elsewhere"}\')::json'
-                " WHERE id = :id"
-            ),
-            {"id": cleared.citations[-1].id},
-        )
-        conn.execute(
-            text(
-                'UPDATE citations SET payload = (payload::jsonb || \'{"id": "elsewhere"}\')::json'
-                " WHERE id = :id"
-            ),
-            {"id": cleared.citations[-2].id},
-        )
         repository = LegacyRepository(conn)
-        assert repository.citation_candidates("decree 2") == []
-        assert [c[1] for c in repository.citation_candidates("décret 1")] == [None]
+        before = [repository.citation_candidates(q) for q in ("decree 2", "décret 1")]
+        for table, changed, row_id in changes:
+            with pytest.raises(IntegrityError, match=f"{table}_keys_match_payload"), conn.begin_nested():
+                conn.execute(
+                    text(
+                        f"UPDATE {table} SET payload = (payload::jsonb || CAST(:c AS jsonb))::json WHERE id = :id"
+                    ),
+                    {"c": changed, "id": row_id},
+                )
+        assert [repository.citation_candidates(q) for q in ("decree 2", "décret 1")] == before
         same_answers(conn, ["decree 2", "décret 1"])
 
 

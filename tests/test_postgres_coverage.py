@@ -200,12 +200,16 @@ def test_the_same_when_several_things_are_wrong_at_once(corpus, pg_engine):
         ("versions", "language"),
     ],
 )
-def test_a_payload_that_disagrees_with_its_row_is_not_counted(corpus, pg_engine, table, field):
+def test_a_payload_that_disagrees_with_its_row_is_refused_and_the_counts_stand(
+    corpus, pg_engine, table, field
+):
+    """Before migration 0077 coverage left such a row out; now the database refuses to store it."""
+    from sqlalchemy.exc import IntegrityError
+
     source, _, _ = add_record(corpus, corpus.sources[0], extra_texts=1)
     Store(pg_engine).save(corpus)
-    catalogued, open_sources, published = expected(corpus)
     where = {"sources": "id", "rights": "source_id", "versions": "source_id"}[table]
-    with pg_engine.begin() as conn:
+    with pytest.raises(IntegrityError, match=f"{table}_keys_match_payload"), pg_engine.begin() as conn:
         conn.execute(
             text(
                 f"UPDATE {table} SET payload = (payload::jsonb || jsonb_build_object('{field}', 'other'))::json"
@@ -213,11 +217,7 @@ def test_a_payload_that_disagrees_with_its_row_is_not_counted(corpus, pg_engine,
             ),
             {"source": source.id},
         )
-    assert numbers(counted(pg_engine)) == (
-        catalogued - (table != "versions"),  # the record itself stands if only its texts disagree
-        open_sources - 1,
-        published - 2,
-    )
+    assert numbers(counted(pg_engine)) == expected(corpus)
 
 
 def test_coverage_reads_no_payload_and_keeps_nothing(corpus, pg_engine):
