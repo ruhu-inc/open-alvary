@@ -2295,22 +2295,35 @@ class PublicationLog:
                 .where(publication_run.c.started_at < now - PUBLISH_TIME_LIMIT)
                 .values(status="failed", finished_at=now, error=STOPPED_RUN)
             )
+            # Requested runs another start is taking up are skipped, not waited for; each update holds only
+            # while the run is still requested, so a run another start took up, or that has ended since, is
+            # never written over (AG-M7S5-01).
             asked = db.execute(
                 select(publication_run)
                 .where(publication_run.c.status == "requested")
                 .order_by(publication_run.c.id)
+                .with_for_update(skip_locked=True)
             ).all()
-            if asked:
-                run = asked[0]
-                db.execute(
-                    update(publication_run)
-                    .where(publication_run.c.id == run.id)
-                    .values(status="running", started_at=now)
-                )
-                for other in asked[1:]:
+            still_asked = (publication_run.c.status == "requested",)
+            run = next(
+                (
+                    row
+                    for row in asked
+                    if db.execute(
+                        update(publication_run)
+                        .where(publication_run.c.id == row.id, *still_asked)
+                        .values(status="running", started_at=now)
+                    ).rowcount
+                ),
+                None,
+            )
+            if run is not None:
+                for other in asked:
+                    if other.id == run.id:
+                        continue
                     db.execute(
                         update(publication_run)
-                        .where(publication_run.c.id == other.id)
+                        .where(publication_run.c.id == other.id, *still_asked)
                         .values(
                             status="covered", started_at=now, finished_at=now, summary={"covered_by": run.id}
                         )
