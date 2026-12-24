@@ -64,7 +64,42 @@ CLIENT_AT_0C07DE3E = (
 ANNOUNCED = {
     # S4 M9d-1: a record's links continue by a sealed position; a stale one is refused by name.
     "GET /sources/{source_id}/relationships 409: new documented answer": "stale_cursor",
+    # Treatments left the record's links (OWNER_BREAKS): a citation's review has one level only.
+    "GET /sources/{source_id}/relationships 200.items[].review<0>.level: no longer a closed list of values": (
+        "always `structural`"
+    ),
 }
+
+
+# Breaks the owner decided to make without DEV-05's notice period, each one line of the comparison's own
+# words and the changelog word that tells consumers of it. Recorded in the review folder as
+# 2026-12-24-owner-decision-m9c-clean-treatments.md: the ten one-treatment kinds left the relationship
+# kinds, since a treatment is a finding on a citation and not a link between two whole cases. Nothing
+# else belongs here without a decision of the same kind.
+OWNER_BREAKS = {
+    "GET /sources/{source_id}/relationships kind: accepts less (enum)": "overruled_by",
+    "get_relationships.relation_type: accepts less (enum)": "overruled_by",
+    "get_relationships result.items[].opinion: no longer returned": "`opinion`",
+    "get_relationships result.items[].review<0>.reviewer_qualification: no longer returned": (
+        "`reviewer_qualification`"
+    ),
+    "GET /sources/{source_id}/relationships 200.items[].opinion: no longer returned": "`opinion`",
+    "GET /sources/{source_id}/relationships 200.items[].review<0>.reviewer_qualification: no longer returned": (
+        "`reviewer_qualification`"
+    ),
+}
+TOOL_NOTICES = {
+    "get_relationships result.items[].review<0>.level: no longer a closed list of values": "always `structural`",
+}
+# Added since the last supported release, and told of in the changelog.
+ADDED = {"GET /sources/{source_id}/treatment-findings: new operation": "treatment-findings"}
+
+
+def _undecided(lines, known=OWNER_BREAKS):
+    changelog = (ROOT / "web" / "src" / "docs" / "content" / "changelog.md").read_text()
+    for line, word in known.items():
+        assert word in changelog, f"{line}: the changelog does not mention {word}"
+    return [line for line in lines if line not in known]
 
 
 def _unannounced(notices):
@@ -96,7 +131,8 @@ def test_the_unapplied_changes_header_uses_the_d4_03_words_in_the_source_and_the
 def test_the_header_correction_changed_its_description_and_nothing_a_consumer_depends_on():
     now = _now()
     found = compare(_then(), openapi_surface(now))
-    assert found["breaking"] == [] and found["additive"] == [] and _unannounced(found["notice"]) == []
+    assert _undecided(found["breaking"]) == [] and _undecided(found["additive"], ADDED) == []
+    assert _unannounced(found["notice"]) == []
     # The same two operations carry it as before, on the same answers.
     carried = sorted(
         (path, status)
@@ -124,14 +160,14 @@ def test_the_guides_do_not_describe_the_header_against_the_corrected_words():
 
 def test_nothing_a_consumer_of_the_last_supported_release_depends_on_has_changed():
     found = compare(_then(), openapi_surface(_now()))
-    assert found["breaking"] == [], found["breaking"]
+    assert _undecided(found["breaking"]) == [], found["breaking"]
     # A new enum value or answer: tell consumers first (ANNOUNCED).
     assert _unannounced(found["notice"]) == [], found["notice"]
     tools = compare_tools(
         json.loads((PINNED / "tools-surface-0c07de3e.json").read_text()),
         tools_surface(json.loads((DATA / "mcp-tools.json").read_text())),
     )
-    assert tools["breaking"] == [] and tools["notice"] == [], tools
+    assert _undecided(tools["breaking"]) == [] and _undecided(tools["notice"], TOOL_NOTICES) == [], tools
 
 
 def _change(document, edit):

@@ -78,6 +78,7 @@ from schema.public import (
     RightsHistory,
     RightsView,
     SearchPage,
+    SourceFindings,
     SourcePage,
     SourceRelationships,
     SourceView,
@@ -407,6 +408,30 @@ def create_v1_app(
             try:
                 with session() as fresh:
                     return settled(fresh.relationships(source_id, **asked).model_dump(mode="json")) == said
+            except (SourceUnavailable, InvalidSearch, FeedError):
+                return False
+
+        return checked(request, page.model_dump_json().encode(), recheck, None)
+
+    @app.get("/sources/{source_id}/treatment-findings")
+    def treatment_findings(
+        request: Request,
+        source_id: str,
+        limit: int = Query(25, ge=1, le=100),
+        cursor: str | None = Query(None, max_length=200),
+        service: LegacyCatalogue = Depends(catalogue),
+    ) -> SourceFindings:
+        check_source(request, service, source_id)
+        asked = dict(limit=limit, cursor=cursor, audience=audience(request))
+        page = service.findings(source_id, **asked)
+        said = settled(page.model_dump(mode="json"))
+
+        def recheck() -> bool:
+            """Immediately before the first byte (GRF-11): the record, each citation, each finding on it
+            and each other record are as they were read, or nothing of this answer is sent."""
+            try:
+                with session() as fresh:
+                    return settled(fresh.findings(source_id, **asked).model_dump(mode="json")) == said
             except (SourceUnavailable, InvalidSearch, FeedError):
                 return False
 

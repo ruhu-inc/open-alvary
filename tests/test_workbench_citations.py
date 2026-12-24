@@ -1,12 +1,11 @@
-"""A judgment's citations in the workbench (EDT-01, EDT-02): proposals from its published paragraphs are
-imported only where its text holds them; an approver confirms or rejects each, stating their role; a
-treatment needs a doctrinal review with the reviewer's legal qualification and the paragraph's own words;
-and only the reviewed ones export, as the citations file operations.citations publishes."""
+"""A judgment's citations in the workbench (EDT-01): proposals from its published paragraphs are
+imported only where its text holds them; an approver confirms or rejects each, stating their role; and
+only the reviewed ones export, as the citations file operations.citations publishes. How the judgment
+treats what it cites is not recorded here (operations.treatments)."""
 
 import json
 
 import pytest
-from pydantic import ValidationError
 from test_citations import ACT, CITED, CITING, CITING_UNITS, case_law
 from test_workbench import client, node
 
@@ -74,7 +73,7 @@ def test_proposals_are_imported_once_and_only_where_the_text_holds_their_paragra
     shown = listed(reviewer)
     assert shown["judgment"] and shown["citations"] == []
     assert [p["locator"] for p in shown["paragraphs"]] == ["para_1", "para_2", "para_3", "para_4"]
-    assert shown["treatments"] == ["follows", "applies", "distinguishes", "doubts", "overrules"]
+    assert "treatments" not in shown and "opinions" not in shown  # no treatment is recorded here
     other = reviewer.post(
         f"/api/documents/{CITING}/citations/proposals", json={**proposed, "work": "ng-other"}
     )
@@ -101,7 +100,7 @@ def test_proposals_are_imported_once_and_only_where_the_text_holds_their_paragra
     assert (waiting["id"], waiting["count"], waiting["step"]) == (CITING, 2, "review")
 
 
-def test_an_approver_confirms_with_a_role_and_a_treatment_needs_a_qualified_doctrinal_review(world, proposed):
+def test_an_approver_confirms_with_a_role_and_only_reviewed_citations_export(world, proposed):
     reviewer = signed_in(world, "reviewer@example.org")
     approver = signed_in(world, "approver@example.org")
     advocate = signed_in(world, "advocate@example.org")
@@ -120,88 +119,29 @@ def test_an_approver_confirms_with_a_role_and_a_treatment_needs_a_qualified_doct
     assert decide(approver, to_act, "rejected", expected=2).status_code == 409  # confirmed, not proposed
     assert decide(approver, to_judgment, "confirmed", reviewer_role="owner").status_code == 200
 
-    def treat(browser, item, expected=2, **values):
-        body = {"expected_revision": expected, "action": "record", "review_level": "doctrinal", "kind": "overrules",
-                "opinion": "majority", "quote": "That decision is overruled.", "reviewer_role": "Nigerian advocate",
-                "reviewer_qualification": ADVOCATE, **values}  # fmt: skip
-        return browser.post(f"/api/documents/{CITING}/citations/{item['citation_id']}/treatment", json=body)
-
-    unqualified = treat(advocate, to_judgment, reviewer_qualification="  ")
-    assert unqualified.status_code == 422 and "legal qualification for ng" in unqualified.json()["message"]
-    assert treat(advocate, to_judgment, review_level="structural").status_code == 422
-    assert treat(advocate, to_act).status_code == 422  # treatment is of a judgment
-    assert treat(advocate, to_judgment, quote="Words never written.").status_code == 422
-    assert treat(advocate, to_judgment, kind="good_law").status_code == 422
-    assert treat(advocate, to_judgment).json()["revision"] == 3
-    assert (
-        treat(advocate, to_judgment, expected=3).status_code == 409
-    )  # one treatment at a time: withdraw it first
-    # A proposal is no finding: nothing of it is exported until another account approves it (D4-7).
-    waiting = approver.get(f"/api/documents/{CITING}/citations/export").json()
-    assert next(c for c in waiting["citations"] if c["cited_work"] == CITED)["treatments"] == []
-
-    def approve(browser, expected=3, **values):
-        body = {"expected_revision": expected, "action": "approve", "reviewer_role": "owner",
-                "reviewer_qualification": "Legal practitioner, Nigeria", **values}  # fmt: skip
-        return browser.post(
-            f"/api/documents/{CITING}/citations/{to_judgment['citation_id']}/treatment", json=body
-        )
-
-    own = approve(advocate)
-    assert own.status_code == 409 and "Another account approves" in own.json()["message"]
-    assert approve(reviewer).status_code == 403  # the approver role
-    assert approve(approver, reviewer_qualification=" ").status_code == 422
-    assert approve(approver).json()["revision"] == 4
-    assert approve(approver, expected=4).status_code == 409  # nothing left to approve
-
+    # The old treatment form is gone: nothing is recorded on a citation but its own review.
+    gone = advocate.post(
+        f"/api/documents/{CITING}/citations/{to_judgment['citation_id']}/treatment",
+        json={"expected_revision": 2, "action": "record", "kind": "overrules"},
+    )
+    assert gone.status_code in (404, 405)
     exported = approver.get(f"/api/documents/{CITING}/citations/export")
     assert f"{CITING}.citations.json" in exported.headers["content-disposition"]
+    assert all("treatments" not in c for c in exported.json()["citations"])
     file = citations.CitationFile.model_validate(exported.json())  # what publishing reads
     found = {c.cited_work: c for c in file.citations}
     act = found[ACT]
     assert (act.citing_work, act.citing_locator, act.cited_locator) == (CITING, "para_2", "sec_2__subsec_1")
-    assert (act.reviewed_by, act.reviewer_role, act.review_state, act.treatments) == (
-        "App",
-        "owner",
-        "reviewed",
-        (),
-    )
-    [overruled] = found[CITED].treatments
-    assert (overruled.kind, overruled.opinion, overruled.quote) == (
-        "overrules",
-        "majority",
-        "That decision is overruled.",
-    )
-    assert (overruled.proposed_by, overruled.reviewed_by) == ("Test Advocate", "App")
-    assert overruled.reviewer_qualification == "Legal practitioner, Nigeria"
-    assert overruled.id.startswith("trt_") and overruled.reviewed_at.tzinfo is not None
-
-    # Withdrawn, never edited: the treatment, then the citation (which withdraws its treatment too).
-    withdraw = {"expected_revision": 4, "action": "withdraw"}
-    assert advocate.post(f"/api/documents/{CITING}/citations/{to_judgment['citation_id']}/treatment",
-                         json=withdraw).json()["revision"] == 5  # fmt: skip
+    assert (act.reviewed_by, act.reviewer_role, act.review_state) == ("App", "owner", "reviewed")
+    assert found[CITED].cited_locator == "para_4"
+    # Withdrawn, never edited.
     assert decide(approver, to_act, "withdrawn", expected=2).json()["revision"] == 3
     file = citations.CitationFile.model_validate(
         approver.get(f"/api/documents/{CITING}/citations/export").json()
     )
-    states = {c.cited_work: (c.review_state, [t.review_state for t in c.treatments]) for c in file.citations}
-    assert states == {ACT: ("withdrawn", []), CITED: ("reviewed", ["withdrawn"])}
-    history = by_cited(approver)[CITED]["history"]
-    assert [h["status"] for h in history] == ["confirmed"] * 4 + ["proposed"]
-    # A proposal withdrawn before anyone approved it was never a treatment: it leaves no trace to publish.
-    assert decide(approver, to_judgment, "confirmed", expected=5).status_code in (200, 409)
-    item = by_cited(approver)[CITED]
-    assert treat(advocate, item, expected=item["revision"], kind="doubts").status_code == 200
-    gone = {"expected_revision": item["revision"] + 1, "action": "withdraw"}
-    assert advocate.post(f"/api/documents/{CITING}/citations/{item['citation_id']}/treatment",
-                         json=gone).status_code == 200  # fmt: skip
-    file = citations.CitationFile.model_validate(
-        approver.get(f"/api/documents/{CITING}/citations/export").json()
-    )
-    assert [t.kind for c in file.citations if c.cited_work == CITED for t in c.treatments] == ["overrules"]
-    [kept] = [t for c in file.citations if c.cited_work == CITED for t in c.treatments]
-    with pytest.raises(ValidationError, match="another account"):
-        citations.TreatmentIn.model_validate(kept.model_dump() | {"proposed_by": " app"})
+    assert {c.cited_work: c.review_state for c in file.citations} == {ACT: "withdrawn", CITED: "reviewed"}
+    history = by_cited(approver)[ACT]["history"]
+    assert [h["status"] for h in history] == ["withdrawn", "confirmed", "proposed"]
 
 
 def test_a_rejected_proposal_is_never_exported_nor_proposed_again(world, proposed):

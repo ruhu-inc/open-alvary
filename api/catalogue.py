@@ -65,6 +65,7 @@ from schema.public import (
     RightsViewRecord,
     SearchCoverage,
     SearchPage,
+    SourceFindings,
     SourcePage,
     SourceRelationships,
     SourceView,
@@ -320,7 +321,7 @@ def _from_public(row: dict, kind: str, public_texts: set[str]) -> bool:
 
 
 def _asserted(row: dict, public_texts: set[str], names_withheld: bool = False) -> dict:
-    """A judgment's reviewed citation or treatment as a relationship's fields: its paragraph, the part it
+    """A judgment's reviewed citation as a relationship's fields: its paragraph, the part it
     cites, the review, and its words only while the very text of the citing judgment they were taken from
     is public (``public_texts``: the IDs and content hashes of its public texts). A citation's words name
     the case it cites, so they are never served while that case withholds names (findings 2026-11-16,
@@ -329,7 +330,6 @@ def _asserted(row: dict, public_texts: set[str], names_withheld: bool = False) -
         "level": row["level"],
         "reviewed_by": row["reviewed_by"],
         "reviewer_role": row["reviewer_role"],
-        "reviewer_qualification": row.get("reviewer_qualification"),
         # In UTC whatever the database session's time zone.
         "reviewed_at": datetime.fromisoformat(row["reviewed_at"]).astimezone(UTC),
     }
@@ -345,7 +345,6 @@ def _asserted(row: dict, public_texts: set[str], names_withheld: bool = False) -
         if _from_public(row, "printed", public_texts) and not names_withheld
         else None,
         "quote": row["quote"] if _from_public(row, "quoted", public_texts) and not names_withheld else None,
-        "opinion": row.get("opinion"),
         "review": review,
     }
 
@@ -820,6 +819,32 @@ class LegacyCatalogue:
             named=pair[0] if pair else None,
         )
 
+    def findings(self, source_id, *, limit=EDGES_PER_PAGE, cursor=None, audience=""):
+        """A page of a judgment's reviewed citations with other public judgments, each with the scoped
+        findings on it (operations.treatments): treatments, procedure and what is unresolved, apart."""
+        from operations import treatments
+
+        page = self.relationships(
+            source_id,
+            kinds=["cites", "cited_by"],
+            limit=limit,
+            cursor=cursor,
+            current=False,
+            audience=audience,
+        )
+        conn = self.repository.connection
+        items = [
+            treatments.findings(conn, edge.assertion_id)
+            | {"kind": edge.kind, "source_id": edge.source_id, "title": edge.title, "citation": edge.citation}
+            for edge in page.items
+            if edge.assertion_id
+        ]
+        # A citation with nothing recorded on it is not listed: its absence says only that.
+        items = [i for i in items if i["treatments"] or i["procedure"] or i["unresolved"]]
+        return SourceFindings.model_validate(
+            {"source_id": page.source_id, "items": items, "next_cursor": page.next_cursor}
+        )
+
     def relationships(
         self,
         source_id,
@@ -834,9 +859,8 @@ class LegacyCatalogue:
         """A page of a source's checked links to other public sources, as seen from its side: what it
         repeals, amends, commences, gives effect to or is made under, what repealed, amended, commenced
         or gave effect to it, what it cites and is cited by, the instruments made under it; a judgment's
-        reviewed citations at paragraph level, and how later judgments treated it and it treats others;
-        and, when it has been repealed or replaced, the source in force in its place now. With
-        ``locator``, only the citations and treatments of that part of it (or of a part within it).
+        reviewed citations at paragraph level; and, when it has been repealed or replaced, the source in force in its place now. With
+        ``locator``, only the citations of that part of it (or of a part within it).
         ``cursor`` continues the list for the same ``audience`` (who is asking): see _edge_binding."""
         source, _ = self._require(source_id)
         kinds = set(EDGE_ORDER) if kinds is None else set(kinds)

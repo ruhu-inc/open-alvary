@@ -1,5 +1,5 @@
 """A judgment's citations (EDT-01, DAT-06): proposed from its published paragraphs with the catalogue's
-own resolver, never guessed; a citations file holds only reviewed ones, and a treatment only from a
+own resolver, never guessed; a citations file holds only reviewed ones, and no treatment: that is a
 doctrinal review that states the reviewer's qualification."""
 
 from datetime import UTC, datetime, timedelta
@@ -184,43 +184,17 @@ def a_citation(**values):
     }  # fmt: skip
 
 
-def a_treatment(**values):
-    return {
-        "id": "trt_00000000-0000-4000-8000-000000000001", "kind": "overrules", "opinion": "majority",
-        "quote": "That decision is overruled.", "reviewed_by": "Test Advocate", "reviewer_role": "Nigerian advocate",
-        "reviewer_qualification": "Barrister and Solicitor of the Supreme Court of Nigeria",
-        "reviewed_at": REVIEWED.isoformat(), **values,
-    }  # fmt: skip
-
-
-def test_a_treatment_without_the_reviewers_qualification_is_refused():
-    citations.CitationFile.model_validate({"citations": [a_citation(treatments=[a_treatment()])]})
-    for missing in ({"reviewer_qualification": ""}, {"reviewer_qualification": "  "}):
-        with pytest.raises(ValidationError, match="qualification"):
-            citations.CitationFile.model_validate(
-                {"citations": [a_citation(treatments=[a_treatment(**missing)])]}
-            )
-    unqualified = a_treatment()
-    del unqualified["reviewer_qualification"]
-    with pytest.raises(ValidationError, match="reviewer_qualification"):
-        citations.CitationFile.model_validate({"citations": [a_citation(treatments=[unqualified])]})
-    with pytest.raises(ValidationError, match="kind"):
-        citations.CitationFile.model_validate(
-            {"citations": [a_citation(treatments=[a_treatment(kind="good_law")])]}
-        )
-
-
-def test_a_citations_file_holds_reviewed_citations_one_live_treatment_each():
+def test_a_citations_file_holds_reviewed_citations_and_no_treatment():
     with pytest.raises(ValidationError, match="reviewer_role"):
         citations.CitationFile.model_validate({"citations": [a_citation(reviewer_role="")]})
     with pytest.raises(ValidationError, match="another work"):
         citations.CitationFile.model_validate({"citations": [a_citation(cited_work=CITING)]})
-    second = a_treatment(id="trt_00000000-0000-4000-8000-000000000002", kind="doubts")
-    with pytest.raises(ValidationError, match="one reviewed treatment"):
-        citations.CitationFile.model_validate({"citations": [a_citation(treatments=[a_treatment(), second])]})
-    withdrawn = a_citation(review_state="withdrawn", treatments=[a_treatment()])
-    with pytest.raises(ValidationError, match="withdrawn too"):
-        citations.CitationFile.model_validate({"citations": [withdrawn]})
+    # How the paragraph treats what it cites is not part of a citation: it is a scoped finding, by two
+    # accounts (operations.treatments). A file that carries one in the old place is refused whole.
+    old = {"id": "trt_00000000-0000-4000-8000-000000000001", "kind": "overrules", "opinion": "majority",
+           "quote": "That decision is overruled."}  # fmt: skip
+    with pytest.raises(ValidationError, match="treatments"):
+        citations.CitationFile.model_validate({"citations": [a_citation(treatments=[old])]})
 
 
 def test_a_citation_is_read_past_the_stops_of_cap_no_and_initials():

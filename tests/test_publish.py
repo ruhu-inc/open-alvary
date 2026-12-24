@@ -301,8 +301,8 @@ def test_reviewed_vocabulary_links_are_published_from_either_end_and_judicial_on
         ("judgment", "follows", "judgment-2"),
         ("judgment", "appeal_from", "order"),
     }
-    assert "reviewed citations" in withheld[("order", "overrules", "dir")]
-    assert "operations.citations" in withheld[("judgment", "follows", "judgment-2")]
+    assert "reviewed citation" in withheld[("order", "overrules", "dir")]
+    assert "operations.treatments" in withheld[("judgment", "follows", "judgment-2")]
     assert "appeal history" in withheld[("judgment", "appeal_from", "order")]
     assert withheld[("order", "related", "treaty")] == publish.NOT_PUBLISHED
 

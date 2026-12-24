@@ -66,24 +66,10 @@ EDGE_KINDS = {
     ("in", "cites"): "cited_by",
     ("in", "made_under"): "enables",
 }
-# How a judgment's paragraph treats the judgment it cites (corpus.judicial_treatment, EDT-01), and the
-# same treatment as the treated judgment sees it.
-TREATED_BY = {
-    "follows": "followed_by",
-    "applies": "applied_by",
-    "distinguishes": "distinguished_by",
-    "doubts": "doubted_by",
-    "overrules": "overruled_by",
-}
-# How later judgments treated this one; what changed this law, what it rests on or gives effect to, what
-# it changed, what gives effect to it; how this judgment treats others; what it refers to and is referred
+# What changed this law, what it rests on or gives effect to, what
+# it changed, what gives effect to it; what it refers to and is referred
 # to by, and last the instruments made under it, which may be many.
 EDGE_ORDER = [
-    "overruled_by",
-    "doubted_by",
-    "distinguished_by",
-    "applied_by",
-    "followed_by",
     "repealed_by",
     "superseded_by",
     "amended_by",
@@ -101,11 +87,6 @@ EDGE_ORDER = [
     "domesticated_by",
     "implemented_by",
     "ratified_by",
-    "overrules",
-    "doubts",
-    "distinguishes",
-    "applies",
-    "follows",
     "cross_reference",
     "cites",
     "cited_by",
@@ -211,10 +192,6 @@ CITATION_COLUMNS = (
     "citation_id", "citing_work", "citing_locator", "citing_pinpoint", "citing_order", "cited_work",
     "cited_locator", "cited_pinpoint", "cited_order", "printed", "quote", "evidence_url", "review_state",
     "reviewed_by", "reviewer_role", "reviewed_at", "source_sha256", "source_version_id",
-)  # fmt: skip
-TREATMENT_COLUMNS = (
-    "treatment_id", "citation_id", "treatment", "opinion", "quote", "review_state", "reviewed_by",
-    "reviewer_role", "reviewer_qualification", "reviewed_at", "source_sha256", "source_version_id",
 )  # fmt: skip
 MAX_UNPAGED_ROWS = 1000
 MAX_BUFFER_BYTES = 10 * 1024 * 1024
@@ -971,51 +948,29 @@ class LegacyRepository:
         )
 
     def _case_law(self):
-        """corpus.citation and corpus.judicial_treatment (migration 0042), or None: SQLite, or before it."""
+        """corpus.citation (migration 0042), or None: SQLite, or before it. How one judgment treats
+        another is not a relationship kind: it is served as scoped findings (operations.treatments)."""
         if self._case_law_tables is None:
             found = ()
             if self.connection.dialect.name == "postgresql":
                 ns = PolicyNamespace(self.connection.scalar(text("SELECT current_schema()")))
-                treatments = ns.qualified(self.connection, "corpus", "judicial_treatment")
-                if self.connection.scalar(text("SELECT to_regclass(:t)"), {"t": treatments}) is not None:
+                citations = ns.qualified(self.connection, "corpus", "citation")
+                if self.connection.scalar(text("SELECT to_regclass(:t)"), {"t": citations}) is not None:
                     found = (
                         sql_table("citation", *map(column, CITATION_COLUMNS), schema=ns.schema("corpus")),
-                        sql_table(
-                            "judicial_treatment", *map(column, TREATMENT_COLUMNS), schema=ns.schema("corpus")
-                        ),
                     )
             self._case_law_tables = found
         return self._case_law_tables or None
 
-    def _one_finding(self, c, t) -> list:
-        """Where a citation has scoped findings (S4 M9c), its old treatment and the inverse are served
-        only when exactly one finding says the same without loss; else the citation alone."""
-        from operations import treatments
-
-        scoped = treatments.tables(self.connection)
-        if scoped is None:
-            return []
-
-        def named(col) -> str:
-            return str(col.compile(dialect=self.connection.dialect))
-
-        return [
-            text(
-                treatments.shown_in_v1(
-                    scoped, citation=named(c.c.citation_id), treatment=named(t.c.treatment)
-                )
-            )
-        ]
-
     def _assertions(self, source_id: str, kinds, locator: str | None) -> list:
-        """The union parts of a judgment's reviewed citations (`cites`, `cited_by`) and treatments (each
-        kind and its TREATED_BY form) with public records, from this source's side: the citing paragraph
+        """The union parts of a judgment's reviewed citations (`cites`, `cited_by`) with public records,
+        from this source's side: the citing paragraph
         and the part cited, the paragraph's words, and the review. Within one other record, in the order of
         the citing paragraphs."""
         found = self._case_law()
         if found is None:
             return []
-        c, t = found
+        (c,) = found
         sources, rights, parts = self._sources, self._rights, []
 
         def within(mine):
@@ -1057,33 +1012,6 @@ class LegacyRepository:
                     .select_from(joined)
                     .where(mine == source_id, c.c.review_state == "reviewed", within(here), self._visible())
                 )  # fmt: skip
-            wanted = [(k, k if direction == "out" else TREATED_BY[k]) for k in TREATED_BY]
-            wanted = [(k, shown) for k, shown in wanted if shown in kinds]
-            if not wanted:
-                continue
-            payload = func.json_build_object(
-                "assertion_id", t.c.treatment_id, *citation_fields(), "quote", t.c.quote, "opinion", t.c.opinion,
-                "quoted_from", t.c.source_sha256, "quoted_version", t.c.source_version_id,
-                "level", "doctrinal", "reviewed_by", t.c.reviewed_by, "reviewer_role", t.c.reviewer_role,
-                "reviewer_qualification", t.c.reviewer_qualification, "reviewed_at", t.c.reviewed_at, type_=JSON,
-            )  # fmt: skip
-            parts.append(
-                select(
-                    payload.label("payload"),
-                    case(*[(t.c.treatment == k, EDGE_ORDER.index(shown)) for k, shown in wanted]).label("rank"),
-                    other.label("other"), c.c.citing_order.label("first"),
-                    func.coalesce(c.c.cited_order, -1).label("second"), t.c.treatment_id.label("edge"),
-                    literal(True).label("assertion"),
-                )
-                .select_from(joined.join(t, t.c.citation_id == c.c.citation_id))
-                .where(
-                    mine == source_id, c.c.review_state == "reviewed", t.c.review_state == "reviewed",
-                    t.c.treatment.in_([k for k, _ in wanted]), within(here), self._visible(),
-                    # An overruling is the court's: one stored from another opinion is not served.
-                    or_(t.c.treatment != "overrules", t.c.opinion == "majority"),
-                    *self._one_finding(c, t),
-                )
-            )  # fmt: skip
         return parts
 
     def replaced(self, source_id: str):

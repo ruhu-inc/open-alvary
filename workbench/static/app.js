@@ -3823,7 +3823,7 @@ async function instructionsView(actId) {
     original.panel));
 }
 
-// --- a judgment's citations and their treatment (EDT-01, EDT-02) -----------------------------------
+// --- a judgment's citations (EDT-01) -----------------------------------
 
 const CITATION_STATUS = { proposed: ["medium", "proposed"], confirmed: ["ok", "confirmed"], rejected: ["warn", "rejected"], withdrawn: ["warn", "withdrawn"] };
 
@@ -3838,8 +3838,8 @@ function citationsSummary(actId) {
     line.textContent = `Citations: ${Object.entries(counts).map(([status, n]) => `${n} ${CITATION_STATUS[status][1]}`).join(", ") || "none yet"}.`;
   });
   return el("div", { class: "card" },
-    el("h3", { text: "Citations and treatment" }),
-    el("p", { class: "muted", text: "The provisions and judgments this judgment's paragraphs cite (proposed from its published text, confirmed by you), and how it treats the judgments it cites, recorded only by a legally qualified reviewer." }),
+    el("h3", { text: "Citations" }),
+    el("p", { class: "muted", text: "The provisions and judgments this judgment's paragraphs cite (proposed from its published text, confirmed by you)." }),
     line,
     el("p", {}, el("a", { href: `#/doc/${id}/citations` }, el("button", { text: "Citations" }))));
 }
@@ -3868,65 +3868,12 @@ async function citationsView(actId) {
     const comment = el("textarea", { rows: 1, placeholder: "Note for the record (optional)" });
     const decide = async (status) => {
       if (status === "rejected" && !confirm("Reject this citation? It stays in the record and is never exported.")) return;
-      if (status === "withdrawn" && !confirm("Withdraw this citation, and its treatment? Publishing then takes them out of public view.")) return;
+      if (status === "withdrawn" && !confirm("Withdraw this citation? Publishing then takes it out of public view.")) return;
       const body = { citation_id: item.citation_id, expected_revision: item.revision, status, reviewer_role: role.value, comment: comment.value };
       const result = await api(`/api/documents/${id}/citations`, { method: "POST", body });
       if (!result.ok) return toast(message(result));
       toast(status === "confirmed" ? "Confirmed and recorded in your name" : status === "rejected" ? "Rejected" : "Withdrawn");
       await again();
-    };
-    const treatments = c.treatments || [];
-    const live = treatments.find((t) => t.review_state === "reviewed");
-    const proposedOne = treatments.find((t) => t.review_state === "proposed");
-    const withdrawn = treatments.filter((t) => t.review_state === "withdrawn");
-    const past = withdrawn.length ? el("p", { class: "muted small", text: `Withdrawn: ${withdrawn.map((t) => `${spaced(t.kind)}, recorded by ${operatorName(t.reviewed_by)}`).join("; ")}` }) : null;
-    // How the paragraph treats the judgment it cites: a doctrinal review, never inferred from the citation.
-    const treatment = () => {
-      if (c.cited_document_type !== "judgment") return null;
-      const send = async (body) => {
-        const result = await api(`/api/documents/${id}/citations/${encodeURIComponent(item.citation_id)}/treatment`, { method: "POST", body: { expected_revision: item.revision, ...body } });
-        if (!result.ok) return toast(message(result));
-        toast(body.action === "record" ? "Treatment proposed in your name. Another account approves it." : body.action === "approve" ? "Treatment approved in your name" : "Treatment withdrawn");
-        await again();
-      };
-      if (live) {
-        return el("div", { class: "editor-field" },
-          el("p", {}, "Treatment: ", el("strong", { text: spaced(live.kind) }), ` (${live.opinion} opinion), recorded by ${operatorName(live.reviewed_by)}, ${live.reviewer_role}: ${live.reviewer_qualification}`),
-          el("blockquote", { class: "muted", text: live.quote }),
-          past,
-          canReview ? el("button", { class: "danger small", text: "Withdraw the treatment", on: { click: () => { if (confirm("Withdraw this treatment? Publishing then corrects its announcements.")) send({ action: "withdraw" }); } } }) : null);
-      }
-      if (proposedOne) {
-        const mine = proposedOne.proposed_by === (data.me || "");
-        const role = el("input", { type: "text", placeholder: "such as Nigerian advocate" });
-        const own = el("input", { type: "text", placeholder: `Your legal qualification for ${data.jurisdiction || "this jurisdiction"}` });
-        return el("div", { class: "editor-field" },
-          el("p", {}, "Proposed treatment: ", el("strong", { text: spaced(proposedOne.kind) }), ` (${proposedOne.opinion} opinion), proposed by ${operatorName(proposedOne.proposed_by)}. Not published until another account approves it.`),
-          el("blockquote", { class: "muted", text: proposedOne.quote }),
-          past,
-          canReview && !mine ? el("div", { class: "editor-grid" }, field("Your role", role), field("Your legal qualification", own, "Required: a treatment is refused without it")) : null,
-          canReview && mine ? el("p", { class: "muted", text: "You proposed this treatment. Another account approves it." }) : null,
-          canReview ? el("p", { class: "editor-actions" },
-            mine ? null : el("button", { class: "primary", text: "Approve the treatment", on: { click: () => send({ action: "approve", reviewer_role: role.value, reviewer_qualification: own.value }) } }),
-            el("button", { class: "danger small", text: "Withdraw the proposal", on: { click: () => send({ action: "withdraw" }) } })) : null);
-      }
-      if (!canReview) return el("div", {}, el("p", { class: "muted", text: "No treatment recorded, so none is published. Recording one needs the approver role and a legal qualification." }), past);
-      const kind = el("select", {}, el("option", { value: "", text: "—" }), data.treatments.map((t) => el("option", { value: t, text: spaced(t) })));
-      const opinion = el("select", {}, data.opinions.map((o) => el("option", { value: o, text: o })));
-      opinion.value = "unknown";
-      const passage = el("textarea", { rows: 3, value: c.quote });
-      const by = el("input", { type: "text", placeholder: "such as Nigerian advocate" });
-      const qualification = el("input", { type: "text", placeholder: `Your legal qualification for ${data.jurisdiction || "this jurisdiction"}` });
-      return el("details", { class: "editor-history" },
-        el("summary", { text: "Propose how this paragraph treats the judgment it cites (a doctrinal review, approved by another account)" }),
-        el("p", { class: "muted", text: "Only what the paragraph itself says, in the opinion it is in. No treatment recorded means none is published: never infer one from the citation." }),
-        el("div", { class: "editor-grid" },
-          field("Treatment", kind),
-          field("Opinion the paragraph is in", opinion, paragraph.opinion ? `The text calls it the ${paragraph.opinion} opinion` : "")),
-        field("The passage that does it, in the paragraph's own words", passage),
-        el("div", { class: "editor-grid" }, field("Your role", by), field("Your legal qualification", qualification, "Required: a treatment is refused without it")),
-        past,
-        el("p", { class: "editor-actions" }, el("button", { class: "primary", text: "Propose the treatment", on: { click: () => send({ action: "record", review_level: "doctrinal", kind: kind.value, opinion: opinion.value, quote: passage.value, reviewer_role: by.value, reviewer_qualification: qualification.value }) } })));
     };
     const cited = c.cited_locator
       ? `${c.cited_pinpoint || c.cited_locator} of ${c.cited_title || c.cited_work}`
@@ -3949,8 +3896,6 @@ async function citationsView(actId) {
           el("button", { class: "primary", text: "Confirm: the paragraph cites this", on: { click: () => decide("confirmed") } }), " ",
           el("button", { class: "danger", text: "Reject", on: { click: () => decide("rejected") } }))) : null,
       item.status === "proposed" && !canReview ? el("p", { class: "muted", text: "Confirming a citation needs the approver role." }) : null,
-      item.status === "confirmed" ? treatment() : null,
-      item.status === "withdrawn" ? past : null,
       item.status === "confirmed" && canReview ? el("p", { class: "editor-actions" }, el("button", { class: "danger small", text: "Withdraw the citation", on: { click: () => decide("withdrawn") } })) : null,
       historyList(item));
   };
@@ -3970,8 +3915,8 @@ async function citationsView(actId) {
   main(el("div", { class: "details-layout" },
     el("div", {},
       el("div", { class: "card" },
-        el("h2", { text: "Citations and treatment" }),
-        el("p", { class: "muted", text: "The provisions and judgments each paragraph of this judgment cites. Proposals are read from its published text with the catalogue's citation resolver (python -m operations.citations propose --work …); import the file, check each against the paragraph beside it, and confirm or reject it. A confirmed citation of another judgment may also have its treatment recorded, by a reviewer who states their legal qualification. Only confirmed and withdrawn citations are exported for publishing." }),
+        el("h2", { text: "Citations" }),
+        el("p", { class: "muted", text: "The provisions and judgments each paragraph of this judgment cites. Proposals are read from its published text with the catalogue's citation resolver (python -m operations.citations propose --work …); import the file, check each against the paragraph beside it, and confirm or reject it. How the judgment treats a judgment it cites is not recorded here: it is a separate finding on the published citation, proposed by one account and approved by another. Only confirmed and withdrawn citations are exported for publishing." }),
         data.judgment ? null : el("p", { class: "warn", text: "This document is not read as a judgment's paragraphs, so it has no citations to review here." }),
         canImport && data.judgment ? el("p", {}, file, " ", el("button", { class: "primary", text: "Import proposals", on: { click: importProposals } })) : null,
         el("p", {}, el("a", { href: `/api/documents/${id}/citations/export`, text: `Export the ${exported} confirmed or withdrawn citation${exported === 1 ? "" : "s"} (JSON, for operations.citations publish)` }))),

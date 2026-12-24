@@ -205,7 +205,7 @@ TOOLS = [
         "withdrawn instead when its text was public and was withdrawn for a reason that may be told); whether "
         "the record or provision was assessed as in force on a date, with the basis; and, given a jurisdiction, whether the record binds there on that date "
         "(applicability: bound, not_bound or unknown, with the memberships, legal effect or treaty party "
-        "entry it rests on). Absence of a recorded link or treatment does not prove none exists. "
+        "entry it rests on). Absence of a recorded link does not prove none exists. "
         f"{CURRENTNESS_BASIS}",
         "inputSchema": {
             "type": "object",
@@ -352,10 +352,11 @@ TOOLS = [
         "or commenced it, the treaty or directive it transposes, domesticates, implements or ratifies and "
         "the laws that do so for it, what it cites and is cited by, the instruments made under it, and the "
         "source in force in its place now when it has been repealed. For case law: each judgment paragraph "
-        "that cites a provision or another judgment, with the paragraph's words, and how a judgment follows, "
-        "applies, distinguishes, doubts or overrules another, or was so treated, where a legally qualified "
-        "reviewer recorded it. Only links a reviewer has checked against the official text; absence of a "
-        "recorded link or treatment does not prove none exists. A page at a time.",
+        "that cites a provision or another judgment, with the paragraph's words. How one judgment treats "
+        "another (follows, distinguishes, overrules) is not a link between two whole cases and is not listed "
+        "here; a citation alone never says the cited judgment was approved or disapproved. Only links a "
+        "reviewer has checked against the official text; absence of a recorded link does not prove none "
+        "exists. A page at a time.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -368,14 +369,13 @@ TOOLS = [
                 "relation_type": {
                     "type": "string",
                     "enum": list(EDGE_ORDER),
-                    "description": "Only links of this kind, such as repealed_by, enables, cited_by or "
-                    "overruled_by.",
+                    "description": "Only links of this kind, such as repealed_by, enables or cited_by.",
                 },
                 "locator": {
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 300,
-                    "description": "Only the citations and treatments of this part of the source, or of a "
+                    "description": "Only the citations of this part of the source, or of a "
                     "part within it: a provision's locator, such as sec_2__subsec_1, for the judgment "
                     "paragraphs citing it (relation_type cited_by), or a judgment paragraph's, such as para_12.",
                 },

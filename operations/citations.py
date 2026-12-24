@@ -1,4 +1,4 @@
-"""A judgment's citations and judicial treatment (EDT-01, EDT-02, DAT-06): proposed from its published
+"""A judgment's citations (EDT-01, DAT-06): proposed from its published
 paragraphs, reviewed in the workbench, published by the operator.
 
   python -m operations.citations propose --work ng-sc-2019-4 > proposals.json    proposals (no writes)
@@ -13,10 +13,11 @@ its public text, that part. Proposals are imported into the judgment's review in
 (workbench.citations); nothing proposed is published.
 
 A citations file, exported from the workbench, holds the confirmed and withdrawn citations, each with its
-structural review (who, in what role, when) and its judicial treatment, if a doctrinal review recorded
-one with the reviewer's legal qualification, which a treatment is refused without. Publishing writes them
-and announces each treatment in the change log (treatment_recorded), in one transaction. Published
-citations and treatments are never edited: one is withdrawn, and a new one confirmed in its place.
+structural review (who, in what role, when). Publishing writes them in one transaction. A published
+citation is never edited: it is withdrawn, and a new one confirmed in its place.
+
+How the citing judgment treats the cited one is not part of a citation: it is recorded as scoped
+findings on it, by two accounts (operations.treatments). The vocabulary those findings use is kept here.
 """
 
 import argparse
@@ -33,7 +34,6 @@ from api import pinpoint
 
 UUID4 = r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
 CITATION_ID = rf"^cit_{UUID4}$"
-TREATMENT_ID = rf"^trt_{UUID4}$"
 # How a paragraph treats the judgment it cites: our own vocabulary (EDT-02), never inferred from a citation.
 TREATMENTS = Literal["follows", "applies", "distinguishes", "doubts", "overrules"]
 # The opinion the treating paragraph is in, as the reviewer states it: a dissent's words are not a holding.
@@ -56,41 +56,6 @@ NOT_THE_COURTS = (
 )
 
 
-class TreatmentIn(Record):
-    """How the citing paragraph treats the judgment it cites, from a doctrinal review."""
-
-    id: str = Field(pattern=TREATMENT_ID)
-    kind: TREATMENTS
-    opinion: OPINIONS = "unknown"
-    quote: str = Field(min_length=1, max_length=2000)  # the passage of the paragraph that does it
-    review_level: Literal["doctrinal"] = "doctrinal"
-    review_state: Literal["reviewed", "withdrawn"] = "reviewed"
-    reviewed_by: str = Field(min_length=1, max_length=200)
-    # The account that proposed it, where the workbench recorded one: never the one that approved it.
-    proposed_by: str | None = Field(default=None, min_length=1, max_length=200)
-    reviewer_role: str = Field(min_length=1, max_length=300)
-    # The reviewer's legal qualification for the jurisdiction (EDT-01): a treatment has none without it.
-    reviewer_qualification: str = Field(min_length=1, max_length=300)
-    reviewed_at: datetime
-
-    @model_validator(mode="after")
-    def consistent(self):
-        if self.reviewed_at.tzinfo is None:
-            raise ValueError("reviewed_at needs a time zone")
-        if not self.quote.strip() or not self.reviewer_qualification.strip():
-            raise ValueError("a treatment quotes its passage and states the reviewer's qualification")
-        # An overruling is the court's. What a dissent, a concurrence or an opinion not identified says
-        # of a judgment is recorded as what it is (doubts, distinguishes), never as an overruling.
-        if self.review_state == "reviewed" and self.kind == "overrules" and self.opinion != COURTS_OWN:
-            raise ValueError(NOT_THE_COURTS)
-        if (
-            self.proposed_by is not None
-            and self.proposed_by.strip().casefold() == self.reviewed_by.strip().casefold()
-        ):
-            raise ValueError("a treatment is approved by another account than the one that proposed it")
-        return self
-
-
 class CitationIn(Record):
     """A citation a reviewer confirmed in a judgment's paragraph, or withdrew: a structural review."""
 
@@ -108,7 +73,6 @@ class CitationIn(Record):
     reviewed_by: str = Field(min_length=1, max_length=200)
     reviewer_role: str = Field(min_length=1, max_length=300)
     reviewed_at: datetime
-    treatments: tuple[TreatmentIn, ...] = ()
 
     @model_validator(mode="after")
     def consistent(self):
@@ -118,11 +82,6 @@ class CitationIn(Record):
             raise ValueError("a judgment's citation names another work")
         if not str(self.evidence_url).startswith("https://"):
             raise ValueError("evidence_url is an https address")
-        live = [t for t in self.treatments if t.review_state == "reviewed"]
-        if len(live) > 1:
-            raise ValueError("a citation has one reviewed treatment at most: withdraw the other")
-        if live and self.review_state == "withdrawn":
-            raise ValueError("a withdrawn citation's treatment is withdrawn too")
         return self
 
 
@@ -333,7 +292,7 @@ def _tables(conn) -> dict[str, str]:
     from changes.record import namespace
 
     ns = namespace(conn)
-    return {name: ns.qualified(conn, "corpus", name) for name in ("citation", "judicial_treatment")}
+    return {name: ns.qualified(conn, "corpus", name) for name in ("citation",)}
 
 
 def _parts(service, work_id: str) -> dict[str, dict]:
@@ -361,26 +320,24 @@ def _parts(service, work_id: str) -> dict[str, dict]:
 
 
 IMMUTABLE = ("citing_work", "citing_locator", "cited_work", "cited_locator", "printed", "quote")
-TREATMENT_IMMUTABLE = ("citation_id", "treatment", "opinion", "quote", "reviewer_qualification")
 
 
 def publish(engine, citations: CitationFile, *, dry_run: bool = False) -> dict:
-    """Write the file's citations and treatments and announce the treatments, in one transaction; refuse
+    """Write the file's citations in one transaction; refuse
     the whole file on any problem. Returns what was (or, in a dry run, would be) written."""
     from api.store import check_legacy_authority
     from changes.record import current
     from changes.record import publish as record
 
     report = {
-        "citations_added": 0, "citations_withdrawn": 0, "treatments_added": 0, "treatments_withdrawn": 0,
-        "unchanged": 0, "not_published": 0, "announced": 0,
+        "citations_added": 0, "citations_withdrawn": 0, "unchanged": 0, "not_published": 0, "announced": 0,
     }  # fmt: skip
     with engine.connect() as conn, conn.begin() as transaction:
         if conn.dialect.name != "postgresql":
             raise Refused("Citations are published to the PostgreSQL catalogue.")
         check_legacy_authority(conn, write=True)
         t = _tables(conn)
-        if conn.scalar(text("SELECT to_regclass(:t)"), {"t": t["judicial_treatment"]}) is None:
+        if conn.scalar(text("SELECT to_regclass(:t)"), {"t": t["citation"]}) is None:
             raise Refused("The catalogue has no citation tables yet: migrate it first.")
         held = {
             row.citation_id: row
@@ -389,18 +346,8 @@ def publish(engine, citations: CitationFile, *, dry_run: bool = False) -> dict:
                 {"ids": [c.id for c in citations.citations]},
             )
         }
-        treatments = [(c, x) for c in citations.citations for x in c.treatments]
-        held_treatments = {
-            row.treatment_id: row
-            for row in conn.execute(
-                text(f"SELECT * FROM {t['judicial_treatment']} WHERE treatment_id = ANY(:ids)"),
-                {"ids": [x.id for _, x in treatments]},
-            )
-        }
         new = [c for c in citations.citations if c.id not in held and c.review_state == "reviewed"]
         works = {w for c in new for w in (c.citing_work, c.cited_work)}
-        works |= {c.citing_work for c, x in treatments if x.id not in held_treatments}
-        works |= {c.cited_work for c, x in treatments if x.id not in held_treatments}
         public = current(conn, works) if works else {}
         service, parts, problems = _service(conn), {}, []
 
@@ -432,24 +379,6 @@ def publish(engine, citations: CitationFile, *, dry_run: bool = False) -> dict:
                 problems.append(
                     f"{citation.id}: no public text of {citation.cited_work} has {citation.cited_locator}"
                 )
-        for citation, treatment in treatments:
-            if treatment.id in held_treatments or treatment.review_state != "reviewed":
-                continue
-            missing = [w for w in (citation.citing_work, citation.cited_work) if w not in public]
-            if citation.review_state != "reviewed":
-                problems.append(f"{treatment.id}: its citation {citation.id} is withdrawn")
-            elif missing:
-                problems.append(f"{treatment.id}: {', '.join(missing)} is not a public record")
-            elif kind_of(citation.cited_work) != "judgment":
-                problems.append(
-                    f"{treatment.id}: judicial treatment is of a judgment; {citation.cited_work} is not"
-                )
-            else:
-                paragraph = part_of(citation.citing_work, citation.citing_locator) or {"words": ""}
-                if words_of(treatment.quote) not in paragraph["words"]:
-                    problems.append(
-                        f"{treatment.id}: its passage is not the words of {citation.citing_locator}"
-                    )
         for citation in citations.citations:
             was = held.get(citation.id)
             if was is not None and any(getattr(was, k) != getattr(citation, k) for k in IMMUTABLE):
@@ -458,16 +387,6 @@ def publish(engine, citations: CitationFile, *, dry_run: bool = False) -> dict:
                 )
             elif was is not None and was.review_state == "withdrawn" and citation.review_state == "reviewed":
                 problems.append(f"{citation.id}: a withdrawn citation is not reinstated; confirm a new one")
-        for citation, treatment in treatments:
-            was = held_treatments.get(treatment.id)
-            values = {"citation_id": citation.id, "treatment": treatment.kind, "opinion": treatment.opinion,
-                      "quote": treatment.quote, "reviewer_qualification": treatment.reviewer_qualification}  # fmt: skip
-            if was is not None and any(getattr(was, k) != values[k] for k in TREATMENT_IMMUTABLE):
-                problems.append(
-                    f"{treatment.id}: published treatments are not edited; withdraw it and record a new one"
-                )
-            elif was is not None and was.review_state == "withdrawn" and treatment.review_state == "reviewed":
-                problems.append(f"{treatment.id}: a withdrawn treatment is not reinstated; record a new one")
         if problems:
             raise Refused("; ".join(problems))
         for citation in citations.citations:
@@ -514,54 +433,6 @@ def publish(engine, citations: CitationFile, *, dry_run: bool = False) -> dict:
                 report["citations_withdrawn"] += 1
             else:
                 report["unchanged"] += 1
-        # A treatment withdrawn goes first, so the one recorded in its place is the citation's only one.
-        for citation, treatment in sorted(treatments, key=lambda pair: pair[1].review_state != "withdrawn"):
-            was = held_treatments.get(treatment.id)
-            if was is None and (treatment.review_state != "reviewed" or citation.review_state != "reviewed"):
-                report["not_published"] += 1
-                continue
-            if was is None:
-                conn.execute(
-                    text(
-                        f"INSERT INTO {t['judicial_treatment']} (treatment_id, citation_id, treatment, opinion,"
-                        " quote, review_state, reviewed_by, reviewer_role, reviewer_qualification, reviewed_at,"
-                        " source_sha256, source_version_id)"
-                        " VALUES (:id, :citation, :kind, :opinion, :quote, 'reviewed', :by, :role, :qualification,"
-                        " :at, :source, :source_version)"
-                    ),
-                    {
-                        "id": treatment.id, "citation": citation.id, "kind": treatment.kind,
-                        "opinion": treatment.opinion, "quote": treatment.quote, "by": treatment.reviewed_by,
-                        "role": treatment.reviewer_role, "qualification": treatment.reviewer_qualification,
-                        "at": treatment.reviewed_at,
-                        "source": (part_of(citation.citing_work, citation.citing_locator) or {}).get("text"),
-                        "source_version": (part_of(citation.citing_work, citation.citing_locator) or {}).get(
-                            "version"
-                        ),
-                    },
-                )  # fmt: skip
-                report["treatments_added"] += 1
-            elif was.review_state == "reviewed" and (
-                treatment.review_state == "withdrawn" or citation.review_state == "withdrawn"
-            ):
-                conn.execute(
-                    text(
-                        f"UPDATE {t['judicial_treatment']} SET review_state = 'withdrawn' WHERE treatment_id = :id"
-                    ),
-                    {"id": treatment.id},
-                )
-                report["treatments_withdrawn"] += 1
-            else:
-                report["unchanged"] += 1
-        # A withdrawn citation takes any published treatment of it out of public view too.
-        conn.execute(
-            text(
-                f"UPDATE {t['judicial_treatment']} SET review_state = 'withdrawn' WHERE review_state = 'reviewed'"
-                f" AND citation_id IN (SELECT citation_id FROM {t['citation']} WHERE review_state = 'withdrawn'"
-                " AND citation_id = ANY(:ids))"
-            ),
-            {"ids": [c.id for c in citations.citations]},
-        )
         touched = {w for c in citations.citations for w in (c.citing_work, c.cited_work)}
         report["announced"] = record(conn, touched) if touched else 0
         if dry_run:

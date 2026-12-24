@@ -1,15 +1,14 @@
-"""Case law (EDT-01, EDT-02, DAT-06): a judgment's reviewed citations, published from a citations file,
-are served from both ends with the citing paragraph and the part cited; a treatment only from a
-qualified doctrinal review, announced on the treating judgment and, for an overruling, on the overruled
-one; withdrawing it corrects those announcements. A proposal is never served, a treatment never
-inferred."""
+"""Case law (EDT-01, DAT-06): a judgment's reviewed citations, published from a citations file, are
+served from both ends with the citing paragraph and the part cited. A proposal is never served. How one
+judgment treats another is not a link between two cases: no treatment kind is served or accepted, none
+is announced, and a one-treatment event announced before is corrected once as withdrawn."""
 
 import json
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 from sqlalchemy import text
-from sqlalchemy.exc import IntegrityError
 from test_citations import ACT, CITED, CITING, COURT, REVIEWED, case_law
 from test_postgres import migrate
 from test_postgres import pg_engine as pg_engine
@@ -57,20 +56,12 @@ def to_act(**values):
     }  # fmt: skip
 
 
-def overruling(**values):
-    return {
-        "id": OVERRULES, "kind": "overrules", "opinion": "majority", "quote": "That decision is overruled.",
-        "reviewed_by": "Test Advocate", "reviewer_role": "Nigerian advocate", "reviewer_qualification": ADVOCATE,
-        "reviewed_at": REVIEWED.isoformat(), **values,
-    }  # fmt: skip
-
-
-def to_judgment(*treatments, **values):
+def to_judgment(**values):
     return {
         "id": TO_JUDGMENT, "citing_work": CITING, "citing_locator": "para_3", "cited_work": CITED,
         "cited_locator": "para_4", "printed": "[2019] NGSC 4 at [4]", "quote": PARAGRAPH_3,
         "evidence_url": f"{COURT}{CITING}.pdf", "reviewed_by": "Test Owner", "reviewer_role": "owner",
-        "reviewed_at": REVIEWED.isoformat(), "treatments": list(treatments), **values,
+        "reviewed_at": REVIEWED.isoformat(), **values,
     }  # fmt: skip
 
 
@@ -172,98 +163,53 @@ def test_published_citations_are_withdrawn_never_edited(store, v1):
         )  # fmt: skip
 
 
-def test_a_treatment_is_of_a_judgment_from_a_qualified_review_and_never_inferred(store, v1):
+def test_no_treatment_is_a_link_between_two_cases_and_an_earlier_event_is_withdrawn_once(store, v1):
     case_law(store)
-    on_act = to_act(treatments=[overruling(quote="the Act applies to the processing of personal data")])
-    with pytest.raises(citations.Refused, match="judicial treatment is of a judgment"):
-        publish(store, on_act)
-    with pytest.raises(citations.Refused, match="passage is not the words"):
-        publish(store, to_judgment(overruling(quote="Words never written.")))
-    # Without a treatment the citation is served as a citation, and no treatment at all is inferred.
     publish(store, to_judgment())
     assert [i["kind"] for i in related(v1, CITED)["items"]] == ["cited_by"]
-    assert related(v1, CITED, kind="overruled_by")["items"] == [] and treatment_events(store) == []
-    # The catalogue itself refuses a treatment without the reviewer's qualification.
-    with store.engine.begin() as conn, pytest.raises(IntegrityError):
-        table = namespace(conn).qualified(conn, "corpus", "judicial_treatment")
+    assert [i["kind"] for i in related(v1, CITING)["items"]] == ["cites"]
+    [link] = related(v1, CITED)["items"]
+    assert "opinion" not in link and link["review"]["level"] == "structural"
+    assert "reviewer_qualification" not in link["review"]
+    for kind in ("overruled_by", "overrules", "followed_by", "doubts"):  # not a kind of link any more
+        assert v1.get(f"/sources/{CITED}/relationships", params={"kind": kind}).status_code == 400
+    # A citations file that still carries a treatment is refused whole.
+    with pytest.raises(ValidationError, match="treatments"):
+        publish(store, to_judgment(treatments=[{"id": OVERRULES, "kind": "overrules"}]))
+    # A row and its announced state from before, as the earlier shape left them: neither is served, and
+    # the state is corrected once as withdrawn at the next publishing run.
+    old = {"id": OVERRULES, "kind": "overrules", "treating": CITING, "treated": CITED,
+           "citing_locator": "para_3", "citing_pinpoint": "[3]", "cited_locator": "para_4",
+           "cited_pinpoint": "[4]", "opinion": "majority", "evidence_url": f"{COURT}{CITING}.pdf"}  # fmt: skip
+    with store.engine.begin() as conn:
+        ns = namespace(conn)
         conn.execute(
             text(
-                f"INSERT INTO {table} (treatment_id, citation_id, treatment, opinion, quote, review_state,"
-                " reviewed_by, reviewer_role, reviewer_qualification, reviewed_at) VALUES (:t, :c, 'overrules',"
-                " 'majority', 'That decision is overruled.', 'reviewed', 'Someone', 'owner', '', now())"
+                f"INSERT INTO {ns.qualified(conn, 'corpus', 'judicial_treatment')} (treatment_id, citation_id,"
+                " treatment, opinion, quote, review_state, reviewed_by, reviewer_role, reviewer_qualification,"
+                " reviewed_at) VALUES (:t, :c, 'overrules', 'majority', 'That decision is overruled.',"
+                " 'reviewed', 'Someone', 'owner', 'Advocate', now())"
             ),
             {"t": OVERRULES, "c": TO_JUDGMENT},
         )
-
-
-def test_an_overruled_judgment_carries_the_overruling_one_and_withdrawing_it_corrects_both_events(store, v1):
-    case_law(store)
-    report = publish(store, to_judgment(overruling()))
-    assert report["treatments_added"] == 1 and report["announced"] == 2
-
-    [overruled_by] = related(v1, CITED, kind="overruled_by")["items"]
-    assert overruled_by["source_id"] == CITING and overruled_by["assertion_id"] == OVERRULES
-    assert (overruled_by["citing_pinpoint"], overruled_by["cited_pinpoint"]) == ("[3]", "[4]")
-    assert overruled_by["quote"] == "That decision is overruled." and overruled_by["opinion"] == "majority"
-    assert overruled_by["evidence_url"] == f"{COURT}{CITING}.pdf"
-    assert overruled_by["review"] == {
-        "level": "doctrinal", "reviewed_by": "Test Advocate", "reviewer_role": "Nigerian advocate",
-        "reviewer_qualification": ADVOCATE, "reviewed_at": "2026-10-21T09:00:00Z",
-    }  # fmt: skip
-    # The treated judgment's history: how a later judgment treated it first, then who cites it.
-    assert [i["kind"] for i in related(v1, CITED)["items"]] == ["overruled_by", "cited_by"]
-    assert [i["kind"] for i in related(v1, CITING)["items"]] == ["overrules", "cites"]
-    assert related(v1, CITED)["current"] is None  # overruled is not repealed: no record replaces it
-
-    first = treatment_events(store)
-    by_work = {e["work_id"]: e for e in first}
-    assert set(by_work) == {CITING, CITED}
-    treating, treated = by_work[CITING], by_work[CITED]
-    assert treating["logical_event_key"] == OVERRULES
-    assert treated["logical_event_key"] == OVERRULES + ":treated"
-    assert treating["payload"]["summary"] == "Adeyemi v. Example Bank overrules Bello v. The State, at [3]."
-    said = "Bello v. The State was overruled by Adeyemi v. Example Bank, at [3]."
-    assert treated["payload"]["summary"] == said
-    assert treating["payload"]["treatment"]["of"]["id"] == CITED
-    told = treated["payload"]["treatment"]
-    assert told["by"]["id"] == CITING
-    assert told["assertion"] == "direct_treatment" and told["review_level"] == "doctrinal"
-    assert (told["citing_locator"], told["cited_locator"], told["opinion"]) == (
-        "para_3",
-        "para_4",
-        "majority",
-    )
-    assert "quote" not in told  # the passage is served with the relationship, not announced
-    feed = TestClient(create_app(store=store)).get("/changes", params={"type": "treatment_recorded"}).json()
-    served = {e["work"]["id"]: e for e in feed["events"]}
-    assert served[CITED]["treatment"]["by"] == {"id": CITING, "title": "Adeyemi v. Example Bank",
-                                                "citation": "[2024] NGSC 7"}  # fmt: skip
-    assert served[CITING]["treatment"]["kind"] == "overrules" and served[CITING]["legal_effect"] is None
-
-    # Published treatments are not edited: withdraw it (and record another in its place, if need be).
-    with pytest.raises(citations.Refused, match="not edited"):
-        publish(store, to_judgment(overruling(kind="doubts")))
-    assert publish(store, to_judgment(overruling()))["announced"] == 0  # unchanged: said once
-    report = publish(store, to_judgment(overruling(review_state="withdrawn")))
-    assert report["treatments_withdrawn"] == 1 and report["announced"] == 2
-    corrected = treatment_events(store)[2:]
-    assert {(e["event_id"], e["event_revision"]) for e in corrected} == {(e["event_id"], 2) for e in first}
-    for event in corrected:
-        assert event["change_reason"] == "corrected" and "was withdrawn" in event["payload"]["summary"]
+        for key, work in ((OVERRULES, CITING), (OVERRULES + ":treated", CITED)):
+            conn.execute(
+                text(
+                    f"INSERT INTO {ns.qualified(conn, 'changes', 'treatment_state')} (state_key, work_id,"
+                    " projection, projection_hash) VALUES (:k, :w, CAST(:p AS jsonb), :h)"
+                ),
+                {"k": key, "w": work, "p": json.dumps(old), "h": "0" * 64},
+            )
+    assert [i["kind"] for i in related(v1, CITED)["items"]] == ["cited_by"]
+    assert treatment_events(store) == []
+    assert publish(store, to_judgment())["announced"] == 2
+    events = treatment_events(store)
+    assert sorted(e["work_id"] for e in events) == [CITED, CITING]
+    for event in events:
         assert event["payload"]["treatment"]["review_state"] == "withdrawn"
-    assert related(v1, CITED, kind="overruled_by")["items"] == []
-    assert [i["kind"] for i in related(v1, CITED)["items"]] == ["cited_by"]  # the citation itself stands
-    assert publish(store, to_judgment(overruling(review_state="withdrawn")))["announced"] == 0
-    with pytest.raises(citations.Refused, match="not reinstated"):
-        publish(store, to_judgment(overruling()))
-
-
-def test_a_withdrawn_citation_takes_its_treatment_with_it(store, v1):
-    case_law(store)
-    publish(store, to_judgment(overruling()))
-    report = publish(store, to_judgment(overruling(review_state="withdrawn"), review_state="withdrawn"))
-    assert report["citations_withdrawn"] == 1 and report["treatments_withdrawn"] == 1
-    assert related(v1, CITED)["items"] == [] and len(treatment_events(store)) == 4
+        assert "was withdrawn" in event["payload"]["summary"]
+    assert publish(store, to_judgment())["announced"] == 0  # said once
+    assert len(treatment_events(store)) == 2
 
 
 def test_migration_0042_steps_back_only_without_treatment_events(pg_engine):
@@ -306,7 +252,6 @@ def test_migration_0042_steps_back_only_without_treatment_events(pg_engine):
 
 def test_what_the_workbench_confirms_is_what_is_published(store, v1, world, proposed):
     approver = signed_in(world, "approver@example.org")
-    advocate = signed_in(world, "advocate@example.org")
     approver.post(f"/api/documents/{CITING}/citations/proposals", json=proposed)
     listing = approver.get(f"/api/documents/{CITING}/citations").json()["citations"]
     items = {c["citation"]["cited_work"]: c for c in listing}
@@ -314,26 +259,13 @@ def test_what_the_workbench_confirms_is_what_is_published(store, v1, world, prop
         body = {"citation_id": item["citation_id"], "expected_revision": 1, "status": "confirmed",
                 "reviewer_role": "owner"}  # fmt: skip
         assert approver.post(f"/api/documents/{CITING}/citations", json=body).status_code == 200
-    treatment = {"expected_revision": 2, "action": "record", "review_level": "doctrinal", "kind": "overrules",
-                 "opinion": "majority", "quote": "That decision is overruled.", "reviewer_role": "Nigerian advocate",
-                 "reviewer_qualification": ADVOCATE}  # fmt: skip
-    path = f"/api/documents/{CITING}/citations/{items[CITED]['citation_id']}/treatment"
-    assert advocate.post(path, json=treatment).status_code == 200
-    # Proposed by one account: nothing of it is published until another approves it (S4 M9c, D4-7).
-    waiting = approver.get(f"/api/documents/{CITING}/citations/export").json()
-    assert all(c["treatments"] == [] for c in waiting["citations"])
-    approval = {"expected_revision": 3, "action": "approve", "reviewer_role": "Nigerian advocate",
-                "reviewer_qualification": ADVOCATE}  # fmt: skip
-    assert approver.post(path, json=approval).status_code == 200
     exported = approver.get(f"/api/documents/{CITING}/citations/export").json()
     report = citations.publish(store.engine, citations.CitationFile.model_validate(exported))
-    assert report["citations_added"] == 2 and report["treatments_added"] == 1 and report["announced"] == 2
+    assert report["citations_added"] == 2 and report["announced"] == 0
     [cited_by] = related(v1, ACT, kind="cited_by", locator="sec_2")["items"]
     assert cited_by["review"]["reviewed_by"] == "App" and cited_by["cited_pinpoint"] == "s. 2(1)"
-    [overruled_by] = related(v1, CITED, kind="overruled_by")["items"]
-    assert overruled_by["review"]["reviewer_qualification"] == ADVOCATE
-    assert overruled_by["review"]["reviewed_by"] == "App" and overruled_by["citing_pinpoint"] == "[3]"
-    assert "Test Advocate" not in str(overruled_by)  # who proposed it is kept in the workbench, not served
+    [by_judgment] = related(v1, CITED, kind="cited_by")["items"]
+    assert by_judgment["citing_pinpoint"] == "[3]" and by_judgment["review"]["level"] == "structural"
 
 
 def test_a_citations_words_are_served_only_from_their_own_public_text_and_never_name_a_withheld_case(
@@ -417,16 +349,15 @@ def test_a_quote_is_served_only_while_the_very_version_it_was_taken_from_is_publ
     assert "quote" not in stale and "printed" not in stale
 
 
-def test_a_treatment_passage_names_its_version_and_an_older_row_keeps_the_hash_rule(store, v1):
-    """Phase C: a treatment's passage records its version too; a row recorded before 0075 has none and is
+def test_a_citation_names_its_version_and_an_older_row_keeps_the_hash_rule(store, v1):
+    """Phase C: a citation's words record their version; a row recorded before 0075 has none and is
     served by its hash, as before (nothing it served is taken away, nothing new is opened)."""
     case_law(store)
-    publish(store, to_judgment(overruling()))
+    publish(store, to_judgment())
     version = next(v.id for v in store.load().versions if v.source_id == CITING)
     with store.engine.begin() as conn:
-        t = {n: namespace(conn).qualified(conn, "corpus", n) for n in ("citation", "judicial_treatment")}
-        assert conn.scalar(text(f"SELECT source_version_id FROM {t['judicial_treatment']}")) == version
-        assert conn.scalar(text(f"SELECT source_version_id FROM {t['citation']}")) == version
-        conn.execute(text(f"UPDATE {t['citation']} SET source_version_id = NULL"))
+        table = namespace(conn).qualified(conn, "corpus", "citation")
+        assert conn.scalar(text(f"SELECT source_version_id FROM {table}")) == version
+        conn.execute(text(f"UPDATE {table} SET source_version_id = NULL"))
     [older] = related(v1, CITED, kind="cited_by")["items"]
     assert older["quote"] == PARAGRAPH_3

@@ -17,11 +17,10 @@ export type Related = {
   effective_date?: string | null;
   evidence_url: string;
   verified: boolean;
-  // A judgment's reviewed citation or treatment: the citing paragraph and the part it cites.
+  // A judgment's reviewed citation: the citing paragraph and the part it cites.
   assertion_id?: string;
   citing_pinpoint?: string;
   cited_pinpoint?: string;
-  opinion?: string;
   // The reviewed changes to a law's words that this link restates (GRF-11): how many, whether one reaches
   // the whole law, the parts they reach, and whether two give different dates. Absent: the link is
   // between the records as wholes and says nothing of any provision.
@@ -42,11 +41,6 @@ export type History = {
 
 // How the other record relates to this one, in the order a reader asks: what replaced it first.
 export const KINDS: [string, string][] = [
-  ["overruled_by", "Overruled by"],
-  ["doubted_by", "Doubted by"],
-  ["distinguished_by", "Distinguished by"],
-  ["applied_by", "Applied by"],
-  ["followed_by", "Followed by"],
   ["repealed_by", "Repealed by"],
   ["superseded_by", "Replaced by"],
   ["amended_by", "Amended by"],
@@ -64,11 +58,6 @@ export const KINDS: [string, string][] = [
   ["domesticated_by", "Domesticated by"],
   ["implemented_by", "Implemented by"],
   ["ratified_by", "Ratified by"],
-  ["overrules", "Overrules"],
-  ["doubts", "Doubts"],
-  ["distinguishes", "Distinguishes"],
-  ["applies", "Applies"],
-  ["follows", "Follows"],
   ["cross_reference", "See also"],
   ["cites", "Cites"],
   ["cited_by", "Cited by"],
@@ -96,20 +85,12 @@ export function reach(item: Related) {
   return `${n} to ${to}${e.dates_differ ? ", with differing dates recorded" : ""}`;
 }
 
-// Where a judgment's citation or treatment is: its paragraph, the part it cites, and a minority opinion.
+// Where a judgment's citation is: its paragraph and the part it cites.
 export function paragraph(item: Related) {
   if (!item.citing_pinpoint) return "";
   const on = item.cited_pinpoint ? `, on ${item.cited_pinpoint}` : "";
-  const opinion =
-    item.opinion && !["majority", "unknown"].includes(item.opinion)
-      ? ` (${item.opinion} opinion)`
-      : "";
-  return ` · paragraph ${item.citing_pinpoint}${on}${opinion}`;
+  return ` · paragraph ${item.citing_pinpoint}${on}`;
 }
-
-// A judgment named by another's treatment of it is decided: no status is said of it unless one was
-// recorded, where a law named here says whether it is in force.
-const BETWEEN_JUDGMENTS = /^(overrul|doubt|distinguish|appli|follow)/;
 
 function Item({ item }: { item: Related }) {
   return (
@@ -120,7 +101,6 @@ function Item({ item }: { item: Related }) {
         {item.effective_date ? ` · from ${day(item.effective_date)}` : ""}
         {item.kind !== "repealed_by" &&
         item.kind !== "superseded_by" &&
-        !(item.legal_status === "unknown" && BETWEEN_JUDGMENTS.test(item.kind))
           ? ` · ${LEGAL_STATUS[item.legal_status] ?? item.legal_status}`
           : ""}
         {" · "}

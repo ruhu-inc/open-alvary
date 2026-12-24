@@ -808,14 +808,14 @@ BACKWARD = {
     "implemented_by": "implements",
 }
 # Relations a record may state that the catalogue does not publish from it, and why: each is reported,
-# never dropped silently. Judicial treatment is published from a judgment's reviewed citations instead,
-# each with its paragraph and a legally qualified reviewer; appeal history is not published yet.
+# never dropped silently. Judicial treatment is recorded as scoped findings on a reviewed citation
+# instead, by two accounts (operations.treatments); appeal history is not published yet.
 TREATMENT = ("overrules", "overruled_by", "follows", "distinguishes")
 APPEAL = ("appeal_from", "appealed_to", "affirms", "reverses")
 WITHHELD = {
     **{
-        kind: "judicial treatment is published from the judgment's reviewed citations, with the paragraph "
-        "and a doctrinal review (operations.citations), not from its details (EDT-01)"
+        kind: "judicial treatment is recorded as scoped findings on a reviewed citation, by two accounts "
+        "(operations.treatments), not from the judgment's details (EDT-07)"
         for kind in TREATMENT
     },
     **{

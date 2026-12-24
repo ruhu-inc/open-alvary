@@ -69,7 +69,7 @@ def test_a_filter_is_applied_to_the_whole_list_and_the_total_is_of_that_kind(sit
         only = site.get(URL, params={"list": "links", "kind": kind}).json()
         assert only["kind"] == kind and {i["kind"] for i in only["items"]} == {kind}
         assert only["total"] == sum(1 for i in links["items"] if i["kind"] == kind)
-    none = site.get(URL, params={"list": "links", "kind": "overruled_by"}).json()
+    none = site.get(URL, params={"list": "links", "kind": "ratified_by"}).json()
     assert none["items"] == [] and none["total"] == 0 and none["next_cursor"] is None
     made = site.get(URL, params={"list": "links", "kind": "enables"})
     assert made.status_code == 400  # the instruments made under it are the other list

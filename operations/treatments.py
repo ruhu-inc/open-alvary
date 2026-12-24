@@ -8,12 +8,9 @@ judgment at one revision, the forum and matter if it is limited to one, and what
 finding says what happened to the order, and is never a doctrinal treatment. Two findings that disagree
 on one scope are kept as contested, and neither is told as the conclusion.
 
-The old shape (one treatment per citation, migration 0042) is kept for citations with no finding here
-(scope unknown, never read as a holding). Where a citation has any, the old treatment is shown only
-when exactly one live finding says the same thing without loss (``shown_in_v1``); otherwise the
-citation alone is shown. Withdrawing every finding does not bring the old treatment back.
-
-No public route serves the findings themselves yet.
+This is the only place a treatment is recorded and the only form it is served in (owner, 24 December
+2026). The earlier shape, one treatment per citation told as a link between two whole judgments
+(migration 0042), is not written, served or announced any more; its table is left as it was, unread.
 """
 
 import hashlib
@@ -130,27 +127,13 @@ def _stands(t: dict) -> str:
     )
 
 
-def shown_in_v1(t: dict, *, citation: str, treatment: str) -> str:
-    """SQL: whether the old one-treatment row of a citation may be shown. ``citation`` and ``treatment``
-    are the outer query's column references. Yes where the citation has no finding at all (the old
-    observation, scope unknown). Where it has any: only when exactly one is live, and that one is
-    approved, a treatment by the majority, of a proposition that still stands, not limited to a forum or
-    matter, and the same treatment the old row states. Never by order or severity among several."""
-    a = t["treatment_assertion"]
-    return (
-        f"(NOT EXISTS (SELECT 1 FROM {a} x WHERE x.citation_id = {citation}) OR COALESCE((SELECT count(*) = 1"
-        " AND bool_and(a.review_state = 'approved' AND a.family = 'treatment' AND a.opinion = 'majority'"
-        f" AND a.treatment = {treatment} AND a.body ->> 'forum' IS NULL AND a.body ->> 'matter' IS NULL"
-        f" AND {_stands(t)}) {_live(t, citation)}), false))"
-    )
-
-
 def stage(engine, file: AssertionFile) -> dict:
     """Write the file's revisions once each, all or none. A treatment is of a proposition of the very
     judgment its citation cites, approved at the revision named. Afterwards each scope has at most one
     live approved finding: a disagreement is recorded as contested, not as two conclusions."""
     from api.store import check_legacy_authority
-    from changes.record import digest
+    from changes.record import current, digest
+    from operations.citations import _parts, _service, words_of
 
     report = {"added": 0, "unchanged": 0}
     with engine.begin() as conn:
@@ -160,15 +143,30 @@ def stage(engine, file: AssertionFile) -> dict:
         t = _tables(conn)
         a = t["treatment_assertion"]
         conn.execute(text("SELECT pg_advisory_xact_lock(hashtext('open_alvary.treatment_assertion'))"))
+        service, parts = _service(conn), {}
         for item in file.assertions:
-            cited = conn.execute(
+            link = conn.execute(
                 text(
-                    f"SELECT cited_work FROM {t['citation']} WHERE citation_id = :id AND review_state = 'reviewed'"
+                    f"SELECT citing_work, cited_work FROM {t['citation']} WHERE citation_id = :id"
+                    " AND review_state = 'reviewed'"
                 ),
                 {"id": item.citation},
-            ).scalar_one_or_none()
-            if cited is None:
+            ).one_or_none()
+            if link is None:
                 raise Refused(f"{item.id}: its citation is not a reviewed citation")
+            cited = link.cited_work
+            if item.review_state != "withdrawn":
+                kinds = current(conn, {link.citing_work, cited})
+                if any((kinds.get(w) or {}).get("projection", {}).get("document_type") != "judgment"
+                       for w in (link.citing_work, cited)):  # fmt: skip
+                    raise Refused(f"{item.id}: a finding is on a citation between two public judgments")
+                if link.citing_work not in parts:
+                    parts[link.citing_work] = _parts(service, link.citing_work)
+                paragraph = parts[link.citing_work].get(item.locator)
+                if paragraph is None or words_of(item.quote) not in paragraph["words"]:
+                    raise Refused(
+                        f"{item.id}: its passage is not the words of {item.locator} of the citing judgment"
+                    )
             if item.family == "treatment" and item.review_state != "withdrawn":
                 of = conn.execute(
                     text(
@@ -231,27 +229,33 @@ def stage(engine, file: AssertionFile) -> dict:
     return report
 
 
-SHOWN = ("opinion", "proposition", "proposition_revision", "issue", "forum", "forum_jurisdiction", "matter",
-         "assessed_on", "locator", "quote")  # fmt: skip
+SHOWN = ("opinion", "issue", "forum", "forum_jurisdiction", "matter", "assessed_on")
 
 
 def findings(conn, citation_id: str) -> dict:
     """A citation's live findings, in three groups that are never merged: treatments, procedure, and
     what is unresolved. A contested finding, and one whose proposition no longer stands as it was
-    assessed, keeps its scope and passage and loses its conclusion."""
+    assessed, keeps its scope and loses its conclusion. Each names the citing paragraph and, for a
+    treatment, the passage of the cited judgment it is about; a reviewer's reasons, summary and name
+    are not told."""
     t = tables(conn)
-    out = {"citation": citation_id, "treatments": [], "procedure": [], "unresolved": []}
+    out = {"citation_id": citation_id, "treatments": [], "procedure": [], "unresolved": []}
     if t is None:
         return out
     rows = conn.execute(
         text(
             f"SELECT a.assertion_id, a.revision, a.family, a.review_state, a.body, a.family = 'procedure' OR"
-            f" {_stands(t)} AS stands {_live(t, ':c')} ORDER BY a.assertion_id"
+            f" {_stands(t)} AS stands, (SELECT p.body ->> 'locator' FROM {t['proposition']} p WHERE"
+            " p.proposition_id = a.proposition_id AND p.revision = a.proposition_revision) AS cited_locator"
+            f" {_live(t, ':c')} ORDER BY a.assertion_id"
         ),
         {"c": citation_id},
     ).all()
     for row in rows:
-        entry = {"id": row.assertion_id, "revision": row.revision} | {k: row.body.get(k) for k in SHOWN}
+        entry = {"id": row.assertion_id, "revision": row.revision, "citing_locator": row.body["locator"]}
+        entry |= {k: row.body.get(k) for k in SHOWN}
+        if row.family == "treatment":
+            entry["cited_locator"] = row.cited_locator
         if row.review_state == "contested" or not row.stands:
             why = "contested" if row.review_state == "contested" else "unassessed"
             out["unresolved"].append(entry | {"family": row.family, "state": why})

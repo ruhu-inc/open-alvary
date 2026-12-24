@@ -1,5 +1,4 @@
-"""A judgment's citations and how it treats the judgments it cites, reviewed beside its pages and details
-(EDT-01, EDT-02).
+"""A judgment's citations, reviewed beside its pages and details (EDT-01).
 
 Proposals come from the judgment's published paragraphs: ``python -m operations.citations propose --work
 <judgment>`` reads them with the catalogue's citation resolver and prints a proposals file, which a
@@ -9,20 +8,19 @@ text as it now stands. Nothing proposed is published.
 
 An approver confirms or rejects each, stating their role: whether the paragraph cites that work or part is
 a fact anyone can check against the text (a structural review), so no qualification is asked. A confirmed
-citation of another judgment may also have how the paragraph treats it recorded (follows, applies,
-distinguishes, doubts, overrules): a doctrinal review, which states the reviewer's legal qualification for
-the jurisdiction and is refused without one, with the passage that does it, quoted from the paragraph, and
-the opinion it is in. A treatment is never inferred: none recorded, none published. Neither is edited once
-recorded: a confirmed citation or a treatment is withdrawn, and another confirmed or recorded in its place.
+citation is never edited: it is withdrawn, and another confirmed in its place.
 
-The confirmed citations, the withdrawn ones and their treatments export as a citations file for
+How the paragraph treats a judgment it cites is not recorded here: it is a scoped finding on the
+published citation, by two accounts (operations.treatments).
+
+The confirmed citations and the withdrawn ones export as a citations file for
 ``python -m operations.citations publish``.
 """
 
 import re
 import uuid
 from datetime import UTC, datetime
-from typing import Literal, get_args
+from typing import Literal
 
 from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -30,10 +28,6 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from operations.citations import (
     CITATION_ID,
-    COURTS_OWN,
-    NOT_THE_COURTS,
-    OPINIONS,
-    TREATMENTS,
     CitationFile,
     words_of,
 )
@@ -93,9 +87,8 @@ def paragraphs(text: publication.Text) -> dict[str, dict]:
 
 
 def citation_file(items: dict[str, list[dict]], names: dict[str, str], work: str) -> CitationFile:
-    """The confirmed and withdrawn citations of a judgment, with their treatments, as ``python -m
-    operations.citations publish`` reads them: each reviewed by the approver who confirmed it (by name),
-    each treatment by the one who recorded it, with their roles and the treatment's qualification."""
+    """The confirmed and withdrawn citations of a judgment, as ``python -m operations.citations
+    publish`` reads them: each reviewed by the approver who confirmed it (by name), with their role."""
     found = []
     for citation_id, (head, *_) in items.items():
         held, review = head["citation"], head["citation"].get("review")
@@ -116,25 +109,6 @@ def citation_file(items: dict[str, list[dict]], names: dict[str, str], work: str
                 "reviewed_by": names.get(review["reviewed_by"]) or review["reviewed_by"],
                 "reviewer_role": review["reviewer_role"],
                 "reviewed_at": review["reviewed_at"],
-                "treatments": [
-                    {
-                        **{
-                            k: t[k]
-                            for k in ("id", "kind", "opinion", "quote", "reviewer_role", "review_state")
-                        },
-                        "reviewer_qualification": t["reviewer_qualification"],
-                        "reviewed_by": names.get(t["reviewed_by"]) or t["reviewed_by"],
-                        "reviewed_at": t["reviewed_at"],
-                        **(
-                            {"proposed_by": names.get(t["proposed_by"]) or t["proposed_by"]}
-                            if t.get("proposed_by")
-                            else {}
-                        ),
-                    }
-                    for t in held.get("treatments", [])
-                    # A proposal is not a finding: only what a second account approved is published.
-                    if t["review_state"] != "proposed"
-                ],
             }
         )
     return CitationFile.model_validate({"citations": found})
@@ -157,20 +131,6 @@ def _shown(revisions: list[dict]) -> dict:
             for r in revisions
         ],
     }  # fmt: skip
-
-
-# What an opinion's own heading says it is, where it says so in these words.
-HEADED = (("dissent", re.compile(r"\bdissent", re.I)), ("concurrence", re.compile(r"\bconcurr", re.I)))
-
-
-def said_otherwise(heading: str, opinion: str) -> str | None:
-    """The kind of opinion the paragraph's heading names, when the reviewer states another: a paragraph
-    under "DISSENTING JUDGMENT" is not recorded as the majority's. A heading that names neither says
-    nothing, and nothing is guessed from it."""
-    for named, pattern in HEADED:
-        if pattern.search(heading) and opinion != named:
-            return named
-    return None
 
 
 def install(app: FastAPI, store, library, review) -> None:
@@ -215,7 +175,7 @@ def install(app: FastAPI, store, library, review) -> None:
 
     @app.get("/api/documents/{act_id}/citations")
     def citations(request: Request, act_id: str):
-        me = auth.current(request, store)
+        auth.current(request, store)
         act = document(act_id)
         work = review.details_key(act)
         text = text_of(act)
@@ -224,16 +184,11 @@ def install(app: FastAPI, store, library, review) -> None:
         for revisions in items.values():
             held = revisions[0]["citation"]
             people |= {held["review"]["reviewed_by"]} if held.get("review") else set()
-            people |= {t["reviewed_by"] for t in held.get("treatments", [])}
-            people |= {t["proposed_by"] for t in held.get("treatments", []) if t.get("proposed_by")}
         return {
-            "me": me["email"],  # for the screen: who may approve a treatment another account proposed
             "work": work,
             "judgment": is_judgment(text),
             "jurisdiction": act.get("jurisdiction"),
             "paragraphs": [{k: v for k, v in p.items() if k != "words"} for p in paragraphs(text).values()],
-            "treatments": list(get_args(TREATMENTS)),
-            "opinions": list(get_args(OPINIONS)),
             "citations": [_shown(revisions) for revisions in items.values()],
             "names": store.names(people),
         }
@@ -282,7 +237,7 @@ def install(app: FastAPI, store, library, review) -> None:
                 skipped.append({"key": key, "reason": reason})
                 continue
             citation_id = f"cit_{uuid.uuid4()}"
-            citation = proposal.model_dump() | {"review": None, "treatments": []}
+            citation = proposal.model_dump() | {"review": None}
             body_of = {
                 "expected_revision": 0,
                 "comment": f"Proposed from the published text: “{proposal.printed}”",
@@ -295,7 +250,7 @@ def install(app: FastAPI, store, library, review) -> None:
     @app.post("/api/documents/{act_id}/citations")
     def save_citation(request: Request, act_id: str, body: dict = JSON_BODY):
         """A new revision of a proposed citation: confirmed by an approver who states their role, or
-        rejected; or a confirmed one withdrawn, with its treatment."""
+        rejected; or a confirmed one withdrawn."""
         status = body.get("status")
         who = auth.current(request, store, write=True, role=STATUSES.get(status, "approver"))
         if who["operator"].get("agent"):
@@ -315,114 +270,12 @@ def install(app: FastAPI, store, library, review) -> None:
             if not role or len(role) > 300:
                 raise HTTPException(422, "State your role, such as owner or Nigerian advocate")
             citation["review"] = {"reviewer_role": role, "reviewed_by": who["email"], "reviewed_at": _now()}
-        if status == "withdrawn":
-            citation["treatments"] = [
-                t | {"review_state": "withdrawn"} for t in citation.get("treatments", [])
-            ]
         revision = save(now["citation_id"], body, who, act_id, work, citation, status, now["proposed_from"])
         return {"citation_id": now["citation_id"], "revision": revision}
 
-    @app.post("/api/documents/{act_id}/citations/{citation_id}/treatment")
-    def save_treatment(request: Request, act_id: str, citation_id: str, body: dict = JSON_BODY):
-        """How a confirmed citation's paragraph treats the judgment it cites, recorded by a doctrinal review
-        that states the reviewer's legal qualification; or its treatment withdrawn."""
-        who = auth.current(request, store, write=True, role="approver")
-        act = document(act_id)
-        work = review.details_key(act)
-        now = head(work, citation_id)
-        citation = dict(now["citation"])
-        treatments = list(citation.get("treatments", []))
-        live = [t for t in treatments if t["review_state"] == "reviewed"]
-        waiting = [t for t in treatments if t["review_state"] == "proposed"]
-        if now["status"] != "confirmed":
-            raise HTTPException(409, "Only a confirmed citation has its treatment recorded or withdrawn")
-        if body.get("action") == "withdraw":
-            if not live and not waiting:
-                raise HTTPException(409, "This citation has no treatment to withdraw")
-            # A proposal nobody approved was never a treatment: it is dropped, not kept as withdrawn.
-            citation["treatments"] = [
-                t | {"review_state": "withdrawn"} if t in live else t for t in treatments if t not in waiting
-            ]
-        elif body.get("action") == "approve":
-            # A treatment is the finding of two accounts: one proposes it and another, who states a legal
-            # qualification of their own, approves it. Nobody approves their own.
-            if not waiting:
-                raise HTTPException(409, "This citation has no proposed treatment to approve")
-            if waiting[0]["proposed_by"] == who["email"]:
-                raise HTTPException(409, "Another account approves a treatment: not the one that proposed it")
-            qualification = words_of(str(body.get("reviewer_qualification") or ""))
-            role = words_of(str(body.get("reviewer_role") or ""))
-            if not qualification or len(qualification) > 300 or not role or len(role) > 300:
-                raise HTTPException(
-                    422, "State your role and your legal qualification for "
-                    f"{act.get('jurisdiction') or 'this jurisdiction'} (reviewer_role, reviewer_qualification)",
-                )  # fmt: skip
-            paragraph = paragraphs(text_of(act)).get(citation["citing_locator"])
-            if paragraph is None or waiting[0]["quote"] not in paragraph["words"]:
-                raise HTTPException(
-                    409, "The paragraph no longer holds the proposed passage: withdraw the proposal"
-                )
-            citation["treatments"] = [
-                t | {"review_state": "reviewed", "reviewed_by": who["email"], "reviewed_at": _now(),
-                     "reviewer_role": role, "reviewer_qualification": qualification}
-                if t in waiting else t
-                for t in treatments
-            ]  # fmt: skip
-        elif body.get("action") == "record":
-            if citation.get("cited_document_type") != "judgment":
-                raise HTTPException(
-                    422, "Judicial treatment is of a judgment; this citation is of another record"
-                )
-            if live or waiting:
-                raise HTTPException(
-                    409, "This citation has a treatment: withdraw it first, then record another"
-                )
-            if body.get("review_level") != "doctrinal":
-                raise HTTPException(
-                    422, "A treatment is recorded by a doctrinal review (review_level doctrinal)"
-                )
-            qualification = words_of(str(body.get("reviewer_qualification") or ""))
-            if not qualification or len(qualification) > 300:
-                raise HTTPException(
-                    422,
-                    "A treatment is a doctrinal review: state your legal qualification for "
-                    f"{act.get('jurisdiction') or 'this jurisdiction'} (reviewer_qualification)",
-                )
-            role = words_of(str(body.get("reviewer_role") or ""))
-            if not role or len(role) > 300:
-                raise HTTPException(422, "State your role, such as Nigerian advocate")
-            kind, opinion = body.get("kind"), body.get("opinion") or "unknown"
-            if kind not in get_args(TREATMENTS) or opinion not in get_args(OPINIONS):
-                raise HTTPException(422, f"kind must be one of {', '.join(get_args(TREATMENTS))}, and opinion "
-                                         f"one of {', '.join(get_args(OPINIONS))}")  # fmt: skip
-            if kind == "overrules" and opinion != COURTS_OWN:
-                raise HTTPException(422, NOT_THE_COURTS[0].upper() + NOT_THE_COURTS[1:])
-            quote = words_of(str(body.get("quote") or ""))
-            paragraph = paragraphs(text_of(act)).get(citation["citing_locator"])
-            if not quote or len(quote) > 2000 or paragraph is None or quote not in paragraph["words"]:
-                raise HTTPException(422, "Quote the passage that treats it, as the paragraph's own words")
-            if named := said_otherwise(paragraph.get("opinion") or "", opinion):
-                raise HTTPException(
-                    422, f"The text heads this paragraph's opinion as a {named}: record the treatment as "
-                    "from that opinion, or correct the judgment's structure first",
-                )  # fmt: skip
-            citation["treatments"] = [
-                *treatments,
-                {
-                    "id": f"trt_{uuid.uuid4()}", "kind": kind, "opinion": opinion, "quote": quote,
-                    "review_level": "doctrinal", "reviewer_role": role, "reviewer_qualification": qualification,
-                    "reviewed_by": who["email"], "reviewed_at": _now(), "review_state": "proposed",
-                    "proposed_by": who["email"], "proposer_role": role, "proposer_qualification": qualification,
-                },
-            ]  # fmt: skip
-        else:
-            raise HTTPException(422, "action must be record, approve or withdraw")
-        revision = save(citation_id, body, who, act_id, work, citation, "confirmed", now["proposed_from"])
-        return {"citation_id": citation_id, "revision": revision}
-
     @app.get("/api/documents/{act_id}/citations/export")
     def export_citations(request: Request, act_id: str):
-        """The judgment's confirmed and withdrawn citations and their treatments, as a citations file."""
+        """The judgment's confirmed and withdrawn citations, as a citations file."""
         auth.current(request, store)
         work = review.details_key(document(act_id))
         items = histories(store.citation_revisions(work), "citation_id")
@@ -430,8 +283,6 @@ def install(app: FastAPI, store, library, review) -> None:
         for revisions in items.values():
             held = revisions[0]["citation"]
             people |= {held["review"]["reviewed_by"]} if held.get("review") else set()
-            people |= {t["reviewed_by"] for t in held.get("treatments", [])}
-            people |= {t["proposed_by"] for t in held.get("treatments", []) if t.get("proposed_by")}
         try:
             found = citation_file(items, store.names(people), work)
         except ValidationError as error:

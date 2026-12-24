@@ -1,9 +1,9 @@
-"""S4 (M9c, EDT-07 "Legacy test", AR07): scoped findings on one citation, and what an old client sees.
+"""S4 (M9c, EDT-07): scoped findings on one citation, the only form a treatment is recorded and served in.
 
 For the same citation a majority follows P and distinguishes Q, a dissent rejects P and a later court
-reverses only the order. All four are told apart in the scoped findings; the old one-treatment shape
-gives no generic "follows". The same with the input reversed, with P disputed, and after a roll back:
-a withdrawn finding never brings the old treatment back.
+reverses only the order. All four are told apart, through the route and in either input order; the
+record's links show the citation and no treatment. P disputed, a proposition withdrawn and a roll back
+each take a conclusion away and never bring one back.
 """
 
 import pytest
@@ -11,8 +11,8 @@ from pydantic import ValidationError
 from test_citations import CITED, CITING, case_law
 from test_postgres import pg_engine as pg_engine  # noqa: F401
 from test_postgres_citations import (
+    TO_ACT,
     TO_JUDGMENT,
-    overruling,
     publish,
     related,
     to_act,
@@ -35,10 +35,10 @@ FOLLOWS_P, DISTINGUISHES_Q, DISSENT_ON_P, ORDER, RIVAL = (
 )
 
 
-def proposition(pid, issue, decision=CITED, **values):
+def proposition(pid, issue, decision=CITED, locator="para_4", **values):
     return {
         "id": pid, "revision": 1, "decision": decision, "jurisdiction": "ng", "court": "ng-sc",
-        "decided_on": "2019-02-01", "opinion": "majority", "locator": "para_4",
+        "decided_on": "2019-02-01", "opinion": "majority", "locator": locator,
         "quote": "the first issue is resolved against the appellant.", "language": "en", "role": "holding",
         "issue": issue, "statement": f"The court's holding on {issue}.", **PEOPLE, **values,
     }  # fmt: skip
@@ -76,116 +76,112 @@ def told(store):
         return findings(conn, TO_JUDGMENT)
 
 
-def old_client(v1):
-    """What a one-treatment client is given for this pair of judgments, from both sides."""
+def served(v1, work=CITED):
+    answer = v1.get(f"/sources/{work}/treatment-findings")
+    assert answer.status_code == 200, answer.text
+    return answer.json()["items"]
+
+
+def links(v1):
+    """The record's links between this pair of judgments, from both sides: the citation, and nothing else."""
     there = [(i["kind"], i["source_id"]) for i in related(v1, CITED)["items"]]
     here = [(i["kind"], i["source_id"]) for i in related(v1, CITING)["items"] if i["source_id"] == CITED]
-    return sorted(there), sorted(here)
+    return there, here
 
 
 CITATION_ONLY = ([("cited_by", CITING)], [("cites", CITED)])
-WITH_FOLLOWS = ([("cited_by", CITING), ("followed_by", CITING)], [("cites", CITED), ("follows", CITED)])
 
 
 @pytest.fixture
 def cases(store):
-    """Two public judgments, a reviewed citation between them with the old treatment "follows", and
-    two reviewed propositions of the cited judgment."""
+    """Two public judgments, a reviewed citation between them, and reviewed propositions of the cited
+    judgment (and one of another case)."""
     case_law(store)
-    publish(store, to_act(), to_judgment(overruling(kind="follows")))
-    file = {"propositions": [proposition(P, "the first issue"), proposition(Q, "the second issue"),
+    publish(store, to_act(), to_judgment())
+    file = {"propositions": [proposition(P, "the first issue"), proposition(Q, "the second issue", locator="para_3"),
                              proposition(ELSEWHERE, "another case", decision=CITING)]}  # fmt: skip
     precedent.stage(store.engine, precedent.PrecedentFile.model_validate(file))
     return store
 
 
 @pytest.mark.parametrize("reverse", [False, True])
-def test_four_facts_on_one_citation_are_told_apart_and_the_old_client_gets_no_follows(cases, v1, reverse):
-    assert old_client(v1) == WITH_FOLLOWS  # before any finding: the old observation, scope unknown
-    total = related(v1, CITED)["total"]
+def test_four_facts_on_one_citation_are_told_apart(cases, v1, reverse):
+    assert served(v1) == [] and links(v1) == CITATION_ONLY  # nothing recorded: nothing listed
     assert put(cases, *(reversed(FOUR) if reverse else FOUR)) == {"added": 4, "unchanged": 0}
-    out = told(cases)
-    by_id = {t["id"]: t for t in out["treatments"]}
-    assert (by_id[FOLLOWS_P]["opinion"], by_id[FOLLOWS_P]["proposition"], by_id[FOLLOWS_P]["treatment"]) == (
-        "majority", P, "follows",
-    )  # fmt: skip
-    assert (by_id[DISTINGUISHES_Q]["proposition"], by_id[DISTINGUISHES_Q]["treatment"]) == (
-        Q,
+    [item] = served(v1)
+    assert (item["citation_id"], item["kind"], item["source_id"]) == (TO_JUDGMENT, "cited_by", CITING)
+    assert item["title"] == "Adeyemi v. Example Bank"
+    by_id = {t["id"]: t for t in item["treatments"]}
+    assert by_id[FOLLOWS_P] == {
+        "id": FOLLOWS_P, "revision": 1, "opinion": "majority", "issue": "the first issue",
+        "citing_locator": "para_3", "cited_locator": "para_4", "forum": None, "forum_jurisdiction": None,
+        "matter": None, "assessed_on": "2026-06-01", "treatment": "follows", "direction": "positive",
+    }  # fmt: skip
+    assert (by_id[DISTINGUISHES_Q]["cited_locator"], by_id[DISTINGUISHES_Q]["treatment"]) == (
+        "para_3",
         "distinguishes",
     )
     assert (by_id[DISSENT_ON_P]["opinion"], by_id[DISSENT_ON_P]["treatment"]) == ("dissent", "doubts")
-    [procedure] = out["procedure"]
+    [procedure] = item["procedure"]
     assert (procedure["outcome"], procedure["order_scope"]) == ("reversed", "the order for costs only")
-    assert "treatment" not in procedure and out["unresolved"] == []  # an order reversed is no view of the law
-    # The old client: the citation, and no treatment from either side; totals follow.
-    assert old_client(v1) == CITATION_ONLY and related(v1, CITED)["total"] == total - 1
-    assert related(v1, CITED, kind="followed_by")["items"] == []
-    # What was announced is corrected as withdrawn at the next publishing run.
-    publish(cases, to_act(), to_judgment(overruling(kind="follows")))
-    last = treatment_events(cases)[-1]
     assert (
-        last["change_reason"] == "corrected" and last["payload"]["treatment"]["review_state"] == "withdrawn"
-    )
+        "treatment" not in procedure and item["unresolved"] == []
+    )  # an order reversed is no view of the law
+    # Nothing a reviewer wrote for themselves, and nobody's name, is served.
+    said = str(item)
+    for private in ("The paragraph says so in terms.", "The court's holding on", "Test Reviewer", "Test Advocate",
+                    "That decision is overruled."):  # fmt: skip
+        assert private not in said
+    # The same citation from the citing judgment's side; the links themselves carry no treatment.
+    [mine] = served(v1, CITING)
+    assert (mine["kind"], mine["source_id"]) == ("cites", CITED) and len(mine["treatments"]) == 3
+    assert links(v1) == CITATION_ONLY and treatment_events(cases) == []  # and none is announced
 
-    # P is disputed: its finding keeps its scope and passage and loses its conclusion.
+    # P is disputed: its finding keeps its scope and loses its conclusion.
     put(cases, finding(FOLLOWS_P, revision=2, review_state="contested"))
-    out = told(cases)
-    [disputed] = out["unresolved"]
-    assert (disputed["id"], disputed["state"], disputed["proposition"]) == (FOLLOWS_P, "contested", P)
-    assert "treatment" not in disputed and FOLLOWS_P not in {t["id"] for t in out["treatments"]}
-    assert old_client(v1) == CITATION_ONLY
-    # Roll back: every finding withdrawn. The old conclusion does not come back.
+    [item] = served(v1)
+    [disputed] = item["unresolved"]
+    assert (disputed["id"], disputed["state"], disputed["cited_locator"]) == (
+        FOLLOWS_P,
+        "contested",
+        "para_4",
+    )
+    assert "treatment" not in disputed and FOLLOWS_P not in {t["id"] for t in item["treatments"]}
+    # Roll back: every finding withdrawn. Nothing is listed, and nothing else takes its place.
     put(cases, finding(FOLLOWS_P, revision=3, review_state="withdrawn"),
         *(f | {"revision": 2, "review_state": "withdrawn"} for f in FOUR[1:]))  # fmt: skip
-    assert told(cases) == {"citation": TO_JUDGMENT, "treatments": [], "procedure": [], "unresolved": []}
-    assert old_client(v1) == CITATION_ONLY
+    assert served(v1) == [] and links(v1) == CITATION_ONLY
 
 
-def test_the_old_shape_shows_a_treatment_only_for_one_finding_that_says_it_without_loss(cases, v1):
+def test_a_finding_whose_proposition_no_longer_stands_loses_its_conclusion(cases, v1):
     put(cases, finding(FOLLOWS_P))
-    assert old_client(v1) == WITH_FOLLOWS  # one live finding, the majority's, the same treatment
-    # Limited to one forum: the old shape cannot say so.
-    put(cases, finding(FOLLOWS_P, revision=2, review_state="withdrawn"),
-        finding(RIVAL, forum="ng-fhc", forum_jurisdiction="ng"))  # fmt: skip
-    assert old_client(v1) == CITATION_ONLY
-    put(cases, finding(RIVAL, revision=2, forum="ng-fhc", forum_jurisdiction="ng", review_state="withdrawn"))
-    # Two findings that each say "follows", of two propositions: the old shape cannot say of which.
-    put(cases, finding(FOLLOWS_P, revision=3), finding(DISTINGUISHES_Q, Q, issue="the second issue"))
-    assert len(told(cases)["treatments"]) == 2 and old_client(v1) == CITATION_ONLY
-
-
-@pytest.mark.parametrize(
-    "one,why",
-    [
-        (finding(FOLLOWS_P, treatment="distinguishes"), "another treatment than the old row"),
-        (finding(FOLLOWS_P, opinion="dissent"), "a minority opinion"),
-        (finding(FOLLOWS_P, matter="criminal"), "limited to a matter"),
-        (finding(FOLLOWS_P, review_state="contested"), "disputed"),
-        (order(), "procedure only"),
-    ],
-)
-def test_one_finding_that_the_old_shape_cannot_say_leaves_the_citation_alone(cases, v1, one, why):
-    put(cases, one)
-    assert old_client(v1) == CITATION_ONLY, why
-
-
-def test_a_finding_whose_proposition_no_longer_stands_loses_its_conclusion_everywhere(cases, v1):
-    put(cases, finding(FOLLOWS_P))
-    assert old_client(v1) == WITH_FOLLOWS
+    assert [t["id"] for t in served(v1)[0]["treatments"]] == [FOLLOWS_P]
     gone = proposition(P, "the first issue", revision=2, review_state="withdrawn")
     precedent.stage(cases.engine, precedent.PrecedentFile.model_validate({"propositions": [gone]}))
-    out = told(cases)
-    assert out["treatments"] == [] and [(u["id"], u["state"]) for u in out["unresolved"]] == [
+    [item] = served(v1)
+    assert item["treatments"] == [] and [(u["id"], u["state"]) for u in item["unresolved"]] == [
         (FOLLOWS_P, "unassessed")
     ]
-    assert old_client(v1) == CITATION_ONLY
     # Approved again as a new revision: the finding still names the old one, and stays unassessed
     # until a fresh finding is made.
     again = proposition(P, "the first issue", revision=3)
     precedent.stage(cases.engine, precedent.PrecedentFile.model_validate({"propositions": [again]}))
-    assert told(cases)["treatments"] == [] and old_client(v1) == CITATION_ONLY
+    assert served(v1)[0]["treatments"] == []
     put(cases, finding(FOLLOWS_P, revision=2, proposition_revision=3))
-    assert [t["id"] for t in told(cases)["treatments"]] == [FOLLOWS_P] and old_client(v1) == WITH_FOLLOWS
+    assert [t["id"] for t in served(v1)[0]["treatments"]] == [FOLLOWS_P]
+
+
+def test_findings_are_served_only_between_public_judgments_and_on_a_reviewed_citation(cases, v1):
+    put(cases, finding(FOLLOWS_P, forum="ng-fhc", forum_jurisdiction="ng", matter="criminal"))
+    [only] = served(v1)[0]["treatments"]
+    assert (only["forum"], only["forum_jurisdiction"], only["matter"]) == ("ng-fhc", "ng", "criminal")
+    assert v1.get("/sources/no-such-record/treatment-findings").status_code == 404
+    # The citation withdrawn: its findings are served nowhere.
+    publish(cases, to_act(), to_judgment(review_state="withdrawn"))
+    assert served(v1) == [] and served(v1, CITING) == []
+    # And none is recorded on it.
+    with pytest.raises(Refused, match="not a reviewed citation"):
+        put(cases, finding(RIVAL, treatment="distinguishes", forum="ng-ca", forum_jurisdiction="ng"))
 
 
 def test_what_is_refused(cases):
@@ -205,12 +201,20 @@ def test_what_is_refused(cases):
         AssertionFile.model_validate({"assertions": [order(treatment="overrules")]})
     with pytest.raises(Refused, match="not a reviewed citation"):
         put(cases, finding(FOLLOWS_P, citation=TO_JUDGMENT[:-1] + "9"))
+    # A citation of an Act: a finding is between two judgments.
+    with pytest.raises(Refused, match="between two public judgments"):
+        put(cases, finding(FOLLOWS_P, citation=TO_ACT, locator="para_2", quote="the Act applies"))
+    # The passage is the citing paragraph's own words.
+    with pytest.raises(Refused, match="not the words of para_3"):
+        put(cases, finding(FOLLOWS_P, quote="Words never written."))
+    with pytest.raises(Refused, match="not the words of para_9"):
+        put(cases, finding(FOLLOWS_P, locator="para_9"))
     # A proposition of another case, however alike its name: no attribution to this judgment.
     with pytest.raises(Refused, match="not a proposition of the judgment this citation cites"):
         put(cases, finding(FOLLOWS_P, ELSEWHERE))
     with pytest.raises(Refused, match="revision 7 of its proposition is not approved"):
         put(cases, finding(FOLLOWS_P, proposition_revision=7))
-    gone = proposition(Q, "the second issue", revision=2, review_state="withdrawn")
+    gone = proposition(Q, "the second issue", locator="para_3", revision=2, review_state="withdrawn")
     precedent.stage(cases.engine, precedent.PrecedentFile.model_validate({"propositions": [gone]}))
     with pytest.raises(Refused, match="revision 2 of its proposition is not approved"):
         put(cases, finding(DISTINGUISHES_Q, Q, proposition_revision=2))

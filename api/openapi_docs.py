@@ -259,21 +259,42 @@ OPERATIONS: dict[str, dict] = {
         "or ratifies, and the laws that do so for it; the records it cites and that cite it; the "
         "instruments made under it; and, when it has been repealed or replaced, the record in force in its "
         "place now. For case law, each judgment paragraph that cites a provision or another judgment, with "
-        "the part it cites, and how a judgment follows, applies, distinguishes, doubts or overrules another, "
-        "or was so treated, once a legally qualified reviewer has recorded it; no treatment listed means "
-        "none is recorded, never that the judgment is good law. Links one step away only (depth 1), between "
+        "the part it cites. How one judgment treats another is not a link between two whole cases: it is "
+        "served as findings on a citation (`/sources/{source_id}/treatment-findings`), and a citation alone "
+        "never says the cited judgment is good law. Links one step away only (depth 1), between "
         "public records that a reviewer has checked against the official text.",
         "parameters": {
             "source_id": "The record's ID.",
-            "kind": "Only links of this kind, such as `repealed_by`, `transposed_by`, `enables`, `cited_by` "
-            "or `overruled_by`.",
-            "locator": "Only the judgment citations and treatments of this part of the record, or of a part "
+            "kind": "Only links of this kind, such as `repealed_by`, `transposed_by`, `enables` or "
+            "`cited_by`.",
+            "locator": "Only the judgment citations of this part of the record, or of a part "
             "within it: a provision's locator, such as `sec_2__subsec_1`, for the judgment paragraphs that "
             "cite it (with `kind=cited_by`), or a judgment paragraph's, such as `para_12`, for what it cites. "
             "Links between whole records are left out.",
             "limit": "Links per page, 1 to 100. The default is 25.",
             "cursor": "The `next_cursor` of the previous page, to continue it within 15 minutes, with the same "
             "`kind`, `locator` and `limit` and the same credential. It is not a position you can keep.",
+        },
+        "errors": MISSING | WITHDRAWN | BAD | STALE_LIST,
+    },
+    "/sources/{source_id}/treatment-findings": {
+        "operationId": "get_treatment_findings",
+        "tag": "Catalogue",
+        "summary": "Get how judgments treat one another",
+        "description": "For a judgment, each reviewed citation between it and another public judgment that "
+        "has findings recorded, a page at a time. A finding is narrow on purpose: which opinion (majority, "
+        "concurrence, dissent), in which paragraph, treats which passage of the cited judgment, on which "
+        "issue, and how (follows, applies, distinguishes, doubts or overrules). What a later court did to "
+        "the order is listed apart as procedure, and is not a view of the law. A finding reviewers disagree "
+        "on, or whose basis changed, is listed as unresolved without a conclusion. Each finding was "
+        "proposed by one reviewer and approved by another with a stated legal qualification. Nothing here "
+        "says a judgment is good law or bad law as a whole, and a citation that is not listed has no "
+        "finding recorded, which is not a finding that none applies.",
+        "parameters": {
+            "source_id": "The judgment's ID.",
+            "limit": "Citations read per page, 1 to 100. The default is 25. A page lists those with findings.",
+            "cursor": "The `next_cursor` of the previous page, to continue it within 15 minutes, with the same "
+            "`limit` and the same credential.",
         },
         "errors": MISSING | WITHDRAWN | BAD | STALE_LIST,
     },
@@ -699,8 +720,8 @@ SCHEMAS: dict[str, dict] = {
                 "other field), `text_version_published`, `legal_effect_recorded` (a checked link with another public "
                 "record that changes what law applies: a repeal, amendment, supersession, commencement, "
                 "transposition, domestication or ratification; or a reviewed event on its provisions), "
-                "`treatment_recorded` (a reviewed judicial treatment: how a judgment's paragraph follows, "
-                "applies, distinguishes, doubts or overrules another judgment), "
+                "`treatment_recorded` (closed: no new change of this type is made, and each earlier one is "
+                "corrected once as withdrawn), "
                 "`withdrawal` (a record or text), `coverage_changed` (a jurisdiction's coverage), "
                 "`membership_recorded` (a reviewed membership of the African Union or a regional body "
                 "recorded, ended or corrected) or `suspension_recorded` (a reviewed suspension of a member from "
@@ -830,7 +851,8 @@ SCHEMAS: dict[str, dict] = {
             },
             "treatment": {
                 "type": ["object", "null"],
-                "description": "For a judicial treatment: {id, kind, assertion, of or by, citing_locator, "
+                "description": "Closed: only on a `treatment_recorded` change made before treatments became "
+                "findings on a citation, and on the correction that withdraws it. {id, kind, assertion, of or by, citing_locator, "
                 "citing_pinpoint, cited_locator, cited_pinpoint, opinion, review_level, evidence_url}. `kind` is "
                 "`follows`, `applies`, `distinguishes`, `doubts` or `overrules`; `assertion` is "
                 "`direct_treatment`, a reviewer's reading of the treating paragraph, never an inferred risk. The "
@@ -1539,13 +1561,11 @@ FIELDS: dict[str, dict[str, str]] = {
         "current": "When it has been repealed or replaced: the record in force in its place now, at the "
         "end of its line of repeals (up to three steps). Absent when nothing in the catalogue repealed it.",
         "total": "Links matching, across all pages.",
-        "items": "This page's links, from the record's side, in this order: a judgment is `overruled_by`, "
-        "`doubted_by`, `distinguished_by`, `applied_by` or `followed_by` a later judgment; it is "
+        "items": "This page's links, from the record's side, in this order: it is "
         "`repealed_by`, `superseded_by`, `amended_by` or `commenced_by` a later record; it is `made_under` a "
         "parent law, or `transposes`, `domesticates`, `implements` or `ratifies` a treaty or directive; it "
         "`repeals`, `supersedes`, `amends` or `commences` another record; a treaty or directive is "
-        "`transposed_by`, `domesticated_by`, `implemented_by` or `ratified_by` a law; a judgment "
-        "`overrules`, `doubts`, `distinguishes`, `applies` or `follows` another; a `cross_reference`; it "
+        "`transposed_by`, `domesticated_by`, `implemented_by` or `ratified_by` a law; a `cross_reference`; it "
         "`cites` or is `cited_by` another record; it `enables` an instrument made under it. Then by ID, and "
         "a judgment's citations in the order of its paragraphs.",
         "next_cursor": "Pass it as `cursor` for the next page; absent on the last.",
@@ -1555,12 +1575,10 @@ FIELDS: dict[str, dict[str, str]] = {
         "`repealed_by`, `amends`, `amended_by`, `supersedes`, `superseded_by`, `commences`, `commenced_by`, "
         "`made_under`, `enables`, `transposes`, `transposed_by`, `domesticates`, `domesticated_by`, "
         "`implements`, `implemented_by`, `ratifies`, `ratified_by`, `cites`, `cited_by` or "
-        "`cross_reference`; for judgments, `follows`, `applies`, `distinguishes`, `doubts` or `overrules` "
-        "and `followed_by`, `applied_by`, `distinguished_by`, `doubted_by` or `overruled_by`. A kind and its "
+        "`cross_reference`. A kind and its "
         "`_by` form are the same link seen from each end. `cites` says only that one record refers to the "
-        "other, never that it agrees with it or changes it. A treatment is a reviewer's reading of one "
-        "paragraph, in the opinion it is in; it is never inferred from a citation, and overruling is not "
-        "repeal.",
+        "other, never that it agrees with it or changes it. How one judgment treats another is not a kind "
+        "of link: see `/sources/{source_id}/treatment-findings`.",
         "source_id": "The other record's ID.",
         "title": "The other record's title.",
         "citation": "How the other record is cited.",
@@ -1569,9 +1587,9 @@ FIELDS: dict[str, dict[str, str]] = {
         "effective_date": "When the link took effect, such as the date of a repeal or commencement, when "
         "known.",
         "evidence_url": "The official text that makes the link (the repealing, amending, commencing or "
-        "transposing law, for example; for a judgment's citation or treatment, the citing judgment).",
+        "transposing law, for example; for a judgment's citation, the citing judgment).",
         "verified": "Whether a reviewer checked the link against that text.",
-        "assertion_id": "For a judgment's citation or treatment: its ID. Absent on a link between whole records.",
+        "assertion_id": "For a judgment's citation: its ID. Absent on a link between whole records.",
         "citing_locator": "The citing judgment's paragraph, by locator, such as `para_12` or `op_2__para_4`.",
         "citing_pinpoint": "That paragraph as it is cited, such as `[12]` or `op. 2 [4]`.",
         "cited_locator": "The part of the cited record the paragraph cites, by locator, such as "
@@ -1580,21 +1598,79 @@ FIELDS: dict[str, dict[str, str]] = {
         "cited_pinpoint": "That part as it is cited, such as `s. 2(1)` or `[4]`.",
         "printed": "The citation as the paragraph writes it. Present only while the citing judgment's text is "
         "public.",
-        "quote": "The paragraph's words (or, for a long paragraph, the sentences around the citation); for a "
-        "treatment, the passage that treats the other judgment. Present only while the citing judgment's text "
-        "is public.",
-        "opinion": "For a treatment: the opinion its paragraph is in, as the reviewer recorded it: `majority`, "
-        "`concurrence`, `dissent`, `plurality`, `order` or `unknown`. A dissent's words are not the court's "
-        "holding.",
+        "quote": "The paragraph's words (or, for a long paragraph, the sentences around the citation). "
+        "Present only while the citing judgment's text is public.",
         "review": "Who checked it against the paragraph, at what level and when.",
     },
+    "SourceFindings": {
+        "source_id": "The judgment's ID.",
+        "items": "This page's citations that have findings, in the order of the record's history.",
+        "next_cursor": "Pass it as `cursor` for the next page; absent on the last.",
+    },
+    "CitationFindings": {
+        "citation_id": "The reviewed citation the findings are on: the `assertion_id` of that link in the "
+        "record's history.",
+        "kind": "`cites` when this judgment is the citing one, `cited_by` when it is the one cited.",
+        "source_id": "The other judgment's ID.",
+        "title": "The other judgment's title.",
+        "citation": "How the other judgment is cited.",
+        "treatments": "How an opinion of the citing judgment treats one passage of the cited one. Several may "
+        "stand side by side: they are separate facts.",
+        "procedure": "What a later court did to the order. Not a view of the law.",
+        "unresolved": "Findings without a conclusion: contested between reviewers, or not assessed again "
+        "after what they rested on changed.",
+    },
+    "TreatmentFinding": {
+        "id": "The finding's ID. It keeps it across revisions.",
+        "revision": "Which revision of the finding this is. A correction is a new revision.",
+        "opinion": "The opinion of the citing judgment the paragraph is in: `majority`, `concurrence`, "
+        "`dissent`, `plurality`, `order` or `unknown`. A dissent's words are not the court's holding.",
+        "issue": "The issue the finding is about, as the reviewers named it.",
+        "citing_locator": "The citing judgment's paragraph, by locator, such as `para_12`.",
+        "forum": "The court the finding is limited to, when it is limited to one.",
+        "forum_jurisdiction": "That court's jurisdiction.",
+        "matter": "The subject matter the finding is limited to, when it is limited to one.",
+        "assessed_on": "The day the finding was assessed. Nothing later is taken into account.",
+        "cited_locator": "The passage of the cited judgment the treatment is about, by locator.",
+        "treatment": "`follows`, `applies`, `distinguishes`, `doubts` or `overrules`. It is of that passage "
+        "on that issue, not of the case as a whole. An overruling is recorded only from the majority.",
+        "direction": "`positive`, `negative` or `neutral` towards that passage.",
+    },
+    "ProcedureFinding": {
+        "id": "The finding's ID. It keeps it across revisions.",
+        "revision": "Which revision of the finding this is. A correction is a new revision.",
+        "opinion": "The opinion of the citing judgment the paragraph is in: `majority`, `concurrence`, "
+        "`dissent`, `plurality`, `order` or `unknown`. A dissent's words are not the court's holding.",
+        "issue": "The issue the finding is about, as the reviewers named it.",
+        "citing_locator": "The citing judgment's paragraph, by locator, such as `para_12`.",
+        "forum": "The court the finding is limited to, when it is limited to one.",
+        "forum_jurisdiction": "That court's jurisdiction.",
+        "matter": "The subject matter the finding is limited to, when it is limited to one.",
+        "assessed_on": "The day the finding was assessed. Nothing later is taken into account.",
+        "outcome": "What was done to the order: `affirmed`, `reversed`, `varied`, `remitted` or `dismissed`.",
+        "order_scope": "How much of the order that reaches, in the reviewers' words.",
+    },
+    "UnresolvedFinding": {
+        "id": "The finding's ID. It keeps it across revisions.",
+        "revision": "Which revision of the finding this is. A correction is a new revision.",
+        "opinion": "The opinion of the citing judgment the paragraph is in: `majority`, `concurrence`, "
+        "`dissent`, `plurality`, `order` or `unknown`. A dissent's words are not the court's holding.",
+        "issue": "The issue the finding is about, as the reviewers named it.",
+        "citing_locator": "The citing judgment's paragraph, by locator, such as `para_12`.",
+        "forum": "The court the finding is limited to, when it is limited to one.",
+        "forum_jurisdiction": "That court's jurisdiction.",
+        "matter": "The subject matter the finding is limited to, when it is limited to one.",
+        "assessed_on": "The day the finding was assessed. Nothing later is taken into account.",
+        "family": "`treatment` or `procedure`.",
+        "state": "`contested`: reviewers disagree, and neither view is told. `unassessed`: what the finding "
+        "rested on changed, and it has not been assessed again.",
+        "cited_locator": "For a treatment, the passage of the cited judgment it is about.",
+    },
     "AssertionReview": {
-        "level": "`structural` for a citation (the paragraph cites that record or part), `doctrinal` for a "
-        "treatment (how the paragraph treats the other judgment).",
+        "level": "`structural`: the paragraph cites that record or part, which anyone can check against the "
+        "text.",
         "reviewed_by": "The reviewer.",
         "reviewer_role": "The reviewer's role, such as `owner` or `Nigerian advocate`.",
-        "reviewer_qualification": "For a treatment: the reviewer's legal qualification for the jurisdiction, "
-        "which a treatment is never recorded without.",
         "reviewed_at": "When it was reviewed.",
     },
     "CurrentSource": {

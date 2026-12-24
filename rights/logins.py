@@ -264,9 +264,7 @@ JOBS = Login(
     {
         "base": _reading(CATALOGUE_TABLES),
         "changes": {**LOG_WRITES, **INDEX_WRITES},
-        # The change log announces a treatment only where a citation's scoped findings allow the old
-        # shape (operations.treatments.shown_in_v1): it reads the findings and their propositions.
-        "corpus": _reading((*RECORDED_FACTS, "proposition", "treatment_assertion")),
+        "corpus": _reading(RECORDED_FACTS),
         "accounts": {
             "access_request": READ,
             "actor": READ,
@@ -349,7 +347,7 @@ PUBLISH = Login(
         "base": dict.fromkeys(CATALOGUE_TABLES, WRITE),
         "changes": {**LOG_WRITES, **INDEX_WRITES},
         # privacy_hold: records an operator held back before they were public (changes.admin), never published.
-        # Reviewed legal events, currentness profiles, citations and treatments are published by this login
+        # Reviewed legal events, currentness profiles and citations are published by this login
         # too (operations.events, operations.citations): added, and only ever withdrawn, never deleted.
         "corpus": {
             **_reading(RECORDED_FACTS),
@@ -363,6 +361,8 @@ PUBLISH = Login(
             # reviewed, or of a work now held, is deleted.
             "legal_change": "SELECT, INSERT, UPDATE, DELETE",
             "citation": "SELECT, INSERT, UPDATE (review_state)",
+            # The one-treatment table of migration 0042: nothing reads or writes it now (a treatment is a
+            # scoped finding, operations.treatments). The grant stays as provisioned until the table goes.
             "judicial_treatment": "SELECT, INSERT, UPDATE (review_state)",
             # Added, never changed: a correction is another revision (operations.dated_reviews,
             # operations.coverage, operations.precedent). Only what is in use is rewritten.

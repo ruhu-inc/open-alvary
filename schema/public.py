@@ -562,19 +562,9 @@ class TextDetails(VersionGate):
 LEGAL_STATUS = Literal["unknown", "current", "historical", "repealed", "superseded"]
 # How another source relates to this one, from this one's side: it "repeals" an earlier law, it is
 # "repealed_by" a later one, it is "made_under" its parent law, which "enables" it; a national law
-# "transposes" a directive, which is "transposed_by" it; a judgment "overrules" another, which is
-# "overruled_by" it (a reviewed treatment, never inferred from a citation).
+# "transposes" a directive, which is "transposed_by" it. How one judgment treats another is not a
+# kind of link between two records: it is a scoped finding on a citation (SourceFindings).
 RelationKind = Literal[
-    "overruled_by",
-    "doubted_by",
-    "distinguished_by",
-    "applied_by",
-    "followed_by",
-    "overrules",
-    "doubts",
-    "distinguishes",
-    "applies",
-    "follows",
     "repeals",
     "repealed_by",
     "amends",
@@ -600,14 +590,12 @@ RelationKind = Literal[
 
 
 class AssertionReview(WireModel):
-    """Who confirmed a judgment's citation, or recorded its treatment, at what level, in what role and when:
-    a citation's review is structural (the paragraph cites it), a treatment's doctrinal, which states the
-    reviewer's legal qualification (EDT-01)."""
+    """Who confirmed a judgment's citation, in what role and when: a structural review (the paragraph
+    cites that record or part), which anyone can check against the text (EDT-01)."""
 
-    level: Literal["structural", "doctrinal"]
+    level: Literal["structural"]
     reviewed_by: Nonempty
     reviewer_role: Nonempty
-    reviewer_qualification: str | None = Field(**OMIT)
     reviewed_at: AwareDatetime
 
 
@@ -621,10 +609,10 @@ class RelatedSource(WireModel):
     effective_date: date | None = None
     evidence_url: HttpUrl
     verified: bool
-    # A judgment's reviewed citation or treatment (EDT-01, DAT-06), absent on a link between records: the
+    # A judgment's reviewed citation (EDT-01, DAT-06), absent on a link between records: the
     # assertion; the citing paragraph and the part cited (none: the work as a whole); the citation as the
-    # paragraph writes it and the paragraph's words (or a treatment's passage), only while the citing
-    # judgment's text is public; the opinion a treatment is in; and the review.
+    # paragraph writes it and the paragraph's words, only while the citing judgment's text is public;
+    # and the review.
     assertion_id: str | None = Field(**OMIT)
     citing_locator: str | None = Field(**OMIT)
     citing_pinpoint: str | None = Field(**OMIT)
@@ -632,9 +620,6 @@ class RelatedSource(WireModel):
     cited_pinpoint: str | None = Field(**OMIT)
     printed: str | None = Field(**OMIT)
     quote: str | None = Field(**OMIT)
-    opinion: Literal["majority", "concurrence", "dissent", "plurality", "order", "unknown"] | None = Field(
-        **OMIT
-    )
     review: AssertionReview | None = Field(**OMIT)
 
 
@@ -650,6 +635,70 @@ class SourceRelationships(WireModel):
     current: CurrentSource | None = None
     total: int = Field(ge=0)
     items: tuple[RelatedSource, ...]
+    next_cursor: str | None = None
+
+
+OPINION = Literal["majority", "concurrence", "dissent", "plurality", "order", "unknown"]
+
+
+class Finding(WireModel):
+    """One reviewed finding on a citation between two judgments (EDT-07), approved by a second account:
+    which opinion of the citing judgment, in which paragraph, on which issue, limited to which forum or
+    matter if any, and as assessed on which day."""
+
+    id: str
+    revision: int = Field(ge=1)
+    opinion: OPINION
+    issue: Nonempty
+    citing_locator: Nonempty
+    forum: str | None = None
+    forum_jurisdiction: str | None = None
+    matter: str | None = None
+    assessed_on: date
+
+
+class TreatmentFinding(Finding):
+    """How that opinion treats one passage of the cited judgment. Not a statement about the whole case."""
+
+    cited_locator: Nonempty
+    treatment: Literal["follows", "applies", "distinguishes", "doubts", "overrules"]
+    direction: Literal["positive", "negative", "neutral"]
+
+
+class ProcedureFinding(Finding):
+    """What a later court did to the order, and to how much of it. Not a view of the law."""
+
+    outcome: Literal["affirmed", "reversed", "varied", "remitted", "dismissed"]
+    order_scope: Nonempty
+
+
+class UnresolvedFinding(Finding):
+    """A finding without its conclusion: reviewers disagree (contested), or what it rested on changed
+    and it has not been assessed again (unassessed)."""
+
+    family: Literal["treatment", "procedure"]
+    state: Literal["contested", "unassessed"]
+    cited_locator: str | None = None
+
+
+class CitationFindings(WireModel):
+    """One reviewed citation between this judgment and another public one, and the findings on it. The
+    three groups are separate facts and are never merged into one verdict; empty groups mean nothing is
+    recorded, never that the cited judgment is good law."""
+
+    citation_id: str
+    kind: Literal["cites", "cited_by"]
+    source_id: ID
+    title: Nonempty
+    citation: Nonempty
+    treatments: tuple[TreatmentFinding, ...]
+    procedure: tuple[ProcedureFinding, ...]
+    unresolved: tuple[UnresolvedFinding, ...]
+
+
+class SourceFindings(WireModel):
+    source_id: ID
+    items: tuple[CitationFindings, ...]
     next_cursor: str | None = None
 
 

@@ -1,11 +1,11 @@
-"""S4 (M9d-1) on PostgreSQL: a judgment's reviewed citations and treatments continue by the same sealed
+"""S4 (M9d-1) on PostgreSQL: a judgment's reviewed citations continue by the same sealed
 position as links between whole records (API-T9), and a withdrawn citation between pages means start
 again."""
 
 import pytest
 from test_citations import ACT, CITED, CITING, case_law
 from test_postgres import pg_engine as pg_engine  # noqa: F401
-from test_postgres_citations import TO_ACT, TO_JUDGMENT, overruling, publish, related, to_act, to_judgment
+from test_postgres_citations import TO_ACT, TO_JUDGMENT, publish, related, to_act, to_judgment
 from test_postgres_citations import store as store  # noqa: F401
 from test_postgres_citations import v1 as v1  # noqa: F401
 
@@ -18,9 +18,9 @@ def get(v1, work, **params):
 
 def test_a_judgments_citations_come_once_each_and_a_withdrawn_one_means_start_again(store, v1):
     case_law(store)
-    publish(store, to_act(), to_judgment(overruling()))
+    publish(store, to_act(), to_judgment())
     whole = related(v1, CITING, limit=100)
-    assert whole["total"] == len(whole["items"]) >= 3 and not whole.get("next_cursor")
+    assert whole["total"] == len(whole["items"]) >= 2 and not whole.get("next_cursor")
     # One at a time: the same links in the same order, none twice.
     seen, cursor, pages = [], None, 0
     while True:
