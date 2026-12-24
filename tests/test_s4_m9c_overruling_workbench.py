@@ -27,3 +27,17 @@ def test_an_overruling_is_recorded_only_from_the_majority_opinion(world, propose
     refused = treat("overrules", opinion)
     assert refused.status_code == 422 and "majority opinion" in refused.json()["message"], refused.text
     assert treat("doubts", opinion).status_code == 200  # what that opinion does say is recorded as it is
+
+
+def test_a_paragraph_under_a_dissenting_heading_is_not_recorded_as_another_opinion():
+    from workbench.citations import said_otherwise
+
+    assert said_otherwise("DISSENTING JUDGMENT DELIVERED BY JANE ROE, JSC", "majority") == "dissent"
+    assert said_otherwise("Dissent of Roe JSC", "unknown") == "dissent"
+    assert said_otherwise("DISSENTING JUDGMENT", "dissent") is None
+    assert said_otherwise("CONCURRING JUDGMENT OF ROE, JSC", "majority") == "concurrence"
+    assert said_otherwise("Concurrence", "concurrence") is None
+    # A heading that names neither says nothing: the reviewer's own reading stands.
+    for heading in ("LEAD JUDGMENT DELIVERED BY JOHN DOE, JSC", "", "JUDGMENT"):
+        for opinion in ("majority", "dissent", "concurrence", "plurality", "unknown"):
+            assert said_otherwise(heading, opinion) is None

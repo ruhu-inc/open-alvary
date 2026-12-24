@@ -159,6 +159,20 @@ def _shown(revisions: list[dict]) -> dict:
     }  # fmt: skip
 
 
+# What an opinion's own heading says it is, where it says so in these words.
+HEADED = (("dissent", re.compile(r"\bdissent", re.I)), ("concurrence", re.compile(r"\bconcurr", re.I)))
+
+
+def said_otherwise(heading: str, opinion: str) -> str | None:
+    """The kind of opinion the paragraph's heading names, when the reviewer states another: a paragraph
+    under "DISSENTING JUDGMENT" is not recorded as the majority's. A heading that names neither says
+    nothing, and nothing is guessed from it."""
+    for named, pattern in HEADED:
+        if pattern.search(heading) and opinion != named:
+            return named
+    return None
+
+
 def install(app: FastAPI, store, library, review) -> None:
     """A judgment's citations and their treatment, beside its pages and details."""
 
@@ -387,6 +401,11 @@ def install(app: FastAPI, store, library, review) -> None:
             paragraph = paragraphs(text_of(act)).get(citation["citing_locator"])
             if not quote or len(quote) > 2000 or paragraph is None or quote not in paragraph["words"]:
                 raise HTTPException(422, "Quote the passage that treats it, as the paragraph's own words")
+            if named := said_otherwise(paragraph.get("opinion") or "", opinion):
+                raise HTTPException(
+                    422, f"The text heads this paragraph's opinion as a {named}: record the treatment as "
+                    "from that opinion, or correct the judgment's structure first",
+                )  # fmt: skip
             citation["treatments"] = [
                 *treatments,
                 {
