@@ -466,32 +466,48 @@ def draft_family(review, act: dict, now: dict) -> str | None:
     return family if family in DRAFT_FAMILIES else None
 
 
+def newest_approvals(kept: tuple | None, act: dict, now: dict) -> tuple | None:
+    """(when, [(act, state), ...]) of the newest approvals seen of one work, with this document read in:
+    several only where their timestamps are equal. Nothing older is held."""
+    head = now.get("head")
+    if not (head and head.get("decision") == "approved" and head.get("created_at")):
+        return kept
+    when = _aware(head["created_at"])
+    if kept is None or when > kept[0]:
+        return (when, [(act, now)])
+    if when == kept[0]:
+        kept[1].append((act, now))
+    return kept
+
+
 def work_draft(review, states: list[tuple[dict, dict]]) -> str | None:
     """The draft family of a whole work, or None: what its newest approval stands on. Its language versions
     share one Details record, so "this is a bill" is a fact of the work (owner, 24 December 2026, KM11-01):
     approved as a bill in one language, nothing of it stays public as an Act in the others. An older
-    approval that stood on a bill does not hold down a work approved as an Act since."""
-    newest = None
+    approval that stood on a bill does not hold down a work approved as an Act since. Approvals at the same
+    instant: a draft among them wins, whatever order they are read in (KF-01)."""
+    kept = None
     for act, now in states:
-        head = now.get("head")
-        if head and head.get("decision") == "approved" and head.get("created_at"):
-            when = _aware(head["created_at"])
-            if newest is None or when > newest[0]:
-                newest = (when, act, now)
-    return draft_family(review, newest[1], newest[2]) if newest else None
+        kept = newest_approvals(kept, act, now)
+    for act, now in kept[1] if kept else ():
+        if draft := draft_family(review, act, now):
+            return draft
+    return None
 
 
 def draft_works(review, library, jurisdiction: str, only=None) -> set[str]:
-    """The works of a jurisdiction that are drafts as a whole (work_draft), read without building a text."""
-    works: dict[str, list[tuple[dict, dict]]] = {}
+    """The works of a jurisdiction that are drafts as a whole (work_draft), read without building a text.
+    Each state is read once and only a work's newest approval is held (KF-04)."""
+    works: dict[str, tuple | None] = {}
     for listed in library.documents():
         if listed.get("jurisdiction") != jurisdiction or listed.get("part"):
             continue
         if only is not None and listed["id"] not in only:
             continue
         act = library.act(listed["id"])
-        works.setdefault(published_work_id(act), []).append((act, review.state(act)))
-    return {work for work, states in works.items() if work_draft(review, states)}
+        work = published_work_id(act)
+        works[work] = newest_approvals(works.get(work), act, review.state(act))
+    return {work for work, kept in works.items() if kept and work_draft(review, kept[1])}
 
 
 def document_type(family: str | None, kind: str | None) -> str:

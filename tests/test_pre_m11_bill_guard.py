@@ -244,6 +244,7 @@ def test_a_draft_text_comes_down_for_a_recorded_reason_and_says_which(
     mine = {(why, denied) for work, why, denied in seen if work == "rw-bill"}
     assert mine == {("revoked", True)}
     assert not {why for _, why, _ in seen} & set(publish.INFERRED)
+    assert "draft" not in publish.INFERRED and "revoked" not in publish.INFERRED  # KF-02
     assert public_texts(store) == [("rw-law", "en")]
 
 
@@ -329,3 +330,49 @@ def test_the_texts_pass_refuses_every_language_of_a_draft_work_on_its_own_and_in
     monkeypatch.setattr(publish, "publish_texts", spy)
     collection.run(store)
     assert handed == [({"rw-law"}, dict.fromkeys(collection.docs, "draft"))]
+
+
+@pytest.mark.parametrize("bill_first", [True, False], ids=["bill-read-first", "act-read-first"])
+def test_approvals_at_the_same_instant_a_draft_wins_whatever_the_order(
+    both_decisions, store, tmp_path, bill_first
+):
+    # KF-01: two approvals of one work with one timestamp, one on a bill and one on an Act. The order the
+    # library lists them in must not decide: a tie with a draft is a draft.
+    collection = Reviewed(tmp_path)
+    collection.add("rw-law-en", "rw-law", "en")
+    collection.add("rw-law-fr", "rw-law", "fr", words="Le Fonds prête.", raw="9" * 64)
+    collection.run(store)
+    assert public_records(store) == ["rw-law"]
+    at = datetime.now(UTC) + timedelta(minutes=1)
+    bill_doc, act_doc = ("rw-law-en", "rw-law-fr") if bill_first else ("rw-law-fr", "rw-law-en")
+    collection.docs[bill_doc].update(approved=False, family_then="bill", approved_at=at)
+    collection.docs[act_doc].update(approved=False, family_then="legislation", approved_at=at)
+    collection.run(store)
+    assert public_records(store) == [] and public_texts(store) == []
+
+
+def test_a_run_reads_each_state_once_plainly_and_the_texts_command_holds_no_more(
+    both_decisions, store, tmp_path, monkeypatch
+):
+    # KF-03: the run hands the works it found to be drafts to the texts pass, which must not read every
+    # state again. KF-04: alone, the texts command reads them itself, once each, and keeps per work only
+    # the newest approval.
+    collection = Reviewed(tmp_path)
+    three_languages(collection)
+    collection.add("rw-other-en", "rw-other", words="Another law.", raw="5" * 64)
+    collection.run(store)
+    collection.asked.clear()
+    collection.run(store)
+    plain = [doc for doc, with_text in collection.asked if not with_text]
+    assert sorted(plain) == sorted(collection.docs)  # once each, not twice
+    kept, real = [], publish.work_draft
+
+    def spy(review, states):
+        kept.append(len(states))
+        return real(review, states)
+
+    monkeypatch.setattr(publish, "work_draft", spy)
+    collection.asked.clear()
+    assert publish.draft_works(collection, collection, "rw") == set()
+    assert sorted(doc for doc, with_text in collection.asked if not with_text) == sorted(collection.docs)
+    assert kept == [1, 1]  # three approvals at three instants: one kept for the work
