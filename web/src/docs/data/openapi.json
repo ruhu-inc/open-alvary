@@ -2389,7 +2389,7 @@
               ],
               "title": "Cursor"
             },
-            "description": "The `next_cursor` of the previous page, to continue it."
+            "description": "The `next_cursor` of the previous page, to continue it within 15 minutes, with the same `kind`, `locator` and `limit` and the same credential. It is not a position you can keep."
           }
         ],
         "responses": {
@@ -2473,6 +2473,27 @@
           },
           "404": {
             "description": "There is no such record, or it is not public (`unavailable`).",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The links changed since the page before, or the cursor expired or was issued before cursors were sealed. Start again from the first page: no page is ever a mix of the old list and the new (`stale_cursor`).",
             "headers": {
               "X-Request-ID": {
                 "$ref": "#/components/headers/RequestId"

@@ -4,6 +4,8 @@ Legacy JSON remains authoritative. SQL limits row windows and never selects unap
 canonical bodies; the shared policy runs on gate fields before an individual body fetch.
 """
 
+import hashlib
+import json
 from collections.abc import Iterator
 
 from sqlalchemy import (
@@ -873,13 +875,8 @@ class LegacyRepository:
             raise PublicUnavailable("Structural reference unavailable")
         return node.model_dump(mode="json")
 
-    def edges(self, source_id: str, kinds, *, limit: int, offset: int, locator: str | None = None):
-        """One page of a source's checked links to public sources, each as seen from its side
-        (EDGE_KINDS), and of a judgment's reviewed citations and treatments (_assertions), in EDGE_ORDER
-        then by the other source; and how many there are. The database filters, counts and pages, so a
-        law with hundreds of orders made under it costs one page. With ``locator``, only citations and
-        treatments whose part on this side is that one or within it. A link is an Amendment; a citation
-        or treatment is its row's fields (a dict)."""
+    def _edge_parts(self, source_id: str, kinds, locator: str | None) -> list:
+        """The selects whose union is a source's public links (see ``edges``)."""
         table, sources, rights = tables["amendments"], self._sources, self._rights
         stored = table.c.payload["kind"].as_string()
         parts = []
@@ -912,7 +909,16 @@ class LegacyRepository:
                     self._visible(),
                 )
             )
-        parts += self._assertions(source_id, kinds, locator)
+        return parts + self._assertions(source_id, kinds, locator)
+
+    def edges(self, source_id: str, kinds, *, limit: int, offset: int, locator: str | None = None):
+        """One page of a source's checked links to public sources, each as seen from its side
+        (EDGE_KINDS), and of a judgment's reviewed citations and treatments (_assertions), in EDGE_ORDER
+        then by the other source; and how many there are. The database filters, counts and pages, so a
+        law with hundreds of orders made under it costs one page. With ``locator``, only citations and
+        treatments whose part on this side is that one or within it. A link is an Amendment; a citation
+        or treatment is its row's fields (a dict)."""
+        parts = self._edge_parts(source_id, kinds, locator)
         if not parts:
             return 0, []
         edges = union_all(*parts).subquery()
@@ -923,14 +929,46 @@ class LegacyRepository:
             .limit(limit)
             .offset(offset)
         ).all()
-        return total, [
-            (
-                EDGE_ORDER[row.rank],
-                row.other,
-                row.payload if row.assertion else Amendment.model_validate(row.payload),
-            )
-            for row in rows
-        ]
+        return total, [self._edge(row) for row in rows]
+
+    @staticmethod
+    def _edge(row):
+        return (
+            EDGE_ORDER[row.rank],
+            row.other,
+            row.payload if row.assertion else Amendment.model_validate(row.payload),
+        )
+
+    def edge_page(self, source_id: str, kinds, *, limit: int, after: int, locator: str | None = None):
+        """As ``edges``, for a list read a page at a time (M9d-1): the page that follows the first
+        ``after`` links, how many links there are, and a digest of the whole ordered set of their keys.
+        One statement reads all three, so they describe one state of the data. The digest covers only
+        links the public may see: it is the same before and after a change to any other link, and
+        differs when a visible link comes, goes or moves."""
+        parts = self._edge_parts(source_id, kinds, locator)
+        digest = hashlib.sha256()
+        if not parts:
+            return 0, digest.hexdigest(), []
+        edges = union_all(*parts).subquery()
+        order = (edges.c.rank, edges.c.other, edges.c.first, edges.c.second, edges.c.edge)
+        numbered = select(edges, func.row_number().over(order_by=order).label("n")).subquery()
+        shown = and_(numbered.c.n > after, numbered.c.n <= after + limit)
+        rows = self.connection.execute(
+            select(
+                numbered.c.rank, numbered.c.other, numbered.c.first, numbered.c.second, numbered.c.edge,
+                numbered.c.assertion, numbered.c.n,
+                # Only the page's own rows carry their content: the rest are read for their keys alone.
+                case((shown, numbered.c.payload), else_=None).label("payload"),
+            ).order_by(numbered.c.n)
+        ).all()  # fmt: skip
+        for row in rows:
+            key = (row.rank, row.other, row.first, row.second, row.edge)
+            digest.update(json.dumps(key, separators=(",", ":"), default=str).encode() + b"\n")
+        return (
+            len(rows),
+            digest.hexdigest(),
+            [self._edge(row) for row in rows if after < row.n <= after + limit],
+        )
 
     def _case_law(self):
         """corpus.citation and corpus.judicial_treatment (migration 0042), or None: SQLite, or before it."""

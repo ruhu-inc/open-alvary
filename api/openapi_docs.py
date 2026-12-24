@@ -51,6 +51,11 @@ WITHDRAWN = {
     "told this; a record or text withdrawn for a confidential reason, or never public, answers 404 "
     "`unavailable`, as one that never existed does."
 }
+STALE_LIST = {
+    "409": "The links changed since the page before, or the cursor expired or was issued before cursors "
+    "were sealed. Start again from the first page: no page is ever a mix of the old list and the new "
+    "(`stale_cursor`)."
+}
 TOO_LARGE = {"413": "The answer would be larger than one response may be (`result_too_large`)."}
 FEED = {
     "400": "A parameter, filter, cursor or token is not valid (`invalid_input`, `invalid_filter`, "
@@ -267,9 +272,10 @@ OPERATIONS: dict[str, dict] = {
             "cite it (with `kind=cited_by`), or a judgment paragraph's, such as `para_12`, for what it cites. "
             "Links between whole records are left out.",
             "limit": "Links per page, 1 to 100. The default is 25.",
-            "cursor": "The `next_cursor` of the previous page, to continue it.",
+            "cursor": "The `next_cursor` of the previous page, to continue it within 15 minutes, with the same "
+            "`kind`, `locator` and `limit` and the same credential. It is not a position you can keep.",
         },
-        "errors": MISSING | WITHDRAWN | BAD,
+        "errors": MISSING | WITHDRAWN | BAD | STALE_LIST,
     },
     "/rights/{source_id}": {
         "operationId": "get_rights",

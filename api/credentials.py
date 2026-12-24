@@ -239,6 +239,16 @@ def jsonrpc_problem(
     return JSONResponse(body, status_code=status, headers=headers)
 
 
+def audience(request) -> str:
+    """Who a continuation was issued to: the caller's organisation, or "" where no credential is used.
+    A cursor is honoured only for the audience it was sealed for (API-02 addendum, M9d-1)."""
+    access = getattr(request.state, "access", None) or {}
+    organisation = access.get("organisation")
+    if isinstance(organisation, dict):
+        organisation = organisation.get("id")
+    return str(organisation or "")
+
+
 def problem(
     code: str,
     request_id: str,

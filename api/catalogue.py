@@ -3,7 +3,9 @@
 import base64
 import hashlib
 import json
+import os
 import re
+import time
 from collections import Counter
 from dataclasses import asdict
 from datetime import UTC, date, datetime
@@ -188,6 +190,66 @@ def _passage_cursor(conn, query, filters, scope, limit, interface, now, *, curso
     if token != cursor or offset <= 0 or offset > MAX_HIT_OFFSET or offset % limit:
         raise invalid
     return offset
+
+
+# ---------- a continuation of the list of a record's links (M9d-1, API-02 addendum) ----------
+EDGE_CURSOR_SECONDS = 900  # as the change feed's and the passage search's
+RESTART = "This list changed or its cursor expired. Start again from the first page."
+
+
+@cache
+def _sealer(keys: str | None, kid: str | None, mode: str | None):
+    """The change feed's sealing keys (changes.feed.Tokens), made once for the environment as it is: a
+    development process has one key of its own for as long as it runs; a deployment without keys has none."""
+    from changes.feed import Tokens
+
+    return Tokens.from_environment()
+
+
+def _edge_tokens():
+    return _sealer(
+        os.getenv("ALVARY_FEED_KEYS"), os.getenv("ALVARY_FEED_KEY_ID"), os.getenv("ALVARY_RUNTIME_MODE")
+    )
+
+
+def _edge_binding(root, kinds, locator, limit, audience, digest, day) -> str:
+    """What a continuation belongs to. Any difference is another list, and its cursor is stale."""
+    state = [root, sorted(kinds), locator, limit, audience, digest, day]
+    return hashlib.sha256(json.dumps(state, separators=(",", ":")).encode()).hexdigest()[:32]
+
+
+def _edge_position(cursor):
+    """The sealed body of a continuation, or None for the first page. A cursor that is not ours is
+    invalid input; an offset cursor issued before continuations were sealed is stale, never a position."""
+    from changes.feed import FeedError
+
+    if cursor is None:
+        return None
+    if not isinstance(cursor, str) or not cursor:
+        raise InvalidSearch("Invalid cursor")
+    if not cursor.startswith("e1."):
+        try:
+            _offset(cursor)
+        except InvalidSearch:
+            raise InvalidSearch("Invalid cursor") from None
+        raise FeedError(409, "stale_cursor", RESTART)
+    tokens = _edge_tokens()
+    if tokens is None:
+        raise PublicUnavailable("Continuations cannot be read without the sealing keys")
+    try:
+        body = tokens.open("e", cursor)
+    except FeedError:
+        raise InvalidSearch("Invalid cursor") from None
+    if (
+        not isinstance(body, dict)
+        or set(body) != {"h", "n", "x"}
+        or not isinstance(body["h"], str)
+        or not isinstance(body["n"], int)
+        or not isinstance(body["x"], int)
+        or body["n"] < 1
+    ):
+        raise InvalidSearch("Invalid cursor")
+    return body
 
 
 def _cursor(offset: int, kind: str = "edges") -> str:
@@ -694,22 +756,44 @@ class LegacyCatalogue:
         )
 
     def relationships(
-        self, source_id, *, kinds=None, limit=EDGES_PER_PAGE, cursor=None, current=True, locator=None
+        self,
+        source_id,
+        *,
+        kinds=None,
+        limit=EDGES_PER_PAGE,
+        cursor=None,
+        current=True,
+        locator=None,
+        audience="",
     ):
         """A page of a source's checked links to other public sources, as seen from its side: what it
         repeals, amends, commences, gives effect to or is made under, what repealed, amended, commenced
         or gave effect to it, what it cites and is cited by, the instruments made under it; a judgment's
         reviewed citations at paragraph level, and how later judgments treated it and it treats others;
         and, when it has been repealed or replaced, the source in force in its place now. With
-        ``locator``, only the citations and treatments of that part of it (or of a part within it)."""
+        ``locator``, only the citations and treatments of that part of it (or of a part within it).
+        ``cursor`` continues the list for the same ``audience`` (who is asking): see _edge_binding."""
         source, _ = self._require(source_id)
         kinds = set(EDGE_ORDER) if kinds is None else set(kinds)
         if not kinds <= set(EDGE_ORDER) or not 1 <= limit <= MAX_EDGES_PER_PAGE:
             raise InvalidSearch("Invalid relationship filter or page size")
         if locator is not None and not LOCATOR.fullmatch(locator):
             raise InvalidSearch("Invalid locator")
-        offset = _offset(cursor)
-        total, edges = self.repository.edges(source_id, kinds, limit=limit, offset=offset, locator=locator)
+        from changes.feed import FeedError
+
+        position = _edge_position(cursor)
+        now = time.time()
+        day = datetime.fromtimestamp(now, UTC).date().isoformat()
+        offset = position["n"] if position else 0
+        total, digest, edges = self.repository.edge_page(
+            source_id, kinds, limit=limit, after=offset, locator=locator
+        )
+        binding = _edge_binding(source.id, kinds, locator, limit, audience, digest, day)
+        # A continuation is honoured only for the list it was issued for, as the caller may see it now:
+        # the same record, filters, page size, caller and day, and the same visible links in the same
+        # order. Then the page after the first n links is the page after the last link shown.
+        if position and (position["x"] < now or position["h"] != binding or offset >= total):
+            raise FeedError(409, "stale_cursor", RESTART)
         public = self._public({other for _, other, _ in edges})
         # A citation's words are the citing judgment's text: shown only while that text is public.
         citing = {link["citing_work"] for _, _, link in edges if isinstance(link, dict)}
@@ -747,8 +831,15 @@ class LegacyCatalogue:
             current=self._current(source) if current else None,
             total=total,
             items=items,
-            next_cursor=_cursor(offset + limit) if offset + limit < total else None,
+            next_cursor=self._edge_cursor(binding, offset + limit, now) if offset + limit < total else None,
         )
+
+    @staticmethod
+    def _edge_cursor(binding: str, shown: int, now: float) -> str:
+        tokens = _edge_tokens()
+        if tokens is None:
+            raise PublicUnavailable("Continuations cannot be issued without the sealing keys")
+        return tokens.seal("e", {"h": binding, "n": shown, "x": int(now) + EDGE_CURSOR_SECONDS})
 
     def versions(self, source_id, *, as_of=None, language=None, expression=None, editions=False):
         """A source's public texts with their structure; given a date, a language or an edition

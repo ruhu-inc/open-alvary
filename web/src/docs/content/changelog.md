@@ -7,6 +7,8 @@ Changes that affect how you use the API and the MCP server, newest first. New fi
 
 ## DATE TO BE SET AT RELEASE
 
+- [A record's links](/docs/pagination#a-record-s-links-cursors) now continue from the last link shown, not from a count. A `next_cursor` lasts 15 minutes and belongs to one record, `kind`, `locator`, `limit` and credential. If the links change before the next page, or the cursor expires, REST answers `409` `stale_cursor` and the `get_relationships` tool answers the same code: start again from the first page. A cursor from before this change is refused the same way. Pages no longer skip or repeat a link when the list changes while you read it.
+
 - A merge is final. A record merged into another is no longer published again as its own record, even if it is approved again, and the kept record's `former_ids` stay as they are. The change feed has no event that would undo a merge, so a merge you were told of stays true. The response format is unchanged: no field, value or route was added, renamed or removed. See [When a text is published or withdrawn](/docs/changes#when-a-text-is-published-or-withdrawn).
 
 - Passage cursors last 15 minutes and belong to one query, scope, page size, interface and catalogue snapshot. Restart the search if a cursor expires or the index changes.

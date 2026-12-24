@@ -58,6 +58,22 @@ CLIENT_AT_0C07DE3E = (
 )
 
 
+# Differences from the last supported release that consumers have been told of in the changelog. Each
+# line is the comparison's own words; a difference not listed here fails the tests until it is either
+# announced (a notice) or taken through DEV-05 (breaking).
+ANNOUNCED = {
+    # S4 M9d-1: a record's links continue by a sealed position; a stale one is refused by name.
+    "GET /sources/{source_id}/relationships 409: new documented answer": "stale_cursor",
+}
+
+
+def _unannounced(notices):
+    changelog = (ROOT / "web" / "src" / "docs" / "content" / "changelog.md").read_text()
+    for line, word in ANNOUNCED.items():
+        assert word in changelog, f"{line}: the changelog does not mention {word}"
+    return [line for line in notices if line not in ANNOUNCED]
+
+
 def _now():
     return json.loads((DATA / "openapi.json").read_text())
 
@@ -80,7 +96,7 @@ def test_the_unapplied_changes_header_uses_the_d4_03_words_in_the_source_and_the
 def test_the_header_correction_changed_its_description_and_nothing_a_consumer_depends_on():
     now = _now()
     found = compare(_then(), openapi_surface(now))
-    assert found == {"breaking": [], "notice": [], "additive": []}
+    assert found["breaking"] == [] and found["additive"] == [] and _unannounced(found["notice"]) == []
     # The same two operations carry it as before, on the same answers.
     carried = sorted(
         (path, status)
@@ -109,7 +125,8 @@ def test_the_guides_do_not_describe_the_header_against_the_corrected_words():
 def test_nothing_a_consumer_of_the_last_supported_release_depends_on_has_changed():
     found = compare(_then(), openapi_surface(_now()))
     assert found["breaking"] == [], found["breaking"]
-    assert found["notice"] == [], found["notice"]  # a new enum value or answer: tell consumers first
+    # A new enum value or answer: tell consumers first (ANNOUNCED).
+    assert _unannounced(found["notice"]) == [], found["notice"]
     tools = compare_tools(
         json.loads((PINNED / "tools-surface-0c07de3e.json").read_text()),
         tools_surface(json.loads((DATA / "mcp-tools.json").read_text())),

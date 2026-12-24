@@ -24,6 +24,7 @@ from fastapi.responses import JSONResponse, Response
 
 from api import text_index
 from api.catalogue import NO_WORDS
+from api.credentials import audience
 from api.mcp_schemas import OUTPUT_SCHEMAS
 from api.openapi_docs import CHANGED_PART, CURRENTNESS_BASIS
 from api.reach import EVERYWHERE, OutsidePlan, OutsidePlanLimited, Reach, format_jurisdictions
@@ -387,7 +388,9 @@ TOOLS = [
                 "cursor": {
                     "type": "string",
                     "maxLength": 200,
-                    "description": "The next_cursor of the previous page, to continue it.",
+                    "description": "The next_cursor of the previous page, to continue it within 15 minutes "
+                    "with the same relation_type, locator and limit. If the links changed meanwhile the "
+                    "tool answers stale_cursor: start again from the first page.",
                 },
             },
             "required": ["source_id"],
@@ -1183,8 +1186,11 @@ def create_router(
         keyed: bool = False,
         allowed_source_ids: frozenset[str] | None = None,
         anchor_text_bytes: int | None = None,
+        caller: str = "",
     ):
-        """``keyed``: the credential gate admitted a key or token, so the change tools, the check and the
+        """``caller``: who a continuation is issued to and honoured for (api.credentials.audience).
+
+        ``keyed``: the credential gate admitted a key or token, so the change tools, the check and the
         record reads tell what a keyed caller is told of withdrawals (changes.feed.Withdrawals): a record
         read that finds nothing public answers ``withdrawn`` where the record or the part's text was
         public and its withdrawal may be told, as REST's reads do.
@@ -1193,7 +1199,9 @@ def create_router(
         get_anchor refuses a larger part before any of it is written, so the refusal is what the
         organisation's data a day is charged for, not the words it never receives."""
         try:
-            return read_tool(tool_meta, name, arguments, plan, keyed, allowed_source_ids, anchor_text_bytes)
+            return read_tool(
+                tool_meta, name, arguments, plan, keyed, allowed_source_ids, anchor_text_bytes, caller
+            )
         except LookupError:
             if isinstance(arguments, dict):
                 with catalogue_factory() as service:
@@ -1219,6 +1227,7 @@ def create_router(
         keyed: bool = False,
         allowed_source_ids: frozenset[str] | None = None,
         anchor_text_bytes: int | None = None,
+        caller: str = "",
     ):
         if not isinstance(arguments, dict):
             return None
@@ -1304,7 +1313,12 @@ def create_router(
                 # never shortened (BUD-01).
                 return _bounded(
                     service.relationships(
-                        source_id, kinds=[kind] if kind else None, limit=limit, cursor=cursor, locator=locator
+                        source_id,
+                        kinds=[kind] if kind else None,
+                        limit=limit,
+                        cursor=cursor,
+                        locator=locator,
+                        audience=caller,
                     ).model_dump(mode="json"),
                     "links (a smaller limit)",
                 )
@@ -1978,6 +1992,7 @@ def create_router(
                         keyed,
                         allowed_source_ids,
                         anchor_text_bytes,
+                        audience(request),
                     ),
                     timeout=remaining,
                 )

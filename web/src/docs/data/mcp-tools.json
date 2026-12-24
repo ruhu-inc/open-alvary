@@ -3181,7 +3181,7 @@
         "cursor": {
           "type": "string",
           "maxLength": 200,
-          "description": "The next_cursor of the previous page, to continue it."
+          "description": "The next_cursor of the previous page, to continue it within 15 minutes with the same relation_type, locator and limit. If the links changed meanwhile the tool answers stale_cursor: start again from the first page."
         }
       },
       "required": [

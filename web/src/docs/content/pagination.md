@@ -1,6 +1,6 @@
 ---
 title: Pagination
-description: Page through records with limit and offset, and through changes with cursors.
+description: Page through records with limit and offset, and through changes and a record's links with cursors.
 ---
 
 Long answers come a page at a time. Records use **offsets**; the change feed uses **cursors**, so that a page never skips or repeats a change.
@@ -48,6 +48,14 @@ async function* everyRecord(jurisdiction) {
 ```
 
 If the catalogue changes while you page, a record can move between pages. For a complete, consistent copy, start from a [data release](/docs/api/list-releases) and follow the [change feed](/docs/changes).
+
+## A record's links: cursors
+
+[Get a record's history](/docs/api/get-relationships) answers `items`, `total` and, while there are more, `next_cursor`. Ask again with `cursor` set to it, within 15 minutes, with the same `kind`, `locator` and `limit` and the same credential. Stop when a page has no `next_cursor`.
+
+A cursor continues one list as it stood. If a link is added or withdrawn before you ask for the next page, or the cursor expires, the answer is `409` [`stale_cursor`](/docs/errors#stale_cursor): start again from the first page. So the pages you collect never skip a link or repeat one. A cursor is not a position to keep: it holds nothing you can read, and it is no use to another caller or for another filter.
+
+Cursors issued before this worked by counting links. They are refused with the same `stale_cursor`; start again from the first page.
 
 ## Changes: cursors and resume tokens
 

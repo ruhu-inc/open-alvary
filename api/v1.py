@@ -38,7 +38,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from api import courts, text_index
 from api.admission import AdmissionUnavailable
 from api.catalogue import MAX_CITATION, MAX_OFFSET, InvalidSearch, LegacyCatalogue, SourceUnavailable
-from api.credentials import NOT_INCLUDED, problem
+from api.credentials import NOT_INCLUDED, audience, problem
 from api.emission import MAX_SINGLE_RESPONSE_BYTES, CheckedFileResponse, CheckedResponse, CheckedText
 from api.openapi_docs import describe
 from api.reach import EVERYWHERE, OutsidePlan, OutsidePlanLimited, Reach
@@ -46,7 +46,7 @@ from api.release_adapter import LegacyReleases, ReleaseMissing, ReleaseWithdrawn
 from api.repositories import LegacyRepository, PublicUnavailable, ResultTooLarge
 from api.store import Store, check_legacy_authority
 from api.structure_guard import StructureGuard
-from changes.feed import Withdrawals
+from changes.feed import FeedError, Withdrawals
 from changes.routes import create_router as create_changes_router
 from retrieval.check import Checker, MappingGap
 from retrieval.pack import INCLUDE, Retriever
@@ -226,6 +226,14 @@ def create_v1_app(
     async def too_large(request, exception):
         return problem("result_too_large", request_id(request))
 
+    @app.exception_handler(FeedError)
+    async def restart(request, exception):
+        # A list whose continuation no longer holds (409 stale_cursor), in the change feed's own words
+        # and shape. The feed's routes answer their refusals themselves and do not reach this.
+        from changes.routes import problem as feed_problem
+
+        return feed_problem(exception, request)
+
     @app.exception_handler(SQLAlchemyError)
     @app.exception_handler(ValidationError)
     @app.exception_handler(PublicUnavailable)
@@ -376,7 +384,12 @@ def create_v1_app(
     ) -> SourceRelationships:
         check_source(request, service, source_id)
         return service.relationships(
-            source_id, kinds=[kind] if kind else None, limit=limit, cursor=cursor, locator=locator
+            source_id,
+            kinds=[kind] if kind else None,
+            limit=limit,
+            cursor=cursor,
+            locator=locator,
+            audience=audience(request),
         )
 
     @app.get("/sources/{source_id}/legal-changes")
