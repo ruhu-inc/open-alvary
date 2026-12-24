@@ -125,8 +125,15 @@ def citation_file(items: dict[str, list[dict]], names: dict[str, str], work: str
                         "reviewer_qualification": t["reviewer_qualification"],
                         "reviewed_by": names.get(t["reviewed_by"]) or t["reviewed_by"],
                         "reviewed_at": t["reviewed_at"],
+                        **(
+                            {"proposed_by": names.get(t["proposed_by"]) or t["proposed_by"]}
+                            if t.get("proposed_by")
+                            else {}
+                        ),
                     }
                     for t in held.get("treatments", [])
+                    # A proposal is not a finding: only what a second account approved is published.
+                    if t["review_state"] != "proposed"
                 ],
             }
         )
@@ -194,7 +201,7 @@ def install(app: FastAPI, store, library, review) -> None:
 
     @app.get("/api/documents/{act_id}/citations")
     def citations(request: Request, act_id: str):
-        auth.current(request, store)
+        me = auth.current(request, store)
         act = document(act_id)
         work = review.details_key(act)
         text = text_of(act)
@@ -204,7 +211,9 @@ def install(app: FastAPI, store, library, review) -> None:
             held = revisions[0]["citation"]
             people |= {held["review"]["reviewed_by"]} if held.get("review") else set()
             people |= {t["reviewed_by"] for t in held.get("treatments", [])}
+            people |= {t["proposed_by"] for t in held.get("treatments", []) if t.get("proposed_by")}
         return {
+            "me": me["email"],  # for the screen: who may approve a treatment another account proposed
             "work": work,
             "judgment": is_judgment(text),
             "jurisdiction": act.get("jurisdiction"),
@@ -310,20 +319,47 @@ def install(app: FastAPI, store, library, review) -> None:
         citation = dict(now["citation"])
         treatments = list(citation.get("treatments", []))
         live = [t for t in treatments if t["review_state"] == "reviewed"]
+        waiting = [t for t in treatments if t["review_state"] == "proposed"]
         if now["status"] != "confirmed":
             raise HTTPException(409, "Only a confirmed citation has its treatment recorded or withdrawn")
         if body.get("action") == "withdraw":
-            if not live:
+            if not live and not waiting:
                 raise HTTPException(409, "This citation has no treatment to withdraw")
+            # A proposal nobody approved was never a treatment: it is dropped, not kept as withdrawn.
             citation["treatments"] = [
-                t | {"review_state": "withdrawn"} if t in live else t for t in treatments
+                t | {"review_state": "withdrawn"} if t in live else t for t in treatments if t not in waiting
             ]
+        elif body.get("action") == "approve":
+            # A treatment is the finding of two accounts: one proposes it and another, who states a legal
+            # qualification of their own, approves it. Nobody approves their own.
+            if not waiting:
+                raise HTTPException(409, "This citation has no proposed treatment to approve")
+            if waiting[0]["proposed_by"] == who["email"]:
+                raise HTTPException(409, "Another account approves a treatment: not the one that proposed it")
+            qualification = words_of(str(body.get("reviewer_qualification") or ""))
+            role = words_of(str(body.get("reviewer_role") or ""))
+            if not qualification or len(qualification) > 300 or not role or len(role) > 300:
+                raise HTTPException(
+                    422, "State your role and your legal qualification for "
+                    f"{act.get('jurisdiction') or 'this jurisdiction'} (reviewer_role, reviewer_qualification)",
+                )  # fmt: skip
+            paragraph = paragraphs(text_of(act)).get(citation["citing_locator"])
+            if paragraph is None or waiting[0]["quote"] not in paragraph["words"]:
+                raise HTTPException(
+                    409, "The paragraph no longer holds the proposed passage: withdraw the proposal"
+                )
+            citation["treatments"] = [
+                t | {"review_state": "reviewed", "reviewed_by": who["email"], "reviewed_at": _now(),
+                     "reviewer_role": role, "reviewer_qualification": qualification}
+                if t in waiting else t
+                for t in treatments
+            ]  # fmt: skip
         elif body.get("action") == "record":
             if citation.get("cited_document_type") != "judgment":
                 raise HTTPException(
                     422, "Judicial treatment is of a judgment; this citation is of another record"
                 )
-            if live:
+            if live or waiting:
                 raise HTTPException(
                     409, "This citation has a treatment: withdraw it first, then record another"
                 )
@@ -356,11 +392,12 @@ def install(app: FastAPI, store, library, review) -> None:
                 {
                     "id": f"trt_{uuid.uuid4()}", "kind": kind, "opinion": opinion, "quote": quote,
                     "review_level": "doctrinal", "reviewer_role": role, "reviewer_qualification": qualification,
-                    "reviewed_by": who["email"], "reviewed_at": _now(), "review_state": "reviewed",
+                    "reviewed_by": who["email"], "reviewed_at": _now(), "review_state": "proposed",
+                    "proposed_by": who["email"], "proposer_role": role, "proposer_qualification": qualification,
                 },
             ]  # fmt: skip
         else:
-            raise HTTPException(422, "action must be record or withdraw")
+            raise HTTPException(422, "action must be record, approve or withdraw")
         revision = save(citation_id, body, who, act_id, work, citation, "confirmed", now["proposed_from"])
         return {"citation_id": citation_id, "revision": revision}
 
@@ -375,6 +412,7 @@ def install(app: FastAPI, store, library, review) -> None:
             held = revisions[0]["citation"]
             people |= {held["review"]["reviewed_by"]} if held.get("review") else set()
             people |= {t["reviewed_by"] for t in held.get("treatments", [])}
+            people |= {t["proposed_by"] for t in held.get("treatments", []) if t.get("proposed_by")}
         try:
             found = citation_file(items, store.names(people), work)
         except ValidationError as error:

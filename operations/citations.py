@@ -66,6 +66,8 @@ class TreatmentIn(Record):
     review_level: Literal["doctrinal"] = "doctrinal"
     review_state: Literal["reviewed", "withdrawn"] = "reviewed"
     reviewed_by: str = Field(min_length=1, max_length=200)
+    # The account that proposed it, where the workbench recorded one: never the one that approved it.
+    proposed_by: str | None = Field(default=None, min_length=1, max_length=200)
     reviewer_role: str = Field(min_length=1, max_length=300)
     # The reviewer's legal qualification for the jurisdiction (EDT-01): a treatment has none without it.
     reviewer_qualification: str = Field(min_length=1, max_length=300)
@@ -81,6 +83,11 @@ class TreatmentIn(Record):
         # of a judgment is recorded as what it is (doubts, distinguishes), never as an overruling.
         if self.review_state == "reviewed" and self.kind == "overrules" and self.opinion != COURTS_OWN:
             raise ValueError(NOT_THE_COURTS)
+        if (
+            self.proposed_by is not None
+            and self.proposed_by.strip().casefold() == self.reviewed_by.strip().casefold()
+        ):
+            raise ValueError("a treatment is approved by another account than the one that proposed it")
         return self
 
 

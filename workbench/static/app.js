@@ -3877,6 +3877,7 @@ async function citationsView(actId) {
     };
     const treatments = c.treatments || [];
     const live = treatments.find((t) => t.review_state === "reviewed");
+    const proposedOne = treatments.find((t) => t.review_state === "proposed");
     const withdrawn = treatments.filter((t) => t.review_state === "withdrawn");
     const past = withdrawn.length ? el("p", { class: "muted small", text: `Withdrawn: ${withdrawn.map((t) => `${spaced(t.kind)}, recorded by ${operatorName(t.reviewed_by)}`).join("; ")}` }) : null;
     // How the paragraph treats the judgment it cites: a doctrinal review, never inferred from the citation.
@@ -3885,7 +3886,7 @@ async function citationsView(actId) {
       const send = async (body) => {
         const result = await api(`/api/documents/${id}/citations/${encodeURIComponent(item.citation_id)}/treatment`, { method: "POST", body: { expected_revision: item.revision, ...body } });
         if (!result.ok) return toast(message(result));
-        toast(body.action === "record" ? "Treatment recorded in your name" : "Treatment withdrawn");
+        toast(body.action === "record" ? "Treatment proposed in your name. Another account approves it." : body.action === "approve" ? "Treatment approved in your name" : "Treatment withdrawn");
         await again();
       };
       if (live) {
@@ -3895,6 +3896,20 @@ async function citationsView(actId) {
           past,
           canReview ? el("button", { class: "danger small", text: "Withdraw the treatment", on: { click: () => { if (confirm("Withdraw this treatment? Publishing then corrects its announcements.")) send({ action: "withdraw" }); } } }) : null);
       }
+      if (proposedOne) {
+        const mine = proposedOne.proposed_by === (data.me || "");
+        const role = el("input", { type: "text", placeholder: "such as Nigerian advocate" });
+        const own = el("input", { type: "text", placeholder: `Your legal qualification for ${data.jurisdiction || "this jurisdiction"}` });
+        return el("div", { class: "editor-field" },
+          el("p", {}, "Proposed treatment: ", el("strong", { text: spaced(proposedOne.kind) }), ` (${proposedOne.opinion} opinion), proposed by ${operatorName(proposedOne.proposed_by)}. Not published until another account approves it.`),
+          el("blockquote", { class: "muted", text: proposedOne.quote }),
+          past,
+          canReview && !mine ? el("div", { class: "editor-grid" }, field("Your role", role), field("Your legal qualification", own, "Required: a treatment is refused without it")) : null,
+          canReview && mine ? el("p", { class: "muted", text: "You proposed this treatment. Another account approves it." }) : null,
+          canReview ? el("p", { class: "editor-actions" },
+            mine ? null : el("button", { class: "primary", text: "Approve the treatment", on: { click: () => send({ action: "approve", reviewer_role: role.value, reviewer_qualification: own.value }) } }),
+            el("button", { class: "danger small", text: "Withdraw the proposal", on: { click: () => send({ action: "withdraw" }) } })) : null);
+      }
       if (!canReview) return el("div", {}, el("p", { class: "muted", text: "No treatment recorded, so none is published. Recording one needs the approver role and a legal qualification." }), past);
       const kind = el("select", {}, el("option", { value: "", text: "—" }), data.treatments.map((t) => el("option", { value: t, text: spaced(t) })));
       const opinion = el("select", {}, data.opinions.map((o) => el("option", { value: o, text: o })));
@@ -3903,7 +3918,7 @@ async function citationsView(actId) {
       const by = el("input", { type: "text", placeholder: "such as Nigerian advocate" });
       const qualification = el("input", { type: "text", placeholder: `Your legal qualification for ${data.jurisdiction || "this jurisdiction"}` });
       return el("details", { class: "editor-history" },
-        el("summary", { text: "Record how this paragraph treats the judgment it cites (a doctrinal review)" }),
+        el("summary", { text: "Propose how this paragraph treats the judgment it cites (a doctrinal review, approved by another account)" }),
         el("p", { class: "muted", text: "Only what the paragraph itself says, in the opinion it is in. No treatment recorded means none is published: never infer one from the citation." }),
         el("div", { class: "editor-grid" },
           field("Treatment", kind),
@@ -3911,7 +3926,7 @@ async function citationsView(actId) {
         field("The passage that does it, in the paragraph's own words", passage),
         el("div", { class: "editor-grid" }, field("Your role", by), field("Your legal qualification", qualification, "Required: a treatment is refused without it")),
         past,
-        el("p", { class: "editor-actions" }, el("button", { class: "primary", text: "Record the treatment", on: { click: () => send({ action: "record", review_level: "doctrinal", kind: kind.value, opinion: opinion.value, quote: passage.value, reviewer_role: by.value, reviewer_qualification: qualification.value }) } })));
+        el("p", { class: "editor-actions" }, el("button", { class: "primary", text: "Propose the treatment", on: { click: () => send({ action: "record", review_level: "doctrinal", kind: kind.value, opinion: opinion.value, quote: passage.value, reviewer_role: by.value, reviewer_qualification: qualification.value }) } })));
     };
     const cited = c.cited_locator
       ? `${c.cited_pinpoint || c.cited_locator} of ${c.cited_title || c.cited_work}`

@@ -319,6 +319,12 @@ def test_what_the_workbench_confirms_is_what_is_published(store, v1, world, prop
                  "reviewer_qualification": ADVOCATE}  # fmt: skip
     path = f"/api/documents/{CITING}/citations/{items[CITED]['citation_id']}/treatment"
     assert advocate.post(path, json=treatment).status_code == 200
+    # Proposed by one account: nothing of it is published until another approves it (S4 M9c, D4-7).
+    waiting = approver.get(f"/api/documents/{CITING}/citations/export").json()
+    assert all(c["treatments"] == [] for c in waiting["citations"])
+    approval = {"expected_revision": 3, "action": "approve", "reviewer_role": "Nigerian advocate",
+                "reviewer_qualification": ADVOCATE}  # fmt: skip
+    assert approver.post(path, json=approval).status_code == 200
     exported = approver.get(f"/api/documents/{CITING}/citations/export").json()
     report = citations.publish(store.engine, citations.CitationFile.model_validate(exported))
     assert report["citations_added"] == 2 and report["treatments_added"] == 1 and report["announced"] == 2
@@ -326,9 +332,8 @@ def test_what_the_workbench_confirms_is_what_is_published(store, v1, world, prop
     assert cited_by["review"]["reviewed_by"] == "App" and cited_by["cited_pinpoint"] == "s. 2(1)"
     [overruled_by] = related(v1, CITED, kind="overruled_by")["items"]
     assert overruled_by["review"]["reviewer_qualification"] == ADVOCATE
-    assert (
-        overruled_by["review"]["reviewed_by"] == "Test Advocate" and overruled_by["citing_pinpoint"] == "[3]"
-    )
+    assert overruled_by["review"]["reviewed_by"] == "App" and overruled_by["citing_pinpoint"] == "[3]"
+    assert "Test Advocate" not in str(overruled_by)  # who proposed it is kept in the workbench, not served
 
 
 def test_a_citations_words_are_served_only_from_their_own_public_text_and_never_name_a_withheld_case(
