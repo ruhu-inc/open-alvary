@@ -193,6 +193,16 @@ def _passage_cursor(conn, query, filters, scope, limit, interface, now, *, curso
 
 
 # ---------- a continuation of the list of a record's links (M9d-1, API-02 addendum) ----------
+# The links between records that restate reviewed changes to a law's words, each as seen from either
+# record: (the kind stored, whether the record read is the later law). And the most parts a link names.
+LINKS_WITH_EFFECTS = ("amends", "repeals")
+SEEN_WITH_EFFECTS = {
+    "amends": ("amends", True),
+    "repeals": ("repeals", True),
+    "amended_by": ("amends", False),
+    "repealed_by": ("repeals", False),
+}
+LINK_PARTS = 50
 EDGE_CURSOR_SECONDS = 900  # as the change feed's and the passage search's
 RESTART = "This list changed or its cursor expired. Start again from the first page."
 
@@ -624,6 +634,51 @@ class LegacyCatalogue:
             source_id=source.id, total=len(found), items=tuple(items),
             next_cursor=_cursor(start + limit, "changes") if more else None,
         )  # fmt: skip
+
+    def link_effects(self, newer: str, kind: str, older: str) -> list:
+        """The reviewed changes that a link between two records restates (GRF-11, one event, two views):
+        those ``newer`` made to the words of ``older``, not corrected since, for a link of ``kind`` from
+        ``newer`` to ``older``. The tie is the reviewed event alone, which names both works by their
+        identifiers: a change that names its amending law only by citation is behind no link. An amendment
+        is behind an ``amends`` link; a repeal of the whole only behind ``repeals``; a repeal of a part
+        behind either, for both say it truly. Worked out from the reviewed rows at each read and never
+        stored, so the link's view cannot lag a correction of the change. The caller has already shown
+        that the public may see both records and the link."""
+        if kind not in LINKS_WITH_EFFECTS:
+            return []
+        changes = self._changes_reader().of(older)
+        corrected = {c.supersedes for c in changes if c.supersedes}
+
+        def restated(change) -> bool:
+            if change.effect == "repealed":
+                return kind == "repeals" or change.scope != "whole"
+            return kind == "amends"
+
+        return [
+            c for c in changes if c.amending_work == newer and c.event_id not in corrected and restated(c)
+        ]
+
+    def link_summary(self, newer: str, kind: str, older: str) -> dict | None:
+        """What the record page says of the changes behind a link: how many, whether one reaches the whole
+        law, the parts they reach, and whether two of them give different dates for the same change (then
+        neither date is presented as the one). None when no reviewed change is behind it: the link says
+        nothing of any provision."""
+        found = self.link_effects(newer, kind, older)
+        if not found:
+            return None
+        parts, dates, differ = set(), {}, False
+        for change in found:
+            parts.update(change.locators)
+            if change.effect == "inserted" and change.insert_after:
+                parts.add(change.insert_after)
+            same = (change.effect, change.scope, tuple(sorted(change.locators)), tuple(change.inserted))
+            differ = differ or dates.setdefault(same, change.date_from) != change.date_from
+        return {
+            "changes": len(found),
+            "whole": any(c.scope == "whole" and c.effect != "inserted" for c in found),
+            "parts": sorted(parts)[:LINK_PARTS],
+            "dates_differ": differ,
+        }
 
     def changes_not_in(self, source_id: str, version_id: str) -> int:
         """How many reviewed later changes (not corrected since) a text (a version) is not recorded as

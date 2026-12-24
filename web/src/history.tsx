@@ -22,6 +22,10 @@ export type Related = {
   citing_pinpoint?: string;
   cited_pinpoint?: string;
   opinion?: string;
+  // The reviewed changes to a law's words that this link restates (GRF-11): how many, whether one reaches
+  // the whole law, the parts they reach, and whether two give different dates. Absent: the link is
+  // between the records as wholes and says nothing of any provision.
+  effects?: { changes: number; whole: boolean; parts: string[]; dates_differ: boolean };
 };
 export type History = {
   source_id: string;
@@ -79,6 +83,17 @@ export function day(value: string) {
     year: "numeric",
     timeZone: "UTC",
   });
+}
+
+// What a link's reviewed changes reach, in words: "3 reviewed changes to 2 parts".
+export function reach(item: Related) {
+  const e = item.effects;
+  if (!e) return "";
+  const n = `${e.changes} reviewed change${e.changes === 1 ? "" : "s"}`;
+  const to = e.whole
+    ? "the whole law"
+    : `${e.parts.length} part${e.parts.length === 1 ? "" : "s"}`;
+  return `${n} to ${to}${e.dates_differ ? ", with differing dates recorded" : ""}`;
 }
 
 // Where a judgment's citation or treatment is: its paragraph, the part it cites, and a minority opinion.

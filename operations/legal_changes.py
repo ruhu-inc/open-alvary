@@ -159,6 +159,8 @@ def publish(
                 if connection is not None:
                     raise
                 locators[work] = set()
+        # The pairs of laws with a change between them before this run, for the links to look at again.
+        before = _pairs(conn, table) if table is not None else set()
     if table is None:
         report["changes_table"] = "missing: the public migration 0061 has not run"
     # Events first, in supersession order, each on its own: one that no longer fits is held back alone.
@@ -231,7 +233,45 @@ def publish(
             write=False,
             connection=connection,
         )
+    report["links_to_recheck"] = _links_to_recheck(
+        engine, connection, before, {_pair(row) for row in published_rows.values()}
+    )
     return report
+
+
+def _pair(row) -> tuple[str | None, str]:
+    return (row["amending_work"], row["affected_work"])
+
+
+def _pairs(conn, table) -> set[tuple[str | None, str]]:
+    found = conn.execute(text(f"SELECT DISTINCT amending_work, affected_work FROM {table}"))
+    return {(r.amending_work, r.affected_work) for r in found}
+
+
+def _links_to_recheck(engine, connection, before: set, after: set) -> list[dict]:
+    """One event, two views (GRF-11): the checked links between two records whose every reviewed change
+    left the corpus in this run. A link is a reviewed fact of its own (it comes from the reviewed details)
+    and stays public; the run names it so that a person looks at it again, once, when what stood behind it
+    has gone. No link is taken down or changed here."""
+    lost = sorted((newer, older) for newer, older in before - after if newer)
+    if not lost:
+        return []
+    from api.store import tables
+
+    links = tables["amendments"]
+    found = []
+    with engine.connect() if connection is None else nullcontext(connection) as conn:
+        for newer, older in lost:
+            rows = conn.execute(
+                links.select()
+                .where(links.c.source_id == newer, links.c.target_source_id == older)
+                .order_by(links.c.id)
+            )
+            for row in rows:
+                if row.payload.get("verified") and row.payload.get("kind") in ("amends", "repeals"):
+                    found.append({"link": row.id, "source": newer, "target": older,
+                                  "reason": "no reviewed change is left behind it"})  # fmt: skip
+    return found
 
 
 class _Ordered:

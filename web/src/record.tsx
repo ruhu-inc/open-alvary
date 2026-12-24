@@ -13,7 +13,7 @@ import {
   Rss,
 } from "lucide-react";
 import { LABEL, useSite, type ChangeEvent } from "./changes";
-import { KINDS, day, type History, type Related } from "./history";
+import { KINDS, day, reach, type History, type Related } from "./history";
 import { LinkedRecords } from "./links";
 import {
   LEGAL_STATUS,
@@ -333,6 +333,16 @@ function linkEntry(item: Related): Entry {
         <a href={item.evidence_url} target="_blank" rel="noreferrer">
           checked against the official text
         </a>
+        {item.effects ? (
+          item.kind.endsWith("_by") ? (
+            <>
+              {" · "}
+              <a href="#law-changes">{reach(item)}</a>
+            </>
+          ) : (
+            ` · ${reach(item)}, listed on that record`
+          )
+        ) : null}
       </>
     ),
   };

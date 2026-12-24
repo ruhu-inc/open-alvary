@@ -36,7 +36,14 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 
 from api.admission import AdmissionConfig, AdmissionMiddleware, AdmissionStore
-from api.catalogue import FACETS, SORTS, InvalidSearch, LegacyCatalogue, SourceUnavailable
+from api.catalogue import (
+    FACETS,
+    SEEN_WITH_EFFECTS,
+    SORTS,
+    InvalidSearch,
+    LegacyCatalogue,
+    SourceUnavailable,
+)
 from api.emission import CheckedFileResponse, CheckedResponse
 from api.project import project_info
 from api.public_stats import PublicStats
@@ -676,6 +683,22 @@ def create_site_app(
             traffic.reported(outcome, report["reason"])
         return JSONResponse({"outcome": "taken" if outcome == "taken_first" else outcome}, status_code=202)
 
+    def tied(service, page) -> list[dict]:
+        """A page's links as the record page shows them: each that restates reviewed changes to a law's
+        words says how many and which parts (GRF-11, one event, two views; ``effects``). Read with the
+        links in one request, so a link and its changes are of one moment."""
+        items = []
+        for item in page.items:
+            shown = item.model_dump(mode="json")
+            stored, later = SEEN_WITH_EFFECTS.get(item.kind, (None, False))
+            if stored and item.assertion_id is None:
+                newer, older = (page.source_id, item.source_id) if later else (item.source_id, page.source_id)
+                effects = service.link_summary(newer, stored, older)
+                if effects:
+                    shown["effects"] = effects
+            items.append(shown)
+        return items
+
     @app.get("/sources/{source_id}/relationships")
     def relationships(source_id: str, request: Request):
         """The record page's history: its links (a page), and apart from them the first page of the
@@ -707,15 +730,17 @@ def create_site_app(
                         "list": which,
                         "kind": kind,
                         "total": page.total,
-                        "items": [item.model_dump(mode="json") for item in page.items],
+                        "items": tied(service, page),
                         "next_cursor": page.next_cursor,
                     }
                 links = service.relationships(source_id, kinds=own, **read)
                 enabled = service.relationships(source_id, kinds={"enables"}, current=False, **read)
+                shown = tied(service, links)
         except FeedError as refused:
             raise SiteProblem(refused.status, refused.code, refused.detail) from None
         return {
-            **links.model_dump(mode="json"),
+            **links.model_dump(mode="json", exclude={"items"}),
+            "items": shown,
             "enables": [item.model_dump(mode="json") for item in enabled.items],
             "enables_total": enabled.total,
             "enables_next_cursor": enabled.next_cursor,

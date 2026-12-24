@@ -156,3 +156,11 @@ def test_the_websites_cursor_and_the_apis_are_no_use_to_each_other(site, store):
     api = page(store, limit=20).next_cursor
     crossed = site.get(URL, params={"list": "enables", "cursor": api})
     assert crossed.status_code == 409 and crossed.json()["code"] == "stale_cursor"
+
+
+def test_the_page_shows_a_links_reviewed_changes_and_where_to_read_them():
+    history = open("web/src/history.tsx").read()
+    assert "export function reach(item: Related)" in history and "with differing dates recorded" in history
+    assert "reach(item)" in LIST and "reach(item)" in RECORD
+    assert LIST.count('href="#law-changes"') == 1 and RECORD.count('href="#law-changes"') == 1
+    assert "listed on that record" in LIST and "listed on that record" in RECORD

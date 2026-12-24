@@ -8,7 +8,7 @@
 // the counts the site keeps. A cursor is no research pin and is dropped when the record or filter changes.
 import { useEffect, useRef, useState } from "react";
 import { ExternalLink } from "lucide-react";
-import { KINDS, day, paragraph, type Related } from "./history";
+import { KINDS, day, paragraph, reach, type Related } from "./history";
 import { Link } from "./site";
 
 type Which = "links" | "enables";
@@ -60,6 +60,18 @@ function LinkItem({ item, which }: { item: Related; which: Which }) {
       <Link to={record(item.source_id)}>{item.title}</Link>
       <span className="timeline-detail">
         {where}
+        {item.effects ? (
+          <>
+            {" · "}
+            {/* The same reviewed facts, seen as changes to the law's words: on this page when this is
+                the law changed, on the other record's page when it is the law that changed it. */}
+            {item.kind.endsWith("_by") ? (
+              <a href="#law-changes">{reach(item)}</a>
+            ) : (
+              <>{reach(item)}, listed on that record</>
+            )}
+          </>
+        ) : null}
         {item.effective_date ? ` · from ${day(item.effective_date)}` : ""}
         {" · "}
         <a href={item.evidence_url} target="_blank" rel="noreferrer">
