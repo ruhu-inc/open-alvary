@@ -254,3 +254,63 @@ def read(service, reviews, work, language, day, explicit=None):
         "dated_passages": True,
         "notice": " ".join(decision["warnings"]) or None,
     }
+
+
+UNALIGNED = "The two passages are shown as two sources. Their correspondence has not been verified."
+ONE_SIDE = "Only one of the two days has a reviewed source. This is not a comparison."
+
+
+def compare(service, reviews, work, language, days):
+    """Two days of one provision, side by side (Q04-T8). Each side is chosen as a reading of that day is,
+    alone, and keeps its own day, edition, warnings and bytes. The pair is called verified only when both
+    sides are reviewed wording and either both are the same passage of the same edition or a reviewed
+    mapping joins the earlier passage to the later one. Nothing is inferred from numbering and no words
+    are composed: a difference is told as two exact passages. A side with no reviewed source is absent,
+    never replaced, and then there is no comparison at all."""
+    sides = []
+    for day in days:
+        try:
+            context = choose(service, reviews, work, language, day)
+            passage = service.anchor(context["anchor"], as_of=day)
+            if passage.version_id != context["version"]:
+                raise SourceUnavailable("Dated source unavailable")
+        except SourceUnavailable:
+            sides.append(None)
+            continue
+        sides.append(
+            {
+                "requested_day": day.isoformat(),
+                "dated_context": context,
+                "version_id": passage.version_id,
+                "anchor_id": passage.anchor_id,
+                "locator": passage.locator,
+                "citation": passage.citation,
+                "text": passage.text,
+                "content_hash": passage.content_hash,
+                "span_hash": passage.span_hash,
+                "official_url": passage.official_url,
+            }
+        )
+    if all(side is None for side in sides):
+        raise SourceUnavailable("No reviewed wording on either day")
+    answer = {"language": language, "sides": sides, "verified": False, "relation": None, "notice": ONE_SIDE}
+    if None in sides:
+        return answer
+    first, second = sorted(sides, key=lambda side: side["requested_day"])
+    a, b = first["dated_context"], second["dated_context"]
+    answer["notice"] = UNALIGNED
+    if a["source_only"] or b["source_only"]:
+        return answer
+    if (a["version"], a["anchor"]) == (b["version"], b["anchor"]):
+        relation = "same_passage"
+    elif b["previous_anchor"] == a["anchor"]:
+        relation = "mapped"  # the later review names the earlier passage, by a reviewed mapping
+    else:
+        return answer
+    return answer | {
+        "verified": True,
+        "relation": relation,
+        "notice": None,
+        "wording_differs": first["text"] != second["text"],
+        "label_differs": first["locator"] != second["locator"],
+    }

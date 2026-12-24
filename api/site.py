@@ -612,6 +612,50 @@ def create_site_app(
             verify=lambda fresh: resolve(fresh) == snapshot,
         )
 
+    @app.get("/sources/{source_id}/comparison")
+    def comparison(source_id: str, request: Request):
+        """One provision on two days, as two exact passages (Q04-T8). Off with the dated control."""
+        if not (DATED_PASSAGES and QUOTE_PROVISIONS and dated_reviews is not None):
+            raise SourceUnavailable("Comparison unavailable")
+        _only(request, "language", "from", "to")
+        q = request.query_params
+        try:
+            if any(len(q.getlist(k)) != 1 for k in ("language", "from", "to")) or not TEXT_ASKED.fullmatch(
+                q["language"]
+            ):
+                raise ValueError
+            days = [date.fromisoformat(q[k]) for k in ("from", "to")]
+            if [d.isoformat() for d in days] != [q["from"], q["to"]] or days[0] == days[1]:
+                raise ValueError
+        except ValueError as exc:
+            raise SiteProblem(
+                400, "invalid_input", "Name one language and two different days in YYYY-MM-DD form."
+            ) from exc
+        from api.dated_reading import compare
+
+        def read(service):
+            return compare(service, dated_reviews, source_id, q["language"], days)
+
+        with catalogue() as service:
+            answer = read(service)
+        asked_as = request.state.request_id
+
+        def recheck() -> bool:
+            # Just before the first byte: both sides as they were read, or nothing is sent. A pair is
+            # never sent with one side changed or gone.
+            try:
+                with catalogue() as fresh:
+                    return read(fresh) == answer
+            except SourceUnavailable:
+                return False
+
+        def refusal(status: int, detail: str):
+            changed = "A source changed while this answer was being sent. Request it again."
+            return problem(503, "temporarily_unavailable", changed, asked_as)
+
+        payload = json.dumps(answer, ensure_ascii=False, separators=(",", ":")).encode()
+        return CheckedResponse(payload, recheck, refusal=refusal)
+
     @app.post("/sources/{source_id}/cited")
     def cited(source_id: str, request: Request):
         """A citation copied with the record page's button: added to the day's count, and nothing else kept."""
