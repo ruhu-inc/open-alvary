@@ -453,11 +453,12 @@ def draft_family(review, act: dict, now: dict) -> str | None:
     head = now.get("head")
     if not head or head.get("decision") != "approved":
         return None
-    if now.get("approved"):
+    family = None if now.get("approved") else review.family_when_approved(act, head)
+    if family is None:
+        # A current approval; or one with no Details found at its time (clock skew, an import, a hand
+        # edit): then the Details as they are decide, so a draft never stays for want of a row (KM11-02).
         record = review.built(act, now.get("view"))
         family = record.identity.family if record is not None else (now.get("view") or {}).get("family")
-    else:
-        family = review.family_when_approved(act, head)
     return family if family in DRAFT_FAMILIES else None
 
 

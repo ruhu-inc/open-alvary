@@ -201,3 +201,47 @@ def test_the_family_at_approval_is_read_from_the_details_as_they_then_stood(tmp_
         review.family_when_approved({"id": "rw-law-en"}, {"created_at": datetime(2026, 1, 1, tzinfo=UTC)})
         is None
     )
+
+
+@pytest.mark.parametrize(
+    ("edited", "now_a_bill", "public"),
+    [
+        pytest.param("rw-bill-en", True, ["rw-law"], id="published-bill-still-a-bill"),
+        pytest.param("rw-law-en", False, ["rw-law"], id="act-still-an-act"),
+        pytest.param("rw-law-en", True, [], id="act-now-says-bill"),
+    ],
+)
+def test_with_no_details_found_at_the_approval_the_details_as_they_are_decide(
+    both_decisions, store, tmp_path, monkeypatch, edited, now_a_bill, public
+):
+    # KM11-02: clock skew, an import or a hand edit can leave an approval with no Details row at or
+    # before it. A waiting edit is then judged by the Details as they are: a draft comes down, an Act stays.
+    collection = Reviewed(tmp_path)
+    collection.add("rw-law-en", "rw-law")
+    seed_published_bill(collection, store, monkeypatch)
+    collection.docs[edited].update(approved=False, family_then=None, record=bill() if now_a_bill else None)
+    collection.run(store)
+    assert public_records(store) == public
+
+
+def test_a_draft_text_comes_down_for_a_recorded_reason_and_says_which(
+    both_decisions, store, tmp_path, monkeypatch
+):
+    # KM11-03: the reason is "revoked" (through Texts.unsupported), never one guessed from absence, so
+    # the mass take-down check does not count it. A change to that path must change this test.
+    collection = Reviewed(tmp_path)
+    collection.add("rw-law-en", "rw-law")
+    seed_published_bill(collection, store, monkeypatch)
+    seen, real = [], publish.unbound_texts
+
+    def spy(corpus, texts):
+        found = real(corpus, texts)
+        seen.extend((item.work, item.why, item.denied) for item in found)
+        return found
+
+    monkeypatch.setattr(publish, "unbound_texts", spy)
+    collection.run(store)
+    mine = {(why, denied) for work, why, denied in seen if work == "rw-bill"}
+    assert mine == {("revoked", True)}
+    assert not {why for _, why, _ in seen} & set(publish.INFERRED)
+    assert public_texts(store) == [("rw-law", "en")]
