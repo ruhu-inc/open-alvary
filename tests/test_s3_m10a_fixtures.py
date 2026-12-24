@@ -72,7 +72,7 @@ def _valid_arguments(corpus):
         "check_claim": {"anchor_id": "test-node"},
         "check_currentness": {"items": [{"anchor_id": "test-node"}]},
         "get_anchor": {"anchor_id": "test-node"},
-        "get_change": {"change_id": "00000000-0000-4000-8000-000000000000"},
+        "get_change": {"event_id": "00000000-0000-4000-8000-000000000000"},
         "get_coverage": {},
         "get_legal_changes": {"source_id": source_id},
         "get_relationships": {"source_id": source_id},
@@ -104,21 +104,10 @@ def test_runtime_tools_list_matches_the_generated_reference(store, cleared, call
     assert sorted(listed, key=lambda tool: tool["name"]) == sorted(reference, key=lambda tool: tool["name"])
 
 
-@pytest.mark.xfail(strict=True, reason="GAP MCP-T10 boundaries: no pinned skills snapshot in the repository")
-def test_the_pinned_skills_snapshot_is_held_and_agrees_on_names_and_arguments():
+def test_the_pinned_skills_snapshot_is_held():
+    # Step 1 placed it; tests/test_s3_m10a_inventory.py compares it with the running tools.
     snapshot = json.loads(SKILLS_SNAPSHOT.read_text())
-    runtime = {
-        tool["name"]: (
-            sorted(tool["inputSchema"].get("required", [])),
-            sorted(set(tool["inputSchema"]["properties"]) - set(tool["inputSchema"].get("required", []))),
-        )
-        for tool in TOOLS
-    }
-    held = {
-        tool["name"]: (sorted(tool["required_args"]), sorted(tool["optional_args"]))
-        for tool in snapshot["tools"]
-    }
-    assert held == runtime
+    assert snapshot["schema_version"] == 1 and len(snapshot["tools"]) == 14
 
 
 # --- MCP-T10 · accepted and rejected calls, every tool, both profiles -------------------------------

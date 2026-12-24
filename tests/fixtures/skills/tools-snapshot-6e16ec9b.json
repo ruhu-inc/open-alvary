@@ -1,0 +1,182 @@
+{
+  "schema_version": 1,
+  "tools": [
+    {
+      "name": "check_claim",
+      "required_args": [],
+      "optional_args": [
+        "anchor_id",
+        "as_of",
+        "citation",
+        "jurisdiction",
+        "language",
+        "quote",
+        "reading"
+      ]
+    },
+    {
+      "name": "check_currentness",
+      "required_args": [
+        "items"
+      ],
+      "optional_args": []
+    },
+    {
+      "name": "get_anchor",
+      "required_args": [
+        "anchor_id"
+      ],
+      "optional_args": []
+    },
+    {
+      "name": "get_change",
+      "required_args": [
+        "event_id"
+      ],
+      "optional_args": []
+    },
+    {
+      "name": "get_coverage",
+      "required_args": [],
+      "optional_args": []
+    },
+    {
+      "name": "get_legal_changes",
+      "required_args": [
+        "source_id"
+      ],
+      "optional_args": [
+        "cursor",
+        "limit",
+        "locator"
+      ]
+    },
+    {
+      "name": "get_relationships",
+      "required_args": [
+        "source_id"
+      ],
+      "optional_args": [
+        "cursor",
+        "limit",
+        "locator",
+        "relation_type"
+      ]
+    },
+    {
+      "name": "get_source",
+      "required_args": [
+        "source_id"
+      ],
+      "optional_args": []
+    },
+    {
+      "name": "list_changes",
+      "required_args": [],
+      "optional_args": [
+        "class",
+        "cursor",
+        "jurisdiction",
+        "language",
+        "limit",
+        "q",
+        "resume_token",
+        "type",
+        "work"
+      ]
+    },
+    {
+      "name": "list_expressions",
+      "required_args": [
+        "source_id"
+      ],
+      "optional_args": []
+    },
+    {
+      "name": "resolve_citation",
+      "required_args": [
+        "citation"
+      ],
+      "optional_args": [
+        "as_of",
+        "language"
+      ]
+    },
+    {
+      "name": "retrieve_evidence",
+      "required_args": [
+        "query"
+      ],
+      "optional_args": [
+        "as_of",
+        "jurisdictions",
+        "language",
+        "max_evidence_bytes",
+        "max_units",
+        "scope",
+        "source_id"
+      ]
+    },
+    {
+      "name": "search_catalogue",
+      "required_args": [
+        "query"
+      ],
+      "optional_args": [
+        "jurisdiction",
+        "limit"
+      ]
+    },
+    {
+      "name": "search_text",
+      "required_args": [
+        "query"
+      ],
+      "optional_args": [
+        "as_of",
+        "cursor",
+        "jurisdiction",
+        "language",
+        "limit",
+        "scope"
+      ]
+    }
+  ],
+  "error_codes": [
+    "account_inactive",
+    "capacity_exhausted",
+    "credential_not_accepted",
+    "credential_required",
+    "entitlement_lapsed",
+    "entitlement_required",
+    "feed_reset",
+    "header_mismatch",
+    "host_not_allowed",
+    "insufficient_scope",
+    "invalid_credentials",
+    "invalid_cursor",
+    "invalid_filter",
+    "invalid_input",
+    "invalid_meta",
+    "jurisdiction_not_included",
+    "method_not_found",
+    "not_found_route",
+    "notifications_unsupported",
+    "organisation_suspended",
+    "origin_not_allowed",
+    "quote_too_short",
+    "quote_too_spread",
+    "rate_limited",
+    "replay_window_expired",
+    "request_too_large",
+    "result_too_large",
+    "seat_limit_exceeded",
+    "stale_cursor",
+    "temporarily_unavailable",
+    "unavailable",
+    "unsupported_filter",
+    "unsupported_method_for_version",
+    "unsupported_protocol_version",
+    "withdrawn"
+  ]
+}
