@@ -74,6 +74,9 @@ ACCESS = {"all", "open", "metadata"}
 # No public date selector before the dated-wording decision (QD05): the record page asks for the source
 # edition only. The dated read stays in the API and MCP, where it is documented.
 DATED_PASSAGES = False
+# Whether "Changes to this law" says if the record's changes were checked (Q04-T5). Off: without it an
+# empty list is told as it is today, with no statement either way.
+COVERAGE_STATEMENTS = False
 QUOTE_PROVISIONS = os.environ.get("ALVARY_QUOTE_PROVISIONS", "on") == "on"
 FILTER_VALUE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._:-]{0,63}")
 TEXT_ASKED = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}")  # an ID, as the schema bounds one
@@ -787,6 +790,10 @@ def create_site_app(
                 }
                 for edition in (page.items[0].texts if page.items else ())
             ]
+            if COVERAGE_STATEMENTS:
+                from operations.coverage import coverage
+
+                payload["coverage"] = coverage(service, page.source_id)
             return payload
 
     @app.get("/rights/{source_id}")
