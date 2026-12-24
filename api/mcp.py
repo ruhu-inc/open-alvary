@@ -880,9 +880,11 @@ def changes_tool(conn, name, arguments, keyed: bool = False):
     origin = "https://" + os.getenv("PUBLIC_DOMAIN", "open.alvary.ai")
     feed = Feed(conn, tokens(), origin, keyed=keyed)
     if name == "get_change":
-        if set(arguments) != {"event_id"} or not isinstance(arguments["event_id"], str):
+        event_id = arguments.get("event_id")
+        # The declared length is the only length looked up (MCP-T10): a UUID as list_changes gives it.
+        if set(arguments) != {"event_id"} or not isinstance(event_id, str) or len(event_id) != 36:
             return None
-        return feed.event(arguments["event_id"])
+        return feed.event(event_id)
     lists = ("jurisdiction", "work", "type", "class", "language")
     if not set(arguments) <= {*lists, "q", "resume_token", "cursor", "limit"}:
         return None
@@ -895,8 +897,10 @@ def changes_tool(conn, name, arguments, keyed: bool = False):
     limit = arguments.get("limit", 10)
     if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 25:
         return None
+    if any(k in arguments and not isinstance(arguments[k], str) for k in ("q", "resume_token", "cursor")):
+        return None  # a number or a list is not a keyword query or a token: never read as "no filter"
     values = {k: arguments[k] for k in lists if k in arguments}
-    if isinstance(arguments.get("q"), str):
+    if "q" in arguments:
         values["q"] = [arguments["q"]]
     return feed.page(
         Filters.parse(values), limit, cursor=arguments.get("cursor"), resume=arguments.get("resume_token")
