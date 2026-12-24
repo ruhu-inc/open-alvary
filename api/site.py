@@ -537,8 +537,9 @@ def create_site_app(
                 from api.dated_reading import choose
 
                 context = choose(
-                    service, dated_reviews, source_id, edition.language, day, explicit=edition.id
-                )
+                    service, dated_reviews, source_id, edition.language, day, explicit=edition.id,
+                    anchor=view.anchor_id,
+                )  # fmt: skip
                 if context["anchor"] != view.anchor_id:
                     raise SourceUnavailable("The provision has no matching date review")
             return (

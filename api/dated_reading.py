@@ -61,10 +61,28 @@ class Review:
     previous: Pin | None = None
     # The effective day comes from the review, never the publication date.
     absent_change: tuple[Pin, date] | None = None
+    # The provision this review is of, where a work has reviews of more than one.
+    component: str = ""
+    # The review's own deadline has passed: its last check is overdue (Q04-T4).
+    overdue: bool = False
+    # The end of the interval is not known. That is not an open end.
+    end_unknown: bool = False
+
+    def pins(self):
+        yield from filter(None, (self.selected, self.fallback, self.previous, self.translation))
 
 
-def choose(service, reviews, work, language, day, *, explicit=None):
+OVERDUE = "The last check of this wording is overdue."
+
+
+def choose(service, reviews, work, language, day, *, explicit=None, anchor=None):
     records = tuple(reviews())
+    if anchor is not None:
+        # One provision of a work that has reviews of several: only the reviews of the provision asked.
+        parts = {r.component for r in records if any((p.work, p.anchor) == (work, anchor) for p in r.pins())}
+        if len(parts) != 1:
+            raise SourceUnavailable("No unique reviewed wording")
+        records = tuple(r for r in records if r.component in parts or r.selected.work != work)
     choices = [
         r
         for r in records
@@ -93,7 +111,12 @@ def choose(service, reviews, work, language, day, *, explicit=None):
     mapped_to = None
     translation = None
     missing = None
+    unsettled = review.overdue or review.end_unknown
     try:
+        if unsettled and kind != "original":
+            # No dated conclusion from a review that is overdue or whose end is not known: only the
+            # separately reviewed original may still open.
+            raise SourceUnavailable("Unsettled date review")
         view = pin.verify(service, day)
         for support in review.requires:
             support.verify(service, day)
@@ -133,6 +156,8 @@ def choose(service, reviews, work, language, day, *, explicit=None):
         pin = review.fallback
         view = pin.verify(service, day)
         result, kind, previous = "incomplete", "original", None
+    if unsettled:
+        result, previous = "incomplete", None
     if result == "reviewed":
         edition, _, _ = service.version(pin.version)
         changes = view.unapplied_changes or ()
@@ -197,6 +222,8 @@ def choose(service, reviews, work, language, day, *, explicit=None):
     }[result]
     if missing and result in ("no_consolidation", "language_gap"):
         warnings.append(missing)
+    if review.overdue:
+        warnings.append(OVERDUE)
     return {
         "requested_day": day.isoformat(),
         "reviewed_through": review.reviewed_through.isoformat(),
