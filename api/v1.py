@@ -37,7 +37,14 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from api import courts, text_index
 from api.admission import AdmissionUnavailable
-from api.catalogue import MAX_CITATION, MAX_OFFSET, InvalidSearch, LegacyCatalogue, SourceUnavailable
+from api.catalogue import (
+    MAX_CITATION,
+    MAX_OFFSET,
+    InvalidSearch,
+    LegacyCatalogue,
+    SourceUnavailable,
+    settled,
+)
 from api.credentials import NOT_INCLUDED, audience, problem
 from api.emission import MAX_SINGLE_RESPONSE_BYTES, CheckedFileResponse, CheckedResponse, CheckedText
 from api.openapi_docs import describe
@@ -383,14 +390,27 @@ def create_v1_app(
         service: LegacyCatalogue = Depends(catalogue),
     ) -> SourceRelationships:
         check_source(request, service, source_id)
-        return service.relationships(
-            source_id,
+        asked = dict(
             kinds=[kind] if kind else None,
             limit=limit,
             cursor=cursor,
             locator=locator,
             audience=audience(request),
         )
+        page = service.relationships(source_id, **asked)
+        said = settled(page.model_dump(mode="json"))
+
+        def recheck() -> bool:
+            """Immediately before the first byte (GRF-11): the record, every link on the page, each
+            linked record and the count are as they were read. A link withdrawn, a record gone from
+            public view or a list that moved in between: nothing of this answer is sent."""
+            try:
+                with session() as fresh:
+                    return settled(fresh.relationships(source_id, **asked).model_dump(mode="json")) == said
+            except (SourceUnavailable, InvalidSearch, FeedError):
+                return False
+
+        return checked(request, page.model_dump_json().encode(), recheck, None)
 
     @app.get("/sources/{source_id}/legal-changes")
     def legal_changes(
@@ -450,8 +470,9 @@ def create_v1_app(
         offered = {t.strip().removeprefix("W/") for t in request.headers.get("if-none-match", "").split(",")}
         return "*" in offered or tag.removeprefix("W/") in offered
 
-    def checked(request: Request, payload: bytes, recheck, tag: str, kind=CheckedResponse) -> Response:
-        if unchanged(request, tag):
+    def checked(request: Request, payload: bytes, recheck, tag: str | None, kind=CheckedResponse) -> Response:
+        """``tag`` None: an answer that is no cache validator (a page of a list, with its cursor)."""
+        if tag is not None and unchanged(request, tag):
             if not recheck():
                 raise SourceUnavailable("No longer public")
             return Response(status_code=304, headers={"ETag": tag})
@@ -461,7 +482,8 @@ def create_v1_app(
             return problem("temporarily_unavailable", request_id(request), detail=changed)
 
         response = kind(payload, recheck, refusal=refusal)
-        response.headers["ETag"] = tag
+        if tag is not None:
+            response.headers["ETag"] = tag
         return response
 
     def unapplied_header(response: Response, service: LegacyCatalogue, source, version) -> Response:

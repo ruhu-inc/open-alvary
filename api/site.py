@@ -43,6 +43,7 @@ from api.catalogue import (
     InvalidSearch,
     LegacyCatalogue,
     SourceUnavailable,
+    settled,
 )
 from api.emission import CheckedFileResponse, CheckedResponse
 from api.project import project_info
@@ -718,33 +719,53 @@ def create_site_app(
             raise SiteProblem(400, "invalid_input", "kind is one of the kinds of link the list shows")
         elif cursor is not None and not 1 <= len(cursor) <= 200:
             raise SiteProblem(400, "invalid_input", "Invalid cursor")
+
+        def read(service) -> dict:
+            # The website's cursors are its own: sealed for it, no use to an API caller or the tools.
+            asked = dict(limit=PAGE_SIZE, audience="site")
+            if which is not None:
+                kinds = {"enables"} if which == "enables" else {kind} if kind else own
+                page = service.relationships(source_id, kinds=kinds, cursor=cursor, current=False, **asked)
+                return {
+                    "source_id": page.source_id,
+                    "list": which,
+                    "kind": kind,
+                    "total": page.total,
+                    "items": tied(service, page),
+                    "next_cursor": page.next_cursor,
+                }
+            links = service.relationships(source_id, kinds=own, **asked)
+            enabled = service.relationships(source_id, kinds={"enables"}, current=False, **asked)
+            return {
+                **links.model_dump(mode="json", exclude={"items"}),
+                "items": tied(service, links),
+                "enables": [item.model_dump(mode="json") for item in enabled.items],
+                "enables_total": enabled.total,
+                "enables_next_cursor": enabled.next_cursor,
+            }
+
         try:
             with catalogue() as service:
-                # The website's cursors are its own: sealed for it, no use to an API caller or the tools.
-                read = dict(limit=PAGE_SIZE, audience="site")
-                if which is not None:
-                    kinds = {"enables"} if which == "enables" else {kind} if kind else own
-                    page = service.relationships(source_id, kinds=kinds, cursor=cursor, current=False, **read)
-                    return {
-                        "source_id": page.source_id,
-                        "list": which,
-                        "kind": kind,
-                        "total": page.total,
-                        "items": tied(service, page),
-                        "next_cursor": page.next_cursor,
-                    }
-                links = service.relationships(source_id, kinds=own, **read)
-                enabled = service.relationships(source_id, kinds={"enables"}, current=False, **read)
-                shown = tied(service, links)
+                answer = read(service)
         except FeedError as refused:
             raise SiteProblem(refused.status, refused.code, refused.detail) from None
-        return {
-            **links.model_dump(mode="json", exclude={"items"}),
-            "items": shown,
-            "enables": [item.model_dump(mode="json") for item in enabled.items],
-            "enables_total": enabled.total,
-            "enables_next_cursor": enabled.next_cursor,
-        }
+        said, asked_as = settled(answer), request.state.request_id
+
+        def recheck() -> bool:
+            """Immediately before the first byte (GRF-11): everything in the answer, the changes behind
+            each link among it, is as it was read. Otherwise nothing of it is sent."""
+            try:
+                with catalogue() as fresh:
+                    return settled(read(fresh)) == said
+            except (SourceUnavailable, InvalidSearch, FeedError):
+                return False
+
+        def refusal(status: int, detail: str):
+            changed = "The list changed while this answer was being sent. Request it again."
+            return problem(503, "temporarily_unavailable", changed, asked_as)
+
+        payload = json.dumps(answer, ensure_ascii=False, separators=(",", ":")).encode()
+        return CheckedResponse(payload, recheck, refusal=refusal)
 
     @app.get("/sources/{source_id}/legal-changes")
     def legal_changes(source_id: str, request: Request):

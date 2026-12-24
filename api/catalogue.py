@@ -203,7 +203,17 @@ SEEN_WITH_EFFECTS = {
     "repealed_by": ("repeals", False),
 }
 LINK_PARTS = 50
-EDGE_CURSOR_SECONDS = 900  # as the change feed's and the passage search's
+EDGE_CURSOR_SECONDS = 900
+
+
+def settled(answer: dict) -> dict:
+    """A links answer as it is compared just before it is sent (GRF-11, the correction clock): all of it,
+    with each cursor as only whether there is one (two cursors to one place never read alike)."""
+    return {
+        k: bool(v) if k.endswith("next_cursor") else v for k, v in answer.items()
+    }  # as the change feed's and the passage search's
+
+
 RESTART = "This list changed or its cursor expired. Start again from the first page."
 
 
