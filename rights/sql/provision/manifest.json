@@ -425,5 +425,15 @@
       "corpus.proposition",
       "corpus.forum_assessment"
     ]
+  },
+  {
+    "revision": "0080",
+    "anchor": "corpus.cohort",
+    "file": "v0080.sql",
+    "requires": [
+      "corpus.cohort",
+      "corpus.cohort_selection",
+      "corpus.cohort_switch_log"
+    ]
   }
 ]

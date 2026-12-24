@@ -87,7 +87,9 @@ RECORDED_FACTS = ("citation", "judicial_treatment", "legal_event", "membership",
 # holds a provision's words over an interval, whether a record's changes were checked, what a judgment
 # decided and whether that carries authority in a forum. dated_review_active names what is in use.
 DECISIONS = ("component_mapping", "coverage_attestation", "dated_review", "forum_assessment", "proposition")
-FACTS = (*RECORDED_FACTS, "currentness_profile", "legal_change", *DECISIONS, "dated_review_active")
+# Which slice of the catalogue a capability is open for (S5 M8): the definitions, the pointer and its log.
+COHORTS = ("cohort", "cohort_selection", "cohort_switch_log")
+FACTS = (*RECORDED_FACTS, "currentness_profile", "legal_change", *DECISIONS, "dated_review_active", *COHORTS)
 
 # api_key without secret_hash; what is left says which keys exist, never what they are.
 KEY_COLUMNS = (
@@ -361,6 +363,10 @@ PUBLISH = Login(
             # operations.coverage, operations.precedent). Only what is in use is rewritten.
             **dict.fromkeys(DECISIONS, "SELECT, INSERT"),
             "dated_review_active": "SELECT, INSERT, UPDATE, DELETE",
+            # A cohort's definition and its log are added to; only the pointer is moved, never removed.
+            "cohort": "SELECT, INSERT",
+            "cohort_switch_log": "SELECT, INSERT",
+            "cohort_selection": "SELECT, INSERT, UPDATE",
         },
     },
     ("policy.allocate_publication_revision()",),
