@@ -47,6 +47,25 @@ def test_every_error_code_the_skills_know_is_a_documented_code():
     assert set(snapshot["error_codes"]) <= documented, set(snapshot["error_codes"]) - documented
 
 
+# Refusals the service can give a tool call that the pinned snapshot does not list: the project and key
+# restrictions added after the pin. A skill that meets one has no rule for it. The proposed patch
+# (2026-12-24-s3-m10a-skills-proposed-patch-6e16ec9b.patch, in the review records) adds them.
+SKILLS_BEHIND_CODES = {
+    "admin_key_not_for_reading",
+    "key_class_excluded",
+    "network_not_allowed",
+    "outside_project",
+    "project_class_excluded",
+}
+
+
+def test_the_skills_snapshot_lacks_only_the_declared_refusal_codes():
+    from api.credentials import STATUS
+
+    snapshot = json.loads(SKILLS_SNAPSHOT.read_text())
+    assert set(STATUS) - set(snapshot["error_codes"]) == SKILLS_BEHIND_CODES
+
+
 def test_every_tool_declares_a_closed_input_and_read_only_annotations():
     for tool in TOOLS:
         assert tool["inputSchema"]["additionalProperties"] is False, tool["name"]

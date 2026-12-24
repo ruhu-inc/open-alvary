@@ -3,7 +3,7 @@
 // TypeScript, used by the site and by the build (web/docs-files.ts), which publishes each page as
 // Markdown and the whole set as llms.txt.
 
-import { formatCommand, mcpUrl, verifiedHosts } from "../ai-hosts";
+import { formatCommand, lapsesOn, mcpUrl, verifiedHosts } from "../ai-hosts";
 import { errorsMarkdown } from "./errors";
 import { frontMatter } from "./markdown";
 import { type Examples, referenceOverview, referencePages, type Spec, type Tool } from "./reference";
@@ -92,6 +92,8 @@ function aiHostsMarkdown(): string {
       ? `${host.consentNote} Plugin and agent skills: [${host.pluginRepoUrl.replace(/^https?:\/\//, "")}](${host.pluginRepoUrl}).`
       : host.consentNote;
     blocks.push(note);
+    // This page can be built or saved ahead of time, so it says how long the listing holds.
+    blocks.push(`Tried with Open Alvary; this listing holds until ${lapsesOn(host)} unless it is tried again.`);
   }
   return blocks.join("\n\n");
 }

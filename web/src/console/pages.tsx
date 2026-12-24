@@ -2168,7 +2168,7 @@ export function Apps({ org, project, projects }: PageProps) {
       <Heading
         title="Connected apps"
         org={org}
-        description={`Apps such as ${hostListText(verifiedHosts(), "and")} that you've allowed to read the corpus for this organisation${scopeWords(projects, project)}. You choose the project when you approve an app.`}
+        description={`${verifiedHosts().length ? `Apps such as ${hostListText(verifiedHosts(), "and")}` : "Apps"} that you've allowed to read the corpus for this organisation${scopeWords(projects, project)}. You choose the project when you approve an app.`}
         action={
           active && mayBuild(projects, project) ? (
             <button className="btn" type="button" onClick={() => go("/console/connect")}>
@@ -2242,9 +2242,11 @@ export function Apps({ org, project, projects }: PageProps) {
   );
 }
 
-const CONNECT_HOSTS = [...verifiedHosts(), ...AI_HOSTS.filter((host) => host.id === "rest")];
+// Read when the page is shown, so a host whose check has lapsed is not offered (HOST-T3).
+const connectHosts = () => [...verifiedHosts(), ...AI_HOSTS.filter((host) => host.id === "rest")];
 
 export function Connect({ org }: PageProps) {
+  const CONNECT_HOSTS = connectHosts();
   const initial = new URLSearchParams(location.search).get("app");
   const [tab, setTab] = useState<string>(
     CONNECT_HOSTS.some((host) => host.id === initial) ? initial! : CONNECT_HOSTS[0].id,

@@ -312,7 +312,6 @@ def test_the_unapplied_changes_header_uses_the_d4_03_words():
 # --- HOST-T3 · expiry contract --------------------------------------------------------------------
 
 
-@pytest.mark.xfail(strict=True, reason="GAP HOST-T3: a verified host claim carries no expiry record")
 def test_every_verified_host_claim_carries_its_expiry_record():
     registry = Path("web/src/ai-hosts.ts").read_text()
     entries = re.split(r"\n  \{\n", registry)[1:]

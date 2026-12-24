@@ -8,12 +8,38 @@ export type AiHostInstallStep = {
   copyable?: boolean;
 };
 
+// What the Open Alvary side of a host check depends on. A check made against other protocol revisions,
+// another permission or another way of signing in no longer supports a "verified" label (HOST-T3).
+// tests/test_s3_m10a_hosts.py holds these to api/mcp.py and the sign-in service, so changing either
+// there forces a change here, and every host not checked again stops being listed as verified.
+export const CURRENT_CONTRACT = {
+  protocols: "2026-07-28, 2025-06-18",
+  scope: "corpus:read",
+} as const;
+
+// The proof behind one "verified" label (HOST-T3, expiry contract). Times are UTC, written with a Z.
+export type HostVerification = {
+  verifiedAt: string; // when the journey was last carried out on the host
+  expiresAt: string; // the label lapses at this instant unless the journey is carried out again
+  testedBuild: {
+    host: string; // the host's own version, or "not recorded"
+    protocols: string; // CURRENT_CONTRACT.protocols at the time
+    server: string; // the Open Alvary commit the host was tried against
+  };
+  owner: string; // who keeps this claim true
+  authMode: AiHost["authMethod"];
+  clientSurface: "web" | "desktop" | "cli" | "ide";
+  scope: string;
+  evidence: string; // where the proof is kept, with nothing private in it
+};
+
 export type AiHost = {
   id: string;
   name: string;
   summary: string;
   audience: "consumer" | "agent";
   status: "verified" | "developer_fallback" | "deferred";
+  verification?: HostVerification;
   authMethod: "oauth_cimd" | "oauth_dcr" | "api_key";
   pluginRepoUrl?: string;
   consentNote: string;
@@ -41,6 +67,11 @@ export function formatCommand(command: string, origin?: string): string {
   return command.replaceAll("{{mcpUrl}}", mcpUrl(origin));
 }
 
+// The four labels that existed before the expiry contract had no test record. They are carried over for
+// 30 days from the day the contract landed (owner's default D3-6) and lapse then unless each journey is
+// carried out again and recorded here with its own date, build and evidence.
+const CARRIED_OVER_UNTIL = "2027-01-23T00:00:00Z";
+
 export const AI_HOSTS: readonly AiHost[] = [
   {
     id: "claude",
@@ -48,6 +79,16 @@ export const AI_HOSTS: readonly AiHost[] = [
     summary: "Settings → Plugins → Browse plugins → Add custom connector, paste the MCP address, then sign in.",
     audience: "consumer",
     status: "verified",
+    verification: {
+      verifiedAt: "2026-11-26T18:06:34Z",
+      expiresAt: CARRIED_OVER_UNTIL,
+      testedBuild: { host: "not recorded", protocols: CURRENT_CONTRACT.protocols, server: "cf8ce2c0" },
+      owner: "Ruhu, Inc.",
+      authMode: "oauth_cimd",
+      clientSurface: "web",
+      scope: CURRENT_CONTRACT.scope,
+      evidence: "git:cf8ce2c0 (the commit that listed it; no test record was kept)",
+    },
     authMethod: "oauth_cimd",
     consentNote: "Shows Verified publisher on the Open Alvary approval page.",
     installSteps: [
@@ -65,6 +106,16 @@ export const AI_HOSTS: readonly AiHost[] = [
     summary: "Run claude mcp add with the MCP address, then authenticate via /mcp.",
     audience: "agent",
     status: "verified",
+    verification: {
+      verifiedAt: "2026-11-26T18:06:34Z",
+      expiresAt: CARRIED_OVER_UNTIL,
+      testedBuild: { host: "not recorded", protocols: CURRENT_CONTRACT.protocols, server: "cf8ce2c0" },
+      owner: "Ruhu, Inc.",
+      authMode: "oauth_cimd",
+      clientSurface: "cli",
+      scope: CURRENT_CONTRACT.scope,
+      evidence: "git:cf8ce2c0 (the commit that listed it; no test record was kept)",
+    },
     authMethod: "oauth_cimd",
     pluginRepoUrl: PLUGIN_REPO_URL,
     consentNote: "Shows Verified publisher with a local browser sign-in notice on the Open Alvary approval page.",
@@ -85,6 +136,16 @@ export const AI_HOSTS: readonly AiHost[] = [
     summary: "Run codex mcp add with the MCP address, then sign in with codex mcp login.",
     audience: "agent",
     status: "verified",
+    verification: {
+      verifiedAt: "2026-11-26T18:06:34Z",
+      expiresAt: CARRIED_OVER_UNTIL,
+      testedBuild: { host: "not recorded", protocols: CURRENT_CONTRACT.protocols, server: "cf8ce2c0" },
+      owner: "Ruhu, Inc.",
+      authMode: "oauth_cimd",
+      clientSurface: "cli",
+      scope: CURRENT_CONTRACT.scope,
+      evidence: "git:cf8ce2c0 (the commit that listed it; no test record was kept)",
+    },
     authMethod: "oauth_cimd",
     pluginRepoUrl: PLUGIN_REPO_URL,
     consentNote: "Shows Verified publisher with a local browser sign-in notice on the Open Alvary approval page.",
@@ -107,6 +168,16 @@ export const AI_HOSTS: readonly AiHost[] = [
     summary: "Install the Open Alvary plugin with agy plugin install, then approve in your browser.",
     audience: "agent",
     status: "verified",
+    verification: {
+      verifiedAt: "2026-11-28T00:41:03Z",
+      expiresAt: CARRIED_OVER_UNTIL,
+      testedBuild: { host: "not recorded", protocols: CURRENT_CONTRACT.protocols, server: "9eff1e16" },
+      owner: "Ruhu, Inc.",
+      authMode: "oauth_cimd",
+      clientSurface: "ide",
+      scope: CURRENT_CONTRACT.scope,
+      evidence: "git:9eff1e16 (the commit that listed it; no test record was kept)",
+    },
     authMethod: "oauth_cimd",
     pluginRepoUrl: PLUGIN_REPO_URL,
     consentNote: "Shows Verified publisher on the Open Alvary approval page.",
@@ -193,8 +264,47 @@ export const AI_HOSTS: readonly AiHost[] = [
   },
 ];
 
-export function verifiedHosts(): AiHost[] {
-  return AI_HOSTS.filter((host) => host.status === "verified");
+const UTC_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+
+// Why a host may not be shown as verified at `now`, or null when its proof holds. Anything missing,
+// inconsistent, dated in the future, lapsed or made against another contract fails; nothing is assumed.
+export function claimProblem(
+  host: AiHost,
+  now: Date = new Date(),
+  contract: { protocols: string; scope: string } = CURRENT_CONTRACT,
+): string | null {
+  if (host.status !== "verified") return "not_claimed";
+  const proof = host.verification;
+  if (!proof) return "no_record";
+  const build = proof.testedBuild;
+  const texts = [proof.owner, proof.evidence, proof.scope, proof.clientSurface, proof.authMode];
+  if (!build || [build.host, build.protocols, build.server, ...texts].some((value) => !value || !value.trim()))
+    return "incomplete_record";
+  if (!UTC_INSTANT.test(proof.verifiedAt) || !UTC_INSTANT.test(proof.expiresAt)) return "invalid_date";
+  const verified = Date.parse(proof.verifiedAt);
+  const expires = Date.parse(proof.expiresAt);
+  const at = now.getTime();
+  if (Number.isNaN(verified) || Number.isNaN(expires) || Number.isNaN(at)) return "invalid_date";
+  if (expires <= verified) return "inconsistent_dates";
+  if (verified > at) return "dated_in_the_future";
+  if (at >= expires) return "expired";
+  if (proof.authMode !== host.authMethod) return "sign_in_changed";
+  if (proof.scope !== contract.scope) return "permission_changed";
+  if (build.protocols !== contract.protocols) return "build_changed";
+  return null;
+}
+
+// The hosts every page lists as verified. Read at display, with the reader's clock: a page left open or
+// restored from a cache stops listing a host at its deadline without a new release.
+export function verifiedHosts(now: Date = new Date()): AiHost[] {
+  return AI_HOSTS.filter((host) => claimProblem(host, now) === null);
+}
+
+// The day a host's label lapses, as "23 January 2027", for the guides that are built ahead of time.
+export function lapsesOn(host: AiHost): string {
+  const at = new Date(host.verification?.expiresAt ?? "");
+  if (Number.isNaN(at.getTime())) return "";
+  return at.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 }
 
 export function hostListText(
@@ -202,7 +312,9 @@ export function hostListText(
   conjunction: "and" | "or" = "and",
 ): string {
   const names = hosts.map((host) => host.name);
-  if (names.length <= 1) return names[0] ?? "";
+  // With no host listed as verified the sentences still read: "connect an AI app", "AI apps don't need one".
+  if (!names.length) return conjunction === "or" ? "an AI app" : "AI apps";
+  if (names.length === 1) return names[0];
   if (names.length === 2) return `${names[0]} ${conjunction} ${names[1]}`;
   return `${names.slice(0, -1).join(", ")} ${conjunction} ${names[names.length - 1]}`;
 }
