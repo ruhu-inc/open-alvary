@@ -112,3 +112,101 @@ def test_after_revocation_every_tool_is_refused_and_the_old_answer_is_not_replay
         code = body.get("code") or body["error"]["data"]["code"]
         assert code == ("invalid_credentials" if how == "key-revoked" else "entitlement_lapsed")
         assert "Freedom of Information" not in after.text
+
+
+# --- Q10-T5 · the reference client, REST and the AI tools give one answer -----------------------------
+
+import importlib  # noqa: E402
+import sys  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+from test_v1_text import UNITS, publish_act, withdraw  # noqa: E402
+
+from api.v1 import create_v1_app  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "clients" / "python"))
+oa = importlib.import_module("open_alvary_client")
+QUESTION = "repaid from salary"
+PARITY = (  # what Q10-T5 says a client must keep: words, attribution, language, authority, warnings
+    "text", "span_hash", "content_hash", "citation", "language", "source_id", "version_id", "anchor_id",
+    "currentness", "authority", "attribution", "complete", "start_byte", "end_byte",
+)  # fmt: skip
+
+
+@pytest.fixture
+def served(pg_engine, monkeypatch, tmp_path):
+    monkeypatch.delenv("PUBLIC_DOMAIN", raising=False)
+    migrate(pg_engine)
+    store = Store(pg_engine)
+    _, version, nodes = publish_act(store, UNITS)
+    rest = TestClient(create_v1_app(store, tmp_path, lambda: []))
+    tools = TestClient(create_app(store, tmp_path))
+    client = oa.Client("http://testserver", "k", transport=rest._transport)
+    return store, rest, tools, client, version, nodes
+
+
+def _tool(tools, caller, name, arguments):
+    answer = caller(tools, "tools/call", {"name": name, "arguments": arguments}).json()["result"]
+    assert answer["isError"] is False, answer
+    return answer.get("structuredContent") or json.loads(answer["content"][0]["text"])
+
+
+@pytest.mark.parametrize("caller", [rpc, rpc26])
+def test_the_old_client_rest_and_the_tools_give_the_same_evidence_for_the_same_request(served, caller):
+    store, rest, tools, client, version, nodes = served
+    asked = {"max_units": 5, "max_evidence_bytes": 8192}
+    answer = client.retrieve(QUESTION, **asked)
+    direct = rest.get("/retrieve", params={"q": QUESTION, **asked}).json()
+    by_tool = _tool(tools, caller, "retrieve_evidence", {"query": QUESTION, **asked})
+    assert answer.pack == direct == by_tool and answer.checked and not answer.from_cache
+    raw = version.canonical_text.encode()
+    assert direct["evidence"], direct
+    for cited, unit in zip(answer.units, direct["evidence"], strict=True):
+        for field in PARITY:
+            assert cited.unit.get(field) == unit.get(field), field
+        # The words are the published bytes, in UTF-8, through the client as through REST.
+        assert cited.unit["text"].encode() == raw[unit["start_byte"] : unit["end_byte"]]
+    assert answer.pack["status"] == direct["status"] and answer.pack.get("notices") == direct.get("notices")
+    # The check gives one answer on all three.
+    items = [{"anchor_id": u["anchor_id"], "span_hash": u["span_hash"]} for u in direct["evidence"]]
+    checked = client.check(items)
+    assert checked["results"] == rest.post("/currentness", json={"items": items}).json()["results"]
+    assert checked["results"] == _tool(tools, caller, "check_currentness", {"items": items})["results"]
+
+
+def test_the_old_client_rejects_changed_bytes_and_stops_serving_a_withdrawn_text(served):
+    store, rest, tools, client, version, nodes = served
+    client.sync_changes()  # a feed position, so the pack may be cached
+    first = client.retrieve(QUESTION)
+    assert first.units and not first.from_cache
+    assert client.retrieve(QUESTION).from_cache  # reused while nothing changed
+    # A hash that is not the part's: the check names it, and it is not "unchanged".
+    wrong = [{"anchor_id": first.units[0].unit["anchor_id"], "span_hash": "0" * 64}]
+    assert client.check(wrong)["results"][0]["result"] != "unchanged"
+    withdraw(store)
+    client.feed_interval = client.feed_interval * 0  # read the feed before the next answer
+    after = client.retrieve(QUESTION)
+    assert not after.from_cache and after.pack["evidence"] == [], after.pack
+    words = first.units[0].unit["text"]
+    assert all(words != (record["unit"] or {}).get("text") for _, record in client.cache.scan("unit"))
+
+
+@pytest.mark.parametrize(
+    ("params", "status", "code"),
+    [
+        ({"cursor": "not-a-cursor"}, 400, "invalid_cursor"),
+        ({"resume_token": "not-a-token"}, 400, "invalid_cursor"),
+        ({"limit": 0}, 400, "invalid_input"),
+        ({"event_type": "withdrawal"}, 400, "invalid_input"),  # a parameter the feed does not have
+        ({"type": "no_such_kind"}, 400, "invalid_filter"),
+        ({"class": "no_such_class"}, 400, "invalid_filter"),
+        ({"start": "now", "cursor": "x"}, 400, None),
+    ],
+)
+def test_a_continuation_or_filter_the_feed_cannot_use_is_refused_by_name(served, params, status, code):
+    store, rest, *_ = served
+    answer = rest.get("/changes", params=params)
+    assert answer.status_code == status, answer.text
+    assert answer.headers["content-type"] == "application/problem+json"
+    assert code is None or answer.json()["code"] == code, answer.json()
+    assert "events" not in answer.json()  # no part of a page beside a refusal

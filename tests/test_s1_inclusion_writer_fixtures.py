@@ -136,7 +136,8 @@ def test_the_public_header_description_does_not_promise_completeness():
 
     text = HEADERS["UnappliedChanges"]["description"]
     assert "Absent when there are none" not in text
-    assert "does not show that" in text and "complete" in text
+    # The words are now those API-T-Q04 fixes (S3 M10a step 5); the meaning this test guards is the same.
+    assert "Its absence establishes neither complete coverage nor current wording." in text
 
 
 def inclusion_on(browser, doc, event_id):

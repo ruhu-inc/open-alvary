@@ -26,6 +26,41 @@ export const CODES: [number, string, string][] = [
   [400, "unsupported_filter", "The change feed cannot filter by this yet."],
   [
     400,
+    "unsupported_protocol_version",
+    "The AI tools address does not speak the MCP revision named in MCP-Protocol-Version. It speaks 2026-07-28 and 2025-06-18 (and takes 2025-03-26 as the older one).",
+  ],
+  [
+    400,
+    "unsupported_method_for_version",
+    "The method does not exist in the MCP revision the request names: under 2026-07-28 use server/discover, not initialize.",
+  ],
+  [
+    400,
+    "header_mismatch",
+    "Under MCP 2026-07-28 the MCP-Protocol-Version, Mcp-Method and Mcp-Name headers must say what the request body says. Send the same method, tool name and revision in both.",
+  ],
+  [
+    400,
+    "invalid_meta",
+    "Under MCP 2026-07-28 params._meta must carry the protocol revision and the client's capabilities. `message` names what is missing.",
+  ],
+  [
+    400,
+    "notifications_unsupported",
+    "The AI tools address keeps no session, so under MCP 2026-07-28 it takes no notifications. Send requests only.",
+  ],
+  [
+    400,
+    "quote_too_short",
+    "Check a claim needs more words to match: the quote, or one of its pieces around an omission, is too short. Quote more of the passage.",
+  ],
+  [
+    400,
+    "quote_too_spread",
+    "The pieces of a quote with omissions lie too far apart in the published text to be one quotation. Check each piece on its own.",
+  ],
+  [
+    400,
     "invalid_cursor",
     "The cursor or resume token is not valid, or was issued for other filters or another page size.",
   ],
@@ -83,8 +118,24 @@ export const CODES: [number, string, string][] = [
   ],
   [403, "account_inactive", "The person's account is suspended or closed."],
   [403, "organisation_suspended", "The organisation is suspended."],
+  [
+    403,
+    "seat_limit_exceeded",
+    "The organisation has more members than its plan allows. An owner changes the plan or removes members in the console.",
+  ],
+  [
+    403,
+    "host_not_allowed",
+    "The AI tools address was reached under a host name it does not answer to. Use https://api.open.alvary.ai/mcp.",
+  ],
+  [
+    403,
+    "origin_not_allowed",
+    "A web page on another site called the AI tools address from the browser. Call it from your server or from an AI app, not from a page.",
+  ],
   [403, "wrong_address", "The request did not come through open.alvary.ai or api.open.alvary.ai. Use those addresses."],
   [404, "unavailable", "There is no such record or change, or it is not public."],
+  [404, "method_not_found", "The AI tools address has no such MCP method. It answers discovery or initialisation, ping, tools/list and tools/call."],
   [
     404,
     "not_found_route",

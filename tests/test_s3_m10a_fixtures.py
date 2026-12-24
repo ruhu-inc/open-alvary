@@ -302,9 +302,6 @@ def test_instructions_inside_a_title_and_a_paragraph_stay_data(store, cleared, c
 # --- API-T-Q04 · header description (D4-03) -------------------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True, reason="GAP API-T-Q04: X-Unapplied-Changes is not described in the D4-03 words"
-)
 def test_the_unapplied_changes_header_uses_the_d4_03_words():
     document = json.loads(Path("web/src/docs/data/openapi.json").read_text())
     header = document["components"]["headers"]["UnappliedChanges"]

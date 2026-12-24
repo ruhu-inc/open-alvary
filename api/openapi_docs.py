@@ -2114,12 +2114,10 @@ HEADERS = {
         "schema": {"type": "string"},
     },
     "UnappliedChanges": {
-        "description": "How many reviewed later changes affecting this law this text is not recorded as "
-        "including: parts a later law substituted, repealed, amended or inserted, where the reviewed answer "
-        "for this text is no, partly or not checked. The words of those parts may not be the law's words now: "
-        "see Get a record's changes (`/sources/{source_id}/legal-changes`). Absent when no reviewed change is "
-        "counted for this text. Its absence does not show that the list of changes is complete or that the "
-        "text is current: changes not yet reviewed are not counted.",
+        # The words are fixed by API-T-Q04 (D4-03, public-interfaces.md): change them there first.
+        "description": "Counts reviewed changes affecting this edition that are omitted, partly included or "
+        "unchecked. The header is absent when this count is zero. Its absence establishes neither complete "
+        "coverage nor current wording. Consult the changes summary for coverage when available.",
         "schema": {"type": "integer", "minimum": 1},
     },
     "RetryAfter": {

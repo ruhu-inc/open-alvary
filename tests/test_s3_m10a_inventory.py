@@ -40,10 +40,6 @@ def test_the_pinned_skills_snapshot_differs_only_by_the_declared_optional_argume
     assert behind == SKILLS_BEHIND
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="GAP MAC-06: eleven codes the tools answer with have no entry on the errors page (step 5)",
-)
 def test_every_error_code_the_skills_know_is_a_documented_code():
     snapshot = json.loads(SKILLS_SNAPSHOT.read_text())
     documented = set(re.findall(r'\[\s*\d+,\s*"([a-z_]+)"', Path("web/src/docs/errors.ts").read_text()))
