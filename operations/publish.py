@@ -1737,8 +1737,7 @@ def _denied(version: SourceVersion, documents: list[Bound]) -> str | None:
     if not own or any(sha in d.hashes and not d.why for d in own):
         return None
     reasons = [
-        d.why if d.why in ("revoked", "held", "draft") else "revoked" if sha in d.revoked else None
-        for d in own
+        d.why if d.why in ("revoked", "held") else "revoked" if sha in d.revoked else None for d in own
     ]
     return reasons[0] if all(reasons) else None
 
@@ -1824,7 +1823,7 @@ def unbound_texts(corpus: Corpus, texts: Texts) -> list[Unbound]:
             ):
                 continue  # the text approved in its place is not public yet: readers keep this one
             if why:
-                denied = why in ("revoked", "held", "draft", "replaced")
+                denied = why in ("revoked", "held", "replaced")
                 found.append(Unbound(version.id, key[0], key[1], version.content_hash, why, denied))
     return found
 
