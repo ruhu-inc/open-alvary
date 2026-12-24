@@ -115,3 +115,34 @@ def test_the_website_sends_nothing_of_a_list_that_changed_before_its_first_byte(
     assert "ng-order" not in answer.text and "items" not in answer.json()
     again = site.get(SITE, params=params)
     assert again.status_code == (404 if what == "the record itself leaves public view" else 200)
+
+
+@pytest.mark.parametrize("what", CHANGES)
+@pytest.mark.parametrize("caller", ["rpc", "rpc26"])
+def test_the_tool_gives_nothing_of_an_answer_that_changed_before_it_was_handed_over(
+    served, store, tmp_path, monkeypatch, what, caller
+):
+    import json
+
+    import test_mcp
+
+    from api.main import create_app
+
+    _, _, whole = served
+    tools = TestClient(create_app(store, tmp_path))
+    ask = {
+        "name": "get_relationships",
+        "arguments": {"source_id": LAW, "relation_type": "enables", "limit": 10},
+    }
+    done = after_the_read(monkeypatch, lambda: store.save(CHANGES[what](whole)))
+    reply = getattr(test_mcp, caller)(tools, "tools/call", ask).json()
+    assert done and reply["result"]["isError"] is True, reply
+    assert reply["result"]["structuredContent"]["code"] == "temporarily_unavailable"
+    assert "ng-order" not in json.dumps(reply) and "next_cursor" not in json.dumps(reply)
+    again = getattr(test_mcp, caller)(tools, "tools/call", ask).json()
+    if what == "the record itself leaves public view":
+        assert "ng-order" not in json.dumps(again)
+    else:
+        result = again["result"]
+        body = result.get("structuredContent") or json.loads(result["content"][0]["text"])
+        assert body["total"] == 44 and len(body["items"]) == 10

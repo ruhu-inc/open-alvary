@@ -23,7 +23,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response
 
 from api import text_index
-from api.catalogue import NO_WORDS
+from api.catalogue import NO_WORDS, InvalidSearch, settled
 from api.credentials import audience
 from api.mcp_schemas import OUTPUT_SCHEMAS
 from api.openapi_docs import CHANGED_PART, CURRENTNESS_BASIS
@@ -1311,17 +1311,32 @@ def create_router(
                 plan.admit(service.source(source_id).jurisdiction_id)
                 # Each citation carries its paragraph's words: a page larger than a tool answer is refused,
                 # never shortened (BUD-01).
-                return _bounded(
-                    service.relationships(
-                        source_id,
-                        kinds=[kind] if kind else None,
-                        limit=limit,
-                        cursor=cursor,
-                        locator=locator,
-                        audience=caller,
-                    ).model_dump(mode="json"),
+                asked = dict(
+                    kinds=[kind] if kind else None,
+                    limit=limit,
+                    cursor=cursor,
+                    locator=locator,
+                    audience=caller,
+                )
+                answer = _bounded(
+                    service.relationships(source_id, **asked).model_dump(mode="json"),
                     "links (a smaller limit)",
                 )
+                # A last look, in a fresh transaction, before the answer is handed over (GRF-11): a link
+                # withdrawn, a record gone from public view or a list that moved since it was read, and
+                # nothing of the answer is given. Asked again, the caller gets the list as it now is.
+                try:
+                    with catalogue_factory() as fresh:
+                        same = settled(fresh.relationships(source_id, **asked).model_dump(mode="json"))
+                except (LookupError, InvalidSearch, FeedError):
+                    same = None
+                if same != settled(answer):
+                    raise FeedError(
+                        503,
+                        "temporarily_unavailable",
+                        "The list changed while this answer was being prepared. Call the tool again.",
+                    )
+                return answer
             if name == "get_legal_changes" and {"source_id"} <= set(arguments) <= {
                 "source_id",
                 "locator",
