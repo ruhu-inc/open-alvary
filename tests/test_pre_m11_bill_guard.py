@@ -4,7 +4,7 @@ Governing text: M11 spec draft 2.3.1, section 0. Each test runs the real publish
 collection double of test_publish.
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from test_publish import (
@@ -245,3 +245,57 @@ def test_a_draft_text_comes_down_for_a_recorded_reason_and_says_which(
     assert mine == {("revoked", True)}
     assert not {why for _, why, _ in seen} & set(publish.INFERRED)
     assert public_texts(store) == [("rw-law", "en")]
+
+
+def three_languages(collection):
+    collection.add("rw-law-rw", "rw-law", "rw", words="Ikigega kiguriza.", raw="1" * 64)
+    collection.add("rw-law-en", "rw-law", "en")
+    collection.add("rw-law-fr", "rw-law", "fr", words="Le Fonds prête.", raw="9" * 64)
+
+
+def test_a_work_approved_as_a_bill_in_one_language_comes_down_whole(both_decisions, store, tmp_path):
+    # KM11-01, owner's rule (option A, 24 December 2026): "this is a bill" is a fact of the work. Its
+    # newest approval says so in one language; nothing of it stays public as an Act in the others.
+    collection = Reviewed(tmp_path)
+    three_languages(collection)
+    collection.add("rw-other-en", "rw-other", words="Another law.", raw="5" * 64)
+    collection.run(store)
+    assert public_records(store) == ["rw-law", "rw-other"] and len(public_texts(store)) == 4
+    # The shared Details are changed to a bill: all three approvals go out of date. One is given again.
+    for doc in ("rw-law-rw", "rw-law-en", "rw-law-fr"):
+        collection.docs[doc].update(approved=False, record=bill())
+    collection.docs["rw-law-en"].update(
+        approved=True, family_then="bill", approved_at=datetime.now(UTC) + timedelta(minutes=1)
+    )
+    done = collection.run(store)  # no --allow-take-downs
+    assert public_records(store) == ["rw-other"] and public_texts(store) == [("rw-other", "en")]
+    assert done["countries"]["rw"]["texts"]["withdrawn"] == 3
+    rows = collection.statuses()
+    for doc in ("rw-law-rw", "rw-law-en", "rw-law-fr"):
+        assert rows[doc]["details"] == "taken_down" and rows[doc]["reason"] == publish.DRAFT_REFUSED, doc
+        assert rows[doc]["text"] != "public", doc
+    # A second run writes nothing more.
+    assert collection.run(store)["countries"]["rw"]["texts"]["withdrawn"] == 0
+    # Approved again as an Act, it returns whole.
+    for doc in ("rw-law-rw", "rw-law-en", "rw-law-fr"):
+        collection.docs[doc].update(
+            approved=True, record=None, family_then="legislation",
+            approved_at=datetime.now(UTC) + timedelta(minutes=2),
+        )  # fmt: skip
+    collection.run(store)
+    assert public_records(store) == ["rw-law", "rw-other"] and len(public_texts(store)) == 4
+
+
+def test_the_newest_approval_decides_so_an_act_approved_after_a_bill_is_published(
+    both_decisions, store, tmp_path
+):
+    # The reverse: one language still rests on an approval given when the Details said bill; a later
+    # approval in another language found an Act. The record is an Act's; only the stale language waits.
+    collection = Reviewed(tmp_path)
+    three_languages(collection)
+    old = datetime.now(UTC) - timedelta(days=2)
+    collection.docs["rw-law-rw"].update(approved=False, family_then="bill", approved_at=old)
+    collection.docs["rw-law-fr"].update(approved=False, family_then="bill", approved_at=old)
+    collection.run(store)
+    assert public_records(store) == ["rw-law"] and public_texts(store) == [("rw-law", "en")]
+    assert next(s for s in store.load().sources if s.id == "rw-law").document_type == "act"
