@@ -227,6 +227,25 @@ class Changes:
                 self.table = table
         self._of: dict[str, list[Change]] = {}
 
+    def _not_public(self, works: set[str]) -> set[str]:
+        """Which of these records the public may not see now. A change row names its amending law by
+        record only where that record was public when the row was published; the record may have left
+        public view since, and the next publishing run has not yet rewritten the row (AT11.2)."""
+        if not works:
+            return set()
+        from datetime import UTC, datetime
+
+        from api.repositories import LegacyRepository
+        from rights.policy import decide
+
+        repository, now = LegacyRepository(self.conn), datetime.now(UTC)
+        hidden = set()
+        for work in works:
+            pair = repository.source(work)
+            if pair is None or not decide(pair[1], now=now).metadata:
+                hidden.add(work)
+        return hidden
+
     def of(self, work_id: str) -> list[Change]:
         if work_id not in self._of:
             rows = []
@@ -256,9 +275,14 @@ class Changes:
                         .having(func.count() > 1)
                     )
                 )
+            unnamed = self._not_public({r[9] for r in rows if r[9]})
             self._of[work_id] = [
-                Change(r[0], r[1], r[2], tuple(r[3] or ()), r[4], r[5], r[6], tuple(r[7] or ()), r[8], r[9],
-                       r[10], r[11], r[12], {k: v for k, v in (r[13] or {}).items() if k not in ambiguous}, r[14], r[15], r[16], r[17])
+                Change(r[0], r[1], r[2], tuple(r[3] or ()), r[4], r[5], r[6], tuple(r[7] or ()), r[8],
+                       # The amending law's record, citation, provision, part and official link: none of
+                       # them when that record is not public now. The change itself is still told.
+                       *((None,) * 4 if r[9] in unnamed else r[9:13]),
+                       {k: v for k, v in (r[13] or {}).items() if k not in ambiguous},
+                       None if r[9] in unnamed else r[14], r[15], r[16], r[17])
                 for r in rows
             ]  # fmt: skip
         return self._of[work_id]
