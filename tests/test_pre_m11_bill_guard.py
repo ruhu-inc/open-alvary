@@ -299,3 +299,33 @@ def test_the_newest_approval_decides_so_an_act_approved_after_a_bill_is_publishe
     collection.run(store)
     assert public_records(store) == ["rw-law"] and public_texts(store) == [("rw-law", "en")]
     assert next(s for s in store.load().sources if s.id == "rw-law").document_type == "act"
+
+
+def test_the_texts_pass_refuses_every_language_of_a_draft_work_on_its_own_and_in_a_run(
+    both_decisions, store, tmp_path, monkeypatch
+):
+    # The texts command reads the works itself; a run hands over what it read. Either way a sibling whose
+    # own approval found an Act binds nothing once the work is a bill.
+    collection = Reviewed(tmp_path)
+    three_languages(collection)
+    collection.run(store)
+    for doc in ("rw-law-rw", "rw-law-en", "rw-law-fr"):
+        collection.docs[doc].update(approved=False, record=bill())
+    collection.docs["rw-law-en"].update(
+        approved=True, family_then="bill", approved_at=datetime.now(UTC) + timedelta(minutes=1)
+    )
+    alone = publish.texts_from_workbench(collection, collection, collection, "rw")
+    assert alone.drafts == {"rw-law"} and alone.approved == []
+    for doc in ("rw-law-rw", "rw-law-en", "rw-law-fr"):
+        bound = alone.of(doc)
+        assert bound.why == "draft" and not bound.hashes and not bound.edited, doc
+    assert alone.skipped == dict.fromkeys(("rw-law-rw", "rw-law-en", "rw-law-fr"), publish.DRAFT_REFUSED)
+    handed, real = [], publish.publish_texts
+
+    def spy(public, jurisdiction, texts, decision, **options):
+        handed.append((set(texts.drafts), {d: texts.of(d).why for d in collection.docs}))
+        return real(public, jurisdiction, texts, decision, **options)
+
+    monkeypatch.setattr(publish, "publish_texts", spy)
+    collection.run(store)
+    assert handed == [({"rw-law"}, dict.fromkeys(collection.docs, "draft"))]
