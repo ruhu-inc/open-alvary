@@ -316,8 +316,11 @@ def from_workbench(
         for listed in documents:
             act = library.act(listed["id"])
             now = review.state(act)
+            draft = draft_family(review, act, now)
             if into is not None:
-                bound = read_approvals(into, act, now, library, review)
+                bound = read_approvals(into, act, now, library, review, draft=draft)
+            if draft:
+                continue  # never approved for publishing, never held public: what is public of it comes down
             if not now["approved"]:
                 if into is not None and stays_public(bound, now):
                     into.edited.setdefault(work, set()).add(listed["id"])
@@ -434,6 +437,28 @@ DOCUMENT_TYPES = {
     "treaty": "treaty",
 }
 KIND_TYPES = {"circular": "guidance"}
+
+
+# The families that are not enacted law: a bill, and the draft families that may follow it. Nothing of one
+# is ever published, whatever its print form says: a certificate on a bill is not assent (M11 spec, section
+# 0; M11-T8a). An Act printed as a certified bill is of the legislation family and is not touched.
+DRAFT_FAMILIES = frozenset({"bill", "draft_rule", "consultation"})
+DRAFT_REFUSED = "a bill or other draft is never published: only the enacted law is, under its own approval"
+
+
+def draft_family(review, act: dict, now: dict) -> str | None:
+    """The draft family the document's latest approval stands on, or None. A current approval stands on
+    the Details as they are; one an edit waits on stands on the Details as they were when it was given, so
+    a draft of an edit neither takes a valid Act down nor keeps a published bill up."""
+    head = now.get("head")
+    if not head or head.get("decision") != "approved":
+        return None
+    if now.get("approved"):
+        record = review.built(act, now.get("view"))
+        family = record.identity.family if record is not None else (now.get("view") or {}).get("family")
+    else:
+        family = review.family_when_approved(act, head)
+    return family if family in DRAFT_FAMILIES else None
 
 
 def document_type(family: str | None, kind: str | None) -> str:
@@ -609,6 +634,8 @@ def catalogue_entries(item: Approved, decision: dict) -> dict:
     """The legacy catalogue rows for one approved work: its source, rights record, citation and
     issuing authority. Raises Refused when the record lacks what a catalogue entry needs."""
     record, place = item.record, item.record.place.code
+    if record.identity.family in DRAFT_FAMILIES:
+        raise Refused(f"{item.work}: {DRAFT_REFUSED}")
     url = next((str(p.url) for p in record.publications if p.url), None)
     if url is None:
         if item.has_publication_url:
@@ -1246,7 +1273,7 @@ class Bound:
     # Every text any approval of it bound, which is how a published text is known to be its own. None where
     # the approvals were not read: it then answers for every text of its language.
     past: set[str] | None = None
-    why: str | None = None  # what someone recorded when nothing is bound: "revoked" or "held"
+    why: str | None = None  # what someone recorded when nothing is bound: "revoked", "held" or "draft"
     # Its approval is out of date and not revoked (edit_waits): `hashes` is then every text its approvals
     # accept, so whichever of them is public stays.
     edited: bool = False
@@ -1329,7 +1356,7 @@ class Texts:
         return Bound(document)
 
 
-def read_approvals(found: Texts, act: dict, now: dict, library, review=None) -> Bound:
+def read_approvals(found: Texts, act: dict, now: dict, library, review=None, *, draft=...) -> Bound:
     """Add to `found` what this document's approvals bind, from its review state (workbench.review)."""
     head, approvals = now["head"], now.get("approvals")
     work = published_work_id(act)
@@ -1398,6 +1425,12 @@ def read_approvals(found: Texts, act: dict, now: dict, library, review=None) -> 
         bound.hashes |= {head.get("text_sha256")} - {None} if bound.past is None else bound.past
         if (head.get("materials") or {}).get("withheld_wording"):
             found.withheld.add(work)  # withheld as approved: an edit that lifts it waits for approval too
+    if draft is ...:
+        draft = draft_family(review, act, now) if review is not None else None
+    if draft:
+        # Its approval binds nothing and holds nothing public: a recorded reason, as a revocation is.
+        bound.why, bound.hashes, bound.files = "draft", set(), set()
+        bound.current = bound.waits = bound.edited = False
     return bound
 
 
@@ -1469,6 +1502,9 @@ def texts_from_workbench(review, library, store, jurisdiction: str, only=None, *
         head, built = now["head"], now["text"]
         language = language_of(act.get("language"))
         approvals = read_approvals(found, act, now, library, review)
+        if approvals.why == "draft":
+            found.skipped[act["id"]] = DRAFT_REFUSED
+            continue
         if not now["approved"]:
             continue
         if act.get("text_held"):
@@ -1701,7 +1737,8 @@ def _denied(version: SourceVersion, documents: list[Bound]) -> str | None:
     if not own or any(sha in d.hashes and not d.why for d in own):
         return None
     reasons = [
-        d.why if d.why in ("revoked", "held") else "revoked" if sha in d.revoked else None for d in own
+        d.why if d.why in ("revoked", "held", "draft") else "revoked" if sha in d.revoked else None
+        for d in own
     ]
     return reasons[0] if all(reasons) else None
 
@@ -1787,7 +1824,7 @@ def unbound_texts(corpus: Corpus, texts: Texts) -> list[Unbound]:
             ):
                 continue  # the text approved in its place is not public yet: readers keep this one
             if why:
-                denied = why in ("revoked", "held", "replaced")
+                denied = why in ("revoked", "held", "draft", "replaced")
                 found.append(Unbound(version.id, key[0], key[1], version.content_hash, why, denied))
     return found
 
@@ -2854,11 +2891,14 @@ def publish_country(
         }
         for i in reading.documents
     }
+    drafts = {reading.work(i) for i in reading.documents if reading.texts.of(i).why == "draft"}
     for i, row in rows.items():
         if reading.work(i) in taken["taken_down"]:
             why = (
                 "names are withheld in this case: its details return without them at a later run"
                 if reading.work(i) in reading.texts.withheld
+                else DRAFT_REFUSED
+                if reading.work(i) in drafts
                 else "its approval lapsed or was revoked"
             )
             row.update(details="taken_down", reason=why)
@@ -3018,6 +3058,8 @@ def publish_country(
             row["details"] = "public"
         elif work in reading.texts.edited and work in taken["records_public"]:
             row["details"] = "public"
+        elif work in drafts and row["details"] != "taken_down":
+            row.update(details="blocked", reason=DRAFT_REFUSED)
         elif work in reading.waiting and row["details"] != "taken_down":
             row["reason"] = NOT_CURRENT
     summary = {

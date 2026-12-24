@@ -167,6 +167,24 @@ class Review:
         record = next((r for r in saved if aware(r["created_at"]) <= then), None)
         return self.component_info(act, record)["values"]["component_role"]
 
+    def family_when_approved(self, act: dict, head: dict) -> str | None:
+        """The family in the document's Details as they stood when `head` approved it, whatever was saved
+        since; None where no Details of that time are found."""
+
+        def aware(when) -> datetime:
+            when = when if isinstance(when, datetime) else datetime.fromisoformat(str(when))
+            return when if when.tzinfo else when.replace(tzinfo=UTC)
+
+        then = aware(head["created_at"])
+        saved = self.store.detail_history(self.details_key(act))
+        record = next((r for r in saved if aware(r["created_at"]) <= then), None)
+        if record is None:
+            return None
+        values = record["details"]
+        if not record_view.is_view(values):  # saved under the Nigerian DETAILS-1
+            values = record_view.from_legacy(values, record.get("absent") or {})[0]
+        return values.get("identity.family")
+
     def shown_title(self, act: dict, *, record: dict | None = None, component: dict | None = None) -> str:
         """A document's title as the workbench heads and lists it: for non-main components (annexes,
         concurring opinions), its Level 2 component_title or prepared title; for main documents, its
