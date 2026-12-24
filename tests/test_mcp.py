@@ -235,7 +235,9 @@ def test_2026_discover_ping_wire_errors_2025_03_26_and_paginated_tools_list(stor
         if cursor is None:
             assert "nextCursor" not in res
             break
-    assert pages == 3 and len(collected_26) == 14
+    # Five to a page, and fewer where five with their output schemas pass the 64 KiB response limit
+    # (S3 step 3): four pages, every tool once, in order.
+    assert pages == 4 and len(collected_26) == 14
     names = [t["name"] for t in collected_26]
     assert names == sorted(names)
     expected_flags = {

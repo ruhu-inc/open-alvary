@@ -38,7 +38,7 @@ The tool opens the Open Alvary approval page. Check the badge: **Verified publis
 
 `https://api.open.alvary.ai/mcp` is a stateless Streamable HTTP endpoint that accepts `POST` only (`GET` and `DELETE` return `405 Method Not Allowed` with `Allow: POST`).
 
-- **MCP `2026-07-28`**: Supports unauthenticated `server/discover` for capability discovery, requires matching `MCP-Protocol-Version: 2026-07-28`, `Mcp-Method` and (on `tools/call`) `Mcp-Name` headers plus `params._meta`, and returns `resultType: "complete"` with serialized JSON in `content[0].text` and typed JSON in `structuredContent`.
+- **MCP `2026-07-28`**: Supports unauthenticated `server/discover` for capability discovery, requires matching `MCP-Protocol-Version: 2026-07-28`, `Mcp-Method` and (on `tools/call`) `Mcp-Name` headers plus `params._meta`, and returns `resultType: "complete"` with serialized JSON in `content[0].text` and typed JSON in `structuredContent`. An answer too large to carry twice within the 64 KiB response limit has a short plain-text summary in `content[0].text` and the whole answer in `structuredContent`; read `structuredContent` first.
 - **MCP `2025-06-18` (and `2025-03-26` compatibility)**: Negotiates with `initialize` and returns the JSON payload in `content[0].text`.
 
 For request headers, error codes, `server/discover` and all fourteen tool definitions, see [MCP tools](/docs/api/mcp).

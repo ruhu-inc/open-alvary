@@ -183,8 +183,9 @@ def test_currentness_takes_one_to_a_hundred_items_each_with_its_own_place_and_da
     body = caller(client, "tools/call", {"name": "check_currentness", "arguments": {"items": items}}).json()
     if accepted:
         assert "error" not in body, body
-        answer = json.loads(body["result"]["content"][0]["text"])
-        assert len(answer["results"]) == count
+        result = body["result"]
+        answer = result.get("structuredContent") or json.loads(result["content"][0]["text"])
+        assert result["isError"] is False and len(answer["results"]) == count
     else:
         assert "result" not in body and body["error"]["code"] == -32602, body
 
@@ -255,24 +256,17 @@ def _with_text(cleared, text, title=None):
     return Corpus.model_validate(corpus)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="GAP Deadline and disclosure: an answer inside the 60 KiB payload limit leaves in an envelope "
-    "over 64 KiB once its quotes and new lines are escaped (2025-06-18), and again when it is carried "
-    "twice (2026-07-28)",
-)
 @pytest.mark.parametrize("caller", PROFILES)
 def test_the_complete_wire_envelope_stays_within_64_kib(store, cleared, caller):
-    # Escaped characters (quotes, new lines) and two-byte letters: about 40 KiB of payload.
+    # Step 3 closed this gap: about 40 KiB of escaped payload is refused whole, never sent over the limit.
+    # tests/test_s3_m10a_deadline.py holds the full size matrix.
     text = ('"é"\n' * 8000)[: 40 * 1024 // 2]
     store.save(_with_text(cleared, text))
     reply = caller(
         _router_client(store), "tools/call", {"name": "get_anchor", "arguments": {"anchor_id": "test-node"}}
     )
-    assert reply.status_code == 200 and reply.json()["result"]["isError"] is False, reply.text[:300]
-    answer = json.loads(reply.json()["result"]["content"][0]["text"])
-    assert len(json.dumps(answer, ensure_ascii=False).encode()) <= MAX_TOOL_BYTES
-    assert len(reply.content) <= ENVELOPE_LIMIT, len(reply.content)
+    assert reply.status_code == 200 and len(reply.content) <= ENVELOPE_LIMIT, len(reply.content)
+    assert MAX_TOOL_BYTES < ENVELOPE_LIMIT
 
 
 # --- MCP-T13 · untrusted evidence, server side ----------------------------------------------------

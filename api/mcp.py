@@ -43,6 +43,10 @@ SUPPORTED_PROTOCOL_VERSIONS = ["2026-07-28", "2025-06-18"]
 ACCEPTED_HEADER_VERSIONS = frozenset({"2026-07-28", "2025-06-18", "2025-03-26"})
 # Tool answers stay inside the MCP payload budget (BUD-01: 64 KiB), never shortened.
 MAX_TOOL_BYTES = 60 * 1024
+# MCP-03: the complete serialized response, envelope and escapes included. The payload limit above is
+# checked on the decoded answer; this one on the bytes that would leave. They are separate limits.
+MAX_ENVELOPE_BYTES = 64 * 1024
+TOOLS_PAGE_BYTES = 56 * 1024  # a page of tools/list, leaving room for its envelope
 MAX_SUMMARY_BYTES = 2048
 MANAGE_URL = "https://open.alvary.ai/console/access"
 _B64URL_RE = re.compile(r"^[A-Za-z0-9_-]+$")
@@ -943,6 +947,18 @@ def _result(id_, result):
     return {"jsonrpc": "2.0", "id": id_, "result": result}
 
 
+def _tools_page(catalog: list, offset: int, page_size: int) -> list:
+    """The tools of one tools/list page: at most ``page_size`` and as many as fit the wire limit, always
+    at least one. With output schemas a full list is over twice the limit, so a page is bounded by bytes."""
+    page, size = [], 0
+    for tool in catalog[offset : offset + page_size]:
+        size += len(json.dumps(tool, ensure_ascii=False, separators=(",", ":")).encode()) + 1
+        if page and size > TOOLS_PAGE_BYTES:
+            break
+        page.append(tool)
+    return page
+
+
 class ToldWithdrawn(Exception):
     """A keyed caller asked for a record, text or part that was public and was withdrawn for a reason that
     may be told (changes.feed.Withdrawals): answered ``withdrawn``, as REST's reads are (owner decision
@@ -1608,6 +1624,27 @@ def create_router(
             return result
         # Encode before the last check, including for a standalone router.
         response = JSONResponse(result)
+        if len(response.body) > MAX_ENVELOPE_BYTES and "mcp_summary" in state:
+            # 2026-07-28 carries the answer twice, as text and as structuredContent. Where both do not
+            # fit, the text becomes the short summary the profile defines and the whole answer stays in
+            # structuredContent: nothing is cut and nothing is lost.
+            name, payload = state["mcp_summary"]
+            brief = {**result["result"], "content": [{"type": "text", "text": _summary_text(name, payload)}]}
+            response = JSONResponse(_result(result.get("id"), brief))
+        if len(response.body) > MAX_ENVELOPE_BYTES and "mcp_compact" in state:
+            # 2025-06-18 carries the answer as JSON inside a JSON string, where every quote is escaped.
+            # Where that does not fit, the same JSON is written without its spaces: the same answer.
+            text = json.dumps(state["mcp_compact"], ensure_ascii=False, separators=(",", ":"))
+            compact = {**result["result"], "content": [{"type": "text", "text": text}]}
+            response = JSONResponse(_result(result.get("id"), compact))
+        if len(response.body) > MAX_ENVELOPE_BYTES:
+            # Inside the payload limit and over the wire limit once escaped: refused whole and by name,
+            # never cut short (MCP-03).
+            message = "result_too_large: the answer would be larger than one response may be."
+            refused = _tool_error(
+                "result_too_large", message, include_result_type=state.get("mcp_2026", False)
+            )
+            response = JSONResponse(_result(result.get("id"), refused))
         if time.monotonic() >= state["tool_deadline"] or state["tool_lineage"] != restrictions():
             return unavailable(state)
         return response
@@ -1695,6 +1732,7 @@ def create_router(
             or meta_version == "2026-07-28"
             or (method == "server/discover" and request.headers.get("mcp-method") is not None)
         )
+        request.state.mcp_2026 = is_2026
 
         if is_2026:
             if id_ is None:
@@ -1853,8 +1891,8 @@ def create_router(
                     content=_error(id_, -32602, err.message, {"code": err.code}),
                 )
             catalog = TOOLS_2026 if is_2026 else TOOLS_2025
-            page = catalog[offset : offset + page_size]
-            next_offset = offset + page_size
+            page = _tools_page(catalog, offset, page_size)
+            next_offset = offset + len(page)
             next_cursor = _encode_cursor(next_offset) if next_offset < len(catalog) else None
             if is_2026:
                 body_26: dict = {
@@ -2049,6 +2087,7 @@ def create_router(
                     ),
                 )
             if is_2026:
+                request.state.mcp_summary = (params["name"], payload)
                 return _result(
                     id_,
                     {
@@ -2062,6 +2101,8 @@ def create_router(
             result = _tool_result(payload)
             if tool_meta:
                 result["_meta"] = tool_meta
+            if not isinstance(payload, str):
+                request.state.mcp_compact = payload
             return _result(id_, result)
 
         if is_2026:
