@@ -374,18 +374,56 @@
     "revision": "0068",
     "anchor": "policy.account_restriction",
     "file": "v0068.sql",
-    "requires": ["policy.account_restriction", "policy.account_revision", "policy.denial_delivery"]
+    "requires": [
+      "policy.account_restriction",
+      "policy.account_revision",
+      "policy.denial_delivery"
+    ]
   },
   {
     "revision": "0069",
     "anchor": "policy.accounts_permitted",
     "file": "v0069.sql",
-    "requires": ["policy.accounts_permitted", "policy.bind_first_account", "policy.account_instance"]
+    "requires": [
+      "policy.accounts_permitted",
+      "policy.bind_first_account",
+      "policy.account_instance"
+    ]
   },
   {
     "revision": "0070",
     "anchor": "policy.account_recovery_hold",
     "file": "v0070.sql",
-    "requires": ["policy.account_recovery_hold", "policy.enforce_recovery_hold"]
+    "requires": [
+      "policy.account_recovery_hold",
+      "policy.enforce_recovery_hold"
+    ]
+  },
+  {
+    "revision": "0077",
+    "anchor": "corpus.dated_review",
+    "file": "v0077.sql",
+    "requires": [
+      "corpus.component_mapping",
+      "corpus.dated_review",
+      "corpus.dated_review_active"
+    ]
+  },
+  {
+    "revision": "0078",
+    "anchor": "corpus.coverage_attestation",
+    "file": "v0078.sql",
+    "requires": [
+      "corpus.coverage_attestation"
+    ]
+  },
+  {
+    "revision": "0079",
+    "anchor": "corpus.proposition",
+    "file": "v0079.sql",
+    "requires": [
+      "corpus.proposition",
+      "corpus.forum_assessment"
+    ]
   }
 ]

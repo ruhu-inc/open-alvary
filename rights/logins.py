@@ -83,7 +83,11 @@ PUBLISHED = (
 # Reviewed facts about the catalogue, in tables of their own; the change log records all but the last.
 RECORDED_FACTS = ("citation", "judicial_treatment", "legal_event", "membership", "membership_suspension")
 # legal_change: what later laws do to a law's words (Phase 2B), republished whole each run, so not logged.
-FACTS = (*RECORDED_FACTS, "currentness_profile", "legal_change")
+# Reviewed decisions of two accounts, each revision written once (S4 M9a, M9b): which printed edition
+# holds a provision's words over an interval, whether a record's changes were checked, what a judgment
+# decided and whether that carries authority in a forum. dated_review_active names what is in use.
+DECISIONS = ("component_mapping", "coverage_attestation", "dated_review", "forum_assessment", "proposition")
+FACTS = (*RECORDED_FACTS, "currentness_profile", "legal_change", *DECISIONS, "dated_review_active")
 
 # api_key without secret_hash; what is left says which keys exist, never what they are.
 KEY_COLUMNS = (
@@ -353,6 +357,10 @@ PUBLISH = Login(
             "legal_change": "SELECT, INSERT, UPDATE, DELETE",
             "citation": "SELECT, INSERT, UPDATE (review_state)",
             "judicial_treatment": "SELECT, INSERT, UPDATE (review_state)",
+            # Added, never changed: a correction is another revision (operations.dated_reviews,
+            # operations.coverage, operations.precedent). Only what is in use is rewritten.
+            **dict.fromkeys(DECISIONS, "SELECT, INSERT"),
+            "dated_review_active": "SELECT, INSERT, UPDATE, DELETE",
         },
     },
     ("policy.allocate_publication_revision()",),
