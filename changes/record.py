@@ -913,6 +913,9 @@ def _treatments(rec: _Recorder, scope, *, announce: bool) -> list[tuple]:
         " c.cited_work, c.cited_locator, c.cited_pinpoint, c.evidence_url"
         f" FROM {rec.t['judicial_treatment']} t JOIN {rec.t['citation']} c ON c.citation_id = t.citation_id"
         " WHERE t.review_state = 'reviewed' AND c.review_state = 'reviewed'"
+        # An overruling is the court's: one stored from another opinion is not announced, and one
+        # announced before is corrected as withdrawn.
+        " AND (t.treatment <> 'overrules' OR t.opinion = 'majority')"
     )
     params = {}
     if scope is not None:

@@ -28,7 +28,15 @@ from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from operations.citations import CITATION_ID, OPINIONS, TREATMENTS, CitationFile, words_of
+from operations.citations import (
+    CITATION_ID,
+    COURTS_OWN,
+    NOT_THE_COURTS,
+    OPINIONS,
+    TREATMENTS,
+    CitationFile,
+    words_of,
+)
 from workbench import auth, content, publication, structure
 from workbench.editorial import head_of, histories, problems
 from workbench.store import Conflict
@@ -337,6 +345,8 @@ def install(app: FastAPI, store, library, review) -> None:
             if kind not in get_args(TREATMENTS) or opinion not in get_args(OPINIONS):
                 raise HTTPException(422, f"kind must be one of {', '.join(get_args(TREATMENTS))}, and opinion "
                                          f"one of {', '.join(get_args(OPINIONS))}")  # fmt: skip
+            if kind == "overrules" and opinion != COURTS_OWN:
+                raise HTTPException(422, NOT_THE_COURTS[0].upper() + NOT_THE_COURTS[1:])
             quote = words_of(str(body.get("quote") or ""))
             paragraph = paragraphs(text_of(act)).get(citation["citing_locator"])
             if not quote or len(quote) > 2000 or paragraph is None or quote not in paragraph["words"]:

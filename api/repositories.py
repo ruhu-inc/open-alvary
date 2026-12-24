@@ -1059,6 +1059,8 @@ class LegacyRepository:
                 .where(
                     mine == source_id, c.c.review_state == "reviewed", t.c.review_state == "reviewed",
                     t.c.treatment.in_([k for k, _ in wanted]), within(here), self._visible(),
+                    # An overruling is the court's: one stored from another opinion is not served.
+                    or_(t.c.treatment != "overrules", t.c.opinion == "majority"),
                 )
             )  # fmt: skip
         return parts

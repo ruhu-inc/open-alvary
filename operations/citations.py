@@ -48,6 +48,14 @@ class Record(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
+# The opinion an overruling is recorded from, and what is said when it is recorded from another.
+COURTS_OWN = "majority"
+NOT_THE_COURTS = (
+    "an overruling is recorded from the majority opinion: what another opinion says of the judgment is "
+    "not an overruling"
+)
+
+
 class TreatmentIn(Record):
     """How the citing paragraph treats the judgment it cites, from a doctrinal review."""
 
@@ -69,6 +77,10 @@ class TreatmentIn(Record):
             raise ValueError("reviewed_at needs a time zone")
         if not self.quote.strip() or not self.reviewer_qualification.strip():
             raise ValueError("a treatment quotes its passage and states the reviewer's qualification")
+        # An overruling is the court's. What a dissent, a concurrence or an opinion not identified says
+        # of a judgment is recorded as what it is (doubts, distinguishes), never as an overruling.
+        if self.review_state == "reviewed" and self.kind == "overrules" and self.opinion != COURTS_OWN:
+            raise ValueError(NOT_THE_COURTS)
         return self
 
 
