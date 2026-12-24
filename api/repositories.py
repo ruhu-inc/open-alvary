@@ -987,6 +987,26 @@ class LegacyRepository:
             self._case_law_tables = found
         return self._case_law_tables or None
 
+    def _one_finding(self, c, t) -> list:
+        """Where a citation has scoped findings (S4 M9c), its old treatment and the inverse are served
+        only when exactly one finding says the same without loss; else the citation alone."""
+        from operations import treatments
+
+        scoped = treatments.tables(self.connection)
+        if scoped is None:
+            return []
+
+        def named(col) -> str:
+            return str(col.compile(dialect=self.connection.dialect))
+
+        return [
+            text(
+                treatments.shown_in_v1(
+                    scoped, citation=named(c.c.citation_id), treatment=named(t.c.treatment)
+                )
+            )
+        ]
+
     def _assertions(self, source_id: str, kinds, locator: str | None) -> list:
         """The union parts of a judgment's reviewed citations (`cites`, `cited_by`) and treatments (each
         kind and its TREATED_BY form) with public records, from this source's side: the citing paragraph
@@ -1061,6 +1081,7 @@ class LegacyRepository:
                     t.c.treatment.in_([k for k, _ in wanted]), within(here), self._visible(),
                     # An overruling is the court's: one stored from another opinion is not served.
                     or_(t.c.treatment != "overrules", t.c.opinion == "majority"),
+                    *self._one_finding(c, t),
                 )
             )  # fmt: skip
         return parts

@@ -917,6 +917,12 @@ def _treatments(rec: _Recorder, scope, *, announce: bool) -> list[tuple]:
         # announced before is corrected as withdrawn.
         " AND (t.treatment <> 'overrules' OR t.opinion = 'majority')"
     )
+    from operations import treatments
+
+    if (scoped := treatments.tables(rec.conn)) is not None:
+        # Where a citation has scoped findings, the old treatment is announced only when exactly one
+        # says the same without loss (S4 M9c): one announced before is corrected as withdrawn.
+        query += " AND " + treatments.shown_in_v1(scoped, citation="c.citation_id", treatment="t.treatment")
     params = {}
     if scope is not None:
         query += " AND (c.citing_work = ANY(:ids) OR c.cited_work = ANY(:ids))"

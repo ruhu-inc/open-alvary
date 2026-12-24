@@ -8,7 +8,7 @@ from sqlalchemy import text
 from rights.sql_resources import bundle_hash, render
 
 # Reviewed grant bundles; any edit to rights/sql/provision must update this pin deliberately.
-PROVISION_HASH = "6118d974b2579e73d06ce31747796104652e62c012524aedfa415733d92c8736"
+PROVISION_HASH = "b39bfd4013f542dd8b3740fafa3da9ecb550d8086000dbbc5fe16e7e4a462bc4"
 
 
 def selected_grants(conn, namespace):

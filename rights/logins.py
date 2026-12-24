@@ -86,7 +86,10 @@ RECORDED_FACTS = ("citation", "judicial_treatment", "legal_event", "membership",
 # Reviewed decisions of two accounts, each revision written once (S4 M9a, M9b): which printed edition
 # holds a provision's words over an interval, whether a record's changes were checked, what a judgment
 # decided and whether that carries authority in a forum. dated_review_active names what is in use.
-DECISIONS = ("component_mapping", "coverage_attestation", "dated_review", "forum_assessment", "proposition")
+DECISIONS = (
+    "component_mapping", "coverage_attestation", "dated_review", "forum_assessment", "proposition",
+    "treatment_assertion",  # how one opinion treats one proposition, on a citation (S4 M9c)
+)  # fmt: skip
 # Which slice of the catalogue a capability is open for (S5 M8): the definitions, the pointer and its log.
 COHORTS = ("cohort", "cohort_selection", "cohort_switch_log")
 FACTS = (*RECORDED_FACTS, "currentness_profile", "legal_change", *DECISIONS, "dated_review_active", *COHORTS)
@@ -261,7 +264,9 @@ JOBS = Login(
     {
         "base": _reading(CATALOGUE_TABLES),
         "changes": {**LOG_WRITES, **INDEX_WRITES},
-        "corpus": _reading(RECORDED_FACTS),
+        # The change log announces a treatment only where a citation's scoped findings allow the old
+        # shape (operations.treatments.shown_in_v1): it reads the findings and their propositions.
+        "corpus": _reading((*RECORDED_FACTS, "proposition", "treatment_assertion")),
         "accounts": {
             "access_request": READ,
             "actor": READ,

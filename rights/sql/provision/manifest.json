@@ -435,5 +435,13 @@
       "corpus.cohort_selection",
       "corpus.cohort_switch_log"
     ]
+  },
+  {
+    "revision": "0081",
+    "anchor": "corpus.treatment_assertion",
+    "file": "v0081.sql",
+    "requires": [
+      "corpus.treatment_assertion"
+    ]
   }
 ]
