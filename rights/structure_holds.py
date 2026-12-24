@@ -500,6 +500,7 @@ def _database(write=False):
         raise ValueError("Configure one structural authority")
     try:
         engine = _pool_for(os.environ[DATABASE])
+        _statement_ms()  # a deadline already passed never waits for a pooled connection
         with engine.begin() as db:
             db.exec_driver_sql(f"SET LOCAL statement_timeout='{_statement_ms()}ms'")
             if db.scalar(text("SELECT pg_is_in_recovery()")):

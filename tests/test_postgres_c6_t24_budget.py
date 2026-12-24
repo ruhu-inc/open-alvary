@@ -245,3 +245,110 @@ def test_the_final_policy_read_keeps_to_what_is_left_of_the_deadline():
             structure_holds._statement_ms()
     finally:
         CURRENT_DEADLINE.reset(token)
+
+
+def test_the_guards_own_policy_reads_end_at_the_request_deadline(api, pg_engine, monkeypatch, tmp_path):  # noqa: F811
+    """AG-M7S7F-01: the deadline reaches the reads StructureGuard itself makes. A slow final policy read is
+    ended by PostgreSQL at the deadline, not left running for the full four seconds after the 503."""
+    import threading
+    from contextlib import contextmanager
+
+    from fastapi.testclient import TestClient
+    from test_postgres_api_v1 import grant, key, rpc
+
+    from api.structure_guard import current_deadline
+    from rights import structure_holds
+
+    client, accounts, person, organisation = api
+    grant(accounts, organisation)
+    headers = key(accounts, person, organisation)
+    authority = structure_holds.install(pg_engine)
+    witness = tmp_path / "continuity.json"
+    monkeypatch.setenv("ALVARY_STRUCTURE_HOLDS_DATABASE_URL", connection_url(pg_engine))
+    monkeypatch.setenv("ALVARY_STRUCTURE_HOLDS_AUTHORITY", str(authority))
+    monkeypatch.setenv("ALVARY_STRUCTURE_HOLDS_CONTINUITY_FILE", str(witness))
+    structure_holds.reset_pools(clear_watermarks=True)
+    structure_holds.bootstrap_continuity(pg_engine, witness)
+    real, calls = structure_holds._database, []
+    slow = {"ended": threading.Event(), "error": None}
+
+    @contextmanager
+    def watched(write=False):
+        with real(write) as (db, state):
+            calls.append((current_deadline(), db.scalar(text("SHOW statement_timeout"))))
+            if len(calls) == 2:  # the final policy read
+                try:
+                    db.execute(text("SELECT pg_sleep(3) /* f01-slow-policy */"))
+                except Exception as error:  # noqa: BLE001 - the test reads it
+                    slow["error"] = error
+                    raise
+                finally:
+                    slow["ended"].set()
+            yield db, state
+
+    monkeypatch.setattr(structure_holds, "_database", watched)
+    service = client.app
+
+    async def short(scope, receive, send):
+        if scope["type"] == "http":
+            scope.setdefault("state", {})["tool_deadline"] = time.monotonic() + 0.6
+        await service(scope, receive, send)
+
+    try:
+        with TestClient(short) as tight:
+            started = time.monotonic()
+            answer = tight.post(
+                "/mcp", json=rpc("tools/call", {"name": "get_coverage", "arguments": {}}), headers=headers
+            )
+            assert answer.status_code == 503 and "result" not in answer.json()
+            assert len(calls) >= 2 and all(deadline is not None for deadline, _ in calls), calls
+            assert all(timeout != "4s" for _, timeout in calls), calls
+            assert slow["ended"].wait(1.5), "the policy read was still running after its deadline"
+            assert time.monotonic() - started < 2.5 and "statement timeout" in str(slow["error"])
+            with pg_engine.connect() as watcher:
+                running = watcher.scalar(
+                    text(
+                        "SELECT count(*) FROM pg_stat_activity WHERE state = 'active'"
+                        " AND query LIKE '%f01-slow-policy%' AND pid <> pg_backend_pid()"
+                    )
+                )
+            assert running == 0
+    finally:
+        structure_holds.reset_pools(clear_watermarks=True)
+
+
+def test_a_deadline_already_passed_never_waits_for_a_structural_connection(monkeypatch):
+    """AG-M7S7F-01 (4): refused before the pool is asked for a connection."""
+    from api.structure_guard import CURRENT_DEADLINE
+    from rights import structure_holds
+
+    asked = []
+    monkeypatch.setenv("ALVARY_STRUCTURE_HOLDS_DATABASE_URL", "postgresql+psycopg://nobody@127.0.0.1:1/none")
+
+    class Pool:
+        def begin(self):
+            asked.append(1)
+            raise AssertionError("the pool was asked for a connection")
+
+    monkeypatch.setattr(structure_holds, "_pool_for", lambda url: Pool())
+    token = CURRENT_DEADLINE.set(time.monotonic() - 1)
+    try:
+        with pytest.raises(ValueError, match="Structural authority unavailable"):
+            with structure_holds._database():
+                pass
+    finally:
+        CURRENT_DEADLINE.reset(token)
+    assert asked == []
+
+
+def test_a_search_past_its_deadline_is_refused_before_it_runs(pg_engine):  # noqa: F811
+    """AG-M7S7F-02: with nothing left of the deadline the search does not start."""
+    from api import text_index
+    from api.structure_guard import CURRENT_DEADLINE
+
+    token = CURRENT_DEADLINE.set(time.monotonic() - 1)
+    try:
+        with pg_engine.begin() as conn, pytest.raises(TimeoutError, match="deadline"):
+            text_index._statement_ms(conn)
+    finally:
+        CURRENT_DEADLINE.reset(token)

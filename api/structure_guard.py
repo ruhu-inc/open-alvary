@@ -1,6 +1,7 @@
 """Check disclosure again at the last response boundary, including buffered mounts."""
 
 import asyncio
+from contextlib import contextmanager
 from contextvars import ContextVar
 from time import monotonic
 from uuid import uuid4
@@ -46,6 +47,20 @@ async def current_generation():
     return await asyncio.to_thread(structure_holds.generation), restrictions()
 
 
+@contextmanager
+def _carried(deadline: float | None):
+    """The request's deadline, for every read started inside: a thread started for a read copies it, so
+    the read's own statement in the database ends at the deadline too (AG-M7S7F-01)."""
+    if deadline is None:
+        yield
+        return
+    token = CURRENT_DEADLINE.set(deadline)
+    try:
+        yield
+    finally:
+        CURRENT_DEADLINE.reset(token)
+
+
 async def _bounded(coro, deadline: float | None):
     if deadline is None:
         return await coro
@@ -69,7 +84,8 @@ class StructureGuard:
         key = "structure_policy_before"
         if not self.transport:
             try:
-                state[key] = await _bounded(current_policy(), state.get("tool_deadline"))
+                with _carried(state.get("tool_deadline")):
+                    state[key] = await _bounded(current_policy(), state.get("tool_deadline"))
             except Exception:
                 state["refusal"] = "temporarily_unavailable"
                 state["transport_refused"] = True
@@ -78,6 +94,10 @@ class StructureGuard:
         refused = False
 
         async def eligible():
+            with _carried(state.get("tool_deadline")):
+                return await decided()
+
+        async def decided():
             deadline = state.get("tool_deadline")
             if deadline is not None and monotonic() >= deadline:
                 return False
