@@ -31,6 +31,9 @@ export type History = {
   items: Related[];
   enables: Related[];
   enables_total: number;
+  // Where each list continues (M9d-1): read by LinkedRecords through the route, never kept.
+  next_cursor?: string | null;
+  enables_next_cursor?: string | null;
 };
 
 // How the other record relates to this one, in the order a reader asks: what replaced it first.
@@ -79,7 +82,7 @@ export function day(value: string) {
 }
 
 // Where a judgment's citation or treatment is: its paragraph, the part it cites, and a minority opinion.
-function paragraph(item: Related) {
+export function paragraph(item: Related) {
   if (!item.citing_pinpoint) return "";
   const on = item.cited_pinpoint ? `, on ${item.cited_pinpoint}` : "";
   const opinion =

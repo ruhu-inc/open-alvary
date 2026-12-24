@@ -640,7 +640,7 @@ def test_a_records_history_lists_checked_links_both_ways_and_the_law_in_force_no
     assert (
         constitution["items"] == []
         and constitution["enables_total"] == 1
-        and "next_cursor" not in constitution
+        and constitution["next_cursor"] is None  # since M9d-1 each list says where it continues
     )
     assert constitution["enables"][0]["kind"] == "enables" and constitution["current"] is None
     # A record withdrawn from public view drops out of the others' history.

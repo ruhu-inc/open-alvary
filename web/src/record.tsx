@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { LABEL, useSite, type ChangeEvent } from "./changes";
 import { KINDS, day, type History, type Related } from "./history";
+import { LinkedRecords } from "./links";
 import {
   LEGAL_STATUS,
   Link,
@@ -368,7 +369,9 @@ export function RecordTimeline({
       detail: e.summary,
     })),
   ].sort((a, b) => (b.sortable || "0").localeCompare(a.sortable || "0"));
-  const made = history?.enables ?? [];
+  // The record whose full list is open: its short list is not shown too. Another record starts afresh.
+  const [allMade, setAllMade] = useState("");
+  const made = allMade === s.id ? [] : (history?.enables ?? []);
   return (
     <section className="record-timeline" aria-labelledby="record-timeline">
       <h2 id="record-timeline">History</h2>
@@ -409,26 +412,31 @@ export function RecordTimeline({
           </span>
         </li>
       </ol>
-      {history && history.total > history.items.length ? (
-        <p className="timeline-more">
-          and {history.total - history.items.length} more linked records
-        </p>
-      ) : null}
+      {/* Every checked link, a page at a time, with a filter by kind (M9d-1). */}
+      {history?.total ? <LinkedRecords key={"links" + s.id} sourceId={s.id} which="links" total={history.total} /> : null}
       {history?.enables_total ? (
         <details className="timeline-made">
           <summary>
             {history.enables_total} instrument
             {history.enables_total === 1 ? " is" : "s are"} made under it
           </summary>
-          <ul>
-            {made.map((item) => (
-              <li key={item.source_id}>
-                <Link to={record(item.source_id)}>{item.title}</Link>
-              </li>
-            ))}
-          </ul>
-          {history.enables_total > made.length ? (
-            <p>and {history.enables_total - made.length} more</p>
+          {made.length ? (
+            <ul>
+              {made.map((item) => (
+                <li key={item.source_id}>
+                  <Link to={record(item.source_id)}>{item.title}</Link>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          {history.enables_total > (history.enables ?? []).length ? (
+            <LinkedRecords
+              key={"enables" + s.id}
+              sourceId={s.id}
+              which="enables"
+              total={history.enables_total}
+              onOpen={() => setAllMade(s.id)}
+            />
           ) : null}
         </details>
       ) : null}

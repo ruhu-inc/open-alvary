@@ -46,6 +46,7 @@ from api.repositories import EDGE_ORDER, LegacyRepository, PublicUnavailable, Re
 from api.store import Store, check_legacy_authority
 from api.structure_guard import StructureGuard
 from api.traffic import Traffic, automated
+from changes.feed import FeedError
 from changes.routes import create_router as create_changes_router
 from rights import structure_holds
 from rights.bytes import ByteLedger, Scope
@@ -79,6 +80,7 @@ TITLES = {
     "rate_limited": "Too many requests for now",
     "capacity_exhausted": "At capacity for now",
     "report_refused": "The report was not taken",
+    "stale_cursor": "The list changed: start it again",
 }
 
 
@@ -677,15 +679,46 @@ def create_site_app(
     @app.get("/sources/{source_id}/relationships")
     def relationships(source_id: str, request: Request):
         """The record page's history: its links (a page), and apart from them the first page of the
-        instruments made under it, which may be many."""
-        _only(request)
-        with catalogue() as service:
-            links = service.relationships(source_id, kinds=set(EDGE_ORDER) - {"enables"}, limit=PAGE_SIZE)
-            enabled = service.relationships(source_id, kinds={"enables"}, limit=PAGE_SIZE, current=False)
+        instruments made under it, which may be many; each with the cursor that continues it. With
+        ``list`` (``links`` or ``enables``), one page of that list alone: all of it, or the links of one
+        ``kind``, continued from ``cursor`` (M9d-1). A list that changed since the page before answers
+        409 ``stale_cursor``: the page starts it again, so it never shows a mix of the old and the new."""
+        _only(request, "list", "kind", "cursor")
+        which, kind, cursor = (request.query_params.get(name) for name in ("list", "kind", "cursor"))
+        own = set(EDGE_ORDER) - {"enables"}
+        if which is None:
+            if kind is not None or cursor is not None:
+                raise SiteProblem(400, "invalid_input", "kind and cursor need list (links or enables)")
+        elif which not in ("links", "enables"):
+            raise SiteProblem(400, "invalid_input", "list is links or enables")
+        elif kind is not None and (which == "enables" or kind not in own):
+            raise SiteProblem(400, "invalid_input", "kind is one of the kinds of link the list shows")
+        elif cursor is not None and not 1 <= len(cursor) <= 200:
+            raise SiteProblem(400, "invalid_input", "Invalid cursor")
+        try:
+            with catalogue() as service:
+                # The website's cursors are its own: sealed for it, no use to an API caller or the tools.
+                read = dict(limit=PAGE_SIZE, audience="site")
+                if which is not None:
+                    kinds = {"enables"} if which == "enables" else {kind} if kind else own
+                    page = service.relationships(source_id, kinds=kinds, cursor=cursor, current=False, **read)
+                    return {
+                        "source_id": page.source_id,
+                        "list": which,
+                        "kind": kind,
+                        "total": page.total,
+                        "items": [item.model_dump(mode="json") for item in page.items],
+                        "next_cursor": page.next_cursor,
+                    }
+                links = service.relationships(source_id, kinds=own, **read)
+                enabled = service.relationships(source_id, kinds={"enables"}, current=False, **read)
+        except FeedError as refused:
+            raise SiteProblem(refused.status, refused.code, refused.detail) from None
         return {
-            **links.model_dump(mode="json", exclude={"next_cursor"}),
+            **links.model_dump(mode="json"),
             "enables": [item.model_dump(mode="json") for item in enabled.items],
             "enables_total": enabled.total,
+            "enables_next_cursor": enabled.next_cursor,
         }
 
     @app.get("/sources/{source_id}/legal-changes")
