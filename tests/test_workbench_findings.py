@@ -174,3 +174,35 @@ def test_an_agent_account_records_no_finding(world, proposed):
     refused = propose(agent, ids[CITED])
     assert refused.status_code == 403 and "Agent accounts" in refused.json()["message"]
     assert decide(agent, "tas_00000000-0000-4000-8000-000000000001", "approved", 1).status_code == 403
+
+
+def test_a_paragraph_under_a_dissenting_heading_is_not_recorded_as_another_opinion(
+    world, proposed, monkeypatch
+):
+    """KW-S4-01: the court's overruling cannot rest on a paragraph the text heads as a dissent."""
+    from workbench import findings
+
+    assert findings.said_otherwise("DISSENTING JUDGMENT DELIVERED BY JANE ROE, JSC", "majority") == "dissent"
+    assert findings.said_otherwise("Dissent of Roe JSC", "unknown") == "dissent"
+    assert findings.said_otherwise("DISSENTING JUDGMENT", "dissent") is None
+    assert findings.said_otherwise("CONCURRING JUDGMENT OF ROE, JSC", "majority") == "concurrence"
+    assert findings.said_otherwise("Concurrence", "concurrence") is None
+    # A heading that names neither says nothing: the reviewer's own reading stands.
+    for heading in ("LEAD JUDGMENT DELIVERED BY JOHN DOE, JSC", "", "JUDGMENT"):
+        for opinion in ("majority", "dissent", "concurrence", "plurality", "unknown"):
+            assert findings.said_otherwise(heading, opinion) is None
+    # In the workbench: the same paragraph, headed as a dissent in the text.
+    ids = cited(world, proposed)
+    reviewer = signed_in(world, "reviewer@example.org")
+    read = findings.paragraphs
+    monkeypatch.setattr(
+        findings,
+        "paragraphs",
+        lambda text: {k: v | {"opinion": "DISSENTING JUDGMENT OF ROE, JSC"} for k, v in read(text).items()},
+    )
+    refused = propose(reviewer, ids[CITED])
+    assert (
+        refused.status_code == 422
+        and "heads this paragraph's opinion as a dissent" in refused.json()["message"]
+    )
+    assert propose(reviewer, ids[CITED], opinion="dissent", treatment="doubts").status_code == 200

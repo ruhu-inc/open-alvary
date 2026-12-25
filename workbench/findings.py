@@ -93,6 +93,20 @@ def _shown(revisions: list[dict]) -> dict:
     }  # fmt: skip
 
 
+# What an opinion's own heading says it is, where it says so in these words.
+HEADED = (("dissent", re.compile(r"\bdissent", re.I)), ("concurrence", re.compile(r"\bconcurr", re.I)))
+
+
+def said_otherwise(heading: str, opinion: str) -> str | None:
+    """The kind of opinion the paragraph's heading names, when the finding states another: a paragraph
+    under "DISSENTING JUDGMENT" is not recorded as the majority's, so no overruling rests on it
+    (KW-S4-01). A heading that names neither says nothing, and nothing is guessed from it."""
+    for named, pattern in HEADED:
+        if pattern.search(heading) and opinion != named:
+            return named
+    return None
+
+
 def install(app: FastAPI, store, library, review) -> None:
     """A judgment's scoped findings, beside its citations."""
 
@@ -184,6 +198,12 @@ def install(app: FastAPI, store, library, review) -> None:
             raise HTTPException(422, f"No paragraph {held['locator']} in this text")
         if words_of(str(held["quote"])) not in paragraph["words"]:
             raise HTTPException(422, "The passage is not this paragraph's words as the text now stands")
+        if named := said_otherwise(paragraph.get("opinion") or "", str(held.get("opinion") or "")):
+            raise HTTPException(
+                422,
+                f"The text heads this paragraph's opinion as a {named}: record the finding as from that "
+                "opinion, or correct the judgment's structure first",
+            )
         revision = save(finding_id, body | {"expected_revision": 0}, who, act_id, work, held, "proposed")
         return {"finding_id": finding_id, "revision": revision}
 
