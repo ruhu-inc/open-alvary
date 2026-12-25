@@ -83,7 +83,14 @@ def tables(conn) -> dict[str, str]:
 
     ns = namespace(conn)
     corpus = ("source_series", "source_series_name", "source_series_relation", "source_publication")
-    changes = ("change_event", "series_hold", "series_denial", "series_window")
+    changes = (
+        "change_event",
+        "series_hold",
+        "series_denial",
+        "series_window",
+        "feed_state",
+        "published_state",
+    )
     return {name: ns.qualified(conn, "corpus", name) for name in corpus} | {
         name: ns.qualified(conn, "changes", name) for name in changes
     }
@@ -360,20 +367,43 @@ class Step:
             self.report["safety"] = {"held": len(held), "holds_begun": len(began), "holds_ended": len(ended),
                                      "withdrawn_in_confidence": len(hidden)}  # fmt: skip
 
-    def copy(self, conn, *, write: bool = True) -> set[str]:
+    def copy(self, conn, written=(), *, write: bool = True) -> set[str]:
         """Copy inside the caller's transaction; returns the records whose publications changed, for the
-        recorder. Never raises: a failure is undone to where the copy began, and reported."""
+        recorder. ``written``: the records the caller's write concerns, whose public state is read from
+        the catalogue as that write leaves it; every other record's is as the change log last recorded
+        it. Never raises: a failure is undone to where the copy began, and reported."""
         if not self.read:
             return set()
         try:
             with conn.begin_nested():
-                return self._copy(conn, write)
+                return self._copy(conn, set(written), write)
         except Exception as error:  # noqa: BLE001 - what is published stays, and the run goes on
             self.report["failed"] = f"{type(error).__name__}: {error}"[:500]
             return set()
 
-    def _copy(self, conn, write: bool) -> set[str]:
+    @staticmethod
+    def _public(conn, t, works: set[str], written: set[str]) -> dict[str, dict]:
+        """Which of these records are public, and each one's readable texts. One query for the records
+        this write did not touch (a run copies inside every write, and a country has tens of thousands)."""
         from changes.record import current
+
+        rest = sorted(works - written)
+        if rest and conn.scalar(text(f"SELECT baselined FROM {t['feed_state']}")):
+            found = {
+                row.work_id: {"versions": list(row.readable_versions or ())}
+                for row in conn.execute(
+                    text(
+                        f"SELECT work_id, readable_versions FROM {t['published_state']}"
+                        " WHERE visible AND work_id = ANY(:w)"
+                    ),
+                    {"w": rest},
+                )
+            }
+        else:
+            found = current(conn, rest) if rest else {}
+        return found | (current(conn, works & written) if works & written else {})
+
+    def _copy(self, conn, written: set[str], write: bool) -> set[str]:
 
         t = self.ready(conn)
         if t is None:
@@ -386,7 +416,7 @@ class Step:
             row.occurrence_id: row for row in conn.execute(text(f"SELECT * FROM {t['source_publication']}"))
         }
         works = {self.place(a["origin_work"])[1] for a in export["appearances"]}
-        public = current(conn, works) if works else {}
+        public = self._public(conn, t, works, written)
         rows, kept, skipped, examples = _eligible(
             export, public, self.held, self.approved, self.place, start.date() if start else None, existing
         )
@@ -451,7 +481,7 @@ class Step:
                 conn.execute(
                     text("SELECT pg_advisory_xact_lock(hashtextextended('open-alvary:catalogue', 0))")
                 )
-            changed = self.copy(conn, write=not dry_run)
+            changed = self.copy(conn, (), write=not dry_run)
             if not dry_run:
                 # Recorded even when nothing changed: the run that turns recording on writes its start.
                 if said := record(conn, sorted(changed)):
