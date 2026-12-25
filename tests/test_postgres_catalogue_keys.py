@@ -1,4 +1,4 @@
-"""S2 M7 step 5 on PostgreSQL (AR22, migration 0077): a catalogue row's key columns say what its payload
+"""S2 M7 step 5 on PostgreSQL (AR22, migration 0088): a catalogue row's key columns say what its payload
 says, so the bounded reads (Store.load_works, the recheck under the work locks) find every row by them; a
 row that does not exist cannot be named; and a merged ID's record is a record in the catalogue."""
 
@@ -23,7 +23,7 @@ def refused(store, sql, params):  # noqa: F811
 def test_the_migration_names_every_key_api_store_keeps():
     from importlib import import_module
 
-    migration = import_module("migrations.versions.0077_catalogue_keys_match_payloads")
+    migration = import_module("migrations.versions.0088_catalogue_keys_match_payloads")
     assert {name: tuple(keys) for name, keys in RELATIONS.items()} == migration.RELATIONS
 
 
@@ -109,7 +109,7 @@ def test_an_existing_row_that_disagrees_stops_the_upgrade_and_changes_nothing(pg
 
     from api.store import Store, seed
 
-    migrate(pg_engine, "0076")
+    migrate(pg_engine, "0087")
     seed(Store(pg_engine))
     with pg_engine.begin() as conn:
         work = conn.scalar(text("SELECT source_id FROM rights ORDER BY id LIMIT 1"))
@@ -121,7 +121,7 @@ def test_an_existing_row_that_disagrees_stops_the_upgrade_and_changes_nothing(pg
     with pytest.raises(IntegrityError):
         migrate(pg_engine)
     with pg_engine.connect() as conn:
-        assert conn.scalar(text("SELECT version_num FROM alembic_version")) == "0076"
+        assert conn.scalar(text("SELECT version_num FROM alembic_version")) == "0087"
         assert (
             conn.scalar(text("SELECT count(*) FROM rights WHERE payload ->> 'source_id' = 'elsewhere'")) == 1
         )

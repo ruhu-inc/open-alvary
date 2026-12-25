@@ -203,7 +203,7 @@ def test_the_same_when_several_things_are_wrong_at_once(corpus, pg_engine):
 def test_a_payload_that_disagrees_with_its_row_is_refused_and_the_counts_stand(
     corpus, pg_engine, table, field
 ):
-    """Before migration 0077 coverage left such a row out; now the database refuses to store it."""
+    """Before migration 0088 coverage left such a row out; now the database refuses to store it."""
     from sqlalchemy.exc import IntegrityError
 
     source, _, _ = add_record(corpus, corpus.sources[0], extra_texts=1)

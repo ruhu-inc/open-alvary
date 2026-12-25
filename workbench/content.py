@@ -16,6 +16,7 @@ import subprocess
 import tempfile
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 from ingestion import cited_names, first_collection, layout_parser, native, render
@@ -70,33 +71,42 @@ def materials_for(act: dict, withheld: bool = False) -> dict:
 COLLECTION_ID = re.compile(r"[a-z]{2}-[a-z0-9-]{3,120}")
 
 
-def extra_collections() -> list[tuple[dict, Path]]:
+def extra_collections(unreadable: list | None = None) -> list[tuple[dict, Path]]:
     """Further collections to review beside the first, named in ALVARY_REVIEW_COLLECTIONS (separated by
     the path separator): a folder holding its manifest.json and its documents' readings and PDFs, or
     a place in the corpus store, a Cloud Storage bucket ("gs://open-alvary-corpus/collections/rw/")
     or an Azure Blob container ("az://<storage-account>/<container>/collections/rw/"), whose
     documents are fetched into a private cache the first time they are opened. A document id must
-    be a plain slug, so no file outside its folder is reached."""
+    be a plain slug, so no file outside its folder is reached. With ``unreadable`` a list, a place whose
+    manifest cannot be read or checked is added to it as (place, staging, why) instead of raising: the
+    workbench then serves its last verified inventory (workbench.inventory, AR23)."""
     from ingestion.corpus_store import split
 
     out = []
     listed = os.environ.get("ALVARY_REVIEW_COLLECTIONS", "")
     # Separated like PATH (":"), except the colon of a "gs://" or "az://" address.
     for place in filter(None, re.split(r":(?!//)" if os.pathsep == ":" else re.escape(os.pathsep), listed)):
-        if place.startswith(("gs://", "az://")):
-            # A bucket by its name; a container by its address, cached under az/<account>/<container>.
-            bucket, prefix = split(place)
-            store = _store(bucket)
-            manifest = json.loads(store.get(f"{prefix}manifest.json"))
-            staging = cache_root() / bucket.replace("az://", "az/", 1) / prefix
-            staging.mkdir(parents=True, exist_ok=True)
-            manifest["_remote"] = {"bucket": bucket, "prefix": prefix}
-        else:
-            staging = Path(place)
-            manifest = json.loads((staging / "manifest.json").read_text())
-        for document in manifest["documents"]:
-            if not COLLECTION_ID.fullmatch(document["id"]):
-                raise ValueError(f"Invalid document id in {place}: {document['id']!r}")
+        staging = None
+        try:
+            if place.startswith(("gs://", "az://")):
+                # A bucket by its name; a container by its address, cached under az/<account>/<container>.
+                bucket, prefix = split(place)
+                staging = cache_root() / bucket.replace("az://", "az/", 1) / prefix
+                store = _store(bucket)
+                manifest = json.loads(store.get(f"{prefix}manifest.json"))
+                staging.mkdir(parents=True, exist_ok=True)
+                manifest["_remote"] = {"bucket": bucket, "prefix": prefix}
+            else:
+                staging = Path(place)
+                manifest = json.loads((staging / "manifest.json").read_text())
+            for document in manifest["documents"]:
+                if not COLLECTION_ID.fullmatch(document["id"]):
+                    raise ValueError(f"Invalid document id in {place}: {document['id']!r}")
+        except Exception as error:
+            if unreadable is None:
+                raise
+            unreadable.append((place, staging, f"{type(error).__name__}: {error}"[:300]))
+            continue
         out.append((manifest, staging))
     return out
 
@@ -112,9 +122,9 @@ def mirror(place: str) -> Path:
     images only when missing. Returns the folder to use as the collection's staging."""
     from ingestion.corpus_store import split
 
+    root = mirror_root(place)
     bucket, prefix = split(place)
     store = _store(bucket)
-    root = cache_root() / "mirror" / bucket.replace("://", "/", 1) / prefix
     for name in store.list(prefix):
         relative = Path(name[len(prefix) :])
         if not relative.parts or ".." in relative.parts or name.endswith("/"):
@@ -127,6 +137,14 @@ def mirror(place: str) -> Path:
         partial.write_bytes(store.get(name))
         partial.replace(target)
     return root
+
+
+def mirror_root(place: str) -> Path:
+    """Where mirror() keeps a place's copy, found without reaching the store."""
+    from ingestion.corpus_store import split
+
+    bucket, prefix = split(place)
+    return cache_root() / "mirror" / bucket.replace("://", "/", 1) / prefix
 
 
 _LAST_TRIM_AT = 0.0
@@ -206,13 +224,32 @@ def write_whole(path: Path, data: bytes) -> None:
 class Library:
     """The collections' documents and their reconciled readings in private staging."""
 
-    def __init__(self, staging: Path | None = None):
+    def __init__(self, staging: Path | None = None, *, tolerant: bool = False):
+        """With ``tolerant``, a collection whose manifest cannot be read is kept in ``unreadable`` instead
+        of stopping the start (the workbench, AR23); publishing and the tools build it strict."""
         place = staging or os.environ.get("ALVARY_REVIEW_STAGING") or first_collection.STAGING
         # A place in the corpus store ("az://<account>/<container>/collections/ng/") is mirrored.
         is_place = isinstance(place, str) and place.startswith(("gs://", "az://"))
-        self.staging = mirror(place) if is_place else Path(place)
-        self.manifest = first_collection.load_manifest()
-        self.collections = [(self.manifest, self.staging), *extra_collections()]
+        self.unreadable: list[tuple[str, Path | None, str]] = []
+        if not is_place:
+            self.staging = Path(place)
+        elif not tolerant:
+            self.staging = mirror(place)
+        else:
+            try:
+                self.staging = mirror(place)
+            except Exception as error:  # the store is out of reach: the last copy is there, not current
+                self.staging = mirror_root(place)
+                self.unreadable.append((place, self.staging, f"{type(error).__name__}: {error}"[:300]))
+        try:
+            self.manifest = first_collection.load_manifest()
+        except Exception as error:
+            if not tolerant:
+                raise
+            self.unreadable.append(("first", self.staging, f"{type(error).__name__}: {error}"[:300]))
+            self.manifest = {"collection": "first", "documents": []}
+        extras = extra_collections(self.unreadable) if tolerant else extra_collections()
+        self.collections = [(self.manifest, self.staging), *extras]
         # Built once: a corpus collection lists tens of thousands of documents.
         self._documents = [
             {
@@ -238,6 +275,67 @@ class Library:
         """Documents of any type in the collections that have a reconciled reading, as listed in
         their manifests (the details only a document's own page needs are left out)."""
         return self._documents
+
+    def rereaders(self) -> dict[str, Callable[[], dict]]:
+        """For each collection, how to read its manifest again from its file or bucket (the inventory's
+        watermark), by the key workbench.inventory names it with."""
+        from workbench.inventory import source_key
+
+        def first():
+            return first_collection.load_manifest()
+
+        def remote(bucket, prefix):
+            return lambda: json.loads(_store(bucket).get(f"{prefix}manifest.json"))
+
+        def local(staging):
+            return lambda: json.loads((staging / "manifest.json").read_text())
+
+        found = {}
+        for index, (manifest, staging) in enumerate(self.collections):
+            where = manifest.get("_remote")
+            found[source_key(staging)] = (
+                first if index == 0 else remote(where["bucket"], where["prefix"]) if where else local(staging)
+            )
+        return found
+
+    def adopt(self, rows: dict[str, dict], sources: dict[str, dict]) -> None:
+        """Serve the verified generation (workbench.inventory: its documents by ID, each with the
+        collection it came from, and what each collection's manifest said besides its documents) instead of
+        what the manifests list now. A collection that cannot be read now, or was left out, is found where
+        the generation recorded it, its bucket included."""
+        by_key: dict[str, list[dict]] = {}
+        for doc_id in sorted(rows):
+            by_key.setdefault(rows[doc_id]["collection"], []).append(rows[doc_id]["entry"])
+        self.collections = [
+            ({**(sources.get(key) or {}).get("header", {}), "documents": documents}, Path(key))
+            for key, documents in by_key.items()
+        ]
+        self._documents = [rows[doc_id]["entry"] for doc_id in sorted(rows)]
+        self._index = {e["id"]: e for e in self._documents}
+        self._places = {
+            document["id"]: (manifest, staging) for manifest, staging in self.collections
+            for document in manifest["documents"]
+        }  # fmt: skip
+
+    def keep_one(self, rows: dict[str, dict]) -> None:
+        """One document per ID, from the collection the verified generation chose (the first that has its
+        reading); the others that list it are reported by workbench.inventory."""
+        from workbench.inventory import source_key
+
+        places = {source_key(s): (m, s) for m, s in self.collections}
+        seen, kept = set(), []
+        for document in self._documents:
+            doc_id = document["id"]
+            if doc_id in seen:
+                continue
+            seen.add(doc_id)
+            chosen = rows.get(doc_id)
+            if chosen is not None and chosen["collection"] in places:
+                document = chosen["entry"]
+                self._places[doc_id] = places[chosen["collection"]]
+            self._index[doc_id] = document
+            kept.append(document)
+        self._documents = kept
 
     def has(self, act_id: str) -> bool:
         return act_id in self._index

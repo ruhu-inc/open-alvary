@@ -20,6 +20,7 @@ from sqlalchemy import (
     CheckConstraint,
     Column,
     DateTime,
+    ForeignKey,
     ForeignKeyConstraint,
     Index,
     Integer,
@@ -739,6 +740,41 @@ publication_run = Table(
     ),
     # The run's decisions and rules, as operations.publish.run_inputs hashes them; NULL when unknown.
     Column("inputs", String(64), CheckConstraint("length(inputs) = 64", name="publication_run_inputs")),
+)
+# The documents the collections list, kept as verified generations (S2 M7 step 6, AR23; workbench.inventory).
+# A generation is written whole, checked, then exposed by moving the head: a missing, corrupt or partial
+# manifest leaves the head where it was, and the queue says it is updating.
+inventory_generation = Table(
+    "inventory_generation",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("state", String(20), nullable=False),  # building | verified | refused
+    Column("started_at", DateTime(timezone=True), nullable=False),
+    Column("finished_at", DateTime(timezone=True)),
+    Column("sources", JSON, nullable=False),  # each collection: its manifest's SHA-256 and document count
+    Column("digest", String(64)),  # of every document entry, in order: two equal generations have one
+    Column("documents", Integer),
+    Column("tombstones", Integer),
+    Column("duplicates", JSON),  # ids listed by more than one collection: kept once, from the first
+    Column("reasons", JSON),  # why it was refused
+)
+inventory_document = Table(
+    "inventory_document",
+    metadata,
+    Column("generation", Integer, ForeignKey("inventory_generation.id"), primary_key=True),
+    Column("document_id", String(160), primary_key=True),
+    Column("collection", Text, nullable=False),  # its folder or cache folder (inventory.source_key)
+    Column("work", String(160), nullable=False),
+    Column("entry_sha256", String(64), nullable=False),  # its manifest entry: what changed, and when
+    Column("entry", JSON, nullable=False),  # the manifest entry as the queue reads it
+    Column("tombstone", Boolean, nullable=False),  # left the collections in this generation
+)
+inventory_head = Table(
+    "inventory_head",
+    metadata,
+    Column("singleton", Boolean, primary_key=True),
+    Column("generation", Integer, ForeignKey("inventory_generation.id"), nullable=False),
+    Column("exposed_at", DateTime(timezone=True), nullable=False),
 )
 # The publish job's time limit (deployment/gcp-terraform/env/publish.tf, its task timeout): a run still "running"
 # longer than this was stopped by it, or its task lost, and never wrote its end. It no longer counts as running

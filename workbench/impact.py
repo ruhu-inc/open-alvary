@@ -176,6 +176,9 @@ KEY_COLUMNS = {
     "warning_look": (warning_look, ("act_id",)),
     "work_status_revision": (work_status_revision, ("work", "act_id")),
 }
+# Tables that hold document keys only as a copy of the manifests, rebuilt from them at each start: a switch
+# changes them by design, and they guard their own removals (workbench.inventory, AR23). Never read here.
+MIRRORS = {"inventory_document": "the verified inventory: the manifests' documents, by generation"}
 KEYS_IN_JSON = {
     "legal_event_revision": (legal_event_revision, "event", ("affected_work", "asserting_work")),
     "citation_revision": (citation_revision, "citation", ("cited_work",)),

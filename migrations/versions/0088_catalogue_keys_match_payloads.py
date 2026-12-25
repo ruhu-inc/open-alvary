@@ -19,8 +19,8 @@ from sqlalchemy import text
 
 from rights.database import PolicyNamespace
 
-revision = "0077"
-down_revision = "0076"
+revision = "0088"
+down_revision = "0087"
 branch_labels = None
 depends_on = None
 

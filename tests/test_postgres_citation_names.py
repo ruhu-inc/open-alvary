@@ -383,7 +383,7 @@ def test_a_term_no_database_can_hold_fails_as_it_did(pg_engine, cleared, term):
 
 
 def test_a_row_that_is_not_what_it_says_is_refused(pg_engine, cleared):
-    """Before migration 0077 the readers left such a row out; now the database refuses to store it."""
+    """Before migration 0088 the readers left such a row out; now the database refuses to store it."""
     from sqlalchemy.exc import IntegrityError
 
     add_records(cleared, ["Décret 1", "Decree 2"], own=("title", "alias"))
