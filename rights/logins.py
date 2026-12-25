@@ -67,6 +67,12 @@ CATALOGUE_TABLES = (
     "amendments",
     "translations",
 )
+# Which series a change is told to, and what may no longer be told (M11b-02): readers apply them to the log.
+SERIES_ROUTES = (
+    "change_event_series", "change_event_series_support", "series_window", "series_hold", "series_denial",
+)  # fmt: skip
+# The series a record was published in, as the publishing run copies them from the review database.
+SERIES = ("source_series", "source_series_name", "source_series_relation", "source_publication")
 # The change log and the search index as readers see them, all worked out from what is public.
 PUBLISHED = (
     "change_event",
@@ -79,6 +85,7 @@ PUBLISHED = (
     "rights_revision",
     "text_index_state",
     "text_unit",
+    *SERIES_ROUTES,
 )
 # Reviewed facts about the catalogue, in tables of their own; the change log records all but the last.
 RECORDED_FACTS = ("citation", "judicial_treatment", "legal_event", "membership", "membership_suspension")
@@ -92,7 +99,10 @@ DECISIONS = (
 )  # fmt: skip
 # Which slice of the catalogue a capability is open for (S5 M8): the definitions, the pointer and its log.
 COHORTS = ("cohort", "cohort_selection", "cohort_switch_log")
-FACTS = (*RECORDED_FACTS, "currentness_profile", "legal_change", *DECISIONS, "dated_review_active", *COHORTS)
+FACTS = (
+    *RECORDED_FACTS, "currentness_profile", "legal_change", *DECISIONS, "dated_review_active", *COHORTS,
+    *SERIES,
+)  # fmt: skip
 
 # api_key without secret_hash; what is left says which keys exist, never what they are.
 KEY_COLUMNS = (
@@ -121,6 +131,14 @@ LOG_WRITES = {
     "rights_revision": "SELECT, INSERT",
     "suspension_state": FULL,
     "treatment_state": WRITE,
+    # A route and what it rests on are written with their change and never edited (migration 0087).
+    "change_event_series": "SELECT, INSERT",
+    "change_event_series_support": "SELECT, INSERT",
+    "publication_state": WRITE,
+    "publication_state_occurrence": WRITE,
+    "series_window": WRITE,
+    "series_hold": FULL,
+    "series_denial": "SELECT, INSERT",
 }
 
 
@@ -370,6 +388,10 @@ PUBLISH = Login(
             # operations.coverage, operations.precedent). Only what is in use is rewritten.
             **dict.fromkeys(DECISIONS, "SELECT, INSERT"),
             "dated_review_active": "SELECT, INSERT, UPDATE, DELETE",
+            # Kept equal to what reviewers have checked each run (migration 0087). A series row is never
+            # deleted: a duplicate stays, unlisted, so that the routes recorded under its ID still resolve.
+            "source_series": WRITE,
+            **dict.fromkeys(SERIES[1:], FULL),
             # A cohort's definition and its log are added to; only the pointer is moved, never removed.
             "cohort": "SELECT, INSERT",
             "cohort_switch_log": "SELECT, INSERT",

@@ -451,5 +451,23 @@
     "requires": [
       "changes.reference_state"
     ]
+  },
+  {
+    "revision": "0087",
+    "anchor": "changes.change_event_series",
+    "file": "v0087.sql",
+    "requires": [
+      "changes.change_event_series",
+      "changes.change_event_series_support",
+      "changes.publication_state",
+      "changes.publication_state_occurrence",
+      "changes.series_denial",
+      "changes.series_hold",
+      "changes.series_window",
+      "corpus.source_publication",
+      "corpus.source_series",
+      "corpus.source_series_name",
+      "corpus.source_series_relation"
+    ]
   }
 ]
