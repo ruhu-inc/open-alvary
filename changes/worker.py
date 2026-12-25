@@ -11,8 +11,7 @@ import argparse
 import json
 import logging
 import os
-from datetime import UTC, datetime, time, timedelta
-from zoneinfo import ZoneInfo
+from datetime import UTC, datetime
 
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
@@ -21,22 +20,30 @@ from accounts import mail
 from accounts.ids import new_id
 from accounts.store import AccountError, Accounts
 from changes import webhooks
+from changes.digests import PER_EMAIL as PER_EMAIL
+from changes.digests import Digests
+from changes.digests import last_send as last_send
+from changes.digests import local_instant as local_instant
 from changes.feed import Feed, _Visibility
-from changes.watches import MATCHER, Watches, plan_limits, stored_filters
+from changes.watches import MATCHER, plan_limits, stored_filters
 
 log = logging.getLogger("open_alvary.changes.worker")
-BATCH, PER_RUN, PER_EMAIL = 500, 10_000, 50  # D19 proposals
+BATCH, PER_RUN = 500, 10_000  # D19 proposals
 
 
 class EpochChanged(RuntimeError):
     pass
 
 
-def match(accounts: Accounts) -> int:
-    """Append inbox items for changes committed since the checkpoint; returns how many."""
+def match(accounts: Accounts, now: datetime | None = None) -> int:
+    """Append inbox items for changes committed since the checkpoint; returns how many. A pass that
+    reaches the end of the change log records when it began (``completed_through_at``): every change
+    committed before then is matched, which is what lets a digest window close (changes.digests).
+    ``now`` stands for that moment in tests."""
     matched = 0
     with accounts.engine.begin() as conn:
         accounts._require_instance(conn)
+        began = now or conn.scalar(text("SELECT transaction_timestamp()"))
         conn.execute(text("SELECT pg_advisory_xact_lock(hashtextextended('open-alvary:matcher', 0))"))
         checkpoint_table = accounts._t(conn, "matcher_checkpoint")
         feed = Feed(conn, None)
@@ -45,10 +52,10 @@ def match(accounts: Accounts) -> int:
         if checkpoint is None:  # the first run starts now
             conn.execute(
                 text(
-                    f"INSERT INTO {checkpoint_table} (epoch, publication_revision, event_id, event_revision)"
-                    " VALUES (:e, :r, :id, 2147483647)"
+                    f"INSERT INTO {checkpoint_table} (epoch, publication_revision, event_id, event_revision,"
+                    " completed_through_at) VALUES (:e, :r, :id, 2147483647, :began)"
                 ),
-                {"e": epoch, "r": feed.high(), "id": "ffffffff-ffff-ffff-ffff-ffffffffffff"},
+                {"e": epoch, "r": feed.high(), "id": "ffffffff-ffff-ffff-ffff-ffffffffffff", "began": began},
             )
             return 0
         if checkpoint["epoch"] != epoch:
@@ -74,7 +81,7 @@ def match(accounts: Accounts) -> int:
             watch["parsed"] = stored_filters(watch["filters"])
         endpoints = webhooks.attached(conn, accounts)  # C3: matches also go to these
         events_table = accounts.namespace.qualified(conn, "changes", "change_event")
-        visible, scanned = _Visibility(conn), 0
+        visible, scanned, reached_end = _Visibility(conn), 0, False
         while scanned < PER_RUN:
             rows = (
                 conn.execute(
@@ -115,13 +122,17 @@ def match(accounts: Accounts) -> int:
                 position = (row["publication_revision"], row["event_id"], row["event_revision"])
             scanned += len(rows)
             if len(rows) < BATCH:
+                reached_end = True
                 break
+        # An idle pass completes too. One that stopped at its limit leaves work behind and does not; nor
+        # does a pass that began before another already recorded move the mark back.
         conn.execute(
             text(
                 f"UPDATE {checkpoint_table} SET publication_revision = :r, event_id = :e, event_revision = :v,"
-                " updated_at = statement_timestamp()"
+                " updated_at = statement_timestamp(), completed_through_at = CASE WHEN :done THEN"
+                " greatest(completed_through_at, CAST(:began AS timestamptz)) ELSE completed_through_at END"
             ),
-            {"r": position[0], "e": position[1], "v": position[2]},
+            {"r": position[0], "e": position[1], "v": position[2], "done": reached_end, "began": began},
         )
     return matched
 
@@ -136,155 +147,26 @@ def confirm_epoch(accounts: Accounts) -> None:
         conn.execute(
             text(
                 f"INSERT INTO {accounts._t(conn, 'matcher_checkpoint')} (epoch, publication_revision, event_id,"
-                " event_revision) VALUES (:e, :r, :id, 2147483647)"
+                " event_revision, completed_through_at) VALUES (:e, :r, :id, 2147483647, transaction_timestamp())"
             ),
             {"e": feed.state()["epoch"], "r": feed.high(), "id": "ffffffff-ffff-ffff-ffff-ffffffffffff"},
         )
 
 
 # ---------- digests ----------
-def local_instant(zone: ZoneInfo, day, minute: int) -> datetime:
-    """The UTC instant of a local time; a time skipped by a clock change runs at the next valid
-    minute, and a repeated time runs once (its first occurrence)."""
-    naive = datetime.combine(day, time(minute // 60, minute % 60))
-    for extra in range(0, 181):
-        candidate = (naive + timedelta(minutes=extra)).replace(tzinfo=zone, fold=0)
-        instant = candidate.astimezone(UTC)
-        if instant.astimezone(zone).replace(tzinfo=None) == candidate.replace(tzinfo=None):
-            return instant
-    return naive.replace(tzinfo=zone).astimezone(UTC)
-
-
-def last_send(zone: ZoneInfo, minute: int, weekday: int, cadence: str, now: datetime) -> datetime:
-    """The most recent scheduled send at or before now."""
-    today = now.astimezone(zone).date()
-    for back in range(0, 9):
-        day = today - timedelta(days=back)
-        if cadence == "weekly" and day.isoweekday() != weekday:
-            continue
-        instant = local_instant(zone, day, minute)
-        if instant <= now:
-            return instant
-    raise ValueError("No scheduled send found")
-
-
 MONITORING = webhooks.MONITORING
 
 
-def _still_members(accounts: Accounts, conn) -> str:
-    """Joins that keep a monitor's matches (watch w, member m) to people still in its organisation, while
-    that organisation is neither suspended nor deleted: a removed member gets no digest (item 9)."""
-    return (
-        f" JOIN {accounts._t(conn, 'organisation')} o ON o.id = w.organisation_id AND o.state IN {MONITORING}"
-        f" JOIN {accounts._t(conn, 'membership')} c ON c.organisation_id = w.organisation_id"
-        " AND c.person_id = m.person_id"
-    )
-
-
-def digests(accounts: Accounts, mailer: mail.Mailer, base: str, now: datetime | None = None) -> int:
-    """Send each person's closed digest windows; returns how many emails were sent."""
-    now = now or datetime.now(UTC)
-    watches = Watches(accounts)
-    sent = 0
-    with accounts.engine.connect() as conn:
-        accounts._require_instance(conn)
-        people = conn.execute(
-            text(
-                f"SELECT DISTINCT m.person_id, m.email AS cadence FROM {accounts._t(conn, 'watch_member')} m"
-                f" JOIN {accounts._t(conn, 'watch')} w ON w.id = m.watch_id{_still_members(accounts, conn)}"
-                " WHERE m.email <> 'off' AND w.state = 'active'"
-            )
-        ).all()
-    for person_id, cadence in people:
-        with accounts.engine.begin() as conn:
-            accounts._require_instance(conn)
-            conn.execute(
-                text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
-                {"k": f"open-alvary:digest:{person_id}:{cadence}"},
-            )
-            sent += _digest(accounts, watches, conn, mailer, base, person_id, cadence, now)
-    return sent
-
-
-def _digest(accounts, watches, conn, mailer, base, person_id, cadence, now) -> int:
-    prefs = watches.preferences(person_id)
-    person = conn.execute(
-        text(f"SELECT email FROM {accounts._t(conn, 'person')} WHERE id = :p AND state = 'active'"),
-        {"p": person_id},
-    ).first()
-    if person is None:
-        return 0
-    zone = ZoneInfo(prefs["timezone"])
-    hours, minutes = (int(x) for x in prefs["daily_time"].split(":"))
-    end = last_send(zone, hours * 60 + minutes, prefs["weekly_day"], cadence, now)
-    previous = last_send(zone, hours * 60 + minutes, prefs["weekly_day"], cadence, end - timedelta(seconds=1))
-    table = accounts._t(conn, "digest")
-    last_end = conn.scalar(
-        text(f"SELECT max(window_end) FROM {table} WHERE person_id = :p AND cadence = :c"),
-        {"p": person_id, "c": cadence},
-    )
-    # A first digest gathers every match since the person joined (or the window before, if later
-    # joined): matches made before a missed send never disappear (changes-and-subscriptions SUB-05).
-    joined = conn.scalar(
-        text(
-            f"SELECT min(created_at) FROM {accounts._t(conn, 'watch_member')} WHERE person_id = :p AND email = :c"
-        ),
-        {"p": person_id, "c": cadence},
-    )
-    start = last_end or min(filter(None, (joined, previous)))
-    if start >= end:
-        return 0
-    rows = conn.execute(
-        text(
-            f"SELECT w.id AS watch_id, w.name AS watch_name, w.organisation_id AS watch_organisation, e.*"
-            f" FROM {accounts._t(conn, 'inbox_item')} i"
-            f" JOIN {accounts._t(conn, 'watch')} w ON w.id = i.watch_id"
-            f" JOIN {accounts._t(conn, 'watch_member')} m ON m.watch_id = w.id AND m.person_id = :p"
-            f"{_still_members(accounts, conn)}"
-            f" JOIN {accounts.namespace.qualified(conn, 'changes', 'change_event')} e"
-            " ON e.event_id = i.event_id AND e.event_revision = i.event_revision"
-            " WHERE m.email = :c AND w.state = 'active' AND i.matched_at >= :s AND i.matched_at < :end"
-            " AND i.matched_at >= m.created_at ORDER BY w.name, e.publication_revision, e.event_id"
-        ),
-        {"p": person_id, "c": cadence, "s": start, "end": end},
-    ).mappings()
-    # Each watch's organisation, when keyed, is told of withdrawals what a keyed caller is.
-    feeds = {keyed: Feed(conn, None, base, keyed=keyed) for keyed in (False, True)}
-    visible, keyed_organisations = _Visibility(conn), {}
-    groups: dict[str, dict] = {}
-    for row in rows:
-        organisation = row["watch_organisation"]
-        if organisation not in keyed_organisations:
-            keyed_organisations[organisation] = accounts.keyed(organisation, conn)
-        event = feeds[keyed_organisations[organisation]].project(dict(row), visible)
-        if event is not None:
-            groups.setdefault(row["watch_id"], {"name": row["watch_name"], "events": []})["events"].append(
-                event
-            )
-    total = sum(len(g["events"]) for g in groups.values())
-    outcome = "empty"
-    if total and (not prefs["email_on"] or prefs["bounced"]):
-        outcome = "suppressed"
-    elif total:
-        shown, room = [], PER_EMAIL
-        for watch_id, group in groups.items():
-            events = group["events"][:room]
-            room -= len(events)
-            stop = f"{base}/console/unsubscribe/{watches.issue_token(conn, person_id, watch_id)}"
-            if events:
-                shown.append((group["name"], events, stop))
-        stop_all = f"{base}/console/unsubscribe/{watches.issue_token(conn, person_id, None)}"
-        message = mail.digest(person.email, cadence, shown, total - (PER_EMAIL - room), base, stop_all)
-        accounts._require_instance(conn)
-        outcome = "sent" if mailer.send(message) else "failed"
-    conn.execute(
-        text(
-            f"INSERT INTO {table} (id, person_id, cadence, window_start, window_end, event_count, outcome)"
-            " VALUES (:id, :p, :c, :s, :e, :n, :o) ON CONFLICT (person_id, cadence, window_start) DO NOTHING"
-        ),
-        {"id": new_id("dig"), "p": person_id, "c": cadence, "s": start, "e": end, "n": total, "o": outcome},
-    )
-    return int(outcome == "sent")
+def digests(
+    accounts: Accounts, mailer: mail.Mailer, base: str, now: datetime | None = None, sealer=None
+) -> int:
+    """Close each person's digest window that is due, and those a crash left open (changes.digests);
+    returns how many emails were handed to the provider. ``sealer`` keeps an email's links so that the
+    same email can be sent again after a crash; without one, a window that may have been sent is not
+    sent again."""
+    if sealer is None:
+        sealer = webhooks.Sealer.from_environment()
+    return Digests(accounts, mailer, base, sealer).run(now or datetime.now(UTC))
 
 
 # ---------- plan limits ----------

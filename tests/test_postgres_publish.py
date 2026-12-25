@@ -573,7 +573,9 @@ def test_a_name_withheld_since_it_was_announced_is_told_again_by_no_channel(
     worker.match(accounts)
     assert naming(channels()) == []
     mailer = Mailer()
-    worker.digests(accounts, mailer, BASE, now=datetime.now(UTC) + timedelta(days=8))
+    due = datetime.now(UTC) + timedelta(days=8)
+    worker.match(accounts, now=due)  # a digest window closes only once matching has completed through it
+    worker.digests(accounts, mailer, BASE, now=due)
     assert mailer.sent and not [m.subject for m in mailer.sent if "Bello" in m.text]
     deliver(accounts, hooks, Mailer(), BASE)
     sent = [payload for payload, _ in receiver.deliveries()]

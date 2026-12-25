@@ -62,9 +62,24 @@ class Mailer:
         )
 
     def send(self, message: Message, *, before_send: Callable[[], bool] | None = None) -> bool:
+        return self.deliver(message, before_send=before_send) == "accepted"
+
+    def deliver(
+        self,
+        message: Message,
+        *,
+        before_send: Callable[[], bool] | None = None,
+        idempotency_key: str | None = None,
+    ) -> str:
+        """Hand a message to the provider and say what is known of it: ``accepted``; ``refused`` (it was
+        not taken, and trying again would not help); ``unknown`` (it may or may not have been taken: a
+        timeout, a failure on their side, or a request under the same key still in flight); or
+        ``stopped`` (``before_send`` said no before an attempt). ``before_send`` is asked before every
+        attempt, each retry included. With ``idempotency_key`` the provider takes the same message once
+        however often it is sent under that key, for as long as it keeps the key."""
         if not self.api_key:
             log.info("mail not sent (no RESEND_API_KEY): %s", message.subject)
-            return False
+            return "refused"
         body = {
             "from": self.sender,
             "to": [message.to],
@@ -75,23 +90,26 @@ class Mailer:
         }
         if message.headers:
             body["headers"] = dict(message.headers)
+        headers = {"Authorization": f"Bearer {self.api_key}"}
+        if idempotency_key:
+            headers["Idempotency-Key"] = idempotency_key
         for wait in (1, 4, 0):
             if before_send is not None and not before_send():
-                return False
+                return "stopped"
             try:
-                answer = self.http.post(
-                    RESEND, json=body, headers={"Authorization": f"Bearer {self.api_key}"}
-                )
+                answer = self.http.post(RESEND, json=body, headers=headers)
                 if answer.status_code < 300:
-                    return True
-                if answer.status_code < 500 and answer.status_code != 429:
-                    break  # a refusal that a retry cannot fix
+                    return "accepted"
+                # 409: the key is in use by a request that has not finished, or was used for other words.
+                if answer.status_code < 500 and answer.status_code not in (409, 429):
+                    log.warning("mail not delivered: %s", message.subject)  # never the address or the content
+                    return "refused"  # a refusal that a retry cannot fix
             except httpx.HTTPError:
                 pass
             if wait:
                 time.sleep(wait)
-        log.warning("mail not delivered: %s", message.subject)  # never the address or the content
-        return False
+        log.warning("mail not delivered: %s", message.subject)
+        return "unknown"
 
 
 def html(text: str) -> str:

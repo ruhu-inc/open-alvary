@@ -30,6 +30,12 @@ class Mailer:
         self.sent.append(message)
         return True
 
+    def deliver(self, message, *, before_send=None, idempotency_key=None):
+        if before_send is not None and not before_send():
+            return "stopped"
+        self.sent.append(message)
+        return "accepted"
+
 
 @pytest.fixture
 def world(pg_engine):
@@ -40,6 +46,12 @@ def world(pg_engine):
         accounts = Accounts(pg_engine, PolicyNamespace(conn.scalar(text("SELECT current_schema()"))))
     accounts.set_tiers(json.loads(TIERS.read_text()))
     return store, accounts, Watches(accounts)
+
+
+def digests_at(accounts, mailer, now):
+    """The digests due at ``now``, once matching has completed through then (a window closes only so)."""
+    worker.match(accounts, now=now)
+    return worker.digests(accounts, mailer, BASE, now=now)
 
 
 def person(accounts, name):
@@ -158,7 +170,7 @@ def test_unreconciled_instance_cannot_email_a_due_digest(world):
         assert conn.execute(text(f"UPDATE {instance} SET database_oid = 0")).rowcount == 1
     mailer = Mailer()
     with pytest.raises(AccountError, match="paused"):
-        worker.digests(accounts, mailer, BASE, now=datetime.now(UTC) + timedelta(days=8))
+        digests_at(accounts, mailer, datetime.now(UTC) + timedelta(days=8))
     assert not mailer.sent
     with accounts.engine.connect() as conn:
         assert conn.scalar(text(f"SELECT count(*) FROM {accounts._t(conn, 'digest')}")) == 0
@@ -175,13 +187,13 @@ def test_a_digest_groups_matches_carries_one_click_unsubscribe_and_never_repeats
     assert worker.match(accounts) == 2
     mailer = Mailer()
     later = datetime.now(UTC) + timedelta(days=8)
-    assert worker.digests(accounts, mailer, BASE, now=later) == 1
+    assert digests_at(accounts, mailer, later) == 1
     [message] = mailer.sent
     assert message.to == "amina@example.org" and "2 changes" in message.subject
     headers = dict(message.headers)
     assert headers["List-Unsubscribe-Post"] == "List-Unsubscribe=One-Click"
     assert "Nigeria" in message.text and "/console/monitor" in message.text
-    assert worker.digests(accounts, mailer, BASE, now=later) == 0 and len(mailer.sent) == 1
+    assert digests_at(accounts, mailer, later) == 0 and len(mailer.sent) == 1
     # Whatever the weekday, the first digest held both matches: none fell before its window.
     # The one-click link: describing changes nothing, posting unsubscribes, a bad token never succeeds.
     token = headers["List-Unsubscribe"].strip("<>").rsplit("/", 1)[1]
@@ -194,7 +206,7 @@ def test_a_digest_groups_matches_carries_one_click_unsubscribe_and_never_repeats
     # With email off, matches are kept in the inbox but nothing is sent.
     change(store, "Three.")
     worker.match(accounts)
-    assert worker.digests(accounts, mailer, BASE, now=later + timedelta(days=7)) == 0
+    assert digests_at(accounts, mailer, later + timedelta(days=7)) == 0
     assert len(watches.inbox(owner, organisation, BASE)["items"]) == 3
     assert watch["email"] == "weekly"
 
@@ -227,7 +239,7 @@ def test_a_member_who_left_and_a_suspended_organisation_get_nothing_from_its_mon
     assert matched == {shared["id"]} and private["id"] not in matched
     mailer = Mailer()
     later = datetime.now(UTC) + timedelta(days=8)
-    assert worker.digests(accounts, mailer, BASE, now=later) == 1
+    assert digests_at(accounts, mailer, later) == 1
     assert [m.to for m in mailer.sent] == ["amina@example.org"]  # not chidi, who left
     with accounts.engine.begin() as conn:
         conn.execute(
@@ -236,7 +248,7 @@ def test_a_member_who_left_and_a_suspended_organisation_get_nothing_from_its_mon
         )
     change(store, "Two.")
     assert worker.match(accounts) == 0  # suspended: its monitors match nothing
-    assert worker.digests(accounts, mailer, BASE, now=later + timedelta(days=7)) == 0
+    assert digests_at(accounts, mailer, later + timedelta(days=7)) == 0
 
 
 def test_scheduled_sends_survive_clock_changes():
@@ -399,10 +411,8 @@ def test_a_first_digest_after_missed_sends_gathers_every_match_since_the_watch_b
     mailer = Mailer()
     # The worker missed two weekly sends: the third still carries the match, once.
     weeks_later = datetime.now(UTC) + timedelta(days=22)
-    assert (
-        worker.digests(accounts, mailer, BASE, now=weeks_later) == 1 and "1 change" in mailer.sent[0].subject
-    )
-    assert worker.digests(accounts, mailer, BASE, now=weeks_later + timedelta(days=7)) == 0
+    assert digests_at(accounts, mailer, weeks_later) == 1 and "1 change" in mailer.sent[0].subject
+    assert digests_at(accounts, mailer, weeks_later + timedelta(days=7)) == 0
 
 
 def withdraw(store, work):
@@ -441,7 +451,7 @@ def test_a_keyed_organisations_monitors_are_told_of_a_withdrawal_by_its_ids_and_
     assert any((e["work"] or {}).get("id") == "ng-foi-act-2011" for e in preview)
     # The digest names the record by its ID for the keyed organisation only.
     mailer = Mailer()
-    assert worker.digests(accounts, mailer, BASE, now=datetime.now(UTC) + timedelta(days=8)) == 2
+    assert digests_at(accounts, mailer, datetime.now(UTC) + timedelta(days=8)) == 2
     by_person = {m.to: m.text for m in mailer.sent}
     assert "ng-foi-act-2011" in by_person["amina@example.org"]
     assert "ng-foi-act-2011" not in by_person["bola@example.org"]

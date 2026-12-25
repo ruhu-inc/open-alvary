@@ -48,6 +48,42 @@ def test_failures_are_retried_only_when_a_retry_can_help(monkeypatch):
     assert len(sent) == 1
 
 
+def test_a_delivery_says_what_is_known_of_it_and_carries_its_key(monkeypatch):
+    """What the digest worker decides on (M11a): taken, not taken, or not known."""
+    monkeypatch.setattr(mail.time, "sleep", lambda s: None)
+    message = mail.request_received("a@example.org", "Org", "https://x")
+    keys = []
+
+    def mailer(statuses, fail=False):
+        def handler(request):
+            keys.append(request.headers.get("Idempotency-Key"))
+            if fail:
+                raise httpx.ConnectTimeout("no answer")
+            return httpx.Response(statuses.pop(0), json={"id": "x"})
+
+        return mail.Mailer(
+            "re_test", "a@b.c", "r@b.c", client=httpx.Client(transport=httpx.MockTransport(handler))
+        )
+
+    assert mailer([200]).deliver(message, idempotency_key="digest/dig_1") == "accepted"
+    assert keys == ["digest/dig_1"]
+    assert mailer([422]).deliver(message) == "refused" and keys[-1] is None
+    # A failure on their side, a timeout, too many requests, or the key still in use: it may have arrived.
+    for statuses in ([500, 502, 503], [429, 429, 429], [409, 409, 409]):
+        keys.clear()
+        assert mailer(statuses).deliver(message, idempotency_key="k") == "unknown" and keys == ["k"] * 3
+    assert mailer([], fail=True).deliver(message) == "unknown"
+    assert mailer([500, 200]).deliver(message) == "accepted"
+    assert mail.Mailer(None, "a@b.c", "r@b.c").deliver(message) == "refused"
+    # The caller is asked before every attempt, and its no ends the delivery with nothing more sent.
+    asked, keys[:] = [], []
+    answer = mailer([500, 500, 200]).deliver(message, before_send=lambda: asked.append(1) or len(asked) < 2)
+    assert answer == "stopped" and len(asked) == 2 and len(keys) == 1
+    asked.clear()
+    assert mailer([200]).deliver(message, before_send=lambda: bool(asked.append(1))) == "stopped"
+    assert not mailer([500, 500, 500]).send(message)  # send() is true only for a message taken
+
+
 def test_without_a_key_nothing_is_sent():
     sent, client = recorder([])
     assert not mail.Mailer(None, "a@b.c", "r@b.c", client=client).send(

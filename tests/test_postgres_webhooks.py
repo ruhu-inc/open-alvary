@@ -62,6 +62,12 @@ class Mailer:
         self.sent.append(message)
         return True
 
+    def deliver(self, message, *, before_send=None, idempotency_key=None):
+        if before_send is not None and not before_send():
+            return "stopped"
+        self.sent.append(message)
+        return "accepted"
+
 
 @pytest.fixture
 def world(pg_engine):

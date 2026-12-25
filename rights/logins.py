@@ -277,7 +277,8 @@ JOBS = Login(
             "billing_subscription": WRITE,
             "client_grant": "SELECT (revoked_at), DELETE",
             "console_session": "SELECT (expires_at, revoked_at), DELETE",
-            "digest": "SELECT, INSERT, DELETE",
+            # A digest window is claimed, then closed by the claim that holds it (migration 0084).
+            "digest": "SELECT, INSERT, UPDATE, DELETE",
             # Ending paid access Stripe reports cancelled, with its history entry (reconciliation).
             "entitlement": "SELECT, UPDATE",
             "entitlement_event": "INSERT",
