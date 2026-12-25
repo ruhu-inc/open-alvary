@@ -1,0 +1,17 @@
+{
+  "tenant": "my-firm",
+  "signing_secrets": ["PASTE-THE-ENDPOINT-SIGNING-SECRET"],
+  "api_base": "https://api.open.alvary.ai",
+  "api_key": "PASTE-AN-API-KEY",
+  "console_url": "https://open.alvary.ai/console/monitor",
+  "database": "relay.sqlite3",
+  "listen": "127.0.0.1",
+  "port": 8787,
+  "destinations": {
+    "legal-updates": {
+      "kind": "slack",
+      "url": "https://hooks.slack.com/services/PASTE/YOUR/WEBHOOK",
+      "detail": "generic"
+    }
+  }
+}
