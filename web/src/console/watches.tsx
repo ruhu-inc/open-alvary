@@ -17,6 +17,8 @@ type Filters = {
   q: string | null;
   // The catalogue authorities followed; left out of a monitor that follows none.
   issuer?: string[];
+  // The series (gazettes, official journals) followed; left out of a monitor that follows none.
+  collection?: string[];
 };
 type Watch = {
   id: string;
@@ -31,6 +33,8 @@ type Watch = {
   activated_at: string;
   // What its owner should know about it: an authority with no public records now, a webhook paused.
   notices: string[];
+  // The public series it follows, as they are named now. One no longer available is not among them.
+  collections?: Series[];
 };
 type Limits = { watches: number; digest: "off" | "weekly" | "daily"; shared: boolean; used: number };
 type ChangeEvent = {
@@ -50,11 +54,19 @@ type Coverage = {
   not_covered: string[];
 };
 type Authority = { id: string; name: string; public_works?: number };
+type Series = { id: string; name: string; kind: string };
+const SERIES_KINDS: Record<string, string> = {
+  gazette: "Gazette",
+  gazette_supplement: "Gazette supplement",
+  journal_officiel: "Official journal",
+};
 type Preview = {
   events: ChangeEvent[];
   coverage: Coverage;
   issuers: Authority[];
   issuer_notice: string | null;
+  collections?: Series[];
+  collection_notice?: string | null;
   withdrawal_notice: string | null;
   kinds_notice?: string | null;
   references_notice?: string | null;
@@ -80,11 +92,15 @@ type InboxItem = {
 type PackMember = {
   name: string;
   filters: Partial<Filters>;
-  kind: "jurisdiction" | "issuer";
+  kind: "jurisdiction" | "issuer" | "collection";
   authority_kind?: string;
-  public_works: number;
+  series_kind?: string;
+  // Never counted for a series: nothing says how much of one is held.
+  public_works: number | null;
 };
 type Pack = { id: string; name: string; members: PackMember[] };
+type Offered = { packs: Pack[]; notice: string; max_members: number; series_notice?: string | null };
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 type PackPreview = {
   members: { name: string; filters: Filters; existing: { id: string; name: string } | null }[];
   quota: { limit: number; used: number; needs: number; left: number };
@@ -123,6 +139,7 @@ function describe(filters: Filters, countries: Country[], everyKind: string[]) {
     filters.jurisdiction.length ? filters.jurisdiction.map(name).join(", ") : null,
     filters.work.length ? `${filters.work.length} ${filters.work.length === 1 ? "record" : "records"}` : null,
     filters.issuer?.length ? `${filters.issuer.length} ${filters.issuer.length === 1 ? "authority" : "authorities"}` : null,
+    filters.collection?.length ? `${filters.collection.length} series` : null,
     filters.class.length ? filters.class.join(", ") : null,
     filters.language.length ? filters.language.map((l) => l.toUpperCase()).join(", ") : null,
     kinds.length ? kinds.map((t) => LABEL[t] ?? t).join(", ") : null,
@@ -441,7 +458,7 @@ function PackDialog({
   onClose: () => void;
   onCreated: (count: number) => void;
 }) {
-  const offered = useAsync(() => api<{ packs: Pack[]; notice: string; max_members: number }>(`/organisations/${org}/watch-packs`), [org]);
+  const offered = useAsync(() => api<Offered>(`/organisations/${org}/watch-packs`), [org]);
   const [chosen, setChosen] = useState<Record<string, PackMember>>({});
   const [email, setEmail] = useState<"off" | "daily" | "weekly">("off");
   const [preview, setPreview] = useState<PackPreview | null>(null);
@@ -535,18 +552,27 @@ function PackDialog({
     <Dialog title="Add several monitors" onClose={onClose}>
       <div className="form">
         <p>
-          Tick a country as a whole, or the authorities you want from it. Each tick becomes its own monitor, so "this country or that
-          authority" is simply two ticks.
+          Tick a country as a whole, or the authorities and series you want from it. Each tick becomes its own monitor, so "this country or
+          that authority" is simply two ticks.
         </p>
         {offered.loading && !offered.data ? <Loading /> : null}
         <Problem error={offered.error} />
-        {offered.data && !offered.data.packs.length ? <p className="fine">No country has authorities to choose from yet. Use New monitor.</p> : null}
+        {offered.data && !offered.data.packs.length ? <p className="fine">No country has authorities or series to choose from yet. Use New monitor.</p> : null}
         {(offered.data?.packs ?? []).map((pack) => (
           <details key={pack.id} className="pack" open={offered.data!.packs.length === 1}>
             <summary>
               <b>{pack.name}</b>{" "}
               <span className="fine">
-                {pack.members.length - 1} {pack.members.length === 2 ? "authority" : "authorities"}
+                {[
+                  pack.members.some((m) => m.kind === "issuer")
+                    ? plural(pack.members.filter((m) => m.kind === "issuer").length, "authority", "authorities")
+                    : null,
+                  pack.members.some((m) => m.kind === "collection")
+                    ? plural(pack.members.filter((m) => m.kind === "collection").length, "series", "series")
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
                 {pack.members.some((m) => chosen[key(pack, m)]) ? ` · ${pack.members.filter((m) => chosen[key(pack, m)]).length} chosen` : ""}
               </span>
             </summary>
@@ -569,8 +595,11 @@ function PackDialog({
                     <span>
                       {m.kind === "jurisdiction" ? `All of ${pack.name}` : m.name.replace(` (${pack.name})`, "")}
                       <small>
-                        {m.public_works.toLocaleString()} public {m.public_works === 1 ? "record" : "records"}
-                        {m.authority_kind ? ` · ${m.authority_kind}` : ""}
+                        {m.kind === "collection"
+                          ? `Series · ${SERIES_KINDS[m.series_kind ?? ""] ?? "Official publication"}`
+                          : `${(m.public_works ?? 0).toLocaleString()} public ${m.public_works === 1 ? "record" : "records"}${
+                              m.authority_kind ? ` · ${m.authority_kind}` : ""
+                            }`}
                       </small>
                     </span>
                   </label>
@@ -579,6 +608,11 @@ function PackDialog({
             </fieldset>
           </details>
         ))}
+        {picked.some((m) => m.kind === "collection") && offered.data?.series_notice ? (
+          <p className="callout" role="note">
+            {offered.data.series_notice}
+          </p>
+        ) : null}
         <p className={"fine" + (picked.length > room ? " bad-text" : "")} role="status">
           {picked.length} chosen · {room} of your plan's {limits.watches} monitors left
           {picked.length > room ? ". Choose fewer, or see Plan and limits." : ""}
@@ -675,6 +709,9 @@ function WatchDialog({
   const [classes, setClasses] = useState<string[]>(start?.class ?? []);
   const [languages, setLanguages] = useState<string[]>(start?.language ?? []);
   const [issuers, setIssuers] = useState<string[]>(start?.issuer ?? []);
+  const [collections, setCollections] = useState<string[]>(start?.collection ?? []);
+  // The authorities and series that can be followed now, by country: the same list as "Add several".
+  const offered = useAsync(() => api<Offered>(`/organisations/${org}/watch-packs`), [org]);
   const [q, setQ] = useState(start?.q ?? "");
   const [email, setEmail] = useState<Watch["email"]>(watch?.email ?? "weekly");
   const [shared, setShared] = useState(watch?.visibility === "organisation");
@@ -689,13 +726,47 @@ function WatchDialog({
     class: classes,
     language: languages,
     ...(issuers.length ? { issuer: issuers } : {}),
+    ...(collections.length ? { collection: collections } : {}),
     q: q.trim() || undefined,
   };
   const empty =
-    !chosen.length && !works.length && !types.length && !references && !classes.length && !languages.length && !issuers.length && !q.trim();
+    !chosen.length &&
+    !works.length &&
+    !types.length &&
+    !references &&
+    !classes.length &&
+    !languages.length &&
+    !issuers.length &&
+    !collections.length &&
+    !q.trim();
+  const choices = (kind: PackMember["kind"]) =>
+    (offered.data?.packs ?? [])
+      .map((pack) => ({
+        pack,
+        members: pack.members
+          .filter((m) => m.kind === kind)
+          .map((m) => ({
+            id: (kind === "issuer" ? m.filters.issuer : m.filters.collection)?.[0] ?? "",
+            name: m.name.replace(` (${pack.name})`, ""),
+          })),
+      }))
+      .filter((group) => group.members.length);
+  const offeredName = (kind: PackMember["kind"], id: string) =>
+    choices(kind)
+      .flatMap((group) => group.members)
+      .find((m) => m.id === id)?.name;
+  // A series' name as it is now. One that is no longer public is never named.
+  const seriesName = (id: string) =>
+    offeredName("collection", id) ??
+    preview?.collections?.find((s) => s.id === id)?.name ??
+    watch?.collections?.find((s) => s.id === id)?.name ??
+    "A series that is no longer available";
   // An authority's name: from the record that brought the person here, or from the last preview.
   const authorityName = (id: string) =>
-    (prefill?.authority?.id === id ? prefill.authority.name : null) ?? preview?.issuers.find((a) => a.id === id)?.name ?? id;
+    (prefill?.authority?.id === id ? prefill.authority.name : null) ??
+    preview?.issuers.find((a) => a.id === id)?.name ??
+    offeredName("issuer", id) ??
+    id;
   const following = prefill?.authority && issuers.includes(prefill.authority.id) ? "authority" : "record";
   useEffect(() => {
     // Arriving from a record page: show what following it would have told you, without a click.
@@ -777,25 +848,6 @@ function WatchDialog({
             </div>
           </fieldset>
         ) : null}
-        {issuers.length ? (
-          <div className="field">
-            <span>Catalogue authority / issuer</span>
-            <div className="row">
-              {issuers.map((id) => (
-                <Pill key={id}>
-                  {authorityName(id)}{" "}
-                  <button className="link" type="button" aria-label={`Stop following ${authorityName(id)}`} onClick={() => toggle(issuers, setIssuers, id)}>
-                    ×
-                  </button>
-                </Pill>
-              ))}
-            </div>
-            <small>
-              The authority a record is filed under in this catalogue. Changes are matched from when authorities
-              began to be recorded, not before.
-            </small>
-          </div>
-        ) : null}
         {classes.length || languages.length ? (
           <div className="field">
             <span>Document type and language</span>
@@ -853,6 +905,82 @@ function WatchDialog({
           )}
           <small>None chosen means every country. A country includes its states and local law.</small>
         </fieldset>
+        {issuers.length || choices("issuer").length ? (
+          <div className="field">
+            <label htmlFor="watch-issuer">Catalogue authority / issuer</label>
+            {issuers.length ? (
+              <div className="row">
+                {issuers.map((id) => (
+                  <Pill key={id}>
+                    {authorityName(id)}{" "}
+                    <button className="link" type="button" aria-label={`Stop following ${authorityName(id)}`} onClick={() => toggle(issuers, setIssuers, id)}>
+                      ×
+                    </button>
+                  </Pill>
+                ))}
+              </div>
+            ) : null}
+            {choices("issuer").length ? (
+              <select id="watch-issuer" value="" onChange={(e) => e.target.value && toggle(issuers, setIssuers, e.target.value)}>
+                <option value="">Add an authority…</option>
+                {choices("issuer").map(({ pack, members }) => (
+                  <optgroup key={pack.id} label={pack.name}>
+                    {members.map((m) => (
+                      <option key={m.id} value={m.id} disabled={issuers.includes(m.id)}>
+                        {m.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+            ) : null}
+            <small>
+              The authority a record is filed under in this catalogue. Changes are matched from when authorities
+              began to be recorded, not before.
+            </small>
+          </div>
+        ) : null}
+        {collections.length || choices("collection").length ? (
+          <div className="field">
+            <label htmlFor="watch-series">Series (gazette or official journal)</label>
+            {collections.length ? (
+              <div className="row">
+                {collections.map((id) => (
+                  <Pill key={id}>
+                    {seriesName(id)}{" "}
+                    <button className="link" type="button" aria-label={`Stop following ${seriesName(id)}`} onClick={() => toggle(collections, setCollections, id)}>
+                      ×
+                    </button>
+                  </Pill>
+                ))}
+              </div>
+            ) : null}
+            {choices("collection").length ? (
+              <select
+                id="watch-series"
+                value=""
+                aria-describedby="watch-series-help"
+                onChange={(e) => e.target.value && toggle(collections, setCollections, e.target.value)}
+              >
+                <option value="">Add a series…</option>
+                {choices("collection").map(({ pack, members }) => (
+                  <optgroup key={pack.id} label={pack.name}>
+                    {members.map((m) => (
+                      <option key={m.id} value={m.id} disabled={collections.includes(m.id)}>
+                        {m.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+            ) : null}
+            <small id="watch-series-help">
+              {collections.length
+                ? (preview?.collection_notice ?? offered.data?.series_notice ?? "")
+                : "Follow the records published in one gazette or official journal."}
+            </small>
+          </div>
+        ) : null}
         <fieldset className="field plain">
           <legend>Kinds of change</legend>
           <div className="row">
