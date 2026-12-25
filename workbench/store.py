@@ -731,6 +731,14 @@ publication_run = Table(
     Column("finished_at", DateTime(timezone=True)),
     Column("summary", JSON, nullable=False),  # per jurisdiction: decisions and what was done
     Column("error", Text),
+    # What the run reconciled (S2 M7 step 5, AR22), written when it ends: "full" (the whole catalogue) or
+    # "bounded" (the works its plan named). NULL when unknown (a run that ended before this was kept, or
+    # one still going), which the next run's plan never takes for a full reconciliation.
+    Column(
+        "scope", String(10), CheckConstraint("scope IN ('full', 'bounded')", name="publication_run_scope")
+    ),
+    # The run's decisions and rules, as operations.publish.run_inputs hashes them; NULL when unknown.
+    Column("inputs", String(64), CheckConstraint("length(inputs) = 64", name="publication_run_inputs")),
 )
 # The publish job's time limit (deployment/gcp-terraform/env/publish.tf, its task timeout): a run still "running"
 # longer than this was stopped by it, or its task lost, and never wrote its end. It no longer counts as running
@@ -1031,6 +1039,10 @@ def _upgrade(engine: Engine) -> None:
         },
         "legal_event_revision": {
             "affected_work": "VARCHAR(160)",
+        },
+        "publication_run": {
+            "scope": "VARCHAR(10) CONSTRAINT publication_run_scope CHECK (scope IN ('full', 'bounded'))",
+            "inputs": "VARCHAR(64) CONSTRAINT publication_run_inputs CHECK (length(inputs) = 64)",
         },
     }
     indexes = {

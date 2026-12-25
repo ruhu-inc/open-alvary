@@ -118,7 +118,9 @@ def test_typed_work_constraints(identity_db, field, value):
 def test_authority_and_collection_scope_cannot_cross_ownership(identity_db):
     copy_shadow(identity_db)
     with identity_db.begin() as conn:
-        conn.execute(text("INSERT INTO jurisdictions (id,payload) VALUES ('synthetic','{}')"))
+        conn.execute(
+            text("""INSERT INTO jurisdictions (id,payload) VALUES ('synthetic','{"id": "synthetic"}')""")
+        )
     with pytest.raises(IntegrityError), identity_db.begin() as conn:
         conn.execute(text("UPDATE identity_works SET jurisdiction_id='synthetic'"))
     collection = mint("scp")

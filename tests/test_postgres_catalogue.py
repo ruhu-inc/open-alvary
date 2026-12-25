@@ -341,28 +341,30 @@ def test_a_title_as_long_as_it_likes_can_be_stored_and_sorted(corpus, pg_engine)
     [("sources", "id"), ("sources", "jurisdiction_id"), ("sources", "authority_id"), ("sources", "language"),
      ("rights", "id"), ("rights", "source_id"), ("versions", "id"), ("versions", "source_id"), ("versions", "language")],
 )  # fmt: skip
-def test_a_payload_that_disagrees_with_its_row_is_left_out(corpus, pg_engine, table, field):
+def test_a_payload_that_disagrees_with_its_row_is_refused_and_nothing_changes(
+    corpus, pg_engine, table, field
+):
+    """Before migration 0077 the readers left such a row out; now the database refuses to store it."""
+    from sqlalchemy.exc import IntegrityError
+
     source, _, _ = add_record(corpus, corpus.sources[0], extra_texts=1)
     Store(pg_engine).save(corpus)
     where = {"sources": "id", "rights": "source_id", "versions": "source_id"}[table]
     with pg_engine.begin() as conn:
         service = LegacyCatalogue(LegacyRepository(conn))
         service.now = ASKED
-        total = service.browse()[0].total
-        opened = dict(service.browse()[1]["access"]).get("open", 0)
-        conn.execute(
-            text(
-                f"UPDATE {table} SET payload = (payload::jsonb || jsonb_build_object('{field}', 'other'))::json"
-                f" WHERE {where} = :source"
-            ),
-            {"source": source.id},
-        )
+        before = service.browse(limit=100)
+        with pytest.raises(IntegrityError, match=f"{table}_keys_match_payload"), conn.begin_nested():
+            conn.execute(
+                text(
+                    f"UPDATE {table} SET payload = (payload::jsonb || jsonb_build_object('{field}', 'other'))::json"
+                    f" WHERE {where} = :source"
+                ),
+                {"source": source.id},
+            )
         page, facets = service.browse(limit=100)
-        assert page.total == total - (
-            table != "versions"
-        )  # the record itself stands if only its texts disagree
-        assert (source.id in {s.id for s in page.items}) == (table == "versions")
-        assert facets["access"].get("open", 0) == opened - 1
+        assert page.total == before[0].total and source.id in {s.id for s in page.items}
+        assert facets["access"] == before[1]["access"]
 
 
 def test_a_request_reads_the_pages_records_and_no_text(varied, pg_engine):

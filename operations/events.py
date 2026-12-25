@@ -146,7 +146,7 @@ def _same_evidence(held, given: dict) -> bool:
 def publish(engine, events: EventFile, *, dry_run: bool = False, connection=None) -> dict:
     """Write the file's profiles and events and announce them, in one transaction; refuse the whole file
     on any problem. Returns what was (or, in a dry run, would be) written."""
-    from changes.record import current
+    from changes.record import current, fence_catalogue
     from changes.record import publish as record
 
     report = {"profiles": 0, "events_added": 0, "events_withdrawn": 0, "unchanged": 0, "announced": 0}
@@ -165,6 +165,8 @@ def publish(engine, events: EventFile, *, dry_run: bool = False, connection=None
         conn.begin() if connection is None else conn.begin_nested() as transaction,
     ):
         t = _tables(conn)
+        if not dry_run:
+            fence_catalogue(conn)  # before any row lock; held already inside activation (AG-M7S4-03)
         works = {e.affected_work for e in events.events}
         public = current(conn, works) if works else {}
         problems = [

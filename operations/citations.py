@@ -326,7 +326,7 @@ def publish(engine, citations: CitationFile, *, dry_run: bool = False) -> dict:
     """Write the file's citations in one transaction; refuse
     the whole file on any problem. Returns what was (or, in a dry run, would be) written."""
     from api.store import check_legacy_authority
-    from changes.record import current
+    from changes.record import current, fence_catalogue
     from changes.record import publish as record
 
     report = {
@@ -336,6 +336,7 @@ def publish(engine, citations: CitationFile, *, dry_run: bool = False) -> dict:
         if conn.dialect.name != "postgresql":
             raise Refused("Citations are published to the PostgreSQL catalogue.")
         check_legacy_authority(conn, write=True)
+        fence_catalogue(conn)  # before any row lock (AG-M7S4-03)
         t = _tables(conn)
         if conn.scalar(text("SELECT to_regclass(:t)"), {"t": t["citation"]}) is None:
             raise Refused("The catalogue has no citation tables yet: migrate it first.")

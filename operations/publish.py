@@ -56,8 +56,10 @@ collections (ALVARY_REVIEW_COLLECTIONS) and write the public catalogue (DATABASE
 """
 
 import argparse
+import copy
 import hashlib
 import json
+import logging
 import os
 import re
 import unicodedata
@@ -76,7 +78,7 @@ from sqlalchemy import text as sql_text
 from api import reader
 from api.catalogue import NAME_WITHHELD
 from api.search import normalize_citation
-from api.store import MERGED_REFUSED, Store, engine_for
+from api.store import MERGED_REFUSED, STATUS_FIELDS, Conflict, Store, engine_for
 from ingestion import settings
 from operations import record_page
 from rights.policy import PRIVACY_CLEARED, served_by_hash
@@ -109,6 +111,9 @@ from workbench.store import PUBLISH_TIME_LIMIT, STOPPED_RUN, publication_run, pu
 from workbench.store import Store as ReviewStore
 
 DECISIONS = Path(__file__).resolve().parents[1] / "ingestion" / "decisions"
+logger = logging.getLogger(__name__)
+
+
 DEFAULT_BASIS = (
     "Independently authored bibliographic catalogue entry, from the reviewed details of the work, with "
     "a link to the official publication; no source text, headnotes or compilation copied."
@@ -826,17 +831,16 @@ WITHHELD = {
 NOT_PUBLISHED = "not a relationship kind the catalogue publishes yet"
 
 
-def catalogue_links(approved: list[Approved], sources: dict[str, Source]) -> list[Amendment]:
-    """The links between catalogued works from their reviewed details: what each repeals, amends,
-    supersedes, commences, transposes, domesticates, implements, ratifies, cites or is made under, and
-    the same links stated from the other end. Each is checked (a reviewer confirmed the details) and
-    cites the asserting instrument's official link; a link to a work the catalogue does not hold is left
-    out, and so are the kinds withheld_relations reports."""
-    links: dict[str, Amendment] = {}
+def _stated_links(approved: list[Approved], known) -> dict[str, tuple[str, str, str]]:
+    """Each link the approvals' reviewed relations state, by ID: (newer, older, kind). Only between two works in
+    ``known`` (the catalogue's sources) when given, as catalogue_links publishes them."""
+    links: dict[str, tuple[str, str, str]] = {}
     for item in approved:
         for relation in item.record.relations:
             other = PUBLISHED_WORK_ALIASES.get(relation.target.work_uri, relation.target.work_uri)
-            if not other or other == item.work or other not in sources or item.work not in sources:
+            if not other or other == item.work:
+                continue
+            if known is not None and (other not in known or item.work not in known):
                 continue
             if relation.kind in FORWARD:
                 newer, older, kind = item.work, other, FORWARD[relation.kind]
@@ -844,16 +848,28 @@ def catalogue_links(approved: list[Approved], sources: dict[str, Source]) -> lis
                 newer, older, kind = other, item.work, BACKWARD[relation.kind]
             else:
                 continue
-            link_id = f"link-{newer}-{kind}-{older}"
-            links[link_id] = Amendment(
-                id=link_id,
-                source_id=newer,
-                target_source_id=older,
-                kind=kind,
-                evidence_url=sources[newer].canonical_url,
-                verified=True,
-            )
-    return sorted(links.values(), key=lambda link: link.id)
+            links[f"link-{newer}-{kind}-{older}"] = (newer, older, kind)
+    return links
+
+
+def catalogue_links(approved: list[Approved], sources: dict[str, Source]) -> list[Amendment]:
+    """The links between catalogued works from their reviewed details: what each repeals, amends,
+    supersedes, commences, transposes, domesticates, implements, ratifies, cites or is made under, and
+    the same links stated from the other end. Each is checked (a reviewer confirmed the details) and
+    cites the asserting instrument's official link; a link to a work the catalogue does not hold is left
+    out, and so are the kinds withheld_relations reports."""
+    links = [
+        Amendment(
+            id=link_id,
+            source_id=newer,
+            target_source_id=older,
+            kind=kind,
+            evidence_url=sources[newer].canonical_url,
+            verified=True,
+        )
+        for link_id, (newer, older, kind) in _stated_links(approved, sources).items()
+    ]
+    return sorted(links, key=lambda link: link.id)
 
 
 def withheld_relations(approved: list[Approved]) -> list[dict]:
@@ -2279,22 +2295,35 @@ class PublicationLog:
                 .where(publication_run.c.started_at < now - PUBLISH_TIME_LIMIT)
                 .values(status="failed", finished_at=now, error=STOPPED_RUN)
             )
+            # Requested runs another start is taking up are skipped, not waited for; each update holds only
+            # while the run is still requested, so a run another start took up, or that has ended since, is
+            # never written over (AG-M7S5-01).
             asked = db.execute(
                 select(publication_run)
                 .where(publication_run.c.status == "requested")
                 .order_by(publication_run.c.id)
+                .with_for_update(skip_locked=True)
             ).all()
-            if asked:
-                run = asked[0]
-                db.execute(
-                    update(publication_run)
-                    .where(publication_run.c.id == run.id)
-                    .values(status="running", started_at=now)
-                )
-                for other in asked[1:]:
+            still_asked = (publication_run.c.status == "requested",)
+            run = next(
+                (
+                    row
+                    for row in asked
+                    if db.execute(
+                        update(publication_run)
+                        .where(publication_run.c.id == row.id, *still_asked)
+                        .values(status="running", started_at=now)
+                    ).rowcount
+                ),
+                None,
+            )
+            if run is not None:
+                for other in asked:
+                    if other.id == run.id:
+                        continue
                     db.execute(
                         update(publication_run)
-                        .where(publication_run.c.id == other.id)
+                        .where(publication_run.c.id == other.id, *still_asked)
                         .values(
                             status="covered", started_at=now, finished_at=now, summary={"covered_by": run.id}
                         )
@@ -2307,17 +2336,64 @@ class PublicationLog:
             ).inserted_primary_key[0]
         return run, "schedule", None
 
-    def finish(self, run: int, status: str, summary: dict, error: str | None = None) -> None:
+    def finish(self, run: int, status: str, summary: dict, error: str | None = None) -> bool:
+        """Records how a running run ended, with what it reconciled and its inputs as typed columns. A run
+        the next start already recorded as stopped (past PUBLISH_TIME_LIMIT) keeps that: a late end never
+        overwrites it (AR22, the stale writer). Returns whether it was recorded."""
+        bounded = (summary.get("scope") or {}).get("bounded")
+        scope = {True: "bounded", False: "full"}.get(bounded) if isinstance(bounded, bool) else None
+        inputs = summary.get("inputs") if isinstance(summary.get("inputs"), str) else None
         with self.engine.begin() as db:
-            db.execute(
+            done = db.execute(
                 update(publication_run)
-                .where(publication_run.c.id == run)
-                .values(status=status, finished_at=datetime.now(UTC), summary=summary, error=error)
+                .where(publication_run.c.id == run, publication_run.c.status == "running")
+                .values(
+                    status=status, finished_at=datetime.now(UTC), summary=summary, error=error, scope=scope,
+                    inputs=inputs,
+                )
+            ).rowcount  # fmt: skip
+        if not done:
+            logger.warning(
+                "Run %s was already recorded as ended; its %s end is not written over it", run, status
             )
+        return bool(done)
 
     def statuses(self) -> dict[str, dict]:
         with self.engine.connect() as db:
             return {row.document_id: dict(row._mapping) for row in db.execute(select(publication_status))}
+
+    def last_outcome(self, before: int) -> tuple[str, str | None, datetime | None] | None:
+        """How the latest run that ended before run ``before`` ended (succeeded or failed), its inputs, and
+        when the latest run that succeeded reconciling the whole catalogue started (None if not within
+        FULL_EVERY). Read from the typed columns: a run whose scope is unknown is not a full one."""
+        since = datetime.now(UTC) - FULL_EVERY
+        with self.engine.connect() as db:
+            rows = db.execute(
+                select(
+                    publication_run.c.status,
+                    publication_run.c.inputs,
+                    publication_run.c.started_at,
+                    publication_run.c.scope,
+                )  # fmt: skip
+                .where(publication_run.c.id < before)
+                .where(publication_run.c.status.in_(("succeeded", "failed")))
+                .order_by(publication_run.c.id.desc())
+                .limit(400)
+            ).all()
+        if not rows:
+            return None
+        full = next(
+            (
+                _aware(row.started_at)
+                for row in rows
+                if row.status == "succeeded"
+                and row.started_at
+                and _aware(row.started_at) >= since
+                and row.scope == "full"
+            ),
+            None,
+        )
+        return rows[0].status, rows[0].inputs, full
 
     def record(self, run: int, rows: list[dict], previous: dict[str, dict]) -> None:
         """Each document's standing after this run, keeping when it first became public."""
@@ -2483,6 +2559,16 @@ def account_for(corpus: Corpus, reading: Reading, previous: dict[str, dict], tol
     later run."""
     legacy_versions(corpus, reading.jurisdiction, reading.texts, previous)
     note_absent(corpus, reading.jurisdiction, reading.texts)
+    account_for_log(reading, previous)
+    for work in still_naming(corpus, reading.approved, told):
+        reading.waiting.add(work)
+        reading.texts.withheld.add(work)
+
+
+def account_for_log(reading: Reading, previous: dict[str, dict]) -> None:
+    """The part of account_for the publication log alone answers, with no catalogue read: documents that
+    left or merged, and what the decisions since each document's publication say (settle_edits). A bounded
+    run plans from it (S2 M7 step 3)."""
     works = {reading.work(i) for i in reading.documents}
     into = {
         merged: reading.work(document)
@@ -2505,9 +2591,6 @@ def account_for(corpus: Corpus, reading: Reading, previous: dict[str, dict], tol
                     reading.waiting.add(status["work"])
     settle_edits(reading.texts, previous, reading.waiting, {item.work for item in reading.approved})
     reading.approved = [a for a in reading.approved if a.work not in reading.texts.confidential]
-    for work in still_naming(corpus, reading.approved, told):
-        reading.waiting.add(work)
-        reading.texts.withheld.add(work)
 
 
 def stood_under(status: dict | None) -> datetime | None:
@@ -3117,23 +3200,326 @@ class _DryRunStore:
         self._corpus._loaded = corpus._loaded
 
 
-def run(
+class _Scoped:
+    """A routine run's view of the catalogue: only the works its plan names, read with Store.load_works and
+    saved as any corpus is (Store.save writes only rows changed and refuses a row changed since it was read,
+    so a row outside the plan is never written). S2 M7 step 3, AR20."""
+
+    def __init__(self, real, works):
+        self.engine = real.engine
+        self._real = real
+        self.works = frozenset(works)
+
+    def load(self) -> Corpus:
+        return self._real.load_works(self.works)
+
+    def save(self, corpus: Corpus, confidential=(), *, lift_privacy_block: bool = False) -> None:
+        try:
+            self._real.save(
+                corpus,
+                confidential=confidential,
+                lift_privacy_block=lift_privacy_block,
+                bounded=True,
+                works=self.works,
+            )
+        except Conflict as conflict:
+            conflict.bounded_run = True  # run() starts again from fresh evidence, once
+            raise
+
+
+def _inventory_of(store):
+    """The store's inventory (api.store.Store.inventory), or None where it cannot read only some works."""
+    if hasattr(store, "inventory") and hasattr(store, "load_works"):
+        return store.inventory()
+    return None
+
+
+def _public_count(reading: Reading, inventory) -> int:
+    """planned_take_downs' count of a country's public works, from the inventory: the works its documents
+    and waiting name with a public record, and those with a public reviewed text it binds or no document
+    accounts for (note_absent)."""
+    works = {reading.work(i) for i in reading.documents} | reading.waiting
+    records = {w for w in works if w in inventory.flagged}
+    binding = reading.texts.binding()
+    readable = {w for w, _language in inventory.reviewed}
+    absent = {
+        w
+        for w, language in inventory.reviewed
+        if inventory.places.get(w) == reading.jurisdiction and (w, language) not in binding
+    }
+    return len(records | (readable & ({key[0] for key in binding} | absent)))
+
+
+# The code a run's outcome rests on: every Python file of these packages, and the schema's data files. A
+# deploy that changes any of them makes the next run a full one (AG-M7S23-02: a list of chosen files missed
+# the text builder). test_m7_bounded_findings checks every module a run loads is among them.
+RULE_PACKAGES = (
+    "accounts",
+    "api",
+    "changes",
+    "exports",
+    "ingestion",
+    "operations",
+    "retrieval",
+    "rights",
+    "schema",
+    "workbench",
+)
+# A bounded run is a full one again when none has reconciled the whole catalogue for this long: whatever
+# changed outside the log and the inventory's view (a direct edit of a catalogue row) is put right weekly.
+FULL_EVERY = timedelta(days=7)
+
+
+def rule_files() -> list[str]:
+    root = Path(__file__).resolve().parents[1]
+    found = [
+        path.relative_to(root).as_posix()
+        for package in RULE_PACKAGES
+        for path in (root / package).rglob("*.py")
+        if "__pycache__" not in path.parts
+    ]
+    found += [path.relative_to(root).as_posix() for path in (root / "schema").rglob("*.json")]
+    return sorted(found)
+
+
+def _file_digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def run_inputs(countries, readings=(), series=None) -> str | None:
+    """A digest of what a run's outcome rests on besides the approvals, the log and the catalogue: each
+    country's catalogue and text decisions as they stand now (an expired one reads as its refusal), the
+    work aliases, the code (rule_files), the approvers' names as the review database gives them (a record
+    names its reviewer), and the series and publications the workbench has checked (series_export): a
+    bounded run reads only the works its plan names, so a publication checked for any other record is
+    copied by the full run this change calls for. A bounded run needs the same as the last run that succeeded
+    (_bounded_scope); None when it cannot be read, and the run is then full."""
+    root = Path(__file__).resolve().parents[1]
+
+    def decision(fn, country):
+        try:
+            return fn(country)
+        except Refused as refused:
+            return {"refused": str(refused)}
+
+    try:
+        state = {
+            "rules": {name: _file_digest(root / name) for name in rule_files()},
+            "aliases": PUBLISHED_WORK_ALIASES,
+            "approvers": sorted({item.approver for reading in readings for item in reading.approved}),
+            "series": hashlib.sha256(json.dumps(series, sort_keys=True, default=str).encode()).hexdigest(),
+            "decisions": {
+                country: [decision(current_decision, country), decision(current_text_decision, country)]
+                for country in sorted(countries)
+            },
+        }
+    except (OSError, ValueError, KeyError):
+        return None
+    return hashlib.sha256(json.dumps(state, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def _carry_too_large(
+    country: dict, previous: dict[str, dict], looked_at: set[str], jurisdiction: str, cap
+) -> None:
+    """A bounded run reads only the works its plan names. A public text it did not read keeps what the last
+    run found of it, as its document's standing still says, and the run's report still names it."""
+    prefix = f"{record_page.TOO_LARGE}: "
+    carried = {}
+    for document, row in previous.items():
+        if document in looked_at or row.get("jurisdiction") != jurisdiction or row.get("text") != "public":
+            continue
+        if (reason := row.get("reason") or "").startswith(prefix):
+            for proof in ((row.get("publication_evidence") or {}).get("versions") or {}).values():
+                carried[f"{row['work']} ({proof.get('language')})"] = reason[len(prefix) :]
+    if carried:
+        texts = country.setdefault("texts", {})
+        texts["too_large_for_record_page"] = texts.get("too_large_for_record_page", 0) + len(carried)
+        country["texts_too_large"] = _reasons({**carried, **(country.get("texts_too_large") or {})}, most=cap)
+
+
+def _bounded_scope(readings, previous, store, last, inventory, told, inputs=None):
+    """The works a routine run reads and writes, and each country's reading as account_for's log part
+    leaves it (for the country-wide checks), or None and why the whole catalogue must be reconciled.
+    Bounded only after a run that succeeded, with no document published before evidence was kept, and
+    when no country's plan is unsure (operations.affected). Beside the plan, a work comes in whose
+    catalogue state the inventory shows differs from what the log says the last run left (an operator's
+    write, an expiry), and one with names withheld that the change log still names (still_naming)."""
+    from operations import affected
+
+    status, last_inputs, full_at = last or (None, None, None)
+    if status != "succeeded":
+        return None, "the last run did not succeed" if status else "no run has ended yet"
+    if full_at is None:
+        return None, f"no full reconciliation in the last {FULL_EVERY.days} days"
+    if inputs is None or last_inputs != inputs:
+        return None, "the decisions or the rules changed since the last run"
+    if unreconciled(previous):
+        return None, "documents published before evidence was kept"
+    held, merged = privacy_holds(store), merged_identities(store)
+    now = datetime.now(UTC)
+    expiring = {work for work, at in inventory.expires.items() if at <= now}
+    probes = []
+    for reading in readings:
+        probe = copy.deepcopy(reading)
+        account_for_log(probe, previous)
+        probes.append(probe)
+    # Every work a reviewed relation of any country names, by the work it names (catalogue_links, both
+    # directions): a work published or changed brings in the works whose relations point at it (AR20's
+    # inbound references; AG-M7S23-01).
+    inbound: dict[str, set[str]] = {}
+    for probe in probes:
+        for item in probe.approved:
+            for newer, older, _kind in _stated_links([item], None).values():
+                inbound.setdefault(newer, set()).add(item.work)
+                inbound.setdefault(older, set()).add(item.work)
+    works = set()
+    for probe in probes:
+        country = probe.jurisdiction
+        also = []
+        shown_texts = set()
+        for row in previous.values():
+            if row.get("jurisdiction") != country:
+                continue
+            work = row.get("work")
+            if (row.get("details") == "public") != (work in inventory.records):
+                also.append((work, "its record is not as the last run left it"))
+            evidence = row.get("publication_evidence") or {}
+            if row.get("text") == "public":
+                # What the public projection serves now (an expiry, a privacy block, an operator's write).
+                shown = {(work, p.get("language")) for p in (evidence.get("versions") or {}).values()}
+                if not shown or not shown <= inventory.served:
+                    also.append((work, "a text the last run left public is not served now"))
+                shown_texts |= shown
+        for work, language in inventory.reviewed | inventory.served:
+            if inventory.places.get(work) == country and (work, language) not in shown_texts:
+                also.append((work, "a public text the last run did not leave public"))
+        unnamed = {
+            item.work: names
+            for item in probe.approved
+            if (names := withheld_names(item.record)) and item.work in inventory.flagged
+        }
+        logged = told(set(unnamed)) if unnamed else {}
+        for work, names in unnamed.items():
+            said = logged.get(work) or {"words": [], "links": []}
+            if names_anyone(said["words"], names, links=said["links"]):
+                also.append((work, "the change log still names someone now withheld"))
+        # A text held in the collection, or no longer held, is said on its document (texts_from_workbench).
+        for document, act in probe.documents.items():
+            row = previous.get(document)
+            if row is not None and bool(act.get("text_held")) != (row.get("text") == "held"):
+                also.append((probe.work(document), "its text was held or released in the collection"))
+        # A legal status is checked outside the approval (Approved.status): a public record whose status as
+        # this run would publish it differs from the one it shows (set, changed or cleared; AG-M7S23-03).
+        for item in probe.approved:
+            if item.work not in inventory.flagged:
+                continue
+            would = published_status(item.record, item.status, bool(withheld_names(item.record)))
+            shown = inventory.statuses.get(item.work) or {}
+            if any(_as_stored(f, would.get(f)) != _plain(shown.get(f)) for f in STATUS_FIELDS):
+                also.append((item.work, "its published legal status is not the one it has now"))
+        # Links: one this country's approvals state between works the catalogue holds that is not stored and
+        # checked, or one stored between two of its approved works that neither states any more.
+        stated = _stated_links(probe.approved, inventory.places)
+        for link_id, (newer, older, _kind) in stated.items():
+            _s, _t, verified, evidence = inventory.links.get(link_id) or (None, None, False, None)
+            if not verified:
+                also += [(work, "a link its approval states is not published") for work in (newer, older)]
+            elif evidence != inventory.urls.get(newer):  # it cites its asserting work's official link
+                also += [
+                    (work, "a link cites an official link its work no longer has") for work in (newer, older)
+                ]
+        approved_works = {item.work for item in probe.approved}
+        for link_id, (source, target, verified, _evidence) in inventory.links.items():
+            if (
+                link_id.startswith("link-")
+                and verified
+                and link_id not in stated
+                and {source, target} <= approved_works
+            ):
+                also += [(work, "a published link no approval states") for work in (source, target)]
+        approved = {}
+        for item in probe.approved:
+            approved.setdefault(item.work, []).append(item)
+
+        def linked(found, approved=approved):
+            targets = {
+                PUBLISHED_WORK_ALIASES.get(r.target.work_uri, r.target.work_uri)
+                for work in found
+                for item in approved.get(work, ())
+                for r in item.record.relations
+            }
+            pointing = {source for work in found for source in inbound.get(work, ())}
+            return (store.linked(found) | targets | pointing) - {None, ""}
+
+        found = affected.plan(
+            probe, previous, held=held, merged=merged, expiring=expiring & approved_works, linked=linked,
+            catalogue=inventory, also=also,
+        )  # fmt: skip
+        if found.full:
+            return None, found.reasons.get("*", "the plan is unsure")
+        works |= found.works
+    return (frozenset(works), probes), None
+
+
+def _plain(value):
+    """A status field as stored and as built compared alike: a date or a link as its text, none as None."""
+    return None if value is None else str(value)
+
+
+_STATUS_ADAPTERS: dict = {}
+
+
+def _as_stored(field: str, value):
+    """A status field as a Source would store it (AG-M7S23F-02): a link normalised as HttpUrl does, text
+    stripped as the models strip it, in its JSON form. A value no Source would take reads as itself, so it
+    differs from what is stored and the work is planned: a full run would refuse it the same way."""
+    if value is None:
+        return None
+    from pydantic import ConfigDict, TypeAdapter
+
+    adapter = _STATUS_ADAPTERS.get(field)
+    if adapter is None:
+        annotation = Source.model_fields[field].annotation
+        adapter = _STATUS_ADAPTERS[field] = TypeAdapter(
+            annotation, config=ConfigDict(str_strip_whitespace=True)
+        )
+    try:
+        return _plain(adapter.dump_python(adapter.validate_python(value), mode="json"))
+    except ValueError:
+        return _plain(value)
+
+
+def run(review, library, review_store, public_store, log: "PublicationLog", **options) -> dict:
+    """A publishing run (_run_once). A bounded run that meets a row another writer changed under its work
+    locks (api.store.Conflict) is recorded as failed and started again from fresh evidence, once (AR20);
+    after a failed run the next is a full one."""
+    try:
+        return _run_once(review, library, review_store, public_store, log, **options)
+    except Conflict as conflict:
+        if not getattr(conflict, "bounded_run", False) or options.get("dry_run"):
+            raise
+    return _run_once(review, library, review_store, public_store, log, **options)
+
+
+def _run_once(
     review,
     library,
     review_store,
     public_store,
-    log: PublicationLog,
+    log: "PublicationLog",
     *,
     activation_log=None,
     allow_take_downs=0,
     dry_run: bool = False,
+    full: bool = False,
 ) -> dict:
     """A publishing run. Every approval is read first, and a read that fails or finds nothing to read stops
     the run with nothing changed. Then every country's take-downs, which no decision can stop and no later
     failure can undo, or only those someone recorded when the rest look wrong, which stops the run there;
     then every country with an approved document, its details then its texts; and each document's standing
     recorded for the workbench. With ``dry_run=True``, simulates the whole run in memory without writing to
-    either database and reports uncapped skip lists. A failure is recorded and raised."""
+    either database and reports uncapped skip lists. With ``full=True``, reconciles the whole catalogue
+    instead of only the works the run's plan names (_bounded_scope). A failure is recorded and raised."""
     if dry_run:
         number, trigger, by = None, "dry_run", None
         target_store = _DryRunStore(public_store)
@@ -3152,14 +3538,25 @@ def run(
         if missing:  # what they published comes down, within refused_take_downs: said on the run either way
             summary["not_in_collection"] = sorted(missing) if cap is None else sorted(missing)[:cap]
         previous = log.statuses()
-        corpus = target_store.load()
-        public_texts = _public_reviewed_texts(corpus)
-        places = {s.id: s.jurisdiction_id for s in corpus.sources}
+        protected = activation_log is not None and not dry_run
+        told = told_by(target_store)
+        # A routine run reads the catalogue's keys and public flags first (an inventory check, counted on the
+        # run), then only the works its plan names (S2 M7 step 3, AR20). Dry runs, protected activation and
+        # an explicit reconciliation (`full`) read the whole catalogue, as does a run the plan is unsure of.
+        inventory = None if dry_run or protected or full else _inventory_of(target_store)
+        corpus = None
+        if inventory is None:
+            corpus = target_store.load()
+            public_works = {v.source_id for v in _public_reviewed_texts(corpus)}
+            places = {s.id: s.jurisdiction_id for s in corpus.sources}
+        else:
+            summary["inventory"] = {"checks": 1, "rows": inventory.rows}
+            public_works = {work for work, _language in inventory.reviewed}
+            places = inventory.places
         public_before = [s for s in previous.values() if "public" in (s["details"], s["text"])]
         countries = {d.get("jurisdiction") for d in listed.values() if d.get("jurisdiction")}
-        countries |= {places[v.source_id] for v in public_texts} | {s["jurisdiction"] for s in public_before}
+        countries |= {places[work] for work in public_works} | {s["jurisdiction"] for s in public_before}
         readings = []
-        protected = activation_log is not None and not dry_run
         frozen = {}
         unavailable = set()
         for country in sorted(countries):
@@ -3172,19 +3569,53 @@ def run(
                     # A missing positive decision or unencodable manifest is not a veto
                     # over an already established denial. Report after all take-downs.
                     unavailable.add(country)
-            account_for(corpus, reading, previous, told_by(target_store))
             readings.append(reading)
-        planned = {
-            reading.jurisdiction: planned_take_downs(
-                corpus,
-                {reading.work(i) for i in reading.documents},
-                reading.waiting,
-                reading.texts,
-                frozenset(reading.merges),
-            )
-            for reading in readings
-        }
-        if public_texts and not previous and named and listed:
+        series_checked = series_export(review_store)
+        summary["inputs"] = rules_inputs = run_inputs(countries, readings, series_checked)
+        scope, why = (None, "a dry run, protected activation or a full reconciliation")
+        if inventory is not None:
+            last = log.last_outcome(number)
+            scope, why = _bounded_scope(readings, previous, target_store, last, inventory, told, rules_inputs)
+        run_store, checked = target_store, readings
+        if scope is None:
+            summary["scope"] = {"bounded": False, "why": why}
+            corpus = corpus if corpus is not None else target_store.load()
+            for reading in readings:
+                account_for(corpus, reading, previous, told)
+            planned = {
+                reading.jurisdiction: planned_take_downs(
+                    corpus,
+                    {reading.work(i) for i in reading.documents},
+                    reading.waiting,
+                    reading.texts,
+                    frozenset(reading.merges),
+                )
+                for reading in readings
+            }
+        else:
+            works, checked = scope
+            summary["scope"] = {"bounded": True, "works": len(works)}
+            run_store = _Scoped(target_store, works)
+            corpus = run_store.load()
+            narrowed = {d: row for d, row in previous.items() if row.get("work") in works}
+            readings, planned = [], {}
+            for probe in checked:
+                ids = {i for i in probe.documents if probe.work(i) in works}
+                reading = read_country(review, library, review_store, probe.jurisdiction, ids, previous)
+                account_for(corpus, reading, narrowed, told)
+                inferred, _ = planned_take_downs(
+                    corpus,
+                    {reading.work(i) for i in reading.documents},
+                    reading.waiting,
+                    reading.texts,
+                    frozenset(reading.merges),
+                )
+                # How many works are public in the country is read from the inventory, never the bounded set.
+                planned[probe.jurisdiction] = (inferred, _public_count(probe, inventory))
+                probe.texts.inferred = reading.texts.inferred
+                probe.texts.withheld |= reading.texts.withheld
+                readings.append(reading)
+        if public_works and not previous and named and listed:
             # An unrelated review database can contain plausible approvals while
             # lacking every run that supplied the live catalogue.
             raise Refused(
@@ -3194,7 +3625,7 @@ def run(
         if legacy:
             summary["publication_evidence_missing"] = legacy
         total = sum(inferred for inferred, _ in planned.values())
-        if not named and (public_texts or public_before) and allow_take_downs < max(total, 1):
+        if not named and (public_works or public_before) and allow_take_downs < max(total, 1):
             raise Refused(
                 "The review database names no approval, yet reviewed records or texts are public. "
                 "Nothing was published or taken down. " + CHECK_FIRST.format(command="run", count=total)
@@ -3204,7 +3635,7 @@ def run(
                 f"The collection holds none of the {len(named)} documents the approvals name. "
                 "Nothing was published or taken down. " + CHECK_FIRST.format(command="run", count=total)
             )
-        stale = {r.jurisdiction: newly_out_of_date(r.texts, previous) for r in readings}
+        stale = {r.jurisdiction: newly_out_of_date(r.texts, previous) for r in checked}
         refusals = [
             refusal
             for country, (inferred, public) in planned.items()
@@ -3214,7 +3645,7 @@ def run(
                 )
             )
         ]
-        for reading in readings:
+        for reading in checked:  # the whole country's approvals, bounded run or not
             if reading.texts.invalid_preference:
                 refusals.append("Reading preference history is incomplete.")
             if not dry_run and reading.texts.has_preferences():
@@ -3225,7 +3656,7 @@ def run(
             if reading.texts.mismatched:
                 refusals.append(history_mismatch(reading.texts))
         # The catalogue is the bulk of what a run holds: each step below reads it for itself.
-        del corpus, public_texts
+        del corpus
         taken, summary["take_downs"] = {}, {}
         try:
             fenced = review_store.publication_fenced()
@@ -3254,7 +3685,7 @@ def run(
             pending_replacements[reading.jurisdiction] = replacing
             withdrawals_started = True
             done = take_down(
-                target_store,
+                run_store,
                 reading.jurisdiction,
                 reading.waiting - replacing,
                 reading.texts,
@@ -3269,7 +3700,7 @@ def run(
             }
         # Which series each record was published in (operations.series; M11b-02). Its safety part comes
         # with the take-downs: no refusal below stops it, and a failure of it fails the run.
-        series_step = series_step_for(review_store, target_store, readings, library)
+        series_step = series_step_for(series_checked, target_store, readings, library)
         if not dry_run:
             series_step.safety(target_store.engine)
         if unavailable:
@@ -3320,7 +3751,7 @@ def run(
 
         # Events may join works in different countries. Stage all positive
         # selections together, after the independently committed restrictions.
-        staged = _DryRunStore(target_store) if protected else target_store
+        staged = _DryRunStore(target_store) if protected else run_store
         unresolved_versions = {}
         if not protected and not dry_run:
             target_store.before_changes = series_step.copy
@@ -3338,6 +3769,11 @@ def run(
             )
             if not protected:
                 pending_replacements.pop(reading.jurisdiction)
+            if scope is not None:
+                looked_at = {row["document_id"] for row in found}
+                _carry_too_large(
+                    summary["countries"][reading.jurisdiction], previous, looked_at, reading.jurisdiction, cap
+                )
             rows += found
         if protected:
 
@@ -3402,9 +3838,13 @@ def run(
             series_step.finish(target_store.engine, dry_run=dry_run)
         summary["series"] = series_step.window(target_store.engine)
         if not protected:
+            versions = None
+            if scope is not None:  # the inventory's, and what this run added
+                after = run_store.load().versions
+                versions = inventory.versions | {v.id: (v.source_id, v.content_hash) for v in after}
             summary["legal_changes"] = publish_legal_changes(
-                review_store, target_store, readings, dry_run=dry_run,
-                statuses={**previous, **_by_document(rows)},
+                review_store, run_store, [*readings, *checked] if scope else readings, dry_run=dry_run,
+                statuses={**previous, **_by_document(rows)}, versions=versions,
             )  # fmt: skip
         if not dry_run:
             log.record(number, rows, previous)
@@ -3429,22 +3869,29 @@ def run(
     return {"run": number, **summary}
 
 
-def series_step_for(review_store, target_store, readings, library=None):
-    """This run's series step (operations.series.Step). What the workbench has checked is read once, here;
-    a read that fails (the tables or their grant missing) leaves what is published as it is, and is said.
-    The records that show no publication are those held for privacy, with names withheld, or being
-    withdrawn for a reason that is not told."""
-    from operations.series import Step
-    from operations.series import host as series_host
+def series_export(review_store) -> dict | None:
+    """What the workbench has checked of series and publications (workbench.series.export), read once for
+    the run. A read that fails (the tables or their grant missing) leaves what is published as it is, and
+    is said."""
     from workbench import series as register
 
     try:
-        export = register.export(review_store)
+        return register.export(review_store)
     except Exception as error:  # noqa: BLE001 - the run goes on; what is published stays
         print(
             f"Series not read ({type(error).__name__}): published series and publications are left as they are"
         )
-        export = None
+        return None
+
+
+def series_step_for(export, target_store, readings, library=None):
+    """This run's series step (operations.series.Step) over what series_export read. The records that
+    show no publication are those held for privacy, with names withheld, or being withdrawn for a reason
+    that is not told. In a bounded run the readings name only the works of its plan: a publication of
+    any other record stays as it is (operations.series._eligible)."""
+    from operations.series import Step
+    from operations.series import host as series_host
+
     held = dict.fromkeys(privacy_holds(target_store), "privacy_hold")
     for reading in readings:
         held |= dict.fromkeys(reading.texts.confidential, "privacy_hold")
@@ -3476,7 +3923,10 @@ def inclusion_answers(heads: dict, decisions: list[dict], statuses: dict[str, di
         document: set(((row or {}).get("publication_evidence") or {}).get("versions") or {})
         for document, row in statuses.items()
     }
-    versions = {v.id: (v.source_id, v.content_hash) for v in corpus.versions}
+    # Each version's work and hash: from the catalogue, or a bounded run's inventory (api.store.Inventory).
+    versions = (
+        corpus if isinstance(corpus, dict) else {v.id: (v.source_id, v.content_hash) for v in corpus.versions}
+    )
     affected = {
         event_id: PUBLISHED_WORK_ALIASES.get(work, work)
         for event_id, head in heads.items()
@@ -3486,12 +3936,19 @@ def inclusion_answers(heads: dict, decisions: list[dict], statuses: dict[str, di
 
 
 def publish_legal_changes(
-    review_store, target_store, readings, *, dry_run: bool = False, statuses: dict[str, dict] | None = None
+    review_store,
+    target_store,
+    readings,
+    *,
+    dry_run: bool = False,
+    statuses: dict[str, dict] | None = None,
+    versions: dict | None = None,
 ) -> dict:
     """The reviewed legal events and changes, after the records and texts they belong to
     (operations.legal_changes; legal-status plan, Phase 2B). It never stops the run: an events table it
     cannot read (a missing grant) leaves what is published as it is, and any other failure is reported.
-    ``statuses``: each document's standing after the run, for what its answers are published for."""
+    ``statuses``: each document's standing after the run, for what its answers are published for.
+    ``versions``: each version's work and hash, where a bounded run read them from its inventory."""
     from operations import legal_changes
 
     try:
@@ -3505,7 +3962,11 @@ def publish_legal_changes(
     try:
         names = review_store.names({h["author"] for h in heads.values()}) if heads else {}
         held = privacy_holds(target_store) | {w for r in readings for w in r.texts.withheld}
-        answers = inclusion_answers(heads, decisions, statuses or {}, target_store.load()) if heads else {}
+        answers = (
+            inclusion_answers(heads, decisions, statuses or {}, versions or target_store.load())
+            if heads
+            else {}
+        )
         return legal_changes.publish(
             target_store.engine, heads, names, PUBLISHED_WORK_ALIASES, held, dry_run=dry_run, answers=answers
         )
@@ -3978,6 +4439,11 @@ def main(argv=None) -> int:
         action="store_true",
         help="simulate the run in memory without writing to either database, with uncapped skip lists",
     )
+    run_cmd.add_argument(
+        "--full",
+        action="store_true",
+        help="reconcile the whole catalogue, not only the works the run's plan names",
+    )
     args = parser.parse_args(argv)
     try:
         if args.command == "run":
@@ -3994,6 +4460,7 @@ def main(argv=None) -> int:
                 activation_log=os.environ.get("ALVARY_ACTIVATION_DATABASE_URL"),
                 allow_take_downs=args.allow_take_downs,
                 dry_run=args.dry_run,
+                full=args.full,
             )
             print(json.dumps(summary, indent=2, default=str))
             return 0

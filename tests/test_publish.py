@@ -1,6 +1,7 @@
 """Publishing approved works as catalogue records: the owner's decision gates it, and a validated
 record maps to a catalogue entry without any text (operations.publish)."""
 
+import hashlib
 import json
 from datetime import UTC, date, datetime, timedelta
 
@@ -1131,6 +1132,13 @@ def test_a_language_whose_approval_lapsed_comes_down_while_its_sibling_stays(dec
     assert publish.take_down(store, "ng", set(), texts)["withdrawn"] == []
 
 
+def _details_sha256(found: dict) -> str:
+    record = found["record"]
+    record = record.model_dump(mode="json") if hasattr(record, "model_dump") else record
+    shown = [record, found["anonymisation"]]
+    return hashlib.sha256(json.dumps(shown, sort_keys=True, default=str).encode()).hexdigest()
+
+
 class Collection:
     """Stands in for the collections and the review database in a run: each document, its approval and
     the text that approval bound. Answers as workbench.content.Library, workbench.review.Review and
@@ -1194,6 +1202,9 @@ class Collection:
                 "created_at": found["approved_at"], "text_sha256": bound.text_sha256,
                 "structure_sha256": bound.structure_sha256, "serialization_profile": bound.profile_id,
                 "structure_rules": bound.rules_id,
+                # What the approval covered of the details, as the workbench records it (workbench.app): a
+                # changed record is approved again, so the approval's identity changes with it.
+                "details_sha256": _details_sha256(found),
                 # With names withheld, the approver confirmed the wording as published (workbench), unless a
                 # test says not; what was approved had them withheld where a record is given.
                 "materials": {} if found.get("unconfirmed")
@@ -1790,7 +1801,7 @@ def test_a_corrected_approval_replaces_the_published_text_at_the_next_run(both_d
 
 
 def test_a_text_approved_as_it_stands_stays_public_though_this_run_could_not_build_it_again(
-    both_decisions, store, tmp_path
+    both_decisions, store, tmp_path, monkeypatch
 ):
     """The rules changed: the run cannot publish anything new from this approval, but what is public is
     exactly what the approval bound, so nothing comes down."""
@@ -1798,6 +1809,14 @@ def test_a_text_approved_as_it_stands_stays_public_though_this_run_could_not_bui
     collection.add("rw-law", "rw-law")
     collection.run(store)
     collection.docs["rw-law"]["built"] = approved_text("Read differently under new rules.").text
+    # The text builder deployed changed (workbench/structure.py): the digest of the code a run rests on
+    # changes with it, so this run is full (AG-M7S23-02).
+    real = publish._file_digest
+    monkeypatch.setattr(
+        publish,
+        "_file_digest",
+        lambda path: "deployed" if path.as_posix().endswith("workbench/structure.py") else real(path),
+    )
     summary = collection.run(store)["countries"]["rw"]
     assert "approve it again" in summary["texts_skipped"]["rw-law"]
     assert public_texts(store) == [("rw-law", "en")] and summary["texts"]["withdrawn"] == 0
@@ -2302,7 +2321,7 @@ def test_a_text_is_built_only_to_publish_it_one_country_at_a_time(
 
     monkeypatch.setattr(publish, "take_down", counting_take_down)
     monkeypatch.setattr(publish, "publish_texts", counting_texts)
-    collection.run(store)
+    collection.run(store, full=True)  # an explicit reconciliation builds every text, a country at a time
     first_write = marks[0]
     assert all(not with_text for _, with_text in collection.asked[:first_write])
     built = [doc[:2] for doc, with_text in collection.asked if with_text]
@@ -2891,6 +2910,7 @@ def test_a_run_names_each_public_text_too_large_for_the_record_page_and_says_so_
     sizes = _largest_answers(store)
     assert sizes["rw-long"] > sizes["rw-short"]
     monkeypatch.setattr(site, "MAX_TEXT_BYTES", sizes["rw-long"] - 1)
+    monkeypatch.setattr(publish, "run_inputs", lambda *_: "f" * 64)  # a deploy: the run is full
     why = f"its answer is up to {sizes['rw-long']:,} bytes; the page reads at most {sizes['rw-long'] - 1:,}"
     before = snapshot(store)
     for dry_run in (True, False):

@@ -319,17 +319,46 @@ class _Recorder:
         return event
 
 
+CATALOGUE_LOCK_SQL = "SELECT pg_advisory_xact_lock(hashtextextended('open-alvary:catalogue', 0))"
+
+
+def fence_catalogue(conn: Connection) -> None:
+    """The whole-catalogue write lock (api.store.CATALOGUE_LOCK), exclusively, to commit. Every writer of
+    the catalogue or the change log outside a bounded Store.save takes it first, before any row lock, so a
+    bounded save (which holds it shared, then row locks) never waits on it in a circle (AG-M7S4-03)."""
+    if conn.dialect.name == "postgresql":
+        conn.execute(text(CATALOGUE_LOCK_SQL))
+
+
+def feed_baselined(conn: Connection) -> bool:
+    """Whether the change feed has its baseline; False where there is no change log. Read with no lock: a
+    baseline, once made, is never unmade."""
+    if conn.dialect.name != "postgresql":
+        return False
+    table = namespace(conn).qualified(conn, "changes", "feed_state")
+    if conn.scalar(text("SELECT to_regclass(:t)"), {"t": table}) is None:
+        return False
+    return bool(conn.scalar(text(f"SELECT baselined FROM {table}")))
+
+
 def publish(
     conn: Connection,
     work_ids: Iterable[str] | None = None,
     *,
     confidential: Iterable[str] = (),
     status_changes: dict[str, list[str]] | None = None,
+    late_fence: bool = False,
 ) -> int:
     """Append the events for what changed among these works (all when None); returns how many.
     Call inside the transaction that wrote the catalogue, after the writes. A work in ``confidential``
     that stops being public is withdrawn for a reason that must not be told (privacy, a legal or court
-    order, or another confidential reason): its withdrawal never names it."""
+    order, or another confidential reason): its withdrawal never names it.
+
+    The feed is fenced by its state row, held to commit, so events commit in revision order. By default
+    the fence, and the whole-catalogue lock with it, is taken first. With ``late_fence`` (a bounded save,
+    whose works the caller holds locked: api.store.Store.save) the comparison of these works runs before
+    it, and only what reads beyond them (coverage, memberships, suspensions) and the revision and events
+    come after (S2 M7 step 4)."""
     if conn.dialect.name != "postgresql":
         return 0
     rec = _Recorder(conn, confidential)
@@ -347,18 +376,32 @@ def publish(
     keeps_references = references_recorded() and (
         conn.scalar(text("SELECT to_regclass(:t)"), {"t": rec.t["reference_state"]}) is not None
     )
-    state = (
-        conn.execute(
-            text(
-                "SELECT epoch, baselined"
-                + (", links_baselined" if keeps_links else "")
-                + (", references_baselined" if keeps_references else "")
-                + f" FROM {rec.t['feed_state']} FOR UPDATE"
+
+    def read_state(lock: bool):
+        return (
+            conn.execute(
+                text(
+                    "SELECT epoch, baselined"
+                    + (", links_baselined" if keeps_links else "")
+                    + (", references_baselined" if keeps_references else "")
+                    + f" FROM {rec.t['feed_state']}"
+                    + (" FOR UPDATE" if lock else "")
+                )
             )
+            .mappings()
+            .one()
         )
-        .mappings()
-        .one()
-    )
+
+    late = late_fence and work_ids is not None
+    if not late:
+        fence_catalogue(conn)
+    state = read_state(lock=not late)
+    if late and not state["baselined"]:
+        # A bounded save holds the catalogue lock shared; it may not take it exclusively here (two would
+        # deadlock: AG-M7S4-02). api.store.Store.save never makes a save bounded before the baseline.
+        from api.store import Conflict
+
+        raise Conflict("The change feed has no baseline yet: run it as a whole-catalogue write.")
     if not state["baselined"]:
         work_ids = None  # the baseline covers everything
     now = current(conn, work_ids)
@@ -396,6 +439,13 @@ def publish(
     from api import text_index
 
     text_index.sync(conn, now, None if work_ids is None else set(work_ids))
+    if late:
+        # The fence, from here to commit: what follows reads beyond these works, and allocates the revision.
+        fenced = read_state(lock=True)
+        if dict(fenced) != dict(state):
+            from api.store import Conflict
+
+            raise Conflict("The change feed changed state while this was prepared: nothing was written.")
     _coverage(rec, record_events=state["baselined"])
     links = []
     if keeps_links:
@@ -508,6 +558,7 @@ def withhold(conn: Connection, work_id: str) -> int:
     say): append a withdrawal of it that names nothing, which changes.feed.Withdrawals then reads as its
     latest. Copies and answers already delivered cannot be recalled. Returns the events appended: 1, or
     0 when the record is public, never was, or its latest withdrawal is confidential already."""
+    fence_catalogue(conn)  # before its row locks, whoever calls it (AG-M7S4F-03); held already is no harm
     rec = _Recorder(conn)
     held = conn.execute(
         text(f"SELECT visible, projection FROM {rec.t['published_state']} WHERE work_id = :w FOR UPDATE"),

@@ -300,6 +300,10 @@ def _write_changes(
         engine.connect() if connection is None else nullcontext(connection) as conn,
         conn.begin() if connection is None else conn.begin_nested() as transaction,
     ):
+        if not dry_run:
+            from changes.record import fence_catalogue
+
+            fence_catalogue(conn)  # before any row lock; held already inside activation (AG-M7S4-03)
         held_rows = {r.event_id: r for r in conn.execute(text(f"SELECT * FROM {table}"))}
         for event_id, row in rows.items() if write else ():
             values = {**row, "in_texts": json.dumps(row["in_texts"], sort_keys=True)}
