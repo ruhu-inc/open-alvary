@@ -42,7 +42,7 @@ from accounts import mail
 from accounts.ids import new_id, valid
 from accounts.store import AccountError, Accounts
 from changes.feed import Feed, _Visibility
-from changes.watches import plan_limits
+from changes.watches import hears_withdrawals, plan_limits
 
 log = logging.getLogger("open_alvary.webhooks")
 TIMEOUT = 10.0  # seconds for the whole delivery, and for each phase within it (D19)
@@ -350,6 +350,16 @@ def _now_text():
 MANAGERS = ("owner", "admin")
 
 
+WITHDRAWAL_REQUIRED = (
+    "A webhook must hear of withdrawals, so that a copy you keep can be taken down. One of these monitors"
+    " lists kinds of change without “Withdrawn”. Add it to that monitor, or choose another monitor."
+)
+PAUSED = (
+    "Changes from a monitor that leaves out withdrawals are not sent to this endpoint. Add “Withdrawn”"
+    " to that monitor's kinds of change, or choose another monitor here. Nothing else changed."
+)
+
+
 class Webhooks:
     def __init__(self, accounts: Accounts, sender: Sender | None = None, sealer: Sealer | None = None):
         self.accounts, self.engine = accounts, accounts.engine
@@ -403,12 +413,14 @@ class Webhooks:
             ),
             {"e": row["id"]},
         ).mappings()
-        watches = conn.scalars(
+        watches = conn.execute(
             text(
-                f"SELECT watch_id FROM {self._t(conn, 'webhook_endpoint_watch')} WHERE endpoint_id = :e ORDER BY 1"
+                f"SELECT watch_id, paused_at FROM {self._t(conn, 'webhook_endpoint_watch')}"
+                " WHERE endpoint_id = :e ORDER BY 1"
             ),
             {"e": row["id"]},
         ).all()
+        paused = [w.watch_id for w in watches if w.paused_at is not None]
         last = (
             conn.execute(
                 text(
@@ -426,7 +438,10 @@ class Webhooks:
             "url": row["url"],
             "description": row["description"],
             "state": row["state"],
-            "watch_ids": list(watches),
+            "watch_ids": [w.watch_id for w in watches],
+            # Monitors whose matches are not sent here until their owner acts, and what to do.
+            "paused_watch_ids": paused,
+            "notice": PAUSED if paused else None,
             "signing_keys": [dict(k) for k in keys],
             "failure": {
                 "consecutive_failures": row["consecutive_failures"],
@@ -467,15 +482,19 @@ class Webhooks:
     def _watch_ids(self, conn, person_id, organisation_id, watch_ids) -> list[str]:
         if not isinstance(watch_ids, list) or not watch_ids or len(watch_ids) > 50:
             raise AccountError("invalid_input", 400, "Choose the monitors this endpoint receives.")
-        found = conn.scalars(
-            text(
-                f"SELECT id FROM {self._t(conn, 'watch')} WHERE id = ANY(:ids) AND organisation_id = :o"
-                " AND (owner_person_id = :p OR visibility = 'organisation')"
-            ),
-            {"ids": [w for w in watch_ids if isinstance(w, str)], "o": organisation_id, "p": person_id},
-        ).all()
+        found = dict(
+            conn.execute(
+                text(
+                    f"SELECT id, filters FROM {self._t(conn, 'watch')} WHERE id = ANY(:ids)"
+                    " AND organisation_id = :o AND (owner_person_id = :p OR visibility = 'organisation')"
+                ),
+                {"ids": [w for w in watch_ids if isinstance(w, str)], "o": organisation_id, "p": person_id},
+            ).all()
+        )
         if set(found) != set(watch_ids):
             raise AccountError("invalid_input", 400, "One of those monitors isn't available.")
+        if not all(hears_withdrawals(filters) for filters in found.values()):
+            raise AccountError("withdrawal_required", 409, WITHDRAWAL_REQUIRED)
         return sorted(found)
 
     def create(self, person_id: str, organisation_id: str, data: dict, context=None) -> dict:
@@ -873,7 +892,7 @@ def attached(conn, accounts: Accounts) -> dict[str, list[str]]:
             f"SELECT w.watch_id, w.endpoint_id FROM {accounts._t(conn, 'webhook_endpoint_watch')} w"
             f" JOIN {accounts._t(conn, 'webhook_endpoint')} e ON e.id = w.endpoint_id"
             f" JOIN {accounts._t(conn, 'organisation')} o ON o.id = e.organisation_id"
-            f" WHERE e.state IN ('active', 'failing') AND o.state IN {MONITORING}"
+            f" WHERE e.state IN ('active', 'failing') AND o.state IN {MONITORING} AND w.paused_at IS NULL"
         )
     )
     for watch_id, endpoint_id in rows:

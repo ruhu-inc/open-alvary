@@ -265,7 +265,7 @@ def test_a_monitor_follows_an_authority_and_its_preview_says_what_that_covers(wo
     assert watches.preview(owner, organisation, {"jurisdiction": ["ng"]}, BASE)["issuer_notice"] is None
 
     watch = watches.create(owner, organisation, {"name": "Presidency", "filters": {"issuer": [GOVERNMENT]}})
-    assert watch["filters"]["issuer"] == [GOVERNMENT] and watch["notice"] is None
+    assert watch["filters"]["issuer"] == [GOVERNMENT] and watch["notices"] == []
     worker.match(accounts)
     summarise(store, "ng-foi-act-2011", "Another authority's record.")
     summarise(store, CONSTITUTION, "After the monitor.")
@@ -300,7 +300,7 @@ def test_a_monitor_whose_authority_has_no_public_record_stays_usable_with_one_no
     worker.match(accounts)
     [shown] = watches.listing(owner, organisation)["watches"]
     # The same words whether its last record moved away or was withheld.
-    assert shown["notice"] == NO_PUBLIC_WORKS
+    assert shown["notices"] == [NO_PUBLIC_WORKS]
     if how == "moved":
         [item] = watches.inbox(owner, organisation, BASE)["items"]
         assert item["event"]["changed_fields"] == ["authority_id"]
@@ -310,7 +310,7 @@ def test_a_monitor_whose_authority_has_no_public_record_stays_usable_with_one_no
     assert watches.update(owner, organisation, watch["id"], {"state": "paused"})["state"] == "paused"
     narrowed = watches.update(owner, organisation, watch["id"], {"filters": {"issuer": [ASSEMBLY]}})
     assert narrowed["filters"]["issuer"] == [ASSEMBLY]
-    assert watches.listing(owner, organisation)["watches"][0]["notice"] is None
+    assert watches.listing(owner, organisation)["watches"][0]["notices"] == []
     # Once dropped, the authority cannot be taken up again, nor by a new monitor.
     for attempt in (
         lambda: watches.update(owner, organisation, watch["id"], {"filters": both}),

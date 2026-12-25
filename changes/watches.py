@@ -32,11 +32,29 @@ NO_PUBLIC_WORKS = (
 TIME = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 
 
+NO_WITHDRAWALS = (
+    "This monitor will not tell you when a record or a text is withdrawn, because its kinds of change"
+    " leave out “Withdrawn”. It cannot send to a webhook."
+)
+KEEPS_WITHDRAWALS = (
+    "This monitor sends to a webhook, so it must keep “Withdrawn” among its kinds of change. Detach"
+    " the webhook first if you want to leave withdrawals out."
+)
+WEBHOOK_PAUSED = (
+    "This monitor's changes are not sent to its webhook, because its kinds of change leave out"
+    " “Withdrawn”. Add it here, or choose another monitor for the webhook."
+)
 ISSUER_NOTICE = (
     "Matches the one catalogue authority recorded for each record: a record issued by several bodies is"
     " found under one of them only. Changes recorded before the date shown are not matched, nor are"
     " changes about a country's coverage, memberships or suspensions."
 )
+
+
+def hears_withdrawals(filters: dict) -> bool:
+    """Whether a monitor's filters let a withdrawal through: no kinds listed, or withdrawals among them."""
+    kinds = (filters or {}).get("type") or []
+    return not kinds or "withdrawal" in kinds
 
 
 def plan_limits(access: dict) -> dict:
@@ -122,9 +140,18 @@ class Watches:
             watches = [self._view(dict(r)) for r in rows]
             followed = {a for w in watches for a in w["filters"].get("issuer") or ()}
             public = self._feed(conn).issuers(followed) if followed else {}
+            held = set(
+                conn.scalars(
+                    text(
+                        f"SELECT DISTINCT watch_id FROM {self._t(conn, 'webhook_endpoint_watch')}"
+                        " WHERE watch_id = ANY(:ids) AND paused_at IS NOT NULL"
+                    ),
+                    {"ids": [w["id"] for w in watches]},
+                )
+            )
             for watch in watches:
                 gone = any(a not in public for a in watch["filters"].get("issuer") or ())
-                watch["notice"] = NO_PUBLIC_WORKS if gone else None
+                watch["notices"] = [NO_PUBLIC_WORKS] * gone + [WEBHOOK_PAUSED] * (watch["id"] in held)
             total = conn.scalar(
                 text(f"SELECT count(*) FROM {self._t(conn, 'watch')} WHERE organisation_id = :o"),
                 {"o": organisation_id},
@@ -148,8 +175,8 @@ class Watches:
             "created_at": row["created_at"],
             "activated_at": row["activated_at"],
             "paused_at": row["paused_at"],
-            # Set where the monitors are listed: something about this one its owner should know.
-            "notice": None,
+            # Set where the monitors are listed: what this one's owner should know about it.
+            "notices": [],
         }
 
     def _watch(self, conn, person_id, organisation_id, watch_id, *, owner=False, lock=False):
@@ -258,6 +285,27 @@ class Watches:
                 # An authority the monitor already follows stays accepted: the monitor can be renamed, or
                 # another authority dropped from it, after that one's last public record is gone.
                 self._validate(feed, filters, stored_filters(row["filters"]))
+                attached = self._t(conn, "webhook_endpoint_watch")
+                if not hears_withdrawals(filters.canonical()):
+                    # An endpoint keeps copies: it must hear when one is to be taken down (M11a).
+                    if conn.scalar(
+                        text(f"SELECT 1 FROM {attached} WHERE watch_id = :w AND paused_at IS NULL LIMIT 1"),
+                        {"w": watch_id},
+                    ):
+                        raise AccountError("withdrawal_required", 409, KEEPS_WITHDRAWALS)
+                else:
+                    # The owner's own remedy for an attachment paused at the cutover: it is attached anew.
+                    for endpoint_id in conn.scalars(
+                        text(
+                            f"DELETE FROM {attached} WHERE watch_id = :w AND paused_at IS NOT NULL"
+                            " RETURNING endpoint_id"
+                        ),
+                        {"w": watch_id},
+                    ).all():
+                        conn.execute(
+                            text(f"INSERT INTO {attached} (endpoint_id, watch_id) VALUES (:e, :w)"),
+                            {"e": endpoint_id, "w": watch_id},
+                        )
                 if filters.hash() != row["filter_hash"]:
                     # New filters, new boundary: nothing earlier is rematched (SUB-03).
                     changes |= {
@@ -395,6 +443,7 @@ class Watches:
                 "issuers": list(feed.issuers(filters.issuer).values()),
                 "issuer_filter_since": coverage["issuer_filter_since"],
                 "issuer_notice": ISSUER_NOTICE if filters.issuer else None,
+                "withdrawal_notice": None if hears_withdrawals(filters.canonical()) else NO_WITHDRAWALS,
             }
 
     def inbox(self, person_id, organisation_id, origin, *, watch_id=None, unread=False, limit=50) -> dict:
