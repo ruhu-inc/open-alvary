@@ -24,10 +24,9 @@ from retrieval.engine import Engine
 from retrieval.pack import Request, Retriever
 from retrieval.vectors import HashingEmbedder, Profile
 
-pytestmark = [
-    pytest.mark.postgres,
-    pytest.mark.skipif(not os.environ.get("OPEN_ALVARY_TEST_ENGINE_URL"), reason="no test engine configured"),
-]
+# Each test that needs a running engine asks for the `engine` fixture, which skips where none is
+# configured. The one that needs none (the engine is down) runs everywhere (AG-WHOLE-12).
+pytestmark = [pytest.mark.postgres]
 PROFILE = Profile.from_dict(
     {
         "id": "test-hashing-64",
@@ -50,6 +49,8 @@ def store(pg_engine, monkeypatch):
 
 @pytest.fixture
 def engine(store):
+    if not os.environ.get("OPEN_ALVARY_TEST_ENGINE_URL"):
+        pytest.skip("no test engine configured")
     found = Engine(
         os.environ["OPEN_ALVARY_TEST_ENGINE_URL"], os.environ["OPEN_ALVARY_TEST_ENGINE_CONFIG_URL"]
     )

@@ -174,7 +174,7 @@ What it tells you, and what it does not:
 - A correction that moves a record to another series reaches those who follow either. The change names only the series the record is in now.
 - Changes recorded before `collection_filter_since` in [`/change-coverage`](/docs/api/get-change-coverage) are not matched, nor are changes inside one of its `collection_filter_gaps`. Changes about a jurisdiction (coverage, memberships, suspensions) belong to no series.
 - A series with no public record is refused as [`invalid_filter`](/docs/errors#invalid_filter), in the same words as one that does not exist. A resume token you already hold for it goes on working.
-- A series that was recorded twice is one series: either ID selects the same changes, and a change names the series by the ID it keeps.
+- A series that was recorded twice is one series, under the ID it keeps. A change names it by that ID. A monitor or resume token made on the other ID before the two were joined goes on selecting the same changes; a new filter on that ID is refused like one that does not exist.
 
 Law reports are not series you can follow in this version.
 

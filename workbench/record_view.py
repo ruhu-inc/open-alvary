@@ -326,13 +326,8 @@ def _profile_fields(family: str) -> list[FieldSpec]:
                 "choice",
                 ("binding", "persuasive", "not_binding", "unknown"),
             ),
-            FieldSpec(
-                "profile.treatment",
-                "Later treatment",
-                g,
-                "choice",
-                ("good_law", "overruled", "reversed", "doubted", "unknown"),
-            ),
+            # No "Later treatment" of the whole case is asked: how a later judgment treats this one is a
+            # scoped finding on a reviewed citation (operations.treatments), never one label (W21).
         ]
     if family in ("gazette", "gazette_notice"):
         return [
@@ -1066,7 +1061,9 @@ def _profile(family: str, v: dict):
             anonymisation=v.get("profile.anonymisation") or "none",
             anonymisation_reason=v.get("profile.anonymisation_reason") or None,
             precedent=v.get("profile.precedent") or "unknown",
-            treatment=v.get("profile.treatment") or "unknown",
+            # A label once entered for the whole case stays in the review record and is published no
+            # more: no screen asks for it or lets it be corrected now (W21).
+            treatment="unknown",
         )
     if family in ("gazette", "gazette_notice"):
         return R.GazetteProfile(

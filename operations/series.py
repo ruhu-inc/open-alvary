@@ -343,6 +343,16 @@ class Step:
         self.approved, self.aliases, self.merges, self.held = approved, aliases, merges, dict(held)
         self.report: dict = {} if self.read else {"not_read": True}
         self.ended: set[str] = set()
+        self._indexed: tuple[dict, dict] | None = None
+
+    def _index(self) -> tuple[dict, dict]:
+        """The register's appearances by the record each is shown on, and by ID; made once for a run."""
+        if self._indexed is None:
+            by_work: dict[str, list] = {}
+            for a in self.export["appearances"]:
+                by_work.setdefault(self.place(a["origin_work"])[1], []).append(a)
+            self._indexed = (by_work, {a["occurrence_id"]: a for a in self.export["appearances"]})
+        return self._indexed
 
     def place(self, raw: str) -> tuple[str, str]:
         """A workbench work as its published record, and the record it is shown on after any merge."""
@@ -514,16 +524,55 @@ class Step:
         # approval nor whether its names are withheld (AG-WHOLE-03).
         if self.scope is not None:
             only = set(self.scope) if only is None else only & self.scope
-        existing = {
-            row.occurrence_id: row for row in conn.execute(text(f"SELECT * FROM {t['source_publication']}"))
-        }
+        beyond = 0
+        if only is None:
+            existing = {
+                row.occurrence_id: row
+                for row in conn.execute(text(f"SELECT * FROM {t['source_publication']}"))
+            }
+        else:
+            # A save of a few locked records reads and compares their appearances alone, not the table:
+            # those shown on them now, and those the register places on them (W19).
+            by_work, by_occurrence = self._index()
+            existing = {
+                row.occurrence_id: row
+                for row in conn.execute(
+                    text(f"SELECT * FROM {t['source_publication']} WHERE work_id = ANY(:w)"),
+                    {"w": sorted(only)},
+                )
+            }
+            mine = {
+                a["occurrence_id"]: a
+                for a in (
+                    *(a for work in only for a in by_work.get(work, ())),
+                    *(by_occurrence[o] for o in existing if o in by_occurrence),
+                )
+            }
+            elsewhere = sorted(set(mine) - set(existing))
+            if elsewhere:
+                existing |= {
+                    row.occurrence_id: row
+                    for row in conn.execute(
+                        text(f"SELECT * FROM {t['source_publication']} WHERE occurrence_id = ANY(:o)"),
+                        {"o": elsewhere},
+                    )
+                }
+            export = export | {"appearances": list(mine.values())}
+            # Every publication it did not read is as it was: counted so, for the run's report.
+            beyond = conn.scalar(
+                text(
+                    f"SELECT count(*) FROM {t['source_publication']}"
+                    " WHERE NOT (work_id = ANY(:w) OR occurrence_id = ANY(:o))"
+                ),
+                {"w": sorted(only), "o": sorted(mine)},
+            )
         works = {self.place(a["origin_work"])[1] for a in export["appearances"]}
         public = self._public(conn, t, works, written)
         rows, kept, skipped, examples = _eligible(
             export, public, self.held, self.approved, self.place, start.date() if start else None, existing,
             self.mirrors, self.texts,
         )  # fmt: skip
-        counts = {"added": 0, "updated": 0, "unchanged": len(kept), "removed": 0}
+        counts = {"added": 0, "updated": 0, "unchanged": len(kept) + beyond, "removed": 0}
         changed = set(self.ended) if only is None else set(self.ended) & only
         for occurrence_id, row in sorted(rows.items()):
             was_row = existing.get(occurrence_id)

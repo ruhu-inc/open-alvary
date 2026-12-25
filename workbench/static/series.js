@@ -281,8 +281,11 @@ async function seriesView(parts) {
 
 // A search box over the register that fills a hidden choice: the series is chosen, never typed.
 function seriesPicker(known, chosen, offeredNote = null) {
-  const input = el("input", { type: "search", placeholder: "Type part of the series' name", "aria-label": "Series", autocomplete: "off" });
-  const list = el("ul", { class: "series-picker", role: "listbox" });
+  // A plain text box and a list of buttons: no listbox roles, which promise arrow keys and a chosen
+  // option the list never had. The arrow keys move through the matches all the same, and Esc leaves the
+  // words typed (a search box clears them).
+  const input = el("input", { type: "text", inputmode: "search", placeholder: "Type part of the series' name", "aria-label": "Series", autocomplete: "off" });
+  const list = el("ul", { class: "series-picker", "aria-label": "Matching series" });
   const picked = el("p", { class: "muted small" });
   const box = el("div", { class: "series-pick" }, input, list, picked);
   box.value = chosen || "";
@@ -294,11 +297,21 @@ function seriesPicker(known, chosen, offeredNote = null) {
   const draw = () => {
     const q = input.value.trim().toLowerCase();
     const found = q ? known.filter((s) => !s.duplicate_of && s.state !== "withdrawn" && (s.series_id.includes(q) || s.names.some((n) => n.toLowerCase().includes(q)))).slice(0, 8) : [];
-    list.replaceChildren(...found.map((s) => el("li", { role: "option" }, el("button", { type: "button", class: "small", on: { click: () => { box.value = s.series_id; input.value = ""; draw(); show(); } } },
+    list.replaceChildren(...found.map((s) => el("li", {}, el("button", { type: "button", class: "small", on: { click: () => { box.value = s.series_id; input.value = ""; draw(); show(); } } },
       el("strong", { text: s.name }), ` · ${SERIES_KIND_LABELS[s.kind] || s.kind} · ${s.jurisdiction}`))));
     if (q && !found.length) list.replaceChildren(el("li", { class: "muted small" }, "No series by that name. ", el("a", { href: "#/series/new", text: "Propose it" }), " and come back."));
   };
   input.addEventListener("input", draw);
+  box.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    const buttons = [...list.querySelectorAll("button")];
+    if (!buttons.length) return;
+    const at = buttons.indexOf(document.activeElement);
+    const next = event.key === "ArrowDown" ? at + 1 : at - 1;
+    event.preventDefault();
+    if (next < 0) input.focus();
+    else buttons[Math.min(next, buttons.length - 1)].focus();
+  });
   show();
   return box;
 }

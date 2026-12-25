@@ -278,7 +278,7 @@
             "name": "collection",
             "in": "query",
             "required": false,
-            "description": "Series IDs, as `GET /series` gives them: changes to records that were published in that series (a gazette or an official journal), as far as Open Alvary holds them and has linked them. Not every issue is held, not every record is linked yet, and linking an older record sends no change. A correction that moved a record to another series also reaches those who follow the one it left. Changes recorded before `collection_filter_since` in `/change-coverage`, or in one of its gaps, are not matched, nor are changes about a jurisdiction. A series with no public record is refused like an unknown one. Up to 50.",
+            "description": "Series IDs, as `GET /series` gives them: changes to records that were published in that series (a gazette or an official journal), as far as Open Alvary holds them and has linked them. Not every issue is held, not every record is linked yet, and a link marked by a reviewer as printed before changes were recorded by series sends no change; any other new link does. A correction that moved a record to another series also reaches those who follow the one it left. Changes recorded before `collection_filter_since` in `/change-coverage`, or in one of its gaps, are not matched, nor are changes about a jurisdiction. A series with no public record is refused like an unknown one. Up to 50.",
             "schema": {
               "type": "array",
               "items": {
@@ -607,7 +607,7 @@
             "name": "collection",
             "in": "query",
             "required": false,
-            "description": "Series IDs, as `GET /series` gives them: changes to records that were published in that series (a gazette or an official journal), as far as Open Alvary holds them and has linked them. Not every issue is held, not every record is linked yet, and linking an older record sends no change. A correction that moved a record to another series also reaches those who follow the one it left. Changes recorded before `collection_filter_since` in `/change-coverage`, or in one of its gaps, are not matched, nor are changes about a jurisdiction. A series with no public record is refused like an unknown one. Up to 50.",
+            "description": "Series IDs, as `GET /series` gives them: changes to records that were published in that series (a gazette or an official journal), as far as Open Alvary holds them and has linked them. Not every issue is held, not every record is linked yet, and a link marked by a reviewer as printed before changes were recorded by series sends no change; any other new link does. A correction that moved a record to another series also reaches those who follow the one it left. Changes recorded before `collection_filter_since` in `/change-coverage`, or in one of its gaps, are not matched, nor are changes about a jurisdiction. A series with no public record is refused like an unknown one. Up to 50.",
             "schema": {
               "type": "array",
               "items": {
@@ -896,7 +896,7 @@
             "name": "collection",
             "in": "query",
             "required": false,
-            "description": "Series IDs, as `GET /series` gives them: changes to records that were published in that series (a gazette or an official journal), as far as Open Alvary holds them and has linked them. Not every issue is held, not every record is linked yet, and linking an older record sends no change. A correction that moved a record to another series also reaches those who follow the one it left. Changes recorded before `collection_filter_since` in `/change-coverage`, or in one of its gaps, are not matched, nor are changes about a jurisdiction. A series with no public record is refused like an unknown one. Up to 50.",
+            "description": "Series IDs, as `GET /series` gives them: changes to records that were published in that series (a gazette or an official journal), as far as Open Alvary holds them and has linked them. Not every issue is held, not every record is linked yet, and a link marked by a reviewer as printed before changes were recorded by series sends no change; any other new link does. A correction that moved a record to another series also reaches those who follow the one it left. Changes recorded before `collection_filter_since` in `/change-coverage`, or in one of its gaps, are not matched, nor are changes about a jurisdiction. A series with no public record is refused like an unknown one. Up to 50.",
             "schema": {
               "type": "array",
               "items": {
@@ -1185,7 +1185,7 @@
             "name": "collection",
             "in": "query",
             "required": false,
-            "description": "Series IDs, as `GET /series` gives them: changes to records that were published in that series (a gazette or an official journal), as far as Open Alvary holds them and has linked them. Not every issue is held, not every record is linked yet, and linking an older record sends no change. A correction that moved a record to another series also reaches those who follow the one it left. Changes recorded before `collection_filter_since` in `/change-coverage`, or in one of its gaps, are not matched, nor are changes about a jurisdiction. A series with no public record is refused like an unknown one. Up to 50.",
+            "description": "Series IDs, as `GET /series` gives them: changes to records that were published in that series (a gazette or an official journal), as far as Open Alvary holds them and has linked them. Not every issue is held, not every record is linked yet, and a link marked by a reviewer as printed before changes were recorded by series sends no change; any other new link does. A correction that moved a record to another series also reaches those who follow the one it left. Changes recorded before `collection_filter_since` in `/change-coverage`, or in one of its gaps, are not matched, nor are changes about a jurisdiction. A series with no public record is refused like an unknown one. Up to 50.",
             "schema": {
               "type": "array",
               "items": {

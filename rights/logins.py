@@ -384,9 +384,9 @@ PUBLISH = Login(
             # reviewed, or of a work now held, is deleted.
             "legal_change": "SELECT, INSERT, UPDATE, DELETE",
             "citation": "SELECT, INSERT, UPDATE (review_state)",
-            # The one-treatment table of migration 0042: nothing reads or writes it now (a treatment is a
-            # scoped finding, operations.treatments). The grant stays as provisioned until the table goes.
-            "judicial_treatment": "SELECT, INSERT, UPDATE (review_state)",
+            # The one-treatment table of migration 0042: nothing writes it now (a treatment is a scoped
+            # finding, operations.treatments); the recorder reads it to correct what was told of it (W21).
+            "judicial_treatment": "SELECT",
             # Added, never changed: a correction is another revision (operations.dated_reviews,
             # operations.coverage, operations.precedent). Only what is in use is rewritten.
             **dict.fromkeys(DECISIONS, "SELECT, INSERT"),

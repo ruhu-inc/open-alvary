@@ -166,13 +166,25 @@ def install(app: FastAPI, store, library, review) -> None:
         work = review.details_key(act)
         items = histories(store.finding_revisions(work), "finding_id")
         people = {r["author"] for revisions in items.values() for r in revisions}
+        cited = confirmed(work)
         return {
             "work": work,
             "citations": [
                 {"citation_id": citation_id, "citing_locator": c["citing_locator"], "cited_work": c["cited_work"],
                  "cited_title": c.get("cited_title"), "printed": c["printed"]}
-                for citation_id, c in confirmed(work).items()
+                for citation_id, c in cited.items()
             ],
+            # The approved propositions of each cited judgment, to choose from: a finding names one by
+            # ID and revision, which nobody should have to type (KW-UI-02).
+            "propositions": {
+                other: [
+                    {"id": revisions[0]["proposition_id"], "revision": revisions[0]["revision"],
+                     **{k: revisions[0]["proposition"].get(k) for k in ("locator", "opinion", "issue", "quote")}}
+                    for revisions in histories(store.proposition_revisions(other), "proposition_id").values()
+                    if revisions[0]["status"] == "approved"
+                ]
+                for other in sorted({c["cited_work"] for c in cited.values()})
+            },
             "findings": [_shown(revisions) for revisions in items.values()],
             "names": store.names(people),
         }  # fmt: skip

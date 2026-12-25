@@ -538,3 +538,41 @@ def test_turning_recording_off_declares_a_gap_and_coming_back_takes_a_silent_bas
 def test_the_workbench_gives_publishing_what_is_checked_and_what_was_withdrawn_in_confidence():
     """workbench.series.export, on the review tables: see tests/test_workbench_series.py for the rules."""
     assert json.loads(json.dumps(export(appearance(1, "w")))) == export(appearance(1, "w"))
+
+
+def test_a_record_compared_again_with_nothing_changed_is_not_written_again(recording):
+    """W19: a later write compares a record whose publications are as recorded. Only the moment of the
+    comparison is kept; no publication of it is written again."""
+    store, works, _ = recording
+    what = export(appearance(1, works[0]), appearance(2, works[0], REPORTS))
+    run(store, what)
+
+    def kept():
+        with store.engine.connect() as conn:
+            ns = namespace(conn)
+            rows_ = conn.execute(
+                text(
+                    "SELECT occurrence_id, xmin::text FROM "
+                    + ns.qualified(conn, "changes", "publication_state_occurrence")
+                    + " ORDER BY 1"
+                )
+            ).all()
+            at = conn.scalar(
+                text(
+                    "SELECT updated_at FROM "
+                    + ns.qualified(conn, "changes", "publication_state")
+                    + " WHERE work_id = :w"
+                ),
+                {"w": works[0]},
+            )
+        return [tuple(r) for r in rows_], at
+
+    before, compared = kept()
+    assert len(before) == 2
+    edit(store, summary(works[0], "A correction that touches no publication."))
+    after, again = kept()
+    assert after == before and again > compared
+    # And one that does change is written.
+    changed = appearance(1, works[0], facts={"number": "13", "date": "2031-03-04"}, revision=2)
+    run(store, export(changed, appearance(2, works[0], REPORTS)))
+    assert kept()[0] != before

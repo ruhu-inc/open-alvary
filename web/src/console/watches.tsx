@@ -122,6 +122,8 @@ const TYPES: [string, string][] = [
   ["treatment_recorded", "Treatment"],
   ["rights_changed", "Rights"],
 ];
+// A kind no change is made of now: offered to no new monitor, and shown on one that already has it.
+const CLOSED = "treatment_recorded";
 // Told only to a monitor that asks for it, and set apart from the other kinds: one record cites another.
 const REFERENCE = "reference_recorded";
 const LABEL: Record<string, string> = { ...Object.fromEntries(TYPES), [REFERENCE]: "Reference" };
@@ -984,7 +986,7 @@ function WatchDialog({
         <fieldset className="field plain">
           <legend>Kinds of change</legend>
           <div className="row">
-            {TYPES.map(([id, label]) => (
+            {TYPES.filter(([id]) => id !== CLOSED || types.includes(id)).map(([id, label]) => (
               <label key={id} className={"choice compact" + (types.includes(id) ? " on" : "")}>
                 <input type="checkbox" checked={types.includes(id)} onChange={() => toggle(types, setTypes, id)} />
                 <span>{label}</span>

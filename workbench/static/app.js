@@ -4052,8 +4052,13 @@ async function findingsView(actId) {
     const opinion = choice(FINDING_OPINIONS, "majority");
     const locator = el("select", {}, paragraphs.map((p) => el("option", { value: p.locator, text: `${p.label || p.locator}${p.opinion ? ` (${p.opinion})` : ""}`, selected: p.locator === c.citing_locator })));
     const quote = el("textarea", { rows: 3, required: true });
-    const proposition = el("input", { type: "text", placeholder: "prp_…", autocomplete: "off" });
-    const propositionRevision = el("input", { type: "number", min: "1", value: "1" });
+    // The approved propositions of the cited judgment, to choose from: its ID and revision are never typed.
+    const offered = (data.propositions || {})[c.cited_work] || [];
+    const clip = (words) => (words.length > 90 ? `${words.slice(0, 90)}…` : words);
+    const proposition = el("select", {},
+      el("option", { value: "", text: offered.length ? "Choose a proposition" : "None approved yet" }),
+      offered.map((p) => el("option", { value: p.id, text: `${p.locator}${p.opinion ? ` (${p.opinion})` : ""}: ${p.issue || ""} — “${clip(p.quote || "")}”` })));
+    const revisionOf = () => (offered.find((p) => p.id === proposition.value) || {}).revision || null;
     const treatment = choice(FINDING_TREATMENTS, "follows"), direction = choice(FINDING_DIRECTIONS, "positive");
     const outcome = choice(FINDING_OUTCOMES, "affirmed");
     const orderScope = el("input", { type: "text", placeholder: "such as the whole order, or the order for costs only" });
@@ -4062,8 +4067,9 @@ async function findingsView(actId) {
     const assessed = el("input", { type: "date", value: new Date().toISOString().slice(0, 10), required: true });
     const reasons = el("textarea", { rows: 2, required: true });
     const law = el("div", {},
-      field("Proposition of the cited judgment (its ID)", proposition, "The reviewed proposition this passage is about, from the cited judgment's What it decided page. A finding is about one proposition, not the whole case."),
-      field("Proposition revision", propositionRevision),
+      field("Proposition of the cited judgment", proposition, offered.length
+        ? "The approved proposition this passage is about. A finding is about one proposition, not the whole case."
+        : "The cited judgment has no approved proposition yet. Record and approve one on its What it decided page first: a finding is about one proposition, not the whole case."),
       field("Treatment", treatment, "An overruling is recorded only from the majority opinion."),
       field("Direction", direction));
     const order = el("div", { hidden: true },
@@ -4076,9 +4082,15 @@ async function findingsView(actId) {
       event.preventDefault();
       problem.hidden = true;
       const isLaw = family.value === "treatment";
+      if (isLaw && !proposition.value) {
+        problem.textContent = "Proposition of the cited judgment: choose the proposition this passage is about.";
+        problem.hidden = false;
+        proposition.focus();
+        return;
+      }
       const finding = { citation: c.citation_id, family: family.value, opinion: opinion.value, locator: locator.value, quote: quote.value, issue: issue.value,
         assessed_on: assessed.value, reasons: reasons.value, forum: optional(forum.value.trim()), forum_jurisdiction: optional(forumJurisdiction.value.trim()), matter: optional(matter.value.trim()),
-        ...(isLaw ? { proposition: optional(proposition.value.trim()), proposition_revision: Number(propositionRevision.value) || null, treatment: treatment.value, direction: direction.value }
+        ...(isLaw ? { proposition: proposition.value, proposition_revision: revisionOf(), treatment: treatment.value, direction: direction.value }
           : { outcome: outcome.value, order_scope: optional(orderScope.value.trim()) }) };
       submit.disabled = true;
       const result = await api(`/api/documents/${id}/findings/proposals`, { method: "POST", body: { finding } });

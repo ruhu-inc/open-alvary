@@ -162,7 +162,7 @@ export function ChangesPage({ route }: { route: string }) {
         <label>
           Change
           <select value={filters.type} onChange={(e) => setFilters({ ...filters, type: e.target.value })}>
-            {TYPES.map(([value, label]) => (
+            {TYPES.filter(([value]) => value !== "treatment_recorded" || filters.type === value).map(([value, label]) => (
               <option key={value} value={value}>
                 {label}
               </option>

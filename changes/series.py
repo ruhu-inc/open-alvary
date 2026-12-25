@@ -381,9 +381,22 @@ def _set_hash(now: dict) -> str:
     return digest(sorted((o, f["series_id"], f["facts_hash"]) for o, f in now.items()))
 
 
-def _save(conn, t, work: str, now: dict, revision: int, *, before_start: bool | None = None) -> None:
+# What is kept of each publication of a record, and compared to tell whether anything of it differs.
+KEPT = ("series_id", "facts_hash", "historic", "published_revision")
+
+
+def _save(conn, t, work: str, now: dict | None, revision: int, *, before_start: bool | None = None) -> None:
     """Keep a record's publications as now recorded. What it had before stays, marked as no longer there:
-    taken away and added again is then known not to be new."""
+    taken away and added again is then known not to be new. ``now`` None: they are as recorded, and only
+    the moment they were compared is kept."""
+    if now is None:
+        conn.execute(
+            text(
+                f"UPDATE {t['publication_state']} SET updated_at = statement_timestamp() WHERE work_id = :w"
+            ),
+            {"w": work},
+        )
+        return
     conn.execute(
         text(
             f"INSERT INTO {t['publication_state']} (work_id, public_before_start, set_hash) VALUES (:w, :b, :h)"
@@ -503,7 +516,11 @@ def plan(rec, scope: set[str], now: dict, previous: dict) -> dict | None:
     ).mappings():
         denials.setdefault(row["work_id"], []).append(row)
 
-    routes, saves = [], {}
+    routes, saves, shown = [], {}, {}
+    # The changes of each record, grouped once: a run compares tens of thousands of records (W19).
+    of_work: dict[str, list] = {}
+    for event in rec.events:
+        of_work.setdefault(event["work_id"], []).append(event)
     for work in works:
         if work in held or work in rec.hushed:
             continue  # nothing is said of it, and what is kept of it waits for its next comparison
@@ -525,8 +542,15 @@ def plan(rec, scope: set[str], now: dict, previous: dict) -> dict | None:
                 for d in denials.get(_work, ())
             )
 
-        events = [e for e in rec.events if e["work_id"] == work]
-        saves[work] = current
+        events = of_work.get(work, [])
+        # Kept as it is where nothing of it differs (a replay, a record edited elsewhere): only the
+        # moment of the comparison is written, not each publication again.
+        same = (
+            state is not None
+            and set(before) == set(current)
+            and all(all(before[o][k] == current[o][k] for k in KEPT) for o in current)
+        )
+        saves[work], shown[work] = None if same else current, current
         if not public:
             # Gone: a merge's withdrawal is told to those who follow the series the record was in. Any
             # other whole-record withdrawal goes to everyone as it always has, and has no route.
@@ -583,8 +607,8 @@ def plan(rec, scope: set[str], now: dict, previous: dict) -> dict | None:
                                   caused=set(left))  # fmt: skip
     # What the recorder adds after this (links, provisions, memberships, findings, references) is
     # routed by ``write``, from here on in its list.
-    return {"t": t, "routes": routes, "saves": saves, "reached": reached, "seen": len(rec.events),
-            "boundary": None}  # fmt: skip
+    return {"t": t, "routes": routes, "saves": saves, "shown": shown, "reached": reached,
+            "seen": len(rec.events), "boundary": None}  # fmt: skip
 
 
 def _later(rec, planned: dict) -> list[dict]:
@@ -596,7 +620,7 @@ def _later(rec, planned: dict) -> list[dict]:
     if not late:
         return []
     conn, t = rec.conn, planned["t"]
-    sets = dict(planned["saves"])
+    sets = dict(planned["shown"])
     need = sorted({e["work_id"] for e in late} - set(sets))
     if need:
         held = set(

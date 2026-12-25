@@ -25,7 +25,9 @@ from schema.public import PublicationView, SeriesName, SeriesRef, SeriesRelation
 # Gazettes and official journals first; law reports and court records wait (owner, D7).
 PUBLIC_KINDS = ("gazette", "gazette_supplement", "journal_officiel")
 PRINTED = ("name", "number", "second_number", "volume", "part", "issue", "date", "pages", "notice")
-# A series is told public by the first record found public among this many of its records.
+# A series is told public by the first of its records found public; they are read this many at a time,
+# to the end. A list gives at most MAX_SERIES series, counted after the ones that are not public are
+# left out: how many of those there are changes nothing a reader is given (W18).
 CANDIDATES = 200
 MAX_SERIES = 500
 # An appearance of the whole record, or of one language edition of it. One scoped more narrowly (a single
@@ -119,18 +121,23 @@ class Series:
         it. The copy keeps no row of a record that is not public, so the first one read nearly always
         answers; the rest are read only where a record left public view since the last publishing run."""
         if series_id not in self._public:
-            t = self.t
-            works = self.conn.scalars(
-                text(
-                    f"SELECT DISTINCT p.work_id FROM {t['source_publication']} p"
-                    f" JOIN {t['source_series']} d ON d.series_id = p.series_id"
-                    f" WHERE coalesce(d.duplicate_of, d.series_id) = :s AND {SHOWN_SCOPE}"
-                    f" AND NOT EXISTS (SELECT 1 FROM {t['series_hold']} h WHERE h.work_id = p.work_id)"
-                    " ORDER BY p.work_id LIMIT :n"
-                ),
-                {"s": series_id, "n": CANDIDATES},
-            )
-            self._public[series_id] = any(self._record_public(work) for work in works)
+            t, after, found = self.t, "", False
+            while not found:
+                works = self.conn.scalars(
+                    text(
+                        f"SELECT DISTINCT p.work_id FROM {t['source_publication']} p"
+                        f" JOIN {t['source_series']} d ON d.series_id = p.series_id"
+                        f" WHERE coalesce(d.duplicate_of, d.series_id) = :s AND {SHOWN_SCOPE}"
+                        f" AND NOT EXISTS (SELECT 1 FROM {t['series_hold']} h WHERE h.work_id = p.work_id)"
+                        " AND p.work_id > :after ORDER BY p.work_id LIMIT :n"
+                    ),
+                    {"s": series_id, "n": CANDIDATES, "after": after},
+                ).all()
+                found = any(self._record_public(work) for work in works)
+                if len(works) < CANDIDATES:
+                    break
+                after = works[-1]
+            self._public[series_id] = found
         return self._public[series_id]
 
     def _record_public(self, work_id: str) -> bool:
@@ -138,14 +145,25 @@ class Series:
         return pair is not None and decide(pair[1], now=self.now).metadata
 
     def _rows(self, where: str, params: dict) -> list[dict]:
-        rows = self.conn.execute(
-            text(
-                f"SELECT * FROM {self.t['source_series']} s WHERE s.listed AND s.kind = ANY(:kinds) AND {where}"
-                " ORDER BY s.series_id LIMIT :n"
-            ),
-            params | {"kinds": list(PUBLIC_KINDS), "n": MAX_SERIES},
-        ).mappings()
-        return [dict(row) for row in rows if self._has_public_record(row["series_id"])]
+        shown: list[dict] = []
+        after = ""
+        while len(shown) < MAX_SERIES:
+            rows = (
+                self.conn.execute(
+                    text(
+                        f"SELECT * FROM {self.t['source_series']} s WHERE s.listed AND s.kind = ANY(:kinds)"
+                        f" AND {where} AND s.series_id > :after_series ORDER BY s.series_id LIMIT :n"
+                    ),
+                    params | {"kinds": list(PUBLIC_KINDS), "n": MAX_SERIES, "after_series": after},
+                )
+                .mappings()
+                .all()
+            )
+            shown += [dict(row) for row in rows if self._has_public_record(row["series_id"])]
+            if len(rows) < MAX_SERIES:
+                break
+            after = rows[-1]["series_id"]
+        return shown[:MAX_SERIES]
 
     def _views(self, rows: list[dict]) -> tuple[SeriesView, ...]:
         if not rows:

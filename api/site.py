@@ -894,7 +894,8 @@ def create_site_app(
             raise SiteProblem(400, "invalid_input", "jurisdiction must be a place code, such as ng")
         if not series_served():
             return {"jurisdiction_id": place, "jurisdiction_name": None, "items": []}
-        with catalogue() as service:
+
+        def read(service) -> dict:
             found = service.series_of(place)
             return {
                 "jurisdiction_id": place,
@@ -902,20 +903,50 @@ def create_site_app(
                 **found.model_dump(mode="json"),
             }
 
+        with catalogue() as service:
+            answer = read(service)
+        return _as_read(request, read, answer)
+
+    def _as_read(request: Request, read, answer: dict):
+        """A series answer, sent only if it is still what a fresh read gives immediately before the first
+        byte: a series whose last public record was withdrawn or held meanwhile is not named (W20)."""
+        said, asked_as = settled(answer), request.state.request_id
+
+        def recheck() -> bool:
+            if not series_served():
+                return False
+            try:
+                with catalogue() as fresh:
+                    return settled(read(fresh)) == said
+            except (SeriesUnavailable, SourceUnavailable, InvalidSearch, FeedError):
+                return False
+
+        def refusal(status: int, detail: str):
+            changed = "The list changed while this answer was being sent. Request it again."
+            return problem(503, "temporarily_unavailable", changed, asked_as)
+
+        payload = json.dumps(answer, ensure_ascii=False, separators=(",", ":")).encode()
+        return CheckedResponse(payload, recheck, refusal=refusal)
+
     @app.get("/series/{series_id}")
     def one_series(series_id: str, request: Request):
         _only(request)
         if len(series_id) > 120 or not series_served():
             raise SiteProblem(404, "unavailable", NO_SERIES)
-        with catalogue() as service:
-            try:
-                view = service.series(series_id)
-            except SeriesUnavailable:
-                raise SiteProblem(404, "unavailable", NO_SERIES) from None
+
+        def read(service) -> dict:
+            view = service.series(series_id)
             return {
                 **view.model_dump(mode="json"),
                 "jurisdiction_name": _place_name(service, view.jurisdiction_id),
             }
+
+        with catalogue() as service:
+            try:
+                answer = read(service)
+            except SeriesUnavailable:
+                raise SiteProblem(404, "unavailable", NO_SERIES) from None
+        return _as_read(request, read, answer)
 
     @app.get("/rights/{source_id}")
     def rights(source_id: str, request: Request):

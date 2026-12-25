@@ -1,6 +1,6 @@
 ---
 title: Connect AI tools
-description: Connect Claude, Claude Code, Codex or Antigravity to the Open Alvary catalogue over MCP, with no API key.
+description: Connect {{ai-hosts:or}} to the Open Alvary catalogue over MCP, with no API key.
 ---
 
 AI tools that speak MCP (the Model Context Protocol) can search and read the published Open Alvary catalogue for you. You add Open Alvary to the tool once, sign in in your browser, and approve it for your organisation; after that, ask questions in your own words and the tool calls Open Alvary when it needs to.

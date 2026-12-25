@@ -620,7 +620,7 @@ table.publishing th, table.publishing td { text-align: left; padding: .35rem .5r
 .editor-field .series-row .grow { flex: 1 1 16rem; min-width: 12rem; }
 .series-form { margin-top: .6rem; }
 .series-reason { border-left: 4px solid var(--high); padding-left: .8rem; margin-top: .6rem; }
-.series-pick input[type=search] { width: min(100%, 32rem); }
+.series-pick input[type=text] { width: min(100%, 32rem); }
 .series-picker { list-style: none; padding: 0; margin: .3rem 0; display: grid; gap: .25rem; }
 .series-picker button { width: min(100%, 32rem); text-align: left; }
 .series-facts th { width: 11rem; font-weight: 600; vertical-align: top; }

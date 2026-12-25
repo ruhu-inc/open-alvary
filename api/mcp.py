@@ -458,7 +458,7 @@ TOOLS = [
                     "text_version_published, legal_effect_recorded, treatment_recorded, withdrawal, "
                     "coverage_changed, membership_recorded, suspension_recorded, reference_recorded. "
                     "reference_recorded (a reviewer confirmed that another record cites this one) is "
-                    "left out unless named here.",
+                    "left out unless named here. treatment_recorded is closed: no new change of it is made.",
                 },
                 "class": {
                     "type": "array",
@@ -478,7 +478,8 @@ TOOLS = [
                     "maxItems": 50,
                     "description": "Series IDs, such as a gazette's: changes to records that were "
                     "published in that series, as far as Open Alvary holds them and has linked them. "
-                    "Not every issue is held, and linking an older record sends no change. A series "
+                    "Not every issue is held, and a link a reviewer marked as printed before changes "
+                    "were recorded by series sends no change. A series "
                     "with no public record is refused like an unknown one.",
                 },
                 "q": {

@@ -206,3 +206,34 @@ def test_a_paragraph_under_a_dissenting_heading_is_not_recorded_as_another_opini
         and "heads this paragraph's opinion as a dissent" in refused.json()["message"]
     )
     assert propose(reviewer, ids[CITED], opinion="dissent", treatment="doubts").status_code == 200
+
+
+def test_the_listing_offers_the_cited_judgments_approved_propositions(world, proposed, monkeypatch):
+    """KW-UI-02: the form chooses a proposition of the cited judgment; its ID and revision are not typed.
+    Only the latest revision of each, and only while it is approved."""
+    reviewer = signed_in(world, "reviewer@example.org")
+    cited(world, proposed)
+    other = "prp_00000000-0000-4000-8000-000000000002"
+
+    def revisions(work=None):
+        said = {
+            "locator": "para_4",
+            "opinion": "majority",
+            "issue": "the first issue",
+            "quote": "Made-up words.",
+        }
+        rows = [
+            {"proposition_id": P, "revision": 1, "status": "proposed", "proposition": said},
+            {"proposition_id": P, "revision": 2, "status": "approved", "proposition": said},
+            {"proposition_id": other, "revision": 1, "status": "approved", "proposition": said},
+            {"proposition_id": other, "revision": 2, "status": "withdrawn", "proposition": said},
+        ]
+        return rows if work == CITED else []
+
+    monkeypatch.setattr(world[0], "proposition_revisions", revisions)
+    listed = reviewer.get(URL).json()
+    assert listed["propositions"][CITED] == [
+        {"id": P, "revision": 2, "locator": "para_4", "opinion": "majority", "issue": "the first issue",
+         "quote": "Made-up words."}
+    ]  # fmt: skip
+    assert all(found == [] for work, found in listed["propositions"].items() if work != CITED)

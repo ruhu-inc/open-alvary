@@ -190,6 +190,32 @@ def test_a_series_is_public_only_while_checked_shown_and_holding_a_public_record
     assert client.get(f"/api/v1/series/{GAZETTE}").status_code == 401  # the keyed surface needs a key
 
 
+def test_series_that_are_not_public_take_no_place_in_the_list(served, monkeypatch):
+    """W18: more empty series than a list holds, named before the one that is public, and more records
+    out of public view than are read at a time before the one that is public. The list and the series
+    are what they would be without them."""
+    from api import series as public_series
+
+    monkeypatch.setattr(public_series, "MAX_SERIES", 3)
+    monkeypatch.setattr(public_series, "CANDIDATES", 1)
+    store, client, headers, works = served
+    empty = {f"ng-a-made-up-empty-{n}": a_series(name=f"Made-up Empty {n}") for n in range(7)}
+    late = "ng-z-made-up-late"
+    run(
+        store,
+        export(
+            *(appearance(n + 1, work, late) for n, work in enumerate(sorted(works))),
+            series=register(**empty) | {late: a_series(name="Made-up Late Gazette")},
+        ),
+    )
+    # Every record of the series but its last leaves public view before any run.
+    for work in sorted(works)[:-1]:
+        edit(store, public(work, False))
+    listed = client.get("/api/v1/series", params={"jurisdiction": "ng"}, headers=headers)
+    assert [s["id"] for s in listed.json()["items"]] == [late]
+    assert client.get(f"/api/v1/series/{late}", headers=headers).status_code == 200
+
+
 def test_a_series_stops_being_public_with_its_last_public_record_before_any_run(served):
     store, client, headers, works = served
     run(store, export(appearance(1, works[0], OLD), series=register()))
@@ -202,6 +228,32 @@ def test_a_series_stops_being_public_with_its_last_public_record_before_any_run(
         "items": []
     }
     assert client.get(f"/site/v1/series/{OLD}").status_code == 404
+
+
+@pytest.mark.parametrize("route", ["one", "list"])
+def test_the_site_names_no_series_that_stopped_being_public_while_it_answered(served, monkeypatch, route):
+    """W20: the series' last public record leaves public view after the answer is read and before its
+    first byte. The answer is not sent."""
+    from api.catalogue import LegacyCatalogue
+
+    store, client, headers, works = served
+    run(store, export(appearance(1, works[0], OLD), series=register()))
+    name = "series" if route == "one" else "series_of"
+    real, calls = getattr(LegacyCatalogue, name), []
+
+    def read_then_withdrawn(self, *args, **kwargs):
+        found = real(self, *args, **kwargs)
+        if not calls:
+            calls.append(1)
+            edit(store, public(works[0], False))
+        return found
+
+    monkeypatch.setattr(LegacyCatalogue, name, read_then_withdrawn)
+    address = f"/site/v1/series/{OLD}" if route == "one" else "/site/v1/series?jurisdiction=ng"
+    answer = client.get(address)
+    assert answer.status_code == 503 and "Made-up Old Gazette" not in answer.text
+    again = client.get(address)
+    assert (again.status_code == 404) if route == "one" else (again.json()["items"] == [])
 
 
 def test_the_filter_switch_hides_the_series_routes_and_leaves_the_record(served, monkeypatch):

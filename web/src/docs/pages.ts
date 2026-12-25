@@ -3,7 +3,7 @@
 // TypeScript, used by the site and by the build (web/docs-files.ts), which publishes each page as
 // Markdown and the whole set as llms.txt.
 
-import { formatCommand, lapsesOn, mcpUrl, verifiedHosts } from "../ai-hosts";
+import { formatCommand, hostListText, lapsesOn, mcpUrl, verifiedHosts } from "../ai-hosts";
 import { errorsMarkdown } from "./errors";
 import { frontMatter } from "./markdown";
 import { type Examples, referenceOverview, referencePages, type Spec, type Tool } from "./reference";
@@ -60,6 +60,11 @@ function plansTable(plans: Plan[]): string {
     }),
   ].join("\n");
 }
+
+// In a guide's sentence, {{ai-hosts:and}} or {{ai-hosts:or}}: the AI tools listed as tried now, by name
+// ("Claude, Claude Code and Codex"), so that no guide names one the registry has stopped listing.
+const HOSTS_NAMED = /\{\{ai-hosts:(and|or)\}\}/g;
+const namedHosts = (_: string, conjunction: "and" | "or") => hostListText(verifiedHosts(), conjunction);
 
 function aiHostsMarkdown(): string {
   const endpoint = mcpUrl();
@@ -124,8 +129,14 @@ export function buildPages(
             (examples[id].note ? `\n\n${examples[id].note}` : ""),
       )
       .replace(/^\{\{([\w-]+)\}\}$/gm, (m, key) => includes[key] ?? m)
+      .replace(HOSTS_NAMED, namedHosts)
       .trim();
-    pages.set(slug, { slug, title: meta.title ?? name, description: meta.description ?? "", markdown });
+    pages.set(slug, {
+      slug,
+      title: meta.title ?? name,
+      description: (meta.description ?? "").replace(HOSTS_NAMED, namedHosts),
+      markdown,
+    });
   }
   pages.set("errors", {
     slug: "errors",

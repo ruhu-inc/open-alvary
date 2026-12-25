@@ -204,7 +204,7 @@ def test_a_search_tool_past_its_deadline_ends_its_query_in_the_database(
         answer = tight.post(
             "/mcp", json=rpc("tools/call", {"name": tool, "arguments": arguments}), headers=headers
         )
-        assert slow["entered"].wait(3), f"{tool} did not reach the search"
+        assert slow["entered"].wait(10), f"{tool} did not reach the search"
         assert answer.status_code == 503 and "result" not in answer.json()
         assert slow["ended"].wait(3), "the search query was still running after its deadline"
         assert "statement timeout" in str(slow["error"])

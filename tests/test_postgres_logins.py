@@ -618,6 +618,10 @@ def test_no_login_can_change_the_schema_or_grant_itself_more(signed, role):
     with signed.engine(role).connect() as conn:
         base = conn.dialect.identifier_preparer.quote_identifier(signed.schema)
         accounts = conn.dialect.identifier_preparer.quote_identifier(signed.namespace.schema("accounts"))
+        with signed.owner.connect() as as_owner:
+            owner = conn.dialect.identifier_preparer.quote_identifier(
+                as_owner.scalar(text("SELECT current_user"))
+            )
         refused(
             conn,
             (
@@ -630,9 +634,10 @@ def test_no_login_can_change_the_schema_or_grant_itself_more(signed, role):
                 "CREATE SCHEMA intruder",
                 "CREATE ROLE intruder",
                 "GRANT pg_read_all_data TO CURRENT_USER",
-                "GRANT open_alvary TO CURRENT_USER",
-                "SET ROLE open_alvary",
-                "SET SESSION AUTHORIZATION open_alvary",
+                # The owner, whatever this server calls it (AG-WHOLE-11).
+                f"GRANT {owner} TO CURRENT_USER",
+                f"SET ROLE {owner}",
+                f"SET SESSION AUTHORIZATION {owner}",
                 "CREATE EXTENSION btree_gist",
             ),
             match="permission denied|must be|not have permission",

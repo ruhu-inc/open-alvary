@@ -14,6 +14,7 @@ import tools from "./data/mcp-tools.json";
 import plans from "./data/plans.json";
 import examples from "./data/examples.json";
 import { navigate, scrollToAnchor } from "../site";
+import { verifiedHosts } from "../ai-hosts";
 import "./docs.css";
 
 const FILES = Object.fromEntries(
@@ -21,16 +22,36 @@ const FILES = Object.fromEntries(
     ([path, source]) => [path.replace(/^.*\/|\.md$/g, ""), source as string],
   ),
 );
-const { pages, nav } = buildPages(
-  FILES,
-  spec as unknown as Spec,
-  tools as unknown as Tool[],
-  examples as unknown as Examples,
-  plans as unknown as Plan[],
-);
-const ORDER = readingOrder(nav);
-const parsed = new Map<string, Block[]>();
+// The pages as they read now. They are written again when the AI tools listed as tried change (one of
+// them lapses at its deadline while the page is open or restored from a cache): a guide never goes on
+// naming a tool the registry no longer lists (KW-S3-01).
+type Built = {
+  key: string;
+  pages: Map<string, DocPage>;
+  nav: NavSection[];
+  order: string[];
+  parsed: Map<string, Block[]>;
+};
+let built: Built | null = null;
+function site(): Built {
+  const key = verifiedHosts()
+    .map((host) => host.id)
+    .join(",");
+  if (built?.key !== key) {
+    const { pages, nav } = buildPages(
+      FILES,
+      spec as unknown as Spec,
+      tools as unknown as Tool[],
+      examples as unknown as Examples,
+      plans as unknown as Plan[],
+    );
+    built = { key, pages, nav, order: readingOrder(nav), parsed: new Map() };
+    index = null;
+  }
+  return built;
+}
 const blocksOf = (page: DocPage) => {
+  const { parsed } = site();
   if (!parsed.has(page.slug)) parsed.set(page.slug, parse(page.markdown));
   return parsed.get(page.slug)!;
 };
@@ -323,6 +344,7 @@ type Hit = { slug: string; title: string; heading: string; id: string; snippet: 
 let index: { slug: string; title: string; heading: string; id: string; text: string }[] | null = null;
 
 function search(query: string): Hit[] {
+  const { pages } = site();
   index ??= [...pages.values()].flatMap((page) =>
     sections(blocksOf(page)).map((s) => ({
       slug: page.slug,
@@ -434,7 +456,7 @@ function SearchBox({ onGo }: { onGo: () => void }) {
 function Sidebar({ slug, open, onGo }: { slug: string; open: boolean; onGo: () => void }) {
   const [openGroups, setOpenGroups] = useState<Set<string>>(() => new Set());
   const link = (item: string) => {
-    const page = pages.get(item)!;
+    const page = site().pages.get(item)!;
     return (
       <li key={item}>
         <a href={docPath(item)} aria-current={item === slug ? "page" : undefined} onClick={onGo}>
@@ -449,7 +471,7 @@ function Sidebar({ slug, open, onGo }: { slug: string; open: boolean; onGo: () =
       <a className="docs-console-link" href="/console">
         Open the console <ArrowRight size={14} aria-hidden="true" />
       </a>
-      {nav.map((section: NavSection) => (
+      {site().nav.map((section: NavSection) => (
         <div key={section.title} className="docs-nav-section">
           <h2>{section.title}</h2>
           <ul>
@@ -517,13 +539,14 @@ function OnThisPage({ blocks }: { blocks: Block[] }) {
 
 function sectionOf(slug: string): string {
   return (
-    nav.find((s) => s.items.some((i) => (typeof i === "string" ? i === slug : i.items.includes(slug))))?.title ?? ""
+    site().nav.find((s) => s.items.some((i) => (typeof i === "string" ? i === slug : i.items.includes(slug))))?.title ?? ""
   );
 }
 
 export default function DocsSite({ path }: { path: string }) {
   const rawSlug = path.replace(/^\/docs\/?/, "").replace(/\/$/, "");
   const slug = rawSlug === "mcp" ? "ai-tools" : rawSlug;
+  const { pages, order: ORDER } = site();
   const page = pages.get(slug);
   const [lang, setLang] = useState(() => {
     const saved = read("docs-language");

@@ -6,6 +6,7 @@ the payload limit (60 KiB) and the complete wire envelope limit (64 KiB) hold se
 """
 
 import json
+import threading
 import time
 from contextlib import contextmanager
 
@@ -23,15 +24,34 @@ from rights.lineage import Restrictions
 PROFILES = [pytest.param(rpc, id="2025-06-18"), pytest.param(rpc26, id="2026-07-28")]
 
 
+# The work a dropped answer leaves running: a test ends only once it has, so that the store is never
+# closed under a worker thread still reading it (AG-WHOLE-07: a crash of the whole run, not a failure).
+_RUNNING: list[threading.Event] = []
+
+
+@pytest.fixture(autouse=True)
+def _work_ends_before_the_store_closes(store):
+    _RUNNING.clear()
+    yield
+    for ended in _RUNNING:
+        assert ended.wait(10), "work started in this test was still running ten seconds after it"
+    _RUNNING.clear()
+
+
 def _app(store, *, slow=0.0, middleware=None, **options):
     opened = {"count": 0}
 
     @contextmanager
     def session():
         opened["count"] += 1
-        time.sleep(slow)
-        with store.engine.begin() as connection:
-            yield LegacyCatalogue(LegacyRepository(connection))
+        ended = threading.Event()
+        _RUNNING.append(ended)
+        try:
+            time.sleep(slow)
+            with store.engine.begin() as connection:
+                yield LegacyCatalogue(LegacyRepository(connection))
+        finally:
+            ended.set()
 
     app = FastAPI()
     if middleware is not None:

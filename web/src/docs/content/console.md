@@ -28,7 +28,7 @@ What best describes you, and the country you mainly work in, are optional. They 
 The dashboard is the starting point. It shows your plan, today's requests and what is in use.
 
 - {1} **Create an API key** to call the API from your own code ([below](#keys)).
-- {2} **Connect Claude, Claude Code, Codex or Antigravity** to ask questions over the corpus from an AI tool ([below](#apps)).
+- {2} **Connect {{ai-hosts:or}}** to ask questions over the corpus from an AI tool ([below](#apps)).
 - {3} **Read the docs**: these pages.
 
 ![The dashboard: three cards to create an API key, connect an AI tool, and read the docs](/guide/dashboard.webp)
@@ -68,7 +68,7 @@ Your request shows as **Being reviewed**, and we reply by email. Prices for paid
 
 ## Create an API key {#keys}
 
-A key lets your code call the REST API and MCP. Claude, Claude Code, Codex and Antigravity don't need one: they sign in themselves ([below](#apps)).
+A key lets your code call the REST API and MCP. {{ai-hosts:and}} don't need one: they sign in themselves ([below](#apps)).
 
 > Note: A second factor protects your sign-in. Set one up under [Security](#security); it's recommended for owners and admins above all.
 
@@ -159,7 +159,7 @@ A monitor watches for changes to the records you care about: laws added, catalog
 
 - {1} A name, such as "Nigeria: new and corrected laws".
 - {2} Countries to follow. A country includes its states and local law.
-- {3} Kinds of change: **Added**, **Corrected**, **Text published**, **Legal effect**, **Withdrawn**, **Coverage**, **Membership**, **Suspension**, **Treatment** and **Rights**.
+- {3} Kinds of change: **Added**, **Corrected**, **Text published**, **Legal effect**, **Withdrawn**, **Coverage**, **Membership**, **Suspension** and **Rights**. (**Treatment** is closed: no new change of that kind is made, so a new monitor is not offered it.)
 - {4} Optionally, a keyword from the title or citation.
 - {5} Email: **No email, inbox only**, a **Weekly digest**, or a **Daily digest** on every plan except Starter. On Team and above you can also share a monitor with your organisation.
 - {6} **Create monitor**.
