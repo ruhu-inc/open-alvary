@@ -20,6 +20,7 @@ from sqlalchemy import (
     CheckConstraint,
     Column,
     DateTime,
+    ForeignKeyConstraint,
     Index,
     Integer,
     MetaData,
@@ -448,6 +449,165 @@ review_denial = Table(
     Column("chain", String(64)),
 )
 
+# The series register (M11b-02, docs/architecture/series-register-design-draft-3.md with 3.1): which
+# gazettes, journals and law reports exist as publications, and which record appeared in which. Two shapes,
+# the same for a series and for an appearance: a revision, written once, and one decision on that exact
+# revision by another account. What is in force is the latest checked revision; rejecting a later proposal
+# leaves it so. A publishing run copies what is in force (PUBLISHER_READS); the workbench never writes the
+# catalogue.
+SERIES_KINDS = ("gazette", "gazette_supplement", "journal_officiel", "law_report", "court_record")
+SERIES_DECISIONS = ("checked", "rejected", "withdrawn")
+_in = lambda column, values: f"{column} IN ({', '.join(repr(v) for v in values)})"  # noqa: E731
+series_revision = Table(
+    "series_revision",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("series_id", String(120), nullable=False),  # permanent, never reused: rw-official-gazette
+    Column("revision", Integer, nullable=False),
+    Column("jurisdiction", String(160), nullable=False),
+    Column("kind", String(24), nullable=False),
+    Column("publisher", String(300)),  # as printed; not the issuing authority of any record
+    Column("languages", JSON, nullable=False),  # in display order; the first must have a current name
+    Column("lifecycle", String(10), nullable=False),  # active | ended: an ended series keeps its records
+    Column("duplicate_of", String(120)),  # made by mistake: this ID then reads as that series
+    Column("evidence_url", String(2000)),
+    Column("numbering_note", Text, nullable=False, default=""),  # how to enter its numbers (D2)
+    Column("reason", Text, nullable=False, default=""),
+    Column("expected_head", Integer),  # the revision this one was written against; none for the first
+    Column("author", String(320), nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    UniqueConstraint("series_id", "revision"),
+    CheckConstraint("revision >= 1", name="series_revision_positive"),
+    CheckConstraint(_in("kind", SERIES_KINDS), name="series_revision_kind"),
+    CheckConstraint("lifecycle IN ('active', 'ended')", name="series_revision_lifecycle"),
+    CheckConstraint("duplicate_of IS NULL OR duplicate_of <> series_id", name="series_revision_not_itself"),
+    CheckConstraint(
+        "(revision = 1 AND expected_head IS NULL) OR (expected_head IS NOT NULL AND expected_head = revision - 1)",
+        name="series_revision_follows_its_head",
+    ),
+)
+series_name = Table(
+    "series_name",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("series_id", String(120), nullable=False),
+    Column("revision", Integer, nullable=False),
+    Column("position", Integer, nullable=False),
+    Column("language", String(64), nullable=False),
+    Column("name", String(300), nullable=False),  # spelt as printed
+    Column("role", String(10), nullable=False),  # current | former
+    Column("used_from", String(10)),  # a year, a month or a day, as far as it is known
+    Column("used_to", String(10)),
+    UniqueConstraint("series_id", "revision", "position"),
+    ForeignKeyConstraint(
+        ["series_id", "revision"], ["series_revision.series_id", "series_revision.revision"]
+    ),
+    CheckConstraint("position >= 1", name="series_name_position"),
+    CheckConstraint("role IN ('current', 'former')", name="series_name_role"),
+    Index(
+        "series_name_one_current",
+        "series_id",
+        "revision",
+        "language",
+        unique=True,
+        postgresql_where=text("role = 'current'"),
+        sqlite_where=text("role = 'current'"),
+    ),
+)
+series_relation = Table(
+    "series_relation",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("series_id", String(120), nullable=False),
+    Column("revision", Integer, nullable=False),
+    Column("other_series", String(120), nullable=False),
+    Column("kind", String(16), nullable=False),  # succeeded_by | split_into | merged_into
+    Column("effective", String(10)),
+    Column("evidence_url", String(2000)),
+    UniqueConstraint("series_id", "revision", "other_series", "kind"),
+    ForeignKeyConstraint(
+        ["series_id", "revision"], ["series_revision.series_id", "series_revision.revision"]
+    ),
+    CheckConstraint("other_series <> series_id", name="series_relation_not_itself"),
+    CheckConstraint("kind IN ('succeeded_by', 'split_into', 'merged_into')", name="series_relation_kind"),
+)
+series_decision = Table(
+    "series_decision",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("series_id", String(120), nullable=False),
+    Column("revision", Integer, nullable=False),
+    Column("decision", String(10), nullable=False),
+    Column("reason", Text, nullable=False, default=""),
+    Column("decided_by", String(320), nullable=False),
+    Column("decided_at", DateTime(timezone=True), nullable=False),
+    UniqueConstraint("series_id", "revision"),  # one decision on one exact revision
+    ForeignKeyConstraint(
+        ["series_id", "revision"], ["series_revision.series_id", "series_revision.revision"]
+    ),
+    CheckConstraint(_in("decision", SERIES_DECISIONS), name="series_decision_kind"),
+)
+# One appearance of a record in a series. A tied appearance takes its printed facts from the record's
+# own Details publication (or gazette profile) and copies none, so the two cannot disagree; an extra one,
+# a republication, carries its own. origin_work never changes: after a merge the appearance is shown on
+# the kept record and still reads its origin's Details.
+occurrence_revision = Table(
+    "occurrence_revision",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("occurrence_id", String(60), nullable=False),  # occ_<uuid4>
+    Column("revision", Integer, nullable=False),
+    Column("origin_work", String(160), nullable=False),
+    Column("series_id", String(120), nullable=False),  # may still be proposed: the appearance then waits
+    Column("kind", String(8), nullable=False),  # tied | extra
+    Column("scope", JSON),  # one language or version, where the appearance printed only that
+    Column("facts", JSON, nullable=False),  # extra: its printed facts; tied: a second number at most
+    Column("tie_fingerprint", String(64)),  # tied: the Details publication's printed name and kind as checked
+    Column("evidence", JSON, nullable=False),  # a page of a held document version, or a link and its day
+    Column("historic", Boolean, nullable=False, default=False),  # proposed here, judged at publishing (D9)
+    Column("historic_reason", Text, nullable=False, default=""),
+    Column("reason", Text, nullable=False, default=""),
+    Column("expected_head", Integer),
+    Column("author", String(320), nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    UniqueConstraint("occurrence_id", "revision"),
+    CheckConstraint("revision >= 1", name="occurrence_revision_positive"),
+    CheckConstraint("kind IN ('tied', 'extra')", name="occurrence_revision_kind"),
+    CheckConstraint("(kind = 'tied') = (tie_fingerprint IS NOT NULL)", name="occurrence_revision_tie"),
+    CheckConstraint(
+        "(revision = 1 AND expected_head IS NULL) OR (expected_head IS NOT NULL AND expected_head = revision - 1)",
+        name="occurrence_revision_follows_its_head",
+    ),
+    # One tied appearance for a record, for good: every appearance has one first revision.
+    Index(
+        "occurrence_one_tie",
+        "origin_work",
+        unique=True,
+        postgresql_where=text("kind = 'tied' AND revision = 1"),
+        sqlite_where=text("kind = 'tied' AND revision = 1"),
+    ),
+    Index("occurrence_revision_work", "origin_work"),
+    Index("occurrence_revision_series", "series_id"),
+)
+occurrence_decision = Table(
+    "occurrence_decision",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("occurrence_id", String(60), nullable=False),
+    Column("revision", Integer, nullable=False),
+    Column("decision", String(10), nullable=False),
+    Column("confidential", Boolean, nullable=False, default=False),  # a withdrawal that must tell no one
+    Column("reason", Text, nullable=False, default=""),
+    Column("decided_by", String(320), nullable=False),
+    Column("decided_at", DateTime(timezone=True), nullable=False),
+    UniqueConstraint("occurrence_id", "revision"),
+    ForeignKeyConstraint(
+        ["occurrence_id", "revision"], ["occurrence_revision.occurrence_id", "occurrence_revision.revision"]
+    ),
+    CheckConstraint(_in("decision", SERIES_DECISIONS), name="occurrence_decision_kind"),
+    CheckConstraint("NOT confidential OR decision = 'withdrawn'", name="occurrence_decision_confidential"),
+)
+
 publication_fence = Table(
     "publication_fence",
     metadata,
@@ -626,6 +786,13 @@ PUBLISHER_READS = (
     "work_status_revision",  # the checked legal status, published apart from the approval (Phase 2A)
     "legal_event_revision",  # reviewed legal events and changes, published every run (Phase 2B)
     "inclusion_decision",  # "in this text?" per edition, published with the changes (S1 Q04.2)
+    # The series register and each record's appearances, published every run (M11b-02).
+    "series_revision",
+    "series_name",
+    "series_relation",
+    "series_decision",
+    "occurrence_revision",
+    "occurrence_decision",
 )
 PUBLISHER_WRITES = ("publication_run", "publication_status")
 
