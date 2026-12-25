@@ -23,6 +23,7 @@ Changes cover what Open Alvary holds, not every change in a country's law. [Chan
 | `text_version_published` | A text was cleared and published; `change_reason` says whether it is the first text, a revision at the source, or a correction. A text that replaces another lists in `version_diff` the provisions it adds, removes and changes. |
 | `legal_effect_recorded` | A reviewer checked, against the official text, that another public record repeals, amends, supersedes or brings into force this one, or that a law transposes, domesticates or ratifies a treaty or directive. `legal_effect` names the record that had the effect (`by`) and the date it took effect, when known. A transposition, domestication or ratification changes the law on both sides, so each record has its own change; the law's names the instrument it gives effect to (`of`). It may describe a past effect recorded late. If the link is withdrawn, the same change is corrected with `review_state` `withdrawn`, still naming the link. |
 | `treatment_recorded` | Closed. This type recorded how a paragraph of one judgment treated another as a link between the two cases. No new change of this type is made. Each one made before is corrected once with `review_state` `withdrawn`. How judgments treat one another is now served as [findings on a citation](/docs/records#case-law-citations-and-treatment), which are not in the feed. |
+| `reference_recorded` | A reviewer confirmed that another public record cites this one. `reference.by` names the citing record. Given only when you ask for it: see [Reviewed references](#reviewed-references). |
 | `withdrawal` | A record or a text stopped being public. |
 | `coverage_changed` | A country's coverage changed, for example its first record. |
 | `membership_recorded` | A reviewer checked a country's membership of the African Union or a regional body against its evidence. `membership` gives the member, the body, the first and last day (each with its bounds when known only to a month, a year or a window), its `basis` and the evidence. `change_reason` is `ended` when the membership ended, and `corrected` when we corrected it; `retracted` is true when it is no longer a checked fact. |
@@ -37,6 +38,12 @@ Each change has a plain `summary` sentence, the `work` it concerns (ID, title, c
 Each change carries `schema_version` (`change-event-1`). New kinds of change and new fields can appear within a version without notice: skip an `event_type` you don't know, and ignore fields you don't know, rather than refusing the page. A parser that rejects them stops at the first new kind of change. Existing fields keep their names, types and meaning within a version. [Change coverage](/docs/api/get-change-coverage) lists the kinds recorded.
 
 {{example:list_changes}}
+
+### Reviewed references
+
+A `reference_recorded` change says that one public record cites another, as a reviewer confirmed in the citing record's details or in a judgment's paragraphs. It is recorded on the record cited, once for each pair of records however many places cite, and `reference.by` gives the citing record's ID, title and citation. It says that one record refers to the other. It never says how a court treated the record cited: there is no treatment, weight or score in it.
+
+These changes are told only to those who ask. A read, feed or monitor that names no `type` leaves them out, so add `type=reference_recorded` to read them, alone or with the other kinds you want. References that were public before recording began are not announced. When a reference no longer stands, a correction with the same `event_id` says `review_state` `withdrawn`. A reference is given only while both records are public.
 
 If we correct a change itself, for example the date of a legal effect, or withdraw a legal effect we recorded, it keeps its `event_id`, its `event_revision` goes up, `change_reason` is `corrected`, and `supersedes` names the revision it replaces. So store changes by **(`feed_epoch`, `event_id`, `event_revision`)**, keep the highest revision of each change, and never apply the same one twice.
 

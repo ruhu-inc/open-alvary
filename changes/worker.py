@@ -25,7 +25,7 @@ from changes.digests import Digests
 from changes.digests import last_send as last_send
 from changes.digests import local_instant as local_instant
 from changes.feed import Feed, _Visibility
-from changes.watches import MATCHER, plan_limits, stored_filters
+from changes.watches import plan_limits, stored_filters
 
 log = logging.getLogger("open_alvary.changes.worker")
 BATCH, PER_RUN = 500, 10_000  # D19 proposals
@@ -68,7 +68,7 @@ def match(accounts: Accounts, now: datetime | None = None) -> int:
             dict(w)
             for w in conn.execute(
                 text(
-                    f"SELECT w.id, w.filters, w.start_revision FROM {accounts._t(conn, 'watch')} w"
+                    f"SELECT w.id, w.filters, w.start_revision, w.matcher_revision FROM {accounts._t(conn, 'watch')} w"
                     f" JOIN {accounts._t(conn, 'organisation')} o ON o.id = w.organisation_id"
                     f" WHERE w.state = 'active' AND o.state IN {MONITORING}"
                     " AND (w.visibility = 'organisation' OR EXISTS (SELECT 1 FROM"
@@ -116,7 +116,9 @@ def match(accounts: Accounts, now: datetime | None = None) -> int:
                                 "w": watch["id"],
                                 "e": event["event_id"],
                                 "v": event["event_revision"],
-                                "r": json.dumps({"matched": reasons, "matcher_revision": MATCHER}),
+                                "r": json.dumps(
+                                    {"matched": reasons, "matcher_revision": watch["matcher_revision"]}
+                                ),
                             },
                         ).rowcount
                 position = (row["publication_revision"], row["event_id"], row["event_revision"])

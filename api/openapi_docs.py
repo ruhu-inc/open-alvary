@@ -76,7 +76,8 @@ FILTERS = [
         "type",
         "Kinds of change: `catalogue_added`, `metadata_corrected`, `rights_changed`, `text_version_published`, "
         "`legal_effect_recorded`, `treatment_recorded`, `withdrawal`, `coverage_changed`, "
-        "`membership_recorded`, `suspension_recorded`.",
+        "`membership_recorded`, `suspension_recorded`, `reference_recorded`. A read that names no kind "
+        "leaves out `reference_recorded`: ask for it by name.",
     ),
     ("class", "Document types, such as `act` or `regulation`. Up to 50."),
     ("language", "Languages of the affected text, such as `en`. Up to 50."),
@@ -768,6 +769,8 @@ SCHEMAS: dict[str, dict] = {
                 "`membership_recorded` (a reviewed membership of the African Union or a regional body "
                 "recorded, ended or corrected) or `suspension_recorded` (a reviewed suspension of a member from "
                 "participation in a body's activities recorded, lifted or corrected; it remains a member). "
+                "`reference_recorded` (a reviewer confirmed that another public record cites this one) is "
+                "given only when `type` names it. "
                 "More types "
                 "may be added: ignore those you do not know; `/change-coverage` lists the ones recorded.",
             },
@@ -913,6 +916,15 @@ SCHEMAS: dict[str, dict] = {
                 "`unknown`); `review_level` is `doctrinal`. The passage itself is on the record's history. A "
                 "later correction has the same `event_id`; when the treatment was withdrawn, it says "
                 "`review_state` `withdrawn`.",
+            },
+            "reference": {
+                "type": ["object", "null"],
+                "description": "For `reference_recorded`: {by, assertion}. `by` {id, title, citation} is the "
+                "public record that cites this one, as a reviewer confirmed in its details or in a judgment's "
+                "paragraphs; `assertion` is `reviewed_citation`. One change for each pair of records, however "
+                "many places cite. It says that one record refers to the other, never how it treats it. A "
+                "later correction has the same `event_id`; when the reference no longer stands it says "
+                "`review_state` `withdrawn`. Given only while both records are public.",
             },
             "membership": {
                 "type": ["object", "null"],

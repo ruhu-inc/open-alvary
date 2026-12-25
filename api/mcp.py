@@ -456,7 +456,9 @@ TOOLS = [
                     "maxItems": 10,
                     "description": "Kinds of change: catalogue_added, metadata_corrected, rights_changed, "
                     "text_version_published, legal_effect_recorded, treatment_recorded, withdrawal, "
-                    "coverage_changed, membership_recorded, suspension_recorded.",
+                    "coverage_changed, membership_recorded, suspension_recorded, reference_recorded. "
+                    "reference_recorded (a reviewer confirmed that another record cites this one) is "
+                    "left out unless named here.",
                 },
                 "class": {
                     "type": "array",

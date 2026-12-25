@@ -82,6 +82,7 @@ _CHANGE_EVENT_PROPERTIES: dict[str, Any] = {
     "withdrawal": _NULLABLE_OBJECT,
     "legal_effect": _NULLABLE_OBJECT,
     "treatment": _NULLABLE_OBJECT,
+    "reference": _NULLABLE_OBJECT,
     "membership": _NULLABLE_OBJECT,
     "suspension": _NULLABLE_OBJECT,
     "previous": {"type": "object", "additionalProperties": True},

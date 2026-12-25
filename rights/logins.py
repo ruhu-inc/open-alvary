@@ -117,6 +117,7 @@ LOG_WRITES = {
     "link_state": WRITE,
     "membership_state": FULL,
     "published_state": WRITE,
+    "reference_state": WRITE,
     "rights_revision": "SELECT, INSERT",
     "suspension_state": FULL,
     "treatment_state": WRITE,

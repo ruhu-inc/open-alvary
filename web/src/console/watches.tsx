@@ -56,6 +56,8 @@ type Preview = {
   issuers: Authority[];
   issuer_notice: string | null;
   withdrawal_notice: string | null;
+  kinds_notice?: string | null;
+  references_notice?: string | null;
 };
 // A catalogue search as a monitor: what is kept, what is left out, and how its matching differs.
 type FromSearch = Preview & {
@@ -80,7 +82,9 @@ const TYPES: [string, string][] = [
   ["treatment_recorded", "Treatment"],
   ["rights_changed", "Rights"],
 ];
-const LABEL = Object.fromEntries(TYPES);
+// Told only to a monitor that asks for it, and set apart from the other kinds: one record cites another.
+const REFERENCE = "reference_recorded";
+const LABEL: Record<string, string> = { ...Object.fromEntries(TYPES), [REFERENCE]: "Reference" };
 
 function describe(filters: Filters, countries: Country[]) {
   const name = (id: string) => countries.find((c) => c.id === id)?.name ?? id.toUpperCase();
@@ -428,7 +432,8 @@ function WatchDialog({
   const start = watch?.filters ?? search?.filters;
   const [name, setName] = useState(watch?.name ?? prefill?.title ?? search?.filters.q ?? "");
   const [chosen, setChosen] = useState<string[]>(start?.jurisdiction ?? []);
-  const [types, setTypes] = useState<string[]>(start?.type ?? []);
+  const [types, setTypes] = useState<string[]>((start?.type ?? []).filter((t) => t !== REFERENCE));
+  const [references, setReferences] = useState((start?.type ?? []).includes(REFERENCE));
   const [works, setWorks] = useState<string[]>(start?.work ?? (prefill?.work ? [prefill.work] : []));
   // Kept as they came: a monitor's document types, languages and authorities are not lost on an edit.
   const [classes, setClasses] = useState<string[]>(start?.class ?? []);
@@ -443,14 +448,15 @@ function WatchDialog({
   const filters = {
     jurisdiction: chosen,
     work: works,
-    type: types,
+    // With references asked for and no other kind chosen, every kind listed is meant, not references alone.
+    type: references ? [...(types.length ? types : TYPES.map(([id]) => id)), REFERENCE] : types,
     class: classes,
     language: languages,
     ...(issuers.length ? { issuer: issuers } : {}),
     q: q.trim() || undefined,
   };
   const empty =
-    !chosen.length && !works.length && !types.length && !classes.length && !languages.length && !issuers.length && !q.trim();
+    !chosen.length && !works.length && !types.length && !references && !classes.length && !languages.length && !issuers.length && !q.trim();
   // An authority's name: from the record that brought the person here, or from the last preview.
   const authorityName = (id: string) =>
     (prefill?.authority?.id === id ? prefill.authority.name : null) ?? preview?.issuers.find((a) => a.id === id)?.name ?? id;
@@ -621,7 +627,25 @@ function WatchDialog({
               </label>
             ))}
           </div>
-          <small>None chosen means every kind.</small>
+          <small>
+            None chosen means every kind listed here. A kind that Open Alvary adds later is not added to a saved monitor: edit the monitor to add
+            one.
+          </small>
+          <label className={"choice" + (references ? " on" : "")}>
+            <input
+              type="checkbox"
+              checked={references}
+              aria-describedby="watch-references-help"
+              onChange={(e) => (setReferences(e.target.checked), setPreview(null))}
+            />
+            <span>
+              Reviewed references
+              <small id="watch-references-help">
+                Also tell me when a reviewer confirms that another record cites a matching record. It is never a reading of how a court treated
+                it. Inbox and email only: a webhook receives these only if you allow it on the webhook.
+              </small>
+            </span>
+          </label>
         </fieldset>
         <div className="field">
           <label htmlFor="watch-q">Keyword</label>
@@ -671,6 +695,7 @@ function WatchDialog({
                   {preview.coverage.wording}
                 </p>
                 {preview.issuer_notice && issuers.length ? <p className="fine">{preview.issuer_notice}</p> : null}
+                {preview.references_notice ? <p className="fine">{preview.references_notice}</p> : null}
               </>
             ) : null}
           </div>

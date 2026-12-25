@@ -7,6 +7,7 @@ Plan limits come from the organisation's tier allowance. Filters never enter log
 trail: they can reveal what a client is working on.
 """
 
+import dataclasses
 import hashlib
 import json
 import re
@@ -20,9 +21,24 @@ from accounts.ids import new_id, valid
 from accounts.store import AccountError, Accounts
 from changes import cards
 from changes.cards import with_card
-from changes.feed import Feed, FeedError, Filters, _Visibility
+from changes.feed import OPT_IN, TYPES, Feed, FeedError, Filters, _Visibility
 
-MATCHER = "lexical-1"  # pinned matching rules; a change needs a visible new revision (SUB-03)
+# Pinned matching rules; a change needs a visible new revision (SUB-03). A monitor saved under
+# "lexical-1" may list no kinds of change, which means every kind but those told only on request. One
+# saved or given new filters since is "lexical-2": it lists its kinds, so it says exactly what it tells
+# of, and a kind added to Open Alvary later is not added to it unasked (M11b-04).
+MATCHER = "lexical-2"
+# The kinds a monitor is given when its maker names none: every kind but those told only on request.
+KINDS = tuple(sorted(t for t in TYPES if t not in OPT_IN))
+FIXED_KINDS = (
+    "This monitor tells you of the kinds of change listed here. A kind that Open Alvary adds later is"
+    " not added to it: edit the monitor to add one."
+)
+REFERENCES_NOTICE = (
+    "Reviewed references tell you that another record cites a record this monitor matches. They are"
+    " never a reading of how a court treated it. They reach your inbox and your email digest. A webhook"
+    " receives them only if you allow it for this monitor, on the webhook itself."
+)
 EMAIL = ("off", "daily", "weekly")
 DIMENSIONS = ("jurisdiction", "work", "type", "class", "language", "issuer")
 # Said of a saved monitor that follows an authority with no public record now, whatever the reason: a
@@ -153,6 +169,11 @@ def from_search(search) -> tuple[dict, list[dict]]:
     return raw, dropped
 
 
+def listed(filters: Filters) -> Filters:
+    """The filters as a monitor keeps them from now on: with its kinds of change written out."""
+    return filters if filters.type else dataclasses.replace(filters, type=KINDS)
+
+
 def stored_filters(canonical: dict) -> Filters:
     values = {k: v for k, v in canonical.items() if k != "q" and v}
     if canonical.get("q"):
@@ -221,6 +242,8 @@ class Watches:
             "email": row.get("my_email") or "off",
             "unread": row.get("unread", 0),
             "matcher_revision": row["matcher_revision"],
+            # Whether its kinds of change are written out, and so fixed until it is edited.
+            "kinds_notice": FIXED_KINDS if (row["filters"] or {}).get("type") else None,
             "created_at": row["created_at"],
             "activated_at": row["activated_at"],
             "paused_at": row["paused_at"],
@@ -254,7 +277,7 @@ class Watches:
         name = " ".join(str(data.get("name") or "").split())
         if not 1 <= len(name) <= 100:
             raise AccountError("invalid_input", 400, "Give the monitor a name of 1 to 100 characters.")
-        filters = parse_filters(data.get("filters"))
+        filters = listed(parse_filters(data.get("filters")))
         email = data.get("email", "off")
         visibility = data.get("visibility", "private")
         with self.engine.begin() as conn:
@@ -329,8 +352,11 @@ class Watches:
                     )
                 changes["name"] = name
             feed = self._feed(conn)
+            if "filters" in data and parse_filters(data["filters"]).hash() == row["filter_hash"]:
+                # Sent back as they were kept: the monitor is as it was, under the rules it was saved by.
+                data = {k: v for k, v in data.items() if k != "filters"}
             if "filters" in data:
-                filters = parse_filters(data["filters"])
+                filters = listed(parse_filters(data["filters"]))
                 # An authority the monitor already follows stays accepted: the monitor can be renamed, or
                 # another authority dropped from it, after that one's last public record is gone.
                 self._validate(feed, filters, stored_filters(row["filters"]))
@@ -360,6 +386,7 @@ class Watches:
                     changes |= {
                         "filters": json.dumps(filters.canonical()),
                         "filter_hash": filters.hash(),
+                        "matcher_revision": MATCHER,
                         "start_epoch": feed.state()["epoch"],
                         "start_revision": feed.high(),
                     }
@@ -477,7 +504,7 @@ class Watches:
 
     # ---------- preview and inbox ----------
     def preview(self, person_id: str, organisation_id: str, raw_filters, origin: str) -> dict:
-        filters = parse_filters(raw_filters)
+        filters = listed(parse_filters(raw_filters))
         with self.engine.connect() as conn:
             self.accounts._membership(conn, person_id, organisation_id)
             feed = Feed(conn, None, origin, keyed=self.accounts.keyed(organisation_id, conn))
@@ -496,6 +523,10 @@ class Watches:
                 "issuer_filter_since": coverage["issuer_filter_since"],
                 "issuer_notice": ISSUER_NOTICE if filters.issuer else None,
                 "withdrawal_notice": None if hears_withdrawals(filters.canonical()) else NO_WITHDRAWALS,
+                # The kinds of change the monitor would tell of, written out, and what that means.
+                "kinds": list(filters.type),
+                "kinds_notice": FIXED_KINDS,
+                "references_notice": REFERENCES_NOTICE if set(filters.type) & set(OPT_IN) else None,
             }
 
     def convert(self, person_id: str, organisation_id: str, search, origin: str) -> dict:
@@ -505,7 +536,7 @@ class Watches:
         raw, dropped = from_search(search)
         found = self.preview(person_id, organisation_id, raw, origin)
         return found | {
-            "filters": parse_filters(raw).canonical(),
+            "filters": listed(parse_filters(raw)).canonical(),
             "dropped": dropped,
             "matching": SEARCH_MATCHING,
             "starts": SEARCH_STARTS,

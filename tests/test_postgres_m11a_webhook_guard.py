@@ -14,7 +14,7 @@ from test_postgres_webhooks import world as world
 
 from accounts.store import AccountError
 from changes import worker
-from changes.watches import KEEPS_WITHDRAWALS, NO_WITHDRAWALS, WEBHOOK_PAUSED, Watches, parse_filters
+from changes.watches import KEEPS_WITHDRAWALS, KINDS, NO_WITHDRAWALS, WEBHOOK_PAUSED, Watches, parse_filters
 from changes.webhooks import PAUSED, WITHDRAWAL_REQUIRED, deliver
 
 pytestmark = pytest.mark.postgres
@@ -54,8 +54,9 @@ def test_a_monitor_with_a_webhook_cannot_drop_withdrawals_and_one_without_is_tol
     assert (refused.value.code, refused.value.message) == ("withdrawal_required", KEEPS_WITHDRAWALS)
     [kept] = watches.listing(owner, organisation)["watches"]
     assert kept["filters"]["type"] == ["metadata_corrected", "withdrawal"] and kept["notices"] == []
-    # No kinds listed lets every kind through, and other edits are as free as before.
-    assert watches.update(owner, organisation, monitor["id"], {"filters": NIGERIA})["filters"]["type"] == []
+    # No kinds listed means every kind there is now, written out; other edits are as free as before.
+    widened = watches.update(owner, organisation, monitor["id"], {"filters": NIGERIA})["filters"]["type"]
+    assert widened == list(KINDS) and "withdrawal" in widened and "reference_recorded" not in widened
     assert watches.update(owner, organisation, monitor["id"], {"name": "Renamed"})["name"] == "Renamed"
     # Detached, the monitor may leave withdrawals out; its preview says what that means.
     hooks.delete(owner, organisation, endpoint["id"])

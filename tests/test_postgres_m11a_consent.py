@@ -14,7 +14,7 @@ from test_postgres_watches import world as world
 
 from accounts.store import AccountError
 from changes import cards, worker
-from changes.watches import KEYWORD_LIMIT, SEARCH_MATCHING, SEARCH_STARTS, from_search
+from changes.watches import KEYWORD_LIMIT, KINDS, SEARCH_MATCHING, SEARCH_STARTS, from_search
 
 pytestmark = pytest.mark.postgres
 
@@ -38,9 +38,13 @@ def test_a_search_becomes_filters_and_what_a_monitor_cannot_keep_is_named_and_ke
     }
     found = watches.convert(owner, organisation, search, BASE)
     assert found["filters"] == {
-        "jurisdiction": ["ng"], "work": [], "type": [], "class": ["act"], "language": [],
+        "jurisdiction": ["ng"],
+        "work": [],
+        "type": list(KINDS),
+        "class": ["act"],
+        "language": [],
         "q": "Freedom Information",
-    }  # fmt: skip
+    }  # fmt: skip  (the kinds are written out: a kind added later is not added to it)
     assert found["dropped"] == [
         {"filter": "year", "label": "Year", "value": "2011"},
         {"filter": "access", "label": "Text", "value": "open"},

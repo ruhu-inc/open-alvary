@@ -137,7 +137,30 @@ def _corrected(event: dict) -> tuple[list, list]:
     return [{"label": "Fields corrected", "value": ", ".join(dict.fromkeys(fields))}], []
 
 
+# The whole of what a reference says. It is never a reading of how one record treats the other.
+REFERENCE_NOTE = "No assessment of judicial treatment."
+
+
+def _reference(event: dict) -> tuple[list, list]:
+    reference = event.get("reference")
+    by = (reference or {}).get("by") if isinstance(reference, dict) else None
+    # A citing record that is not public is not named, and nothing is said in its place.
+    if not isinstance(by, dict) or not by.get("title"):
+        return [], []
+    lines = [{"label": "Cited by", "value": by["title"], "work_id": by.get("id")}]
+    title = (event.get("work") or {}).get("title")
+    if title:
+        lines.append(
+            {"label": "Reviewed reference to", "value": title, "work_id": (event.get("work") or {}).get("id")}
+        )
+    if reference.get("review_state"):
+        state = str(reference["review_state"])
+        lines.append({"label": "Review", "value": REVIEW.get(state, _words(state))})
+    return lines, [REFERENCE_NOTE]
+
+
 KINDS = {
+    "reference_recorded": _reference,
     "text_version_published": _text_published,
     "legal_effect_recorded": _legal_effect,
     "metadata_corrected": _corrected,

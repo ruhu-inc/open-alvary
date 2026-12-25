@@ -73,6 +73,13 @@ def issuer_recorded() -> bool:
     return os.getenv("CHANGES_ISSUER_FILTER", "on").strip().lower() != "off"
 
 
+def references_recorded() -> bool:
+    """Whether a reviewed reference between two public records is announced (M11b-04). Turning it off
+    (CHANGES_REFERENCE_EVENTS=off) is the way back after it has been used: every row and consent stays,
+    nothing new is announced or corrected, and asking for the kind of change is refused."""
+    return os.getenv("CHANGES_REFERENCE_EVENTS", "on").strip().lower() != "off"
+
+
 # Public events say which version of their shape they are; new event types and fields may be added
 # within a version, and consumers ignore what they do not know (SUB-02).
 SCHEMA_VERSION = "change-event-1"
@@ -127,6 +134,13 @@ SUSPENSION_FIELDS = ("membership_id", "member_id", "body_id", "valid_from", "val
                      "evidence_url", "lifted_evidence_url")  # fmt: skip
 # The one-treatment events announced before (EDT-01, migration 0042) are closed: each is corrected once
 # as withdrawn (_treatments). An overruling was announced on the treated judgment too, under this key.
+# A reviewed reference (reference_recorded): one record cites another, as a reviewer confirmed in the
+# citing record's Details (a checked `cites` link) or in a judgment's paragraphs (corpus.citation). One
+# event on the record cited for each pair of records, however many places cite; never how the one treats
+# the other. The state and event key names both records.
+REFERENCE = "ref:"
+REFERENCE_SUMMARY = "A reviewed reference to this record was recorded. No assessment of judicial treatment."
+REFERENCE_WITHDRAWN = "A recorded reference to this record was withdrawn."
 TREATED = ":treated"  # after a treatment's ID, the state (and event) key of its event on the treated judgment
 
 
@@ -204,6 +218,7 @@ class _Recorder:
                 "membership_state",
                 "suspension_state",
                 "treatment_state",
+                "reference_state",
             )
         }
         for name in ("legal_event", "membership", "membership_suspension", "citation", "judicial_treatment"):
@@ -329,11 +344,15 @@ def publish(
     keeps_treatments = (
         conn.scalar(text("SELECT to_regclass(:t)"), {"t": rec.t["treatment_state"]}) is not None
     )
+    keeps_references = references_recorded() and (
+        conn.scalar(text("SELECT to_regclass(:t)"), {"t": rec.t["reference_state"]}) is not None
+    )
     state = (
         conn.execute(
             text(
                 "SELECT epoch, baselined"
                 + (", links_baselined" if keeps_links else "")
+                + (", references_baselined" if keeps_references else "")
                 + f" FROM {rec.t['feed_state']} FOR UPDATE"
             )
         )
@@ -391,6 +410,15 @@ def publish(
         if keeps_treatments
         else []
     )
+    if keeps_references:
+        # References public before they were first recorded are never news: that first comparison reads
+        # all of them and announces none, whatever this write concerns.
+        told = bool(state["baselined"] and state["references_baselined"])
+        _record_references(
+            rec,
+            _references(rec, scope if told else None, announce=told),
+            baseline=not state["references_baselined"],
+        )
     if not state["baselined"]:
         _record_rights(rec, revisions, 0)
         _record_links(rec, links, baseline=True)
@@ -1020,6 +1048,120 @@ def _record_treatments(rec: _Recorder, states: list[tuple]) -> None:
                 "e": event and event["event_id"],
                 "r": event and event["event_revision"],
             },
+        )
+
+
+def _references(rec: _Recorder, scope, *, announce: bool) -> list[tuple]:
+    """The reviewed references between two public works that concern these works (all when None),
+    compared with the last recorded state of each: a new one is a reference_recorded event on the work
+    cited, and one no longer public (every citation withdrawn or its link unchecked, retargeted, or a
+    work no longer public) a correction marked withdrawn, which a later return corrects again. A pair of
+    works is one reference however many places cite. Returns the state to record."""
+    amendments = tables["amendments"]
+    query = select(amendments.c.source_id, amendments.c.target_source_id, amendments.c.payload)
+    cited = (
+        f"SELECT DISTINCT citing_work, cited_work FROM {rec.t['citation']} WHERE review_state = 'reviewed'"
+    )
+    params: dict = {}
+    if scope is not None:
+        ids = sorted(scope)
+        query = query.where(or_(amendments.c.source_id.in_(ids), amendments.c.target_source_id.in_(ids)))
+        cited += " AND (citing_work = ANY(:ids) OR cited_work = ANY(:ids))"
+        params = {"ids": ids}
+    pairs = {
+        (r.source_id, r.target_source_id)
+        for r in rec.conn.execute(query)
+        if r.payload.get("kind") == "cites" and r.payload.get("verified")
+    }
+    if rec.conn.scalar(text("SELECT to_regclass(:t)"), {"t": rec.t["citation"]}) is not None:
+        pairs |= {(row[0], row[1]) for row in rec.conn.execute(text(cited), params)}
+    works = sorted({work for pair in pairs for work in pair})
+    visible = current(rec.conn, works) if works else {}
+    public = {
+        f"{REFERENCE}{by}:{affected}": {"affected": affected, "by": by}
+        for by, affected in pairs
+        if by != affected and by in visible and affected in visible
+    }
+    table = rec.t["reference_state"]
+    held_query = (
+        f"SELECT state_key, work_id, projection, projection_hash, event_id, event_revision FROM {table}"
+    )
+    if scope is not None:
+        held_query += " WHERE state_key = ANY(:keys) OR work_id = ANY(:ids) OR projection->>'by' = ANY(:ids)"
+        params = {"keys": sorted(public), "ids": sorted(scope)}
+    held = {row.state_key: row for row in rec.conn.execute(text(held_query), params)}
+    states, known = [], dict(visible)
+    for key, reference in sorted(public.items()):
+        reference_hash, was = digest(reference), held.get(key)
+        if was is not None and was.projection_hash == reference_hash:
+            continue
+        event = _reference_event(rec, known, key, reference, was) if announce else None
+        states.append((key, reference["affected"], reference, reference_hash, event))
+    for key in sorted(held.keys() - public.keys()):
+        was = held[key]
+        if was.projection.get("review_state") == "withdrawn":
+            continue  # announced as withdrawn already
+        reference = was.projection | {"review_state": "withdrawn"}
+        event = _reference_event(rec, known, key, reference, was) if announce else None
+        states.append((key, was.work_id, reference, digest(reference), event))
+    return states
+
+
+def _reference_event(rec: _Recorder, known: dict, key: str, reference: dict, was) -> dict:
+    """Plan the event on the work cited for a reference that is new, withdrawn or back: the next revision
+    of the event announced before, when there is one. The citing work is kept by its ID alone: its title
+    is read when the event is served, and only while both works are public (changes.feed)."""
+    withdrawn = reference.get("review_state") == "withdrawn"
+    return rec.add(
+        "reference_recorded",
+        key,
+        reference["affected"],
+        _as_public(rec, known, reference["affected"]),
+        summary=REFERENCE_WITHDRAWN if withdrawn else REFERENCE_SUMMARY,
+        extra={
+            "reference": {
+                "by": {"id": reference["by"]},
+                "assertion": "reviewed_citation",
+                **({"review_state": "withdrawn"} if withdrawn else {}),
+            }
+        },
+        corrects=(was.event_id, was.event_revision) if was is not None and was.event_id else None,
+    )
+
+
+def _record_references(rec: _Recorder, states: list[tuple], *, baseline: bool) -> None:
+    table = rec.t["reference_state"]
+    rows = [
+        {
+            "k": key,
+            "w": work,
+            "p": json.dumps(reference, ensure_ascii=False),
+            "h": reference_hash,
+            "e": event and event["event_id"],
+            "r": event and event["event_revision"],
+        }
+        for key, work, reference, reference_hash, event in states
+    ]
+    if rows:
+        rec.conn.execute(
+            text(
+                f"INSERT INTO {table} (state_key, work_id, projection, projection_hash, event_id, event_revision)"
+                " VALUES (:k, :w, CAST(:p AS jsonb), :h, :e, :r) ON CONFLICT (state_key) DO UPDATE SET"
+                " work_id = EXCLUDED.work_id, projection = EXCLUDED.projection,"
+                " projection_hash = EXCLUDED.projection_hash,"
+                f" event_id = coalesce(EXCLUDED.event_id, {table}.event_id),"
+                f" event_revision = coalesce(EXCLUDED.event_revision, {table}.event_revision),"
+                " updated_at = statement_timestamp()"
+            ),
+            rows,
+        )
+    if baseline:
+        # From which publication revision references are announced: nothing public before it ever was.
+        rec.conn.execute(
+            text(
+                f"UPDATE {rec.t['feed_state']} SET references_baselined = true, references_baseline_revision ="
+                f" (SELECT coalesce(max(publication_revision), 0) FROM {rec.t['change_event']})"
+            )
         )
 
 

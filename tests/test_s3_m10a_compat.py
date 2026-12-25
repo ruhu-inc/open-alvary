@@ -106,6 +106,10 @@ ADDED = {
     "GET /changes/recent query:issuer: new parameter": "accept `issuer`",
     "GET /changes/recent 200.events[].issuer: new field": "`issuer` object",
     "GET /changes/{event_id} 200.issuer: new field": "`issuer` object",
+    # M11b-04: a reviewed reference names the record that cites.
+    "GET /changes 200.events[].reference: new field": "`reference` object",
+    "GET /changes/recent 200.events[].reference: new field": "`reference` object",
+    "GET /changes/{event_id} 200.reference: new field": "`reference` object",
 }
 
 

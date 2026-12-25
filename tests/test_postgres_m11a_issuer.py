@@ -271,7 +271,10 @@ def test_a_monitor_follows_an_authority_and_its_preview_says_what_that_covers(wo
     summarise(store, CONSTITUTION, "After the monitor.")
     assert worker.match(accounts) == 1
     [item] = watches.inbox(owner, organisation, BASE)["items"]
-    assert item["event"]["work"]["id"] == CONSTITUTION and item["match_reasons"]["matched"] == ["issuer"]
+    assert item["event"]["work"]["id"] == CONSTITUTION and item["match_reasons"]["matched"] == [
+        "issuer",
+        "type",
+    ]
     for refused in ("ng-no-such-body", "not an id"):
         with pytest.raises(AccountError) as error:
             watches.create(owner, organisation, {"name": "x", "filters": {"issuer": [refused]}})

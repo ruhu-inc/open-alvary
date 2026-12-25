@@ -119,7 +119,7 @@ def test_a_watch_matches_only_later_changes_once_and_not_while_paused(world):
     assert worker.match(accounts) == 0  # nothing twice
     [item] = watches.inbox(owner, organisation, BASE)["items"]
     assert item["event"]["changed_fields"] == ["summary"] and item["watch"]["name"] == "Nigeria"
-    assert item["match_reasons"]["matched"] == ["jurisdiction"] and not item["read"]
+    assert item["match_reasons"]["matched"] == ["jurisdiction", "type"] and not item["read"]
     watches.mark_read(owner, organisation)
     assert watches.inbox(owner, organisation, BASE, unread=True)["items"] == []
     watches.update(owner, organisation, watch["id"], {"state": "paused"})

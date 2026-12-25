@@ -222,7 +222,7 @@
             "name": "type",
             "in": "query",
             "required": false,
-            "description": "Kinds of change: `catalogue_added`, `metadata_corrected`, `rights_changed`, `text_version_published`, `legal_effect_recorded`, `treatment_recorded`, `withdrawal`, `coverage_changed`, `membership_recorded`, `suspension_recorded`.",
+            "description": "Kinds of change: `catalogue_added`, `metadata_corrected`, `rights_changed`, `text_version_published`, `legal_effect_recorded`, `treatment_recorded`, `withdrawal`, `coverage_changed`, `membership_recorded`, `suspension_recorded`, `reference_recorded`. A read that names no kind leaves out `reference_recorded`: ask for it by name.",
             "schema": {
               "type": "array",
               "items": {
@@ -537,7 +537,7 @@
             "name": "type",
             "in": "query",
             "required": false,
-            "description": "Kinds of change: `catalogue_added`, `metadata_corrected`, `rights_changed`, `text_version_published`, `legal_effect_recorded`, `treatment_recorded`, `withdrawal`, `coverage_changed`, `membership_recorded`, `suspension_recorded`.",
+            "description": "Kinds of change: `catalogue_added`, `metadata_corrected`, `rights_changed`, `text_version_published`, `legal_effect_recorded`, `treatment_recorded`, `withdrawal`, `coverage_changed`, `membership_recorded`, `suspension_recorded`, `reference_recorded`. A read that names no kind leaves out `reference_recorded`: ask for it by name.",
             "schema": {
               "type": "array",
               "items": {
@@ -812,7 +812,7 @@
             "name": "type",
             "in": "query",
             "required": false,
-            "description": "Kinds of change: `catalogue_added`, `metadata_corrected`, `rights_changed`, `text_version_published`, `legal_effect_recorded`, `treatment_recorded`, `withdrawal`, `coverage_changed`, `membership_recorded`, `suspension_recorded`.",
+            "description": "Kinds of change: `catalogue_added`, `metadata_corrected`, `rights_changed`, `text_version_published`, `legal_effect_recorded`, `treatment_recorded`, `withdrawal`, `coverage_changed`, `membership_recorded`, `suspension_recorded`, `reference_recorded`. A read that names no kind leaves out `reference_recorded`: ask for it by name.",
             "schema": {
               "type": "array",
               "items": {
@@ -1087,7 +1087,7 @@
             "name": "type",
             "in": "query",
             "required": false,
-            "description": "Kinds of change: `catalogue_added`, `metadata_corrected`, `rights_changed`, `text_version_published`, `legal_effect_recorded`, `treatment_recorded`, `withdrawal`, `coverage_changed`, `membership_recorded`, `suspension_recorded`.",
+            "description": "Kinds of change: `catalogue_added`, `metadata_corrected`, `rights_changed`, `text_version_published`, `legal_effect_recorded`, `treatment_recorded`, `withdrawal`, `coverage_changed`, `membership_recorded`, `suspension_recorded`, `reference_recorded`. A read that names no kind leaves out `reference_recorded`: ask for it by name.",
             "schema": {
               "type": "array",
               "items": {
@@ -16196,7 +16196,7 @@
           },
           "event_type": {
             "type": "string",
-            "description": "What changed: `catalogue_added` (a record added: an old law newly catalogued, not a new law), `metadata_corrected` (its catalogue details corrected), `rights_changed` (a new revision of its rights record: its status, licence, attribution, conditions, expiry or any other field), `text_version_published`, `legal_effect_recorded` (a checked link with another public record that changes what law applies: a repeal, amendment, supersession, commencement, transposition, domestication or ratification; or a reviewed event on its provisions), `treatment_recorded` (closed: no new change of this type is made, and each earlier one is corrected once as withdrawn), `withdrawal` (a record or text), `coverage_changed` (a jurisdiction's coverage), `membership_recorded` (a reviewed membership of the African Union or a regional body recorded, ended or corrected) or `suspension_recorded` (a reviewed suspension of a member from participation in a body's activities recorded, lifted or corrected; it remains a member). More types may be added: ignore those you do not know; `/change-coverage` lists the ones recorded."
+            "description": "What changed: `catalogue_added` (a record added: an old law newly catalogued, not a new law), `metadata_corrected` (its catalogue details corrected), `rights_changed` (a new revision of its rights record: its status, licence, attribution, conditions, expiry or any other field), `text_version_published`, `legal_effect_recorded` (a checked link with another public record that changes what law applies: a repeal, amendment, supersession, commencement, transposition, domestication or ratification; or a reviewed event on its provisions), `treatment_recorded` (closed: no new change of this type is made, and each earlier one is corrected once as withdrawn), `withdrawal` (a record or text), `coverage_changed` (a jurisdiction's coverage), `membership_recorded` (a reviewed membership of the African Union or a regional body recorded, ended or corrected) or `suspension_recorded` (a reviewed suspension of a member from participation in a body's activities recorded, lifted or corrected; it remains a member). `reference_recorded` (a reviewer confirmed that another public record cites this one) is given only when `type` names it. More types may be added: ignore those you do not know; `/change-coverage` lists the ones recorded."
           },
           "feed_epoch": {
             "type": "string",
@@ -16383,6 +16383,13 @@
               "null"
             ],
             "description": "Closed: only on a `treatment_recorded` change made before treatments became findings on a citation, and on the correction that withdraws it. {id, kind, assertion, of or by, citing_locator, citing_pinpoint, cited_locator, cited_pinpoint, opinion, review_level, evidence_url}. `kind` is `follows`, `applies`, `distinguishes`, `doubts` or `overrules`; `assertion` is `direct_treatment`, a reviewer's reading of the treating paragraph, never an inferred risk. The treating judgment's change names the judgment treated in `of` {id, title, citation}; an overruling has a change on the overruled judgment too, naming the overruling one in `by`. `citing_pinpoint` is the treating paragraph and `cited_pinpoint` the part treated; `opinion` is the one the paragraph is in (`majority`, `concurrence`, `dissent`, `plurality`, `order` or `unknown`); `review_level` is `doctrinal`. The passage itself is on the record's history. A later correction has the same `event_id`; when the treatment was withdrawn, it says `review_state` `withdrawn`."
+          },
+          "reference": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "For `reference_recorded`: {by, assertion}. `by` {id, title, citation} is the public record that cites this one, as a reviewer confirmed in its details or in a judgment's paragraphs; `assertion` is `reviewed_citation`. One change for each pair of records, however many places cite. It says that one record refers to the other, never how it treats it. A later correction has the same `event_id`; when the reference no longer stands it says `review_state` `withdrawn`. Given only while both records are public."
           },
           "membership": {
             "type": [

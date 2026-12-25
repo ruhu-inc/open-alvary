@@ -100,7 +100,9 @@ def test_a_proposal_is_not_served_until_confirmed_then_both_ends_serve_the_citin
     assert publish(store, to_act(), dry_run=True)["citations_added"] == 1
     assert related(v1, ACT, kind="cited_by")["items"] == []  # a dry run writes nothing
     report = publish(store, to_act())
-    assert report["citations_added"] == 1 and report["announced"] == 0  # a citation is no treatment
+    # A citation is no treatment: what is announced is the reference alone, to those who ask for it.
+    assert report["citations_added"] == 1 and report["announced"] == 1
+    assert treatment_events(store) == []
 
     [cited_by] = related(v1, ACT, kind="cited_by")["items"]
     assert cited_by == {
@@ -261,7 +263,7 @@ def test_what_the_workbench_confirms_is_what_is_published(store, v1, world, prop
         assert approver.post(f"/api/documents/{CITING}/citations", json=body).status_code == 200
     exported = approver.get(f"/api/documents/{CITING}/citations/export").json()
     report = citations.publish(store.engine, citations.CitationFile.model_validate(exported))
-    assert report["citations_added"] == 2 and report["announced"] == 0
+    assert report["citations_added"] == 2 and report["announced"] == 2  # two references, no treatment
     [cited_by] = related(v1, ACT, kind="cited_by", locator="sec_2")["items"]
     assert cited_by["review"]["reviewed_by"] == "App" and cited_by["cited_pinpoint"] == "s. 2(1)"
     [by_judgment] = related(v1, CITED, kind="cited_by")["items"]

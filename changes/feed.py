@@ -34,6 +34,7 @@ from changes.record import (
     digest,
     issuer_recorded,
     namespace,
+    references_recorded,
     rights_summary,
 )
 from rights.lineage import restrictions
@@ -53,7 +54,11 @@ TYPES = (
     "membership_recorded",
     "suspension_recorded",
     "rights_changed",
+    "reference_recorded",
 )
+# Kinds of change told only to those who ask for them by name (M11b-04): a read, feed or monitor that
+# names no kinds leaves them out, and so does every monitor saved before they existed.
+OPT_IN = ("reference_recorded",)
 SUPPORTED = (
     "catalogue_added",
     "metadata_corrected",
@@ -68,7 +73,7 @@ SUPPORTED = (
 )
 # Events about a record shown only while it is public.
 NAMED_ONLY = ("catalogue_added", "metadata_corrected", "legal_effect_recorded", "treatment_recorded",
-              "rights_changed")  # fmt: skip
+              "rights_changed", "reference_recorded")  # fmt: skip
 # Events about a jurisdiction rather than a record: never subject to a record's visibility.
 PLACE_EVENTS = ("coverage_changed", "membership_recorded", "suspension_recorded")
 # Events about a member and a body, each in the payload's object of that name.
@@ -115,6 +120,8 @@ class Filters:
         for name in UNSUPPORTED + (() if stored or issuer_recorded() else ("issuer",)):
             if values.get(name):
                 raise FeedError(400, "unsupported_filter", f"Filtering by {name} is not available yet.")
+        if not stored and not references_recorded() and set(values.get("type") or ()) & set(OPT_IN):
+            raise FeedError(400, "unsupported_filter", "Reviewed references are not available yet.")
         found = {}
         for name in ("jurisdiction", "work", "type", "class", "language", "issuer"):
             given = tuple(dict.fromkeys(v.strip() for v in values.get(name, []) if v.strip()))
@@ -185,6 +192,9 @@ class Filters:
         if self.type:
             params["types"] = list(self.type)
             clauses.append("e.event_type = ANY(:types)")
+        else:
+            params["opt_in"] = list(OPT_IN)
+            clauses.append("e.event_type <> ALL(:opt_in)")
         if dims:
             params["disclosed"] = list(DISCLOSED_REASONS)
             clauses.append(
@@ -192,7 +202,7 @@ class Filters:
                 " AND coalesce(e.payload #>> '{withdrawal,reason_code}', '') <> 'merged')"
                 " OR coalesce(e.payload #>> '{withdrawal,reason_code}', '') <> ALL(:disclosed))))"
             )
-        return (" AND ".join(clauses) or "true"), params
+        return " AND ".join(clauses), params
 
     def keyword(self, event: dict) -> bool:
         # A notice that names nothing is never selected by what it no longer names.
@@ -212,7 +222,7 @@ class Filters:
 
     def matches(self, event: dict) -> list[str] | None:
         """The same test as sql() and keyword(), for one event: the dimensions it matched, or None."""
-        if self.type and event["event_type"] not in self.type:
+        if event["event_type"] not in self.type if self.type else event["event_type"] in OPT_IN:
             return None
         if _notice(event):
             return ["notice"]
@@ -584,7 +594,8 @@ class Feed:
 
     def told_of(self, work_ids) -> dict[str, dict[str, list[str]]]:
         """What the log still serves that concerns each of these records, its words and its links apart:
-        every event about it, and every event on another record that names it (legal_effect, treatment), as
+        every event about it, and every event on another record that names it (legal_effect, treatment,
+        reference), as
         project() serves them. A record whose details now withhold a name any of them still gives comes down
         in confidence (operations.publish.still_naming), and nothing announced before that is served again
         (project): that is how a name withheld after it was announced stops being told."""
@@ -592,7 +603,9 @@ class Feed:
         ids = sorted(set(work_ids))
         if not ids or self.conn.scalar(text("SELECT to_regclass(:t)"), {"t": self.t["change_event"]}) is None:
             return found
-        naming = [(kind, role) for kind in ("legal_effect", "treatment") for role in ("by", "of")]
+        naming = [
+            (kind, role) for kind in ("legal_effect", "treatment", "reference") for role in ("by", "of")
+        ]
         others = " OR ".join(f"e.payload #>> '{{{kind},{role},id}}' = ANY(:ids)" for kind, role in naming)
         rows = self.conn.execute(
             text(f"SELECT * FROM {self.t['change_event']} e WHERE e.work_id = ANY(:ids) OR {others}"),
@@ -665,6 +678,37 @@ class Feed:
         if kind == "text_version_published" and (not named or row["version_id"] not in work["versions"]):
             return None
         summary = payload.get("summary")
+        reference = None
+        if kind == "reference_recorded":
+            # Told only while the record cited, the record citing and the reference itself may all be
+            # told: both records public and neither withdrawn in confidence since, and this the last word
+            # recorded on the reference (one withdrawn since is told by its withdrawal alone). The citing
+            # record's name is read now and never kept with the event.
+            told = payload.get("reference") or {}
+            by_id = (told.get("by") or {}).get("id")
+            by = visible.work(by_id)
+            if (
+                by is None
+                or row["publication_revision"] <= visible.withheld(by_id)
+                or not visible.latest(row["event_id"], row["event_revision"])
+            ):
+                return None
+            reference = {
+                "by": {
+                    "id": by_id,
+                    "title": by["projection"].get("title"),
+                    "citation": by["projection"].get("citation"),
+                },
+                "assertion": "reviewed_citation",
+                **({"review_state": "withdrawn"} if told.get("review_state") == "withdrawn" else {}),
+            }
+            summary = (
+                f"The recorded reference to {work['projection'].get('title')} in"
+                f" {by['projection'].get('title')} was withdrawn."
+                if "review_state" in reference
+                else f"Reviewed reference to {work['projection'].get('title')} in"
+                f" {by['projection'].get('title')}. No assessment of judicial treatment."
+            )
         changed_fields, rights = payload.get("changed_fields", []), None
         if kind == "rights_changed":
             # Where a record's privacy review stands is told to no one. Events recorded before they stopped
@@ -775,6 +819,8 @@ class Feed:
             "legal_effect": legal_effect,
             # A reviewer's direct treatment of one judgment by another, never an inferred risk (EDT-02).
             "treatment": treatment,
+            # One record cites another, as a reviewer confirmed; told only to those who ask for this kind.
+            "reference": reference,
             "membership": membership,
             # Never a change of membership: a suspended member remains one.
             "suspension": suspension,
@@ -1037,6 +1083,7 @@ class _Visibility:
 
     def __init__(self, conn, rows=()):
         self.conn, self.works, self.names, self.authorities = conn, {}, {}, {}
+        self.revisions: dict = {}
         self._withdrawals: Withdrawals | None = None
         self.lineage = restrictions()
         self.cutoffs = {}
@@ -1048,6 +1095,19 @@ class _Visibility:
         if self._withdrawals is None:
             self._withdrawals = Withdrawals(self.conn)
         return self._withdrawals.told(row)
+
+    def latest(self, event_id, revision: int) -> bool:
+        """Whether this is the last revision recorded of an event."""
+        if event_id not in self.revisions:
+            self.revisions[event_id] = self.conn.scalar(
+                text(
+                    "SELECT max(event_revision) FROM "
+                    + namespace(self.conn).qualified(self.conn, "changes", "change_event")
+                    + " WHERE event_id = :e"
+                ),
+                {"e": event_id},
+            )
+        return self.revisions[event_id] == revision
 
     def withheld(self, work_id: str) -> int:
         """The publication revision of a record's last confidential withdrawal; 0 when it has none."""
@@ -1192,10 +1252,15 @@ class _Visibility:
 def _said(shown: dict) -> tuple[list[str], list[str]]:
     """What a served event says that could name someone: its summary, the titles and citations it gives,
     its own record's and any other's; and the links it gives."""
-    others = [shown[kind] or {} for kind in ("legal_effect", "treatment")]
+    others = [shown.get(kind) or {} for kind in ("legal_effect", "treatment", "reference")]
     records = [shown["work"] or {}, *(other.get(role) or {} for other in others for role in ("by", "of"))]
     words = [shown["summary"], *(record.get(key) for record in records for key in ("title", "citation"))]
-    links = [*shown["sources"], *(other.get("evidence_url") for other in others)]
+    # A reference names the citing record by its ID too, which is part of that record's address.
+    links = [
+        *shown["sources"],
+        *(other.get("evidence_url") for other in others),
+        ((shown.get("reference") or {}).get("by") or {}).get("id"),
+    ]
     return [w for w in words if w], [link for link in links if link]
 
 

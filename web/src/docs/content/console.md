@@ -166,7 +166,9 @@ A monitor watches for changes to the records you care about: laws added, catalog
 
 ![The New monitor form: name, countries, kinds of change, keyword, email and Create monitor](/guide/monitor-new.webp)
 
-Leave countries empty to follow every country, or kinds empty to follow every kind, but choose at least one country, record, kind or keyword: a monitor with none is refused.
+Leave countries empty to follow every country, or kinds empty to follow every kind in that list, but choose at least one country, record, kind or keyword: a monitor with none is refused. A monitor keeps the kinds it was saved with: a kind Open Alvary adds later is not added to it, and you edit the monitor to add one.
+
+**Reviewed references** is a choice of its own under the kinds, and is off unless you tick it. With it, the monitor also tells you when a reviewer confirms that another public record cites a matching record. It says that one record refers to another, never how a court treated it. These arrive in the Inbox and in the monitor's email; the preview says so before you save.
 
 A monitor tells you about changes after it starts. To check your choices first, **Preview recent changes** shows what it would have matched recently.
 
