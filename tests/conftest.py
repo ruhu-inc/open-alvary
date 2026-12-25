@@ -22,6 +22,13 @@ def no_real_mail_or_operator_secrets(monkeypatch):
     monkeypatch.delenv("RESEND_API_KEY", raising=False)
 
 
+@pytest.fixture(autouse=True)
+def a_short_wait_for_the_publishing_turn(monkeypatch):
+    """A test that leaves a publishing run going fails at its next start within seconds, not after the
+    half hour a real start waits for the turn (operations.publish.RUN_WAIT_SECONDS)."""
+    monkeypatch.setenv("PUBLISH_RUN_WAIT_SECONDS", "20")
+
+
 @pytest.fixture
 def catalogue():
     return Corpus.model_validate_json(Path("ingestion/catalogue/ng.json").read_text())

@@ -62,6 +62,7 @@ import json
 import logging
 import os
 import re
+import time
 import unicodedata
 import uuid
 from collections import Counter
@@ -156,6 +157,18 @@ AUTHORITY_KIND = {
 
 class Refused(RuntimeError):
     pass
+
+
+class RunInProgress(Refused):
+    """Another publishing run holds the turn (PublicationLog.start): one run at a time."""
+
+
+# One publishing run at a time, on any instance (owner, 25 December 2026; D5-1): a session lock in the
+# review database, held on a connection of its own for the run's length. A run that dies drops its
+# connection, and the lock with it. How long a start waits for the turn, in seconds.
+RUN_LOCK = "hashtextextended('open-alvary:publishing-run', 0)"
+RUN_WAIT_SECONDS = 1800
+RUN_POLL_SECONDS = 5
 
 
 # Audited one-to-one mapping from a workbench work ID to a pre-existing seeded public Source.id
@@ -2374,19 +2387,67 @@ class PublicationLog:
 
     def __init__(self, engine):
         self.engine = engine
+        self._turn = None  # the connection that holds the run lock, while this log's run is going
+
+    def take_turn(self, wait: float | None = None) -> bool:
+        """Hold the one turn publishing runs take, waiting up to ``wait`` seconds for a run that has it
+        (PUBLISH_RUN_WAIT_SECONDS, else RUN_WAIT_SECONDS). True when newly taken; RunInProgress when the
+        wait ends first: nothing was started, and a run asked for stays asked for. Only PostgreSQL has
+        the lock; any other database is one process's own."""
+        if self.engine.dialect.name != "postgresql" or self._turn is not None:
+            return False
+        if wait is None:
+            wait = float(os.environ.get("PUBLISH_RUN_WAIT_SECONDS", RUN_WAIT_SECONDS))
+        # A connection of its own, outside the pool: closing it ends the session, and the lock with it.
+        held = self.engine.connect().execution_options(isolation_level="AUTOCOMMIT")
+        held.detach()
+        try:
+            until = time.monotonic() + wait
+            while not held.scalar(sql_text(f"SELECT pg_try_advisory_lock({RUN_LOCK})")):
+                if time.monotonic() >= until:
+                    raise RunInProgress(
+                        "A publishing run is in progress: nothing was started. A run asked for from the"
+                        " workbench stays asked for and is taken up by the next run."
+                    )
+                time.sleep(min(RUN_POLL_SECONDS, max(0.05, until - time.monotonic())))
+        except BaseException:
+            held.close()
+            raise
+        self._turn = held
+        return True
+
+    def release(self) -> None:
+        """Give the turn back. Safe to call when it is not held."""
+        held, self._turn = self._turn, None
+        if held is None:
+            return
+        try:
+            held.scalar(sql_text(f"SELECT pg_advisory_unlock({RUN_LOCK})"))
+        except Exception:  # noqa: BLE001 - a lost connection has already dropped the lock
+            logger.warning("The publishing turn's connection was lost before it was given back")
+        finally:
+            held.close()
 
     def start(self) -> tuple[int, str, str | None]:
         """Takes up the runs asked for from the workbench (the oldest is this run; those asked for
-        since are covered by it), else starts a scheduled one: (run, trigger, who asked)."""
+        since are covered by it), else starts a scheduled one: (run, trigger, who asked). It first takes
+        the turn (take_turn), so only one run is going at a time."""
+        taken = self.take_turn()
+        try:
+            return self._start(taken)
+        except BaseException:
+            self.release()
+            raise
+
+    def _start(self, taken: bool) -> tuple[int, str, str | None]:
         now = datetime.now(UTC)
         with self.engine.begin() as db:
-            # A run still "running" past the job's time limit was stopped and never wrote its end: record it.
-            db.execute(
-                update(publication_run)
-                .where(publication_run.c.status == "running")
-                .where(publication_run.c.started_at < now - PUBLISH_TIME_LIMIT)
-                .values(status="failed", finished_at=now, error=STOPPED_RUN)
-            )
+            # A run still "running" past the job's time limit was stopped and never wrote its end: record
+            # it. So is any run still "running" when the turn was free: its process died and dropped it.
+            stopped = update(publication_run).where(publication_run.c.status == "running")
+            if not taken:
+                stopped = stopped.where(publication_run.c.started_at < now - PUBLISH_TIME_LIMIT)
+            db.execute(stopped.values(status="failed", finished_at=now, error=STOPPED_RUN))
             # Requested runs another start is taking up are skipped, not waited for; each update holds only
             # while the run is still requested, so a run another start took up, or that has ended since, is
             # never written over (AG-M7S5-01).
@@ -2448,6 +2509,7 @@ class PublicationLog:
             logger.warning(
                 "Run %s was already recorded as ended; its %s end is not written over it", run, status
             )
+        self.release()
         return bool(done)
 
     def statuses(self) -> dict[str, dict]:
@@ -3593,11 +3655,15 @@ def run(review, library, review_store, public_store, log: "PublicationLog", **op
     locks (api.store.Conflict) is recorded as failed and started again from fresh evidence, once (AR20);
     after a failed run the next is a full one."""
     try:
+        try:
+            return _run_once(review, library, review_store, public_store, log, **options)
+        except Conflict as conflict:
+            if not getattr(conflict, "bounded_run", False) or options.get("dry_run"):
+                raise
         return _run_once(review, library, review_store, public_store, log, **options)
-    except Conflict as conflict:
-        if not getattr(conflict, "bounded_run", False) or options.get("dry_run"):
-            raise
-    return _run_once(review, library, review_store, public_store, log, **options)
+    finally:
+        if hasattr(log, "release"):
+            log.release()  # however the run ended
 
 
 def _run_once(

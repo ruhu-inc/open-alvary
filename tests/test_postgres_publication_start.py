@@ -41,26 +41,84 @@ def statuses(log):
         return dict(db.execute(select(publication_run.c.id, publication_run.c.status)).all())
 
 
-def test_two_starts_at_once_take_up_a_requested_run_once(log):
-    store = review.Store(log.engine)
-    for _ in range(10):
-        asked = store.request_publication("boss@example.org")
-        barrier, started = threading.Barrier(2), []
+def running(log):
+    return sum(1 for status in statuses(log).values() if status == "running")
 
-        def start(barrier=barrier, started=started):
+
+def test_two_starts_at_once_take_up_a_requested_run_once_and_run_one_after_the_other(log):
+    """One publishing run at a time (owner, 25 December 2026; D5-1): the second start waits for the first
+    run to end, then starts its own. The requested run is still taken up once."""
+    store = review.Store(log.engine)
+    for _ in range(5):
+        asked = store.request_publication("boss@example.org")
+        barrier, started, together = threading.Barrier(2), [], []
+
+        def start(barrier=barrier, started=started, together=together):
+            mine = publish.PublicationLog(log.engine)  # each run is a process of its own
             barrier.wait(5)
-            started.append(log.start())
+            run, trigger, _ = mine.start()
+            together.append(running(log))
+            started.append((run, trigger))
+            assert mine.finish(run, "succeeded", {"scope": {"bounded": False}, "inputs": "a" * 64})
 
         threads = [threading.Thread(target=start) for _ in range(2)]
         for t in threads:
             t.start()
         for t in threads:
-            t.join(15)
-        assert sorted(trigger for _, trigger, _ in started) == ["manual", "schedule"], started
-        assert [run for run, trigger, _ in started if trigger == "manual"] == [asked]
-        for run, _, _ in started:
-            assert log.finish(run, "succeeded", {"scope": {"bounded": False}, "inputs": "a" * 64})
+            t.join(30)
+        assert sorted(trigger for _, trigger in started) == ["manual", "schedule"], started
+        assert [run for run, trigger in started if trigger == "manual"] == [asked]
+        assert together == [1, 1]  # never two going at once
         assert set(statuses(log).values()) == {"succeeded"}
+
+
+def test_a_start_that_cannot_wait_is_told_a_run_is_in_progress_and_changes_nothing(log, monkeypatch):
+    store = review.Store(log.engine)
+    first, _, _ = log.start()
+    asked = store.request_publication("boss@example.org")
+    monkeypatch.setenv("PUBLISH_RUN_WAIT_SECONDS", "0")
+    other = publish.PublicationLog(log.engine)
+    with pytest.raises(publish.RunInProgress, match="in progress"):
+        other.start()
+    assert statuses(log) == {first: "running", asked: "requested"}
+    # The first run ends: the run asked for meanwhile is taken up by the next start.
+    assert log.finish(first, "succeeded", {})
+    run, trigger, _ = other.start()
+    assert (run, trigger) == (asked, "manual")
+    assert other.finish(run, "succeeded", {})
+
+
+def test_a_run_whose_process_died_gives_up_the_turn_and_is_recorded_as_stopped(log):
+    dead = publish.PublicationLog(log.engine)
+    lost, _, _ = dead.start()
+    dead._turn.close()  # the process is gone: its connection, and the turn with it
+    dead._turn = None
+    run, trigger, _ = log.start()  # at once: nothing waits three hours for a run that cannot end
+    assert trigger == "schedule" and statuses(log) == {lost: "failed", run: "running"}
+    with log.engine.connect() as db:
+        assert (
+            db.scalar(select(publication_run.c.error).where(publication_run.c.id == lost))
+            == review.STOPPED_RUN
+        )
+    # Its late end, if its process were only cut off, is never written over the stop.
+    assert not dead.finish(lost, "succeeded", {})
+    assert log.finish(run, "succeeded", {})
+
+
+def test_a_run_gives_the_turn_back_however_it_ends(log, monkeypatch):
+    monkeypatch.setenv("PUBLISH_RUN_WAIT_SECONDS", "0")
+    other = publish.PublicationLog(log.engine)
+    for status in ("succeeded", "failed"):
+        run, _, _ = log.start()
+        assert log.finish(run, status, {}, None if status == "succeeded" else "It failed.")
+        again, _, _ = other.start()
+        assert other.finish(again, "succeeded", {})
+    # publish.run gives it back even when the run never reached its end.
+    run, _, _ = log.start()
+    log.release()
+    again, _, _ = other.start()
+    assert statuses(log)[run] == "failed"  # stopped: the turn was free while it was still "running"
+    assert other.finish(again, "succeeded", {})
 
 
 def test_a_start_skips_a_run_another_start_is_taking_up_and_never_writes_over_its_end(log):
