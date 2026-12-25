@@ -49,15 +49,24 @@ def match(accounts: Accounts, now: datetime | None = None) -> int:
         feed = Feed(conn, None)
         epoch = feed.state()["epoch"]
         checkpoint = conn.execute(text(f"SELECT * FROM {checkpoint_table}")).mappings().first()
-        if checkpoint is None:  # the first run starts now
+        if checkpoint is None:
+            # The first run starts where the oldest active monitor does, and now where there is none: a
+            # monitor made before the matcher first ran misses nothing recorded since (AG-WHOLE-10).
+            oldest = conn.scalar(
+                text(f"SELECT min(start_revision) FROM {accounts._t(conn, 'watch')} WHERE state = 'active'")
+            )
             conn.execute(
                 text(
                     f"INSERT INTO {checkpoint_table} (epoch, publication_revision, event_id, event_revision,"
-                    " completed_through_at) VALUES (:e, :r, :id, 2147483647, :began)"
+                    " completed_through_at) VALUES (:e, :r, :id, 2147483647, NULL)"
                 ),
-                {"e": epoch, "r": feed.high(), "id": "ffffffff-ffff-ffff-ffff-ffffffffffff", "began": began},
+                {
+                    "e": epoch,
+                    "r": feed.high() if oldest is None else min(oldest, feed.high()),
+                    "id": "ffffffff-ffff-ffff-ffff-ffffffffffff",
+                },
             )
-            return 0
+            checkpoint = conn.execute(text(f"SELECT * FROM {checkpoint_table}")).mappings().one()
         if checkpoint["epoch"] != epoch:
             raise EpochChanged("The change feed was reset: run `python -m changes.worker confirm-epoch`")
         position = (checkpoint["publication_revision"], checkpoint["event_id"], checkpoint["event_revision"])
@@ -107,17 +116,30 @@ def match(accounts: Accounts, now: datetime | None = None) -> int:
             visible.prepare_series(rows)  # each change's routes, once for the batch
             for row in rows:
                 event = dict(row)
-                if watches and feed.project(event, visible) is not None:
+                shown = feed.project(event, visible) if watches else None
+                if shown is not None:
                     event["series_routes"] = visible.series_of(event)["any"]
                     held = paused(event["publication_revision"])
                     for watch in watches:
+                        parsed = watch["parsed"]
                         if event["publication_revision"] <= watch["start_revision"]:
                             continue
-                        if held and watch["parsed"].collection:
+                        # A notice that goes to everyone goes to a monitor of a series too, pause or not:
+                        # its reader may hold a copy of what was withdrawn (W08).
+                        if held and parsed.collection and not series.notice(event):
                             continue
-                        reasons = watch["parsed"].matches(event)
+                        # The keyword is asked of the change as it is served, never of what it hides (W06).
+                        reasons = parsed.matches(event, shown)
                         if reasons is None:
                             continue
+                        # What the match rested on, kept with it and asked again before it is told (W07).
+                        kept = {"matched": reasons, "matcher_revision": watch["matcher_revision"]}
+                        if "collection" in reasons:
+                            kept["collection"] = sorted(
+                                set(parsed.series_real or parsed.collection) & set(event["series_routes"])
+                            )
+                        if "q" in reasons:
+                            kept["q"] = parsed.q
                         webhooks.enqueue(conn, accounts, watch["id"], event, endpoints, consents)
                         matched += conn.execute(
                             text(
@@ -130,9 +152,7 @@ def match(accounts: Accounts, now: datetime | None = None) -> int:
                                 "w": watch["id"],
                                 "e": event["event_id"],
                                 "v": event["event_revision"],
-                                "r": json.dumps(
-                                    {"matched": reasons, "matcher_revision": watch["matcher_revision"]}
-                                ),
+                                "r": json.dumps(kept),
                             },
                         ).rowcount
                 position = (row["publication_revision"], row["event_id"], row["event_revision"])

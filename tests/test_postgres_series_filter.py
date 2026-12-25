@@ -378,15 +378,19 @@ def test_with_the_filter_off_series_monitors_pause_and_nothing_is_sent_for_that_
     assert by_name["Nigeria"]["notices"] == []
     # Recording went on: the routes are there, and are read again once the filter is on.
     monkeypatch.delenv("CHANGES_COLLECTION_FILTER")
-    edit(store, summary(work, "Corrected before the matcher saw the filter on again."))
-    assert worker.match(accounts) == 1  # still inside the period: the place monitor alone
-    edit(store, summary(work, "Corrected after it is on."))
-    assert worker.match(accounts) == 2
+    # The first write that finds the filter on again ends the period, before the matcher's next pass:
+    # what is written from then on is matched (W08).
+    edit(store, summary(work, "Corrected once the filter is on again."))
     [closed] = [w for w in rows(store, "series_window") if w["kind"] == "filter_off"]
     assert closed["to_revision"] is not None
+    assert worker.match(accounts) == 2
+    edit(store, summary(work, "Corrected after it is on."))
+    assert worker.match(accounts) == 2
     matched = [i for i in inbox(watches, owner, organisation)
                if "Gazette" in [i["watch"]["name"], *(a["name"] for a in i["also"])]]  # fmt: skip
-    assert [i["event"]["summary"] for i in matched] == [feed(client, collection=GAZETTE)[-1]["summary"]]
+    assert sorted(i["event"]["summary"] for i in matched) == sorted(
+        e["summary"] for e in feed(client, collection=GAZETTE)[-2:]
+    )
     assert len(feed(client, collection=GAZETTE)) == 4  # the missed time is readable through the feed
     gazette = next(w for w in watches.listing(owner, organisation)["watches"] if w["name"] == "Gazette")
     assert any("was paused from" in n for n in gazette["notices"])
@@ -489,3 +493,205 @@ def test_the_list_to_choose_from_carries_the_fixed_words_only_when_a_series_is_o
     assert offered["series_notice"] is None
     run(store, export(appearance(1, works[0]), series=register()))
     assert watches.packs(owner, organisation)["series_notice"].startswith(WORDS.split(" {since}")[0])
+
+
+def of(items, name):
+    """The inbox items a monitor matched, alone or with others."""
+    return [i for i in items if name in [i["watch"]["name"], *(a["name"] for a in i["also"])]]
+
+
+def test_the_switch_is_noted_by_the_first_write_and_a_notice_passes_a_pause(followed, monkeypatch):
+    """W08: the period the filter is off begins at the first write that finds it off, not at the
+    matcher's next pass; and a withdrawal that names nothing reaches a series monitor all the same."""
+    store, client, accounts, watches, works = followed
+    owner, organisation = person(accounts, "amina")
+    work, other = works[0], works[1]
+    run(store, export(appearance(1, work), series=register()))
+    watches.create(owner, organisation, {"name": "Gazette", "filters": {"collection": [GAZETTE]}})
+    edit(store, summary(work, "Written while the filter is on, not yet matched."))
+    monkeypatch.setenv("CHANGES_COLLECTION_FILTER", "off")
+    edit(store, summary(work, "Written while the filter is off."))
+    [window] = [w for w in rows(store, "series_window") if w["kind"] == "filter_off"]
+    assert window["to_revision"] is None
+    # A whole record is withdrawn while the filter is off: everyone is told to revalidate.
+    edit(
+        store, lambda c: setattr(next(r for r in c.rights if r.source_id == other), "metadata_public", False)
+    )
+    assert worker.match(accounts) == 2  # what was written before the switch, and the notice
+    got = of(inbox(watches, owner, organisation), "Gazette")
+    assert sorted(i["event"]["event_type"] for i in got) == ["metadata_corrected", "withdrawal"]
+    # What was written while it was off is not among them, and is not sent later.
+    monkeypatch.delenv("CHANGES_COLLECTION_FILTER")
+    assert worker.match(accounts) == 0
+    assert len(of(inbox(watches, owner, organisation), "Gazette")) == 2
+
+
+def test_a_keyword_selects_nothing_by_a_field_the_change_no_longer_shows(followed):
+    """W06: a correction that changed a title and the publications, later told without the publications."""
+    store, client, accounts, watches, works = followed
+    owner, organisation = person(accounts, "amina")
+    work = works[0]
+    run(store, export(series=register()))
+    watch = watches.create(owner, organisation, {"name": "Word", "filters": {"q": "publications"}})
+
+    def retitle(corpus):
+        next(s for s in corpus.sources if s.id == work).title = "Made-up Harbour Dues Act"
+
+    edit(store, retitle, hook=step(export(appearance(1, work), series=register())).copy)
+    [told] = feed(client, q="publications")
+    assert told["changed_fields"] == ["publications", "title"] and "publications" in told["summary"]
+    assert worker.match(accounts) == 1
+    [item] = inbox(watches, owner, organisation)
+    assert "q" in item["match_reasons"]["matched"]
+    assert set(item["match_reasons"]) == {"matched", "matcher_revision"}  # the words are kept, not served
+    with store.engine.connect() as conn:
+        row = dict(
+            conn.execute(
+                text("SELECT * FROM " + series.tables(conn)["change_event"] + " WHERE event_id = CAST(:e AS uuid)"),
+                {"e": told["event_id"]},
+            ).mappings().one()
+        )  # fmt: skip
+    # The publication is withdrawn in confidence: the correction is told of the title alone.
+    run(store, export(series=register(), confidential=[(1, work)]))
+    [shown] = [e for e in feed(client, q="harbour") if e["event_id"] == told["event_id"]]
+    assert shown["changed_fields"] == ["title"] and "publications" not in shown["summary"]
+    # No search for the hidden field finds it, in the feed, the inbox or a send.
+    assert told["event_id"] not in [e["event_id"] for e in feed(client, q="publications")]
+    assert inbox(watches, owner, organisation) == []
+    with store.engine.connect() as conn:
+        assert webhooks._standing(conn, accounts, row, [watch["id"]], shown) == []
+    # A monitor on a word it still shows is told as before.
+    assert told["event_id"] in [e["event_id"] for e in feed(client, q="harbour dues")]
+
+
+def test_a_match_by_series_is_judged_by_what_it_matched_not_by_the_monitor_today(followed):
+    """W07: the monitor stops following the series; what the series alone brought it is still denied."""
+    store, client, accounts, watches, works = followed
+    owner, organisation = person(accounts, "amina")
+    work = works[0]
+    what = export(appearance(1, work), series=register())
+    run(store, what)
+    watch = watches.create(owner, organisation, {"name": "Gazette", "filters": {"collection": [GAZETTE]}})
+    edit(store, summary(work, "Told to the gazette's followers."))
+    assert worker.match(accounts) == 1
+    [item] = inbox(watches, owner, organisation)
+    assert "collection" in item["match_reasons"]["matched"]
+    assert set(item["match_reasons"]) == {"matched", "matcher_revision"}
+    [kept] = rows(store, "inbox_item", "accounts")
+    assert kept["match_reasons"]["collection"] == [GAZETTE]
+    # The monitor now follows the place only; then the record's link to the series is denied.
+    listed = watches.listing(owner, organisation)["watches"][0]
+    watches.update(
+        owner,
+        organisation,
+        watch["id"],
+        {"filters": {"jurisdiction": ["ng"]}, "revision": listed["revision"]},
+    )
+    assert len(inbox(watches, owner, organisation)) == 1
+    run(store, what, held={work: "names_withheld"})
+    assert inbox(watches, owner, organisation) == []
+    with store.engine.connect() as conn:
+        row = dict(
+            conn.execute(
+                text("SELECT * FROM " + series.tables(conn)["change_event"] + " WHERE event_id = CAST(:e AS uuid)"),
+                {"e": item["event"]["event_id"]},
+            ).mappings().one()
+        )  # fmt: skip
+        assert webhooks._standing(conn, accounts, row, [watch["id"]]) == []
+
+
+def test_a_legal_effect_on_a_record_in_a_series_is_routed_to_it(followed):
+    """W14, AG-WHOLE-02: what the recorder adds after the records are compared (here a checked
+    amendment, on a record the write did not concern) is routed like any other change."""
+    from datetime import date
+
+    from schema.models import Amendment
+
+    store, client, accounts, watches, _ = followed
+    owner, organisation = person(accounts, "amina")
+    amended, amending = "ng-constitution-1999", "ng-foi-act-2011"
+    run(store, export(appearance(1, amended), series=register()))
+    watches.create(owner, organisation, {"name": "Gazette", "filters": {"collection": [GAZETTE]}})
+    link = Amendment(
+        id=f"link-{amending}-amends-{amended}", source_id=amending, target_source_id=amended, kind="amends",
+        effective_date=date(2011, 5, 28), evidence_url="https://example.org/synthetic-amendment", verified=True,
+    )  # fmt: skip
+    edit(store, lambda c: c.amendments.append(link))
+    effect = next(e for e in feed(client) if e["event_type"] == "legal_effect_recorded")
+    assert effect["work"]["id"] == amended
+    assert effect["event_id"] in [e["event_id"] for e in feed(client, collection=GAZETTE)]
+    assert [c["id"] for c in effect["collections"]] == [GAZETTE]
+    assert worker.match(accounts) == 1
+    [item] = inbox(watches, owner, organisation)
+    assert item["event"]["event_id"] == effect["event_id"]
+
+
+def test_the_matchers_first_pass_starts_where_the_oldest_monitor_does(world, monkeypatch):
+    """AG-WHOLE-10: a monitor made before the matcher first ran misses nothing recorded since."""
+    for name in ("CHANGES_COLLECTION_RECORDING", "CHANGES_COLLECTION_FILTER"):
+        monkeypatch.delenv(name, raising=False)
+    store, accounts, watches = world
+    owner, organisation = person(accounts, "amina")
+    work = next(s.id for s in store.load().sources if s.jurisdiction_id == "ng")
+    watches.create(owner, organisation, {"name": "Nigeria", "filters": {"jurisdiction": ["ng"]}})
+    edit(store, summary(work, "Corrected before the matcher ever ran."))
+    assert worker.match(accounts) == 1
+    assert [i["event"]["work"]["id"] for i in inbox(watches, owner, organisation)] == [work]
+    assert worker.match(accounts) == 0
+
+
+def test_the_first_write_with_recording_on_is_inside_the_declared_start(world, monkeypatch):
+    """W11: a real change in the very write that starts recording (or ends a gap) is not routed, and
+    the start (or the gap's end) is at that write's own position, so nothing unrouted is outside it."""
+    monkeypatch.setenv("CHANGES_COLLECTION_RECORDING", "off")
+    store, _, _ = world
+    work = next(s.id for s in store.load().sources if s.jurisdiction_id == "ng")
+    run(store, export(appearance(1, work), series=register()))
+
+    def last():
+        return rows(store, "change_event", order="publication_revision")[-1]["publication_revision"]
+
+    monkeypatch.setenv("CHANGES_COLLECTION_RECORDING", "on")
+    edit(store, summary(work, "The write that starts recording."))
+    [start] = rows(store, "series_window")
+    assert (start["kind"], start["from_revision"]) == ("start", last())
+    assert rows(store, "change_event_series") == []
+    edit(store, summary(work, "Routed: after the start."))
+    assert len(rows(store, "change_event_series")) == 1
+    # A gap: opened at the position reached, closed at the position of the write that ends it.
+    monkeypatch.setenv("CHANGES_COLLECTION_RECORDING", "off")
+    before = last()
+    edit(store, summary(work, "Written in the gap."))
+    monkeypatch.setenv("CHANGES_COLLECTION_RECORDING", "on")
+    edit(store, summary(work, "The write that ends the gap."))
+    [gap] = [w for w in rows(store, "series_window") if w["kind"] == "recording_gap"]
+    assert (gap["from_revision"], gap["to_revision"]) == (before, last())
+    assert len(rows(store, "change_event_series")) == 1
+    edit(store, summary(work, "Routed again."))
+    assert len(rows(store, "change_event_series")) == 2
+
+
+def test_the_badge_and_the_page_count_only_what_the_inbox_shows(followed):
+    """W09: an item of a record since held back is not counted as unread, and a page of one item is
+    the newest item that may be told, not an empty page behind a hidden one."""
+    store, client, accounts, watches, works = followed
+    owner, organisation = person(accounts, "amina")
+    held, kept = works[0], works[1]
+    what = export(appearance(1, held), appearance(2, kept), series=register())
+    run(store, what)
+    watches.create(owner, organisation, {"name": "Gazette", "filters": {"collection": [GAZETTE]}})
+    edit(store, summary(kept, "Told of the record that stays."))
+    assert worker.match(accounts) == 1
+    edit(store, summary(held, "The newest item, of a record held back later."))
+    assert worker.match(accounts) == 1
+    [listed] = watches.listing(owner, organisation)["watches"]
+    assert listed["unread"] == 2
+    run(store, what, held={held: "names_withheld"})
+    [listed] = watches.listing(owner, organisation)["watches"]
+    assert listed["unread"] == 1
+    [item] = watches.inbox(owner, organisation, "https://open.example.org", limit=1)["items"]
+    assert item["event"]["work"]["id"] == kept
+    [unread] = watches.inbox(owner, organisation, "https://open.example.org", unread=True, limit=1)["items"]
+    assert unread["id"] == item["id"]
+    watches.mark_read(owner, organisation)
+    assert watches.listing(owner, organisation)["watches"][0]["unread"] == 0

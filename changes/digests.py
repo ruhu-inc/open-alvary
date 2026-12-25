@@ -35,7 +35,7 @@ from accounts import mail
 from accounts.ids import new_id
 from accounts.store import Accounts
 from changes import series
-from changes.feed import Feed, _Visibility
+from changes.feed import Feed, _Visibility, keyword_stands
 from changes.watches import Watches
 
 log = logging.getLogger("open_alvary.changes.digests")
@@ -105,7 +105,7 @@ def prepare(accounts: Accounts, watches: Watches, conn, base: str, row) -> Prepa
     rows = conn.execute(
         text(
             f"SELECT w.id AS watch_id, w.name AS watch_name, w.organisation_id AS watch_organisation,"
-            " w.filters AS watch_filters, e.*"
+            " w.filters AS watch_filters, i.match_reasons, e.*"
             f" FROM {accounts._t(conn, 'inbox_item')} i"
             f" JOIN {accounts._t(conn, 'watch')} w ON w.id = i.watch_id"
             f" JOIN {accounts._t(conn, 'watch_member')} m ON m.watch_id = w.id AND m.person_id = :p"
@@ -123,20 +123,26 @@ def prepare(accounts: Accounts, watches: Watches, conn, base: str, row) -> Prepa
     groups: dict[str, tuple] = {}
     event_ids = []
     listed: dict[tuple, dict] = {}
+    projected: dict[tuple, dict | None] = {}
     for found in rows:
         # What a monitor matched by a series is listed only while that route may still be told.
-        if not series.stands(conn, found, found["watch_filters"]):
+        if not series.stands(conn, found, found["watch_filters"], found["match_reasons"]):
             continue
         organisation = found["watch_organisation"]
         if organisation not in keyed_organisations:
             keyed_organisations[organisation] = accounts.keyed(organisation, conn)
+        once = (keyed_organisations[organisation], found["event_id"], found["event_revision"])
+        if once not in projected:
+            projected[once] = feeds[keyed_organisations[organisation]].project(dict(found), visible)
+        event = projected[once]
+        # A match by keyword is listed only while the change still shows the words it matched.
+        if event is None or not keyword_stands(event, found["match_reasons"]):
+            continue
         # A change that several of the person's monitors matched is listed once, under the first, which
         # names the others: a pack's monitors often match the same change.
-        once = (keyed_organisations[organisation], found["event_id"], found["event_revision"])
         if once in listed:
             listed[once].setdefault("also_matched", []).append(found["watch_name"])
             continue
-        event = feeds[keyed_organisations[organisation]].project(dict(found), visible)
         if event is not None:
             listed[once] = event
             groups.setdefault(found["watch_id"], (found["watch_id"], found["watch_name"], []))[2].append(

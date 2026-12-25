@@ -223,24 +223,35 @@ class Filters:
             )
         return " AND ".join(clauses), params
 
+    def _words(self, *said) -> bool:
+        haystack = " ".join(str(s or "") for s in said).casefold()
+        return all(re.search(r"\b" + re.escape(word) + r"\b", haystack) for word in self.q.casefold().split())
+
     def keyword(self, event: dict) -> bool:
+        """The keyword test on a change as recorded. A change that is served is asked as served
+        (``selects``): what it no longer shows selects nothing."""
         # A notice that names nothing is never selected by what it no longer names.
         if not self.q or _notice(event):
             return True
-        haystack = " ".join(
-            str(event["payload"].get(k) or "") for k in ("title", "citation", "summary")
-        ).casefold()
-        return all(re.search(r"\b" + re.escape(word) + r"\b", haystack) for word in self.q.casefold().split())
+        return self._words(*(event["payload"].get(k) for k in ("title", "citation", "summary")))
 
     def selects(self, row: dict, shown: dict) -> bool:
-        """keyword() for an event as served: a withdrawal that shows no title of its record (unnamed, or
-        named by its IDs only) is never selected by words it no longer shows."""
-        if self.q and shown["event_type"] == "withdrawal" and not (shown["work"] or {}).get("title"):
+        """The keyword test on an event as served, and on nothing else: its record's title and citation
+        and its summary as this reader is given them. A word of a field the change no longer shows (a
+        correction told without its publications) selects nothing, so no reader learns of the field by
+        searching for it (W06). A withdrawal that shows no title of its record (unnamed, or named by its
+        IDs only) is never selected by words it no longer shows."""
+        if not self.q:
             return True
-        return self.keyword(row)
+        work = shown["work"] or {}
+        if shown["event_type"] == "withdrawal" and not work.get("title"):
+            return True
+        return self._words(work.get("title"), work.get("citation"), shown.get("summary"))
 
-    def matches(self, event: dict) -> list[str] | None:
-        """The same test as sql() and keyword(), for one event: the dimensions it matched, or None."""
+    def matches(self, event: dict, shown: dict | None = None, *, keyword: bool = True) -> list[str] | None:
+        """The same test as sql() and keyword(), for one event: the dimensions it matched, or None.
+        ``shown``: the event as served, which the keyword is then asked of (``selects``).
+        ``keyword=False`` leaves the keyword to a later ``selects``."""
         if event["event_type"] not in self.type if self.type else event["event_type"] in OPT_IN:
             return None
         if _notice(event):
@@ -270,13 +281,23 @@ class Filters:
             if not set(self.series_real or self.collection) & set(event.get("series_routes") or ()):
                 return None
             matched.append("collection")
-        if self.q:
-            if not self.keyword(event):
+        if self.q and keyword:
+            if not (self.keyword(event) if shown is None else self.selects(event, shown)):
                 return None
             matched.append("q")
         if self.type:
             matched.append("type")
         return matched
+
+
+def keyword_stands(shown: dict, reasons: dict | None) -> bool:
+    """Whether a match by keyword may still be told: only while the words it matched are among those the
+    change shows now. Asked again at each inbox read, digest and webhook send, of the words the monitor
+    had when it matched (W06, W07)."""
+    reasons = reasons or {}
+    if "q" not in (reasons.get("matched") or ()) or not reasons.get("q"):
+        return True
+    return Filters(q=reasons["q"]).selects({}, shown)
 
 
 def _notice(event: dict) -> bool:
@@ -446,7 +467,8 @@ class Feed:
         for row in series.page(self.conn, list(filters.series_ids), position, high, SCAN_BUDGET):
             row.pop("series_notice")
             row["series_routes"] = filters.series_real if row.pop("series_honoured") else ()
-            row["selected"] = filters.matches(row) is not None
+            # The keyword is asked of the change as served, once it is projected (_scanned).
+            row["selected"] = filters.matches(row, keyword=False) is not None
             rows.append(row)
         return rows
 

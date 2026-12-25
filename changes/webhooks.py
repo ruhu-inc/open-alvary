@@ -42,7 +42,7 @@ from accounts import mail
 from accounts.ids import new_id, valid
 from accounts.store import AccountError, Accounts
 from changes import series
-from changes.feed import OPT_IN, Feed, _Visibility
+from changes.feed import OPT_IN, Feed, _Visibility, keyword_stands
 from changes.watches import hears_withdrawals, plan_limits
 
 log = logging.getLogger("open_alvary.webhooks")
@@ -1001,10 +1001,11 @@ def _surviving(conn, accounts: Accounts, row: dict) -> list[str]:
     )
 
 
-def _standing(conn, accounts: Accounts, event, watch_ids: list[str]) -> list[str]:
-    """The monitors of a delivery whose match may still be told: all of them, but one that follows a
-    series whose route for this change is no longer honoured (changes.series.stands). Asked again at
-    each send."""
+def _standing(conn, accounts: Accounts, event, watch_ids: list[str], shown: dict | None = None) -> list[str]:
+    """The monitors of a delivery whose match may still be told: all of them, but one that matched by a
+    series whose route for this change is no longer honoured (changes.series.stands), or by words the
+    change no longer shows (changes.feed.keyword_stands). Each match is judged by what it was recorded
+    with, not by the monitor's filters today (W07). Asked again at each send."""
     if not watch_ids:
         return []
     filters = dict(
@@ -1013,7 +1014,21 @@ def _standing(conn, accounts: Accounts, event, watch_ids: list[str]) -> list[str
             {"w": list(watch_ids)},
         ).all()
     )
-    return [w for w in watch_ids if series.stands(conn, event, filters.get(w))]
+    reasons = dict(
+        conn.execute(
+            text(
+                f"SELECT watch_id, match_reasons FROM {accounts._t(conn, 'inbox_item')}"
+                " WHERE watch_id = ANY(:w) AND event_id = :e AND event_revision = :v"
+            ),
+            {"w": list(watch_ids), "e": event["event_id"], "v": event["event_revision"]},
+        ).all()
+    )
+    return [
+        w
+        for w in watch_ids
+        if series.stands(conn, event, filters.get(w), reasons.get(w))
+        and (shown is None or keyword_stands(shown, reasons.get(w)))
+    ]
 
 
 def enqueue(
@@ -1237,7 +1252,7 @@ def _attempt(accounts, hooks, mailer, base, delivery_id, now) -> str:
         reference = bool(source) and source["event_type"] in OPT_IN
         watch_ids = _surviving(conn, accounts, row) if reference else row["watch_ids"]
         if event is not None:
-            watch_ids = _standing(conn, accounts, source, watch_ids)
+            watch_ids = _standing(conn, accounts, source, watch_ids, event)
     if event is None or not watch_ids:
         # No longer public (SUB-06 reauthorisation), or no monitor's consent still covers it: nothing is sent.
         _finish(accounts, delivery_id, "withheld", None, None, now)
@@ -1275,7 +1290,7 @@ def _attempt(accounts, hooks, mailer, base, delivery_id, now) -> str:
                 # A consent ended since the body was made: none left, nothing is sent; some left, the
                 # next attempt sends to those alone.
                 return "deferred" if still else "withheld"
-            if (standing := _standing(conn, accounts, current_source, watch_ids)) != watch_ids:
+            if (standing := _standing(conn, accounts, current_source, watch_ids, current_event)) != watch_ids:
                 # A record held back, or a publication withdrawn in confidence, since the body was made.
                 return "deferred" if standing else "withheld"
             if (

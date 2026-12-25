@@ -105,6 +105,21 @@ def test_a_route_is_written_with_its_change_and_never_afterwards_or_edited(pg_en
         with pytest.raises(DBAPIError, match="route_late"), conn.begin_nested():
             route(conn, earlier, "ng-official-gazette", 10, occurrence=None)
         route(conn, second, "ng-official-gazette", 11, occurrence=3)
+    # Nor does the newest change, once the transaction that wrote it is over: a reader may have read
+    # that position already (W12). The same holds for what a route rests on.
+    with pg_engine.begin() as conn:
+        with pytest.raises(DBAPIError, match="route_late"), conn.begin_nested():
+            route(conn, second, "ng-law-reports", 11, occurrence=None)
+        with pytest.raises(DBAPIError, match="route_late"), conn.begin_nested():
+            conn.execute(
+                text(
+                    f"INSERT INTO {t(conn, 'change_event_series_support')} (event_id, event_revision, series_id,"
+                    f" occurrence_id, occurrence_revision) VALUES (:e, 1, 'ng-official-gazette', {OCC.format(n=77)}, 1)"
+                ),
+                {"e": second},
+            )
+    with pg_engine.begin() as conn:
+        routes = t(conn, "change_event_series")
         for statement in (
             f"UPDATE {routes} SET role = 'left'",
             f"DELETE FROM {routes}",
@@ -309,17 +324,44 @@ def test_reading_by_series_gives_each_change_once_with_the_notices_and_says_what
                 (r["publication_revision"], str(r["event_id"])) for r in rows if r["event_id"] == e
             ),
         )
-        assert len(rows) == len(told) == 7 and other not in told and unrouted not in told
+        # A route that may no longer be told is not a position of the page at all: how many there are
+        # is not to be read off where a page ends (W09).
+        assert len(rows) == len(told) == 5 and other not in told and unrouted not in told
         assert told[both] == (False, True) and told[moved] == (False, True)
         assert told[notice] == (True, False)
-        assert told[held] == (False, False), "a record held back now"
+        assert held not in told, "a record held back now"
         assert told[two] == (False, True), "one of two appearances still stands"
-        assert told[one] == (False, False), "its only appearance was withdrawn in confidence"
+        assert one not in told, "its only appearance was withdrawn in confidence"
         assert told[after] == (False, True), "a denial reaches only up to its revision"
         # Up to a frozen revision, and from a position on.
         assert {r["event_id"] for r in read_all(conn, [gazette], 12)} == {both, notice, moved}
         assert [r["event_id"] for r in series.page(conn, [reports], (10, both, 1), 100, 10)] == [notice]
         assert [r["event_id"] for r in read_all(conn, ["ng-no-such-series"], 100)] == [notice]
+
+
+@pytest.mark.parametrize("hidden", [0, 1, 19])
+def test_a_page_by_series_is_the_same_however_many_routes_may_no_longer_be_told(pg_engine, hidden):
+    """W09: the routes of a record held back are left out before the page is cut. With none, one or
+    many of them between two changes that are told, the pages and where they end are the same."""
+    migrate(pg_engine)
+    with pg_engine.begin() as conn:
+        first = event(conn, 20, "ng-work-1")
+        route(conn, first, "ng-official-gazette", 20, occurrence=1)
+        for n in range(hidden):
+            untold = event(conn, 21 + n, "ng-work-2")
+            route(conn, untold, "ng-official-gazette", 21 + n, occurrence=2)
+        last = event(conn, 40, "ng-work-1")
+        route(conn, last, "ng-official-gazette", 40, occurrence=1)
+        conn.execute(
+            text(
+                f"INSERT INTO {t(conn, 'series_hold')} (work_id, reason, since_revision)"
+                " VALUES ('ng-work-2', 'privacy_hold', 1)"
+            )
+        )
+        page = series.page(conn, ["ng-official-gazette"], START, 100, 2)
+        assert [(r["publication_revision"], r["series_honoured"]) for r in page] == [(20, True), (40, True)]
+        assert series.page(conn, ["ng-official-gazette"], (40, last, 1), 100, 2) == []
+        assert [r["event_id"] for r in series.page(conn, ["ng-official-gazette"], START, 100, 1)] == [first]
 
 
 def plan_of(conn, wanted, position=START, high=10**12):
@@ -346,6 +388,7 @@ def test_reading_by_series_walks_its_index_at_scale_and_loses_or_repeats_nothing
         # Made-up rows, each change at a revision of its own, so the guard for real writes is set aside
         # for the load and put back.
         conn.execute(text(f"ALTER TABLE {routes} DISABLE TRIGGER change_event_series_with_change"))
+        conn.execute(text(f"ALTER TABLE {support} DISABLE TRIGGER change_event_series_support_with_change"))
         conn.execute(
             text(
                 f"INSERT INTO {events} (event_id, event_revision, event_type, logical_event_key,"
@@ -377,6 +420,7 @@ def test_reading_by_series_walks_its_index_at_scale_and_loses_or_repeats_nothing
             )
         )
         conn.execute(text(f"ALTER TABLE {routes} ENABLE TRIGGER change_event_series_with_change"))
+        conn.execute(text(f"ALTER TABLE {support} ENABLE TRIGGER change_event_series_support_with_change"))
         conn.execute(
             text(
                 f"INSERT INTO {t(conn, 'series_denial')} (work_id, through_revision, reason)"
@@ -430,8 +474,7 @@ def test_reading_by_series_walks_its_index_at_scale_and_loses_or_repeats_nothing
             expected = conn.execute(
                 text(
                     f"SELECT {series.POSITION} FROM {events} e WHERE e.publication_revision <= :h AND"
-                    f" (({series.NOTICE}) OR EXISTS (SELECT 1 FROM {routes} r WHERE r.event_id = e.event_id"
-                    " AND r.series_id = ANY(:series)))"
+                    f" (({series.NOTICE}) OR {series.honoured(series.tables(conn))})"
                     f" ORDER BY {series.POSITION}"
                 ),
                 {"h": high, "series": wanted, "disclosed": list(DISCLOSED_REASONS)},

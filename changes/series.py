@@ -72,10 +72,16 @@ def page_sql(t: dict[str, str]) -> str:
     two of the series is one position before the page is cut. The page is complete to its last position:
     a series or the notices with more than a page to give has given a page of positions up to there."""
     after = f"({POSITION}) > (:r, CAST(:e AS uuid), :v) AND publication_revision <= :h"
+    of_route = ", ".join(f"r.{column.strip()}" for column in POSITION.split(","))
     return (
+        # A route that may no longer be told is left out before the page is cut, so that how many there
+        # are changes neither where a page ends nor whether another is offered (W09).
         f"WITH routed AS (SELECT DISTINCT {POSITION} FROM unnest(CAST(:series AS text[])) wanted(series_id)"
-        f" CROSS JOIN LATERAL (SELECT {POSITION} FROM {t['change_event_series']} r"
-        f" WHERE r.series_id = wanted.series_id AND {after} ORDER BY {POSITION} LIMIT :budget) one),"
+        f" CROSS JOIN LATERAL (SELECT {of_route} FROM {t['change_event_series']} r"
+        f" JOIN {t['change_event']} e ON e.event_id = r.event_id AND e.event_revision = r.event_revision"
+        f" WHERE r.series_id = wanted.series_id AND ({of_route}) > (:r, CAST(:e AS uuid), :v)"
+        f" AND r.publication_revision <= :h AND {honoured(t, 'r.series_id')}"
+        f" ORDER BY {of_route} LIMIT :budget) one),"
         f" notices AS (SELECT {POSITION} FROM {t['change_event']} e WHERE {after} AND {NOTICE}"
         f" ORDER BY {POSITION} LIMIT :budget),"
         f" page AS (SELECT {POSITION} FROM routed UNION SELECT {POSITION} FROM notices"
@@ -233,14 +239,23 @@ def told(conn, events) -> dict[tuple, dict]:
     return found
 
 
-def stands(conn, event: dict, filters: dict) -> bool:
-    """Whether what a monitor with these saved filters matched may still be told to it: always, unless
-    it follows a series, and then only while the change's route to one of them is honoured. A notice
-    that goes to everyone has no route and always stands. Asked again at each inbox read, digest and
-    webhook send."""
-    followed = (filters or {}).get("collection") or ()
-    if not followed or notice(event):
+def stands(conn, event: dict, filters: dict, reasons: dict | None = None) -> bool:
+    """Whether what a monitor matched may still be told to it: always, unless it matched by a series,
+    and then only while the change's route to one of those series is honoured. A notice that goes to
+    everyone has no route and always stands. Asked again at each inbox read, digest and webhook send.
+
+    ``reasons``: what the match was recorded with (the inbox item's match_reasons): the dimensions it
+    matched and the series followed then. The match is judged by those, not by the monitor's filters
+    today: a monitor that has since stopped following the series is still told nothing that the series
+    alone brought it (W07). Without them, the monitor's filters as saved are asked."""
+    if notice(event):
         return True
+    matched = (reasons or {}).get("matched")
+    if matched is not None and "collection" not in matched:
+        return True
+    followed = (reasons or {}).get("collection") or (filters or {}).get("collection") or ()
+    if not followed:
+        return matched is None  # matched by a series that nothing names any more: not told
     wanted = {real for real, _ in families(conn, followed).values()}
     return bool(told(conn, [event])[(event["event_id"], event["event_revision"])]["any"] & wanted)
 
@@ -418,6 +433,10 @@ def plan(rec, scope: set[str], now: dict, previous: dict) -> dict | None:
         )
     )
     reached = conn.scalar(text(f"SELECT coalesce(max(publication_revision), 0) FROM {t['change_event']}"))
+    # The filter switched off or on again is noted by the first write that finds it so, at the position
+    # the log had reached, and not only by the matcher's next pass: what is written after the switch is
+    # on the right side of it (W08).
+    note_serving(conn, reached)
     if not recording():
         if start is not None and gap is None:
             # The emergency stop: from here, changes are not routed, and that is said (change-coverage).
@@ -429,28 +448,12 @@ def plan(rec, scope: set[str], now: dict, previous: dict) -> dict | None:
                 {"r": reached},
             )
         return None
-    if start is None:
-        # The first write with recording on: the start, written once and never moved, even when there is
-        # nothing yet to record.
-        conn.execute(
-            text(
-                f"INSERT INTO {t['series_window']} (kind, from_revision, from_at) VALUES"
-                " ('start', :r, statement_timestamp())"
-            ),
-            {"r": reached},
-        )
-        _baseline(conn, t, reached, at_start=True)
-        return None
-    if gap is not None:
-        conn.execute(
-            text(
-                f"UPDATE {t['series_window']} SET to_revision = :r, to_at = statement_timestamp()"
-                " WHERE window_id = :g"
-            ),
-            {"r": reached, "g": gap},
-        )
-        _baseline(conn, t, reached, at_start=False)
-        return None
+    if start is None or gap is not None:
+        # The first write with recording on, or the first after a gap: nothing of this write is routed,
+        # and the start or the gap's end is put at this write's own position (``write``), so that every
+        # change left unrouted is inside what is declared (W11).
+        return {"t": t, "routes": [], "saves": {}, "reached": reached, "seen": None,
+                "boundary": "start" if start is None else gap}  # fmt: skip
 
     works = sorted(scope)
     held = set(
@@ -574,7 +577,41 @@ def plan(rec, scope: set[str], now: dict, previous: dict) -> dict | None:
                 stays = {f["series_id"] for f in current.values()}
                 routes += _routes(event, {o: f for o, f in left.items() if f["series_id"] not in stays}, "left",
                                   caused=set(left))  # fmt: skip
-    return {"t": t, "routes": routes, "saves": saves, "reached": reached}
+    # What the recorder adds after this (links, provisions, memberships, findings, references) is
+    # routed by ``write``, from here on in its list.
+    return {"t": t, "routes": routes, "saves": saves, "reached": reached, "seen": len(rec.events),
+            "boundary": None}  # fmt: skip
+
+
+def _later(rec, planned: dict) -> list[dict]:
+    """The routes of the changes the recorder added after ``plan``: a link, a provision's change, a
+    membership, a finding or a reviewed reference, each on a record that may be outside the write's own
+    (W14, AG-WHOLE-02). Each goes to the series its record is in now. Nothing is routed for a record
+    that is held, not public, or being withdrawn for a reason that is not told."""
+    late = [e for e in rec.events[planned["seen"] :] if e.get("work_id")]
+    if not late:
+        return []
+    conn, t = rec.conn, planned["t"]
+    sets = dict(planned["saves"])
+    need = sorted({e["work_id"] for e in late} - set(sets))
+    if need:
+        held = set(
+            conn.scalars(text(f"SELECT work_id FROM {t['series_hold']} WHERE work_id = ANY(:w)"), {"w": need})
+        )
+        public = set(
+            conn.scalars(
+                text(f"SELECT work_id FROM {t['published_state']} WHERE work_id = ANY(:w) AND visible"),
+                {"w": need},
+            )
+        )
+        found = _sets(conn, t, need)
+        for work in need:
+            if work in public and work not in held and work not in rec.hushed:
+                sets[work] = found.get(work, {})
+    routes = []
+    for event in late:
+        routes += _routes(event, sets.get(event["work_id"], {}), "current", caused=set())
+    return routes
 
 
 def _routes(event: dict, publications: dict, role: str, *, caused: set, causes=None) -> list[dict]:
@@ -611,7 +648,28 @@ def write(rec, planned: dict | None, revision: int | None) -> None:
     if planned is None:
         return
     conn, t = rec.conn, planned["t"]
-    for route in planned["routes"] if revision is not None else ():
+    if planned["boundary"] is not None:
+        at = revision or planned["reached"]
+        if planned["boundary"] == "start":
+            conn.execute(
+                text(
+                    f"INSERT INTO {t['series_window']} (kind, from_revision, from_at) VALUES"
+                    " ('start', :r, statement_timestamp())"
+                ),
+                {"r": at},
+            )
+        else:
+            conn.execute(
+                text(
+                    f"UPDATE {t['series_window']} SET to_revision = greatest(:r, from_revision),"
+                    " to_at = statement_timestamp() WHERE window_id = :g"
+                ),
+                {"r": at, "g": planned["boundary"]},
+            )
+        _baseline(conn, t, at, at_start=planned["boundary"] == "start")
+        return
+    routes = [*planned["routes"], *_later(rec, planned)] if revision is not None else []
+    for route in routes:
         key = {
             "e": route["event"]["event_id"],
             "v": route["event"]["event_revision"],

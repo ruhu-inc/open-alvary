@@ -21,7 +21,7 @@ from accounts.ids import new_id, valid
 from accounts.store import AccountError, Accounts
 from changes import cards, series
 from changes.cards import with_card
-from changes.feed import OPT_IN, TYPES, Feed, FeedError, Filters, _Visibility
+from changes.feed import OPT_IN, TYPES, Feed, FeedError, Filters, _Visibility, keyword_stands
 from changes.record import issuer_recorded
 
 # Pinned matching rules; a change needs a visible new revision (SUB-03). A monitor saved under
@@ -212,6 +212,11 @@ def token_hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+# The inbox is read in batches of this many items, and at most this many in one read: an item that may no
+# longer be told is passed over, so a read looks past them for what it was asked for.
+INBOX_BATCH, INBOX_SCAN = 200, 5000
+
+
 class Watches:
     def __init__(self, accounts: Accounts):
         self.accounts, self.engine = accounts, accounts.engine
@@ -226,15 +231,16 @@ class Watches:
             rows = conn.execute(
                 text(
                     f"SELECT w.*, m.email AS my_email, (w.owner_person_id = :p) AS mine,"
-                    f" (SELECT count(*) FROM {self._t(conn, 'inbox_item')} i WHERE i.watch_id = w.id AND NOT EXISTS"
-                    f" (SELECT 1 FROM {self._t(conn, 'inbox_read')} r WHERE r.inbox_item_id = i.id AND r.person_id = :p))"
-                    f" AS unread FROM {self._t(conn, 'watch')} w LEFT JOIN {self._t(conn, 'watch_member')} m"
+                    f" 0 AS unread FROM {self._t(conn, 'watch')} w LEFT JOIN {self._t(conn, 'watch_member')} m"
                     " ON m.watch_id = w.id AND m.person_id = :p WHERE w.organisation_id = :o"
                     " AND (w.owner_person_id = :p OR w.visibility = 'organisation') ORDER BY w.created_at"
                 ),
                 {"p": person_id, "o": organisation_id},
             ).mappings()
             watches = [self._view(dict(r)) for r in rows]
+            unread = self._unread(conn, person_id, organisation_id)
+            for watch in watches:
+                watch["unread"] = unread.get(watch["id"], 0)
             followed = {a for w in watches for a in w["filters"].get("issuer") or ()}
             public = self._feed(conn).issuers(followed) if followed else {}
             held = set(
@@ -774,61 +780,108 @@ class Watches:
             "keyword_limit": KEYWORD_LIMIT,
         }
 
+    def _told(self, conn, person_id, organisation_id, origin, *, watch_id=None, unread=False):
+        """The person's inbox items that may be told now, newest first, each with its event as served:
+        (row, event). An item whose change is no longer public, whose series route is no longer honoured
+        or whose keyword the change no longer shows is passed over, however many of them there are: the
+        log is read in batches until the caller has what it asked for (W09)."""
+        params = {"p": person_id, "o": organisation_id}
+        where = ""
+        if watch_id:
+            where += " AND w.id = :w"
+            params["w"] = watch_id
+        if unread:
+            where += " AND r.inbox_item_id IS NULL"
+        events = self.accounts.namespace.qualified(conn, "changes", "change_event")
+        # A keyed organisation's inbox is told of withdrawals what a keyed caller is.
+        keyed = self.accounts.keyed(organisation_id, conn)
+        feed, visible, projected = Feed(conn, None, origin, keyed=keyed), _Visibility(conn), {}
+        after, scanned = None, 0
+        while scanned < INBOX_SCAN:
+            rows = (
+                conn.execute(
+                    text(
+                        f"SELECT i.id AS item_id, i.matched_at, i.match_reasons, w.id AS watch_id, w.name AS watch_name,"
+                        " w.filters AS watch_filters,"
+                        f" r.read_at, e.* FROM {self._t(conn, 'inbox_item')} i"
+                        f" JOIN {self._t(conn, 'watch')} w ON w.id = i.watch_id"
+                        f" JOIN {events} e ON e.event_id = i.event_id AND e.event_revision = i.event_revision"
+                        f" LEFT JOIN {self._t(conn, 'inbox_read')} r ON r.inbox_item_id = i.id AND r.person_id = :p"
+                        " WHERE w.organisation_id = :o AND (w.owner_person_id = :p OR w.visibility = 'organisation')"
+                        f"{where}"
+                        + ("" if after is None else " AND (i.matched_at, i.id) < (:at, :after)")
+                        + " ORDER BY i.matched_at DESC, i.id DESC LIMIT :batch"
+                    ),
+                    params
+                    | {"batch": INBOX_BATCH}
+                    | ({} if after is None else {"at": after[0], "after": after[1]}),
+                )
+                .mappings()
+                .all()
+            )
+            for row in rows:
+                # What a monitor matched by a series is shown only while that route may still be told.
+                if not series.stands(conn, row, row["watch_filters"], row["match_reasons"]):
+                    continue
+                key = (row["event_id"], row["event_revision"])
+                if key not in projected:
+                    projected[key] = feed.project(dict(row), visible)
+                event = projected[key]
+                # No longer public: gone from the inbox too. What it matched by keyword, only while the
+                # change still shows the words it matched.
+                if event is None or not keyword_stands(event, row["match_reasons"]):
+                    continue
+                yield row, event
+            scanned += len(rows)
+            if len(rows) < INBOX_BATCH:
+                return
+            after = (rows[-1]["matched_at"], rows[-1]["item_id"])
+
+    def _unread(self, conn, person_id, organisation_id) -> dict[str, int]:
+        """Each monitor's unread items that may be told now: the badge counts what the inbox would show,
+        never an item of a record since held back (W09)."""
+        counted: dict[str, int] = {}
+        for row, _ in self._told(conn, person_id, organisation_id, "", unread=True):
+            counted[row["watch_id"]] = counted.get(row["watch_id"], 0) + 1
+        return counted
+
     def inbox(self, person_id, organisation_id, origin, *, watch_id=None, unread=False, limit=50) -> dict:
         with self.engine.connect() as conn:
             self.accounts._membership(conn, person_id, organisation_id)
-            params = {"p": person_id, "o": organisation_id, "limit": limit}
-            where = ""
             if watch_id:
                 self._watch(conn, person_id, organisation_id, watch_id)
-                where += " AND w.id = :w"
-                params["w"] = watch_id
-            if unread:
-                where += " AND r.inbox_item_id IS NULL"
-            events = self.accounts.namespace.qualified(conn, "changes", "change_event")
-            rows = conn.execute(
-                text(
-                    f"SELECT i.id AS item_id, i.matched_at, i.match_reasons, w.id AS watch_id, w.name AS watch_name,"
-                    " w.filters AS watch_filters,"
-                    f" r.read_at, e.* FROM {self._t(conn, 'inbox_item')} i"
-                    f" JOIN {self._t(conn, 'watch')} w ON w.id = i.watch_id"
-                    f" JOIN {events} e ON e.event_id = i.event_id AND e.event_revision = i.event_revision"
-                    f" LEFT JOIN {self._t(conn, 'inbox_read')} r ON r.inbox_item_id = i.id AND r.person_id = :p"
-                    " WHERE w.organisation_id = :o AND (w.owner_person_id = :p OR w.visibility = 'organisation')"
-                    f"{where} ORDER BY i.matched_at DESC, i.id DESC LIMIT :limit"
-                ),
-                params,
-            ).mappings()
-            # A keyed organisation's inbox is told of withdrawals what a keyed caller is.
-            keyed = self.accounts.keyed(organisation_id, conn)
-            feed, visible = Feed(conn, None, origin, keyed=keyed), _Visibility(conn)
+            feed = Feed(conn, None, origin, keyed=self.accounts.keyed(organisation_id, conn))
             items, shown = [], {}
-            for row in rows:
-                # What a monitor matched by a series is shown only while that route may still be told.
-                if not series.stands(conn, row, row["watch_filters"]):
-                    continue
+            for row, event in self._told(
+                conn, person_id, organisation_id, origin, watch_id=watch_id, unread=unread
+            ):
                 # A change that several monitors matched is one item, under the one that matched it
                 # last, naming the others (`also`); it is read once every copy of it is.
-                first = shown.get((row["event_id"], row["event_revision"]))
+                key = (row["event_id"], row["event_revision"])
+                first = shown.get(key)
                 if first is not None:
                     first["also"].append({"id": row["watch_id"], "name": row["watch_name"]})
                     first["read"] = first["read"] and row["read_at"] is not None
                     continue
-                event = feed.project(dict(row), visible)
-                if event is None:
-                    continue  # no longer public: gone from the inbox too
+                if len(items) == limit:
+                    break
                 items.append(
                     {
                         "id": row["item_id"],
                         "watch": {"id": row["watch_id"], "name": row["watch_name"]},
                         "also": [],
                         "matched_at": row["matched_at"],
-                        "match_reasons": row["match_reasons"],
+                        # What it matched, without what was kept to ask again (the words, the series).
+                        "match_reasons": {
+                            k: v
+                            for k, v in (row["match_reasons"] or {}).items()
+                            if k in ("matched", "matcher_revision")
+                        },
                         "read": row["read_at"] is not None,
                         "event": with_card(event),
                     }
                 )
-                shown[(row["event_id"], row["event_revision"])] = items[-1]
+                shown[key] = items[-1]
             # Shown with the inbox whether or not any email is sent: what its matches may be taken to mean.
             return {"items": items, "coverage": cards.coverage(len(items), feed.coverage())}
 
