@@ -815,6 +815,41 @@ def create_site_app(
         payload = json.dumps(answer, ensure_ascii=False, separators=(",", ":")).encode()
         return CheckedResponse(payload, recheck, refusal=refusal)
 
+    @app.get("/sources/{source_id}/case-law")
+    def case_law(source_id: str, request: Request):
+        """A judgment's page, "What it decided" and "How judgments treat one another": its reviewed
+        propositions (EDT-06), and the reviewed citations between it and other public judgments that
+        have findings (EDT-07), the first hundred citations read. A reviewer's own words are in neither."""
+        _only(request)
+
+        def read(service) -> dict:
+            decided = service.propositions(source_id)
+            found = service.findings(source_id, limit=100, audience="site")
+            return {
+                "source_id": decided.source_id,
+                "propositions": [item.model_dump(mode="json") for item in decided.items],
+                "findings": [item.model_dump(mode="json") for item in found.items],
+                "more_findings": found.next_cursor is not None,
+            }
+
+        with catalogue() as service:
+            answer = read(service)
+        said, asked_as = settled(answer), request.state.request_id
+
+        def recheck() -> bool:
+            try:
+                with catalogue() as fresh:
+                    return settled(read(fresh)) == said
+            except (SourceUnavailable, InvalidSearch, FeedError):
+                return False
+
+        def refusal(status: int, detail: str):
+            changed = "The record changed while this answer was being sent. Request it again."
+            return problem(503, "temporarily_unavailable", changed, asked_as)
+
+        payload = json.dumps(answer, ensure_ascii=False, separators=(",", ":")).encode()
+        return CheckedResponse(payload, recheck, refusal=refusal)
+
     @app.get("/sources/{source_id}/legal-changes")
     def legal_changes(source_id: str, request: Request):
         """The record page's "Changes to this law": what later laws did to its words (Phase 2B), the

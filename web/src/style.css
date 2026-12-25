@@ -3132,6 +3132,60 @@ a.record-card:hover {
 .record-timeline {
   margin-top: 52px;
 }
+.caselaw-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.caselaw-list > li {
+  border-top: 1px solid #ece4d8;
+  padding: 16px 0;
+}
+.caselaw-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px;
+  margin: 0 0 6px;
+}
+.caselaw-role {
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #f1ebe2;
+  color: #3a3a3a;
+}
+.caselaw-role.holding {
+  background: #e3efe6;
+  color: #1f5132;
+}
+.caselaw-issue {
+  margin: 0 0 8px;
+  font-weight: 600;
+}
+.caselaw blockquote {
+  margin: 0;
+  padding-left: 14px;
+  border-left: 3px solid #d6c3ad;
+  color: #3a3a3a;
+}
+.caselaw-pair {
+  margin: 0 0 6px;
+  font-weight: 600;
+}
+.caselaw-pair a {
+  text-decoration: underline;
+  text-decoration-color: #d6c3ad;
+  text-underline-offset: 3px;
+}
+.caselaw-list ul {
+  margin: 0;
+  padding-left: 20px;
+  font-size: 14.5px;
+  line-height: 1.55;
+}
 .record-timeline h2 {
   font: 400 26px/1.2 var(--serif);
   margin: 0 0 8px;

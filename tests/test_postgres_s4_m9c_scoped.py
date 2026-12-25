@@ -6,9 +6,11 @@ record's links show the citation and no treatment. P disputed, a proposition wit
 each take a conclusion away and never bring one back.
 """
 
+import json
+
 import pytest
 from pydantic import ValidationError
-from test_citations import CITED, CITING, case_law
+from test_citations import ACT, CITED, CITING, case_law
 from test_postgres import pg_engine as pg_engine  # noqa: F401
 from test_postgres_citations import (
     TO_ACT,
@@ -308,3 +310,37 @@ def test_a_reviewers_private_words_are_served_nowhere(cases, v1):
         answer = v1.get(path)
         assert answer.status_code == 200, (path, answer.text)
         assert secret.lower() not in answer.text.lower(), path
+
+
+def test_the_judgments_page_reads_what_it_decided_and_how_it_is_treated(cases, tmp_path):
+    """The website's own route for a judgment's page: its reviewed propositions and the findings on its
+    citations, from both sides, and none of the reviewers' own words."""
+    from fastapi.testclient import TestClient
+
+    from api.site import create_site_app
+
+    site = TestClient(create_site_app(cases, tmp_path))
+    put(cases, *FOUR)
+    cited = site.get(f"/sources/{CITED}/case-law")
+    assert cited.status_code == 200, cited.text
+    page = cited.json()
+    assert page["source_id"] == CITED and page["more_findings"] is False
+    # In paragraph order. Q's passage is not in its paragraph's words, so it is told without them.
+    assert [(p["proposition_id"], p["state"], p.get("role")) for p in page["propositions"]] == [
+        (Q, "unassessed", None), (P, "reviewed", "holding")]  # fmt: skip
+    assert "quote" not in page["propositions"][0] and page["propositions"][1]["quote"]
+    [pair] = page["findings"]
+    assert (pair["kind"], pair["source_id"]) == ("cited_by", CITING)
+    assert len(pair["treatments"]) == 3 and len(pair["procedure"]) == 1 and pair["unresolved"] == []
+    other = site.get(f"/sources/{CITING}/case-law").json()
+    assert [f["kind"] for f in other["findings"]] == ["cites"]
+    assert [p["proposition_id"] for p in other["propositions"]] == [ELSEWHERE]
+    for answer in (cited.text, json.dumps(other)):
+        assert not [
+            w for w in ("statement", "reasons", "proposed_by", "approved_by", "qualification") if w in answer
+        ]
+    assert site.get("/sources/no-such-record/case-law").status_code == 404
+    assert site.get(f"/sources/{CITED}/case-law", params={"limit": 5}).status_code == 400  # no parameters
+    # A law's page has neither.
+    law = site.get(f"/sources/{ACT}/case-law").json()
+    assert law["propositions"] == [] and law["findings"] == []

@@ -3,6 +3,7 @@ import React, { useContext, useEffect, useRef, useState } from "react";
 import { ChangesPage } from "./changes";
 import { CurrentLaw, type History } from "./history";
 import { RecordActions, RecordCards, RecordTimeline, TextStatus } from "./record";
+import { CaseLawSection, type CaseLaw } from "./caselaw";
 import { ChangesBanner, LawChanges, changeMarks, type LegalChangePage } from "./lawchanges";
 import { RecordReport, ReportProvider, SelectionReport, TextReportHint } from "./report";
 import { createRoot } from "react-dom/client";
@@ -820,6 +821,10 @@ function Reader({ id }: { id: string }) {
     decision: { reasons: string[] };
   }>("/rights/" + encodeURIComponent(id));
   const history = useData<History>("/sources/" + encodeURIComponent(id) + "/relationships");
+  // What a judgment decided and how judgments treat one another: read only for a judgment.
+  const caseLaw = useData<CaseLaw>(
+    source.data?.document_type === "judgment" ? "/sources/" + encodeURIComponent(id) + "/case-law" : "",
+  );
   // What later laws did to its words (Phase 2B): read only for a record that has any.
   const changes = useData<LegalChangePage>(
     source.data?.changes_summary ? "/sources/" + encodeURIComponent(id) + "/legal-changes" : "",
@@ -931,6 +936,7 @@ function Reader({ id }: { id: string }) {
             {changes.data?.items.length ? (
               <LawChanges changes={changes.data} version={reading?.version} />
             ) : null}
+            <CaseLawSection data={caseLaw.data} />
             <RecordTimeline source={s} history={history.data} />
           </div>
           <aside>
