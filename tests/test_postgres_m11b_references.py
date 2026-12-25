@@ -431,7 +431,12 @@ def test_a_monitor_is_told_of_references_only_if_it_lists_them(world):
     refer(store, FOI, CONSTITUTION)
     edit(store, lambda c: setattr(next(s for s in c.sources if s.id == FOI), "summary", "Other words."))
     assert worker.match(accounts) == 3
-    items = watches.inbox(owner, organisation, BASE)["items"]
+    # Each monitor's own matches (the list of all shows a change both matched once).
+    items = [
+        i
+        for w in watches.listing(owner, organisation)["watches"]
+        for i in watches.inbox(owner, organisation, BASE, watch_id=w["id"])["items"]
+    ]
     by_watch = {
         name: sorted(i["event"]["event_type"] for i in items if i["watch"]["name"] == name)
         for name in ("Nigeria", "Nigeria, with references")

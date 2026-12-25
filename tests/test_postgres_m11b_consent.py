@@ -72,8 +72,9 @@ def test_listing_references_on_a_monitor_sends_them_to_no_webhook(two):
     refer(store, FOI, CONSTITUTION)
     change(store, "An ordinary change.")
     assert worker.match(accounts) == 4  # both monitors, both changes: the inbox has them all
-    kinds = sorted(i["event"]["event_type"] for i in watches.inbox(owner, organisation, BASE)["items"])
-    assert kinds == ["metadata_corrected"] * 2 + ["reference_recorded"] * 2
+    shown = watches.inbox(owner, organisation, BASE)["items"]  # each once, naming the other monitor
+    assert sorted(i["event"]["event_type"] for i in shown) == ["metadata_corrected", "reference_recorded"]
+    assert all(len(i["also"]) == 1 for i in shown)
     assert deliver(accounts, hooks, Mailer(), BASE)["delivered"] == 1
     assert [p["event"]["event_type"] for p, _ in receiver.deliveries()] == ["metadata_corrected"]
     assert references(accounts) == []  # the reference was never queued for it

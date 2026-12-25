@@ -1,7 +1,7 @@
 // Monitor (SUB C2; "watches" in the specification): follow countries, records and kinds of change; matches arrive in the inbox here
 // and, if chosen, in a daily or weekly email. Also the digest settings and the unsubscribe page.
 import React, { useEffect, useState } from "react";
-import { Bell, Check, Pause, Pencil, Play, Plus, Trash2 } from "lucide-react";
+import { Bell, Check, ListPlus, Pause, Pencil, Play, Plus, Trash2 } from "lucide-react";
 import { ApiError, api, go } from "./api";
 import { Dialog, External, Loading, Mark, Pill, Problem, useAsync, when } from "./ui";
 import { Heading, type PageProps } from "./pages";
@@ -67,7 +67,31 @@ type FromSearch = Preview & {
   starts: string;
 };
 type Prefill = { work?: string; title?: string; authority?: Authority; issuer?: string; search?: FromSearch };
-type InboxItem = { id: string; watch: { id: string; name: string }; matched_at: string; read: boolean; event: ChangeEvent };
+type InboxItem = {
+  id: string;
+  watch: { id: string; name: string };
+  // The other monitors that matched the same change: it is shown once.
+  also?: { id: string; name: string }[];
+  matched_at: string;
+  read: boolean;
+  event: ChangeEvent;
+};
+// Several monitors made together. A pack is a list to choose from: each member becomes an ordinary monitor.
+type PackMember = {
+  name: string;
+  filters: Partial<Filters>;
+  kind: "jurisdiction" | "issuer";
+  authority_kind?: string;
+  public_works: number;
+};
+type Pack = { id: string; name: string; members: PackMember[] };
+type PackPreview = {
+  members: { name: string; filters: Filters; existing: { id: string; name: string } | null }[];
+  quota: { limit: number; used: number; needs: number; left: number };
+  fits: boolean;
+  consent: string;
+  notice: string;
+};
 type Country = { id: string; name: string; works: number };
 
 const TYPES: [string, string][] = [
@@ -86,15 +110,23 @@ const TYPES: [string, string][] = [
 const REFERENCE = "reference_recorded";
 const LABEL: Record<string, string> = { ...Object.fromEntries(TYPES), [REFERENCE]: "Reference" };
 
-function describe(filters: Filters, countries: Country[]) {
+// The kinds a monitor names, apart from reviewed references; none when it has every kind a monitor is given by default.
+function namedKinds(filters: Filters | undefined, everyKind: string[]) {
+  const kinds = (filters?.type ?? []).filter((t) => t !== REFERENCE);
+  return everyKind.length && everyKind.every((k) => kinds.includes(k)) ? [] : kinds;
+}
+
+function describe(filters: Filters, countries: Country[], everyKind: string[]) {
   const name = (id: string) => countries.find((c) => c.id === id)?.name ?? id.toUpperCase();
+  const kinds = namedKinds(filters, everyKind);
   const parts = [
     filters.jurisdiction.length ? filters.jurisdiction.map(name).join(", ") : null,
     filters.work.length ? `${filters.work.length} ${filters.work.length === 1 ? "record" : "records"}` : null,
     filters.issuer?.length ? `${filters.issuer.length} ${filters.issuer.length === 1 ? "authority" : "authorities"}` : null,
     filters.class.length ? filters.class.join(", ") : null,
     filters.language.length ? filters.language.map((l) => l.toUpperCase()).join(", ") : null,
-    filters.type.length ? filters.type.map((t) => LABEL[t] ?? t).join(", ") : null,
+    kinds.length ? kinds.map((t) => LABEL[t] ?? t).join(", ") : null,
+    filters.type.includes(REFERENCE) ? "Reviewed references" : null,
     filters.q ? `“${filters.q}”` : null,
   ].filter(Boolean);
   return parts.join(" · ") || "Everything";
@@ -114,12 +146,17 @@ function useCountries() {
 
 export function WatchesPage({ org }: PageProps) {
   const [tab, setTab] = useState<"inbox" | "watches">("inbox");
-  const watches = useAsync(() => api<{ watches: Watch[]; limits: Limits }>(`/organisations/${org.id}/watches`), [org.id]);
+  const watches = useAsync(
+    () => api<{ watches: Watch[]; limits: Limits; default_kinds?: string[] }>(`/organisations/${org.id}/watches`),
+    [org.id],
+  );
   const inbox = useAsync(() => api<{ items: InboxItem[]; coverage: Coverage }>(`/organisations/${org.id}/inbox`), [org.id]);
   const countries = useCountries();
   const [editing, setEditing] = useState<Watch | "new" | null>(null);
   const [prefill, setPrefill] = useState<Prefill | null>(null);
   const [deleting, setDeleting] = useState<Watch | null>(null);
+  const [packing, setPacking] = useState(false);
+  const [made, setMade] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
   useEffect(() => {
     // "Follow updates" on a record page arrives as /console/monitor?new=1&work=<id>. A search arrives
@@ -158,6 +195,7 @@ export function WatchesPage({ org }: PageProps) {
   if (watches.loading && !watches.data) return <Loading />;
   if (watches.error) return <Problem error={watches.error} />;
   const { watches: list, limits } = watches.data!;
+  const everyKind = watches.data!.default_kinds ?? [];
   const items = inbox.data?.items ?? [];
   const unread = items.filter((i) => !i.read).length;
   const full = limits.used >= limits.watches;
@@ -177,9 +215,14 @@ export function WatchesPage({ org }: PageProps) {
         title="Monitor"
         description="Monitor countries, records and kinds of change. Matches arrive here, and by email if you choose."
         action={
-          <button className="btn" type="button" disabled={full} onClick={() => (setPrefill(null), setEditing("new"))}>
-            <Plus size={16} aria-hidden="true" /> New monitor
-          </button>
+          <div className="row">
+            <button className="btn secondary" type="button" disabled={full} onClick={() => setPacking(true)}>
+              <ListPlus size={16} aria-hidden="true" /> Add several
+            </button>
+            <button className="btn" type="button" disabled={full} onClick={() => (setPrefill(null), setEditing("new"))}>
+              <Plus size={16} aria-hidden="true" /> New monitor
+            </button>
+          </div>
         }
       />
       <p className="fine">
@@ -191,6 +234,11 @@ export function WatchesPage({ org }: PageProps) {
         </button>
       </p>
       <Problem error={error} onDismiss={() => setError(null)} />
+      {made ? (
+        <p className="callout" role="status">
+          {made}
+        </p>
+      ) : null}
       <div className="tabs" role="tablist">
         <button role="tab" type="button" aria-selected={tab === "inbox"} onClick={() => setTab("inbox")}>
           Inbox {unread ? <Pill tone="good">{unread} new</Pill> : null}
@@ -219,7 +267,10 @@ export function WatchesPage({ org }: PageProps) {
                   <div className="inbox-meta">
                     <Pill>{LABEL[item.event.event_type] ?? item.event.event_type}</Pill>
                     <span>Recorded by Open Alvary {when(item.event.committed_at)}</span>
-                    <span>· {item.watch.name}</span>
+                    <span>
+                      · {item.watch.name}
+                      {item.also?.length ? ", " + item.also.map((w) => w.name).join(", ") : ""}
+                    </span>
                   </div>
                   {item.event.work?.url ? (
                     <External href={item.event.work.url} className="inbox-title">
@@ -270,7 +321,7 @@ export function WatchesPage({ org }: PageProps) {
                   <td>
                     {w.name} {w.visibility === "organisation" ? <Pill>Shared</Pill> : null}
                     <small>
-                      {describe(w.filters, countries)} · started {when(w.activated_at)}
+                      {describe(w.filters, countries, everyKind)} · started {when(w.activated_at)}
                     </small>
                     {(w.notices ?? []).map((notice) => (
                       <small key={notice} className="row-notice">
@@ -325,6 +376,7 @@ export function WatchesPage({ org }: PageProps) {
       )}
       {editing ? (
         <WatchDialog
+          everyKind={everyKind}
           org={org.id}
           watch={editing === "new" ? null : editing}
           prefill={editing === "new" ? prefill : null}
@@ -335,6 +387,19 @@ export function WatchesPage({ org }: PageProps) {
             setEditing(null);
             watches.reload();
             setTab("watches");
+          }}
+        />
+      ) : null}
+      {packing ? (
+        <PackDialog
+          org={org.id}
+          limits={limits}
+          onClose={() => setPacking(false)}
+          onCreated={(count) => {
+            setPacking(false);
+            setMade(`${count} ${count === 1 ? "monitor" : "monitors"} created. Each is listed under Your monitors and can be edited on its own.`);
+            setTab("watches");
+            watches.reload();
           }}
         />
       ) : null}
@@ -360,6 +425,175 @@ export function WatchesPage({ org }: PageProps) {
         </Dialog>
       ) : null}
     </>
+  );
+}
+
+// Several monitors at once, in two steps: choose, then read exactly what would be created and what it
+// takes of the plan, and only then create. All of them are made, or none.
+function PackDialog({
+  org,
+  limits,
+  onClose,
+  onCreated,
+}: {
+  org: string;
+  limits: Limits;
+  onClose: () => void;
+  onCreated: (count: number) => void;
+}) {
+  const offered = useAsync(() => api<{ packs: Pack[]; notice: string; max_members: number }>(`/organisations/${org}/watch-packs`), [org]);
+  const [chosen, setChosen] = useState<Record<string, PackMember>>({});
+  const [email, setEmail] = useState<"off" | "daily" | "weekly">("off");
+  const [preview, setPreview] = useState<PackPreview | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const picked = Object.values(chosen);
+  const members = picked.map((m) => ({ name: m.name, filters: m.filters }));
+  const key = (pack: Pack, m: PackMember) => pack.id + ":" + JSON.stringify(m.filters);
+  const room = limits.watches - limits.used;
+  async function run(work: () => Promise<void>) {
+    setBusy(true);
+    setError(null);
+    try {
+      await work();
+    } catch (e) {
+      setError(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+  const review = () =>
+    run(async () => setPreview(await api<PackPreview>(`/organisations/${org}/watch-packs/preview`, { method: "POST", body: { members } })));
+  const create = () =>
+    run(async () => {
+      const answer = await api<{ watches: Watch[] }>(`/organisations/${org}/watch-packs`, {
+        method: "POST",
+        body: { members, consent: preview!.consent, email },
+      });
+      onCreated(answer.watches.length);
+    });
+  if (preview) {
+    const { quota } = preview;
+    const fresh = preview.members.filter((m) => !m.existing);
+    return (
+      <Dialog title={quota.needs ? `Create ${quota.needs} ${quota.needs === 1 ? "monitor" : "monitors"}?` : "Nothing to create"} onClose={onClose}>
+        <div className="form">
+          {fresh.length ? (
+            <>
+              <p>These will be created, each as a monitor of its own:</p>
+              <ul className="plain-list">
+                {fresh.map((m) => (
+                  <li key={m.name}>{m.name}</li>
+                ))}
+              </ul>
+            </>
+          ) : (
+            <p>You already have every monitor you chose.</p>
+          )}
+          {preview.members.some((m) => m.existing) ? (
+            <p className="fine">
+              Already yours, and not made again:{" "}
+              {preview.members
+                .filter((m) => m.existing)
+                .map((m) => m.existing!.name)
+                .join(", ")}
+              .
+            </p>
+          ) : null}
+          {quota.needs ? (
+            <p className={"callout" + (preview.fits ? "" : " bad")} role={preview.fits ? "note" : "alert"}>
+              {preview.fits
+                ? `This uses ${quota.needs} of your plan's ${quota.limit} monitors. You have ${quota.used} now and will have ${quota.left} left.`
+                : `This needs ${quota.needs} monitors and your plan has ${quota.limit - quota.used} left. Go back and choose fewer.`}
+            </p>
+          ) : null}
+          <p className="fine">{preview.notice}</p>
+          {quota.needs && preview.fits ? (
+            <div className="field">
+              <label htmlFor="pack-email">Email for each</label>
+              <select id="pack-email" value={email} onChange={(e) => setEmail(e.target.value as typeof email)}>
+                <option value="off">Off (inbox only)</option>
+                <option value="weekly">Weekly</option>
+                {limits.digest === "daily" ? <option value="daily">Daily</option> : null}
+              </select>
+            </div>
+          ) : null}
+          <Problem error={error} />
+          <div className="dialog-actions">
+            <button className="btn secondary" type="button" onClick={() => (setPreview(null), setError(null))}>
+              Back
+            </button>
+            <button className="btn" type="button" disabled={busy || !quota.needs || !preview.fits} onClick={create}>
+              {busy ? "Creating…" : `Create ${quota.needs || ""} ${quota.needs === 1 ? "monitor" : "monitors"}`}
+            </button>
+          </div>
+        </div>
+      </Dialog>
+    );
+  }
+  return (
+    <Dialog title="Add several monitors" onClose={onClose}>
+      <div className="form">
+        <p>
+          Tick a country as a whole, or the authorities you want from it. Each tick becomes its own monitor, so "this country or that
+          authority" is simply two ticks.
+        </p>
+        {offered.loading && !offered.data ? <Loading /> : null}
+        <Problem error={offered.error} />
+        {offered.data && !offered.data.packs.length ? <p className="fine">No country has authorities to choose from yet. Use New monitor.</p> : null}
+        {(offered.data?.packs ?? []).map((pack) => (
+          <details key={pack.id} className="pack" open={offered.data!.packs.length === 1}>
+            <summary>
+              <b>{pack.name}</b>{" "}
+              <span className="fine">
+                {pack.members.length - 1} {pack.members.length === 2 ? "authority" : "authorities"}
+                {pack.members.some((m) => chosen[key(pack, m)]) ? ` · ${pack.members.filter((m) => chosen[key(pack, m)]).length} chosen` : ""}
+              </span>
+            </summary>
+            <fieldset className="field plain">
+              <legend className="sr-only">{pack.name}</legend>
+              {pack.members.map((m) => {
+                const id = key(pack, m);
+                return (
+                  <label key={id} className={"choice" + (chosen[id] ? " on" : "")}>
+                    <input
+                      type="checkbox"
+                      checked={!!chosen[id]}
+                      onChange={() => {
+                        const next = { ...chosen };
+                        if (next[id]) delete next[id];
+                        else next[id] = m;
+                        setChosen(next);
+                      }}
+                    />
+                    <span>
+                      {m.kind === "jurisdiction" ? `All of ${pack.name}` : m.name.replace(` (${pack.name})`, "")}
+                      <small>
+                        {m.public_works.toLocaleString()} public {m.public_works === 1 ? "record" : "records"}
+                        {m.authority_kind ? ` · ${m.authority_kind}` : ""}
+                      </small>
+                    </span>
+                  </label>
+                );
+              })}
+            </fieldset>
+          </details>
+        ))}
+        <p className={"fine" + (picked.length > room ? " bad-text" : "")} role="status">
+          {picked.length} chosen · {room} of your plan's {limits.watches} monitors left
+          {picked.length > room ? ". Choose fewer, or see Plan and limits." : ""}
+        </p>
+        <Problem error={error} />
+        <div className="dialog-actions">
+          <button className="btn secondary" type="button" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="btn" type="button" disabled={busy || !picked.length || picked.length > (offered.data?.max_members ?? 50)} onClick={review}>
+            {busy ? "Checking…" : "Review"}
+          </button>
+        </div>
+      </div>
+    </Dialog>
   );
 }
 
@@ -412,6 +646,7 @@ function EmailChoice({ org, watch, limits, onChange }: { org: string; watch: Wat
 }
 
 function WatchDialog({
+  everyKind,
   org,
   watch,
   prefill,
@@ -420,6 +655,7 @@ function WatchDialog({
   onClose,
   onSaved,
 }: {
+  everyKind: string[];
   org: string;
   watch: Watch | null;
   prefill: Prefill | null;
@@ -432,7 +668,7 @@ function WatchDialog({
   const start = watch?.filters ?? search?.filters;
   const [name, setName] = useState(watch?.name ?? prefill?.title ?? search?.filters.q ?? "");
   const [chosen, setChosen] = useState<string[]>(start?.jurisdiction ?? []);
-  const [types, setTypes] = useState<string[]>((start?.type ?? []).filter((t) => t !== REFERENCE));
+  const [types, setTypes] = useState<string[]>(namedKinds(start, everyKind));
   const [references, setReferences] = useState((start?.type ?? []).includes(REFERENCE));
   const [works, setWorks] = useState<string[]>(start?.work ?? (prefill?.work ? [prefill.work] : []));
   // Kept as they came: a monitor's document types, languages and authorities are not lost on an edit.
@@ -449,7 +685,7 @@ function WatchDialog({
     jurisdiction: chosen,
     work: works,
     // With references asked for and no other kind chosen, every kind listed is meant, not references alone.
-    type: references ? [...(types.length ? types : TYPES.map(([id]) => id)), REFERENCE] : types,
+    type: references ? [...(types.length ? types : everyKind), REFERENCE] : types,
     class: classes,
     language: languages,
     ...(issuers.length ? { issuer: issuers } : {}),

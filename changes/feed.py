@@ -544,6 +544,24 @@ class Feed:
             if a in known
         }
 
+    def authorities(self) -> dict[str, list[dict]]:
+        """Every authority with a public record now, by its records' country: what `issuers` tells of
+        each, largest first. An authority with none is absent, as there."""
+        rows = self.conn.execute(
+            text(
+                f"SELECT jurisdiction_id, projection ->> 'authority_id' AS authority FROM {self.t['published_state']}"
+                " WHERE visible AND projection ->> 'authority_id' IS NOT NULL GROUP BY 1, 2"
+            )
+        ).all()
+        known = self.issuers({r.authority for r in rows})
+        found: dict[str, list[dict]] = {}
+        for r in sorted(rows, key=lambda r: (r.jurisdiction_id, r.authority)):
+            if r.authority in known:
+                found.setdefault(r.jurisdiction_id, []).append(known[r.authority])
+        for listed in found.values():
+            listed.sort(key=lambda a: (-a["public_works"], a["name"] or "", a["id"]))
+        return found
+
     def recent(self, filters: Filters) -> list[dict]:
         """Newest first: the Atom and RSS window. Not a replay API."""
         self.validate(filters)

@@ -280,6 +280,8 @@ def digest(
             lines.append(f"  {e['summary']}")
             if (e.get("work") or {}).get("url"):
                 lines.append(f"  {e['work']['url']}")
+            if e.get("also_matched"):
+                lines.append(f"  Also matched: {', '.join(e['also_matched'])}")
         if stop:
             lines.append(f"Stop emails for this monitor: {stop}")
         parts.append("\n".join(lines))

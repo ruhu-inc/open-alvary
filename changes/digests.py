@@ -120,12 +120,20 @@ def prepare(accounts: Accounts, watches: Watches, conn, base: str, row) -> Prepa
     visible, keyed_organisations = _Visibility(conn), {}
     groups: dict[str, tuple] = {}
     event_ids = []
+    listed: dict[tuple, dict] = {}
     for found in rows:
         organisation = found["watch_organisation"]
         if organisation not in keyed_organisations:
             keyed_organisations[organisation] = accounts.keyed(organisation, conn)
+        # A change that several of the person's monitors matched is listed once, under the first, which
+        # names the others: a pack's monitors often match the same change.
+        once = (keyed_organisations[organisation], found["event_id"], found["event_revision"])
+        if once in listed:
+            listed[once].setdefault("also_matched", []).append(found["watch_name"])
+            continue
         event = feeds[keyed_organisations[organisation]].project(dict(found), visible)
         if event is not None:
+            listed[once] = event
             groups.setdefault(found["watch_id"], (found["watch_id"], found["watch_name"], []))[2].append(
                 event
             )

@@ -22,6 +22,7 @@ from accounts.store import AccountError, Accounts
 from changes import cards
 from changes.cards import with_card
 from changes.feed import OPT_IN, TYPES, Feed, FeedError, Filters, _Visibility
+from changes.record import issuer_recorded
 
 # Pinned matching rules; a change needs a visible new revision (SUB-03). A monitor saved under
 # "lexical-1" may list no kinds of change, which means every kind but those told only on request. One
@@ -39,6 +40,18 @@ REFERENCES_NOTICE = (
     " never a reading of how a court treated it. They reach your inbox and your email digest. A webhook"
     " receives them only if you allow it for this monitor, on the webhook itself."
 )
+# A pack (M11b-03) is several ordinary monitors made together: "this country, or that authority" is
+# two monitors, since one monitor's filters all have to hold at once. Nothing joins them afterwards.
+PACK_MEMBERS = 50
+PACK_NOTICE = (
+    "Each line becomes a monitor of its own. You can rename, edit, pause or delete each one afterwards."
+    " Nothing changes them later: an authority that appears in a pack after you create it is not added"
+    " for you. A change that several of them match is shown once."
+)
+PACK_CHANGED = (
+    "What this would create has changed since you looked at it. Look at the list again, then create it."
+)
+PACK_HELD = "You already have every one of those monitors."
 EMAIL = ("off", "daily", "weekly")
 DIMENSIONS = ("jurisdiction", "work", "type", "class", "language", "issuer")
 # Said of a saved monitor that follows an authority with no public record now, whatever the reason: a
@@ -227,7 +240,8 @@ class Watches:
                 {"o": organisation_id},
             )
             limits = plan_limits(self.accounts.access(organisation_id, conn))
-            return {"watches": watches, "limits": limits | {"used": total}}
+            # default_kinds: what a monitor saved with no kinds named is given, for a form to say "every kind".
+            return {"watches": watches, "limits": limits | {"used": total}, "default_kinds": list(KINDS)}
 
     @staticmethod
     def _view(row: dict) -> dict:
@@ -296,43 +310,49 @@ class Watches:
                 )
             feed = self._feed(conn)
             self._validate(feed, filters)
-            watch_id = new_id("wat")
-            conn.execute(
-                text(
-                    f"INSERT INTO {self._t(conn, 'watch')} (id, organisation_id, owner_person_id, name, filters,"
-                    " filter_hash, matcher_revision, visibility, start_epoch, start_revision) VALUES (:id, :o, :p,"
-                    " :name, CAST(:filters AS jsonb), :hash, :matcher, :visibility, :epoch, :start)"
-                ),
-                {
-                    "id": watch_id,
-                    "o": organisation_id,
-                    "p": person_id,
-                    "name": name,
-                    "filters": json.dumps(filters.canonical()),
-                    "hash": filters.hash(),
-                    "matcher": MATCHER,
-                    "visibility": visibility,
-                    "epoch": feed.state()["epoch"],
-                    "start": feed.high(),
-                },
+            return self._insert(
+                conn, person_id, organisation_id, name, filters, email, visibility, feed, context
             )
-            conn.execute(
-                text(
-                    f"INSERT INTO {self._t(conn, 'watch_member')} (watch_id, person_id, email) VALUES (:w, :p, :e)"
-                ),
-                {"w": watch_id, "p": person_id, "e": email},
-            )
-            self.accounts._audit(
-                conn,
-                self.accounts._actor(conn, person_id),
-                "watch.created",
-                organisation=organisation_id,
-                target=("watch", watch_id),
-                context=context,
-            )
-            return self._view(
-                self._watch(conn, person_id, organisation_id, watch_id) | {"my_email": email, "unread": 0}
-            )
+
+    def _insert(self, conn, person_id, organisation_id, name, filters, email, visibility, feed, context):
+        """One monitor, checked by its caller, starting at the log's end."""
+        watch_id = new_id("wat")
+        conn.execute(
+            text(
+                f"INSERT INTO {self._t(conn, 'watch')} (id, organisation_id, owner_person_id, name, filters,"
+                " filter_hash, matcher_revision, visibility, start_epoch, start_revision) VALUES (:id, :o, :p,"
+                " :name, CAST(:filters AS jsonb), :hash, :matcher, :visibility, :epoch, :start)"
+            ),
+            {
+                "id": watch_id,
+                "o": organisation_id,
+                "p": person_id,
+                "name": name,
+                "filters": json.dumps(filters.canonical()),
+                "hash": filters.hash(),
+                "matcher": MATCHER,
+                "visibility": visibility,
+                "epoch": feed.state()["epoch"],
+                "start": feed.high(),
+            },
+        )
+        conn.execute(
+            text(
+                f"INSERT INTO {self._t(conn, 'watch_member')} (watch_id, person_id, email) VALUES (:w, :p, :e)"
+            ),
+            {"w": watch_id, "p": person_id, "e": email},
+        )
+        self.accounts._audit(
+            conn,
+            self.accounts._actor(conn, person_id),
+            "watch.created",
+            organisation=organisation_id,
+            target=("watch", watch_id),
+            context=context,
+        )
+        return self._view(
+            self._watch(conn, person_id, organisation_id, watch_id) | {"my_email": email, "unread": 0}
+        )
 
     def update(self, person_id: str, organisation_id: str, watch_id: str, data: dict, context=None) -> dict:
         with self.engine.begin() as conn:
@@ -512,6 +532,126 @@ class Watches:
                 error.code, 400, "One of the countries, records or other filters isn't available."
             ) from None
 
+    # ---------- packs: several monitors made together (M11b-03) ----------
+    def packs(self, person_id: str, organisation_id: str) -> dict:
+        """What can be made together, read from the public catalogue as it is now: for each country with
+        an authority that has public records, the country as a whole and each of its authorities. A list
+        to choose from and nothing more: no monitor remembers the pack it came from."""
+        with self.engine.connect() as conn:
+            self.accounts._membership(conn, person_id, organisation_id)
+            feed = self._feed(conn)
+            countries = {j["id"]: j for j in feed.coverage()["jurisdictions"]}
+            authorities = feed.authorities() if issuer_recorded() else {}
+            packs = []
+            for country, found in sorted(authorities.items(), key=lambda kv: countries[kv[0]]["name"]):
+                place = countries[country]["name"]
+                whole = {
+                    "name": f"{place}: every change"[:100],
+                    "filters": {"jurisdiction": [country]},
+                    "kind": "jurisdiction",
+                    "public_works": countries[country]["works"],
+                }
+                each = [
+                    {
+                        "name": f"{a['name']} ({place})"[:100],
+                        "filters": {"issuer": [a["id"]]},
+                        "kind": "issuer",
+                        "authority_kind": a["kind"],
+                        "public_works": a["public_works"],
+                    }
+                    for a in found
+                ]
+                packs.append({"id": country, "name": place, "members": [whole, *each]})
+            return {"packs": packs, "notice": PACK_NOTICE, "max_members": PACK_MEMBERS}
+
+    def _pack(self, conn, person_id, organisation_id, raw) -> dict:
+        """What making these monitors would do now: each as it would be saved, the one already held in
+        its place, how many of the plan's monitors it takes, and the mark of exactly this answer."""
+        if not isinstance(raw, list) or not 1 <= len(raw) <= PACK_MEMBERS:
+            raise AccountError(
+                "invalid_input", 400, f"Choose between 1 and {PACK_MEMBERS} monitors to create."
+            )
+        feed, lines, hashes = self._feed(conn), [], set()
+        held = {
+            r.filter_hash: {"id": r.id, "name": r.name}
+            for r in conn.execute(
+                text(
+                    f"SELECT id, name, filter_hash FROM {self._t(conn, 'watch')} WHERE organisation_id = :o"
+                    " AND (owner_person_id = :p OR visibility = 'organisation') ORDER BY created_at DESC"
+                ),
+                {"o": organisation_id, "p": person_id},
+            )
+        }
+        for member in raw:
+            if not isinstance(member, dict) or not set(member) <= {"name", "filters"}:
+                raise AccountError("invalid_input", 400, "Choose what to monitor.")
+            name = " ".join(str(member.get("name") or "").split())
+            if not 1 <= len(name) <= 100:
+                raise AccountError("invalid_input", 400, "Give each monitor a name of 1 to 100 characters.")
+            filters = listed(parse_filters(member.get("filters")))
+            if filters.hash() in hashes:
+                raise AccountError("invalid_input", 400, "Two of those are the same monitor.")
+            hashes.add(filters.hash())
+            self._validate(feed, filters)
+            lines.append({"name": name, "filters": filters.canonical(), "existing": held.get(filters.hash())})
+        limit = plan_limits(self.accounts.access(organisation_id, conn))["watches"]
+        used = conn.scalar(
+            text(f"SELECT count(*) FROM {self._t(conn, 'watch')} WHERE organisation_id = :o"),
+            {"o": organisation_id},
+        )
+        new = [[line["name"], line["filters"]] for line in lines if not line["existing"]]
+        return {
+            "members": lines,
+            # Exactly what it takes of the plan: monitors already held are not made again, nor counted.
+            "quota": {"limit": limit, "used": used, "needs": len(new), "left": limit - used - len(new)},
+            "fits": used + len(new) <= limit,
+            "consent": hashlib.sha256(json.dumps(new, sort_keys=True).encode()).hexdigest(),
+            "notice": PACK_NOTICE,
+        }
+
+    def pack_preview(self, person_id: str, organisation_id: str, data: dict) -> dict:
+        with self.engine.connect() as conn:
+            self.accounts._membership(conn, person_id, organisation_id)
+            return self._pack(conn, person_id, organisation_id, data.get("members"))
+
+    def pack_create(self, person_id: str, organisation_id: str, data: dict, context=None) -> dict:
+        """Make every monitor of the pack that is not already held, or none of them: only what was
+        looked at (``consent``, from the preview), and only if all of it fits the plan."""
+        email, visibility = data.get("email", "off"), data.get("visibility", "private")
+        with self.engine.begin() as conn:
+            self.accounts._membership(conn, person_id, organisation_id, lock=True)
+            self._check_channels(plan_limits(self.accounts.access(organisation_id, conn)), email, visibility)
+            found = self._pack(conn, person_id, organisation_id, data.get("members"))
+            if data.get("consent") != found["consent"]:
+                raise AccountError("pack_changed", 409, PACK_CHANGED)
+            quota = found["quota"]
+            if not quota["needs"]:
+                raise AccountError("invalid_input", 400, PACK_HELD)
+            if not found["fits"]:
+                raise AccountError(
+                    "limit_reached",
+                    409,
+                    f"This needs {quota['needs']} monitors and your plan has {quota['limit'] - quota['used']}"
+                    " left. Choose fewer, or see Plan and limits for more.",
+                )
+            feed = self._feed(conn)
+            made = [
+                self._insert(
+                    conn,
+                    person_id,
+                    organisation_id,
+                    line["name"],
+                    listed(parse_filters(line["filters"])),
+                    email,
+                    visibility,
+                    feed,
+                    context,
+                )  # fmt: skip
+                for line in found["members"]
+                if not line["existing"]
+            ]
+            return {"watches": made, "quota": quota | {"used": quota["used"] + len(made), "needs": 0}}
+
     # ---------- preview and inbox ----------
     def preview(self, person_id: str, organisation_id: str, raw_filters, origin: str) -> dict:
         filters = listed(parse_filters(raw_filters))
@@ -580,8 +720,15 @@ class Watches:
             # A keyed organisation's inbox is told of withdrawals what a keyed caller is.
             keyed = self.accounts.keyed(organisation_id, conn)
             feed, visible = Feed(conn, None, origin, keyed=keyed), _Visibility(conn)
-            items = []
+            items, shown = [], {}
             for row in rows:
+                # A change that several monitors matched is one item, under the one that matched it
+                # last, naming the others (`also`); it is read once every copy of it is.
+                first = shown.get((row["event_id"], row["event_revision"]))
+                if first is not None:
+                    first["also"].append({"id": row["watch_id"], "name": row["watch_name"]})
+                    first["read"] = first["read"] and row["read_at"] is not None
+                    continue
                 event = feed.project(dict(row), visible)
                 if event is None:
                     continue  # no longer public: gone from the inbox too
@@ -589,12 +736,14 @@ class Watches:
                     {
                         "id": row["item_id"],
                         "watch": {"id": row["watch_id"], "name": row["watch_name"]},
+                        "also": [],
                         "matched_at": row["matched_at"],
                         "match_reasons": row["match_reasons"],
                         "read": row["read_at"] is not None,
                         "event": with_card(event),
                     }
                 )
+                shown[(row["event_id"], row["event_revision"])] = items[-1]
             # Shown with the inbox whether or not any email is sent: what its matches may be taken to mean.
             return {"items": items, "coverage": cards.coverage(len(items), feed.coverage())}
 
@@ -610,7 +759,12 @@ class Watches:
                     or not all(valid(i, "inb") for i in item_ids)
                 ):
                     raise AccountError("invalid_input", 400, "Choose up to 500 items.")
-                only, params["ids"] = " AND i.id = ANY(:ids)", item_ids
+                # Every copy of the change, under whichever of the person's monitors: the inbox shows one.
+                only, params["ids"] = (
+                    " AND (i.event_id, i.event_revision) IN (SELECT event_id, event_revision"
+                    f" FROM {self._t(conn, 'inbox_item')} WHERE id = ANY(:ids))",
+                    item_ids,
+                )
             conn.execute(
                 text(
                     f"INSERT INTO {self._t(conn, 'inbox_read')} (inbox_item_id, person_id) SELECT i.id, :p"

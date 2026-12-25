@@ -1354,6 +1354,24 @@ def create_console_app(
             session["person_id"], organisation_id, data.get("filters"), site_origin(request)
         )
 
+    # Several monitors made together (M11b-03): what can be, what these would take, and all or none.
+    pack_path = "/api/v1/organisations/{organisation_id}/watch-packs"
+
+    @app.get(pack_path)
+    def list_watch_packs(request: Request, organisation_id: str):
+        return watches.packs(guard(request)["person_id"], organisation_id)
+
+    @app.post(pack_path + "/preview")
+    def preview_watch_pack(request: Request, organisation_id: str, sent: object = Depends(json_sent)):
+        session = guard(request, write=True)
+        return watches.pack_preview(session["person_id"], organisation_id, body(sent))
+
+    @app.post(pack_path)
+    def create_watch_pack(request: Request, organisation_id: str, sent: object = Depends(json_sent)):
+        session = guard(request, write=True)
+        created = watches.pack_create(session["person_id"], organisation_id, body(sent), context(request))
+        return JSONResponse(jsonable_encoder(created), status_code=201)
+
     @app.post(watch_path + "/from-search")
     def watch_from_search(request: Request, organisation_id: str, sent: object = Depends(json_sent)):
         """A catalogue search as a monitor, to read before saving. The search travels in the body: its

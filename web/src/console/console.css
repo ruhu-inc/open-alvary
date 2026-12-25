@@ -1913,3 +1913,17 @@ fieldset.theme-card {
     overflow-wrap: anywhere;
   }
 }
+
+/* Add several monitors: a country opens to its members. */
+details.pack {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0.5rem 0.75rem;
+}
+details.pack > summary {
+  cursor: pointer;
+  padding: 0.25rem 0;
+}
+details.pack[open] > summary {
+  margin-bottom: 0.5rem;
+}
