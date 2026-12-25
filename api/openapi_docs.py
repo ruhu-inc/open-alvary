@@ -515,6 +515,33 @@ OPERATIONS: dict[str, dict] = {
         },
         "errors": BAD | {"404": "There is no such jurisdiction (`unavailable`)."},
     },
+    "/series": {
+        "operationId": "list_series",
+        "tag": "Catalogue",
+        "summary": "List a jurisdiction's series",
+        "description": "The gazettes and official journals of a jurisdiction that Open Alvary has checked "
+        "and holds at least one public record of, in ID order: each with the name it goes by now, its "
+        "earlier names, its publisher and the series it became or was split into. A record's own answer "
+        "says which series it was published in (`publications`). A series not listed is not known to Open "
+        "Alvary, not yet checked, or has no public record here: the list says nothing about whether a "
+        "gazette exists. There is no count of records and no list of issues: not every issue is held, and "
+        "not every record is linked to its series yet. Law reports are not listed in this version.",
+        "parameters": {"jurisdiction": "The jurisdiction ID, such as `ng` or `aa-ohada`. Required."},
+        "errors": BAD,
+    },
+    "/series/{series_id}": {
+        "operationId": "get_series",
+        "tag": "Catalogue",
+        "summary": "Get a series",
+        "description": "One series by its ID, as [List a jurisdiction's series](/docs/api/list-series) "
+        "gives it. An ID that Open Alvary recorded twice for one series answers 404: use the ID a record's "
+        "`publications` gives, which is always the series itself.",
+        "path": {"series_id": "The series ID, such as a record's `publications[].series.id`."},
+        "errors": {
+            "404": "There is no such series, or it is not public: unknown, not yet checked, recorded twice, "
+            "or with no public record (`unavailable`). The answer is the same for each."
+        },
+    },
     "/courts": {
         "operationId": "list_court_registers",
         "tag": "Courts",
@@ -1543,6 +1570,54 @@ FIELDS: dict[str, dict[str, str]] = {
         "content_hash": "Its content hash.",
         "in_this_text": "`yes`, `no`, `partly`, or `unknown` (not checked for this text).",
     },
+    "PublicationView": {
+        "series": "The series it was published in.",
+        "name": "The series' name as printed on that issue, when recorded. It may differ from the name "
+        "the series goes by now.",
+        "number": "The issue's number as printed.",
+        "second_number": "A second number the publication also carries, such as a legal notice number.",
+        "volume": "The volume as printed.",
+        "part": "The part or supplement as printed.",
+        "issue": "`ordinary`, `extraordinary`, `special` or `supplement`, when recorded.",
+        "date": "The date printed, as precisely as it is printed: `2019`, `2019-04` or `2019-04-30`.",
+        "pages": "The pages as printed.",
+        "notice": "The notice number as printed.",
+        "language": "The language edition this issue printed, where it printed one only.",
+        "url": "Where a republication can be read officially, when a reviewer checked one. The record's own "
+        "official link is its `canonical_url`.",
+    },
+    "SeriesRef": {
+        "id": "The series ID. It doesn't change. Read it with [Get a series](/docs/api/get-series).",
+        "name": "The name the series goes by now.",
+        "kind": "`gazette`, `gazette_supplement` or `journal_officiel`. `law_report` and `court_record` are "
+        "kept for later versions and are not served yet.",
+    },
+    "SeriesView": {
+        "id": "The series ID. It doesn't change.",
+        "name": "The name it goes by now, in its first language.",
+        "kind": "`gazette`, `gazette_supplement` or `journal_officiel`. `law_report` and `court_record` are "
+        "kept for later versions and are not served yet.",
+        "jurisdiction_id": "The jurisdiction whose series it is.",
+        "lifecycle": "`active`, or `ended` when it is no longer published.",
+        "publisher": "Its publisher as printed, when recorded.",
+        "languages": "The languages it is printed in, the first one first.",
+        "names": "Every name it has had, each with its language and whether it is `current` or `former`.",
+        "relations": "The series it became, was split into or was merged into, where that series is public "
+        "here too.",
+    },
+    "SeriesName": {
+        "name": "The name as printed.",
+        "language": "Its language.",
+        "role": "`current` or `former`.",
+        "used_from": "When the name came into use, as precisely as known: a year, a month or a day.",
+        "used_to": "When it stopped being used.",
+    },
+    "SeriesRelation": {
+        "kind": "`succeeded_by`, `split_into` or `merged_into`.",
+        "series": "The other series.",
+        "effective": "When, as precisely as known.",
+    },
+    "SeriesList": {"items": "The series, in ID order."},
     "SourceView": {
         "changes_summary": "How later laws affect this record, before you read any part: how many "
         "reviewed changes, the parts they touch (`affected`, up to 50, then `affected_more`), and how many "
@@ -2376,6 +2451,15 @@ def _responses(
             "content": {"application/problem+json": {"schema": PROBLEM}},
         }
     return responses
+
+
+# One record's own answer is a record with where it was published (schema.public.SourceDetail).
+FIELDS["SourceDetail"] = FIELDS["SourceView"] | {
+    "publications": "Where the record was published: each appearance in a gazette or official journal "
+    "that a reviewer checked against the printed issue, oldest first. Only on the answer for one "
+    "record, never in a list or a search. Absent when none is checked and shown: that says nothing "
+    "about whether the record was published anywhere.",
+}
 
 
 def describe(generated: dict) -> dict:

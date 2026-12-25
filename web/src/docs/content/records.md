@@ -48,7 +48,42 @@ What to look at:
 | `has_full_text` | Whether a cleared text can be read (below). |
 | `rights_status` | What may be done with the text. See [Rights and reuse](/docs/rights). |
 
+| `publications` | Where the record was published: each gazette or official journal issue it appeared in, as a reviewer checked it. See below. Left out when none is checked. |
+
 Every field is listed in the [reference](/docs/api/get-source).
+
+### Where a record was published
+
+`publications` lists each appearance of the record in a series, a gazette or an official journal, oldest first:
+
+```json
+"publications": [
+  {
+    "series": { "id": "xx-example-gazette", "name": "Example Official Gazette", "kind": "gazette" },
+    "number": "12",
+    "volume": "106",
+    "date": "2019-04-30",
+    "pages": "A45-A52"
+  }
+]
+```
+
+| Field | Meaning |
+|---|---|
+| `series` | The series: its ID, which never changes, the name it goes by now and its kind. |
+| `name` | The series' name as printed on that issue, when recorded. A gazette that was renamed keeps one ID. |
+| `number`, `second_number`, `volume`, `part`, `issue`, `pages`, `notice` | As printed. A field left out was not recorded. |
+| `date` | The date printed, as precisely as it is printed: `2019`, `2019-04` or `2019-04-30`. |
+| `language` | The language edition the issue printed, where it printed one only. |
+| `url` | Where a republication can be read officially, when a reviewer checked one. |
+
+Only the answer for one record has `publications`. Lists, searches and citation matches do not.
+
+No `publications` does not mean the record was never published in a gazette. Reviewers link records to their series one at a time, and many are not linked yet. Law reports are not shown in this version.
+
+[List a jurisdiction's series](/docs/api/list-series) gives the series Open Alvary has checked and holds at least one public record of, and [Get a series](/docs/api/get-series) gives one, with its earlier names and the series it became. Neither says how much of a series is held: there is no count of records and no list of issues.
+
+When a publication is added to a public record, corrected or removed, the [change feed](/docs/changes) has a `metadata_corrected` whose `changed_fields` includes `publications`. Get the record again for the new list.
 
 ## Find what replaced a law
 

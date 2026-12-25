@@ -30,6 +30,7 @@ from sqlalchemy.engine import Connection
 from changes.record import (
     DISCLOSED_REASONS,
     WITH_RIGHTS_REVISION,
+    corrected_summary,
     current,
     digest,
     issuer_recorded,
@@ -37,6 +38,8 @@ from changes.record import (
     references_recorded,
     rights_summary,
 )
+from changes.series import PUBLICATIONS
+from changes.series import tables as series_tables
 from rights.lineage import restrictions
 from rights.policy import PRIVACY_REASON
 from schema.models import Source
@@ -740,6 +743,14 @@ class Feed:
             if rights and rights.get("decision"):
                 reasons = [r for r in rights["decision"].get("reasons", []) if r != PRIVACY_REASON]
                 rights = rights | {"decision": rights["decision"] | {"reasons": reasons}}
+        if kind == "metadata_corrected" and PUBLICATIONS in changed_fields and not visible.publications(row):
+            # Where the record was published may no longer be told (the record is held back, or the
+            # publication that made this news was withdrawn in confidence): the rest of the correction is
+            # told without it, and a correction that said nothing else is told to no one (M11b-02).
+            changed_fields = [f for f in changed_fields if f != PUBLICATIONS]
+            if not changed_fields:
+                return None
+            summary = corrected_summary(payload.get("title"), changed_fields)
         withdrawal = None
         # A record merged into one still public is named to every caller by IDs, with the kept record
         # (D2, 2026-12-06); while the kept one is not public, the merge is told as its withdrawal is.
@@ -1103,6 +1114,7 @@ class _Visibility:
         self.conn, self.works, self.names, self.authorities = conn, {}, {}, {}
         self.revisions: dict = {}
         self._withdrawals: Withdrawals | None = None
+        self._series: dict | None = None
         self.lineage = restrictions()
         self.cutoffs = {}
         self.parents = {}
@@ -1126,6 +1138,37 @@ class _Visibility:
                 {"e": event_id},
             )
         return self.revisions[event_id] == revision
+
+    def publications(self, row: dict) -> bool:
+        """Whether a correction that names ``publications`` may still say so: the record is not held back
+        now, nothing told of its publications up to this change has been denied since, and, where the
+        news was a publication added or altered, at least one of those has not been withdrawn in
+        confidence (changes.series; design 3.1, section 3)."""
+        if self._series is None:
+            self._series = series_tables(self.conn)
+        t = self._series
+        caused = (
+            f"SELECT 1 FROM {t['change_event_series_support']} s WHERE s.event_id = :e"
+            " AND s.event_revision = :v AND s.caused"
+        )
+        return bool(
+            self.conn.scalar(
+                text(
+                    f"SELECT NOT EXISTS (SELECT 1 FROM {t['series_hold']} h WHERE h.work_id = :w)"
+                    f" AND NOT EXISTS (SELECT 1 FROM {t['series_denial']} d WHERE d.work_id = :w"
+                    " AND d.occurrence_id IS NULL AND d.through_revision >= :r)"
+                    f" AND (NOT EXISTS ({caused}) OR EXISTS ({caused} AND NOT EXISTS (SELECT 1 FROM"
+                    f" {t['series_denial']} d WHERE d.work_id = :w AND d.occurrence_id = s.occurrence_id"
+                    " AND d.through_revision >= :r)))"
+                ),
+                {
+                    "w": row["work_id"],
+                    "e": row["event_id"],
+                    "v": row["event_revision"],
+                    "r": row["publication_revision"],
+                },
+            )
+        )
 
     def withheld(self, work_id: str) -> int:
         """The publication revision of a record's last confidential withdrawal; 0 when it has none."""

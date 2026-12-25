@@ -808,6 +808,8 @@ def test_the_rights_history_downgrade_drops_a_baseline_but_never_history(feed, c
 
     # Changes recorded with their authority stop a downgrade first (0082); off, it reaches these.
     monkeypatch.setenv("CHANGES_ISSUER_FILTER", "off")
+    # So does the start of recording by series (0087); off, no start is written.
+    monkeypatch.setenv("CHANGES_COLLECTION_RECORDING", "off")
     store, _ = feed  # seeded: each work's rights record is its baseline revision only
     config = Config("alembic.ini")
 

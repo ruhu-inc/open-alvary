@@ -647,6 +647,12 @@ def _rights_changed(rec: _Recorder, item: dict, now: dict | None) -> None:
     )
 
 
+def corrected_summary(title, changed: list[str]) -> str:
+    return (
+        f"The catalogue record for {title} was corrected ({', '.join(f.replace('_', ' ') for f in changed)})."
+    )
+
+
 def rights_summary(title, changed: list[str]) -> str:
     return f"The rights record for {title} changed ({', '.join(f.replace('_', ' ') for f in changed)})."
 
@@ -1684,7 +1690,7 @@ def _compare(rec: _Recorder, work_id: str, now: dict | None, before, status_fiel
             work_id,
             now,
             changed=changed,
-            summary=f"The catalogue record for {title} was corrected ({', '.join(f.replace('_', ' ') for f in changed)}).",
+            summary=corrected_summary(title, changed),
             extra={"previous": {f: before["projection"].get(f) for f in changed if f in SAFE_PREVIOUS}},
             # Routes the correction to those who follow the authority it left; never served.
             left_issuer=before["projection"].get("authority_id") if "authority_id" in changed else None,

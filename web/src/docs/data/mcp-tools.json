@@ -3692,6 +3692,163 @@
           "title": "LinkedAct",
           "type": "object"
         },
+        "PublicationView": {
+          "additionalProperties": true,
+          "description": "One appearance of a record in a series, as a reviewer checked it against the printed issue. Every\nprinted fact is as printed; one that is absent was not recorded, never not printed.",
+          "properties": {
+            "series": {
+              "$ref": "#/$defs/SeriesRef"
+            },
+            "name": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Name"
+            },
+            "number": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Number"
+            },
+            "second_number": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Second Number"
+            },
+            "volume": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Volume"
+            },
+            "part": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Part"
+            },
+            "issue": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "ordinary",
+                    "extraordinary",
+                    "special",
+                    "supplement"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Issue"
+            },
+            "date": {
+              "anyOf": [
+                {
+                  "pattern": "^[0-9]{4}(-[0-9]{2}(-[0-9]{2})?)?$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Date"
+            },
+            "pages": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Pages"
+            },
+            "notice": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Notice"
+            },
+            "language": {
+              "anyOf": [
+                {
+                  "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Language"
+            },
+            "url": {
+              "anyOf": [
+                {
+                  "format": "uri",
+                  "maxLength": 2083,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Url"
+            }
+          },
+          "required": [
+            "series"
+          ],
+          "title": "PublicationView",
+          "type": "object"
+        },
         "RegionalView": {
           "additionalProperties": true,
           "description": "A regional instrument's legal effect, as its reviewed record states it (JUR-04, DAT-03).",
@@ -3750,6 +3907,39 @@
           ],
           "title": "RightsStatus",
           "type": "string"
+        },
+        "SeriesRef": {
+          "additionalProperties": true,
+          "description": "The series a publication belongs to (M11b-02): a gazette or journal as a publication with an\nidentity of its own, under the name it goes by now.",
+          "properties": {
+            "id": {
+              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
+              "title": "Id",
+              "type": "string"
+            },
+            "name": {
+              "title": "Name",
+              "type": "string"
+            },
+            "kind": {
+              "enum": [
+                "gazette",
+                "gazette_supplement",
+                "journal_officiel",
+                "law_report",
+                "court_record"
+              ],
+              "title": "Kind",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "kind"
+          ],
+          "title": "SeriesRef",
+          "type": "object"
         },
         "StatedDateView": {
           "additionalProperties": true,
@@ -3979,6 +4169,7 @@
         }
       },
       "additionalProperties": true,
+      "description": "One record, as its own answer gives it (M11b-02): a record in a list, a search or a citation's\nmatches is a SourceView, and never says where it was published.",
       "properties": {
         "id": {
           "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
@@ -4217,6 +4408,21 @@
             }
           ],
           "default": null
+        },
+        "publications": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/PublicationView"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Publications"
         }
       },
       "required": [
@@ -4231,7 +4437,7 @@
         "rights_status",
         "has_full_text"
       ],
-      "title": "SourceView",
+      "title": "SourceDetail",
       "type": "object"
     }
   },

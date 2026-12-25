@@ -18,7 +18,7 @@ import os
 
 from sqlalchemy import text
 
-from changes.record import DISCLOSED_REASONS, digest, namespace
+from changes.record import DISCLOSED_REASONS, corrected_summary, digest, namespace
 
 TABLES = (
     "change_event",
@@ -124,10 +124,16 @@ PUBLICATIONS = "publications"
 
 
 def recording() -> bool:
-    """Whether changes are routed to series (CHANGES_COLLECTION_RECORDING). Off until the public field and
-    routes are released (stage 4), when it is turned on at a declared start; turned off afterwards only for
-    a faulty writer, which declares a gap."""
-    return os.getenv("CHANGES_COLLECTION_RECORDING", "off").strip().lower() == "on"
+    """Whether changes are routed to series (CHANGES_COLLECTION_RECORDING). On: the first publishing run
+    that finds the tables writes the start, which never moves. Turned off only for a faulty writer, which
+    declares a gap for as long as it is off."""
+    return os.getenv("CHANGES_COLLECTION_RECORDING", "on").strip().lower() != "off"
+
+
+def serving() -> bool:
+    """Whether series are served (CHANGES_COLLECTION_FILTER). Off hides the series routes; recording goes
+    on, and a record still says where it was published."""
+    return os.getenv("CHANGES_COLLECTION_FILTER", "on").strip().lower() != "off"
 
 
 def _recorder_tables(conn) -> dict[str, str] | None:
@@ -339,15 +345,13 @@ def plan(rec, scope: set[str], now: dict, previous: dict) -> dict | None:
                     work,
                     now[work],
                     changed=[PUBLICATIONS],
-                    summary=f"The catalogue record for {title} was corrected ({PUBLICATIONS}).",
+                    summary=corrected_summary(title, [PUBLICATIONS]),
                 )
                 events.append(carrier)
             else:
                 fields = sorted({*carrier["payload"]["changed_fields"], PUBLICATIONS})
                 carrier["payload"]["changed_fields"] = fields
-                carrier["payload"]["summary"] = (
-                    f"The catalogue record for {title} was corrected ({', '.join(f.replace('_', ' ') for f in fields)})."
-                )
+                carrier["payload"]["summary"] = corrected_summary(title, fields)
         for event in events:
             mine = event is carrier
             routes += _routes(

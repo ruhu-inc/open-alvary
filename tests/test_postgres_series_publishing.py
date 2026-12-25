@@ -1,8 +1,8 @@
 """Publishing copies the series and each record's publications in them, and the change log routes each
 change to the series its record is in (M11b-02 stage 3: operations.series, changes.series).
 
-The series, records and publications here are made up. Recording is off unless a test turns it on, as it is
-until the public field is released (stage 4)."""
+The series, records and publications here are made up. Recording is switched off here unless a test turns
+it on, so that each test chooses its own start."""
 
 import hashlib
 import json
@@ -129,7 +129,9 @@ def public(work, shown):
 @pytest.fixture
 def public_catalogue(pg_engine, monkeypatch):
     monkeypatch.delenv("PUBLIC_DOMAIN", raising=False)
-    monkeypatch.delenv("CHANGES_COLLECTION_RECORDING", raising=False)
+    # Recording is on unless it is switched off (stage 4). These tests turn it on themselves, at a start
+    # each one chooses, so the catalogue is made with it off.
+    monkeypatch.setenv("CHANGES_COLLECTION_RECORDING", "off")
     migrate(pg_engine)
     store = Store(pg_engine)
     seed(store)

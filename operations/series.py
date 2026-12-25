@@ -30,6 +30,7 @@ import hashlib
 import json
 from collections import Counter
 from datetime import date
+from urllib.parse import urlsplit
 
 from sqlalchemy import text
 
@@ -186,7 +187,18 @@ def _copy_series(conn, t: dict, series: dict, write: bool) -> dict:
     return report
 
 
-def _eligible(export, public, held, approved, place, start, existing):
+def host(url: str | None) -> str:
+    return (urlsplit(url or "").hostname or "").lower().removeprefix("www.")
+
+
+def mirrored(url: str | None, mirrors) -> bool:
+    """Whether an address is at a retrieval mirror: a site a collection was fetched from that is not the
+    official source. Such an address is never published as where a record can be read officially."""
+    at = host(url)
+    return bool(at) and any(at == m or at.endswith("." + m) for m in mirrors)
+
+
+def _eligible(export, public, held, approved, place, start, existing, mirrors=()):
     """Each publication in force as the row to publish, kept as it is published now, or skipped and why."""
     rows, kept, skipped = {}, set(), Counter()
     examples: dict[str, list[str]] = {}
@@ -236,6 +248,9 @@ def _eligible(export, public, held, approved, place, start, existing):
             }
         else:
             facts = dict(a["facts"] or {})
+            if mirrored(facts.get("url"), mirrors):
+                facts.pop("url")
+                skipped["link_at_a_retrieval_mirror"] += 1  # the publication is shown, without its link
         facts = {k: v for k, v in facts.items() if v not in (None, "")}
         # A historic mark stands only for a printed date before recording began, or, with none printed, for
         # the reason an approver checked it with. Whether the record itself was public then is the
@@ -262,9 +277,12 @@ class Step:
     """One publishing run's series step. ``export``: workbench.series.export, or None where it could not
     be read (then only holds are kept); ``approved``: each published work's record as approved, where this
     run read it; ``aliases``: workbench work -> published work; ``merges``: a merged work -> the work it
-    went into; ``held``: published works that show no publication, and why (names_withheld, privacy_hold)."""
+    went into; ``held``: published works that show no publication, and why (names_withheld, privacy_hold);
+    ``mirrors``: the hosts of the collections' retrieval mirrors, whose addresses are never published."""
 
-    def __init__(self, export: dict | None, *, approved: dict, aliases: dict, merges: dict, held: dict):
+    def __init__(self, export: dict | None, *, approved: dict, aliases: dict, merges: dict, held: dict,
+                 mirrors=()):  # fmt: skip
+        self.mirrors = frozenset(m for m in mirrors if m)
         self.export = export or {"series": {}, "appearances": [], "confidential": []}
         self.read = export is not None
         self.approved, self.aliases, self.merges, self.held = approved, aliases, merges, dict(held)
@@ -418,8 +436,9 @@ class Step:
         works = {self.place(a["origin_work"])[1] for a in export["appearances"]}
         public = self._public(conn, t, works, written)
         rows, kept, skipped, examples = _eligible(
-            export, public, self.held, self.approved, self.place, start.date() if start else None, existing
-        )
+            export, public, self.held, self.approved, self.place, start.date() if start else None, existing,
+            self.mirrors,
+        )  # fmt: skip
         counts = {"added": 0, "updated": 0, "unchanged": len(kept), "removed": 0}
         changed = set(self.ended)
         for occurrence_id, row in sorted(rows.items()):
@@ -486,4 +505,33 @@ class Step:
                 # Recorded even when nothing changed: the run that turns recording on writes its start.
                 if said := record(conn, sorted(changed)):
                     self.report["announced"] = self.report.get("announced", 0) + said
+        return self.report
+
+    def window(self, engine) -> dict:
+        """When recording by series began and whether it is on, for the run's summary: the workbench reads
+        it there to say whether a historic mark will be honoured. A help to reviewers, never the guard:
+        the recorder judges each record against its own start (changes.series)."""
+        from changes.series import recording
+
+        if engine.dialect.name != "postgresql":
+            return self.report
+        with engine.connect() as conn:
+            t = self.ready(conn)
+            if t is None:
+                return self.report
+            start = conn.execute(
+                text(f"SELECT from_revision, from_at FROM {t['series_window']} WHERE kind = 'start'")
+            ).first()
+            gap = conn.scalar(
+                text(
+                    f"SELECT from_at FROM {t['series_window']} WHERE kind = 'recording_gap'"
+                    " AND to_revision IS NULL"
+                )
+            )
+        self.report["recording"] = {
+            "on": recording(),
+            "start_at": start.from_at.isoformat() if start else None,
+            "start_revision": start.from_revision if start else None,
+            "gap_since": gap.isoformat() if gap else None,
+        }
         return self.report

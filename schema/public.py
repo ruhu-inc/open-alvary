@@ -127,6 +127,74 @@ class ChangesSummary(WireModel):
     not_in_text: int = Field(ge=0)
 
 
+# Every kind of series the register keeps. Gazettes and official journals are shown in this version;
+# law reports and court records wait (owner, D7, 2026-12-25).
+SeriesKind = Literal["gazette", "gazette_supplement", "journal_officiel", "law_report", "court_record"]
+
+
+class SeriesRef(WireModel):
+    """The series a publication belongs to (M11b-02): a gazette or journal as a publication with an
+    identity of its own, under the name it goes by now."""
+
+    id: ID
+    name: str
+    kind: SeriesKind
+
+
+class PublicationView(WireModel):
+    """One appearance of a record in a series, as a reviewer checked it against the printed issue. Every
+    printed fact is as printed; one that is absent was not recorded, never not printed."""
+
+    series: SeriesRef
+    name: str | None = Field(**OMIT)
+    number: str | None = Field(**OMIT)
+    second_number: str | None = Field(**OMIT)
+    volume: str | None = Field(**OMIT)
+    part: str | None = Field(**OMIT)
+    issue: Literal["ordinary", "extraordinary", "special", "supplement"] | None = Field(**OMIT)
+    # To the precision printed: 2019, 2019-04 or 2019-04-30.
+    date: str | None = Field(pattern=r"^[0-9]{4}(-[0-9]{2}(-[0-9]{2})?)?$", **OMIT)
+    pages: str | None = Field(**OMIT)
+    notice: str | None = Field(**OMIT)
+    # The language edition it printed, where it printed one only.
+    language: ID | None = Field(**OMIT)
+    # Where a republication can be read, as a reviewer checked it. Never a retrieval mirror's address.
+    url: HttpUrl | None = Field(**OMIT)
+
+
+class SeriesName(WireModel):
+    name: str
+    language: ID
+    role: Literal["current", "former"]
+    used_from: str | None = Field(**OMIT)
+    used_to: str | None = Field(**OMIT)
+
+
+class SeriesRelation(WireModel):
+    kind: Literal["succeeded_by", "split_into", "merged_into"]
+    series: SeriesRef
+    effective: str | None = Field(**OMIT)
+
+
+class SeriesView(WireModel):
+    """A series Open Alvary has checked and holds at least one public record of (M11b-02). It says what
+    the series is, never how much of it is held: there is no count of records and no list of issues."""
+
+    id: ID
+    name: str
+    kind: SeriesKind
+    jurisdiction_id: ID
+    lifecycle: Literal["active", "ended"]
+    publisher: str | None = Field(**OMIT)
+    languages: tuple[ID, ...]
+    names: tuple[SeriesName, ...]
+    relations: tuple[SeriesRelation, ...] = ()
+
+
+class SeriesList(WireModel):
+    items: tuple[SeriesView, ...]
+
+
 class SourceView(Source):
     model_config = ConfigDict(extra="forbid", frozen=True)
     access_mode: Literal["open_full_text", "metadata_link_only"]
@@ -139,6 +207,15 @@ class SourceView(Source):
     regional: RegionalView | None = Field(**OMIT)
     treaty: TreatyView | None = Field(**OMIT)
     changes_summary: ChangesSummary | None = Field(**OMIT)
+
+
+class SourceDetail(SourceView):
+    """One record, as its own answer gives it (M11b-02): a record in a list, a search or a citation's
+    matches is a SourceView, and never says where it was published."""
+
+    # Absent says nothing about whether the record was published anywhere: only that no appearance in a
+    # series is checked and shown.
+    publications: tuple[PublicationView, ...] | None = Field(**OMIT)
 
 
 class RightsViewRecord(RightsRecord):

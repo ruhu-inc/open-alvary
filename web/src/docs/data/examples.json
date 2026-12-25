@@ -642,6 +642,77 @@
     },
     "note": "Shortened to its first courts and relations. The register is a proposal: no entry has been reviewed yet, so every `relation` is `unknown`; `recorded` is what a legally qualified reviewer will check against the words in `rests_on`."
   },
+  "list_series": {
+    "path": {},
+    "query": [
+      [
+        "jurisdiction",
+        "ng"
+      ]
+    ],
+    "answer": {
+      "items": [
+        {
+          "id": "xx-example-gazette",
+          "name": "Example Official Gazette",
+          "kind": "gazette",
+          "jurisdiction_id": "ng",
+          "lifecycle": "active",
+          "publisher": "Example Government Printer",
+          "languages": [
+            "en"
+          ],
+          "names": [
+            {
+              "name": "Example Official Gazette",
+              "language": "en",
+              "role": "current",
+              "used_from": "1964"
+            },
+            {
+              "name": "Example Gazette",
+              "language": "en",
+              "role": "former",
+              "used_to": "1963"
+            }
+          ],
+          "relations": []
+        }
+      ]
+    },
+    "note": "An illustration with invented names: no series is published yet. A series is listed once a reviewer has checked it and a public record appears in it."
+  },
+  "get_series": {
+    "path": {},
+    "query": [],
+    "answer": {
+      "id": "xx-example-gazette",
+      "name": "Example Official Gazette",
+      "kind": "gazette",
+      "jurisdiction_id": "ng",
+      "lifecycle": "active",
+      "publisher": "Example Government Printer",
+      "languages": [
+        "en"
+      ],
+      "names": [
+        {
+          "name": "Example Official Gazette",
+          "language": "en",
+          "role": "current",
+          "used_from": "1964"
+        },
+        {
+          "name": "Example Gazette",
+          "language": "en",
+          "role": "former",
+          "used_to": "1963"
+        }
+      ],
+      "relations": []
+    },
+    "note": "An illustration with invented names: no series is published yet. A series is listed once a reviewer has checked it and a public record appears in it."
+  },
   "search_text": {
     "path": {},
     "query": [

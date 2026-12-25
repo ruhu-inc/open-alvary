@@ -51,11 +51,13 @@ from api.public_stats import PublicStats
 from api.release_adapter import BULK_ELSEWHERE, BulkRequired, LegacyReleases, ReleaseMissing, ReleaseWithdrawn
 from api.reports import LANGUAGE, Refused, Reports, checked, in_text
 from api.repositories import EDGE_ORDER, LegacyRepository, PublicUnavailable, ResultTooLarge
+from api.series import SeriesUnavailable
 from api.store import Store, check_legacy_authority
 from api.structure_guard import StructureGuard
 from api.traffic import Traffic, automated
 from changes.feed import FeedError
 from changes.routes import create_router as create_changes_router
+from changes.series import serving as series_served
 from rights import structure_holds
 from rights.bytes import ByteLedger, Scope
 from rights.database import PolicyNamespace
@@ -874,6 +876,46 @@ def create_site_app(
 
                 payload["coverage"] = coverage(service, page.source_id)
             return payload
+
+    # The series records were published in (M11b-02; api.series). One answer for a series that is
+    # unknown, not yet checked, a duplicate, or has no public record; and for every series while the
+    # collection filter is switched off.
+    NO_SERIES = "There is no such series, or it is not public."
+
+    def _place_name(service, jurisdiction_id: str) -> str | None:
+        found = service.repository.rows("jurisdictions", ids=[jurisdiction_id])
+        return found[0].get("name") if found else None
+
+    @app.get("/series")
+    def series_of_a_place(request: Request):
+        _only(request, "jurisdiction")
+        place = request.query_params.get("jurisdiction") or ""
+        if not re.fullmatch(r"[a-z]{2}(?:-[a-z0-9]{1,12})?", place):
+            raise SiteProblem(400, "invalid_input", "jurisdiction must be a place code, such as ng")
+        if not series_served():
+            return {"jurisdiction_id": place, "jurisdiction_name": None, "items": []}
+        with catalogue() as service:
+            found = service.series_of(place)
+            return {
+                "jurisdiction_id": place,
+                "jurisdiction_name": _place_name(service, place),
+                **found.model_dump(mode="json"),
+            }
+
+    @app.get("/series/{series_id}")
+    def one_series(series_id: str, request: Request):
+        _only(request)
+        if len(series_id) > 120 or not series_served():
+            raise SiteProblem(404, "unavailable", NO_SERIES)
+        with catalogue() as service:
+            try:
+                view = service.series(series_id)
+            except SeriesUnavailable:
+                raise SiteProblem(404, "unavailable", NO_SERIES) from None
+            return {
+                **view.model_dump(mode="json"),
+                "jurisdiction_name": _place_name(service, view.jurisdiction_id),
+            }
 
     @app.get("/rights/{source_id}")
     def rights(source_id: str, request: Request):

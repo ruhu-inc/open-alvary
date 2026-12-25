@@ -66,6 +66,7 @@ from schema.public import (
     RightsViewRecord,
     SearchCoverage,
     SearchPage,
+    SourceDetail,
     SourceFindings,
     SourcePage,
     SourcePropositions,
@@ -585,8 +586,30 @@ class LegacyCatalogue:
     def source(self, source_id):
         pair = self._require(source_id)
         view = self._view(pair)
-        summary = self._changes_summary(*pair)
-        return view.model_copy(update={"changes_summary": summary}) if summary else view
+        # One record's own answer (SourceDetail): with where it was published, which no list, search or
+        # citation match says (api.series).
+        fields = {name: getattr(view, name) for name in SourceView.model_fields}
+        return SourceDetail(
+            **fields
+            | {
+                "changes_summary": self._changes_summary(*pair),
+                "publications": self._series().publications(view.id) or None,
+            }
+        )
+
+    def _series(self):
+        from api.series import Series
+
+        return Series(self.repository, self.now)
+
+    def series_of(self, jurisdiction: str):
+        """A place's public series (api.series): reference data, as its courts and memberships are."""
+        from schema.public import SeriesList
+
+        return SeriesList(items=self._series().of(jurisdiction))
+
+    def series(self, series_id: str):
+        return self._series().one(series_id)
 
     def _changes_reader(self):
         """The reviewed changes (corpus.legal_change), read once per work for this request."""

@@ -14,8 +14,8 @@ from schema.public import (
     ExpressionPage,
     LegalChangePage,
     SearchPage,
+    SourceDetail,
     SourceRelationships,
-    SourceView,
     TextSearchPage,
 )
 
@@ -124,7 +124,7 @@ OUTPUT_SCHEMAS: dict[str, dict[str, Any]] = {
     "get_coverage": _pydantic_output_schema(CoverageView),
     "get_relationships": _pydantic_output_schema(SourceRelationships),
     "get_legal_changes": _pydantic_output_schema(LegalChangePage),
-    "get_source": _pydantic_output_schema(SourceView),
+    "get_source": _pydantic_output_schema(SourceDetail),
     "list_changes": LIST_CHANGES_SCHEMA,
     "list_expressions": _pydantic_output_schema(ExpressionPage),
     "resolve_citation": _pydantic_output_schema(CitationView),

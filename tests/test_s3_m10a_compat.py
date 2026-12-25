@@ -110,6 +110,10 @@ ADDED = {
     "GET /changes 200.events[].reference: new field": "`reference` object",
     "GET /changes/recent 200.events[].reference: new field": "`reference` object",
     "GET /changes/{event_id} 200.reference: new field": "`reference` object",
+    # M11b-02: where a record was published, and the series themselves.
+    "GET /sources/{source_id} 200.publications: new field": "now has `publications`",
+    "GET /series: new operation": "list-series",
+    "GET /series/{series_id}: new operation": "get-series",
 }
 
 

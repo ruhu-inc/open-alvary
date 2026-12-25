@@ -3269,7 +3269,7 @@ def run(
             }
         # Which series each record was published in (operations.series; M11b-02). Its safety part comes
         # with the take-downs: no refusal below stops it, and a failure of it fails the run.
-        series_step = series_step_for(review_store, target_store, readings)
+        series_step = series_step_for(review_store, target_store, readings, library)
         if not dry_run:
             series_step.safety(target_store.engine)
         if unavailable:
@@ -3400,7 +3400,7 @@ def run(
         if not protected:
             target_store.before_changes = None
             series_step.finish(target_store.engine, dry_run=dry_run)
-        summary["series"] = series_step.report
+        summary["series"] = series_step.window(target_store.engine)
         if not protected:
             summary["legal_changes"] = publish_legal_changes(
                 review_store, target_store, readings, dry_run=dry_run,
@@ -3429,12 +3429,13 @@ def run(
     return {"run": number, **summary}
 
 
-def series_step_for(review_store, target_store, readings):
+def series_step_for(review_store, target_store, readings, library=None):
     """This run's series step (operations.series.Step). What the workbench has checked is read once, here;
     a read that fails (the tables or their grant missing) leaves what is published as it is, and is said.
     The records that show no publication are those held for privacy, with names withheld, or being
     withdrawn for a reason that is not told."""
     from operations.series import Step
+    from operations.series import host as series_host
     from workbench import series as register
 
     try:
@@ -3454,6 +3455,10 @@ def series_step_for(review_store, target_store, readings):
         aliases=PUBLISHED_WORK_ALIASES,
         merges={old: kept for r in readings for old, kept in r.merges.items()},
         held=held,
+        mirrors={
+            series_host(manifest.get("retrieval_mirror"))
+            for manifest, _ in getattr(library, "collections", ())
+        },
     )
 
 

@@ -2184,7 +2184,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SourceView"
+                  "$ref": "#/components/schemas/SourceDetail"
                 }
               }
             },
@@ -6468,6 +6468,309 @@
         "description": "A jurisdiction's courts and tribunals with their levels, appeal routes and the dates their roles apply; how each court's decisions bear on the others (`binding`, `prevails_on_matter`, `binding_in_referred_case`, `persuasive` or `not_applicable`), each in the words of its source; and whether precedent binds there at all. A regional or continental body's register also gives the states its courts reach, the routes from their courts to its own and declarations admitting cases from individuals; its bearing on a member state's courts is limited to the subject matter its sources give. Every entry has its sources and its own review: `structural` for courts, matters, members, routes and declarations, `doctrinal` (by a legally qualified reviewer) for relations and the precedent rule. Until a relation has its own doctrinal review its `relation` is `unknown`, and `recorded` shows what awaits review. A jurisdiction with no register answers an empty one.",
         "tags": [
           "Courts"
+        ]
+      }
+    },
+    "/series": {
+      "get": {
+        "summary": "List a jurisdiction's series",
+        "operationId": "list_series",
+        "parameters": [
+          {
+            "name": "jurisdiction",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 40,
+              "title": "Jurisdiction"
+            },
+            "description": "The jurisdiction ID, such as `ng` or `aa-ohada`. Required."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeriesList"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              }
+            }
+          },
+          "400": {
+            "description": "A parameter is unknown, malformed or out of range (`invalid_input`).",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No key or token, or one that is unknown, revoked, expired or for another resource (`credential_required`, `invalid_credentials`). WWW-Authenticate says where to get one.",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The organisation has no access, or its access does not include this (`entitlement_required`, `entitlement_lapsed`, `insufficient_scope`, `account_inactive`, `organisation_suspended`). On Starter, the request is about a jurisdiction other than the plan's one (`jurisdiction_not_included`).",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "An allowance is used up for now (`rate_limited`). Retry-After says when to try again.",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Access or the corpus cannot be checked right now (`temporarily_unavailable`, `capacity_exhausted`). Try again shortly, or after Retry-After when it is sent.",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfterWhenKnown"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "description": "The gazettes and official journals of a jurisdiction that Open Alvary has checked and holds at least one public record of, in ID order: each with the name it goes by now, its earlier names, its publisher and the series it became or was split into. A record's own answer says which series it was published in (`publications`). A series not listed is not known to Open Alvary, not yet checked, or has no public record here: the list says nothing about whether a gazette exists. There is no count of records and no list of issues: not every issue is held, and not every record is linked to its series yet. Law reports are not listed in this version.",
+        "tags": [
+          "Catalogue"
+        ]
+      }
+    },
+    "/series/{series_id}": {
+      "get": {
+        "summary": "Get a series",
+        "operationId": "get_series",
+        "parameters": [
+          {
+            "name": "series_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 120,
+              "title": "Series Id"
+            },
+            "description": "The series ID, such as a record's `publications[].series.id`."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeriesView"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              }
+            }
+          },
+          "401": {
+            "description": "No key or token, or one that is unknown, revoked, expired or for another resource (`credential_required`, `invalid_credentials`). WWW-Authenticate says where to get one.",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The organisation has no access, or its access does not include this (`entitlement_required`, `entitlement_lapsed`, `insufficient_scope`, `account_inactive`, `organisation_suspended`). On Starter, the request is about a jurisdiction other than the plan's one (`jurisdiction_not_included`).",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such series, or it is not public: unknown, not yet checked, recorded twice, or with no public record (`unavailable`). The answer is the same for each.",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "An allowance is used up for now (`rate_limited`). Retry-After says when to try again.",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Access or the corpus cannot be checked right now (`temporarily_unavailable`, `capacity_exhausted`). Try again shortly, or after Retry-After when it is sent.",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfterWhenKnown"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "description": "One series by its ID, as [List a jurisdiction's series](/docs/api/list-series) gives it. An ID that Open Alvary recorded twice for one series answers 404: use the ID a record's `publications` gives, which is always the series itself.",
+        "tags": [
+          "Catalogue"
         ]
       }
     },
@@ -13094,6 +13397,164 @@
         "title": "ProvisionView",
         "description": "An article a suspension rests on, as cited: the instrument, the article, why it is cited (the basis\nthe decision itself cites, or the treaty's rule it applies), where it was read and the words read\nthere when recorded."
       },
+      "PublicationView": {
+        "properties": {
+          "series": {
+            "$ref": "#/components/schemas/SeriesRef",
+            "description": "The series it was published in."
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name",
+            "description": "The series' name as printed on that issue, when recorded. It may differ from the name the series goes by now."
+          },
+          "number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Number",
+            "description": "The issue's number as printed."
+          },
+          "second_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Second Number",
+            "description": "A second number the publication also carries, such as a legal notice number."
+          },
+          "volume": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Volume",
+            "description": "The volume as printed."
+          },
+          "part": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Part",
+            "description": "The part or supplement as printed."
+          },
+          "issue": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "ordinary",
+                  "extraordinary",
+                  "special",
+                  "supplement"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issue",
+            "description": "`ordinary`, `extraordinary`, `special` or `supplement`, when recorded."
+          },
+          "date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9]{4}(-[0-9]{2}(-[0-9]{2})?)?$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date",
+            "description": "The date printed, as precisely as it is printed: `2019`, `2019-04` or `2019-04-30`."
+          },
+          "pages": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pages",
+            "description": "The pages as printed."
+          },
+          "notice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notice",
+            "description": "The notice number as printed."
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language",
+            "description": "The language edition this issue printed, where it printed one only."
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2083,
+                "minLength": 1,
+                "format": "uri"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url",
+            "description": "Where a republication can be read officially, when a reviewer checked one. The record's own official link is its `canonical_url`."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "series"
+        ],
+        "title": "PublicationView",
+        "description": "One appearance of a record in a series, as a reviewer checked it against the printed issue. Every\nprinted fact is as printed; one that is absent was not recorded, never not printed."
+      },
       "RankingExplanation": {
         "properties": {
           "position": {
@@ -13902,6 +14363,533 @@
           "items"
         ],
         "title": "SearchPage"
+      },
+      "SeriesList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SeriesView"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "The series, in ID order."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "SeriesList"
+      },
+      "SeriesName": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "The name as printed."
+          },
+          "language": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
+            "title": "Language",
+            "description": "Its language."
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "current",
+              "former"
+            ],
+            "title": "Role",
+            "description": "`current` or `former`."
+          },
+          "used_from": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Used From",
+            "description": "When the name came into use, as precisely as known: a year, a month or a day."
+          },
+          "used_to": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Used To",
+            "description": "When it stopped being used."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "language",
+          "role"
+        ],
+        "title": "SeriesName"
+      },
+      "SeriesRef": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
+            "title": "Id",
+            "description": "The series ID. It doesn't change. Read it with [Get a series](/docs/api/get-series)."
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "The name the series goes by now."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "gazette",
+              "gazette_supplement",
+              "journal_officiel",
+              "law_report",
+              "court_record"
+            ],
+            "title": "Kind",
+            "description": "`gazette`, `gazette_supplement` or `journal_officiel`. `law_report` and `court_record` are kept for later versions and are not served yet."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "kind"
+        ],
+        "title": "SeriesRef",
+        "description": "The series a publication belongs to (M11b-02): a gazette or journal as a publication with an\nidentity of its own, under the name it goes by now."
+      },
+      "SeriesRelation": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "succeeded_by",
+              "split_into",
+              "merged_into"
+            ],
+            "title": "Kind",
+            "description": "`succeeded_by`, `split_into` or `merged_into`."
+          },
+          "series": {
+            "$ref": "#/components/schemas/SeriesRef",
+            "description": "The other series."
+          },
+          "effective": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective",
+            "description": "When, as precisely as known."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "series"
+        ],
+        "title": "SeriesRelation"
+      },
+      "SeriesView": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
+            "title": "Id",
+            "description": "The series ID. It doesn't change."
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "The name it goes by now, in its first language."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "gazette",
+              "gazette_supplement",
+              "journal_officiel",
+              "law_report",
+              "court_record"
+            ],
+            "title": "Kind",
+            "description": "`gazette`, `gazette_supplement` or `journal_officiel`. `law_report` and `court_record` are kept for later versions and are not served yet."
+          },
+          "jurisdiction_id": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
+            "title": "Jurisdiction Id",
+            "description": "The jurisdiction whose series it is."
+          },
+          "lifecycle": {
+            "type": "string",
+            "enum": [
+              "active",
+              "ended"
+            ],
+            "title": "Lifecycle",
+            "description": "`active`, or `ended` when it is no longer published."
+          },
+          "publisher": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publisher",
+            "description": "Its publisher as printed, when recorded."
+          },
+          "languages": {
+            "items": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$"
+            },
+            "type": "array",
+            "title": "Languages",
+            "description": "The languages it is printed in, the first one first."
+          },
+          "names": {
+            "items": {
+              "$ref": "#/components/schemas/SeriesName"
+            },
+            "type": "array",
+            "title": "Names",
+            "description": "Every name it has had, each with its language and whether it is `current` or `former`."
+          },
+          "relations": {
+            "items": {
+              "$ref": "#/components/schemas/SeriesRelation"
+            },
+            "type": "array",
+            "title": "Relations",
+            "default": [],
+            "description": "The series it became, was split into or was merged into, where that series is public here too."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "jurisdiction_id",
+          "lifecycle",
+          "languages",
+          "names"
+        ],
+        "title": "SeriesView",
+        "description": "A series Open Alvary has checked and holds at least one public record of (M11b-02). It says what\nthe series is, never how much of it is held: there is no count of records and no list of issues."
+      },
+      "SourceDetail": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
+            "title": "Id",
+            "description": "The record's ID, such as `ng-foi-act-2011`. It doesn't change."
+          },
+          "jurisdiction_id": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
+            "title": "Jurisdiction Id",
+            "description": "Its jurisdiction, such as `ng` or `rw`."
+          },
+          "authority_id": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
+            "title": "Authority Id",
+            "description": "The authority that issued it, such as a legislature or ministry."
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Title",
+            "description": "The title as published."
+          },
+          "document_type": {
+            "type": "string",
+            "enum": [
+              "constitution",
+              "act",
+              "regulation",
+              "judgment",
+              "gazette",
+              "guidance",
+              "treaty",
+              "other"
+            ],
+            "title": "Document Type",
+            "description": "`constitution`, `act`, `regulation`, `judgment`, `gazette`, `guidance`, `treaty` or `other`."
+          },
+          "canonical_url": {
+            "type": "string",
+            "maxLength": 2083,
+            "minLength": 1,
+            "format": "uri",
+            "title": "Canonical Url",
+            "description": "The official source (see `url_kind`)."
+          },
+          "url_kind": {
+            "type": "string",
+            "enum": [
+              "document",
+              "landing_page",
+              "discovery"
+            ],
+            "title": "Url Kind",
+            "default": "landing_page",
+            "description": "What `canonical_url` is: `document` (the file itself), `landing_page` (the official page for it) or `discovery` (an official listing where it can be found)."
+          },
+          "citation": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Citation",
+            "description": "How it is cited."
+          },
+          "language": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
+            "title": "Language",
+            "default": "en",
+            "description": "Its language, such as `en`, `fr` or `rw`."
+          },
+          "legal_status": {
+            "type": "string",
+            "enum": [
+              "unknown",
+              "current",
+              "historical",
+              "repealed",
+              "superseded"
+            ],
+            "title": "Legal Status",
+            "default": "unknown",
+            "description": "Whether it is in force, as far as the catalogue has checked: `current`, `historical`, `repealed`, `superseded` or `unknown`."
+          },
+          "status_evidence": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2083,
+                "minLength": 1,
+                "format": "uri"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Evidence",
+            "description": "An official link supporting the legal status, when there is one."
+          },
+          "legal_status_detail": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "in_force",
+                  "partly_in_force",
+                  "not_yet_in_force",
+                  "repealed",
+                  "expired",
+                  "superseded",
+                  "suspended",
+                  "struck_down",
+                  "lapsed",
+                  "withdrawn",
+                  "pending",
+                  "historical",
+                  "decided",
+                  "unknown"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Legal Status Detail",
+            "description": "The legal status as reviewers recorded it, when it says more than `legal_status`: `in_force`, `partly_in_force` (some parts not yet in force), `not_yet_in_force`, `repealed`, `expired`, `superseded`, `suspended`, `struck_down`, `lapsed`, `withdrawn`, `pending` (a bill), `historical` or `decided` (a judgment). Absent when not recorded; `legal_status` keeps its five values. A law in force may still have sections later laws changed: this says nothing about particular sections."
+          },
+          "status_as_of": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status As Of",
+            "description": "The day the legal status was last checked against its sources, when recorded."
+          },
+          "status_note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 4000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Note",
+            "description": "What the reviewer found when checking the status (the sources read, the laws that amend or repeal it, whether this text includes those changes), when recorded. Left out where names in the case are withheld."
+          },
+          "catalogue_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalogue Note",
+            "description": "A public caveat about this record, when there is one."
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary",
+            "description": "One sentence on what it is."
+          },
+          "year": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 2200.0,
+                "minimum": 1800.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Year",
+            "description": "The year it was made, when known."
+          },
+          "regional": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RegionalView"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a regional instrument: the organ that adopted it, its legal effect, the member states it binds and its transposition deadline, as its record states them."
+          },
+          "treaty": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TreatyView"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a treaty: its status as its record states it, with each party's signature, ratification, accession and denunciation, its reservations and the acts that domesticate it."
+          },
+          "former_ids": {
+            "items": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$"
+            },
+            "type": "array",
+            "title": "Former Ids",
+            "description": "The IDs of records that proved to be this same legal work (the same judgment published twice, say) and were merged into it. Reading one answers `410` `withdrawn` with `reason_code` `merged` and `merged_into` this record's ID. Left out when there are none."
+          },
+          "access_mode": {
+            "type": "string",
+            "enum": [
+              "open_full_text",
+              "metadata_link_only"
+            ],
+            "title": "Access Mode",
+            "description": "`open_full_text` when a text is cleared for reuse here; `metadata_link_only` when only the record and the official link are."
+          },
+          "rights_status": {
+            "$ref": "#/components/schemas/RightsStatus",
+            "description": "The rights decision for its text: `OPEN`, `OPEN_WITH_CONDITIONS`, `LINK_ONLY`, `RESTRICTED` or `RIGHTS_UNDER_REVIEW`."
+          },
+          "has_full_text": {
+            "type": "boolean",
+            "title": "Has Full Text",
+            "description": "Whether Get a record's texts returns a text for it."
+          },
+          "changes_summary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChangesSummary"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How later laws affect this record, before you read any part: how many reviewed changes, the parts they touch (`affected`, up to 50, then `affected_more`), and how many no published text of it includes (`not_in_text`). Absent when none is recorded."
+          },
+          "publications": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PublicationView"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publications",
+            "description": "Where the record was published: each appearance in a gazette or official journal that a reviewer checked against the printed issue, oldest first. Only on the answer for one record, never in a list or a search. Absent when none is checked and shown: that says nothing about whether the record was published anywhere."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "jurisdiction_id",
+          "authority_id",
+          "title",
+          "document_type",
+          "canonical_url",
+          "citation",
+          "access_mode",
+          "rights_status",
+          "has_full_text"
+        ],
+        "title": "SourceDetail",
+        "description": "One record, as its own answer gives it (M11b-02): a record in a list, a search or a citation's\nmatches is a SourceView, and never says where it was published."
       },
       "SourceFindings": {
         "properties": {

@@ -51,6 +51,10 @@ REQUESTS: dict[str, tuple[dict[str, str], list[tuple[str, str]]]] = {
     "get_coverage": ({}, []),
     "list_court_registers": ({}, []),
     "get_court_register": ({"jurisdiction": "ke"}, []),
+    # No series is published yet, so these answers are an illustration with invented names (kept from
+    # web/src/docs/data/examples.json, where they are written by hand), and {series_id} stays in the address.
+    "list_series": ({}, [("jurisdiction", "ng")]),
+    "get_series": ({}, []),
     "search_text": ({}, [("q", "personal data consent"), ("jurisdiction", "ng")]),
     "retrieve_evidence": ({}, [("q", "when must a data controller report a breach"), ("jurisdiction", "ng")]),
     "check_currentness": ({}, []),

@@ -51,10 +51,12 @@ from api.openapi_docs import describe
 from api.reach import EVERYWHERE, OutsidePlan, OutsidePlanLimited, Reach
 from api.release_adapter import LegacyReleases, ReleaseMissing, ReleaseWithdrawn, holds_text
 from api.repositories import LegacyRepository, PublicUnavailable, ResultTooLarge
+from api.series import SeriesUnavailable
 from api.store import Store, check_legacy_authority
 from api.structure_guard import StructureGuard
 from changes.feed import FeedError, Withdrawals
 from changes.routes import create_router as create_changes_router
+from changes.series import serving
 from retrieval.check import Checker, MappingGap
 from retrieval.pack import INCLUDE, Retriever
 from retrieval.pack import Request as EvidenceRequest
@@ -79,11 +81,13 @@ from schema.public import (
     RightsHistory,
     RightsView,
     SearchPage,
+    SeriesList,
+    SeriesView,
+    SourceDetail,
     SourceFindings,
     SourcePage,
     SourcePropositions,
     SourceRelationships,
-    SourceView,
     StructurePage,
     TextSearchPage,
     VersionPage,
@@ -231,6 +235,13 @@ def create_v1_app(
             return problem("withdrawn", request_id(request), detail=WITHDRAWN[named])
         return problem("unavailable", request_id(request))
 
+    @app.exception_handler(SeriesUnavailable)
+    async def no_series(request, exception):
+        # One answer for a series that is unknown, proposed, a duplicate, or has no public record.
+        return problem(
+            "unavailable", request_id(request), detail="There is no such series, or it is not public."
+        )
+
     @app.exception_handler(InvalidSearch)
     async def invalid_search(request, exception):
         return problem("invalid_input", request_id(request), detail=str(exception))
@@ -285,7 +296,7 @@ def create_v1_app(
         reach(request).admit(*sorted(scope.jurisdictions))
         return scope
 
-    def check_source(request: Request, service: LegacyCatalogue, source_id: str) -> SourceView:
+    def check_source(request: Request, service: LegacyCatalogue, source_id: str) -> SourceDetail:
         view = service.source(source_id)
         reach(request).admit(view.jurisdiction_id)
         return view
@@ -382,7 +393,9 @@ def create_v1_app(
         )
 
     @app.get("/sources/{source_id}")
-    def source(request: Request, source_id: str, service: LegacyCatalogue = Depends(catalogue)) -> SourceView:
+    def source(
+        request: Request, source_id: str, service: LegacyCatalogue = Depends(catalogue)
+    ) -> SourceDetail:
         return check_source(request, service, source_id)
 
     @app.get("/sources/{source_id}/relationships")
@@ -834,6 +847,29 @@ def create_v1_app(
             return courts.public(courts.load(jurisdiction))
         except ValueError as error:
             raise PublicUnavailable("This court register is unavailable") from error
+
+    # The series records were published in (M11b-02): reference data, as court registers are, so no plan
+    # narrows them. Hidden while the collection filter is switched off (changes.series.serving).
+    def series_served():
+        if not serving():
+            raise StarletteHTTPException(status_code=404)
+
+    @app.get("/series")
+    def series_of_a_place(
+        jurisdiction: str = Query(min_length=2, max_length=40),
+        service: LegacyCatalogue = Depends(catalogue),
+    ) -> SeriesList:
+        series_served()
+        if not PLACE.fullmatch(jurisdiction):
+            raise InvalidSearch("jurisdiction: a place code, such as `ke`, `ng-la` or `aa-ohada`")
+        return service.series_of(jurisdiction)
+
+    @app.get("/series/{series_id}")
+    def one_series(
+        series_id: str = PathParam(max_length=120), service: LegacyCatalogue = Depends(catalogue)
+    ) -> SeriesView:
+        series_served()
+        return service.series(series_id)
 
     @app.get("/rights/{source_id}")
     def rights(request: Request, source_id: str, service: LegacyCatalogue = Depends(catalogue)) -> RightsView:

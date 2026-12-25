@@ -40,6 +40,7 @@ FIELDS = {
     "date_published": "Date published",
     "date_commenced": "Commencement date",
     "relations": "Related records",
+    "publications": "Where it was published",
 }
 REVIEW = {
     "reviewed": "Checked by a reviewer",

@@ -57,6 +57,19 @@ def test_every_page_of_the_website_has_its_route(client):
     assert client.get("/site/v1/search?q=freedom").json()["total"] == 1
 
 
+def test_the_series_routes_answer_where_no_series_is_published(client):
+    # Without the series register (here, no PostgreSQL): an empty list for a place, and no series.
+    listed = client.get("/site/v1/series?jurisdiction=ng")
+    assert listed.status_code == 200 and listed.json()["items"] == []
+    assert listed.headers["cache-control"] == "no-store"
+    assert listed.json()["jurisdiction_name"]
+    missing = client.get("/site/v1/series/ng-made-up-gazette")
+    assert missing.status_code == 404 and missing.json()["code"] == "unavailable"
+    assert client.get("/site/v1/series").status_code == 400  # never a list of every series
+    assert client.get("/site/v1/series?jurisdiction=ng&page=2").status_code == 400
+    assert "publications" not in client.get(f"/site/v1/sources/{SOURCE}").json()
+
+
 def test_the_home_pages_totals_come_from_the_catalogue_and_are_held_thirty_seconds(catalogue, store):
     store.save(catalogue)
     asked, now = [], [0.0]
