@@ -43,6 +43,15 @@ def downgrade():
     if op.get_bind().dialect.name != "postgresql":
         return
     a = schema()
+    conn = op.get_bind()
+    # A paused attachment would start sending again, to a monitor that does not hear of withdrawals (W17).
+    op.execute(f"LOCK TABLE {a}.webhook_endpoint_watch IN ACCESS EXCLUSIVE MODE")
+    paused = conn.scalar(text(f"SELECT count(*) FROM {a}.webhook_endpoint_watch WHERE paused_at IS NOT NULL"))
+    if paused:
+        raise RuntimeError(
+            f"{paused} webhook attachments are paused and would resume without the guard: detach them or"
+            " add withdrawals to their monitors before downgrading"
+        )
     op.execute(
         f"ALTER TABLE {a}.webhook_endpoint_watch DROP CONSTRAINT webhook_endpoint_watch_paused,"
         " DROP COLUMN paused_reason, DROP COLUMN paused_at"

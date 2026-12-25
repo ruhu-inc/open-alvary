@@ -73,6 +73,21 @@ ON CONFLICT (work_id) DO NOTHING"""
 def downgrade():
     if op.get_bind().dialect.name != "postgresql":
         return
-    _, _, corpus = _names()
+    conn, _, corpus = _names()
+    # A merged ID is kept for good. The way back is open only while every one of them can be read again
+    # from a record's former_ids, as the way forward reads them (W17): locked first, so none is added
+    # between the check and the drop.
+    op.execute(f"LOCK TABLE {corpus}.merged_identity, sources IN ACCESS EXCLUSIVE MODE")
+    lost = conn.scalar(
+        text(
+            f"""SELECT count(*) FROM {corpus}.merged_identity m WHERE NOT EXISTS (
+SELECT 1 FROM sources s WHERE coalesce(s.payload::jsonb->'former_ids', '[]'::jsonb) ? m.work_id)"""
+        )
+    )
+    if lost:
+        raise RuntimeError(
+            f"{lost} merged IDs are kept only in corpus.merged_identity and would be lost: restore from a"
+            " backup taken before the upgrade instead of downgrading"
+        )
     op.execute(f"DROP TABLE {corpus}.merged_identity")
     op.execute(f"DROP FUNCTION {corpus}.merged_identity_kept()")

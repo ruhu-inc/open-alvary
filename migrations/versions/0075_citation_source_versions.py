@@ -38,5 +38,17 @@ def downgrade():
     if op.get_bind().dialect.name != "postgresql":
         return
     schema = corpus()
+    conn = op.get_bind()
+    # Which version a quote was taken from cannot be worked out again once dropped (W17).
+    for table in ("citation", "judicial_treatment"):
+        op.execute(f"LOCK TABLE {schema}.{table} IN ACCESS EXCLUSIVE MODE")
+        bound = conn.scalar(
+            text(f"SELECT count(*) FROM {schema}.{table} WHERE source_version_id IS NOT NULL")
+        )
+        if bound:
+            raise RuntimeError(
+                f"{bound} rows of corpus.{table} name the version their quote is from, which would be lost:"
+                " restore from a backup taken before the upgrade instead of downgrading"
+            )
     for table in ("citation", "judicial_treatment"):
         op.execute(f"ALTER TABLE {schema}.{table} DROP COLUMN source_version_id")

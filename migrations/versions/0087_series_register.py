@@ -300,6 +300,8 @@ def downgrade():
     # of recording, a hold or a denial. The start outlives the purge of the routes written after it.
     for table in (*CORPUS, *CHANGES):
         qualified = ns.qualified(conn, _schema(table), table)
+        # Locked before it is looked at, so that no first row arrives between the check and the drop (W17).
+        op.execute(f"LOCK TABLE {qualified} IN ACCESS EXCLUSIVE MODE")
         if conn.scalar(text(f"SELECT EXISTS(SELECT 1 FROM {qualified})")):
             raise RuntimeError(
                 f"The series register is in use ({table} has rows); turn the collection filter off"
