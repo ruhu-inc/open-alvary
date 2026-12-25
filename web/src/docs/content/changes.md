@@ -156,11 +156,27 @@ Narrow the feed with any of these; repeat a parameter for several values. Values
 | `type` | Kinds of change, such as `withdrawal`. |
 | `class` | Document types, such as `act`. |
 | `language` | The language of the affected text. |
+| `collection` | Series, by ID: changes to records that were published in that gazette or official journal. See [Follow a series](#follow-a-series). |
 | `q` | Whole words in the title, citation or summary. |
 
 A withdrawal of a whole record, named or not, matches every filter except `type`, so a filtered feed never misses one. A withdrawal that shows no title is never selected by `q` on words it no longer shows: it matches every `q`.
 
 A resume token belongs to its filters: keep one token per set of filters.
+
+### Follow a series
+
+`collection` takes the ID of a series, as [List a jurisdiction's series](/docs/api/list-series) gives it, and selects the changes to records that were published in it. Each change says the series its record is in, in `collections`: the ID, the series' current name and its kind.
+
+What it tells you, and what it does not:
+
+- You hear about changes to records that Open Alvary holds and has linked to the series. Not every issue is held, and not every record is linked yet. Nothing says how much of a series is held.
+- Linking an older record to its series sends no change. A record linked when it is first published, or a new republication, does.
+- A correction that moves a record to another series reaches those who follow either. The change names only the series the record is in now.
+- Changes recorded before `collection_filter_since` in [`/change-coverage`](/docs/api/get-change-coverage) are not matched, nor are changes inside one of its `collection_filter_gaps`. Changes about a jurisdiction (coverage, memberships, suspensions) belong to no series.
+- A series with no public record is refused as [`invalid_filter`](/docs/errors#invalid_filter), in the same words as one that does not exist. A resume token you already hold for it goes on working.
+- A series that was recorded twice is one series: either ID selects the same changes, and a change names the series by the ID it keeps.
+
+Law reports are not series you can follow in this version.
 
 ### When the feed answers an error
 
@@ -185,4 +201,4 @@ Feeds are for reading, not for keeping a copy: use the feed API above for that. 
 
 ## From an AI tool
 
-Connected AI tools read the same changes with the `list_changes` and `get_change` [tools](/docs/api/mcp#list_changes). Ask, for example, "What changed in Nigeria's catalogue this month?"
+Connected AI tools read the same changes with the `list_changes` and `get_change` [tools](/docs/api/mcp#list_changes). `list_changes` takes `collection` as the feed does. Ask, for example, "What changed in Nigeria's catalogue this month?"

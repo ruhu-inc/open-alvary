@@ -147,7 +147,9 @@ def test_pages_cursors_resume_tokens_and_their_refusals(feed, cleared):
     other = client.get("/changes", params={"limit": 1, "cursor": first["next_cursor"], "type": "withdrawal"})
     assert other.status_code == 400 and other.json()["code"] == "invalid_cursor"
     assert client.get("/changes", params={"colour": "red"}).json()["code"] == "invalid_input"
-    assert client.get("/changes", params={"collection": "x"}).json()["code"] == "unsupported_filter"
+    assert client.get("/changes", params={"topic": "x"}).json()["code"] == "unsupported_filter"
+    # A series is a filter now; one that is not a public series is refused as any wrong value is.
+    assert client.get("/changes", params={"collection": "x"}).json()["code"] == "invalid_filter"
 
 
 def test_a_new_epoch_tells_clients_to_reconcile(feed, cleared, monkeypatch):

@@ -275,6 +275,20 @@
             "explode": true
           },
           {
+            "name": "collection",
+            "in": "query",
+            "required": false,
+            "description": "Series IDs, as `GET /series` gives them: changes to records that were published in that series (a gazette or an official journal), as far as Open Alvary holds them and has linked them. Not every issue is held, not every record is linked yet, and linking an older record sends no change. A correction that moved a record to another series also reaches those who follow the one it left. Changes recorded before `collection_filter_since` in `/change-coverage`, or in one of its gaps, are not matched, nor are changes about a jurisdiction. A series with no public record is refused like an unknown one. Up to 50.",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "style": "form",
+            "explode": true
+          },
+          {
             "name": "q",
             "in": "query",
             "required": false,
@@ -590,6 +604,20 @@
             "explode": true
           },
           {
+            "name": "collection",
+            "in": "query",
+            "required": false,
+            "description": "Series IDs, as `GET /series` gives them: changes to records that were published in that series (a gazette or an official journal), as far as Open Alvary holds them and has linked them. Not every issue is held, not every record is linked yet, and linking an older record sends no change. A correction that moved a record to another series also reaches those who follow the one it left. Changes recorded before `collection_filter_since` in `/change-coverage`, or in one of its gaps, are not matched, nor are changes about a jurisdiction. A series with no public record is refused like an unknown one. Up to 50.",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "style": "form",
+            "explode": true
+          },
+          {
             "name": "q",
             "in": "query",
             "required": false,
@@ -865,6 +893,20 @@
             "explode": true
           },
           {
+            "name": "collection",
+            "in": "query",
+            "required": false,
+            "description": "Series IDs, as `GET /series` gives them: changes to records that were published in that series (a gazette or an official journal), as far as Open Alvary holds them and has linked them. Not every issue is held, not every record is linked yet, and linking an older record sends no change. A correction that moved a record to another series also reaches those who follow the one it left. Changes recorded before `collection_filter_since` in `/change-coverage`, or in one of its gaps, are not matched, nor are changes about a jurisdiction. A series with no public record is refused like an unknown one. Up to 50.",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "style": "form",
+            "explode": true
+          },
+          {
             "name": "q",
             "in": "query",
             "required": false,
@@ -1130,6 +1172,20 @@
             "in": "query",
             "required": false,
             "description": "Authority IDs, such as `ng-cbn`: changes to records whose catalogue authority this is. One authority is recorded for each record, so a record issued by several bodies is found under one of them only. Changes recorded before `issuer_filter_since` in `/change-coverage` carry no authority and are not matched, nor are changes about a jurisdiction. An authority with no public record is refused like an unknown one. Up to 50.",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "style": "form",
+            "explode": true
+          },
+          {
+            "name": "collection",
+            "in": "query",
+            "required": false,
+            "description": "Series IDs, as `GET /series` gives them: changes to records that were published in that series (a gazette or an official journal), as far as Open Alvary holds them and has linked them. Not every issue is held, not every record is linked yet, and linking an older record sends no change. A correction that moved a record to another series also reaches those who follow the one it left. Changes recorded before `collection_filter_since` in `/change-coverage`, or in one of its gaps, are not matched, nor are changes about a jurisdiction. A series with no public record is refused like an unknown one. Up to 50.",
             "schema": {
               "type": "array",
               "items": {
@@ -17288,6 +17344,24 @@
               }
             }
           },
+          "collections": {
+            "type": "array",
+            "description": "The public series the record was in when the change was recorded: {id, name, kind}, under each series' current name. A series recorded twice is given as the series it is. Never a series the record left. Empty when the record is in none, when it is not named, and for a change recorded before `collection_filter_since`.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "version": {
             "type": [
               "object",
@@ -17502,6 +17576,28 @@
             ],
             "format": "date-time",
             "description": "When that revision was recorded."
+          },
+          "collection_filter_since_revision": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "The catalogue revision from which changes are recorded by series: `collection` matches nothing earlier. Null until recording by series begins."
+          },
+          "collection_filter_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When recording by series began."
+          },
+          "collection_filter_gaps": {
+            "type": "array",
+            "description": "Periods since then in which changes were not recorded by series: {from, to, from_revision, to_revision}; `to` is null while one is open. `collection` matches nothing inside one. No figure says how much of a series is held.",
+            "items": {
+              "type": "object"
+            }
           },
           "jurisdictions": {
             "type": "array",

@@ -42,7 +42,7 @@ def tables(conn) -> dict[str, str]:
     return {name: ns.qualified(conn, "changes", name) for name in TABLES}
 
 
-def honoured(t: dict[str, str]) -> str:
+def honoured(t: dict[str, str], series: str = "ANY(:series)") -> str:
     """SQL, true for a change ``e`` with a route to one of ``:series`` that may still be told. Every
     route has the appearances it rests on, so those rows say both that the route exists and whether it
     stands. Asked of one change at a time, each part an index lookup: a set-based form of the same test
@@ -50,7 +50,7 @@ def honoured(t: dict[str, str]) -> str:
     return (
         f"(NOT EXISTS (SELECT 1 FROM {t['series_hold']} h WHERE h.work_id = e.work_id)"
         f" AND EXISTS (SELECT 1 FROM {t['change_event_series_support']} s WHERE s.event_id = e.event_id"
-        " AND s.event_revision = e.event_revision AND s.series_id = ANY(:series)"
+        f" AND s.event_revision = e.event_revision AND s.series_id = {series}"
         f" AND NOT EXISTS (SELECT 1 FROM {t['series_denial']} d WHERE d.work_id = e.work_id"
         " AND (d.occurrence_id IS NULL OR d.occurrence_id = s.occurrence_id)"
         " AND e.publication_revision <= d.through_revision)))"
@@ -102,6 +102,197 @@ def page(conn, series: list[str], position: tuple, high: int, budget: int) -> li
     params = page_params(series, position, high, budget)
     rows = conn.execute(text(page_sql(tables(conn))), params)
     return [dict(row) for row in rows.mappings()]
+
+
+# --- reading by series (stage 5) -------------------------------------------------------------------------
+#
+# A duplicate's ID is the series it duplicates, both ways (owner, D14): a filter on either selects the
+# routes recorded under both, and a change says the real series. ``families`` does the first, ``told``
+# the second. ``public`` is what may be named: the same rule as the series routes (api.series), read from
+# what the change log last recorded as public, as the authorities of a filter are (Feed.issuers).
+
+FOLLOWING = (
+    "You will hear about changes to records that Open Alvary holds and has linked to this series, from"
+    " {since}. Not every issue is held, and not every record is linked yet. Linking an older record does"
+    " not send an alert. Changes to a whole place's coverage are not included."
+)
+NOT_BEGUN = "the day recording by series begins"
+MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September",
+          "October", "November", "December")  # fmt: skip
+
+
+def following(since) -> str:
+    """The fixed words shown wherever a series can be followed (design, section 4), with the day recording
+    by series began."""
+    day = f"{since.day} {MONTHS[since.month - 1]} {since.year}" if since else NOT_BEGUN
+    return FOLLOWING.format(since=day)
+
+
+def _reading(conn) -> dict[str, str] | None:
+    ns = namespace(conn)
+    t = tables(conn) | {"published_state": ns.qualified(conn, "changes", "published_state")}
+    for name in ("source_series", "source_series_name", "source_publication"):
+        t[name] = ns.qualified(conn, "corpus", name)
+    if conn.scalar(text("SELECT to_regclass(:t)"), {"t": t["change_event_series"]}) is None:
+        return None
+    return t
+
+
+def families(conn, ids) -> dict[str, tuple[str, tuple[str, ...]]]:
+    """For each ID: the series it is (itself, or the one it duplicates) and every ID recorded for that
+    series. An ID that is not known is its own."""
+    ids = sorted(set(ids))
+    t = _reading(conn) if ids else None
+    if t is None:
+        return {i: (i, (i,)) for i in ids}
+    real = {i: i for i in ids} | dict(
+        conn.execute(
+            text(
+                f"SELECT series_id, coalesce(duplicate_of, series_id) FROM {t['source_series']}"
+                " WHERE series_id = ANY(:ids)"
+            ),
+            {"ids": ids},
+        ).all()
+    )
+    members: dict[str, set[str]] = {r: {r} for r in real.values()}
+    for series_id, of in conn.execute(
+        text(f"SELECT series_id, duplicate_of FROM {t['source_series']} WHERE duplicate_of = ANY(:ids)"),
+        {"ids": sorted(members)},
+    ):
+        members[of].add(series_id)
+    return {i: (real[i], tuple(sorted(members[real[i]]))) for i in ids}
+
+
+def public(conn, ids=None, *, jurisdiction: str | None = None) -> dict[str, dict]:
+    """The series among ``ids`` (or of a place) that are public now, by ID: listed, of a kind shown, and
+    with a public record that is not held. One that is unknown, not checked, a duplicate or without such
+    a record is absent, with nothing to tell them apart. Nothing is counted (owner, D6, D7, D13)."""
+    from api.series import PUBLIC_KINDS, SHOWN_SCOPE, shown_name
+
+    t = _reading(conn)
+    if t is None or (ids is not None and not ids):
+        return {}
+    rows = conn.execute(
+        text(
+            f"SELECT s.series_id, s.kind, s.languages, s.jurisdiction_id FROM {t['source_series']} s"
+            " WHERE s.listed AND s.kind = ANY(:kinds) AND "
+            + ("s.series_id = ANY(:ids)" if ids is not None else "s.jurisdiction_id = :place")
+            + f" AND EXISTS (SELECT 1 FROM {t['source_publication']} p JOIN {t['published_state']} w"
+            " ON w.work_id = p.work_id AND w.visible WHERE (p.series_id = s.series_id OR p.series_id IN"
+            f" (SELECT d.series_id FROM {t['source_series']} d WHERE d.duplicate_of = s.series_id))"
+            f" AND {SHOWN_SCOPE} AND NOT EXISTS (SELECT 1 FROM {t['series_hold']} h WHERE h.work_id = p.work_id))"
+            " ORDER BY s.series_id"
+        ),
+        {"kinds": list(PUBLIC_KINDS)}
+        | ({"ids": sorted(set(ids))} if ids is not None else {"place": jurisdiction}),
+    ).mappings()
+    found = {r["series_id"]: dict(r) for r in rows}
+    names: dict[str, list] = {}
+    for row in conn.execute(
+        text(
+            f"SELECT series_id, language, name, role FROM {t['source_series_name']} WHERE series_id = ANY(:s)"
+            " ORDER BY series_id, position"
+        ),
+        {"s": sorted(found)},
+    ).mappings():
+        names.setdefault(row["series_id"], []).append(row)
+    return {
+        s: {"id": s, "name": shown_name(names.get(s, ()), r["languages"]), "kind": r["kind"],
+            "jurisdiction_id": r["jurisdiction_id"]}
+        for s, r in found.items()
+    }  # fmt: skip
+
+
+def told(conn, events) -> dict[tuple, dict]:
+    """For each change (event ID, revision): the series its routes may still be told for, under the ID
+    each series has now. ``any``: every such series, for matching; ``current``: those the record was in
+    when the change was recorded, which a change may name. The one test (``honoured``) decides."""
+    keys = {(e["event_id"], e["event_revision"]) for e in events}
+    t = _reading(conn) if keys else None
+    found = {key: {"any": set(), "current": set()} for key in keys}
+    if t is None:
+        return found
+    rows = conn.execute(
+        text(
+            "SELECT r.event_id, r.event_revision, r.role, coalesce(d.duplicate_of, r.series_id) AS series_id"
+            f" FROM {t['change_event_series']} r JOIN {t['change_event']} e ON e.event_id = r.event_id"
+            f" AND e.event_revision = r.event_revision LEFT JOIN {t['source_series']} d"
+            " ON d.series_id = r.series_id WHERE r.event_id = ANY(:ids) AND " + honoured(t, "r.series_id")
+        ),
+        {"ids": sorted({k[0] for k in keys}, key=str)},
+    )
+    for row in rows.mappings():
+        key = (row["event_id"], row["event_revision"])
+        if key in found:
+            found[key]["any"].add(row["series_id"])
+            if row["role"] == "current":
+                found[key]["current"].add(row["series_id"])
+    return found
+
+
+def stands(conn, event: dict, filters: dict) -> bool:
+    """Whether what a monitor with these saved filters matched may still be told to it: always, unless
+    it follows a series, and then only while the change's route to one of them is honoured. A notice
+    that goes to everyone has no route and always stands. Asked again at each inbox read, digest and
+    webhook send."""
+    followed = (filters or {}).get("collection") or ()
+    if not followed or notice(event):
+        return True
+    wanted = {real for real, _ in families(conn, followed).values()}
+    return bool(told(conn, [event])[(event["event_id"], event["event_revision"])]["any"] & wanted)
+
+
+def notice(event: dict) -> bool:
+    """A withdrawal that names nothing and reaches every reader (changes.feed._notice has the same test)."""
+    if event["event_type"] != "withdrawal":
+        return False
+    reason = ((event.get("payload") or {}).get("withdrawal") or {}).get("reason_code")
+    if reason == "merged":
+        return False
+    return event.get("version_id") is None or reason not in DISCLOSED_REASONS
+
+
+def windows(conn) -> dict:
+    """When recording by series began, and the periods since in which it was not recorded (a gap) or the
+    filter was switched off."""
+    t = _reading(conn)
+    found = {"start": None, "recording_gap": [], "filter_off": []}
+    if t is None:
+        return found
+    for row in conn.execute(text(f"SELECT * FROM {t['series_window']} ORDER BY window_id")).mappings():
+        if row["kind"] == "start":
+            found["start"] = dict(row)
+        else:
+            found[row["kind"]].append(dict(row))
+    return found
+
+
+def note_serving(conn, reached: int) -> None:
+    """Keep the record of when the filter was off (CHANGES_COLLECTION_FILTER): the matcher opens a period
+    at the position it has reached when it first finds the filter off, and closes it when it is on
+    again. Monitors that follow a series match nothing inside it, and nothing is sent for it later."""
+    t = _reading(conn)
+    if t is None:
+        return
+    open_id = conn.scalar(
+        text(f"SELECT window_id FROM {t['series_window']} WHERE kind = 'filter_off' AND to_revision IS NULL")
+    )
+    if not serving() and open_id is None:
+        conn.execute(
+            text(
+                f"INSERT INTO {t['series_window']} (kind, from_revision, from_at, reason) VALUES"
+                " ('filter_off', :r, statement_timestamp(), 'the collection filter was switched off')"
+            ),
+            {"r": reached},
+        )
+    elif serving() and open_id is not None:
+        conn.execute(
+            text(
+                f"UPDATE {t['series_window']} SET to_revision = greatest(:r, from_revision),"
+                " to_at = statement_timestamp() WHERE window_id = :w"
+            ),
+            {"r": reached, "w": open_id},
+        )
 
 
 # --- recording (stage 3) --------------------------------------------------------------------------------
@@ -278,6 +469,21 @@ def plan(rec, scope: set[str], now: dict, previous: dict) -> dict | None:
         text(f"SELECT * FROM {t['publication_state_occurrence']} WHERE work_id = ANY(:w)"), {"w": works}
     ).mappings():
         recorded.setdefault(row["work_id"], {})[row["occurrence_id"]] = dict(row)
+    # A series found since to be another's duplicate is that series: what was recorded under its ID is
+    # read as the real one, so resolving a duplicate is not a move and is not news.
+    kept = sorted({f["series_id"] for found in recorded.values() for f in found.values()})
+    resolved = dict(
+        conn.execute(
+            text(
+                f"SELECT series_id, duplicate_of FROM {t['source_series']} WHERE series_id = ANY(:s)"
+                " AND duplicate_of IS NOT NULL"
+            ),
+            {"s": kept},
+        ).all()
+    )
+    for found in recorded.values():
+        for facts in found.values():
+            facts["series_id"] = resolved.get(facts["series_id"], facts["series_id"])
     denials: dict[str, list] = {}
     for row in conn.execute(
         text(

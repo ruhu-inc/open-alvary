@@ -114,6 +114,17 @@ ADDED = {
     "GET /sources/{source_id} 200.publications: new field": "now has `publications`",
     "GET /series: new operation": "list-series",
     "GET /series/{series_id}: new operation": "get-series",
+    # M11b-02: changes read by the series their record was published in.
+    "GET /change-coverage 200.collection_filter_gaps: new field": "collection_filter_gaps",
+    "GET /change-coverage 200.collection_filter_since: new field": "collection_filter_since",
+    "GET /change-coverage 200.collection_filter_since_revision: new field": "collection_filter_since_revision",
+    "GET /changes query:collection: new parameter": "accept `collection`",
+    "GET /changes 200.events[].collections: new field": "`collections` list",
+    "GET /changes/feed.atom query:collection: new parameter": "Atom and RSS feeds",
+    "GET /changes/feed.rss query:collection: new parameter": "Atom and RSS feeds",
+    "GET /changes/recent query:collection: new parameter": "accept `collection`",
+    "GET /changes/recent 200.events[].collections: new field": "`collections` list",
+    "GET /changes/{event_id} 200.collections: new field": "`collections` list",
 }
 
 

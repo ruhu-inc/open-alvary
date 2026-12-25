@@ -12,14 +12,14 @@ import hashlib
 import json
 import re
 import secrets
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import text
 
 from accounts.ids import new_id, valid
 from accounts.store import AccountError, Accounts
-from changes import cards
+from changes import cards, series
 from changes.cards import with_card
 from changes.feed import OPT_IN, TYPES, Feed, FeedError, Filters, _Visibility
 from changes.record import issuer_recorded
@@ -53,7 +53,20 @@ PACK_CHANGED = (
 )
 PACK_HELD = "You already have every one of those monitors."
 EMAIL = ("off", "daily", "weekly")
-DIMENSIONS = ("jurisdiction", "work", "type", "class", "language", "issuer")
+DIMENSIONS = ("jurisdiction", "work", "type", "class", "language", "issuer", "collection")
+# Said of a saved monitor that follows a series which is not public now, whatever the reason: one never
+# checked, one recorded twice and one whose last public record was withdrawn read the same (M11b-02).
+SERIES_GONE = (
+    "A series this monitor follows is no longer available. New changes cannot match it now. You can"
+    " pause or remove the monitor."
+)
+SERIES_OFF = "Following by series is switched off for now. This monitor has been paused since {since}."
+SERIES_WAS_OFF = (
+    "This monitor was paused from {since} to {until}, while following by series was switched off."
+    " Nothing from that time was sent. See what changed in that time in its recent changes."
+)
+# For how long after the filter comes back a monitor says it was paused.
+SERIES_OFF_SHOWN_DAYS = 30
 # Said of a saved monitor that follows an authority with no public record now, whatever the reason: a
 # record moved to another authority and one withheld read the same (M11a-01).
 NO_PUBLIC_WORKS = (
@@ -126,11 +139,12 @@ def parse_filters(raw) -> Filters:
             filters.cls,
             filters.language,
             filters.issuer,
+            filters.collection,
             filters.q,
         )
     ):
         raise AccountError(
-            "invalid_input", 400, "Choose at least one country, record, authority, type or keyword."
+            "invalid_input", 400, "Choose at least one country, record, authority, series, type or keyword."
         )
     return filters
 
@@ -232,9 +246,21 @@ class Watches:
                     {"ids": [w["id"] for w in watches]},
                 )
             )
+            followed_series = {s for w in watches for s in w["filters"].get("collection") or ()}
+            real = {s: found[0] for s, found in series.families(conn, followed_series).items()}
+            named = series.public(conn, set(real.values())) if real else {}
+            off = series.windows(conn)["filter_off"] if followed_series else []
             for watch in watches:
                 gone = any(a not in public for a in watch["filters"].get("issuer") or ())
-                watch["notices"] = [NO_PUBLIC_WORKS] * gone + [WEBHOOK_PAUSED] * (watch["id"] in held)
+                mine = [real[s] for s in watch["filters"].get("collection") or ()]
+                # A series recorded twice is shown as the series it is, under that series' name.
+                watch["collections"] = [named[s] for s in dict.fromkeys(mine) if s in named]
+                watch["notices"] = (
+                    [NO_PUBLIC_WORKS] * gone
+                    + [SERIES_GONE] * any(s not in named for s in mine)
+                    + (self._series_paused(off, watch) if mine else [])
+                    + [WEBHOOK_PAUSED] * (watch["id"] in held)
+                )
             total = conn.scalar(
                 text(f"SELECT count(*) FROM {self._t(conn, 'watch')} WHERE organisation_id = :o"),
                 {"o": organisation_id},
@@ -242,6 +268,24 @@ class Watches:
             limits = plan_limits(self.accounts.access(organisation_id, conn))
             # default_kinds: what a monitor saved with no kinds named is given, for a form to say "every kind".
             return {"watches": watches, "limits": limits | {"used": total}, "default_kinds": list(KINDS)}
+
+    @staticmethod
+    def _series_paused(off: list[dict], watch: dict) -> list[str]:
+        """What a monitor that follows a series says of the times the filter by series was switched
+        off: that it is paused now, or, for a while afterwards, from when to when it was."""
+
+        def day(at):
+            return f"{at.day} {series.MONTHS[at.month - 1]} {at.year}"
+
+        said = []
+        for window in off:
+            if window["to_at"] is None:
+                said.append(SERIES_OFF.format(since=day(window["from_at"])))
+            elif watch["created_at"] < window["to_at"] and datetime.now(UTC) - window["to_at"] < timedelta(
+                days=SERIES_OFF_SHOWN_DAYS
+            ):
+                said.append(SERIES_WAS_OFF.format(since=day(window["from_at"]), until=day(window["to_at"])))
+        return said[-1:]
 
     @staticmethod
     def _view(row: dict) -> dict:
@@ -263,6 +307,8 @@ class Watches:
             "paused_at": row["paused_at"],
             # Set where the monitors are listed: what this one's owner should know about it.
             "notices": [],
+            # The public series it follows, as they are named now (set where the monitors are listed).
+            "collections": [],
         }
 
     def _watch(self, conn, person_id, organisation_id, watch_id, *, owner=False, lock=False):
@@ -542,8 +588,18 @@ class Watches:
             feed = self._feed(conn)
             countries = {j["id"]: j for j in feed.coverage()["jurisdictions"]}
             authorities = feed.authorities() if issuer_recorded() else {}
+            # The public series of each country, where series can be followed. Nothing is counted.
+            gazettes = (
+                {c: list(series.public(conn, jurisdiction=c).values()) for c in countries}
+                if series.serving()
+                else {}
+            )
             packs = []
-            for country, found in sorted(authorities.items(), key=lambda kv: countries[kv[0]]["name"]):
+            for country in sorted(
+                {*authorities, *(c for c, found in gazettes.items() if found)} & set(countries),
+                key=lambda c: countries[c]["name"],
+            ):
+                found = authorities.get(country, [])
                 place = countries[country]["name"]
                 whole = {
                     "name": f"{place}: every change"[:100],
@@ -561,8 +617,26 @@ class Watches:
                     }
                     for a in found
                 ]
-                packs.append({"id": country, "name": place, "members": [whole, *each]})
-            return {"packs": packs, "notice": PACK_NOTICE, "max_members": PACK_MEMBERS}
+                published_in = [
+                    {
+                        "name": f"{s['name']} ({place})"[:100],
+                        "filters": {"collection": [s["id"]]},
+                        "kind": "collection",
+                        "series_kind": s["kind"],
+                        "public_works": None,
+                    }
+                    for s in sorted(gazettes.get(country, []), key=lambda s: (s["name"], s["id"]))
+                ]
+                packs.append({"id": country, "name": place, "members": [whole, *each, *published_in]})
+            offered = any(gazettes.values())
+            started = series.windows(conn)["start"] if offered else None
+            return {
+                "packs": packs,
+                "notice": PACK_NOTICE,
+                "max_members": PACK_MEMBERS,
+                # The fixed words on what following a series means, wherever one can be chosen.
+                "series_notice": series.following(started and started["from_at"]) if offered else None,
+            }
 
     def _pack(self, conn, person_id, organisation_id, raw) -> dict:
         """What making these monitors would do now: each as it would be saved, the one already held in
@@ -660,6 +734,7 @@ class Watches:
             feed = Feed(conn, None, origin, keyed=self.accounts.keyed(organisation_id, conn))
             self._validate(feed, filters)
             coverage = feed.coverage()
+            started = series.windows(conn)["start"] if filters.collection else None
             events = [with_card(e) for e in feed.recent(filters)[:20]]
             return {
                 "events": events,
@@ -672,6 +747,12 @@ class Watches:
                 "issuers": list(feed.issuers(filters.issuer).values()),
                 "issuer_filter_since": coverage["issuer_filter_since"],
                 "issuer_notice": ISSUER_NOTICE if filters.issuer else None,
+                # Each series followed, as it is named now, and the fixed words on what following one means.
+                "collections": list(series.public(conn, filters.collection).values()),
+                "collection_filter_since": coverage["collection_filter_since"],
+                "collection_notice": (
+                    series.following(started and started["from_at"]) if filters.collection else None
+                ),
                 "withdrawal_notice": None if hears_withdrawals(filters.canonical()) else NO_WITHDRAWALS,
                 # The kinds of change the monitor would tell of, written out, and what that means.
                 "kinds": list(filters.type),
@@ -708,6 +789,7 @@ class Watches:
             rows = conn.execute(
                 text(
                     f"SELECT i.id AS item_id, i.matched_at, i.match_reasons, w.id AS watch_id, w.name AS watch_name,"
+                    " w.filters AS watch_filters,"
                     f" r.read_at, e.* FROM {self._t(conn, 'inbox_item')} i"
                     f" JOIN {self._t(conn, 'watch')} w ON w.id = i.watch_id"
                     f" JOIN {events} e ON e.event_id = i.event_id AND e.event_revision = i.event_revision"
@@ -722,6 +804,9 @@ class Watches:
             feed, visible = Feed(conn, None, origin, keyed=keyed), _Visibility(conn)
             items, shown = [], {}
             for row in rows:
+                # What a monitor matched by a series is shown only while that route may still be told.
+                if not series.stands(conn, row, row["watch_filters"]):
+                    continue
                 # A change that several monitors matched is one item, under the one that matched it
                 # last, naming the others (`also`); it is read once every copy of it is.
                 first = shown.get((row["event_id"], row["event_revision"]))

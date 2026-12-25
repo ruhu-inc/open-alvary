@@ -41,6 +41,7 @@ from sqlalchemy import text
 from accounts import mail
 from accounts.ids import new_id, valid
 from accounts.store import AccountError, Accounts
+from changes import series
 from changes.feed import OPT_IN, Feed, _Visibility
 from changes.watches import hears_withdrawals, plan_limits
 
@@ -1000,6 +1001,21 @@ def _surviving(conn, accounts: Accounts, row: dict) -> list[str]:
     )
 
 
+def _standing(conn, accounts: Accounts, event, watch_ids: list[str]) -> list[str]:
+    """The monitors of a delivery whose match may still be told: all of them, but one that follows a
+    series whose route for this change is no longer honoured (changes.series.stands). Asked again at
+    each send."""
+    if not watch_ids:
+        return []
+    filters = dict(
+        conn.execute(
+            text(f"SELECT id, filters FROM {accounts._t(conn, 'watch')} WHERE id = ANY(:w)"),
+            {"w": list(watch_ids)},
+        ).all()
+    )
+    return [w for w in watch_ids if series.stands(conn, event, filters.get(w))]
+
+
 def enqueue(
     conn,
     accounts: Accounts,
@@ -1220,6 +1236,8 @@ def _attempt(accounts, hooks, mailer, base, delivery_id, now) -> str:
         # A reviewed reference names only the monitors whose consent is still the one it was queued under.
         reference = bool(source) and source["event_type"] in OPT_IN
         watch_ids = _surviving(conn, accounts, row) if reference else row["watch_ids"]
+        if event is not None:
+            watch_ids = _standing(conn, accounts, source, watch_ids)
     if event is None or not watch_ids:
         # No longer public (SUB-06 reauthorisation), or no monitor's consent still covers it: nothing is sent.
         _finish(accounts, delivery_id, "withheld", None, None, now)
@@ -1257,6 +1275,9 @@ def _attempt(accounts, hooks, mailer, base, delivery_id, now) -> str:
                 # A consent ended since the body was made: none left, nothing is sent; some left, the
                 # next attempt sends to those alone.
                 return "deferred" if still else "withheld"
+            if (standing := _standing(conn, accounts, current_source, watch_ids)) != watch_ids:
+                # A record held back, or a publication withdrawn in confidence, since the body was made.
+                return "deferred" if standing else "withheld"
             if (
                 not keys
                 or hooks._keys(conn, row["endpoint_id"]) != keys

@@ -72,6 +72,7 @@ _CHANGE_EVENT_PROPERTIES: dict[str, Any] = {
     "legal_effective": _NULLABLE_OBJECT,
     "jurisdiction": _NULLABLE_OBJECT,
     "work": _NULLABLE_OBJECT,
+    "collections": {"type": "array", "items": {"type": "object"}},
     "version": _NULLABLE_OBJECT,
     "rights_revision": _NULLABLE_INT,
     "changed_fields": _STRING_ARRAY,

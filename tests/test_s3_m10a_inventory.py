@@ -22,7 +22,7 @@ BY_NAME = {tool["name"]: tool for tool in TOOLS}
 # not. Each entry is an optional argument added since the pin: a skill written to the snapshot still makes
 # valid calls. Anything else (a renamed, removed or newly required argument, a missing tool) fails the
 # test. The upstream correction is a proposed patch in this repository (D3-5), never a push.
-SKILLS_BEHIND = {"get_anchor": {"as_of"}}
+SKILLS_BEHIND = {"get_anchor": {"as_of"}, "list_changes": {"collection"}}
 
 
 def test_the_pinned_skills_snapshot_differs_only_by_the_declared_optional_arguments():

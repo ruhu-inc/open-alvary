@@ -19,7 +19,7 @@ from sqlalchemy.engine import Engine
 from accounts import mail
 from accounts.ids import new_id
 from accounts.store import AccountError, Accounts
-from changes import webhooks
+from changes import series, webhooks
 from changes.digests import PER_EMAIL as PER_EMAIL
 from changes.digests import Digests
 from changes.digests import last_send as last_send
@@ -78,7 +78,15 @@ def match(accounts: Accounts, now: datetime | None = None) -> int:
             ).mappings()
         ]
         for watch in watches:
-            watch["parsed"] = stored_filters(watch["filters"])
+            watch["parsed"] = feed.resolve(stored_filters(watch["filters"]))
+        # While the filter by series is switched off, monitors that follow a series match nothing, and
+        # nothing of that time is sent to them later (CHANGES_COLLECTION_FILTER; the period is kept).
+        series.note_serving(conn, high)
+        off = [(w["from_revision"], w["to_revision"]) for w in series.windows(conn)["filter_off"]]
+
+        def paused(revision: int) -> bool:
+            return any(start < revision and (end is None or revision <= end) for start, end in off)
+
         endpoints = webhooks.attached(conn, accounts)  # C3: matches also go to these
         consents = webhooks.reference_consents(conn, accounts)  # and references, only under these
         events_table = accounts.namespace.qualified(conn, "changes", "change_event")
@@ -96,11 +104,16 @@ def match(accounts: Accounts, now: datetime | None = None) -> int:
                 .mappings()
                 .all()
             )
+            visible.prepare_series(rows)  # each change's routes, once for the batch
             for row in rows:
                 event = dict(row)
                 if watches and feed.project(event, visible) is not None:
+                    event["series_routes"] = visible.series_of(event)["any"]
+                    held = paused(event["publication_revision"])
                     for watch in watches:
                         if event["publication_revision"] <= watch["start_revision"]:
+                            continue
+                        if held and watch["parsed"].collection:
                             continue
                         reasons = watch["parsed"].matches(event)
                         if reasons is None:

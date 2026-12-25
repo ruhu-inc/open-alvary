@@ -9,6 +9,7 @@ revision H, so nothing committed later appears inside it.
 """
 
 import base64
+import dataclasses
 import json
 import logging
 import os
@@ -27,6 +28,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from sqlalchemy import select, text
 from sqlalchemy.engine import Connection
 
+from changes import series
 from changes.record import (
     DISCLOSED_REASONS,
     WITH_RIGHTS_REVISION,
@@ -87,7 +89,7 @@ DIMENSIONS = {
     "class": "document_class",
     "language": "language",
 }
-UNSUPPORTED = ("collection", "topic")
+UNSUPPORTED = ("topic",)
 DOCUMENT_CLASSES = frozenset(get_args(Source.model_fields["document_type"].annotation))
 CAP = 50  # values per filter dimension (D19)
 SCAN_BUDGET = 2000  # positions one request may scan (D19)
@@ -116,6 +118,13 @@ class Filters:
     q: str | None = None
     # The catalogue authority of the record a change is about, as recorded with the change (M11a-01).
     issuer: tuple[str, ...] = ()
+    # The series a record was published in when the change was recorded, or was moved out of by it
+    # (M11b-02): matched through the change's routes (changes.series), never a column of the change.
+    collection: tuple[str, ...] = ()
+    # Worked out when the filter is read (Feed.resolve), never kept: the series those IDs are now, and
+    # every ID recorded for them. A duplicate's ID is the series it duplicates, both ways.
+    series_real: tuple[str, ...] = field(default=(), compare=False)
+    series_ids: tuple[str, ...] = field(default=(), compare=False)
 
     @classmethod
     def parse(cls, values: dict[str, list[str]], *, stored: bool = False) -> "Filters":
@@ -123,10 +132,12 @@ class Filters:
         for name in UNSUPPORTED + (() if stored or issuer_recorded() else ("issuer",)):
             if values.get(name):
                 raise FeedError(400, "unsupported_filter", f"Filtering by {name} is not available yet.")
+        if not stored and values.get("collection") and not series.serving():
+            raise FeedError(400, "unsupported_filter", "Filtering by collection is not available now.")
         if not stored and not references_recorded() and set(values.get("type") or ()) & set(OPT_IN):
             raise FeedError(400, "unsupported_filter", "Reviewed references are not available yet.")
         found = {}
-        for name in ("jurisdiction", "work", "type", "class", "language", "issuer"):
+        for name in ("jurisdiction", "work", "type", "class", "language", "issuer", "collection"):
             given = tuple(dict.fromkeys(v.strip() for v in values.get(name, []) if v.strip()))
             if len(given) > CAP:
                 raise FeedError(400, "invalid_filter", f"At most {CAP} values for {name}.")
@@ -156,15 +167,16 @@ class Filters:
             # A dimension added later is left out while empty: earlier filters keep their hash, and the
             # tokens and monitors that carry it stay valid.
             **({"issuer": sorted(self.issuer)} if self.issuer else {}),
+            **({"collection": sorted(self.collection)} if self.collection else {}),
         }
 
     def hash(self) -> str:
         return digest(self.canonical())[:32]
 
-    def sql(self) -> tuple[str, dict]:
+    def sql(self, t: dict | None = None) -> tuple[str, dict]:
         """WHERE conditions. A withdrawal of a whole record, or of a text for a confidential
         reason (_notice), is a notice for everyone: only the type filter applies to it (SUB: mandatory
-        notices are independent of routine filters)."""
+        notices are independent of routine filters). ``t``: the series tables, for a filter by series."""
         params: dict = {}
         dims = []
         if self.jurisdiction:
@@ -191,6 +203,10 @@ class Filters:
             # one it left. A change about a jurisdiction has no authority and is never selected.
             params["issuer"] = list(self.issuer)
             dims.append("(e.issuer_id = ANY(:issuer) OR e.prev_issuer_id = ANY(:issuer))")
+        if self.collection:
+            # A route to one of the series, current or left, that may still be told (the one test).
+            params["series"] = list(self.series_ids or self.collection)
+            dims.append(series.honoured(t or {}))
         clauses = []
         if self.type:
             params["types"] = list(self.type)
@@ -249,6 +265,11 @@ class Filters:
             if event.get("issuer_id") not in self.issuer and event.get("prev_issuer_id") not in self.issuer:
                 return None
             matched.append("issuer")
+        if self.collection:
+            # ``series_routes``: the series the change's routes may still be told for (changes.series.told).
+            if not set(self.series_real or self.collection) & set(event.get("series_routes") or ()):
+                return None
+            matched.append("collection")
         if self.q:
             if not self.keyword(event):
                 return None
@@ -363,6 +384,7 @@ class Feed:
         epoch = str(state["epoch"])
         if not (cursor or resume):
             self.validate(filters)  # a token's filters were checked when it was first issued (SUB)
+        filters = self.resolve(filters)
         if start_now:
             high = self.high()
             return self._answer([], False, None, (high, HIGHEST, 2**31 - 1), filters, epoch, high, limit)
@@ -405,7 +427,34 @@ class Feed:
                 "Changes after this position are no longer kept. Reconcile from a current release.",
             )
 
+    def resolve(self, filters: Filters) -> Filters:
+        """The filter with its series read as they are now: a duplicate's ID is the series it
+        duplicates, and that series' routes were recorded under every ID it has had."""
+        if not filters.collection:
+            return filters
+        found = series.families(self.conn, filters.collection)
+        return dataclasses.replace(
+            filters,
+            series_real=tuple(sorted({real for real, _ in found.values()})),
+            series_ids=tuple(sorted({i for _, ids in found.values() for i in ids})),
+        )
+
+    def _by_series(self, filters, position, high) -> list[dict]:
+        """The log read by series (changes.series.page): the changes routed to the series asked for and
+        the notices that go to everyone, in feed order, each then put to the whole filter."""
+        rows = []
+        for row in series.page(self.conn, list(filters.series_ids), position, high, SCAN_BUDGET):
+            row.pop("series_notice")
+            row["series_routes"] = filters.series_real if row.pop("series_honoured") else ()
+            row["selected"] = filters.matches(row) is not None
+            rows.append(row)
+        return rows
+
     def _scan(self, filters, limit, position, high, epoch):
+        if filters.collection:
+            return self._scanned(
+                self._by_series(filters, position, high), filters, limit, position, high, epoch
+            )
         where, params = filters.sql()
         rows = (
             self.conn.execute(
@@ -420,10 +469,15 @@ class Feed:
             .mappings()
             .all()
         )
+        return self._scanned(rows, filters, limit, position, high, epoch)
+
+    def _scanned(self, rows, filters, limit, position, high, epoch):
         visible = _Visibility(self.conn, rows)
         events, last = [], position
         for row in rows:
             last = (row["publication_revision"], row["event_id"], row["event_revision"])
+            if not row.get("selected", True):
+                continue  # a position passed: routed to a series asked for, and not for this filter
             shown = self.project(dict(row), visible)
             if shown is not None and filters.selects(dict(row), shown):
                 events.append(shown)
@@ -501,6 +555,11 @@ class Feed:
             or any(c not in DOCUMENT_CLASSES for c in filters.cls)
             or (filters.work and set(current(self.conn, filters.work)) != set(filters.work))
             or set(filters.issuer) - set(kept.issuer if kept else ()) - set(self.issuers(filters.issuer))
+            # A series is accepted while it is public; one that is unknown, not checked, a duplicate or
+            # without a public record is refused in the same words. A saved monitor keeps the ones it has.
+            or set(filters.collection)
+            - set(kept.collection if kept else ())
+            - set(series.public(self.conn, filters.collection))
         ):
             raise FeedError(400, "invalid_filter", "The filter is not valid.")
 
@@ -568,7 +627,8 @@ class Feed:
     def recent(self, filters: Filters) -> list[dict]:
         """Newest first: the Atom and RSS window. Not a replay API."""
         self.validate(filters)
-        where, params = filters.sql()
+        filters = self.resolve(filters)
+        where, params = filters.sql(series_tables(self.conn) if filters.collection else None)
         rows = (
             self.conn.execute(
                 text(
@@ -829,6 +889,9 @@ class Feed:
             # The record's catalogue authority when the change was recorded, under its current name; null
             # for a change recorded before authorities were, and whenever the record is not named.
             "issuer": visible.authority(row.get("issuer_id")) if named else None,
+            # The public series the record was in when the change was recorded, under their names now;
+            # never one it left, and none while the record is held back or the filter is switched off.
+            "collections": visible.collections(row) if named and series.serving() else [],
             "version": version,
             # The rights record revision in force after the change, where it was recorded (OA-R1).
             "rights_revision": payload.get("rights_revision")
@@ -907,16 +970,31 @@ class Feed:
             )
         ).mappings()
         visible = _Visibility(self.conn)
+        recorded = series.windows(self.conn)
         return {
             "feed_started_at": state["baseline_at"] and _time(state["baseline_at"]),
             "feed_epoch": str(state["epoch"]),
             "earliest_replayable_at": earliest and _time(earliest),
             "supported_event_types": list(SUPPORTED),
             "supported_filters": ["jurisdiction", "work", "type", "class", "language", "q"]
-            + (["issuer"] if issuer_recorded() else []),
+            + (["issuer"] if issuer_recorded() else [])
+            + (["collection"] if series.serving() and recorded["start"] else []),
             # The first publication recorded with authorities: `issuer` selects nothing before it.
             "issuer_filter_since_revision": state.get("issuer_since_revision"),
             "issuer_filter_since": state.get("issuer_since_at") and _time(state["issuer_since_at"]),
+            # When changes began to be recorded by series: `collection` selects nothing earlier, nor in a
+            # gap, when recording was switched off. No figure says how much of a series is held.
+            "collection_filter_since_revision": recorded["start"] and recorded["start"]["from_revision"],
+            "collection_filter_since": recorded["start"] and _time(recorded["start"]["from_at"]),
+            "collection_filter_gaps": [
+                {
+                    "from": _time(gap["from_at"]),
+                    "to": gap["to_at"] and _time(gap["to_at"]),
+                    "from_revision": gap["from_revision"],
+                    "to_revision": gap["to_revision"],
+                }
+                for gap in recorded["recording_gap"]
+            ],
             "jurisdictions": [
                 {
                     "id": r["jurisdiction_id"],
@@ -1115,10 +1193,38 @@ class _Visibility:
         self.revisions: dict = {}
         self._withdrawals: Withdrawals | None = None
         self._series: dict | None = None
+        self.routes: dict = {}
+        self.public_series: dict = {}
         self.lineage = restrictions()
         self.cutoffs = {}
         self.parents = {}
         self.prepare_comparisons(rows)
+        self.prepare_series(rows)
+
+    def prepare_series(self, rows) -> None:
+        """Load, once for a page, the series each change's routes may still be told for."""
+        missing = [r for r in rows if (r["event_id"], r["event_revision"]) not in self.routes]
+        if missing:
+            self.routes |= series.told(self.conn, missing)
+
+    def series_of(self, row: dict) -> dict:
+        key = (row["event_id"], row["event_revision"])
+        if key not in self.routes:
+            self.prepare_series([row])
+        return self.routes[key]
+
+    def collections(self, row: dict) -> list[dict]:
+        """The series a change may name: those its record was in, still honoured and public now."""
+        current = self.series_of(row)["current"]
+        unknown = current - set(self.public_series)
+        if unknown:
+            found = series.public(self.conn, unknown)
+            self.public_series |= {s: found.get(s) for s in unknown}
+        return [
+            {k: self.public_series[s][k] for k in ("id", "name", "kind")}
+            for s in sorted(current)
+            if self.public_series[s]
+        ]
 
     def told(self, row: dict) -> dict | None:
         """Withdrawals.told, for a withdrawal event of a record that is no longer public."""

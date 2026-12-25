@@ -89,6 +89,16 @@ FILTERS = [
         "and are not matched, nor are changes about a jurisdiction. An authority with no public record "
         "is refused like an unknown one. Up to 50.",
     ),
+    (
+        "collection",
+        "Series IDs, as `GET /series` gives them: changes to records that were published in that series "
+        "(a gazette or an official journal), as far as Open Alvary holds them and has linked them. Not "
+        "every issue is held, not every record is linked yet, and linking an older record sends no "
+        "change. A correction that moved a record to another series also reaches those who follow the "
+        "one it left. Changes recorded before `collection_filter_since` in `/change-coverage`, or in one "
+        "of its gaps, are not matched, nor are changes about a jurisdiction. A series with no public "
+        "record is refused like an unknown one. Up to 50.",
+    ),
     ("q", "A keyword: whole words in the title, citation or summary, ignoring case. Up to 200 characters."),
 ]
 
@@ -851,6 +861,17 @@ SCHEMAS: dict[str, dict] = {
                 "about a jurisdiction, and whenever the record is not named.",
                 "properties": {"id": {"type": S}, "name": NULL_S, "kind": NULL_S},
             },
+            "collections": {
+                "type": "array",
+                "description": "The public series the record was in when the change was recorded: "
+                "{id, name, kind}, under each series' current name. A series recorded twice is given as "
+                "the series it is. Never a series the record left. Empty when the record is in none, "
+                "when it is not named, and for a change recorded before `collection_filter_since`.",
+                "items": {
+                    "type": "object",
+                    "properties": {"id": {"type": S}, "name": {"type": S}, "kind": {"type": S}},
+                },
+            },
             "version": {
                 "type": ["object", "null"],
                 "description": "For a published or withdrawn text: {id, content_hash, language}. A text withdrawn "
@@ -1045,6 +1066,20 @@ SCHEMAS: dict[str, dict] = {
             },
             "issuer_filter_since": NULL_S
             | {"format": "date-time", "description": "When that revision was recorded."},
+            "collection_filter_since_revision": {
+                "type": ["integer", "null"],
+                "description": "The catalogue revision from which changes are recorded by series: "
+                "`collection` matches nothing earlier. Null until recording by series begins.",
+            },
+            "collection_filter_since": NULL_S
+            | {"format": "date-time", "description": "When recording by series began."},
+            "collection_filter_gaps": {
+                "type": "array",
+                "description": "Periods since then in which changes were not recorded by series: "
+                "{from, to, from_revision, to_revision}; `to` is null while one is open. `collection` "
+                "matches nothing inside one. No figure says how much of a series is held.",
+                "items": {"type": "object"},
+            },
             "jurisdictions": {
                 "type": "array",
                 "description": "Per jurisdiction: {id, name, works, readable_works, last_change_at, "

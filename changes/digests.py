@@ -34,6 +34,7 @@ from sqlalchemy import text
 from accounts import mail
 from accounts.ids import new_id
 from accounts.store import Accounts
+from changes import series
 from changes.feed import Feed, _Visibility
 from changes.watches import Watches
 
@@ -103,7 +104,8 @@ def prepare(accounts: Accounts, watches: Watches, conn, base: str, row) -> Prepa
     person_id, cadence = row["person_id"], row["cadence"]
     rows = conn.execute(
         text(
-            f"SELECT w.id AS watch_id, w.name AS watch_name, w.organisation_id AS watch_organisation, e.*"
+            f"SELECT w.id AS watch_id, w.name AS watch_name, w.organisation_id AS watch_organisation,"
+            " w.filters AS watch_filters, e.*"
             f" FROM {accounts._t(conn, 'inbox_item')} i"
             f" JOIN {accounts._t(conn, 'watch')} w ON w.id = i.watch_id"
             f" JOIN {accounts._t(conn, 'watch_member')} m ON m.watch_id = w.id AND m.person_id = :p"
@@ -122,6 +124,9 @@ def prepare(accounts: Accounts, watches: Watches, conn, base: str, row) -> Prepa
     event_ids = []
     listed: dict[tuple, dict] = {}
     for found in rows:
+        # What a monitor matched by a series is listed only while that route may still be told.
+        if not series.stands(conn, found, found["watch_filters"]):
+            continue
         organisation = found["watch_organisation"]
         if organisation not in keyed_organisations:
             keyed_organisations[organisation] = accounts.keyed(organisation, conn)
