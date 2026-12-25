@@ -166,11 +166,17 @@ CREATE TABLE {changes}.series_denial (
     denial_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     work_id text NOT NULL CHECK (char_length(work_id) BETWEEN 1 AND 160),
     occurrence_id text CHECK (occurrence_id ~ '^occ_{uuid}$'),
+    -- The decision that withdrew it in confidence: each such decision is denied once, however the
+    -- appearance has stood before or since.
+    occurrence_revision integer CHECK (occurrence_revision >= 1),
     through_revision bigint NOT NULL CHECK (through_revision >= 0),
     reason text NOT NULL CHECK (reason IN ('held', 'confidential_withdrawal')),
-    recorded_at timestamptz NOT NULL DEFAULT statement_timestamp()
+    recorded_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+    CHECK ((reason = 'confidential_withdrawal') = (occurrence_id IS NOT NULL)),
+    CHECK ((occurrence_id IS NULL) = (occurrence_revision IS NULL))
 );
 CREATE INDEX series_denial_work ON {changes}.series_denial (work_id, through_revision);
+CREATE UNIQUE INDEX series_denial_occurrence ON {changes}.series_denial (occurrence_id, occurrence_revision);
 
 CREATE FUNCTION {changes}.series_routes_fixed() RETURNS trigger
 LANGUAGE plpgsql SET search_path TO 'pg_catalog'

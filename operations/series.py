@@ -273,6 +273,30 @@ def _eligible(export, public, held, approved, place, start, existing, mirrors=()
     return rows, kept, skipped, {why: ids[:SHOWN] for why, ids in sorted(examples.items())}
 
 
+def begin_hold(conn, t: dict, work: str, reason: str, reached: int, formerly=()) -> bool:
+    """Hold a record's publications back: nothing of them is shown from now on, and what was told of
+    them up to ``reached`` is told no more. ``formerly``: the IDs merged into it, whose changes were
+    recorded under their own ID. True where the hold is new. A publishing run does this for every record
+    it finds held (Step.safety); an operator's confidential withdrawal does it at once (changes.admin)."""
+    new = conn.execute(
+        text(
+            f"INSERT INTO {t['series_hold']} (work_id, reason, since_revision) VALUES (:w, :r, :n)"
+            " ON CONFLICT (work_id) DO NOTHING"
+        ),
+        {"w": work, "r": reason, "n": reached},
+    ).rowcount
+    if new:
+        for denied in sorted({work, *formerly}):
+            conn.execute(
+                text(
+                    f"INSERT INTO {t['series_denial']} (work_id, through_revision, reason)"
+                    " VALUES (:w, :n, 'held')"
+                ),
+                {"w": denied, "n": reached},
+            )
+    return bool(new)
+
+
 class Step:
     """One publishing run's series step. ``export``: workbench.series.export, or None where it could not
     be read (then only holds are kept); ``approved``: each published work's record as approved, where this
@@ -334,32 +358,27 @@ class Step:
             # A hold ends only for a record this run read: a bounded run knows nothing of the others.
             began = sorted(set(held) - was)
             ended = sorted(w for w in was - set(held) if self.scope is None or w in self.scope)
-            hidden = [
-                (c["occurrence_id"], self.place(c["origin_work"])[1])
-                for c in self.export["confidential"]
-                if not conn.scalar(
+            # Each withdrawal in confidence is applied once, by the decision that made it (W04).
+            applied = {
+                tuple(row)
+                for row in conn.execute(
                     text(
-                        f"SELECT 1 FROM {t['series_denial']} WHERE occurrence_id = :o"
-                        " AND reason = 'confidential_withdrawal' LIMIT 1"
-                    ),
-                    {"o": c["occurrence_id"]},
+                        f"SELECT occurrence_id, occurrence_revision FROM {t['series_denial']}"
+                        " WHERE occurrence_id IS NOT NULL"
+                    )
                 )
+            }
+            hidden = [
+                (c["occurrence_id"], c["revision"], self.place(c["origin_work"])[1])
+                for c in self.export["confidential"]
+                if (c["occurrence_id"], c["revision"]) not in applied
             ]
             touched = set()
+            formerly: dict[str, set] = {}
+            for old in self.merges:
+                formerly.setdefault(self.place(old)[1], set()).add(old)
             for work in began:
-                conn.execute(
-                    text(
-                        f"INSERT INTO {t['series_hold']} (work_id, reason, since_revision) VALUES (:w, :r, :n)"
-                    ),
-                    {"w": work, "r": held[work], "n": reached},
-                )
-                conn.execute(
-                    text(
-                        f"INSERT INTO {t['series_denial']} (work_id, through_revision, reason)"
-                        " VALUES (:w, :n, 'held')"
-                    ),
-                    {"w": work, "n": reached},
-                )
+                begin_hold(conn, t, work, held[work], reached, formerly.get(work, ()))
             for work in ended:
                 conn.execute(text(f"DELETE FROM {t['series_hold']} WHERE work_id = :w"), {"w": work})
             if held:
@@ -371,25 +390,46 @@ class Step:
                         {"w": sorted(held)},
                     )
                 )
-            for occurrence_id, work in hidden:
+            for occurrence_id, revision, work in hidden:
+                # Taken out even where it stands again: the copy that follows puts it back as new.
                 shown_on = conn.scalar(
                     text(f"DELETE FROM {t['source_publication']} WHERE occurrence_id = :o RETURNING work_id"),
                     {"o": occurrence_id},
                 )
                 conn.execute(
                     text(
-                        f"INSERT INTO {t['series_denial']} (work_id, occurrence_id, through_revision, reason)"
-                        " VALUES (:w, :o, :n, 'confidential_withdrawal')"
+                        f"INSERT INTO {t['series_denial']} (work_id, occurrence_id, occurrence_revision,"
+                        " through_revision, reason) VALUES (:w, :o, :v, :n, 'confidential_withdrawal')"
                     ),
-                    {"w": shown_on or work, "o": occurrence_id, "n": reached},
+                    {"w": shown_on or work, "o": occurrence_id, "v": revision, "n": reached},
                 )
                 touched.add(shown_on or work)
             if touched:
                 record(conn, sorted(touched))
             # A record no longer held is compared again by the copy that follows, once its rows are back.
             self.ended |= set(ended)
-            self.report["safety"] = {"held": len(held), "holds_begun": len(began), "holds_ended": len(ended),
-                                     "withdrawn_in_confidence": len(hidden)}  # fmt: skip
+            before = self.report.get("safety") or {}
+            self.report["safety"] = {
+                "held": len(held),
+                "holds_begun": len(began) + before.get("holds_begun", 0),
+                "holds_ended": len(ended) + before.get("holds_ended", 0),
+                "withdrawn_in_confidence": len(hidden) + before.get("withdrawn_in_confidence", 0),
+            }
+
+    def withdrawn_since(self, export: dict, engine) -> None:
+        """The register read again before the run ends: a withdrawal in confidence decided while the run
+        was going is applied now, not by the next run, and its appearance is not copied (W03)."""
+        known = {(c["occurrence_id"], c["revision"]) for c in self.export["confidential"]}
+        late = [c for c in export["confidential"] if (c["occurrence_id"], c["revision"]) not in known]
+        if not late:
+            return
+        standing = {a["occurrence_id"] for a in export["appearances"]}
+        gone = {c["occurrence_id"] for c in late} - standing
+        self.export = self.export | {
+            "confidential": [*self.export["confidential"], *late],
+            "appearances": [a for a in self.export["appearances"] if a["occurrence_id"] not in gone],
+        }
+        self.safety(engine)
 
     def copy(self, conn, written=(), *, write: bool = True, only=None) -> set[str]:
         """Copy inside the caller's transaction; returns the records whose publications changed, for the

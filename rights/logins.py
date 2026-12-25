@@ -282,7 +282,9 @@ JOBS = Login(
     "open_alvary_jobs",
     {
         "base": _reading(CATALOGUE_TABLES),
-        "changes": {**LOG_WRITES, **INDEX_WRITES},
+        # The sweep records routes and keeps the windows. A hold and a denial are the publisher's: this
+        # login reads them and can neither end a hold nor add a denial (W16).
+        "changes": {**LOG_WRITES, **INDEX_WRITES, "series_hold": READ, "series_denial": READ},
         # The sweep records a change by the series its record was published in (migration 0087): it reads them.
         "corpus": _reading((*RECORDED_FACTS, *SERIES)),
         "accounts": {

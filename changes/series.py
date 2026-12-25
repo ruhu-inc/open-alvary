@@ -51,8 +51,11 @@ def honoured(t: dict[str, str], series: str = "ANY(:series)") -> str:
         f"(NOT EXISTS (SELECT 1 FROM {t['series_hold']} h WHERE h.work_id = e.work_id)"
         f" AND EXISTS (SELECT 1 FROM {t['change_event_series_support']} s WHERE s.event_id = e.event_id"
         f" AND s.event_revision = e.event_revision AND s.series_id = {series}"
+        # A record's hold denies by the record; a withdrawal in confidence by the appearance, under
+        # whichever ID the change was recorded: a record merged since keeps its own (KW-SR-02).
         f" AND NOT EXISTS (SELECT 1 FROM {t['series_denial']} d WHERE d.work_id = e.work_id"
-        " AND (d.occurrence_id IS NULL OR d.occurrence_id = s.occurrence_id)"
+        " AND d.occurrence_id IS NULL AND e.publication_revision <= d.through_revision)"
+        f" AND NOT EXISTS (SELECT 1 FROM {t['series_denial']} d WHERE d.occurrence_id = s.occurrence_id"
         " AND e.publication_revision <= d.through_revision)))"
     )
 
@@ -560,20 +563,24 @@ def plan(rec, scope: set[str], now: dict, previous: dict) -> dict | None:
                 carrier["payload"]["summary"] = corrected_summary(title, fields)
         for event in events:
             mine = event is carrier
+            # Of the publications taken away or moved, those that may be told: each is a cause of this
+            # correction, kept on the route even where another publication keeps the record in the
+            # series, so that a cause denied later is not told by the one that stays (W05).
+            left = {o: before[o] for o in told_gone | told_altered} if mine else {}
             routes += _routes(
-                event, current, "current", caused=(told_added | told_altered) if mine else set()
+                event, current, "current", caused=(told_added | told_altered) if mine else set(), causes=left
             )
             if mine:
-                # The series it left: of the publications taken away or moved, those that may be told.
-                left = {o: before[o] for o in told_gone | told_altered}
                 stays = {f["series_id"] for f in current.values()}
                 routes += _routes(event, {o: f for o, f in left.items() if f["series_id"] not in stays}, "left",
                                   caused=set(left))  # fmt: skip
     return {"t": t, "routes": routes, "saves": saves, "reached": reached}
 
 
-def _routes(event: dict, publications: dict, role: str, *, caused: set) -> list[dict]:
-    """A change's routes to the series of these publications, each with the publications it rests on."""
+def _routes(event: dict, publications: dict, role: str, *, caused: set, causes=None) -> list[dict]:
+    """A change's routes to the series of these publications, each with the publications it rests on.
+    ``causes``: publications that are the change's news and no longer among these; each is kept, as a
+    cause, on the route to its series where the record is still in it."""
     by_series: dict[str, list] = {}
     for occurrence_id, facts in sorted(publications.items()):
         by_series.setdefault(facts["series_id"], []).append(
@@ -583,6 +590,16 @@ def _routes(event: dict, publications: dict, role: str, *, caused: set) -> list[
                 "caused": occurrence_id in caused,
             }  # fmt: skip
         )
+    for occurrence_id, facts in sorted((causes or {}).items()):
+        support = by_series.get(facts["series_id"])
+        if support is not None and all(s["occurrence_id"] != occurrence_id for s in support):
+            support.append(
+                {
+                    "occurrence_id": occurrence_id,
+                    "occurrence_revision": facts["published_revision"],
+                    "caused": True,
+                }
+            )
     return [
         {"event": event, "series_id": s, "role": role, "support": support} for s, support in by_series.items()
     ]

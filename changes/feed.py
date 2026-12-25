@@ -1264,7 +1264,7 @@ class _Visibility:
                     f" AND NOT EXISTS (SELECT 1 FROM {t['series_denial']} d WHERE d.work_id = :w"
                     " AND d.occurrence_id IS NULL AND d.through_revision >= :r)"
                     f" AND (NOT EXISTS ({caused}) OR EXISTS ({caused} AND NOT EXISTS (SELECT 1 FROM"
-                    f" {t['series_denial']} d WHERE d.work_id = :w AND d.occurrence_id = s.occurrence_id"
+                    f" {t['series_denial']} d WHERE d.occurrence_id = s.occurrence_id"
                     " AND d.through_revision >= :r)))"
                 ),
                 {

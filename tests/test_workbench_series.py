@@ -399,7 +399,34 @@ def test_publishing_is_given_what_is_checked_and_what_was_withdrawn_in_confidenc
     assert gone.status_code == 200, gone.json()
     given = series.export(store)
     assert [a["occurrence_id"] for a in given["appearances"]] == [tied["occurrence_id"]]
-    assert given["confidential"] == [{"occurrence_id": waiting["occurrence_id"], "origin_work": ACT}]
+    hidden = [{"occurrence_id": waiting["occurrence_id"], "origin_work": ACT, "revision": 2}]
+    assert given["confidential"] == hidden
+    # Nothing decided afterwards undoes it (KW-SR-01, W04): proposed again and rejected, it is still to
+    # be hidden; checked again, it is in force and what was told of it before is still to be cut off.
+    third = appear(p["agent"], occurrence_id=waiting["occurrence_id"], expected_revision=2, series_id=sid,
+                   facts=facts, **PAGE)  # fmt: skip
+    assert third.status_code == 200, third.json()
+    assert verdict(p["approver"], waiting["occurrence_id"], 3, "rejected", reason="No").status_code == 200
+    assert series.export(store)["confidential"] == hidden
+    fourth = appear(p["agent"], occurrence_id=waiting["occurrence_id"], expected_revision=3, series_id=sid,
+                    facts=facts, **PAGE)  # fmt: skip
+    assert fourth.status_code == 200, fourth.json()
+    assert verdict(p["approver"], waiting["occurrence_id"], 4).status_code == 200
+    given = series.export(store)
+    assert given["confidential"] == hidden and len(given["appearances"]) == 2
+    # Withdrawn in confidence a second time: each decision is its own, to be applied once each.
+    fifth = appear(p["agent"], occurrence_id=waiting["occurrence_id"], expected_revision=4, series_id=sid,
+                   facts=facts, reason="Wrong record", **PAGE)  # fmt: skip
+    assert fifth.status_code == 200, fifth.json()
+    assert (
+        verdict(
+            p["approver"], waiting["occurrence_id"], 5, "withdrawn", reason="Wrong record", confidential=True
+        ).status_code
+        == 200
+    )
+    given = series.export(store)
+    assert given["confidential"] == [*hidden, {**hidden[0], "revision": 5}]
+    assert [a["occurrence_id"] for a in given["appearances"]] == [tied["occurrence_id"]]
     # The series withdrawn: still given, as it last stood, and no longer in force.
     assert p["agent"].post(f"/api/series/{sid}", json={**GAZETTE, "expected_revision": 1}).status_code == 200
     assert decide(p["approver"], sid, 2, "withdrawn", "Never existed").status_code == 200

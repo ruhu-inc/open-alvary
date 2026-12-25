@@ -992,6 +992,27 @@ def privacy_holds(store) -> set[str]:
         return set(conn.scalars(sql_text(f"SELECT work_id FROM {table}")))
 
 
+def privacy_blocked(store) -> set[str]:
+    """The records an operator withdrew for a reason that is not told after they were public (python -m
+    changes.admin withdraw-confidentially): their rights record says blocked until the block is lifted.
+    Nothing of the series they were published in is shown meanwhile (AG-WHOLE-06)."""
+    engine = store.engine
+    if engine.dialect.name != "postgresql":
+        return set()
+    from api.store import tables
+
+    rights = tables["rights"]
+    with engine.connect() as conn:
+        return set(
+            conn.scalars(
+                sql_text(
+                    f"SELECT source_id FROM {rights.name} WHERE CAST(payload AS jsonb) ->> 'privacy_status'"
+                    " = 'blocked'"
+                )
+            )
+        )
+
+
 def merged_identities(store) -> set[str]:
     """Every ID merged into another record (api.store.merged_ids): none published again on its own."""
     from api.store import merged_ids
@@ -3894,7 +3915,7 @@ def _run_once(
                 decisions = review_store.inclusion_decisions(heads) if heads else []
                 return heads, names, held, decisions
 
-            def fingerprint(heads, names, held, decisions):
+            def fingerprint(heads, names, held, decisions, register=None):
                 return digest(
                     [
                         frozen,
@@ -3905,7 +3926,7 @@ def _run_once(
                                 sorted(held),
                                 PUBLISHED_WORK_ALIASES,
                                 decisions,
-                                series_step.export,
+                                series_step.export if register is None else register,
                             ],
                             sort_keys=True,
                             default=str,
@@ -3952,7 +3973,9 @@ def _run_once(
                     current = read_country(review, library, review_store, country, ids, previous)
                     if _activation_inputs(current) != frozen[country]:
                         raise Refused("Approval, hold or decision changed during activation")
-                if fingerprint(*related_inputs()) != inputs:
+                # The register is read again: a publication withdrawn in confidence since the run read it
+                # stops the activation, and the next run hides it first (W03).
+                if fingerprint(*related_inputs(), register=series_export(review_store)) != inputs:
                     raise Refused("Reviewed events or privacy restrictions changed during activation")
 
             def related(connection):
@@ -4002,6 +4025,8 @@ def _run_once(
                 summary["publication_versions_to_check"] = unresolved_versions
         if not protected:
             target_store.before_changes = None
+            if not dry_run:
+                series_step.withdrawn_since(series_export(review_store), target_store.engine)
             series_step.finish(target_store.engine, dry_run=dry_run)
         summary["series"] = series_step.window(target_store.engine)
         if not protected:
@@ -4036,19 +4061,19 @@ def _run_once(
     return {"run": number, **summary}
 
 
-def series_export(review_store) -> dict | None:
-    """What the workbench has checked of series and publications (workbench.series.export), read once for
-    the run. A read that fails (the tables or their grant missing) leaves what is published as it is, and
-    is said."""
+def series_export(review_store) -> dict:
+    """What the workbench has checked of series and publications (workbench.series.export). A read that
+    fails stops the run: a withdrawal in confidence it could not read would stay shown, so nothing is
+    published on a guess (KW-SR-03, W03; design 3.1)."""
     from workbench import series as register
 
     try:
         return register.export(review_store)
-    except Exception as error:  # noqa: BLE001 - the run goes on; what is published stays
-        print(
-            f"Series not read ({type(error).__name__}): published series and publications are left as they are"
-        )
-        return None
+    except Exception as error:
+        raise Refused(
+            f"The series register could not be read ({type(error).__name__}): nothing is published until it"
+            " can be, since a publication withdrawn in confidence could not be hidden"
+        ) from error
 
 
 def series_step_for(export, target_store, readings, library=None, scope=None):
@@ -4059,7 +4084,7 @@ def series_step_for(export, target_store, readings, library=None, scope=None):
     from operations.series import Step
     from operations.series import host as series_host
 
-    held = dict.fromkeys(privacy_holds(target_store), "privacy_hold")
+    held = dict.fromkeys(privacy_holds(target_store) | privacy_blocked(target_store), "privacy_hold")
     for reading in readings:
         held |= dict.fromkeys(reading.texts.confidential, "privacy_hold")
         held |= dict.fromkeys(reading.texts.withheld, "names_withheld")

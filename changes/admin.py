@@ -94,6 +94,22 @@ def main(argv=None) -> int:
                 print("Its withdrawal is no longer told; answers already delivered cannot be recalled")
                 return 0
             conn.execute(update(rights).where(rights.c.source_id == args.work).values(payload=held))
+            # The series it was published in are told no more, from this moment and not from the next
+            # publishing run: its publications come down and what was told of them is denied
+            # (AG-WHOLE-06). The run keeps the hold while the block stands (operations.publish).
+            from operations.series import Step, begin_hold
+
+            if (series := Step.ready(conn)) is not None:
+                reached = conn.scalar(text(f"SELECT coalesce(max(publication_revision), 0) FROM {events}"))
+                former = conn.scalar(
+                    select(tables["sources"].c.payload).where(tables["sources"].c.id == args.work)
+                )
+                begin_hold(
+                    conn, series, args.work, "privacy_hold", reached, (former or {}).get("former_ids") or ()
+                )
+                conn.execute(
+                    text(f"DELETE FROM {series['source_publication']} WHERE work_id = :w"), {"w": args.work}
+                )
             recorded = publish(conn, [args.work], confidential=[args.work])
             print(f"Withdrawn; recorded {recorded} changes, none naming the record")
         elif args.command == "lift-privacy-block":

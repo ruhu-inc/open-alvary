@@ -730,8 +730,10 @@ def unlinked(store, jurisdiction: str | None, limit: int = 200) -> dict:
 
 def export(store) -> dict:
     """What a publishing run copies (operations.series): every series that has ever been checked, as its
-    revision in force or, withdrawn since, as it last stood; every publication in force; and the ones last
-    withdrawn in confidence, which publishing must hide before anything else."""
+    revision in force or, withdrawn since, as it last stood; every publication in force; and every
+    withdrawal in confidence, by the revision that decided it, which publishing must hide before anything
+    else. A withdrawal in confidence is never undone by what was decided after it: an appearance checked
+    again, or proposed again and rejected, still has what was told of it before cut off (KW-SR-01, W04)."""
     with store.engine.connect() as db:
         every = _all_series(db)
         ids = db.execute(select(occurrence_revision.c.occurrence_id).distinct()).scalars().all()
@@ -757,6 +759,11 @@ def export(store) -> dict:
     for occurrence_id, history in histories.items():
         effective = in_force(history)
         origin = history[-1]["origin_work"]
+        confidential += [
+            {"occurrence_id": occurrence_id, "origin_work": origin, "revision": r["revision"]}
+            for r in reversed(history)
+            if (r["decision"] or {}).get("decision") == "withdrawn" and r["decision"]["confidential"]
+        ]
         if effective:
             appearances.append(
                 {
@@ -766,10 +773,6 @@ def export(store) -> dict:
                                                  "tie_fingerprint", "evidence", "historic", "historic_reason")},
                 }
             )  # fmt: skip
-            continue
-        decided = next((r["decision"] for r in history if r["decision"]), None)
-        if decided and decided["decision"] == "withdrawn" and decided["confidential"]:
-            confidential.append({"occurrence_id": occurrence_id, "origin_work": origin})
     return {"series": series, "appearances": appearances, "confidential": confidential}
 
 

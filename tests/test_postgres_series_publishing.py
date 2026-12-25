@@ -56,7 +56,11 @@ def export(*appearances, series=None, confidential=()):
     return {
         "series": series or {GAZETTE: a_series(), REPORTS: a_series(name="Made-up Reports")},
         "appearances": list(appearances),
-        "confidential": [{"occurrence_id": occ(n), "origin_work": w} for n, w in confidential],
+        # (n, work) or (n, work, the revision that withdrew it): the second revision unless said.
+        "confidential": [
+            {"occurrence_id": occ(c[0]), "origin_work": c[1], "revision": c[2] if len(c) > 2 else 2}
+            for c in confidential
+        ],
     }
 
 

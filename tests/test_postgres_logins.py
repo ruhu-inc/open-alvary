@@ -725,8 +725,16 @@ def test_the_jobs_login_cannot_write_the_catalogue_or_rewrite_who_may_do_what(si
                 f"INSERT INTO {signed.t(conn, 'accounts', 'console_session')} DEFAULT VALUES",
                 f"INSERT INTO {signed.t(conn, 'accounts', 'entitlement')} DEFAULT VALUES",
                 f"SELECT {signed.t(conn, 'policy', 'check_credential')}('{{}}')",
+                # A hold and a denial are the publisher's alone (W16).
+                f"DELETE FROM {signed.t(conn, 'changes', 'series_hold')}",
+                f"INSERT INTO {signed.t(conn, 'changes', 'series_hold')} (work_id, reason, since_revision)"
+                " VALUES ('ng-example', 'privacy_hold', 0)",
+                f"INSERT INTO {signed.t(conn, 'changes', 'series_denial')} (work_id, through_revision, reason)"
+                " VALUES ('ng-example', 0, 'held')",
             ),
         )
+        assert conn.scalar(text(f"SELECT count(*) FROM {signed.t(conn, 'changes', 'series_hold')}")) == 0
+        assert conn.scalar(text(f"SELECT count(*) FROM {signed.t(conn, 'changes', 'series_denial')}")) == 0
 
 
 def test_a_function_running_as_the_tables_owner_looks_nowhere_else_for_a_name(signed):

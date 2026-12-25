@@ -290,10 +290,16 @@ def test_reading_by_series_gives_each_change_once_with_the_notices_and_says_what
                 f"INSERT INTO {t(conn, 'series_hold')} (work_id, reason, since_revision) VALUES ('ng-work-6', 'names_withheld', 13)"
             )
         )
-        denial = f"INSERT INTO {t(conn, 'series_denial')} (work_id, occurrence_id, through_revision, reason) VALUES "
-        conn.execute(text(denial + f"('ng-work-7', {OCC.format(n=6)}, 20, 'confidential_withdrawal')"))
-        conn.execute(text(denial + f"('ng-work-8', {OCC.format(n=8)}, 20, 'confidential_withdrawal')"))
-        conn.execute(text(denial + "('ng-work-9', NULL, 15, 'held')"))
+        denial = (
+            f"INSERT INTO {t(conn, 'series_denial')} (work_id, occurrence_id, occurrence_revision,"
+            " through_revision, reason) VALUES "
+        )
+        # Denied by the appearance, under whichever ID the record has now: ng-work-7 was merged into
+        # another record since its change was recorded (KW-SR-02).
+        conn.execute(text(denial + f"('ng-work-70', {OCC.format(n=6)}, 2, 20, 'confidential_withdrawal')"))
+        # Through revision 15, and the change is at 15: the last change covered is denied too (M15).
+        conn.execute(text(denial + f"('ng-work-8', {OCC.format(n=8)}, 2, 15, 'confidential_withdrawal')"))
+        conn.execute(text(denial + "('ng-work-9', NULL, NULL, 15, 'held')"))
 
         rows = read_all(conn, [gazette, reports], 100, budget=3)
         told = {r["event_id"]: (r["series_notice"], r["series_honoured"]) for r in rows}
@@ -373,8 +379,8 @@ def test_reading_by_series_walks_its_index_at_scale_and_loses_or_repeats_nothing
         conn.execute(text(f"ALTER TABLE {routes} ENABLE TRIGGER change_event_series_with_change"))
         conn.execute(
             text(
-                f"INSERT INTO {t(conn, 'series_denial')} (work_id, occurrence_id, through_revision, reason)"
-                " SELECT 'ng-work-' || n, NULL, 5000, 'held' FROM generate_series(1, 2000) n"
+                f"INSERT INTO {t(conn, 'series_denial')} (work_id, through_revision, reason)"
+                " SELECT 'ng-work-' || n, 5000, 'held' FROM generate_series(1, 2000) n"
             )
         )
         conn.execute(
