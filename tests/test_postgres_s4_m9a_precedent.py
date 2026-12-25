@@ -273,3 +273,131 @@ def test_revisions_are_written_once_by_two_accounts_and_a_hidden_decision_is_not
     store.save(corpus)
     got = ask(store, {"xx": xland}, forum="high")
     assert got["decided"] == {"state": "unassessed"} and got["applies_here"] == {"state": "unassessed"}
+
+
+# --- the public routes ---------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def served(store, xland, tmp_path, monkeypatch):
+    """The API over the invented catalogue, with Xland's register written where registers are read."""
+    import json
+
+    from fastapi.testclient import TestClient
+
+    from api.v1 import create_v1_app
+
+    books = tmp_path / "courts"
+    books.mkdir()
+    (books / "xx.json").write_text(json.dumps(xland))
+    monkeypatch.setattr(courts, "COURTS", books)
+    return TestClient(create_v1_app(store, tmp_path, lambda: []))
+
+
+PRIVATE = (
+    "statement",
+    "reasons",
+    "contrary_considered",
+    "proposed_by",
+    "approved_by",
+    "approver_qualification",
+)
+
+
+def test_the_routes_tell_three_answers_apart_and_none_of_the_reviewers_own_words(store, xland, served):
+    put(store, propositions=[proposition(), proposition(2, locator="para_2", role="obiter", issue="data",
+                                                        quote="The bank processed the appellant's data.")])  # fmt: skip
+    listed = served.get(f"/sources/{CITING}/propositions").json()
+    assert listed["source_id"] == CITING
+    # In the order of the judgment's paragraphs, whatever their IDs.
+    assert [(i["proposition_id"], i["locator"], i["role"]) for i in listed["items"]] == [
+        (pid(2), "para_2", "obiter"), (pid(1), "para_3", "holding")]  # fmt: skip
+    assert (
+        listed["items"][1]["quote"] == "That decision is overruled."
+        and listed["items"][1]["pinpoint"] == "[3]"
+    )
+    assert (
+        served.get(f"/sources/{CITED}/propositions").json()["items"] == []
+    )  # none recorded is an empty list
+
+    general = served.get(f"/propositions/{pid(1)}").json()
+    assert general["source_id"] == CITING and general["decided"]["state"] == "reviewed"
+    assert general["court_relation"]["state"] == "no_forum" and general["applies_here"] == {
+        "state": "unassessed"
+    }
+    asked = served.get(f"/propositions/{pid(1)}", params={"forum": "high"}).json()
+    assert asked["court_relation"] | {"on": None} == {
+        "state": "binding", "deciding_court": "apex", "forum": "high", "forum_jurisdiction": None,
+        "matter": None, "on": None, "precedent_binds": True}  # fmt: skip
+    assert asked["applies_here"] == {
+        "state": "unassessed"
+    }  # a binding court says nothing of this proposition
+    put(store, assessments=[assessment(xland)])
+    asked = served.get(f"/propositions/{pid(1)}", params={"forum": "high"}).json()
+    assert asked["applies_here"] == {"state": "binding", "revision": 1}
+    assert served.get(f"/propositions/{pid(1)}", params={"forum": "appeal"}).json()["applies_here"] == {
+        "state": "unassessed"}  # fmt: skip
+    for path in (f"/sources/{CITING}/propositions", f"/propositions/{pid(1)}?forum=high"):
+        answer = served.get(path).text
+        assert not [word for word in PRIVATE if word in answer], path
+        assert "Bello v. The State is overruled" not in answer and "binds the High Court" not in answer
+
+    # The paragraph changed under it: listed as unassessed, without the words.
+    put(store, propositions=[proposition(3, quote="Words the paragraph never held.")])
+    item = next(
+        i
+        for i in served.get(f"/sources/{CITING}/propositions").json()["items"]
+        if i["proposition_id"] == pid(3)
+    )
+    assert item == {"proposition_id": pid(3), "state": "unassessed", "locator": "para_3", "pinpoint": "[3]"}
+    # Withdrawn: no longer listed, and its authority is not told.
+    put(store, propositions=[proposition(revision=2, review_state="withdrawn")])
+    assert pid(1) not in [
+        i["proposition_id"] for i in served.get(f"/sources/{CITING}/propositions").json()["items"]
+    ]
+    gone = served.get(f"/propositions/{pid(1)}", params={"forum": "high"}).json()
+    assert gone["decided"]["state"] == "unassessed" and gone["applies_here"] == {"state": "unassessed"}
+    assert "quote" not in gone["decided"]
+
+
+def test_what_the_routes_refuse(store, xland, served):
+    put(store, propositions=[proposition()])
+    assert served.get(f"/propositions/{pid(9)}").status_code == 404  # no such proposition
+    assert served.get("/propositions/not-an-id").status_code == 400
+    assert (
+        served.get(f"/propositions/{pid(1)}", params={"matter": "tax"}).status_code == 400
+    )  # no court named
+    assert (
+        served.get(
+            f"/propositions/{pid(1)}", params={"forum": "high", "forum_jurisdiction": "../x"}
+        ).status_code
+        == 400
+    )
+    assert served.get("/sources/nothing-here/propositions").status_code == 404
+    # Out of public view, the decision's propositions are as if they were not there.
+    corpus = store.load()
+    next(r for r in corpus.rights if r.source_id == CITING).metadata_public = False
+    store.save(corpus)
+    assert served.get(f"/sources/{CITING}/propositions").status_code in (404, 410)
+    assert served.get(f"/propositions/{pid(1)}").status_code in (404, 410)
+
+
+def test_a_plan_without_the_judgments_country_is_refused_both_routes(store, xland, served):
+    from api.reach import OutsidePlan, Reach
+
+    def refuse():
+        raise OutsidePlan
+
+    put(store, propositions=[proposition()])
+    plan = {"reach": Reach.of({"jurisdictions": ["rw"]}, refuse)}
+
+    @served.app.middleware("http")
+    async def starter(request, call_next):
+        request.state.access = plan
+        return await call_next(request)
+
+    for path in (f"/sources/{CITING}/propositions", f"/propositions/{pid(1)}"):
+        answer = served.get(path)
+        assert answer.status_code == 403 and "jurisdiction_not_included" in answer.text, (path, answer.text)
+    plan["reach"] = Reach.of({"jurisdictions": ["ng"]}, refuse)
+    assert served.get(f"/propositions/{pid(1)}").status_code == 200

@@ -2579,6 +2579,426 @@
         ]
       }
     },
+    "/sources/{source_id}/propositions": {
+      "get": {
+        "summary": "Get what a judgment decided",
+        "operationId": "get_propositions",
+        "parameters": [
+          {
+            "name": "source_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Source Id"
+            },
+            "description": "The judgment's ID."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourcePropositions"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              }
+            }
+          },
+          "401": {
+            "description": "No key or token, or one that is unknown, revoked, expired or for another resource (`credential_required`, `invalid_credentials`). WWW-Authenticate says where to get one.",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The organisation has no access, or its access does not include this (`entitlement_required`, `entitlement_lapsed`, `insufficient_scope`, `account_inactive`, `organisation_suspended`). On Starter, the request is about a jurisdiction other than the plan's one (`jurisdiction_not_included`).",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such record, or it is not public (`unavailable`).",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "The record or text was public and was withdrawn for a reason that may be told: its rights record changed or lapsed, or its approval was withdrawn (`withdrawn`). Stop serving it. Only a keyed caller is told this; a record or text withdrawn for a confidential reason, or never public, answers 404 `unavailable`, as one that never existed does.",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "An allowance is used up for now (`rate_limited`). Retry-After says when to try again.",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Access or the corpus cannot be checked right now (`temporarily_unavailable`, `capacity_exhausted`). Try again shortly, or after Retry-After when it is sent.",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfterWhenKnown"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "description": "For a judgment, each reviewed proposition: the passage, in the judgment's own words, where one opinion decides one issue, and whether that passage is a holding or said in passing. They come in the order of the judgment's paragraphs. Each was proposed by one reviewer and approved by another with a stated legal qualification. The list is not a summary of the case and is not complete: a passage that is not listed has not been reviewed. An empty list says only that nothing is recorded.",
+        "tags": [
+          "Catalogue"
+        ]
+      }
+    },
+    "/propositions/{proposition_id}": {
+      "get": {
+        "summary": "Get a proposition's authority in a court",
+        "operationId": "get_proposition",
+        "parameters": [
+          {
+            "name": "proposition_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^prp_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "title": "Proposition Id"
+            },
+            "description": "The proposition's ID, from `/sources/{source_id}/propositions`."
+          },
+          {
+            "name": "forum",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Forum"
+            },
+            "description": "The court asked about, by its ID in its jurisdiction's court register (`/courts`)."
+          },
+          {
+            "name": "forum_jurisdiction",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 40
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Forum Jurisdiction"
+            },
+            "description": "That court's jurisdiction, when it is not the one the judgment was decided in."
+          },
+          {
+            "name": "matter",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Matter"
+            },
+            "description": "The subject matter, when the answer is wanted for one matter only. It needs `forum`."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PropositionAuthority"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              }
+            }
+          },
+          "400": {
+            "description": "A parameter is unknown, malformed or out of range (`invalid_input`).",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No key or token, or one that is unknown, revoked, expired or for another resource (`credential_required`, `invalid_credentials`). WWW-Authenticate says where to get one.",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The organisation has no access, or its access does not include this (`entitlement_required`, `entitlement_lapsed`, `insufficient_scope`, `account_inactive`, `organisation_suspended`). On Starter, the request is about a jurisdiction other than the plan's one (`jurisdiction_not_included`).",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such record, or it is not public (`unavailable`).",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "The record or text was public and was withdrawn for a reason that may be told: its rights record changed or lapsed, or its approval was withdrawn (`withdrawn`). Stop serving it. Only a keyed caller is told this; a record or text withdrawn for a confidential reason, or never public, answers 404 `unavailable`, as one that never existed does.",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "An allowance is used up for now (`rate_limited`). Retry-After says when to try again.",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Access or the corpus cannot be checked right now (`temporarily_unavailable`, `capacity_exhausted`). Try again shortly, or after Retry-After when it is sent.",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfterWhenKnown"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "description": "Three separate answers about one proposition, as of today. `decided` is what the opinion decided. `court_relation` is how the court that decided it bears on the court you name, from the court register alone. `applies_here` is whether this proposition carries that authority in that court: it is told only from its own reviewed assessment, and is `unassessed` otherwise. None is worked out from another: a binding court does not make a passage binding, and a passage said in passing binds nowhere. Without `forum`, `court_relation` says only what the register says in general. How later judgments treat the judgment is a separate question: see `/sources/{source_id}/treatment-findings`.",
+        "tags": [
+          "Catalogue"
+        ]
+      }
+    },
     "/sources/{source_id}/treatment-findings": {
       "get": {
         "summary": "Get how judgments treat one another",
@@ -7123,6 +7543,41 @@
         "title": "ApplicableScope",
         "description": "The applicable-law scope a request asked for (``scope=applicable``) and the widening it applied, so\nthat nothing is widened silently (RSV-03): for a place within a country, the country (``within``) whose\nlaw it added whole and whose memberships and treaty consents it assessed; each body the country has a\nreviewed membership of, with whether it held on the date (only the law of bodies ``held`` was added),\nhow many records of regional bodies and treaties were admitted, and how many were left out, by\nrelation."
       },
+      "AppliesHere": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "binding",
+              "persuasive",
+              "not_binding",
+              "unresolved",
+              "unassessed"
+            ],
+            "title": "State",
+            "description": "`binding`, `persuasive`, `not_binding` or `unresolved` from a reviewed assessment of this proposition for that court, matter and day; `unassessed` when there is none, or what it rested on has changed. The reviewers' reasons are not published."
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision",
+            "description": "Which revision of the assessment this is."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "state"
+        ],
+        "title": "AppliesHere",
+        "description": "Whether this proposition carries that authority in the court asked about: its own reviewed\nassessment, or nothing."
+      },
       "AssertionReview": {
         "properties": {
           "level": {
@@ -7842,6 +8297,93 @@
           "matches"
         ],
         "title": "CitationView"
+      },
+      "CourtBearing": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "binding",
+              "prevails_on_matter",
+              "binding_in_referred_case",
+              "persuasive",
+              "not_applicable",
+              "unknown",
+              "no_forum"
+            ],
+            "title": "State",
+            "description": "`binding`, `prevails_on_matter`, `binding_in_referred_case`, `persuasive` or `not_applicable` as the reviewed register says; `unknown` when the register does not say or its entry is not reviewed; `no_forum` when no court was asked about."
+          },
+          "deciding_court": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Deciding Court",
+            "description": "The court that decided it, by its ID in the register."
+          },
+          "forum": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Forum",
+            "description": "The court asked about."
+          },
+          "forum_jurisdiction": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Forum Jurisdiction",
+            "description": "Its jurisdiction, when one was given."
+          },
+          "matter": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matter",
+            "description": "The matter asked about."
+          },
+          "on": {
+            "type": "string",
+            "format": "date",
+            "title": "On",
+            "description": "The day the answer is for: today."
+          },
+          "precedent_binds": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Precedent Binds",
+            "description": "Whether earlier decisions bind at all under that register's reviewed rule; absent while the rule is not reviewed."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "state",
+          "deciding_court",
+          "on"
+        ],
+        "title": "CourtBearing",
+        "description": "How the court that decided it bears on the court asked about, from the court register alone."
       },
       "CourtDeclarationView": {
         "properties": {
@@ -12062,6 +12604,173 @@
         "title": "ProcedureFinding",
         "description": "What a later court did to the order, and to how much of it. Not a view of the law."
       },
+      "PropositionAuthority": {
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
+            "title": "Source Id",
+            "description": "The judgment the proposition is of."
+          },
+          "decided": {
+            "$ref": "#/components/schemas/PropositionDecided",
+            "description": "What the opinion decided in that passage."
+          },
+          "court_relation": {
+            "$ref": "#/components/schemas/CourtBearing",
+            "description": "How the deciding court bears on the court asked about, from the court register."
+          },
+          "applies_here": {
+            "$ref": "#/components/schemas/AppliesHere",
+            "description": "Whether this proposition carries that authority there, from its own assessment."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "source_id",
+          "decided",
+          "court_relation",
+          "applies_here"
+        ],
+        "title": "PropositionAuthority",
+        "description": "Three separate answers about one proposition. None is inferred from another."
+      },
+      "PropositionDecided": {
+        "properties": {
+          "proposition_id": {
+            "type": "string",
+            "title": "Proposition Id",
+            "description": "The proposition's ID. It keeps it across revisions."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "reviewed",
+              "unassessed"
+            ],
+            "title": "State",
+            "description": "`reviewed`, or `unassessed` when the paragraph no longer holds the passage as reviewed or the proposition was withdrawn. An unassessed one carries no words and no role."
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision",
+            "description": "Which revision of the proposition this is. A correction is a new revision."
+          },
+          "locator": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Locator",
+            "description": "The paragraph of the judgment, by locator, such as `para_12`."
+          },
+          "pinpoint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pinpoint",
+            "description": "The paragraph as a lawyer cites it, such as `[12]`."
+          },
+          "quote": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote",
+            "description": "The passage, in the judgment's own words. The reviewers' summary of it is not published."
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language",
+            "description": "The language of the passage."
+          },
+          "opinion": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "majority",
+                  "concurrence",
+                  "dissent",
+                  "plurality",
+                  "order",
+                  "unknown"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opinion",
+            "description": "The opinion the passage is in: `majority`, `concurrence`, `dissent`, `plurality`, `order` or `unknown`."
+          },
+          "role": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "holding",
+                  "obiter",
+                  "other"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role",
+            "description": "`holding`, `obiter` or `other`. A holding is recorded only from the majority, or from a plurality whose shared reasoning was verified."
+          },
+          "issue": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issue",
+            "description": "The issue the passage decides, as the reviewers named it."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "proposition_id",
+          "state"
+        ],
+        "title": "PropositionDecided",
+        "description": "What one opinion of a judgment decided in one passage (EDT-06): a reviewed proposition, approved\nby a second account. The passage is the judgment's own words; the reviewers' summary of it is not\npublished."
+      },
       "ProvisionLookup": {
         "properties": {
           "pinpoint": {
@@ -13199,6 +13908,31 @@
           "items"
         ],
         "title": "SourcePage"
+      },
+      "SourcePropositions": {
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
+            "title": "Source Id",
+            "description": "The judgment's ID."
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PropositionDecided"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "Its reviewed propositions, in the order of its paragraphs."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "source_id",
+          "items"
+        ],
+        "title": "SourcePropositions"
       },
       "SourceRelationships": {
         "properties": {

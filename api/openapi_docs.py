@@ -277,6 +277,40 @@ OPERATIONS: dict[str, dict] = {
         },
         "errors": MISSING | WITHDRAWN | BAD | STALE_LIST,
     },
+    "/sources/{source_id}/propositions": {
+        "operationId": "get_propositions",
+        "tag": "Catalogue",
+        "summary": "Get what a judgment decided",
+        "description": "For a judgment, each reviewed proposition: the passage, in the judgment's own "
+        "words, where one opinion decides one issue, and whether that passage is a holding or said in "
+        "passing. They come in the order of the judgment's paragraphs. Each was proposed by one reviewer "
+        "and approved by another with a stated legal qualification. The list is not a summary of the case "
+        "and is not complete: a passage that is not listed has not been reviewed. An empty list says only "
+        "that nothing is recorded.",
+        "parameters": {"source_id": "The judgment's ID."},
+        "errors": MISSING | WITHDRAWN,
+    },
+    "/propositions/{proposition_id}": {
+        "operationId": "get_proposition",
+        "tag": "Catalogue",
+        "summary": "Get a proposition's authority in a court",
+        "description": "Three separate answers about one proposition, as of today. `decided` is what the "
+        "opinion decided. `court_relation` is how the court that decided it bears on the court you name, "
+        "from the court register alone. `applies_here` is whether this proposition carries that authority "
+        "in that court: it is told only from its own reviewed assessment, and is `unassessed` otherwise. "
+        "None is worked out from another: a binding court does not make a passage binding, and a passage "
+        "said in passing binds nowhere. Without `forum`, `court_relation` says only what the register says "
+        "in general. How later judgments treat the judgment is a separate question: see "
+        "`/sources/{source_id}/treatment-findings`.",
+        "parameters": {
+            "proposition_id": "The proposition's ID, from `/sources/{source_id}/propositions`.",
+            "forum": "The court asked about, by its ID in its jurisdiction's court register (`/courts`).",
+            "forum_jurisdiction": "That court's jurisdiction, when it is not the one the judgment was "
+            "decided in.",
+            "matter": "The subject matter, when the answer is wanted for one matter only. It needs `forum`.",
+        },
+        "errors": MISSING | WITHDRAWN | BAD,
+    },
     "/sources/{source_id}/treatment-findings": {
         "operationId": "get_treatment_findings",
         "tag": "Catalogue",
@@ -1601,6 +1635,49 @@ FIELDS: dict[str, dict[str, str]] = {
         "quote": "The paragraph's words (or, for a long paragraph, the sentences around the citation). "
         "Present only while the citing judgment's text is public.",
         "review": "Who checked it against the paragraph, at what level and when.",
+    },
+    "SourcePropositions": {
+        "source_id": "The judgment's ID.",
+        "items": "Its reviewed propositions, in the order of its paragraphs.",
+    },
+    "PropositionDecided": {
+        "proposition_id": "The proposition's ID. It keeps it across revisions.",
+        "state": "`reviewed`, or `unassessed` when the paragraph no longer holds the passage as reviewed or "
+        "the proposition was withdrawn. An unassessed one carries no words and no role.",
+        "revision": "Which revision of the proposition this is. A correction is a new revision.",
+        "locator": "The paragraph of the judgment, by locator, such as `para_12`.",
+        "pinpoint": "The paragraph as a lawyer cites it, such as `[12]`.",
+        "quote": "The passage, in the judgment's own words. The reviewers' summary of it is not published.",
+        "language": "The language of the passage.",
+        "opinion": "The opinion the passage is in: `majority`, `concurrence`, `dissent`, `plurality`, "
+        "`order` or `unknown`.",
+        "role": "`holding`, `obiter` or `other`. A holding is recorded only from the majority, or from a "
+        "plurality whose shared reasoning was verified.",
+        "issue": "The issue the passage decides, as the reviewers named it.",
+    },
+    "PropositionAuthority": {
+        "source_id": "The judgment the proposition is of.",
+        "decided": "What the opinion decided in that passage.",
+        "court_relation": "How the deciding court bears on the court asked about, from the court register.",
+        "applies_here": "Whether this proposition carries that authority there, from its own assessment.",
+    },
+    "CourtBearing": {
+        "state": "`binding`, `prevails_on_matter`, `binding_in_referred_case`, `persuasive` or "
+        "`not_applicable` as the reviewed register says; `unknown` when the register does not say or its "
+        "entry is not reviewed; `no_forum` when no court was asked about.",
+        "deciding_court": "The court that decided it, by its ID in the register.",
+        "forum": "The court asked about.",
+        "forum_jurisdiction": "Its jurisdiction, when one was given.",
+        "matter": "The matter asked about.",
+        "on": "The day the answer is for: today.",
+        "precedent_binds": "Whether earlier decisions bind at all under that register's reviewed rule; "
+        "absent while the rule is not reviewed.",
+    },
+    "AppliesHere": {
+        "state": "`binding`, `persuasive`, `not_binding` or `unresolved` from a reviewed assessment of this "
+        "proposition for that court, matter and day; `unassessed` when there is none, or what it rested on "
+        "has changed. The reviewers' reasons are not published.",
+        "revision": "Which revision of the assessment this is.",
     },
     "SourceFindings": {
         "source_id": "The judgment's ID.",

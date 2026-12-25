@@ -56,6 +56,7 @@ from schema.public import (
     MembershipList,
     MembershipView,
     NodeViewRecord,
+    PropositionAuthority,
     ProvisionLookup,
     ProvisionMatch,
     RelatedSource,
@@ -67,6 +68,7 @@ from schema.public import (
     SearchPage,
     SourceFindings,
     SourcePage,
+    SourcePropositions,
     SourceRelationships,
     SourceView,
     StructurePage,
@@ -844,6 +846,48 @@ class LegacyCatalogue:
         return SourceFindings.model_validate(
             {"source_id": page.source_id, "items": items, "next_cursor": page.next_cursor}
         )
+
+    def propositions(self, source_id):
+        """What the opinions of a judgment decided, passage by passage: its reviewed propositions
+        (operations.precedent), in the order of its paragraphs."""
+        from operations import precedent
+
+        view = self.source(source_id)
+        return SourcePropositions.model_validate(
+            {"source_id": view.id, "items": precedent.of_decision(self, view.id)}
+        )
+
+    def proposition_decision(self, proposition_id: str) -> str:
+        """The judgment a proposition is of; unavailable when there is no such proposition."""
+        from operations import precedent
+
+        decision = precedent.decision_of(self.repository.connection, proposition_id)
+        if decision is None:
+            raise SourceUnavailable("Proposition not available")
+        return decision
+
+    def proposition(self, proposition_id, registers, *, on, forum=None, forum_jurisdiction=None, matter=None):
+        """Three answers about one proposition, apart (EDT-06): what was decided, how the deciding court
+        bears on the court asked about, and whether this proposition carries that authority there. The
+        reviewers' statement, reasons and the contrary cases they considered are not told (EDT-08)."""
+        from operations import precedent
+
+        decision = self.source(self.proposition_decision(proposition_id)).id
+        got = precedent.answer(
+            self,
+            registers,
+            proposition_id,
+            on=on,
+            forum=forum,
+            forum_jurisdiction=forum_jurisdiction,
+            matter=matter,
+        )
+        relation = got["court_relation"] | {"forum_jurisdiction": forum_jurisdiction if forum else None}
+        applies = {k: got["applies_here"][k] for k in ("state", "revision") if k in got["applies_here"]}
+        return PropositionAuthority.model_validate(
+            {"source_id": decision, "decided": precedent.told(proposition_id, got["decided"]),
+             "court_relation": relation, "applies_here": applies}
+        )  # fmt: skip
 
     def relationships(
         self,

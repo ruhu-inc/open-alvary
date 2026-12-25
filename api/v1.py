@@ -74,12 +74,14 @@ from schema.public import (
     JurisdictionView,
     KeyView,
     LegalChangePage,
+    PropositionAuthority,
     RelationKind,
     RightsHistory,
     RightsView,
     SearchPage,
     SourceFindings,
     SourcePage,
+    SourcePropositions,
     SourceRelationships,
     SourceView,
     StructurePage,
@@ -95,6 +97,9 @@ DocumentType = Literal[
 ]
 # A BCP 47 language tag, such as en, fr or en-NG.
 LANGUAGE = Query(None, min_length=2, max_length=35, pattern=r"^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$")
+PROPOSITION = (
+    r"^prp_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"  # operations.precedent
+)
 PLACE = re.compile(r"[a-z]{2}(?:-[a-z0-9]{1,12})?")  # a court register's jurisdiction (schema.record)
 # What a keyed caller is told of a record or text withdrawn for a reason that may be told.
 WITHDRAWN = {
@@ -408,6 +413,65 @@ def create_v1_app(
             try:
                 with session() as fresh:
                     return settled(fresh.relationships(source_id, **asked).model_dump(mode="json")) == said
+            except (SourceUnavailable, InvalidSearch, FeedError):
+                return False
+
+        return checked(request, page.model_dump_json().encode(), recheck, None)
+
+    @app.get("/sources/{source_id}/propositions")
+    def source_propositions(
+        request: Request, source_id: str, service: LegacyCatalogue = Depends(catalogue)
+    ) -> SourcePropositions:
+        check_source(request, service, source_id)
+        page = service.propositions(source_id)
+        said = page.model_dump(mode="json")
+
+        def recheck() -> bool:
+            try:
+                with session() as fresh:
+                    return fresh.propositions(source_id).model_dump(mode="json") == said
+            except (SourceUnavailable, InvalidSearch, FeedError):
+                return False
+
+        return checked(request, page.model_dump_json().encode(), recheck, None)
+
+    def register_of(jurisdiction: str):
+        """A jurisdiction's court register, or None where none is written or it does not load: the court
+        relation is then unknown, never guessed."""
+        try:
+            register = courts.load(jurisdiction)
+        except ValueError:
+            return None
+        return register if register.courts else None
+
+    @app.get("/propositions/{proposition_id}")
+    def proposition_authority(
+        request: Request,
+        proposition_id: str = PathParam(pattern=PROPOSITION),
+        forum: str | None = Query(None, min_length=1, max_length=100),
+        forum_jurisdiction: str | None = Query(None, max_length=40),
+        matter: str | None = Query(None, min_length=1, max_length=100),
+        service: LegacyCatalogue = Depends(catalogue),
+    ) -> PropositionAuthority:
+        if forum_jurisdiction is not None and not PLACE.fullmatch(forum_jurisdiction):
+            raise InvalidSearch("forum_jurisdiction: a place code, such as `ke`, `ng-la` or `aa-ohada`")
+        if forum is None and (forum_jurisdiction or matter):
+            raise InvalidSearch("forum: name the court that `forum_jurisdiction` or `matter` is about")
+        check_source(request, service, service.proposition_decision(proposition_id))
+        # The day asked about is today: a day in the past is not offered (the public date control is off).
+        asked = dict(
+            on=datetime.now(UTC).date(), forum=forum, forum_jurisdiction=forum_jurisdiction, matter=matter
+        )
+        page = service.proposition(proposition_id, register_of, **asked)
+        said = page.model_dump(mode="json")
+
+        def recheck() -> bool:
+            try:
+                with session() as fresh:
+                    return (
+                        fresh.proposition(proposition_id, register_of, **asked).model_dump(mode="json")
+                        == said
+                    )
             except (SourceUnavailable, InvalidSearch, FeedError):
                 return False
 

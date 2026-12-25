@@ -92,7 +92,11 @@ TOOL_NOTICES = {
     "get_relationships result.items[].review<0>.level: no longer a closed list of values": "always `structural`",
 }
 # Added since the last supported release, and told of in the changelog.
-ADDED = {"GET /sources/{source_id}/treatment-findings: new operation": "treatment-findings"}
+ADDED = {
+    "GET /sources/{source_id}/treatment-findings: new operation": "treatment-findings",
+    "GET /sources/{source_id}/propositions: new operation": "get-propositions",
+    "GET /propositions/{proposition_id}: new operation": "get-proposition",
+}
 
 
 def _undecided(lines, known=OWNER_BREAKS):

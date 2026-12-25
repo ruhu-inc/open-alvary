@@ -166,6 +166,22 @@ A finding may be limited to one `forum` and `matter`, and carries the day it was
 
 Findings are not in the [change feed](/docs/changes). The earlier `treatment_recorded` changes are closed: see [Changelog](/docs/changelog).
 
+### What a judgment decided, and where it has authority
+
+[Get what a judgment decided](/docs/api/get-propositions) lists a judgment's reviewed propositions in the order of its paragraphs. A proposition is one passage, in the judgment's own words (`quote`), where one `opinion` decides one `issue`. Its `role` says whether the passage is a `holding`, is said in passing (`obiter`) or is `other`. The list is not a summary of the case, and a passage that is not listed has not been reviewed.
+
+[Get a proposition's authority in a court](/docs/api/get-proposition) answers three questions apart, as of today. Name the court with `forum` (its ID in the [court register](/docs/jurisdictions)) and, when it matters, `matter`.
+
+| Answer | What it says | When the evidence stops |
+|---|---|---|
+| `decided` | The passage, its opinion, role and issue. | `unassessed`, without the words, when the paragraph no longer holds the passage or the proposition was withdrawn. |
+| `court_relation` | How the court that decided it bears on the court you named, from the court register alone, and whether earlier decisions bind at all there (`precedent_binds`). | `unknown`. Without `forum`, `no_forum`: only what the register says in general. |
+| `applies_here` | Whether this proposition carries that authority in that court: `binding`, `persuasive`, `not_binding` or `unresolved`. | `unassessed`, unless this proposition has its own reviewed assessment for that court, matter and day. |
+
+> Note: None of the three is worked out from another. A binding court does not make a passage binding, and silence does not mean the passage still stands. For how later judgments treat it, read the findings above.
+
+The reviewers' own summary of a passage and their reasons are not published. Only the judgment's words are.
+
 ## Regional instruments and treaties
 
 Which bodies a country belongs to, and the court registers, are in [Jurisdictions, bodies and courts](/docs/jurisdictions).

@@ -103,6 +103,8 @@ def calls(version, nodes, event_id) -> list[tuple[str, str, str, dict, dict | No
         ("get", "/sources/{source_id}", f"/sources/{WORK}", {}, None),
         ("get", "/sources/{source_id}/relationships", f"/sources/{WORK}/relationships", {}, None),
         ("get", "/sources/{source_id}/treatment-findings", f"/sources/{WORK}/treatment-findings", {}, None),
+        ("get", "/sources/{source_id}/propositions", f"/sources/{WORK}/propositions", {}, None),
+        ("get", "/propositions/{proposition_id}", f"/propositions/{PROPOSITION}", {"forum": "ng-sc"}, None),
         ("get", "/sources/{source_id}/legal-changes", f"/sources/{WORK}/legal-changes", {}, None),
         ("get", "/sources/{source_id}/expressions", f"/sources/{WORK}/expressions", {}, None),
         ("get", "/sources/{source_id}/versions", f"/sources/{WORK}/versions", {}, None),
@@ -146,8 +148,29 @@ def calls(version, nodes, event_id) -> list[tuple[str, str, str, dict, dict | No
     ]
 
 
-def test_every_route_answers_as_the_document_says_and_a_304_where_it_declares_one(contract):
+PROPOSITION = "prp_00000000-0000-4000-8000-000000000001"
+
+
+def a_proposition(engine, version, nodes):
+    """One reviewed proposition of the record, so the proposition routes have something to answer."""
+    from operations import precedent
+    from operations.citations import words_of
+
+    part = nodes["sec_1"]
+    words = words_of(version.canonical_text.encode()[part.start_byte : part.end_byte].decode())
+    item = {
+        "id": PROPOSITION, "revision": 1, "decision": WORK, "jurisdiction": "ng", "court": "ng-sc",
+        "decided_on": "2023-06-12", "opinion": "majority", "locator": "sec_1", "quote": words[:60],
+        "language": "en", "role": "holding", "issue": "an issue", "statement": "A statement.",
+        "proposed_by": "Test Reviewer", "approved_by": "Test Advocate",
+        "approver_qualification": "Advocate of the High Court of Xland",
+    }  # fmt: skip
+    precedent.stage(engine, precedent.PrecedentFile.model_validate({"propositions": [item]}))
+
+
+def test_every_route_answers_as_the_document_says_and_a_304_where_it_declares_one(contract, pg_engine):
     client, accounts, person, organisation, version, nodes = contract
+    a_proposition(pg_engine, version, nodes)
     headers = bearer(new_key(accounts, person, organisation)["secret"])
     feed = client.get("/api/v1/changes", params={"jurisdiction": "ng"}, headers=headers).json()
     assert feed["events"], "the recorded legal effects are changes"

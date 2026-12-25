@@ -639,6 +639,7 @@ class SourceRelationships(WireModel):
 
 
 OPINION = Literal["majority", "concurrence", "dissent", "plurality", "order", "unknown"]
+COURT_BEARINGS = ("binding", "prevails_on_matter", "binding_in_referred_case", "persuasive", "not_applicable")
 
 
 class Finding(WireModel):
@@ -694,6 +695,57 @@ class CitationFindings(WireModel):
     treatments: tuple[TreatmentFinding, ...]
     procedure: tuple[ProcedureFinding, ...]
     unresolved: tuple[UnresolvedFinding, ...]
+
+
+class PropositionDecided(WireModel):
+    """What one opinion of a judgment decided in one passage (EDT-06): a reviewed proposition, approved
+    by a second account. The passage is the judgment's own words; the reviewers' summary of it is not
+    published."""
+
+    proposition_id: str
+    state: Literal["reviewed", "unassessed"]
+    revision: int | None = Field(**OMIT)
+    locator: str | None = Field(**OMIT)
+    pinpoint: str | None = Field(**OMIT)
+    quote: str | None = Field(**OMIT)
+    language: str | None = Field(**OMIT)
+    opinion: OPINION | None = Field(**OMIT)
+    role: Literal["holding", "obiter", "other"] | None = Field(**OMIT)
+    issue: str | None = Field(**OMIT)
+
+
+class SourcePropositions(WireModel):
+    source_id: ID
+    items: tuple[PropositionDecided, ...]
+
+
+class CourtBearing(WireModel):
+    """How the court that decided it bears on the court asked about, from the court register alone."""
+
+    state: Literal[*COURT_BEARINGS, "unknown", "no_forum"]
+    deciding_court: Nonempty
+    forum: str | None = None
+    forum_jurisdiction: str | None = None
+    matter: str | None = None
+    on: date
+    precedent_binds: bool | None = None
+
+
+class AppliesHere(WireModel):
+    """Whether this proposition carries that authority in the court asked about: its own reviewed
+    assessment, or nothing."""
+
+    state: Literal["binding", "persuasive", "not_binding", "unresolved", "unassessed"]
+    revision: int | None = Field(**OMIT)
+
+
+class PropositionAuthority(WireModel):
+    """Three separate answers about one proposition. None is inferred from another."""
+
+    source_id: ID
+    decided: PropositionDecided
+    court_relation: CourtBearing
+    applies_here: AppliesHere
 
 
 class SourceFindings(WireModel):
@@ -978,7 +1030,6 @@ class EvidenceContext(WireModel):
 # How one court's decisions bear on another (CPR-04), in its source's own terms: precedent binds; a rule of
 # precedence on a subject matter, not stare decisis; the ruling binds the court that referred a question, in
 # that case only; persuasive; not applicable. ``unknown`` is an answer, never a recorded relation.
-COURT_BEARINGS = ("binding", "prevails_on_matter", "binding_in_referred_case", "persuasive", "not_applicable")
 COURT_ANSWER = Literal[*COURT_BEARINGS, "unknown"]
 
 

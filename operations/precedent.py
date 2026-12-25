@@ -190,6 +190,63 @@ def _entry(register, entry_id: str):
     return next((e for e in register.entries() if e.id == entry_id), None)
 
 
+def _decided(row, parts: dict) -> dict:
+    """What was decided: only while the paragraph still holds the words. ``parts`` are the public parts
+    of the decision's text."""
+    p = row.body
+    decided = dict(UNASSESSED)
+    part = parts.get(p["locator"])
+    if part is not None:
+        decided |= {"decision": p["decision"], "locator": p["locator"], "pinpoint": part["pinpoint"]}
+        if row.review_state == "approved" and p["quote"] in part["words"]:
+            decided = {
+                "state": "reviewed", "revision": row.revision,
+                **{k: p[k] for k in ("decision", "locator", "quote", "language", "opinion", "role", "issue",
+                                     "statement")},
+                "pinpoint": part["pinpoint"],
+            }  # fmt: skip
+    return decided
+
+
+# What a reader is told of a proposition. A reviewer's statement of it, the reasons of an assessment and
+# the contrary cases considered are the reviewers' own words: they stay in the record (EDT-08).
+TOLD = ("state", "revision", "locator", "pinpoint", "quote", "language", "opinion", "role", "issue")
+
+
+def told(proposition_id: str, decided: dict) -> dict:
+    return {"proposition_id": proposition_id} | {k: decided[k] for k in TOLD if k in decided}
+
+
+def decision_of(conn, proposition_id: str) -> str | None:
+    """The decision a proposition is of, whatever its state; None when there is no such proposition."""
+    if conn.dialect.name != "postgresql":
+        return None
+    t = _tables(conn)
+    rows = _latest(conn, t["proposition"], "proposition_id", "proposition_id = :id", {"id": proposition_id})
+    return rows[0].body["decision"] if rows else None
+
+
+def of_decision(service, decision: str) -> list[dict]:
+    """The propositions recorded of one public decision, in the order of its paragraphs: each as it may
+    be told. A withdrawn one is not listed; one whose paragraph no longer holds its words is listed as
+    unassessed, without the words."""
+    from operations.citations import _parts
+
+    conn = service.repository.connection
+    if conn.dialect.name != "postgresql":
+        return []
+    t = _tables(conn)
+    parts = _parts(service, decision)
+    order = {locator: n for n, locator in enumerate(parts)}
+    rows = _latest(conn, t["proposition"], "proposition_id", "decision = :d", {"d": decision})
+    listed = [
+        told(row.id, _decided(row, parts))
+        for row in rows
+        if row.review_state == "approved" and row.body["locator"] in parts
+    ]
+    return sorted(listed, key=lambda item: (order[item["locator"]], item["proposition_id"]))
+
+
 def answer(
     service,
     registers: Callable[[str], courts.CourtRegister | None],
@@ -213,19 +270,7 @@ def answer(
                 "applies_here": dict(UNASSESSED)}  # fmt: skip
     row, p = rows[0], rows[0].body
     public = not Changes(conn)._not_public({p["decision"]})
-    # 1. What was decided: only while the decision is public and the paragraph still holds the words.
-    decided = dict(UNASSESSED)
-    if public:
-        part = _parts(service, p["decision"]).get(p["locator"])
-        if part is not None:
-            decided |= {"decision": p["decision"], "locator": p["locator"], "pinpoint": part["pinpoint"]}
-            if row.review_state == "approved" and p["quote"] in part["words"]:
-                decided = {
-                    "state": "reviewed", "revision": row.revision,
-                    **{k: p[k] for k in ("decision", "locator", "quote", "language", "opinion", "role", "issue",
-                                         "statement")},
-                    "pinpoint": part["pinpoint"],
-                }  # fmt: skip
+    decided = _decided(row, _parts(service, p["decision"])) if public else dict(UNASSESSED)
     # 2. How the deciding court bears on the forum, from the register alone.
     relation = {"state": "unknown", "deciding_court": p["court"], "forum": forum, "matter": matter,
                 "on": on.isoformat()}  # fmt: skip
