@@ -3323,3 +3323,51 @@ def test_an_annex_keeps_the_language_printed_in_it_as_a_table_alone():
     ]
     (annex,) = RG.annexes(split, {1: 1, 2: 1, 3: 1, 4: 1})
     assert [line["page"] for line in annex["versions"]["en"]] == [2]
+
+
+def _printed_table(*rows):
+    return {
+        "text": "",
+        "table": {"header_rows": [], "body_rows": [[{"text": c} for c in row] for row in rows]},
+    }
+
+
+def test_words_only_the_second_reading_has_are_not_lost_beside_a_table():
+    """Before, after or inside a table, on the line of text beside it or noted on the table."""
+    table = {**_printed_table(["Visa", "50"], ["Permit", "70"]), "page": 1, "y0": 30, "y1": 60}
+    lines = [
+        {"text": "The fees are set out below", "page": 1, "y0": 10, "y1": 20},
+        table,
+        {"text": "This order comes into force", "page": 1, "y0": 80, "y1": 90},
+    ]
+    before = RG.correct_lines(
+        lines, "The fees are set out below as follows Visa 50 Permit 70 This order comes into force"
+    )
+    assert before[0]["text"] == "The fees are set out below as follows"
+    assert before[1] == table and before[2]["text"] == "This order comes into force"
+
+    last = RG.correct_lines(lines[:2], "The fees are set out below Visa 50 Permit 70 Done at Kigali")
+    assert "Done at Kigali" in last[0]["text"]  # no line follows the table: the nearest, and flagged
+    assert any("Done at Kigali" in new for new, _, _ in last[0]["differences"])
+
+    inside = RG.correct_lines(
+        lines, "The fees are set out below Visa 50 Passport 60 Permit 70 This order comes into force"
+    )
+    assert inside[1]["table"] == table["table"]  # the cells stay as read
+    assert inside[1]["differences"] == [("", "Passport 60", "Layout Parser")]
+    [node] = [n for n in RG.structure(inside, "en", part="body") if n["kind"] == "table"]
+    assert node["differences"] == inside[1]["differences"]  # and reach the reviewer's flags
+
+
+def test_a_page_read_in_another_order_keeps_one_copy_of_its_words():
+    """The OCR read a line in another order and was unsure of one word: its run is dropped, so the
+    second reading's copy stays. Where it was sure of every word, its own run stays and no copy is added."""
+    words = "minister council party member session budget"
+    backwards = " ".join(reversed(words.split()))
+    better = f"Article one {words}"
+    unsure = [{"text": backwards, "doubtful": {"party"}}, {"text": "Article one", "doubtful": set()}]
+    kept = " ".join(line["text"] for line in RG.correct_lines(unsure, better)).split()
+    assert sorted(kept) == sorted(better.split())
+    sure = [{"text": backwards, "doubtful": set()}, {"text": "Article one", "doubtful": set()}]
+    kept = " ".join(line["text"] for line in RG.correct_lines(sure, better)).split()
+    assert sorted(kept) == sorted(better.split())

@@ -109,7 +109,8 @@ from schema.jurisdictions import registry
 # the Kinyarwanda in its cells, the Kinyarwanda document none of those pages). Such a "table" stays one where
 # its amounts line up, rules cross it both ways, or its lines are set in cells. And Document AI's words of a
 # table on a scanned page are matched with the table, not added again to the text beside it (correct_lines: a
-# 1982 convention's contents and index printed twice).
+# 1982 convention's contents and index printed twice). Words only one reading has are no longer lost beside a
+# table, nor where the OCR was unsure of part of a run of words it read in another order (correct_lines).
 PIPELINE = "2026-12-18.2"
 LANGUAGES = ("rw", "en", "fr")
 
@@ -4011,7 +4012,10 @@ def correct_lines(lines: list[dict], better: str) -> list[dict]:
 
     A table's words take part in the alignment, but its cells are left as they are: the second reading
     holds them too, and without them to match they were added to the nearest line of text, so the table
-    was printed twice (a convention's contents, its page numbers in a table and again in the text)."""
+    was printed twice (a convention's contents, its page numbers in a table and again in the text). Words
+    only the second reading has are never dropped for standing beside a table: before or after it they go
+    to the nearest line of text; inside it, or on a page with no line of text, they are noted on the table
+    for the reviewer to add, as is a cell the second reading reads otherwise."""
     import difflib
 
     owner, borrowed = [], []
@@ -4040,18 +4044,44 @@ def correct_lines(lines: list[dict], better: str) -> list[dict]:
     def same_glyphs(a: str, b: str) -> bool:  # only the apostrophe or quotation marks differ
         return re.sub(r"[’‘`´']", "'", a) == re.sub(r"[’‘`´']", "'", b)
 
-    def sure(i: int) -> bool:  # a word our OCR read and was sure of
+    def sure(i: int) -> bool:  # a word our OCR read and was sure of, or a table's, whose cells stay as read
         line = lines[owner[i]]
+        if line.get("table"):
+            return True
         return "doubtful" in line and borrowed[i] not in line["doubtful"]
 
     def base(i: int) -> str:  # the name of the reading the lines come from
         return "OCR" if "doubtful" in lines[owner[i]] else "OCR layer"
 
+    text_lines = [k for k, line in enumerate(lines) if not line.get("table")]
+
+    def home_of(i1: int, i2: int) -> int:  # the line that takes the words only the second reading has there
+        own = next((owner[i] for i in range(i1, i2) if not lines[owner[i]].get("table")), None)
+        if own is not None:
+            return own
+        after = owner[i2] if i2 < len(owner) else None
+        before = owner[i1 - 1] if i1 else None
+        inside = i1 < i2 or (after is not None and after == before)
+        if after is None and before is None:
+            return 0
+        if inside and lines[owner[i1]].get("table"):
+            return owner[i1]
+        for k in (after, before):
+            if k is not None and not lines[k].get("table"):
+                return k
+        at = before if after is None else after
+        return min(text_lines, key=lambda k: abs(k - at), default=at)
+
     opcodes = matcher.get_opcodes()
     # Words the OCR has and the second reading puts elsewhere (columns taken in another order):
-    # where the OCR's sure words are kept, the second reading's copy of them is not added again.
+    # where the OCR's sure words are kept, the second reading's copy of them is not added again. They are
+    # kept only where every word of the run was sure (below): a sure word beside an unsure one goes with it,
+    # and the second reading's copy must then stay, or both are lost (half of an Arabic page, 2026-12-26).
     kept_elsewhere = {
-        _fold(borrowed[i]) for op, i1, i2, _, _ in opcodes if op == "delete" for i in range(i1, i2) if sure(i)
+        _fold(borrowed[i])
+        for op, i1, i2, _, _ in opcodes
+        if op == "delete" and all(sure(i) for i in range(i1, i2))
+        for i in range(i1, i2)
     }
     for op, i1, i2, j1, j2 in opcodes:
         if op == "equal":
@@ -4084,21 +4114,29 @@ def correct_lines(lines: list[dict], better: str) -> list[dict]:
             if letters(new) != letters(old):
                 notes[owner[i1]].append((old, new, "Layout Parser"))
         elif op in ("replace", "insert"):
-            home = owner[i1] if i1 < len(owner) else (owner[i1 - 1] if i1 else 0)
+            home = home_of(i1, i2)
             added = good[j1:j2]
             if (
                 op == "insert"
                 and added
-                and sum(_fold(w) in kept_elsewhere for w in added) >= 0.8 * len(added)
+                and sum(_fold(w) in kept_elsewhere for w in added) >= 0.5 * len(added)
             ):
-                continue  # the same words, which the OCR read in another place and keeps there
+                # The same words, which the OCR read in another place and keeps there; any it lacks is noted.
+                left = " ".join(w for w in added if _fold(w) not in kept_elsewhere)
+                if letters(left):
+                    notes[home].append(("", left, "Layout Parser"))
+                continue
             if op == "replace":
                 # Numbering only the OCR has (the Layout Parser leaves it out) stays with its line.
                 for i in range(i1, i2):
                     if MARKER_LIKE.match(borrowed[i]) and _fold(borrowed[i]) not in {_fold(w) for w in added}:
                         words[owner[i]].append(borrowed[i])
-            words[home].extend(added)
             new, old = " ".join(added), " ".join(borrowed[i1:i2])
+            if lines[home].get("table"):  # its cells stay as read: the other reading's words are noted
+                if letters(new) != letters(old):
+                    notes[home].append((old, new, "Layout Parser"))
+                continue
+            words[home].extend(added)
             if letters(new) != letters(old):
                 notes[home].append((new, old, base(i1) if i1 < len(owner) else "OCR"))
         else:  # words only the OCR has: kept where it was sure; else numbering kept, symbols not
@@ -4118,7 +4156,7 @@ def correct_lines(lines: list[dict], better: str) -> list[dict]:
     out = []
     for k, line in enumerate(lines):
         if line.get("table"):
-            out.append(line)
+            out.append({**line, "differences": notes[k]} if notes[k] else line)
             continue
         out.append({**line, "text": " ".join(words[k]), "read_by": "docai", "differences": notes[k]})
     return out
