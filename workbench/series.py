@@ -20,7 +20,7 @@ here is public: a publishing run copies what is in force (stage 3).
 import hashlib
 import json
 import re
-from datetime import date
+from datetime import date, datetime
 from uuid import uuid4
 
 from fastapi import Body, FastAPI, HTTPException, Request
@@ -609,6 +609,34 @@ def decide_appearance(store, who: dict, work: str, act_id: str, occurrence_id: s
     return {"occurrence_id": occurrence_id, "revision": head["revision"], "decision": decision}
 
 
+def recording_state(store, work: str) -> dict:
+    """Whether a historic mark on this record's publications will be honoured, as far as the workbench can
+    tell: when recording by series began (the last run's summary) against when this record's details were
+    first public. A help to the reviewer; publishing judges it against its own record of the start."""
+    told = next(
+        (
+            found
+            for run in store.publication_runs(20)
+            if (found := ((run.get("summary") or {}).get("series") or {}).get("recording"))
+        ),
+        None,
+    )
+    with store.engine.connect() as db:
+        since = db.scalar(
+            select(func.min(publication_status.c.details_since)).where(
+                publication_status.c.work == work, publication_status.c.details == "public"
+            )
+        )
+    start = aware(datetime.fromisoformat(told["start_at"])) if told and told.get("start_at") else None
+    return {
+        "on": bool(told and told.get("on")),
+        "start_at": start.isoformat() if start else None,
+        "public_since": aware(since).isoformat() if since else None,
+        # None before recording has begun: every publication checked by then is taken as it stands.
+        "historic_honoured": None if start is None else bool(since and aware(since) < start),
+    }
+
+
 def appearances(store, work: str) -> dict:
     details = details_publication(store, work)
     with store.engine.connect() as db:
@@ -638,7 +666,13 @@ def appearances(store, work: str) -> dict:
     listed.sort(key=lambda a: (a["kind"] != "tied", a["history"][-1]["created_at"]))
     people = {r["author"] for a in listed for r in a["history"]} | {
         r["decision"]["decided_by"] for a in listed for r in a["history"] if r["decision"]}  # fmt: skip
-    return {"work": work, "details": details, "appearances": listed, "names": store.names(people)}
+    return {
+        "work": work,
+        "details": details,
+        "appearances": listed,
+        "names": store.names(people),
+        "recording": recording_state(store, work),
+    }
 
 
 def register(store, jurisdiction: str | None, query: str | None) -> list[dict]:

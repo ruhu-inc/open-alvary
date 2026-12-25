@@ -368,9 +368,20 @@ function appearanceForm(data, known, from, pages, onSend) {
     seriesField("Where it is shown: a page of this document", page),
     seriesField("…or an address, checked today", link)),
   el("label", { class: "role-choice" }, historic, el("span", {}, el("strong", { text: "Historic" }), el("span", { class: "muted", text: " · an old publication now being recorded: followers of the series are not told of it as news" }))),
+  historicHint(data.recording),
   seriesField("If historic and undated: how it is known to be old", historicReason),
   from ? seriesField("Why the change (optional)", reason) : null,
   el("p", { class: "editor-actions" }, send));
+}
+
+// Whether a historic mark will be honoured for this record, as the last publishing run left it. The
+// run decides; this says what to expect.
+function historicHint(recording) {
+  const r = recording || {};
+  const day = (value) => new Date(value).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" });
+  if (!r.start_at) return el("p", { class: "hint", text: "Series recording has not begun. Publications checked before it begins are taken as they stand, and nobody is told of them as news." });
+  if (r.historic_honoured) return el("p", { class: "hint", text: `This record was public before series recording began on ${day(r.start_at)}. A historic mark is honoured if the printed date is before that day, or an approver checks an undated one.` });
+  return el("p", { class: "hint warn", text: `This record was not public when series recording began on ${day(r.start_at)}. A historic mark is ignored: followers of the series are told of this publication.` });
 }
 
 async function publicationsView(actId) {

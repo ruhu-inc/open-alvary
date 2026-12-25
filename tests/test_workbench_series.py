@@ -405,3 +405,45 @@ def test_publishing_is_given_what_is_checked_and_what_was_withdrawn_in_confidenc
     assert decide(p["approver"], sid, 2, "withdrawn", "Never existed").status_code == 200
     one = series.export(store)["series"][sid]
     assert (one["checked"], one["revision"]) == (False, 1)
+
+
+def test_the_panel_says_whether_a_historic_mark_will_be_honoured_for_the_record(world):
+    from datetime import UTC, datetime
+
+    from sqlalchemy import insert
+
+    from workbench.store import now, publication_run, publication_status
+
+    p = people(world)
+    store, _ = world
+    work = shown(p["reviewer"])["work"]
+    # Before any run has said when recording began: nothing is known, and nothing is promised.
+    assert shown(p["reviewer"])["recording"] == {
+        "on": False, "start_at": None, "public_since": None, "historic_honoured": None,
+    }  # fmt: skip
+
+    def a_run(recording):
+        with store.engine.begin() as db:
+            db.execute(insert(publication_run).values(
+                requested_at=now(), trigger="schedule", status="succeeded",
+                summary={"series": {"recording": recording} if recording else {}}))  # fmt: skip
+
+    def public_since(when):
+        with store.engine.begin() as db:
+            db.execute(publication_status.delete())
+            db.execute(insert(publication_status).values(
+                document_id=ACT, work=work, jurisdiction="ng", details="public", text="public", reason="",
+                run_id=1, updated_at=now(), details_since=when))  # fmt: skip
+
+    start = datetime(2031, 6, 1, tzinfo=UTC)
+    a_run({"on": True, "start_at": start.isoformat(), "start_revision": 40, "gap_since": None})
+    a_run(None)  # a later run that could not read the series says nothing: the last word stands
+    # Not public at all: a mark would be ignored.
+    assert shown(p["reviewer"])["recording"]["historic_honoured"] is False
+    public_since(datetime(2031, 5, 1, tzinfo=UTC))
+    told = shown(p["reviewer"])["recording"]
+    assert told["on"] and told["historic_honoured"] is True and told["start_at"].startswith("2031-06-01")
+    public_since(datetime(2031, 7, 1, tzinfo=UTC))
+    assert shown(p["reviewer"])["recording"]["historic_honoured"] is False
+    script = (content.Path(series.__file__).parent / "static" / "series.js").read_text()
+    assert "historicHint(data.recording)" in script and "A historic mark is ignored" in script
