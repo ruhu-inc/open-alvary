@@ -41,7 +41,7 @@ from sqlalchemy import text
 from accounts import mail
 from accounts.ids import new_id, valid
 from accounts.store import AccountError, Accounts
-from changes.feed import Feed, _Visibility
+from changes.feed import OPT_IN, Feed, _Visibility
 from changes.watches import hears_withdrawals, plan_limits
 
 log = logging.getLogger("open_alvary.webhooks")
@@ -354,6 +354,20 @@ WITHDRAWAL_REQUIRED = (
     "A webhook must hear of withdrawals, so that a copy you keep can be taken down. One of these monitors"
     " lists kinds of change without “Withdrawn”. Add it to that monitor, or choose another monitor."
 )
+REFERENCES_NOT_LISTED = (
+    "One of those monitors does not list reviewed references among its kinds of change. Add them to the"
+    " monitor first."
+)
+ADDRESS_FIRST = (
+    "Change the address first. Then allow reviewed references for the new address: consent given for one"
+    " address is never carried to another."
+)
+# Said where someone allows it: what they are agreeing to send, and what undoes it.
+REFERENCE_CONSENT = (
+    "Reviewed references say that one record cites another, and name both. Allowing them here sends this"
+    " monitor's references to this address. It applies to this monitor and this address as they are now:"
+    " editing the monitor, changing the address, or detaching the monitor ends it, and it is asked again."
+)
 PAUSED = (
     "Changes from a monitor that leaves out withdrawals are not sent to this endpoint. Add “Withdrawn”"
     " to that monitor's kinds of change, or choose another monitor here. Nothing else changed."
@@ -415,12 +429,14 @@ class Webhooks:
         ).mappings()
         watches = conn.execute(
             text(
-                f"SELECT watch_id, paused_at FROM {self._t(conn, 'webhook_endpoint_watch')}"
-                " WHERE endpoint_id = :e ORDER BY 1"
+                f"SELECT x.watch_id, x.paused_at, (w.filters -> 'type') ?| CAST(:kinds AS text[]) AS lists"
+                f" FROM {self._t(conn, 'webhook_endpoint_watch')} x"
+                f" JOIN {self._t(conn, 'watch')} w ON w.id = x.watch_id WHERE x.endpoint_id = :e ORDER BY 1"
             ),
-            {"e": row["id"]},
+            {"e": row["id"], "kinds": list(OPT_IN)},
         ).all()
         paused = [w.watch_id for w in watches if w.paused_at is not None]
+        allowed = {watch for watch, _ in _consents(conn, self.accounts, row["id"])}
         last = (
             conn.execute(
                 text(
@@ -442,6 +458,11 @@ class Webhooks:
             # Monitors whose matches are not sent here until their owner acts, and what to do.
             "paused_watch_ids": paused,
             "notice": PAUSED if paused else None,
+            # Reviewed references: the attached monitors that list them, and those among them whose
+            # references this address may receive now (allowed for the monitor and the address as they are).
+            "reference_candidate_ids": [w.watch_id for w in watches if w.lists],
+            "reference_watch_ids": sorted(w.watch_id for w in watches if w.lists and w.watch_id in allowed),
+            "reference_consent": REFERENCE_CONSENT,
             "signing_keys": [dict(k) for k in keys],
             "failure": {
                 "consecutive_failures": row["consecutive_failures"],
@@ -552,17 +573,66 @@ class Webhooks:
         }
 
     def _attach(self, conn, endpoint_id, watches):
+        """Attach these monitors and no others. One that stays attached keeps its row, and with it its
+        consent and its generation; one detached and attached again is a new attachment, without consent.
+        One paused at the cutover is attached anew, as choosing it again always did."""
+        table = self._t(conn, "webhook_endpoint_watch")
         conn.execute(
-            text(f"DELETE FROM {self._t(conn, 'webhook_endpoint_watch')} WHERE endpoint_id = :e"),
-            {"e": endpoint_id},
+            text(
+                f"DELETE FROM {table} WHERE endpoint_id = :e AND (watch_id <> ALL(:keep) OR paused_at IS NOT NULL)"
+            ),
+            {"e": endpoint_id, "keep": list(watches)},
         )
         for watch_id in watches:
             conn.execute(
                 text(
-                    f"INSERT INTO {self._t(conn, 'webhook_endpoint_watch')} (endpoint_id, watch_id) VALUES (:e, :w)"
+                    f"INSERT INTO {table} (endpoint_id, watch_id) VALUES (:e, :w)"
+                    " ON CONFLICT (endpoint_id, watch_id) DO NOTHING"
                 ),
                 {"e": endpoint_id, "w": watch_id},
             )
+
+    def _consent(self, conn, person_id, organisation_id, row, wanted) -> None:
+        """Allow these attached monitors' reviewed references to this address, and no others'. A consent
+        that stands is left as it is; one given now is bound to the address and the monitor as they are,
+        under a generation of its own; one taken back gets a new generation too, so nothing queued under
+        it is sent if it is given again."""
+        if not isinstance(wanted, list) or not all(isinstance(w, str) for w in wanted) or len(wanted) > 50:
+            raise AccountError(
+                "invalid_input", 400, "Choose the monitors whose references this endpoint receives."
+            )
+        table = self._t(conn, "webhook_endpoint_watch")
+        attached = {
+            r.watch_id: r
+            for r in conn.execute(
+                text(
+                    f"SELECT x.watch_id, x.allow_reference_events, w.revision, w.filters,"
+                    " (w.owner_person_id = :p OR w.visibility = 'organisation') AS mine"
+                    f" FROM {table} x JOIN {self._t(conn, 'watch')} w ON w.id = x.watch_id"
+                    " WHERE x.endpoint_id = :e AND w.organisation_id = :o FOR UPDATE OF x"
+                ),
+                {"e": row["id"], "o": organisation_id, "p": person_id},
+            )
+        }
+        if not set(wanted) <= {watch for watch, r in attached.items() if r.mine}:
+            raise AccountError("invalid_input", 400, "One of those monitors isn't attached to this endpoint.")
+        if not all(set((attached[w].filters or {}).get("type") or ()) & set(OPT_IN) for w in wanted):
+            raise AccountError("references_not_listed", 409, REFERENCES_NOT_LISTED)
+        standing = {watch for watch, _ in _consents(conn, self.accounts, row["id"])}
+        for watch_id, held in attached.items():
+            if watch_id in wanted and watch_id not in standing:
+                conn.execute(
+                    text(
+                        f"UPDATE {table} SET allow_reference_events = true, consent_generation = DEFAULT,"
+                        " consented_url_revision = :u, consented_url_hash = :h, consented_watch_revision = :r"
+                        " WHERE endpoint_id = :e AND watch_id = :w"
+                    ),
+                    {"u": row["url_revision"], "h": url_hash(row["url"]), "r": held.revision,
+                     "e": row["id"], "w": watch_id},
+                )  # fmt: skip
+            elif watch_id not in wanted and held.allow_reference_events:
+                conn.execute(text(_WITHDRAW_CONSENT.format(table=table) + " AND watch_id = :w"),
+                             {"e": row["id"], "w": watch_id})  # fmt: skip
 
     def update(self, person_id, organisation_id, endpoint_id, data, context=None) -> dict:
         reverify = False
@@ -579,20 +649,31 @@ class Webhooks:
                 except Refused as refused:
                     raise AccountError("invalid_input", 400, str(refused)) from None
                 if url != row["url"]:
+                    if "reference_watch_ids" in data:
+                        raise AccountError("invalid_input", 400, ADDRESS_FIRST)
                     changes |= {"url": url, "state": "pending_verification", "verified_at": None}
                     reverify = True
+                    # Consent was given for the address it named: none of it reaches another, whether or
+                    # not that one is verified. Only this raises url_revision.
+                    conn.execute(
+                        text(_WITHDRAW_CONSENT.format(table=self._t(conn, "webhook_endpoint_watch"))),
+                        {"e": endpoint_id},
+                    )
             if "description" in data:
                 changes["description"] = " ".join(str(data["description"] or "").split())[:200] or None
             if "watch_ids" in data:
                 self._attach(
                     conn, endpoint_id, self._watch_ids(conn, person_id, organisation_id, data["watch_ids"])
                 )
+            if "reference_watch_ids" in data:
+                self._consent(conn, person_id, organisation_id, row, data["reference_watch_ids"])
             if changes:
                 assignments = ", ".join(f"{k} = :{k}" for k in changes)
+                moved = ", url_revision = url_revision + 1" if "url" in changes else ""
                 conn.execute(
                     text(
-                        f"UPDATE {self._t(conn, 'webhook_endpoint')} SET {assignments}, revision = revision + 1,"
-                        " updated_at = statement_timestamp() WHERE id = :id"
+                        f"UPDATE {self._t(conn, 'webhook_endpoint')} SET {assignments}{moved},"
+                        " revision = revision + 1, updated_at = statement_timestamp() WHERE id = :id"
                     ),
                     changes | {"id": endpoint_id},
                 )
@@ -836,9 +917,12 @@ class Webhooks:
             conn.execute(
                 text(
                     f"INSERT INTO {self._t(conn, 'webhook_delivery')} (id, endpoint_id, event_id, event_revision,"
-                    " watch_ids, replay_of) VALUES (:id, :e, :ev, :v, :w, :of)"
+                    " watch_ids, replay_of, contributors) VALUES (:id, :e, :ev, :v, :w, :of, CAST(:c AS jsonb))"
                 ),
                 {
+                    # A replay is sent under the consents the first delivery was queued under, if they
+                    # still stand when it is sent: it never gives one.
+                    "c": None if original["contributors"] is None else json.dumps(original["contributors"]),
                     "id": replay_id,
                     "e": endpoint_id,
                     "ev": original["event_id"],
@@ -859,15 +943,88 @@ def _status_error(status, fallback="The endpoint did not accept the delivery.") 
 
 
 # ---------- the worker's delivery step ----------
-def enqueue(conn, accounts: Accounts, watch_id: str, event: dict, endpoints: dict[str, list[str]]) -> None:
-    """Called by the matcher for each match: one delivery per endpoint per event revision."""
+def url_hash(url: str) -> str:
+    return hashlib.sha256(url.encode()).hexdigest()
+
+
+_WITHDRAW_CONSENT = (
+    "UPDATE {table} SET allow_reference_events = false, consent_generation = DEFAULT,"
+    " consented_url_revision = NULL, consented_url_hash = NULL, consented_watch_revision = NULL"
+    " WHERE endpoint_id = :e AND allow_reference_events"
+)
+
+
+def _consents(conn, accounts: Accounts, endpoint_id: str | None = None) -> dict[tuple[str, str], dict]:
+    """(monitor, endpoint) -> the consent under which that monitor's reviewed references may go to that
+    endpoint now: given, for the address as it is and the monitor as it is, by an attachment that is not
+    paused, within one organisation. What it returns is recorded with a delivery, and compared again
+    before every attempt."""
+    rows = conn.execute(
+        text(
+            "SELECT x.watch_id, x.endpoint_id, x.consent_generation, w.revision AS watch_revision,"
+            f" e.url_revision FROM {accounts._t(conn, 'webhook_endpoint_watch')} x"
+            f" JOIN {accounts._t(conn, 'webhook_endpoint')} e ON e.id = x.endpoint_id"
+            f" JOIN {accounts._t(conn, 'watch')} w ON w.id = x.watch_id"
+            " WHERE x.allow_reference_events AND x.paused_at IS NULL AND w.organisation_id = e.organisation_id"
+            " AND x.consented_url_revision = e.url_revision AND x.consented_watch_revision = w.revision"
+            " AND x.consented_url_hash = encode(sha256(convert_to(e.url, 'UTF8')), 'hex')"
+            + ("" if endpoint_id is None else " AND x.endpoint_id = :e")
+        ),
+        {} if endpoint_id is None else {"e": endpoint_id},
+    )
+    return {
+        (r.watch_id, r.endpoint_id): {
+            "watch_id": r.watch_id,
+            "watch_revision": r.watch_revision,
+            "consent_generation": r.consent_generation,
+            "url_revision": r.url_revision,
+        }
+        for r in rows
+    }
+
+
+def reference_consents(conn, accounts: Accounts) -> dict[tuple[str, str], dict]:
+    """Every consent that stands now, for the matcher (enqueue)."""
+    return _consents(conn, accounts)
+
+
+def _surviving(conn, accounts: Accounts, row: dict) -> list[str]:
+    """The monitors recorded with a reference's delivery whose consent is still the one it was queued
+    under: the same generation, for the same address and the same monitor. One detached, edited, or
+    consented anew since is not among them, whatever it allows now."""
+    standing = _consents(conn, accounts, row["endpoint_id"])
+    return sorted(
+        c["watch_id"]
+        for c in row.get("contributors") or []
+        if standing.get((c.get("watch_id"), row["endpoint_id"])) == c
+    )
+
+
+def enqueue(
+    conn,
+    accounts: Accounts,
+    watch_id: str,
+    event: dict,
+    endpoints: dict[str, list[str]],
+    consents: dict[tuple[str, str], dict] | None = None,
+) -> None:
+    """Called by the matcher for each match: one delivery per endpoint per event revision. A reviewed
+    reference goes only to an endpoint the matching monitor's consent covers (``consents``), and its
+    delivery records that consent, so it can be checked again when it is sent."""
+    reference = event["event_type"] in OPT_IN
     for endpoint_id in endpoints.get(watch_id, []):
+        contributor = (consents or {}).get((watch_id, endpoint_id)) if reference else None
+        if reference and contributor is None:
+            continue
         conn.execute(
             text(
                 f"INSERT INTO {accounts._t(conn, 'webhook_delivery')} AS d (id, endpoint_id, event_id, event_revision,"
-                " watch_ids) VALUES (:id, :e, :ev, :v, ARRAY[:w]) ON CONFLICT (endpoint_id, event_id, event_revision)"
+                " watch_ids, contributors) VALUES (:id, :e, :ev, :v, ARRAY[:w], CAST(:c AS jsonb))"
+                " ON CONFLICT (endpoint_id, event_id, event_revision)"
                 " WHERE replay_of IS NULL DO UPDATE SET watch_ids = ARRAY(SELECT DISTINCT unnest(d.watch_ids ||"
-                " EXCLUDED.watch_ids) ORDER BY 1)"
+                " EXCLUDED.watch_ids) ORDER BY 1), contributors = CASE WHEN EXCLUDED.contributors IS NULL"
+                " THEN d.contributors ELSE (SELECT jsonb_agg(DISTINCT c) FROM jsonb_array_elements("
+                "coalesce(d.contributors, '[]'::jsonb) || EXCLUDED.contributors) c) END"
             ),
             {
                 "id": new_id("whd"),
@@ -875,6 +1032,7 @@ def enqueue(conn, accounts: Accounts, watch_id: str, event: dict, endpoints: dic
                 "ev": event["event_id"],
                 "v": event["event_revision"],
                 "w": watch_id,
+                "c": json.dumps([contributor]) if contributor else None,
             },
         )
 
@@ -1059,15 +1217,19 @@ def _attempt(accounts, hooks, mailer, base, delivery_id, now) -> str:
             Feed(conn, None, base, keyed=keyed).project(dict(source), _Visibility(conn)) if source else None
         )
         keys = hooks._keys(conn, row["endpoint_id"]) if event else []
-    if event is None:  # no longer public: nothing is sent (SUB-06 reauthorisation)
+        # A reviewed reference names only the monitors whose consent is still the one it was queued under.
+        reference = bool(source) and source["event_type"] in OPT_IN
+        watch_ids = _surviving(conn, accounts, row) if reference else row["watch_ids"]
+    if event is None or not watch_ids:
+        # No longer public (SUB-06 reauthorisation), or no monitor's consent still covers it: nothing is sent.
         _finish(accounts, delivery_id, "withheld", None, None, now)
         return "withheld"
-    body = _envelope("change", delivery_id, watch_ids=row["watch_ids"], event=event)
+    body = _envelope("change", delivery_id, watch_ids=watch_ids, event=event)
     if len(body) > MAX_BODY:
         slim = {
             k: event[k] for k in ("event_id", "event_revision", "event_type", "feed_epoch", "committed_at")
         }
-        body = _envelope("change", delivery_id, watch_ids=row["watch_ids"], event=slim, truncated=True)
+        body = _envelope("change", delivery_id, watch_ids=watch_ids, event=slim, truncated=True)
     headers = signature_headers(body, keys, delivery_id)
 
     # A batch lease is not permission to send. Recheck after projection/signing,
@@ -1091,6 +1253,10 @@ def _attempt(accounts, hooks, mailer, base, delivery_id, now) -> str:
             )
             if current_event is None:
                 return "withheld"
+            if reference and (still := _surviving(conn, accounts, row)) != watch_ids:
+                # A consent ended since the body was made: none left, nothing is sent; some left, the
+                # next attempt sends to those alone.
+                return "deferred" if still else "withheld"
             if (
                 not keys
                 or hooks._keys(conn, row["endpoint_id"]) != keys

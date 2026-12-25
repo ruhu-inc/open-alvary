@@ -241,7 +241,7 @@ SERVICE = Login(
             "watch_member": FULL,
             "webhook_delivery": "SELECT, INSERT",
             "webhook_endpoint": FULL,
-            "webhook_endpoint_watch": "SELECT, INSERT, DELETE",
+            "webhook_endpoint_watch": FULL,
             # The webhook test signs with the secret, sealed with a key this service also holds.
             "webhook_key": "SELECT, INSERT, UPDATE (retires_at), DELETE",
         },

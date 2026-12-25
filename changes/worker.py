@@ -80,6 +80,7 @@ def match(accounts: Accounts, now: datetime | None = None) -> int:
         for watch in watches:
             watch["parsed"] = stored_filters(watch["filters"])
         endpoints = webhooks.attached(conn, accounts)  # C3: matches also go to these
+        consents = webhooks.reference_consents(conn, accounts)  # and references, only under these
         events_table = accounts.namespace.qualified(conn, "changes", "change_event")
         visible, scanned, reached_end = _Visibility(conn), 0, False
         while scanned < PER_RUN:
@@ -104,7 +105,7 @@ def match(accounts: Accounts, now: datetime | None = None) -> int:
                         reasons = watch["parsed"].matches(event)
                         if reasons is None:
                             continue
-                        webhooks.enqueue(conn, accounts, watch["id"], event, endpoints)
+                        webhooks.enqueue(conn, accounts, watch["id"], event, endpoints, consents)
                         matched += conn.execute(
                             text(
                                 f"INSERT INTO {accounts._t(conn, 'inbox_item')} (id, watch_id, event_id,"

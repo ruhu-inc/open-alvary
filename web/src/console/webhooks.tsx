@@ -16,6 +16,10 @@ type Endpoint = {
   // Monitors still attached to which nothing is sent, and why (a monitor that leaves out withdrawals).
   paused_watch_ids?: string[];
   notice?: string | null;
+  // Reviewed references: the attached monitors that list them, and those whose references this address may receive.
+  reference_candidate_ids?: string[];
+  reference_watch_ids?: string[];
+  reference_consent?: string;
   signing_keys: { kid: string; created_at: string; retires_at: string | null }[];
   failure: { consecutive_failures: number; first_failure_at: string | null; last_error: string | null };
   last_delivery: { state: string; last_status: number | null; created_at: string } | null;
@@ -75,6 +79,7 @@ export function WebhooksPage({ org }: PageProps) {
   const [viewing, setViewing] = useState<Endpoint | null>(null);
   const [rotating, setRotating] = useState<Endpoint | null>(null);
   const [deleting, setDeleting] = useState<Endpoint | null>(null);
+  const [allowing, setAllowing] = useState<Endpoint | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
   if (listing.loading && !listing.data) return <Loading />;
@@ -138,6 +143,18 @@ export function WebhooksPage({ org }: PageProps) {
                     {e.last_delivery ? ` · last delivery ${ago(e.last_delivery.created_at)} (${e.last_delivery.state})` : ""}
                   </p>
                   {e.failure.last_error && e.state !== "active" ? <p className="fine bad-text">{e.failure.last_error}</p> : null}
+                  {e.reference_candidate_ids?.length ? (
+                    <p className="fine">
+                      Reviewed references:{" "}
+                      {e.reference_watch_ids?.length
+                        ? "sent for " + e.reference_watch_ids.map((id) => names[id] ?? "a monitor").join(", ")
+                        : "not sent to this endpoint"}
+                      .{" "}
+                      <button className="link" type="button" onClick={() => setAllowing(e)}>
+                        Change
+                      </button>
+                    </p>
+                  ) : null}
                   {e.notice ? (
                     <p className="callout" role="note">
                       <span>
@@ -285,6 +302,20 @@ export function WebhooksPage({ org }: PageProps) {
           </div>
         </Dialog>
       ) : null}
+      {allowing ? (
+        <AllowReferences
+          org={org.id}
+          endpoint={allowing}
+          names={names}
+          onClose={() => setAllowing(null)}
+          onSaved={(count) => {
+            setAllowing(null);
+            setError(null);
+            setNotice(count ? "Saved. Reviewed references are sent for the monitors you chose." : "Saved. No reviewed references are sent to this endpoint.");
+            listing.reload();
+          }}
+        />
+      ) : null}
       {deleting ? (
         <Dialog title="Delete this endpoint?" onClose={() => setDeleting(null)}>
           <p>
@@ -388,6 +419,75 @@ function AddEndpoint({
           </button>
           <button className="btn" type="submit" disabled={saving || !chosen.length}>
             {saving ? "Adding and verifying…" : "Add endpoint"}
+          </button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+// Consent, monitor by monitor, to send reviewed references to this address. Nothing is ticked that was not
+// allowed before, and the words say what is agreed to and what ends it.
+function AllowReferences({
+  org,
+  endpoint,
+  names,
+  onClose,
+  onSaved,
+}: {
+  org: string;
+  endpoint: Endpoint;
+  names: Record<string, string>;
+  onClose: () => void;
+  onSaved: (count: number) => void;
+}) {
+  const [chosen, setChosen] = useState<string[]>(endpoint.reference_watch_ids ?? []);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  async function save(event: React.FormEvent) {
+    event.preventDefault();
+    setSaving(true);
+    setError(null);
+    try {
+      await api(`/organisations/${org}/webhooks/${endpoint.id}`, { method: "PATCH", body: { reference_watch_ids: chosen } });
+      onSaved(chosen.length);
+    } catch (e) {
+      setError(e);
+      setSaving(false);
+    }
+  }
+  return (
+    <Dialog title="Send reviewed references to this endpoint?" onClose={onClose}>
+      <form className="form" onSubmit={save}>
+        <p>
+          To <code>{endpoint.url}</code>
+        </p>
+        <p className="fine" id="hook-references-help">
+          {endpoint.reference_consent}
+        </p>
+        <fieldset className="field plain" aria-describedby="hook-references-help">
+          <legend>Monitors whose references it receives</legend>
+          <div className="country-list">
+            {(endpoint.reference_candidate_ids ?? []).map((id) => (
+              <label key={id} className={"choice" + (chosen.includes(id) ? " on" : "")}>
+                <input
+                  type="checkbox"
+                  checked={chosen.includes(id)}
+                  onChange={() => setChosen(chosen.includes(id) ? chosen.filter((c) => c !== id) : [...chosen, id])}
+                />
+                <span>{names[id] ?? "A monitor"}</span>
+              </label>
+            ))}
+          </div>
+          <small>Only attached monitors that list reviewed references are shown. None ticked means none are sent.</small>
+        </fieldset>
+        <Problem error={error} />
+        <div className="dialog-actions">
+          <button className="btn secondary" type="button" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="btn" type="submit" disabled={saving}>
+            {saving ? "Saving…" : chosen.length ? "Allow and save" : "Save"}
           </button>
         </div>
       </form>

@@ -411,6 +411,16 @@ class Watches:
             if "email" in data:
                 self._set_email(conn, limits, row, person_id, data["email"])
             if changes:
+                # A webhook's consent to receive this monitor's reviewed references was given for the
+                # monitor as it was: an edit ends it, and it is asked again on the webhook (M11b-04).
+                conn.execute(
+                    text(
+                        f"UPDATE {self._t(conn, 'webhook_endpoint_watch')} SET allow_reference_events = false,"
+                        " consent_generation = DEFAULT, consented_url_revision = NULL, consented_url_hash = NULL,"
+                        " consented_watch_revision = NULL WHERE watch_id = :w AND allow_reference_events"
+                    ),
+                    {"w": watch_id},
+                )
                 assignments = ", ".join(
                     f"{k} = CAST(:{k} AS jsonb)" if k == "filters" else f"{k} = :{k}" for k in changes
                 )

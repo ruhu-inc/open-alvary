@@ -642,7 +642,7 @@ function WatchDialog({
               Reviewed references
               <small id="watch-references-help">
                 Also tell me when a reviewer confirms that another record cites a matching record. It is never a reading of how a court treated
-                it. Inbox and email only: a webhook receives these only if you allow it on the webhook.
+                it. They go to the Inbox and this monitor's email. A webhook receives them only if you allow it on the Webhooks page.
               </small>
             </span>
           </label>

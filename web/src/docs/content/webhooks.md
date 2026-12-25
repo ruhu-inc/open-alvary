@@ -28,6 +28,12 @@ You can also start from a record's page on the website: **Monitor this record**.
 
 Your endpoint must be HTTPS on port 443 and reachable from the internet. We don't follow redirects, and we don't send to private or local addresses.
 
+## Reviewed references need their own permission
+
+A monitor that lists [reviewed references](/docs/changes#reviewed-references) is told of them in its Inbox and its email. An endpoint the monitor is attached to receives them only if you allow it: on the **Webhooks** page, next to the endpoint, choose **Change** beside **Reviewed references** and tick the monitors. Nothing is ticked for you.
+
+The permission is for one monitor and one address, as they are when you give it. It ends, and is asked again, when you edit the monitor, change the endpoint's address, or detach the monitor. A delivery already waiting when a permission ends is sent only for the monitors whose permission still stands, in one message that names them in `watch_ids`; with none left, it is not sent. Replaying a delivery never gives a permission that has ended.
+
 ## Receive deliveries
 
 Every delivery is a `POST` with a JSON body and these headers:
