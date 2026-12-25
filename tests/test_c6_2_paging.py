@@ -40,6 +40,8 @@ def test_at_the_c5_mix_a_short_keyset_walk_restarting_on_crossing_finishes_readi
 def test_a_checked_page_leaves_the_queue_and_a_held_claim_shows_on_its_task(tmp_path, monkeypatch):
     """AG-M7S6BF R1, R2: the probe's saves carry the page's own reading hash, so they change the queue as a
     reviewer's would; a claim held across a page read is visible on it."""
+    # probe.world sets both in os.environ itself: named here so that they are put back after the test.
+    monkeypatch.setenv("ALVARY_REVIEW_COLLECTIONS", "")
     monkeypatch.setenv("ALVARY_REVIEW_CLAIMS", "warn")
     store, browser, listed, fresh = probe.world(tmp_path, 300)
     three = next(listed[n]["id"] for n in fresh if listed[n]["page_count"] == 3)
