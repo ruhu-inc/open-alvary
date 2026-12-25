@@ -4188,3 +4188,23 @@ header nav a {
 .timeline-more .link-button { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font: inherit; text-decoration: underline; text-underline-offset: 2px; }
 .linked-records .link-button:focus-visible,
 .timeline-more .link-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* A record's appearances in a series, and a series' earlier names: a short list inside a details value. */
+.published-in {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.published-in li + li {
+  margin-top: 6px;
+}
+.published-in a,
+.series-page dd a {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.series-page {
+  display: grid;
+  gap: 20px;
+  max-width: 720px;
+}

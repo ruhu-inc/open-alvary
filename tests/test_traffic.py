@@ -147,6 +147,8 @@ def test_every_page_of_the_website_counts_as_one():
     assert {"", "browse", "acceptable-use"} <= pages  # the router still reads this way
     assert all(T.page_kind(page) for page in pages | {page.strip("/") for page in STATIC_PAGES})
     assert T.page_kind("sources/ng-act-1") == "record"
+    assert T.page_kind("series/ng-made-up-gazette") == "series"
+    assert T.page_kind("series") is None and T.page_kind("series/a/b") is None
     assert T.page_kind("docs/api/mcp") == T.page_kind("docs") == "docs"
     assert T.page_kind("/about/") == "about"
     assert T.page_kind("connect") == "connect"

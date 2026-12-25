@@ -82,6 +82,7 @@ PAGES = {
     "": "home",
     "browse": "browse",
     "sources": "record",
+    "series": "series",
     "coverage": "coverage",
     "changes": "changes",
     "governance": "governance",
@@ -181,7 +182,7 @@ def page_kind(path: str) -> str | None:
     if any(part.startswith(".") for part in below):
         return None
     kind = PAGES.get(first)
-    if kind == "record":
+    if kind in ("record", "series"):
         return kind if len(below) == 1 else None
     return kind if not below or kind in ("docs", "agents") else None
 

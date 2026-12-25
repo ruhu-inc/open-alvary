@@ -50,7 +50,58 @@ export type Source = {
   authority_name?: string | null; // on a record page: the issuing body's name
   jurisdiction_name?: string | null;
   language_name?: string | null;
+  // On a record page: each gazette or official journal issue it appeared in, as a reviewer checked it.
+  publications?: Publication[] | null;
 };
+export type SeriesRef = { id: string; name: string; kind: string };
+export type Publication = {
+  series: SeriesRef;
+  name?: string;
+  number?: string;
+  second_number?: string;
+  volume?: string;
+  part?: string;
+  issue?: string;
+  date?: string; // as precisely as printed: 2019, 2019-04 or 2019-04-30
+  pages?: string;
+  notice?: string;
+  language?: string;
+  url?: string;
+};
+export const SERIES_KINDS: Record<string, string> = {
+  gazette: "Gazette",
+  gazette_supplement: "Gazette supplement",
+  journal_officiel: "Official journal",
+  law_report: "Law report",
+  court_record: "Court record",
+};
+const MONTH_NAMES = [
+  "January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December",
+];
+// A date as precisely as it was printed: "2019", "April 2019" or "30 April 2019".
+export function printedDate(value?: string | null): string {
+  const match = /^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$/.exec(value ?? "");
+  if (!match) return value ?? "";
+  const [, year, month, day] = match;
+  if (!month) return year;
+  return `${day ? Number(day) + " " : ""}${MONTH_NAMES[Number(month) - 1]} ${year}`;
+}
+// One appearance as a reader would cite it: "Vol. 106, No. 12 (extraordinary), 30 April 2019, pp. A45–A52".
+export function publicationLine(p: Publication): string {
+  const issue = p.issue && p.issue !== "ordinary" ? ` (${p.issue})` : "";
+  return [
+    p.volume ? `Vol. ${p.volume}` : "",
+    p.number ? `No. ${p.number}${issue}` : issue.trim(),
+    p.part ? `Part ${p.part}` : "",
+    printedDate(p.date),
+    p.pages ? `pp. ${p.pages}` : "",
+    p.notice ? `Notice ${p.notice}` : "",
+    p.second_number ? `also numbered ${p.second_number}` : "",
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
 
 // The Open Alvary mark: an arrowhead (a kite over two legs), drawn as an outline. Each line sits
 // inside the mark's shapes, so the outer edge and gaps stay the same; small marks take the heavier
@@ -482,6 +533,30 @@ export function SourceRecord({
           </dd>
           <dt>Citation</dt>
           <dd>{s.citation}</dd>
+          {s.publications?.length ? (
+            <>
+              <dt>Published in</dt>
+              <dd>
+                <ul className="published-in">
+                  {s.publications.map((p, i) => (
+                    <li key={i}>
+                      <Link to={"/series/" + encodeURIComponent(p.series.id)}>{p.series.name}</Link>
+                      {publicationLine(p) ? <>, {publicationLine(p)}</> : null}
+                      {p.language ? ` (${LANGUAGE_NAMES[p.language] ?? p.language} edition)` : ""}
+                      {p.url ? (
+                        <>
+                          {" · "}
+                          <a href={p.url} target="_blank" rel="noreferrer">
+                            Official copy
+                          </a>
+                        </>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+              </dd>
+            </>
+          ) : null}
           {brief ? null : (
             <>
               <dt>Status</dt>

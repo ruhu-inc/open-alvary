@@ -46,9 +46,12 @@ import {
   typeLabel,
   LANGUAGE_NAMES,
   LEGAL_STATUS,
+  SERIES_KINDS,
+  printedDate,
   links,
   type Project,
   type RightsRecord,
+  type SeriesRef,
   type Source,
   replaceAddress,
 } from "./site";
@@ -188,17 +191,26 @@ class PageBoundary extends React.Component<
   }
 }
 
-function NotFound({ record = false }: { record?: boolean }) {
+function NotFound({ record = false, series = false }: { record?: boolean; series?: boolean }) {
   useEffect(() => {
-    document.title = (record ? "Record not found" : "Page not found") + " · Open Alvary";
-  }, [record]);
+    document.title =
+      (record ? "Record not found" : series ? "Series not found" : "Page not found") + " · Open Alvary";
+  }, [record, series]);
   return (
     <div className="page not-found">
-      <h1>{record ? "There is no record at this address." : "This page doesn’t exist."}</h1>
+      <h1>
+        {record
+          ? "There is no record at this address."
+          : series
+            ? "There is no series at this address."
+            : "This page doesn’t exist."}
+      </h1>
       <p>
         {record
           ? "The identifier may be mistyped, or the record may have been withdrawn from the catalogue."
-          : "The address may be mistyped, or the page may have moved."}
+          : series
+            ? "The identifier may be mistyped, or no public record is linked to this series."
+            : "The address may be mistyped, or the page may have moved."}
       </p>
       <p>
         <Link className="button primary" to="/browse">
@@ -261,6 +273,9 @@ function App() {
   const sourceId = pathname.startsWith("/sources/")
     ? decodeSegment(pathname.slice(9))
     : null;
+  const seriesId = pathname.startsWith("/series/")
+    ? decodeSegment(pathname.slice(8))
+    : null;
   useEffect(() => {
     const title = [
       ...links,
@@ -307,6 +322,8 @@ function App() {
             <Browse route={route} />
           ) : sourceId !== null ? (
             <Reader key={route} id={sourceId} />
+          ) : seriesId !== null ? (
+            <SeriesPage key={route} id={seriesId} />
           ) : pathname === "/coverage" ? (
             <CoveragePage />
           ) : pathname === "/changes" ? (
@@ -979,6 +996,110 @@ function Reader({ id }: { id: string }) {
         </div>
       </div>
     </ReportProvider>
+  );
+}
+// One series (a gazette or official journal): what it is and what it was called. Never how much of it is
+// held: there is no count of records and no list of issues (owner, D13).
+type Series = SeriesRef & {
+  jurisdiction_id: string;
+  jurisdiction_name?: string | null;
+  lifecycle: string;
+  publisher?: string;
+  languages: string[];
+  names: { name: string; language: string; role: string; used_from?: string; used_to?: string }[];
+  relations?: { kind: string; series: SeriesRef; effective?: string }[];
+};
+const SERIES_RELATIONS: Record<string, string> = {
+  succeeded_by: "Continued as",
+  split_into: "Split into",
+  merged_into: "Merged into",
+};
+function SeriesPage({ id }: { id: string }) {
+  const series = useData<Series>("/series/" + encodeURIComponent(id));
+  const s = series.data;
+  useEffect(() => {
+    if (s) document.title = `${s.name} · Open Alvary`;
+  }, [s]);
+  if (series.status === 404) return <NotFound series />;
+  if (!s)
+    return (
+      <div className="page">
+        <Feedback error={series.error} />
+      </div>
+    );
+  const place = s.jurisdiction_name || jurisdictionName(s.jurisdiction_id);
+  const former = s.names.filter((n) => n.role === "former");
+  const span = (from?: string, to?: string) =>
+    from && to
+      ? ` (${printedDate(from)} to ${printedDate(to)})`
+      : from
+        ? ` (from ${printedDate(from)})`
+        : to
+          ? ` (until ${printedDate(to)})`
+          : "";
+  return (
+    <div className="page">
+      <nav className="breadcrumb" aria-label="Breadcrumb">
+        <Link to="/browse">Catalogue</Link>
+        <ChevronRight size={14} aria-hidden="true" />
+        <Link to={"/browse?jurisdiction=" + encodeURIComponent(s.jurisdiction_id)}>{place}</Link>
+      </nav>
+      <PageTitle label={[SERIES_KINDS[s.kind] ?? s.kind, place].join(" · ")} title={s.name}>
+        An official publication. Records in this catalogue say which issue of it they appeared in.
+      </PageTitle>
+      <div className="series-page">
+        <div className="info-panel">
+          <h2 className="panel-title">About this series</h2>
+          <dl>
+            <dt>Kind</dt>
+            <dd>{SERIES_KINDS[s.kind] ?? s.kind}</dd>
+            <dt>Jurisdiction</dt>
+            <dd>{place}</dd>
+            {s.publisher ? (
+              <>
+                <dt>Publisher</dt>
+                <dd>{s.publisher}</dd>
+              </>
+            ) : null}
+            <dt>{s.languages.length > 1 ? "Languages" : "Language"}</dt>
+            <dd>{s.languages.map((l) => LANGUAGE_NAMES[l] ?? l).join(", ")}</dd>
+            <dt>Status</dt>
+            <dd>{s.lifecycle === "ended" ? "No longer published" : "Still published"}</dd>
+            {former.length ? (
+              <>
+                <dt>{former.length > 1 ? "Earlier names" : "Earlier name"}</dt>
+                <dd>
+                  <ul className="published-in">
+                    {former.map((n, i) => (
+                      <li key={i} lang={n.language}>
+                        {n.name}
+                        {span(n.used_from, n.used_to)}
+                      </li>
+                    ))}
+                  </ul>
+                </dd>
+              </>
+            ) : null}
+            {(s.relations ?? []).map((r, i) => (
+              <React.Fragment key={i}>
+                <dt>{SERIES_RELATIONS[r.kind] ?? r.kind}</dt>
+                <dd>
+                  <Link to={"/series/" + encodeURIComponent(r.series.id)}>{r.series.name}</Link>
+                  {r.effective ? ` (${printedDate(r.effective)})` : ""}
+                </dd>
+              </React.Fragment>
+            ))}
+          </dl>
+        </div>
+        <div className="notice">
+          Open Alvary does not hold every issue of this series, and not every record is linked to its
+          series yet. A record that was published in it says so on its own page, under “Published in”.
+          <Link to={"/browse?jurisdiction=" + encodeURIComponent(s.jurisdiction_id)}>
+            Browse {place} <ArrowRight size={15} aria-hidden="true" />
+          </Link>
+        </div>
+      </div>
+    </div>
   );
 }
 // What a reader should know of one jurisdiction's sources. Never how many there are, or of which kinds: the
