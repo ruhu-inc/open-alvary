@@ -707,7 +707,18 @@ class Activation(Store):
 
 
 def activate_batch(
-    engine, log, *, country, works, inputs, expected, projected, recheck, related=None, rows=None
+    engine,
+    log,
+    *,
+    country,
+    works,
+    inputs,
+    expected,
+    projected,
+    recheck,
+    related=None,
+    rows=None,
+    before_changes=None,
 ):
     """Co-activate a country's interdependent works. Repeat an unchanged success by receipt.
 
@@ -726,6 +737,7 @@ def activate_batch(
     tx = Activation(engine, log, key)
     tx.recheck = recheck
     tx.related = related
+    tx.before_changes = before_changes
     tx.selections = selections
     tx.input_digest = inputs
     tx.batch = batch

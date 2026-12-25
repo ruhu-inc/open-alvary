@@ -135,6 +135,7 @@ CREATE TABLE {changes}.publication_state_occurrence (
     series_id text NOT NULL CHECK (series_id ~ '{series_id}'),
     facts_hash text NOT NULL CHECK (facts_hash ~ '^[0-9a-f]{{64}}$'),
     historic boolean NOT NULL,
+    published_revision integer NOT NULL CHECK (published_revision >= 1),
     present boolean NOT NULL,
     first_seen_revision bigint NOT NULL CHECK (first_seen_revision > 0),
     PRIMARY KEY (work_id, occurrence_id)

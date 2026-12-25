@@ -1,0 +1,459 @@
+"""Publish the series register and each record's publications in a series (M11b-02, stage 3).
+
+A publishing run calls ``publish`` after the records and texts are published. It copies, from what the
+workbench has checked (workbench.series.export), into the catalogue:
+
+- every series that has ever been checked (``corpus.source_series`` and its names and relations): never
+  deleted, so an ID once public always resolves; listed only while it is in force and not a duplicate;
+- every publication in force whose series is in force, whose record is public and not held, whose evidence
+  is a published document or an outside link, and, where it is tied to the record's Details, whose
+  publication there still has the name and kind that were checked (``corpus.source_publication``).
+
+Anything else is skipped and counted, never an error.
+
+The step has two parts (``Step``):
+
+- ``safety``, first and in its own transaction: which records are held now, the lasting denial of what
+  was told of a record before it was held and of a publication withdrawn in confidence, and the removal
+  of their rows. It does not depend on the copy, on the recording switch or on the filter switch, and a
+  failure of it fails the run.
+- ``copy``, inside each catalogue write (api.store.Store.before_changes), before that write's changes are
+  recorded: so a record first published with its publications is one change, told to those who follow
+  the series. A failure of it is undone alone and reported: what is published stays, and the run goes on.
+  ``finish`` is the same copy in a transaction of its own, for a run that wrote no record.
+
+The change recorder (changes.record.publish) then compares each record's publications with those it last
+recorded (changes.series).
+"""
+
+import hashlib
+import json
+from collections import Counter
+from datetime import date
+
+from sqlalchemy import text
+
+KINDS = ("gazette", "gazette_supplement", "journal_officiel", "law_report", "court_record")
+SERIES_COLUMNS = ("published_revision", "jurisdiction_id", "kind", "lifecycle", "publisher", "languages",
+                  "numbering_note", "duplicate_of", "listed")  # fmt: skip
+PUBLICATION_COLUMNS = ("published_revision", "work_id", "origin_work_id", "series_id", "tied", "historic",
+                       "scope", "facts", "facts_hash")  # fmt: skip
+TIED_FACTS = ("name", "number", "volume", "part", "issue", "pages", "notice")
+SHOWN = 50
+
+
+class Refused(Exception):
+    pass
+
+
+def digest(value) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def fingerprint(kind, name) -> str:
+    """As workbench.series.fingerprint: the printed name and kind a tied publication's check binds."""
+    return hashlib.sha256(
+        json.dumps([kind or "", " ".join((name or "").casefold().split())]).encode()
+    ).hexdigest()
+
+
+def details_publication(record):
+    """The publication a record's approved Details name: its first, or a gazette's own."""
+    if record is None:
+        return None
+    if getattr(record, "publications", None):
+        return record.publications[0]
+    return getattr(getattr(record, "profile", None), "gazette", None)
+
+
+def printed_date(when) -> str | None:
+    """A publication's date to the precision it was printed with (2019, 2019-04 or 2019-04-30)."""
+    if when is None or when.value is None:
+        return None
+    return when.value.isoformat()[: {"year": 4, "month": 7}.get(when.precision, 10)]
+
+
+def before(printed: str | None, day: date) -> bool:
+    """Whether a printed date, whatever its precision, is wholly before a day."""
+    return bool(printed) and (printed + "-12-31"[len(printed) - 4 :])[:10] < day.isoformat()
+
+
+def tables(conn) -> dict[str, str]:
+    from changes.record import namespace
+
+    ns = namespace(conn)
+    corpus = ("source_series", "source_series_name", "source_series_relation", "source_publication")
+    changes = ("change_event", "series_hold", "series_denial", "series_window")
+    return {name: ns.qualified(conn, "corpus", name) for name in corpus} | {
+        name: ns.qualified(conn, "changes", name) for name in changes
+    }
+
+
+def _order(series: dict) -> list[str]:
+    """Series IDs with every duplicate after the series it duplicates."""
+    return sorted(series, key=lambda i: (bool(series[i]["duplicate_of"]), i))
+
+
+def _series_row(series_id: str, one: dict, known: dict) -> dict:
+    real = one["duplicate_of"] if one["duplicate_of"] in known else None
+    return {
+        "published_revision": one["revision"],
+        "jurisdiction_id": one["jurisdiction"],
+        "kind": one["kind"],
+        "lifecycle": one["lifecycle"],
+        "publisher": one["publisher"] or None,
+        "languages": list(one["languages"]),
+        "numbering_note": one["numbering_note"] or None,
+        "duplicate_of": real,
+        # Listed while it is in force and is itself the series, not another's duplicate.
+        "listed": bool(one["checked"] and not one["duplicate_of"]),
+    }
+
+
+def _copy_series(conn, t: dict, series: dict, write: bool) -> dict:
+    report = {"added": 0, "updated": 0, "unchanged": 0}
+    held = {row.series_id: row for row in conn.execute(text(f"SELECT * FROM {t['source_series']}"))}
+    names: dict[str, list] = {}
+    for row in conn.execute(text(f"SELECT * FROM {t['source_series_name']} ORDER BY series_id, position")):
+        names.setdefault(row.series_id, []).append(
+            {k: getattr(row, k) for k in ("position", "language", "name", "role", "used_from", "used_to")}
+        )
+    relations: dict[str, list] = {}
+    for row in conn.execute(text(f"SELECT * FROM {t['source_series_relation']}")):
+        relations.setdefault(row.series_id, []).append((row.other_series_id, row.kind, row.effective))
+    listed = {i for i, one in series.items() if one["checked"] and not one["duplicate_of"]}
+    for series_id in _order(series):
+        one = series[series_id]
+        row = _series_row(series_id, one, series)
+        # A relation to a series that is not listed is left out: its name is not public.
+        wanted = sorted((r["other_series"], r["kind"], r["effective"]) for r in one["relations"]
+                        if r["other_series"] in listed)  # fmt: skip
+        was = held.get(series_id)
+        same = (
+            was is not None
+            and all(
+                (list(v) if isinstance((v := getattr(was, k)), list) else v) == row[k] for k in SERIES_COLUMNS
+            )
+            and names.get(series_id, []) == one["names"]
+            and sorted(relations.get(series_id, [])) == wanted
+        )
+        report["unchanged" if same else "added" if was is None else "updated"] += 1
+        if same or not write:
+            continue
+        conn.execute(
+            text(
+                f"INSERT INTO {t['source_series']} (series_id, {', '.join(SERIES_COLUMNS)}) VALUES (:series_id,"
+                f" {', '.join(':' + c for c in SERIES_COLUMNS)}) ON CONFLICT (series_id) DO UPDATE SET "
+                + ", ".join(f"{c} = EXCLUDED.{c}" for c in SERIES_COLUMNS)
+                + ", updated_at = statement_timestamp()"
+            ),
+            row | {"series_id": series_id},
+        )
+        conn.execute(text(f"DELETE FROM {t['source_series_name']} WHERE series_id = :s"), {"s": series_id})
+        for name in one["names"]:
+            conn.execute(
+                text(
+                    f"INSERT INTO {t['source_series_name']} (series_id, position, language, name, role, used_from,"
+                    " used_to) VALUES (:series_id, :position, :language, :name, :role, :used_from, :used_to)"
+                ),
+                name | {"series_id": series_id},
+            )
+    if write:
+        # Relations last: each names another series, which must be there first.
+        for series_id in series:
+            wanted = sorted((r["other_series"], r["kind"], r["effective"]) for r in series[series_id]["relations"]
+                            if r["other_series"] in listed)  # fmt: skip
+            if sorted(relations.get(series_id, [])) == wanted:
+                continue
+            conn.execute(
+                text(f"DELETE FROM {t['source_series_relation']} WHERE series_id = :s"), {"s": series_id}
+            )
+            for other, kind, effective in wanted:
+                conn.execute(
+                    text(
+                        f"INSERT INTO {t['source_series_relation']} (series_id, other_series_id, kind, effective)"
+                        " VALUES (:s, :o, :k, :e)"
+                    ),
+                    {"s": series_id, "o": other, "k": kind, "e": effective},
+                )
+    return report
+
+
+def _eligible(export, public, held, approved, place, start, existing):
+    """Each publication in force as the row to publish, kept as it is published now, or skipped and why."""
+    rows, kept, skipped = {}, set(), Counter()
+    examples: dict[str, list[str]] = {}
+
+    def skip(why: str, occurrence_id: str) -> None:
+        skipped[why] += 1
+        examples.setdefault(why, []).append(occurrence_id)
+
+    for a in export["appearances"]:
+        occurrence_id = a["occurrence_id"]
+        origin, work = place(a["origin_work"])
+        series = export["series"].get(a["series_id"])
+        if series is None or not series["checked"]:
+            skip("series_not_in_force", occurrence_id)
+            continue
+        if work in held:
+            skipped["record_held"] += 1  # counted, never named
+            continue
+        if work not in public:
+            skip("record_not_public", occurrence_id)
+            continue
+        evidence = a["evidence"] or {}
+        # A page of the record's own document is evidence a reader can see only while a text of it is public.
+        if not evidence.get("url") and not public[work]["versions"]:
+            skip("evidence_not_published", occurrence_id)
+            continue
+        tied = a["kind"] == "tied"
+        if tied:
+            if origin not in approved:
+                # Its Details were not read as approved in this run (an edit waits): what is public stays.
+                if occurrence_id in existing:
+                    kept.add(occurrence_id)
+                else:
+                    skip("details_not_approved", occurrence_id)
+                continue
+            printed = details_publication(approved[origin])
+            if (
+                printed is None
+                or printed.kind not in KINDS
+                or fingerprint(printed.kind, printed.name) != a["tie_fingerprint"]
+            ):
+                skip("tie_no_longer_stands", occurrence_id)
+                continue
+            facts = {k: getattr(printed, k) for k in TIED_FACTS} | {
+                "date": printed_date(printed.when),
+                "second_number": (a["facts"] or {}).get("second_number"),
+            }
+        else:
+            facts = dict(a["facts"] or {})
+        facts = {k: v for k, v in facts.items() if v not in (None, "")}
+        # A historic mark stands only for a printed date before recording began, or, with none printed, for
+        # the reason an approver checked it with. Whether the record itself was public then is the
+        # recorder's to judge (changes.series).
+        historic = bool(a["historic"]) and (
+            start is None
+            or (before(facts["date"], start) if facts.get("date") else bool(a["historic_reason"]))
+        )
+        rows[occurrence_id] = {
+            "published_revision": a["revision"],
+            "work_id": work,
+            "origin_work_id": origin,
+            "series_id": a["series_id"],
+            "tied": tied,
+            "historic": historic,
+            "scope": a["scope"],
+            "facts": facts,
+            "facts_hash": digest([a["series_id"], tied, a["scope"], facts]),
+        }
+    return rows, kept, skipped, {why: ids[:SHOWN] for why, ids in sorted(examples.items())}
+
+
+class Step:
+    """One publishing run's series step. ``export``: workbench.series.export, or None where it could not
+    be read (then only holds are kept); ``approved``: each published work's record as approved, where this
+    run read it; ``aliases``: workbench work -> published work; ``merges``: a merged work -> the work it
+    went into; ``held``: published works that show no publication, and why (names_withheld, privacy_hold)."""
+
+    def __init__(self, export: dict | None, *, approved: dict, aliases: dict, merges: dict, held: dict):
+        self.export = export or {"series": {}, "appearances": [], "confidential": []}
+        self.read = export is not None
+        self.approved, self.aliases, self.merges, self.held = approved, aliases, merges, dict(held)
+        self.report: dict = {} if self.read else {"not_read": True}
+        self.ended: set[str] = set()
+
+    def place(self, raw: str) -> tuple[str, str]:
+        """A workbench work as its published record, and the record it is shown on after any merge."""
+        origin = work = self.aliases.get(raw, raw)
+        seen = set()
+        while work in self.merges and work not in seen:
+            seen.add(work)
+            work = self.merges[work]
+        return origin, work
+
+    @staticmethod
+    def ready(conn) -> dict | None:
+        if conn.dialect.name != "postgresql":
+            return None
+        t = tables(conn)
+        return (
+            t
+            if conn.scalar(text("SELECT to_regclass(:t)"), {"t": t["source_publication"]}) is not None
+            else None
+        )
+
+    def safety(self, engine) -> None:
+        from api.store import check_legacy_authority
+        from changes.record import publish as record
+
+        held = self.held
+        if engine.dialect.name != "postgresql":
+            return
+        with engine.connect() as conn, conn.begin():
+            t = self.ready(conn)
+            if t is None:
+                self.report["tables"] = "missing: the public migration 0087 has not run"
+                return
+            check_legacy_authority(conn, write=True)
+            conn.execute(text("SELECT pg_advisory_xact_lock(hashtextextended('open-alvary:catalogue', 0))"))
+            reached = conn.scalar(
+                text(f"SELECT coalesce(max(publication_revision), 0) FROM {t['change_event']}")
+            )
+            was = {r.work_id for r in conn.execute(text(f"SELECT work_id FROM {t['series_hold']}"))}
+            began, ended = sorted(set(held) - was), sorted(was - set(held))
+            hidden = [
+                (c["occurrence_id"], self.place(c["origin_work"])[1])
+                for c in self.export["confidential"]
+                if not conn.scalar(
+                    text(
+                        f"SELECT 1 FROM {t['series_denial']} WHERE occurrence_id = :o"
+                        " AND reason = 'confidential_withdrawal' LIMIT 1"
+                    ),
+                    {"o": c["occurrence_id"]},
+                )
+            ]
+            touched = set()
+            for work in began:
+                conn.execute(
+                    text(
+                        f"INSERT INTO {t['series_hold']} (work_id, reason, since_revision) VALUES (:w, :r, :n)"
+                    ),
+                    {"w": work, "r": held[work], "n": reached},
+                )
+                conn.execute(
+                    text(
+                        f"INSERT INTO {t['series_denial']} (work_id, through_revision, reason)"
+                        " VALUES (:w, :n, 'held')"
+                    ),
+                    {"w": work, "n": reached},
+                )
+            for work in ended:
+                conn.execute(text(f"DELETE FROM {t['series_hold']} WHERE work_id = :w"), {"w": work})
+            if held:
+                touched |= set(
+                    conn.scalars(
+                        text(
+                            f"DELETE FROM {t['source_publication']} WHERE work_id = ANY(:w) RETURNING work_id"
+                        ),
+                        {"w": sorted(held)},
+                    )
+                )
+            for occurrence_id, work in hidden:
+                shown_on = conn.scalar(
+                    text(f"DELETE FROM {t['source_publication']} WHERE occurrence_id = :o RETURNING work_id"),
+                    {"o": occurrence_id},
+                )
+                conn.execute(
+                    text(
+                        f"INSERT INTO {t['series_denial']} (work_id, occurrence_id, through_revision, reason)"
+                        " VALUES (:w, :o, :n, 'confidential_withdrawal')"
+                    ),
+                    {"w": shown_on or work, "o": occurrence_id, "n": reached},
+                )
+                touched.add(shown_on or work)
+            if touched:
+                record(conn, sorted(touched))
+            # A record no longer held is compared again by the copy that follows, once its rows are back.
+            self.ended |= set(ended)
+            self.report["safety"] = {"held": len(held), "holds_begun": len(began), "holds_ended": len(ended),
+                                     "withdrawn_in_confidence": len(hidden)}  # fmt: skip
+
+    def copy(self, conn, *, write: bool = True) -> set[str]:
+        """Copy inside the caller's transaction; returns the records whose publications changed, for the
+        recorder. Never raises: a failure is undone to where the copy began, and reported."""
+        if not self.read:
+            return set()
+        try:
+            with conn.begin_nested():
+                return self._copy(conn, write)
+        except Exception as error:  # noqa: BLE001 - what is published stays, and the run goes on
+            self.report["failed"] = f"{type(error).__name__}: {error}"[:500]
+            return set()
+
+    def _copy(self, conn, write: bool) -> set[str]:
+        from changes.record import current
+
+        t = self.ready(conn)
+        if t is None:
+            self.report["tables"] = "missing: the public migration 0087 has not run"
+            return set()
+        export = self.export
+        start = conn.scalar(text(f"SELECT from_at FROM {t['series_window']} WHERE kind = 'start'"))
+        series = _copy_series(conn, t, export["series"], write)
+        existing = {
+            row.occurrence_id: row for row in conn.execute(text(f"SELECT * FROM {t['source_publication']}"))
+        }
+        works = {self.place(a["origin_work"])[1] for a in export["appearances"]}
+        public = current(conn, works) if works else {}
+        rows, kept, skipped, examples = _eligible(
+            export, public, self.held, self.approved, self.place, start.date() if start else None, existing
+        )
+        counts = {"added": 0, "updated": 0, "unchanged": len(kept), "removed": 0}
+        changed = set(self.ended)
+        for occurrence_id, row in sorted(rows.items()):
+            was_row = existing.get(occurrence_id)
+            if was_row is not None and all(getattr(was_row, k) == row[k] for k in PUBLICATION_COLUMNS):
+                counts["unchanged"] += 1
+                continue
+            counts["added" if was_row is None else "updated"] += 1
+            changed |= {row["work_id"]} | ({was_row.work_id} if was_row is not None else set())
+            if write:
+                conn.execute(
+                    text(
+                        f"INSERT INTO {t['source_publication']} (occurrence_id, {', '.join(PUBLICATION_COLUMNS)})"
+                        " VALUES (:occurrence_id, :published_revision, :work_id, :origin_work_id, :series_id,"
+                        " :tied, :historic, CAST(:scope AS jsonb), CAST(:facts AS jsonb), :facts_hash)"
+                        " ON CONFLICT (occurrence_id) DO UPDATE SET "
+                        + ", ".join(f"{c} = EXCLUDED.{c}" for c in PUBLICATION_COLUMNS)
+                        + ", updated_at = statement_timestamp()"
+                    ),
+                    row
+                    | {
+                        "occurrence_id": occurrence_id,
+                        "scope": json.dumps(row["scope"]) if row["scope"] is not None else None,
+                        "facts": json.dumps(row["facts"], ensure_ascii=False),
+                    },
+                )
+        for occurrence_id in sorted(set(existing) - set(rows) - kept):
+            counts["removed"] += 1
+            changed.add(existing[occurrence_id].work_id)
+            if write:
+                conn.execute(
+                    text(f"DELETE FROM {t['source_publication']} WHERE occurrence_id = :o"),
+                    {"o": occurrence_id},
+                )
+        # The last copy of the run is the one reported: earlier ones in the same run did part of its work.
+        for key, value in (("series", series), ("publications", counts)):
+            before = self.report.get(key) or {}
+            self.report[key] = {
+                k: value[k] if k == "unchanged" else before.get(k, 0) + value[k] for k in value
+            }
+        self.report["skipped"] = dict(sorted(skipped.items()))
+        self.report.pop("skipped_examples", None)
+        if examples:
+            self.report["skipped_examples"] = examples
+        self.report.pop("failed", None)
+        return changed
+
+    def finish(self, engine, *, dry_run: bool = False) -> dict:
+        """The copy in a transaction of its own, with its changes recorded: for what no catalogue write of
+        the run carried (a run that wrote no record, a series changed alone)."""
+        from api.store import check_legacy_authority
+        from changes.record import publish as record
+
+        if engine.dialect.name != "postgresql" or not self.read:
+            return self.report
+        with engine.connect() as conn, conn.begin():
+            if not dry_run:
+                check_legacy_authority(conn, write=True)
+                conn.execute(
+                    text("SELECT pg_advisory_xact_lock(hashtextextended('open-alvary:catalogue', 0))")
+                )
+            changed = self.copy(conn, write=not dry_run)
+            if not dry_run:
+                # Recorded even when nothing changed: the run that turns recording on writes its start.
+                if said := record(conn, sorted(changed)):
+                    self.report["announced"] = self.report.get("announced", 0) + said
+        return self.report

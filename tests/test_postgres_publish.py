@@ -202,6 +202,96 @@ def test_a_run_publishes_what_the_workbench_approved_and_records_where_each_docu
     assert client.get(f"/sources/{ACT}").status_code == 404
 
 
+def test_a_run_publishes_the_series_a_record_was_published_in_with_the_record(
+    store, decisions, tmp_path, monkeypatch
+):
+    """The series step of a run (operations.series): the checked series and the record's checked
+    publication in it go out in the write that publishes the record, as one change told to the series."""
+    from test_workbench import ACT, approve, confirm_details, flag_id, save, signed_in
+    from test_workbench import world as workbench_world  # noqa: F401
+
+    from schema.jurisdictions import registry
+    from workbench.review import Review
+
+    monkeypatch.setenv("CHANGES_COLLECTION_RECORDING", "on")
+    world = workbench_world.__wrapped__(tmp_path, monkeypatch)
+    review_store, library = world
+    review_store.add_operator("second@example.org", "Second", {"reviewer", "approver"})
+    review = Review(review_store, library, registry())
+    log = publish.PublicationLog(review_store.engine)
+    publish.decide("ng", "Ada Reviewer", 12, [], "", "")
+    # The run that turns recording on writes its start, though it finds nothing.
+    quiet = publish.run(review, library, review_store, store, log)
+    assert quiet["series"]["publications"] == {"added": 0, "updated": 0, "unchanged": 0, "removed": 0}
+
+    def rows(name, schema="changes"):
+        with store.engine.connect() as conn:
+            table = namespace(conn).qualified(conn, schema, name)
+            return [dict(r) for r in conn.execute(text(f"SELECT * FROM {table}")).mappings()]
+
+    assert [w["kind"] for w in rows("series_window")] == ["start"]
+    approver, second = signed_in(world, "approver@example.org"), signed_in(world, "second@example.org")
+    save(approver, resolutions={flag_id(): {"decision": "use_check", "reader": "mineru"}})
+    save(approver, page=2, units=[{"kind": "paragraph", "text": "2. Citation."}])
+    official = {
+        "publication.kind": "gazette",
+        "publication.name": "Made-up Official Gazette",
+        "publication.number": "12",
+        "publication.url": "https://example.org/made-up/12",
+    }
+    assert confirm_details(approver, **official).status_code == 200
+    assert approve(approver).status_code == 200
+    made = approver.post(
+        "/api/series",
+        json={
+            "jurisdiction": "ng", "kind": "gazette", "languages": ["en"],
+            "names": [{"language": "en", "name": "Made-up Official Gazette", "role": "current"}],
+            "evidence_url": "https://example.org/made-up",
+        },
+    )  # fmt: skip
+    assert made.status_code == 200, made.json()
+    sid = made.json()["series_id"]
+    assert (
+        second.post(f"/api/series/{sid}/decision", json={"revision": 1, "decision": "checked"}).status_code
+        == 200
+    )
+    seen = {"evidence": {"url": "https://example.org/made-up/12", "checked_on": "2026-12-25"}}
+    tied = approver.post(
+        f"/api/documents/{ACT}/publications", json={"kind": "tied", "series_id": sid, **seen}
+    )
+    assert tied.status_code == 200, tied.json()
+    oid = tied.json()["occurrence_id"]
+    checked = second.post(
+        f"/api/documents/{ACT}/publications/{oid}/decision", json={"revision": 1, "decision": "checked"}
+    )
+    assert checked.status_code == 200, checked.json()
+
+    summary = publish.run(review, library, review_store, store, log)
+    assert summary["countries"]["ng"]["records"]["published"] == 1
+    assert summary["series"]["series"]["added"] == 1 and summary["series"]["publications"]["added"] == 1
+    assert "failed" not in summary["series"] and summary["series"]["skipped"] == {}
+    [row] = rows("source_publication", "corpus")
+    assert (row["occurrence_id"], row["work_id"], row["series_id"], row["tied"]) == (oid, ACT, sid, True)
+    assert row["facts"] == {"name": "Made-up Official Gazette", "number": "12"}
+    told = rows("change_event_series")
+    logged = rows("change_event")
+    added = next(e for e in logged if e["event_type"] == "catalogue_added" and e["work_id"] == ACT)
+    assert added["event_id"] in {r["event_id"] for r in told}
+    assert {(r["series_id"], r["role"]) for r in told} == {(sid, "current")}
+    assert not any("publications" in (e["payload"].get("changed_fields") or ()) for e in logged)
+    # The next run finds nothing to do.
+    again = publish.run(review, library, review_store, store, log)
+    assert again["series"]["publications"] == {"added": 0, "updated": 0, "unchanged": 1, "removed": 0}
+    assert len(rows("change_event_series")) == len(told)
+    # Revoked: the record comes down, and its publication with it.
+    assert approve(approver, expected=1, decision="revoked").status_code == 200
+    after = publish.run(review, library, review_store, store, log)
+    assert after["countries"]["ng"]["records"]["taken_down"] == 1
+    assert rows("source_publication", "corpus") == []
+    assert after["series"]["skipped"] == {"record_not_public": 1}
+    assert [s["series_id"] for s in rows("source_series", "corpus")] == [sid]  # the series stays
+
+
 def stored(store):
     with store.engine.connect() as conn:
         table = namespace(conn).qualified(conn, "changes", "change_event")

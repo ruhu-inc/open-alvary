@@ -3267,6 +3267,11 @@ def run(
                 key: len(done[key])
                 for key in ("taken_down", "merged", "withdrawn", "superseded", "unbound_hashes")
             }
+        # Which series each record was published in (operations.series; M11b-02). Its safety part comes
+        # with the take-downs: no refusal below stops it, and a failure of it fails the run.
+        series_step = series_step_for(review_store, target_store, readings)
+        if not dry_run:
+            series_step.safety(target_store.engine)
         if unavailable:
             refusals.append("Activation evidence unavailable for " + ", ".join(sorted(unavailable)))
         if refusals:
@@ -3296,7 +3301,14 @@ def run(
                     [
                         frozen,
                         json.dumps(
-                            [heads, names, sorted(held), PUBLISHED_WORK_ALIASES, decisions],
+                            [
+                                heads,
+                                names,
+                                sorted(held),
+                                PUBLISHED_WORK_ALIASES,
+                                decisions,
+                                series_step.export,
+                            ],
                             sort_keys=True,
                             default=str,
                         ),
@@ -3310,6 +3322,8 @@ def run(
         # selections together, after the independently committed restrictions.
         staged = _DryRunStore(target_store) if protected else target_store
         unresolved_versions = {}
+        if not protected and not dry_run:
+            target_store.before_changes = series_step.copy
         for reading in readings:
             summary["countries"][reading.jurisdiction], found = publish_country(
                 reading,
@@ -3362,6 +3376,7 @@ def run(
                 recheck=recheck,
                 related=related,
                 rows=rows,
+                before_changes=series_step.copy,
             )
             if replayed:
                 summary["legal_changes"] = {"replayed": True}
@@ -3383,6 +3398,10 @@ def run(
             if unresolved_versions:
                 summary["publication_versions_to_check"] = unresolved_versions
         if not protected:
+            target_store.before_changes = None
+            series_step.finish(target_store.engine, dry_run=dry_run)
+        summary["series"] = series_step.report
+        if not protected:
             summary["legal_changes"] = publish_legal_changes(
                 review_store, target_store, readings, dry_run=dry_run,
                 statuses={**previous, **_by_document(rows)},
@@ -3390,6 +3409,7 @@ def run(
         if not dry_run:
             log.record(number, rows, previous)
     except Exception as error:
+        target_store.before_changes = None
         if not dry_run:
             try:
                 # A refused or interrupted positive pass cannot veto a recorded denial.
@@ -3407,6 +3427,34 @@ def run(
         return {"run": None, "dry_run": True, **summary}
     log.finish(number, "succeeded", summary)
     return {"run": number, **summary}
+
+
+def series_step_for(review_store, target_store, readings):
+    """This run's series step (operations.series.Step). What the workbench has checked is read once, here;
+    a read that fails (the tables or their grant missing) leaves what is published as it is, and is said.
+    The records that show no publication are those held for privacy, with names withheld, or being
+    withdrawn for a reason that is not told."""
+    from operations.series import Step
+    from workbench import series as register
+
+    try:
+        export = register.export(review_store)
+    except Exception as error:  # noqa: BLE001 - the run goes on; what is published stays
+        print(
+            f"Series not read ({type(error).__name__}): published series and publications are left as they are"
+        )
+        export = None
+    held = dict.fromkeys(privacy_holds(target_store), "privacy_hold")
+    for reading in readings:
+        held |= dict.fromkeys(reading.texts.confidential, "privacy_hold")
+        held |= dict.fromkeys(reading.texts.withheld, "names_withheld")
+    return Step(
+        export,
+        approved={a.work: a.record for r in readings for a in r.approved},
+        aliases=PUBLISHED_WORK_ALIASES,
+        merges={old: kept for r in readings for old, kept in r.merges.items()},
+        held=held,
+    )
 
 
 def _by_document(rows: list[dict]) -> dict[str, dict]:

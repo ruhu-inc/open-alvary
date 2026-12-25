@@ -388,6 +388,10 @@ def publish(
             _rights_changed(rec, item, now.get(item["work_id"]))
     for work_id in sorted(scope):
         _remember(rec, work_id, now.get(work_id), previous.get(work_id))
+    # Which series each record was published in, and the routes of its changes to them (M11b-02).
+    from changes import series
+
+    routed = series.plan(rec, scope, now, previous) if state["baselined"] else None
     # The section index follows the same public state, in the same transaction (migration 0031).
     from api import text_index
 
@@ -436,10 +440,12 @@ def publish(
     _record_memberships(rec, memberships)
     _record_suspensions(rec, suspensions)
     _record_treatments(rec, treatments)
+    revision = None
     if rec.events or revisions:
         revision = conn.scalar(text(f"SELECT {rec.allocate}"))
         _record_rights(rec, revisions, revision)
         _insert(rec, revision, state["epoch"])
+    series.write(rec, routed, revision if rec.events else None)
     return len(rec.events)
 
 

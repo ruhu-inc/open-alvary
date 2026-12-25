@@ -179,6 +179,10 @@ class Store:
         }
         return corpus
 
+    # Set by a publishing run for its length (operations.series.Step.copy): called with the connection of
+    # each write, it returns the records it changed.
+    before_changes = None
+
     def _write_transaction(self):
         return self.engine.begin()
 
@@ -292,6 +296,10 @@ class Store:
             from changes.record import publish
 
             affected = {s.id for s in corpus.sources} | {r.source_id for r in corpus.rights}
+            # What a publishing run copies beside the records (which series each was published in), in
+            # this transaction and before its changes are recorded, so that they are one change.
+            if self.before_changes is not None and conn.dialect.name == "postgresql":
+                affected |= set(self.before_changes(conn))
             publish(
                 conn,
                 affected | {v.source_id for v in corpus.versions},
