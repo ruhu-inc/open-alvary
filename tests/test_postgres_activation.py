@@ -1,5 +1,6 @@
 """Positive activation with ordinary PostgreSQL transactions and a second decision store."""
 
+import json
 from uuid import uuid4
 
 import pytest
@@ -195,6 +196,60 @@ def test_normal_run_is_atomic_and_denial_does_not_wait_for_journal(
             collection.run(store, activation_log=log)
     assert len(publish._public_reviewed_texts(store.load())) < len(publish._public_reviewed_texts(first))
     Activation(store.engine, log, uuid4()).reconcile()
+
+
+def test_a_protected_run_publishes_a_records_series_inside_its_activation(
+    authorities, tmp_path, both_decisions, monkeypatch
+):
+    """The series step under protected activation (operations.series): the copy is made in the activation's
+    own write, what the workbench gave is part of what the activation commits to, and an unchanged run is
+    a replay. The series and the publication are made up."""
+    from sqlalchemy import text
+
+    from changes.record import namespace
+
+    store, log = authorities
+    monkeypatch.setenv("CHANGES_COLLECTION_RECORDING", "on")
+    given = {"series": {}, "appearances": [], "confidential": []}
+    monkeypatch.setattr("workbench.series.export", lambda review_store: json.loads(json.dumps(given)))
+    collection = Collection(tmp_path)
+    collection.add("rw-doc", "rw-law")
+    first = collection.run(store, activation_log=log)
+    assert first["series"]["publications"]["added"] == 0 and "failed" not in first["series"]
+
+    def rows(name, schema="changes"):
+        with store.engine.connect() as conn:
+            table = namespace(conn).qualified(conn, schema, name)
+            return [dict(r) for r in conn.execute(text(f"SELECT * FROM {table}")).mappings()]
+
+    assert [w["kind"] for w in rows("series_window")] == ["start"]
+    given["series"]["rw-made-up-gazette"] = {
+        "revision": 1, "checked": True, "jurisdiction": "rw", "kind": "gazette", "lifecycle": "active",
+        "publisher": None, "languages": ["en"], "numbering_note": None, "duplicate_of": None,
+        "names": [{"position": 1, "language": "en", "name": "Made-up Gazette", "role": "current",
+                   "used_from": None, "used_to": None}],
+        "relations": [],
+    }  # fmt: skip
+    occurrence = "occ_00000000-0000-4000-a000-000000000001"
+    given["appearances"].append(
+        {
+            "occurrence_id": occurrence, "origin_work": "rw-law", "revision": 1,
+            "series_id": "rw-made-up-gazette", "kind": "extra", "scope": None,
+            "facts": {"name": "Made-up Gazette", "number": "7"}, "tie_fingerprint": None,
+            "evidence": {"document": "rw-doc", "page": 1}, "historic": False, "historic_reason": None,
+        }
+    )  # fmt: skip
+    second = collection.run(store, activation_log=log)
+    assert not second["activations"]["rw"]["replayed"]
+    assert second["series"]["publications"]["added"] == 1 and "failed" not in second["series"]
+    [row] = rows("source_publication", "corpus")
+    assert (row["occurrence_id"], row["work_id"]) == (occurrence, "rw-law")
+    [route] = rows("change_event_series")
+    assert (route["series_id"], route["role"]) == ("rw-made-up-gazette", "current")
+    # Nothing new: the same activation, by its receipt, and nothing written again.
+    third = collection.run(store, activation_log=log)
+    assert third["activations"]["rw"]["replayed"]
+    assert len(rows("change_event_series")) == 1 and len(log.history()) == 2
 
 
 def test_recheck_discards_changed_authority_before_exposure(
