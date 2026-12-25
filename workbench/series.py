@@ -694,6 +694,51 @@ def unlinked(store, jurisdiction: str | None, limit: int = 200) -> dict:
     }
 
 
+def export(store) -> dict:
+    """What a publishing run copies (operations.series): every series that has ever been checked, as its
+    revision in force or, withdrawn since, as it last stood; every publication in force; and the ones last
+    withdrawn in confidence, which publishing must hide before anything else."""
+    with store.engine.connect() as db:
+        every = _all_series(db)
+        ids = db.execute(select(occurrence_revision.c.occurrence_id).distinct()).scalars().all()
+        histories = _history(db, occurrence_revision, occurrence_decision, "occurrence_id", ids)
+    series = {}
+    for series_id, history in every.items():
+        effective = in_force(history)
+        stood = effective or next(
+            (r for r in history if (r["decision"] or {}).get("decision") == "checked"), None
+        )
+        if stood is None:
+            continue  # never checked: nothing of it is public, not even its ID
+        series[series_id] = {
+            "revision": stood["revision"],
+            "checked": effective is not None,
+            **{k: stood[k] for k in ("jurisdiction", "kind", "lifecycle", "publisher", "languages",
+                                     "numbering_note", "duplicate_of")},
+            "names": [{k: n[k] for k in ("position", "language", "name", "role", "used_from", "used_to")}
+                      for n in stood["names"]],
+            "relations": [{k: r[k] for k in ("other_series", "kind", "effective")} for r in stood["relations"]],
+        }  # fmt: skip
+    appearances, confidential = [], []
+    for occurrence_id, history in histories.items():
+        effective = in_force(history)
+        origin = history[-1]["origin_work"]
+        if effective:
+            appearances.append(
+                {
+                    "occurrence_id": occurrence_id,
+                    "origin_work": origin,
+                    **{k: effective[k] for k in ("revision", "series_id", "kind", "scope", "facts",
+                                                 "tie_fingerprint", "evidence", "historic", "historic_reason")},
+                }
+            )  # fmt: skip
+            continue
+        decided = next((r["decision"] for r in history if r["decision"]), None)
+        if decided and decided["decision"] == "withdrawn" and decided["confidential"]:
+            confidential.append({"occurrence_id": occurrence_id, "origin_work": origin})
+    return {"series": series, "appearances": appearances, "confidential": confidential}
+
+
 def install(app: FastAPI, store, library, review) -> None:
     def refuse(error: Exception):
         if isinstance(error, Refused):

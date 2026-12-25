@@ -358,3 +358,50 @@ def test_the_series_script_shares_no_top_level_name_with_the_scripts_loaded_besi
     for other in loaded:
         if other != "series.js":
             assert not mine & set(declared.findall((static / other).read_text())), other
+
+
+def test_publishing_is_given_what_is_checked_and_what_was_withdrawn_in_confidence(world):
+    """series.export: every series ever checked (as it stands, or as it last stood), the publications in
+    force, and those last withdrawn in confidence; nothing that was never checked."""
+    store, _ = world
+    p = people(world)
+    sid = checked_series(p)
+    never = p["agent"].post(
+        "/api/series", json={**GAZETTE, "names": [{**GAZETTE["names"][0], "name": "Made-up Bulletin"}]}
+    )
+    assert never.status_code == 200
+    details(world, kind="gazette", name="Made-up Official Gazette", number="12")
+    tied = appear(p["agent"], kind="tied", series_id=sid, facts={"second_number": "LN 4"}, **PAGE).json()
+    assert verdict(p["reviewer"], tied["occurrence_id"], 1).status_code == 200
+    facts = {"name": "Made-up Official Gazette", "number": "7"}
+    waiting = appear(p["agent"], kind="extra", series_id=sid, facts=facts, **PAGE).json()
+    given = series.export(store)
+    assert set(given["series"]) == {sid}
+    one = given["series"][sid]
+    assert (one["revision"], one["checked"], one["kind"], one["jurisdiction"]) == (1, True, "gazette", "ng")
+    assert [n["name"] for n in one["names"]] == ["Made-up Official Gazette"]
+    [shown_one] = given["appearances"]
+    assert shown_one["occurrence_id"] == tied["occurrence_id"] and shown_one["origin_work"] == ACT
+    assert (shown_one["kind"], shown_one["facts"], shown_one["evidence"]) == (
+        "tied", {"second_number": "LN 4"}, {"document": ACT, "page": 1},
+    )  # fmt: skip
+    assert shown_one["tie_fingerprint"] == series.fingerprint("gazette", "Made-up Official Gazette")
+    assert given["confidential"] == []
+    # The extra one checked, then withdrawn in confidence: publishing is told to hide it, and only that.
+    assert verdict(p["approver"], waiting["occurrence_id"], 1).status_code == 200
+    assert len(series.export(store)["appearances"]) == 2
+    again = appear(p["reviewer"], occurrence_id=waiting["occurrence_id"], expected_revision=1, series_id=sid,
+                   facts=facts, reason="Wrong record", **PAGE)  # fmt: skip
+    assert again.status_code == 200, again.json()
+    gone = verdict(
+        p["approver"], waiting["occurrence_id"], 2, "withdrawn", reason="Wrong record", confidential=True
+    )
+    assert gone.status_code == 200, gone.json()
+    given = series.export(store)
+    assert [a["occurrence_id"] for a in given["appearances"]] == [tied["occurrence_id"]]
+    assert given["confidential"] == [{"occurrence_id": waiting["occurrence_id"], "origin_work": ACT}]
+    # The series withdrawn: still given, as it last stood, and no longer in force.
+    assert p["agent"].post(f"/api/series/{sid}", json={**GAZETTE, "expected_revision": 1}).status_code == 200
+    assert decide(p["approver"], sid, 2, "withdrawn", "Never existed").status_code == 200
+    one = series.export(store)["series"][sid]
+    assert (one["checked"], one["revision"]) == (False, 1)
