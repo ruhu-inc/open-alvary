@@ -327,6 +327,8 @@ def test_a_monitor_whose_authority_has_no_public_record_stays_usable_with_one_no
 
 
 def test_the_log_is_still_append_only_and_the_revision_goes_back_only_before_use(pg_engine, monkeypatch):
+    # With recording by series on, migration 0087 is in use after the first write and refuses first.
+    monkeypatch.setenv("CHANGES_COLLECTION_RECORDING", "off")
     monkeypatch.delenv("CHANGES_ISSUER_FILTER", raising=False)
     migrate(pg_engine)
     config = Config("alembic.ini")

@@ -20,6 +20,8 @@ from test_postgres import migrate
 from test_postgres import pg_engine as pg_engine
 from test_postgres_api_v1 import PEPPER, grant, rpc
 from test_postgres_events import UNITS, an_event, publish
+from test_postgres_series_publishing import GAZETTE, appearance, export
+from test_postgres_series_publishing import run as series_run
 from test_v1_text import WORK, publish_act
 
 from accounts import keys, policies
@@ -102,6 +104,8 @@ def calls(version, nodes, event_id) -> list[tuple[str, str, str, dict, dict | No
         ("get", "/sources", "/sources", {}, None),
         ("get", "/sources/{source_id}", f"/sources/{WORK}", {}, None),
         ("get", "/sources/{source_id}/relationships", f"/sources/{WORK}/relationships", {}, None),
+        ("get", "/series", "/series", {"jurisdiction": "ng"}, None),
+        ("get", "/series/{series_id}", f"/series/{GAZETTE}", {}, None),
         ("get", "/sources/{source_id}/treatment-findings", f"/sources/{WORK}/treatment-findings", {}, None),
         ("get", "/sources/{source_id}/propositions", f"/sources/{WORK}/propositions", {}, None),
         ("get", "/propositions/{proposition_id}", f"/propositions/{PROPOSITION}", {"forum": "ng-sc"}, None),
@@ -171,7 +175,17 @@ def a_proposition(engine, version, nodes):
 def test_every_route_answers_as_the_document_says_and_a_304_where_it_declares_one(contract, pg_engine):
     client, accounts, person, organisation, version, nodes = contract
     a_proposition(pg_engine, version, nodes)
+    # A made-up series the record was published in, so the series routes and the record's publications answer.
+    facts = {
+        "number": "12",
+        "volume": "106",
+        "date": "2031-03-04",
+        "pages": "3-4",
+        "url": "https://example.org/12",
+    }
+    series_run(Store(pg_engine), export(appearance(1, WORK, facts=facts)))
     headers = bearer(new_key(accounts, person, organisation)["secret"])
+    assert client.get(f"/api/v1/sources/{WORK}", headers=headers).json()["publications"]
     feed = client.get("/api/v1/changes", params={"jurisdiction": "ng"}, headers=headers).json()
     assert feed["events"], "the recorded legal effects are changes"
     routes = calls(version, nodes, feed["events"][-1]["event_id"])

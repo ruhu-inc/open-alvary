@@ -283,7 +283,8 @@ JOBS = Login(
     {
         "base": _reading(CATALOGUE_TABLES),
         "changes": {**LOG_WRITES, **INDEX_WRITES},
-        "corpus": _reading(RECORDED_FACTS),
+        # The sweep records a change by the series its record was published in (migration 0087): it reads them.
+        "corpus": _reading((*RECORDED_FACTS, *SERIES)),
         "accounts": {
             "access_request": READ,
             "actor": READ,

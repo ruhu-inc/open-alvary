@@ -551,6 +551,8 @@ def test_recording_can_be_turned_off_and_on_again_without_losing_anything(world,
 def test_the_revision_goes_back_only_before_a_reference_is_recorded(pg_engine, monkeypatch):
     """M11-T12a."""
     monkeypatch.delenv("PUBLIC_DOMAIN", raising=False)
+    # With recording by series on, migration 0087 is in use after the first write and refuses first.
+    monkeypatch.setenv("CHANGES_COLLECTION_RECORDING", "off")
     monkeypatch.delenv("CHANGES_REFERENCE_EVENTS", raising=False)
     migrate(pg_engine)
     config = Config("alembic.ini")

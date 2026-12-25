@@ -432,7 +432,13 @@ def test_a_restore_fence_stops_a_send_and_leaves_the_claim(due):
     assert provider.calls == []
 
 
-def test_the_digest_revision_goes_back_before_use_and_not_after(due):
+@pytest.fixture
+def no_series_recording(monkeypatch):
+    """With recording by series on, migration 0087 is in use after the first write and refuses the way back first."""
+    monkeypatch.setenv("CHANGES_COLLECTION_RECORDING", "off")
+
+
+def test_the_digest_revision_goes_back_before_use_and_not_after(no_series_recording, due):
     (store, accounts, watches), owner, organisation, watch, later = due
     config = Config("alembic.ini")
     with accounts.engine.begin() as conn:
