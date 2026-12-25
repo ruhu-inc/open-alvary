@@ -3919,6 +3919,7 @@ async function citationsView(actId) {
         el("p", { class: "muted", text: "The provisions and judgments each paragraph of this judgment cites. Proposals are read from its published text with the catalogue's citation resolver (python -m operations.citations propose --work …); import the file, check each against the paragraph beside it, and confirm or reject it. How the judgment treats a judgment it cites is not recorded here: it is a separate finding on the published citation, proposed by one account and approved by another. Only confirmed and withdrawn citations are exported for publishing." }),
         data.judgment ? null : el("p", { class: "warn", text: "This document is not read as a judgment's paragraphs, so it has no citations to review here." }),
         canImport && data.judgment ? el("p", {}, file, " ", el("button", { class: "primary", text: "Import proposals", on: { click: importProposals } })) : null,
+        el("p", {}, el("a", { href: `#/doc/${id}/propositions`, text: "What it decided: its propositions and their authority in a court" })),
         el("p", {}, el("a", { href: `#/doc/${id}/findings`, text: "Findings: how this judgment treats the judgments it cites" })),
         el("p", {}, el("a", { href: `/api/documents/${id}/citations/export`, text: `Export the ${exported} confirmed or withdrawn citation${exported === 1 ? "" : "s"} (JSON, for operations.citations publish)` }))),
       ...data.citations.map(card),
@@ -4027,7 +4028,7 @@ async function findingsView(actId) {
     const assessed = el("input", { type: "date", value: new Date().toISOString().slice(0, 10), required: true });
     const reasons = el("textarea", { rows: 2, required: true });
     const law = el("div", {},
-      field("Proposition of the cited judgment (its ID)", proposition, "The reviewed proposition this passage is about. A finding is about one proposition, not the whole case."),
+      field("Proposition of the cited judgment (its ID)", proposition, "The reviewed proposition this passage is about, from the cited judgment's What it decided page. A finding is about one proposition, not the whole case."),
       field("Proposition revision", propositionRevision),
       field("Treatment", treatment, "An overruling is recorded only from the majority opinion."),
       field("Direction", direction));
@@ -4093,6 +4094,223 @@ async function findingsView(actId) {
       data.citations.length ? null : el("div", { class: "card" }, el("p", { text: "This judgment has no confirmed citation of another judgment yet." }),
         el("p", {}, el("a", { href: `#/doc/${id}/citations`, text: "Confirm its citations first" }))),
       orphans.length ? el("section", {}, el("h3", { text: "Findings on citations no longer confirmed" }), ...orphans.map(card)) : null),
+    original.panel));
+}
+
+// --- what a judgment decided, and where it has authority (EDT-06) -----------------------------------
+
+const DECISION_STATUS = { proposed: ["medium", "proposed"], approved: ["ok", "approved"], rejected: ["warn", "rejected"], withdrawn: ["warn", "withdrawn"] };
+const PROPOSITION_ROLES = [["holding", "Holding"], ["obiter", "Said in passing (obiter)"], ["other", "Other"]];
+const ASSESSMENT_OUTCOMES = [["binding", "Binding"], ["persuasive", "Persuasive"], ["not_binding", "Not binding"], ["unresolved", "Unresolved"]];
+
+async function propositionsView(actId) {
+  const id = encodeURIComponent(actId);
+  const turn = ++app.turn, address = location.hash;
+  const [listing, cites, doc] = await Promise.all([api(`/api/documents/${id}/propositions`), api(`/api/documents/${id}/citations`), viewData(`/api/documents/${id}`)]);
+  if (turn !== app.turn) return;
+  if (!listing.ok) return main(el("p", { role: "alert", text: message(listing) }));
+  const data = listing.data;
+  app.names = { ...(app.names || {}), ...data.names };
+  setCrumbs(el("a", { href: "#/", text: "Documents" }), el("a", { href: `#/doc/${id}`, text: doc.data.act.title }), "What it decided");
+  const original = sourcePanel(actId, doc.data.pages.map((p) => p.page), doc.data.source || {}, 1);
+  const paragraphs = cites.ok ? cites.data.paragraphs : [];
+  const paragraphOf = Object.fromEntries(paragraphs.map((p) => [p.locator, p]));
+  const roles = (app.me && app.me.roles) || [], agent = Boolean(app.me && app.me.agent);
+  const canPropose = roles.includes("reviewer") && !agent, canApprove = roles.includes("approver") && !agent;
+  const mine = (email) => Boolean(app.me && app.me.email && email && app.me.email.toLowerCase() === email.toLowerCase());
+  const redraw = () => { if (location.hash === address) propositionsView(actId); };
+
+  // The steps after a proposal, the same for a proposition and an assessment.
+  const steps = (kind, item, held) => {
+    const key = `${kind}_id`;
+    const problem = el("p", { class: "warn", role: "alert", hidden: true });
+    const fail = (text) => { problem.textContent = text; problem.hidden = false; };
+    const qualification = el("input", { type: "text", autocomplete: "off" });
+    const note = el("textarea", { rows: 2 });
+    const send = async (status, done) => {
+      problem.hidden = true;
+      if (status === "approved" && !qualification.value.trim()) { qualification.focus(); return fail("State your legal qualification for this jurisdiction."); }
+      if (status === "withdrawn" && !note.value.trim()) { note.focus(); return fail("Say why, for the record."); }
+      if (status === "rejected" && !confirm(`Reject this proposal? It stays in the record and is never exported.`)) return;
+      if (status === "withdrawn" && !confirm(`Withdraw this ${kind}? Once staged, it is no longer told to readers.`)) return;
+      const body = { [key]: item[key], expected_revision: item.revision, status, approver_qualification: qualification.value, comment: note.value };
+      const result = await api(`/api/documents/${id}/${kind}s`, { method: "POST", body });
+      if (!result.ok) return fail(message(result));
+      toast(done);
+      redraw();
+    };
+    const own = mine(held.proposed_by), out = [];
+    if (item.status === "proposed" && canApprove && !own) out.push(
+      field("Your legal qualification for this jurisdiction", qualification, "Recorded with the approval."),
+      field("Note for the record (optional)", note),
+      el("p", { class: "editor-actions" },
+        el("button", { class: "primary", text: `Approve this ${kind}`, on: { click: () => send("approved", "Approved and recorded in your name") } }), " ",
+        el("button", { class: "danger", text: "Reject", on: { click: () => send("rejected", "Rejected") } })));
+    if (item.status === "proposed" && own) out.push(el("p", { class: "muted", text: `You proposed this ${kind}. Another account approves or rejects it.` }));
+    if (item.status === "proposed" && !own && !canApprove) out.push(el("p", { class: "muted", text: "Approving needs the approver role." }));
+    if (item.status === "approved" && canApprove) out.push(
+      el("details", { class: "finding-more" }, el("summary", { text: `Withdraw this ${kind}` }),
+        el("p", { class: "muted", text: `An approved ${kind} is never edited. Withdraw it, and propose a corrected one.` }),
+        field("Why", note),
+        el("p", { class: "editor-actions" }, el("button", { class: "danger small", text: `Withdraw the ${kind}`, on: { click: () => send("withdrawn", "Withdrawn") } }))));
+    const approval = held.approval;
+    return [
+      el("p", { class: "muted", text: `Proposed by ${operatorName(held.proposed_by)}${approval ? `. Approved by ${operatorName(approval.approved_by)} (${approval.approver_qualification}), ${ago(approval.approved_at)}` : ""}.` }),
+      ...out, problem, historyList(item)];
+  };
+  const head = (item) => {
+    const [tone, label] = DECISION_STATUS[item.status];
+    return el("div", { class: "editor-head" }, pill(tone, label),
+      el("span", { class: "muted", text: `revision ${item.revision} by ${operatorName(item.author)}, ${ago(item.at)}${item.comment ? ` — ${item.comment}` : ""}` }));
+  };
+
+  // Registers, read once each: the judgment's own comes with the page.
+  const registers = { [data.jurisdiction]: data.register };
+  const registerOf = async (code) => {
+    if (!registers[code]) {
+      const got = await api(`/api/court-registers/${encodeURIComponent(code)}`);
+      registers[code] = got.ok ? got.data.register : { courts: [], matters: [], entries: [] };
+    }
+    return registers[code];
+  };
+
+  const assessmentCard = (item) => {
+    const a = item.assessment;
+    const until = a.valid_until ? ` until ${a.valid_until}` : "";
+    return el("div", { class: `card editor-card status-${item.status}` }, head(item),
+      el("p", {}, el("strong", { text: `${labelOf(ASSESSMENT_OUTCOMES, a.outcome)} in ${a.forum} (${a.forum_jurisdiction})${a.matter ? `, ${a.matter} matters` : ""}` })),
+      el("p", { class: "muted", text: `From ${a.valid_from}${until}. Rests on the register's: ${Object.keys(a.rests_on).join(", ")}.` }),
+      el("p", { class: "muted", text: `Reasons (not published): ${a.reasons}` }),
+      (a.contrary_considered || []).length ? el("p", { class: "muted", text: `Contrary authority considered: ${a.contrary_considered.join("; ")}` }) : null,
+      ...steps("assessment", item, a));
+  };
+
+  const assessForm = (p) => {
+    const place = el("input", { type: "text", value: data.jurisdiction, autocomplete: "off" });
+    const forum = el("select", { required: true }), matter = el("select", {}), rests = el("div", {});
+    const outcome = choice(p.proposition.role === "holding" ? ASSESSMENT_OUTCOMES : ASSESSMENT_OUTCOMES.slice(1), p.proposition.role === "holding" ? "binding" : "persuasive");
+    const from = el("input", { type: "date", required: true, value: p.proposition.decided_on });
+    const until = el("input", { type: "date" });
+    const reasons = el("textarea", { rows: 2, required: true }), contrary = el("textarea", { rows: 2 });
+    const none = el("p", { class: "warn", hidden: true, text: "No court register is written for this jurisdiction, so nothing can be assessed there yet." });
+    const fill = async () => {
+      const book = await registerOf(place.value.trim().toLowerCase());
+      forum.replaceChildren(...book.courts.map((c) => el("option", { value: c.id, text: `${c.name} (${c.id})` })));
+      matter.replaceChildren(el("option", { value: "", text: "Any matter" }), ...book.matters.map((m) => el("option", { value: m.id, text: m.name })));
+      rests.replaceChildren(...book.entries.map((e) => el("label", { class: "check" },
+        el("input", { type: "checkbox", value: e.id, disabled: !e.reviewed }), ` ${e.label}${e.reviewed ? "" : " (not reviewed: nothing rests on it)"}`)));
+      none.hidden = book.courts.length > 0;
+    };
+    place.addEventListener("change", fill);
+    const problem = el("p", { class: "warn", role: "alert", hidden: true });
+    const submit = el("button", { class: "primary", type: "submit", text: "Propose this assessment" });
+    const form = el("form", { on: { submit: async (event) => {
+      event.preventDefault();
+      problem.hidden = true;
+      const chosen = [...rests.querySelectorAll("input:checked")].map((box) => box.value);
+      if (!chosen.length) { problem.textContent = "Tick the register entries the assessment rests on."; problem.hidden = false; return; }
+      const assessment = { proposition: p.proposition_id, forum: forum.value, forum_jurisdiction: place.value.trim().toLowerCase(), matter: optional(matter.value),
+        valid_from: from.value, valid_until: optional(until.value), outcome: outcome.value, reasons: reasons.value,
+        contrary_considered: contrary.value.split("\n").map((line) => line.trim()).filter(Boolean), rests_on: chosen };
+      submit.disabled = true;
+      const result = await api(`/api/documents/${id}/assessments/proposals`, { method: "POST", body: { assessment } });
+      submit.disabled = false;
+      if (!result.ok) { problem.textContent = message(result); problem.hidden = false; return; }
+      toast("Proposed. Another account approves it.");
+      redraw();
+    } } },
+      field("Jurisdiction of the court", place, "A place code, such as ng. Change it for a court of another jurisdiction."),
+      none,
+      field("Court", forum),
+      field("Matter", matter, "Leave at any matter unless the answer is for one matter only."),
+      field("Authority of this proposition there", outcome, "Only a holding can be binding. A binding court does not by itself make this passage binding: say what this passage is."),
+      field("From", from), field("Until (optional)", until),
+      el("fieldset", {}, el("legend", { text: "Rests on these entries of the court register" }), rests,
+        el("p", { class: "muted", text: "They are recorded as they are now. When one changes, this assessment stops answering until it is assessed again." })),
+      field("Reasons", reasons, "Kept in the record. Not published."),
+      field("Contrary authority considered (one per line, optional)", contrary),
+      problem,
+      el("p", { class: "editor-actions" }, submit));
+    return el("details", { class: "finding-more", on: { toggle: (event) => { if (event.target.open && !forum.options.length) fill(); } } },
+      el("summary", { text: "Assess its authority in a court" }), form);
+  };
+
+  const byProposition = {};
+  for (const item of data.assessments) (byProposition[item.assessment.proposition] ||= []).push(item);
+  const propositionCard = (item) => {
+    const p = item.proposition, paragraph = paragraphOf[p.locator] || {};
+    const assessed = byProposition[item.proposition_id] || [];
+    return el("div", { class: `card editor-card status-${item.status}` }, head(item),
+      el("p", {}, el("strong", { text: `${labelOf(PROPOSITION_ROLES, p.role)} · ${labelOf(FINDING_OPINIONS, p.opinion)} opinion, paragraph ${paragraph.label || p.locator}` })),
+      el("p", { text: `Issue: ${p.issue}` }),
+      el("blockquote", { class: "muted", text: p.quote }),
+      paragraph.page ? el("p", {}, el("button", { class: "small", text: `Show the page of ${paragraph.label || p.locator}`, on: { click: () => original.show(paragraph.page) } })) : null,
+      el("p", { class: "muted", text: `Reviewers' statement (not published): ${p.statement}` }),
+      el("p", { class: "muted", text: `Decided by ${p.court} on ${p.decided_on}.` }),
+      item.status === "approved" ? el("p", { class: "muted" }, "ID, for a finding on a citation of this judgment: ", el("code", { text: item.proposition_id })) : null,
+      ...steps("proposition", item, p),
+      assessed.length ? el("h4", { text: "Its authority in a court" }) : null,
+      ...assessed.map(assessmentCard),
+      item.status === "approved" && canPropose ? assessForm(item) : null);
+  };
+
+  const proposeForm = () => {
+    const courts = data.register.courts;
+    const court = courts.length ? el("select", { required: true }, courts.map((c) => el("option", { value: c.id, text: `${c.name} (${c.id})` })))
+      : el("input", { type: "text", required: true, autocomplete: "off" });
+    const decided = el("input", { type: "date", required: true });
+    const opinion = choice(FINDING_OPINIONS.filter(([v]) => v !== "order"), "majority");
+    const shared = el("input", { type: "checkbox" });
+    const sharedRow = el("label", { class: "check", hidden: true }, shared, " The opinions that make the result share this reasoning (verified)");
+    const locator = el("select", {}, paragraphs.map((p) => el("option", { value: p.locator, text: `${p.label || p.locator}${p.opinion ? ` (${p.opinion})` : ""}` })));
+    const quote = el("textarea", { rows: 3, required: true });
+    const role = choice(PROPOSITION_ROLES, "holding");
+    const issue = el("input", { type: "text", required: true });
+    const statement = el("textarea", { rows: 2, required: true });
+    const language = el("input", { type: "text", value: "en", required: true });
+    opinion.addEventListener("change", () => { sharedRow.hidden = opinion.value !== "plurality"; });
+    const problem = el("p", { class: "warn", role: "alert", hidden: true });
+    const submit = el("button", { class: "primary", type: "submit", text: "Propose this proposition" });
+    const form = el("form", { on: { submit: async (event) => {
+      event.preventDefault();
+      problem.hidden = true;
+      const proposition = { court: court.value.trim(), decided_on: decided.value, opinion: opinion.value, shared_rationale_verified: opinion.value === "plurality" && shared.checked,
+        locator: locator.value, quote: quote.value, language: language.value.trim(), role: role.value, issue: issue.value, statement: statement.value };
+      submit.disabled = true;
+      const result = await api(`/api/documents/${id}/propositions/proposals`, { method: "POST", body: { proposition } });
+      submit.disabled = false;
+      if (!result.ok) { problem.textContent = message(result); problem.hidden = false; return; }
+      toast("Proposed. Another account approves it.");
+      redraw();
+    } } },
+      field("Paragraph", locator),
+      field("The passage, in the paragraph's own words", quote, "Copy it from the judgment. It is checked against the paragraph. Only these words are published."),
+      field("Opinion the passage is in", opinion), sharedRow,
+      field("What the passage is", role, "A holding is recorded only from the majority, or from a plurality whose shared reasoning is verified."),
+      field("Issue", issue, "A short name for the point decided."),
+      field("Your statement of what it decides", statement, "For reviewers. Kept in the record, not published."),
+      field("Court that decided it", court, courts.length ? "From the court register." : `No register is written for ${data.jurisdiction}: type the court's ID.`),
+      field("Decided on", decided),
+      field("Language of the passage", language),
+      problem,
+      el("p", { class: "editor-actions" }, submit));
+    return el("details", { class: "card finding-more" }, el("summary", { text: "Propose a proposition" }), form);
+  };
+
+  const order = Object.fromEntries(paragraphs.map((p, n) => [p.locator, n]));
+  const listed = [...data.propositions].sort((a, b) => (order[a.proposition.locator] ?? 1e9) - (order[b.proposition.locator] ?? 1e9));
+  const exportable = [...data.propositions, ...data.assessments].filter((item) => ["approved", "withdrawn"].includes(item.status)).length;
+  main(el("div", { class: "details-layout" },
+    el("div", {},
+      el("div", { class: "card" },
+        el("h2", { text: "What it decided" }),
+        el("p", { class: "muted", text: "A proposition is one passage, in the judgment's own words, where one opinion decides one issue. A reviewer proposes it; another account, with a legal qualification, approves it. Whether it has authority in a court is assessed apart, for one court at a time. Only the judgment's words are published: your statement and reasons stay in the record." }),
+        canPropose ? null : el("p", { class: "muted", text: agent ? "Agent accounts do not record propositions." : "Proposing needs the reviewer role." }),
+        el("p", {}, el("a", { href: `/api/documents/${id}/propositions/export`, text: `Export the ${exportable} approved or withdrawn item${exportable === 1 ? "" : "s"} (JSON, for operations.precedent stage)` })),
+        el("p", {}, el("a", { href: `#/doc/${id}/findings`, text: "Findings: how this judgment treats the judgments it cites" }))),
+      ...listed.map(propositionCard),
+      listed.length ? null : el("p", { class: "muted", text: "No proposition is recorded for this judgment yet." }),
+      canPropose ? proposeForm() : null),
     original.panel));
 }
 
@@ -5509,6 +5727,7 @@ async function route() {
     if (parts[0] === "doc" && parts[2] === "instructions") return await instructionsView(parts[1]);
     if (parts[0] === "doc" && parts[2] === "citations") return await citationsView(parts[1]);
     if (parts[0] === "doc" && parts[2] === "findings") return await findingsView(parts[1]);
+    if (parts[0] === "doc" && parts[2] === "propositions") return await propositionsView(parts[1]);
     if (parts[0] === "claim") return await claimView();
     if (parts[0] === "queue") return await queueView();
     if (parts[0] === "doc" && parts[1]) return await actView(parts[1]);

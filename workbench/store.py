@@ -400,6 +400,42 @@ finding_revision = Table(
     UniqueConstraint("finding_id", "revision"),
 )
 
+# What a judgment decided and where it has authority (EDT-06, workbench.precedent). A proposition is one
+# passage of one opinion on one issue; an assessment is whether an approved proposition carries
+# authority in one court, on one matter, from one day. One account proposes and another approves; each
+# step is a revision, and neither is ever updated in place.
+proposition_revision = Table(
+    "proposition_revision",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("proposition_id", String(60), nullable=False),  # prp_<uuid4>: its id when staged
+    Column("work", String(160), nullable=False),  # the judgment
+    Column("act_id", String(140), nullable=False),  # the document (language version) it was saved on
+    Column("revision", Integer, nullable=False),
+    Column("proposition", JSON, nullable=False),
+    Column("status", String(20), nullable=False),  # proposed | approved | rejected | withdrawn
+    Column("comment", Text, nullable=False, default=""),
+    Column("author", String(320), nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    UniqueConstraint("proposition_id", "revision"),
+)
+
+assessment_revision = Table(
+    "assessment_revision",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("assessment_id", String(60), nullable=False),  # fas_<uuid4>: its id when staged
+    Column("work", String(160), nullable=False),  # the judgment its proposition is of
+    Column("act_id", String(140), nullable=False),
+    Column("revision", Integer, nullable=False),
+    Column("assessment", JSON, nullable=False),
+    Column("status", String(20), nullable=False),  # proposed | approved | rejected | withdrawn
+    Column("comment", Text, nullable=False, default=""),
+    Column("author", String(320), nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    UniqueConstraint("assessment_id", "revision"),
+)
+
 review_denial = Table(
     "review_denial",
     metadata,
@@ -1998,6 +2034,34 @@ class Store:
 
     def citation_revisions(self, work: str | None = None) -> list[dict]:
         return self._revisions(citation_revision, work)
+
+    def proposition_revisions(self, work: str | None = None) -> list[dict]:
+        return self._revisions(proposition_revision, work)
+
+    def save_proposition(self, proposition_id: str, expected: int, author: str, **values) -> int:
+        return self._save_revision(
+            proposition_revision,
+            "proposition_id",
+            proposition_id,
+            expected,
+            author,
+            "proposition_saved",
+            **values,
+        )
+
+    def assessment_revisions(self, work: str | None = None) -> list[dict]:
+        return self._revisions(assessment_revision, work)
+
+    def save_assessment(self, assessment_id: str, expected: int, author: str, **values) -> int:
+        return self._save_revision(
+            assessment_revision,
+            "assessment_id",
+            assessment_id,
+            expected,
+            author,
+            "assessment_saved",
+            **values,
+        )
 
     def finding_revisions(self, work: str | None = None) -> list[dict]:
         return self._revisions(finding_revision, work)

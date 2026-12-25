@@ -17,7 +17,9 @@ conclusion that rested on it becomes unassessed, and comes back only by a fresh 
 One account proposes and another approves; a revision is written once. No public surface reads this yet.
 """
 
+import argparse
 import json
+import sys
 from collections.abc import Callable
 from datetime import date
 from typing import Literal
@@ -319,3 +321,27 @@ def answer(
                     "contrary_considered": list(a["contrary_considered"]),
                 }  # fmt: skip
     return {"decided": decided, "court_relation": relation, "applies_here": applies}
+
+
+def main(argv=None) -> int:
+    """``python -m operations.precedent stage FILE``: record a precedent file, as the workbench exports
+    it for one judgment (workbench.precedent). All of it or none."""
+    parser = argparse.ArgumentParser(description=main.__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    staging = commands.add_parser("stage")
+    staging.add_argument("file")
+    args = parser.parse_args(argv)
+    from api.store import engine_for
+
+    try:
+        with open(args.file, encoding="utf-8") as handle:
+            report = stage(engine_for(), PrecedentFile.model_validate_json(handle.read()))
+    except Refused as error:
+        print(f"Refused: {error}", file=sys.stderr)
+        return 1
+    print(json.dumps(report, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

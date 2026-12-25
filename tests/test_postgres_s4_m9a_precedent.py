@@ -401,3 +401,69 @@ def test_a_plan_without_the_judgments_country_is_refused_both_routes(store, xlan
         assert answer.status_code == 403 and "jurisdiction_not_included" in answer.text, (path, answer.text)
     plan["reach"] = Reach.of({"jurisdictions": ["ng"]}, refuse)
     assert served.get(f"/propositions/{pid(1)}").status_code == 200
+
+
+def test_what_the_workbench_approves_is_what_is_staged_and_served(store, tmp_path, monkeypatch):
+    """From the workbench to the reader: two accounts record a proposition and its assessment in a court,
+    the export is staged by the command's own reader, and the routes tell it; withdrawn, it is not told."""
+    import json
+
+    import test_workbench_precedent as wb
+    from fastapi.testclient import TestClient
+    from test_workbench_citations import signed_in, world
+
+    from api.v1 import create_v1_app
+
+    case_law(store)
+    fixture = world.__wrapped__(tmp_path, monkeypatch)
+    books = tmp_path / "courts"
+    books.mkdir()
+    (books / "ng.json").write_text(json.dumps(register(jurisdiction="ng")))
+    monkeypatch.setattr(courts, "COURTS", books)
+    v1 = TestClient(create_v1_app(store, tmp_path, lambda: []))
+    reviewer, approver = (
+        signed_in(fixture, "reviewer@example.org"),
+        signed_in(fixture, "approver@example.org"),
+    )
+    made = wb.propose(reviewer, court="apex")
+    assert made.status_code == 200, made.text
+    pid_ = made.json()["proposition_id"]
+    assert (
+        wb.decide(approver, "proposition", pid_, "approved", 1, approver_qualification=ADVOCATE).status_code
+        == 200
+    )
+    made = wb.assess(reviewer, pid_, forum_jurisdiction="ng")
+    assert made.status_code == 200, made.text
+    aid_ = made.json()["assessment_id"]
+    assert (
+        wb.decide(approver, "assessment", aid_, "approved", 1, approver_qualification=ADVOCATE).status_code
+        == 200
+    )
+
+    def staged():
+        return stage(
+            store.engine, PrecedentFile.model_validate(reviewer.get(f"{wb.URL}/propositions/export").json())
+        )
+
+    assert staged() == {"propositions_added": 1, "assessments_added": 1, "unchanged": 0}
+    assert staged()["unchanged"] == 2  # the same export again changes nothing
+    [listed] = v1.get(f"/sources/{CITING}/propositions").json()["items"]
+    assert (listed["proposition_id"], listed["state"], listed["role"]) == (pid_, "reviewed", "holding")
+    told = v1.get(f"/propositions/{pid_}", params={"forum": "high"}).json()
+    assert told["court_relation"]["state"] == "binding" and told["applies_here"] == {
+        "state": "binding",
+        "revision": 1,
+    }
+    advocate = signed_in(fixture, "advocate@example.org")
+    assert (
+        wb.decide(advocate, "assessment", aid_, "withdrawn", 2, comment="Assessed again.").status_code == 200
+    )
+    assert staged() == {"propositions_added": 0, "assessments_added": 1, "unchanged": 2}
+    assert v1.get(f"/propositions/{pid_}", params={"forum": "high"}).json()["applies_here"] == {
+        "state": "unassessed"
+    }
+    assert (
+        wb.decide(advocate, "proposition", pid_, "withdrawn", 2, comment="Wrong passage.").status_code == 200
+    )
+    staged()
+    assert v1.get(f"/sources/{CITING}/propositions").json()["items"] == []

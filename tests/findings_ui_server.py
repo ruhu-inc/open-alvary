@@ -1,5 +1,5 @@
 """Only a disposable developer exercise: a judgment with two confirmed citations, to try the findings
-screen by hand. Sign in at /auth/dev as reviewer@, approver@ or advocate@example.org."""
+and "What it decided" screens by hand (court register: the invented xx). Sign in at /auth/dev as reviewer@, approver@ or advocate@example.org."""
 
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -27,5 +27,15 @@ if __name__ == "__main__":
             proposed = citations.propose(conn, CITING)
         cited(fixture, proposed)
         assert signed_in(fixture, "reviewer@example.org").get(f"/api/documents/{CITING}/findings").is_success
+        import json
+
+        from test_courts import register
+
+        from api import courts
+
+        books = Path(tmp) / "courts"
+        books.mkdir()
+        (books / "xx.json").write_text(json.dumps(register()))
+        patch.setattr(courts, "COURTS", books)
         store, library = fixture
         uvicorn.run(create_app(store, library, None, dev_login=True), host="127.0.0.1", port=49793)

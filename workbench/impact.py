@@ -38,6 +38,7 @@ from workbench import content
 from workbench.review import Review
 from workbench.store import (
     approval,
+    assessment_revision,
     audit,
     citation_revision,
     component_detail_revision,
@@ -47,6 +48,7 @@ from workbench.store import (
     instruction_revision,
     legal_event_revision,
     page_revision,
+    proposition_revision,
     publication_status,
     review_audit,
     structure_command,
@@ -164,6 +166,8 @@ KEY_COLUMNS = {
     "instruction_revision": (instruction_revision, ("work", "act_id", "target_work")),
     "citation_revision": (citation_revision, ("work", "act_id")),
     "finding_revision": (finding_revision, ("work", "act_id")),
+    "proposition_revision": (proposition_revision, ("work", "act_id")),
+    "assessment_revision": (assessment_revision, ("work", "act_id")),
     "audit_event": (audit, ("act_id",)),
     "work_claim": (work_claim, ("work_id",)),
     "work_release": (work_release, ("work_id",)),

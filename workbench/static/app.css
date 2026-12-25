@@ -496,6 +496,10 @@ table.changes td:nth-child(4), table.changes td:nth-child(6), table.changes td:n
 .finding-more[open] > summary { margin-bottom: 12px; }
 .editor-card .finding-more { margin: 8px 0; }
 .editor-card .finding-more > summary { font-weight: 400; color: var(--muted); font-size: 13px; }
+label.check { display: block; margin: 4px 0; font-size: 14px; }
+.finding-more fieldset { border: 1px solid var(--line); border-radius: 6px; margin: 12px 0; padding: 8px 12px; }
+.finding-more legend { font-size: 13px; font-weight: 600; padding: 0 4px; }
+.editor-card .editor-card { margin-top: 8px; }
 @media (max-width: 900px) { .editor-grid.wide { grid-template-columns: 1fr; } }
 .publication-line { margin: .6rem 0; }
 table.publishing { width: 100%; border-collapse: collapse; }
