@@ -492,6 +492,10 @@ table.changes td:nth-child(4), table.changes td:nth-child(6), table.changes td:n
 .batch-target input { flex: 1 1 4.5rem; }
 @media (max-width: 900px) { .batch-row { grid-template-columns: 1fr 1fr; } .batch-head { display: none; } }
 .editor-history summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+.finding-more > summary { cursor: pointer; font-weight: 600; }
+.finding-more[open] > summary { margin-bottom: 12px; }
+.editor-card .finding-more { margin: 8px 0; }
+.editor-card .finding-more > summary { font-weight: 400; color: var(--muted); font-size: 13px; }
 @media (max-width: 900px) { .editor-grid.wide { grid-template-columns: 1fr; } }
 .publication-line { margin: .6rem 0; }
 table.publishing { width: 100%; border-collapse: collapse; }

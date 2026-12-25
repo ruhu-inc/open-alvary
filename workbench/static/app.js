@@ -3919,9 +3919,180 @@ async function citationsView(actId) {
         el("p", { class: "muted", text: "The provisions and judgments each paragraph of this judgment cites. Proposals are read from its published text with the catalogue's citation resolver (python -m operations.citations propose --work …); import the file, check each against the paragraph beside it, and confirm or reject it. How the judgment treats a judgment it cites is not recorded here: it is a separate finding on the published citation, proposed by one account and approved by another. Only confirmed and withdrawn citations are exported for publishing." }),
         data.judgment ? null : el("p", { class: "warn", text: "This document is not read as a judgment's paragraphs, so it has no citations to review here." }),
         canImport && data.judgment ? el("p", {}, file, " ", el("button", { class: "primary", text: "Import proposals", on: { click: importProposals } })) : null,
+        el("p", {}, el("a", { href: `#/doc/${id}/findings`, text: "Findings: how this judgment treats the judgments it cites" })),
         el("p", {}, el("a", { href: `/api/documents/${id}/citations/export`, text: `Export the ${exported} confirmed or withdrawn citation${exported === 1 ? "" : "s"} (JSON, for operations.citations publish)` }))),
       ...data.citations.map(card),
       data.citations.length ? null : el("p", { class: "muted", text: "No citations recorded for this judgment yet." })),
+    original.panel));
+}
+
+// --- scoped findings on a judgment's confirmed citations (EDT-07) -----------------------------------
+
+const FINDING_STATUS = { proposed: ["medium", "proposed"], approved: ["ok", "approved"], rejected: ["warn", "rejected"], contested: ["medium", "contested"], withdrawn: ["warn", "withdrawn"] };
+const FINDING_OPINIONS = [["majority", "Majority"], ["concurrence", "Concurrence"], ["dissent", "Dissent"], ["plurality", "Plurality"], ["order", "Order"], ["unknown", "Not known"]];
+const FINDING_TREATMENTS = [["follows", "Follows"], ["applies", "Applies"], ["distinguishes", "Distinguishes"], ["doubts", "Doubts"], ["overrules", "Overrules"]];
+const FINDING_DIRECTIONS = [["positive", "Positive"], ["negative", "Negative"], ["neutral", "Neutral"]];
+const FINDING_OUTCOMES = [["affirmed", "Affirmed"], ["reversed", "Reversed"], ["varied", "Varied"], ["remitted", "Remitted"], ["dismissed", "Dismissed"]];
+const labelOf = (pairs, value) => (pairs.find(([v]) => v === value) || [value, value])[1];
+const choice = (pairs, value) => el("select", {}, pairs.map(([v, text]) => el("option", { value: v, text, selected: v === value })));
+
+// What a finding says, in one sentence.
+function findingSentence(f, paragraph) {
+  const where = `${labelOf(FINDING_OPINIONS, f.opinion)} opinion, paragraph ${(paragraph && paragraph.label) || f.locator}`;
+  const limit = [f.forum ? `in ${f.forum}` : "", f.matter ? `for ${f.matter} matters` : ""].filter(Boolean).join(", ");
+  const what = f.family === "procedure"
+    ? `the order was ${f.outcome} (${f.order_scope})`
+    : `${labelOf(FINDING_TREATMENTS, f.treatment).toLowerCase()} proposition ${f.proposition} (revision ${f.proposition_revision}). Direction: ${f.direction}`;
+  return `${where}: ${what}. Issue: ${f.issue}${limit ? `. Limited to: ${limit}` : ""}.`;
+}
+
+async function findingsView(actId) {
+  const id = encodeURIComponent(actId);
+  const turn = ++app.turn, address = location.hash;
+  const [listing, cites, doc] = await Promise.all([api(`/api/documents/${id}/findings`), api(`/api/documents/${id}/citations`), viewData(`/api/documents/${id}`)]);
+  if (turn !== app.turn) return;
+  if (!listing.ok) return main(el("p", { role: "alert", text: message(listing) }));
+  const data = listing.data;
+  app.names = { ...(app.names || {}), ...data.names };
+  setCrumbs(el("a", { href: "#/", text: "Documents" }), el("a", { href: `#/doc/${id}`, text: doc.data.act.title }), el("a", { href: `#/doc/${id}/citations`, text: "Citations" }), "Findings");
+  const original = sourcePanel(actId, doc.data.pages.map((p) => p.page), doc.data.source || {}, 1);
+  const paragraphs = cites.ok ? cites.data.paragraphs : [];
+  const paragraphOf = Object.fromEntries(paragraphs.map((p) => [p.locator, p]));
+  const roles = (app.me && app.me.roles) || [], agent = Boolean(app.me && app.me.agent);
+  const canPropose = roles.includes("reviewer") && !agent, canApprove = roles.includes("approver") && !agent;
+  const mine = (email) => Boolean(app.me && app.me.email && email && app.me.email.toLowerCase() === email.toLowerCase());
+  const redraw = () => { if (location.hash === address) findingsView(actId); };
+
+  const card = (item) => {
+    const f = item.finding, [tone, label] = FINDING_STATUS[item.status];
+    const paragraph = paragraphOf[f.locator] || {};
+    const problem = el("p", { class: "warn", role: "alert", hidden: true });
+    const fail = (text) => { problem.textContent = text; problem.hidden = false; };
+    const qualification = el("input", { type: "text", autocomplete: "off" });
+    const note = el("textarea", { rows: 2 });
+    const send = async (status, done) => {
+      problem.hidden = true;
+      if (status === "approved" && !qualification.value.trim()) { qualification.focus(); return fail("State your legal qualification for this jurisdiction."); }
+      if ((status === "contested" || status === "withdrawn") && !note.value.trim()) { note.focus(); return fail("Say why, for the record."); }
+      if (status === "rejected" && !confirm("Reject this proposal? It stays in the record and is never exported.")) return;
+      if (status === "withdrawn" && !confirm("Withdraw this finding? Once staged, it is no longer served.")) return;
+      const body = { finding_id: item.finding_id, expected_revision: item.revision, status, approver_qualification: qualification.value, comment: note.value };
+      const result = await api(`/api/documents/${id}/findings`, { method: "POST", body });
+      if (!result.ok) return fail(message(result));
+      toast(done);
+      redraw();
+    };
+    const own = mine(f.proposed_by);
+    const actions = [];
+    if (item.status === "proposed" && canApprove && !own) actions.push(
+      field("Your legal qualification for this jurisdiction", qualification, "Recorded with the approval, for example: Barrister and Solicitor of the Supreme Court of Nigeria."),
+      field("Note for the record (optional)", note),
+      el("p", { class: "editor-actions" },
+        el("button", { class: "primary", text: "Approve this finding", on: { click: () => send("approved", "Approved and recorded in your name") } }), " ",
+        el("button", { class: "danger", text: "Reject", on: { click: () => send("rejected", "Rejected") } })));
+    if (item.status === "proposed" && own) actions.push(el("p", { class: "muted", text: "You proposed this finding. Another account approves or rejects it." }));
+    if (item.status === "proposed" && !own && !canApprove) actions.push(el("p", { class: "muted", text: "Approving a finding needs the approver role." }));
+    if ((item.status === "approved" || item.status === "contested") && canApprove) actions.push(
+      el("details", { class: "finding-more" }, el("summary", { text: item.status === "approved" ? "Contest or withdraw this finding" : "Withdraw this finding" }),
+        el("p", { class: "muted", text: "An approved finding is never edited. Mark it contested when reviewers disagree, or withdraw it. A different conclusion is a new finding." }),
+        field("Why", note),
+        el("p", { class: "editor-actions" },
+          item.status === "approved" ? el("button", { text: "Mark as contested", on: { click: () => send("contested", "Marked as contested: no conclusion is told") } }) : null, " ",
+          el("button", { class: "danger small", text: "Withdraw the finding", on: { click: () => send("withdrawn", "Withdrawn") } }))));
+    return el("div", { class: `card editor-card status-${item.status}` },
+      el("div", { class: "editor-head" }, pill(tone, label),
+        el("span", { class: "muted", text: `revision ${item.revision} by ${operatorName(item.author)}, ${ago(item.at)}${item.comment ? ` — ${item.comment}` : ""}` })),
+      el("p", {}, el("strong", { text: f.family === "procedure" ? "What happened to the order" : "How the law is treated" })),
+      el("p", { text: findingSentence(f, paragraph) }),
+      el("blockquote", { class: "muted", text: f.quote }),
+      paragraph.page ? el("p", {}, el("button", { class: "small", text: `Show the page of ${paragraph.label || f.locator}`, on: { click: () => original.show(paragraph.page) } })) : null,
+      el("p", { class: "muted", text: `Reasons: ${f.reasons}` }),
+      el("p", { class: "muted", text: `Assessed on ${f.assessed_on}. Proposed by ${operatorName(f.proposed_by)}${f.approval ? `. Approved by ${operatorName(f.approval.approved_by)} (${f.approval.approver_qualification}), ${ago(f.approval.approved_at)}` : ""}.` }),
+      item.status === "contested" ? el("p", { class: "muted", text: "Contested: reviewers disagree, so no conclusion is told to readers." }) : null,
+      ...actions, problem, historyList(item));
+  };
+
+  const proposeForm = (c) => {
+    const family = choice([["treatment", "How the law is treated"], ["procedure", "What happened to the order"]], "treatment");
+    const opinion = choice(FINDING_OPINIONS, "majority");
+    const locator = el("select", {}, paragraphs.map((p) => el("option", { value: p.locator, text: `${p.label || p.locator}${p.opinion ? ` (${p.opinion})` : ""}`, selected: p.locator === c.citing_locator })));
+    const quote = el("textarea", { rows: 3, required: true });
+    const proposition = el("input", { type: "text", placeholder: "prp_…", autocomplete: "off" });
+    const propositionRevision = el("input", { type: "number", min: "1", value: "1" });
+    const treatment = choice(FINDING_TREATMENTS, "follows"), direction = choice(FINDING_DIRECTIONS, "positive");
+    const outcome = choice(FINDING_OUTCOMES, "affirmed");
+    const orderScope = el("input", { type: "text", placeholder: "such as the whole order, or the order for costs only" });
+    const issue = el("input", { type: "text", required: true });
+    const forum = el("input", { type: "text" }), forumJurisdiction = el("input", { type: "text" }), matter = el("input", { type: "text" });
+    const assessed = el("input", { type: "date", value: new Date().toISOString().slice(0, 10), required: true });
+    const reasons = el("textarea", { rows: 2, required: true });
+    const law = el("div", {},
+      field("Proposition of the cited judgment (its ID)", proposition, "The reviewed proposition this passage is about. A finding is about one proposition, not the whole case."),
+      field("Proposition revision", propositionRevision),
+      field("Treatment", treatment, "An overruling is recorded only from the majority opinion."),
+      field("Direction", direction));
+    const order = el("div", { hidden: true },
+      field("What the court did to the order", outcome, "This says nothing about the law of the cited judgment."),
+      field("How much of the order", orderScope));
+    family.addEventListener("change", () => { law.hidden = family.value !== "treatment"; order.hidden = family.value === "treatment"; if (family.value === "procedure") opinion.value = "order"; });
+    const problem = el("p", { class: "warn", role: "alert", hidden: true });
+    const submit = el("button", { class: "primary", type: "submit", text: "Propose this finding" });
+    const form = el("form", { on: { submit: async (event) => {
+      event.preventDefault();
+      problem.hidden = true;
+      const isLaw = family.value === "treatment";
+      const finding = { citation: c.citation_id, family: family.value, opinion: opinion.value, locator: locator.value, quote: quote.value, issue: issue.value,
+        assessed_on: assessed.value, reasons: reasons.value, forum: optional(forum.value.trim()), forum_jurisdiction: optional(forumJurisdiction.value.trim()), matter: optional(matter.value.trim()),
+        ...(isLaw ? { proposition: optional(proposition.value.trim()), proposition_revision: Number(propositionRevision.value) || null, treatment: treatment.value, direction: direction.value }
+          : { outcome: outcome.value, order_scope: optional(orderScope.value.trim()) }) };
+      submit.disabled = true;
+      const result = await api(`/api/documents/${id}/findings/proposals`, { method: "POST", body: { finding } });
+      submit.disabled = false;
+      if (!result.ok) { problem.textContent = message(result); problem.hidden = false; return; }
+      toast("Proposed. Another account approves it.");
+      redraw();
+    } } },
+      field("Kind of finding", family),
+      field("Opinion the passage is in", opinion),
+      field("Citing paragraph", locator),
+      field("The passage, in the paragraph's own words", quote, "Copy it from the judgment. It is checked against the paragraph."),
+      law, order,
+      field("Issue", issue, "A short name for the point decided."),
+      el("details", {}, el("summary", { text: "Limit to one court or matter (optional)" }),
+        field("Court (forum code)", forum), field("Court's jurisdiction", forumJurisdiction, "Needed when a court is named."), field("Matter", matter)),
+      field("Assessed on", assessed, "Nothing decided after this day is taken into account."),
+      field("Reasons", reasons, "Kept in the record. Not shown to readers."),
+      problem,
+      el("p", { class: "editor-actions" }, submit));
+    return el("details", { class: "card finding-more" }, el("summary", { text: "Propose a finding on this citation" }), form);
+  };
+
+  const byCitation = {};
+  for (const item of data.findings) (byCitation[item.finding.citation] ||= []).push(item);
+  const listed = new Set(data.citations.map((c) => c.citation_id));
+  const orphans = data.findings.filter((item) => !listed.has(item.finding.citation));
+  const exportable = data.findings.filter((f) => ["approved", "contested", "withdrawn"].includes(f.status)).length;
+  const section = (c) => {
+    const paragraph = paragraphOf[c.citing_locator] || {};
+    const items = byCitation[c.citation_id] || [];
+    return el("section", {},
+      el("h3", { text: `${paragraph.label || c.citing_locator} cites ${c.cited_title || c.cited_work}` }),
+      el("p", { class: "muted", text: `As written: “${c.printed}” · ${c.cited_work}` }),
+      ...items.map(card),
+      items.length ? null : el("p", { class: "muted", text: "No finding on this citation yet. A citation alone says nothing about agreement." }),
+      canPropose ? proposeForm(c) : null);
+  };
+  main(el("div", { class: "details-layout" },
+    el("div", {},
+      el("div", { class: "card" },
+        el("h2", { text: "Findings" }),
+        el("p", { class: "muted", text: "How this judgment treats each judgment it cites. One finding is one fact: one opinion, one passage, one proposition of the cited judgment. A reviewer proposes it; another account, with a legal qualification, approves it. Different opinions can hold different findings side by side." }),
+        canPropose ? null : el("p", { class: "muted", text: agent ? "Agent accounts do not record findings." : "Proposing a finding needs the reviewer role." }),
+        el("p", {}, el("a", { href: `/api/documents/${id}/findings/export`, text: `Export the ${exportable} approved, contested or withdrawn finding${exportable === 1 ? "" : "s"} (JSON, for operations.treatments stage)` }))),
+      ...data.citations.map(section),
+      data.citations.length ? null : el("div", { class: "card" }, el("p", { text: "This judgment has no confirmed citation of another judgment yet." }),
+        el("p", {}, el("a", { href: `#/doc/${id}/citations`, text: "Confirm its citations first" }))),
+      orphans.length ? el("section", {}, el("h3", { text: "Findings on citations no longer confirmed" }), ...orphans.map(card)) : null),
     original.panel));
 }
 
@@ -5337,6 +5508,7 @@ async function route() {
     if (parts[0] === "doc" && parts[2] === "changes") return await lawChangesView(parts[1]);
     if (parts[0] === "doc" && parts[2] === "instructions") return await instructionsView(parts[1]);
     if (parts[0] === "doc" && parts[2] === "citations") return await citationsView(parts[1]);
+    if (parts[0] === "doc" && parts[2] === "findings") return await findingsView(parts[1]);
     if (parts[0] === "claim") return await claimView();
     if (parts[0] === "queue") return await queueView();
     if (parts[0] === "doc" && parts[1]) return await actView(parts[1]);

@@ -362,8 +362,8 @@ instruction_revision = Table(
     UniqueConstraint("instruction_id", "revision"),
 )
 
-# A judgment's citations (EDT-01, workbench.citations): a proposal, its confirmation or rejection, its
-# withdrawal and each treatment recorded or withdrawn are revisions; a citation is never updated in place.
+# A judgment's citations (EDT-01, workbench.citations): a proposal, its confirmation or rejection and its
+# withdrawal are revisions; a citation is never updated in place.
 citation_revision = Table(
     "citation_revision",
     metadata,
@@ -372,13 +372,32 @@ citation_revision = Table(
     Column("work", String(160), nullable=False),  # the citing judgment
     Column("act_id", String(140), nullable=False),  # the document (language version) it was saved on
     Column("revision", Integer, nullable=False),
-    Column("citation", JSON, nullable=False),  # what it cites, its words, its review and its treatments
+    Column("citation", JSON, nullable=False),  # what it cites, its words and its review
     Column("status", String(20), nullable=False),  # proposed | confirmed | rejected | withdrawn
     Column("proposed_from", String(400)),  # the proposal's paragraph, work and part
     Column("comment", Text, nullable=False, default=""),
     Column("author", String(320), nullable=False),
     Column("created_at", DateTime(timezone=True), nullable=False),
     UniqueConstraint("citation_id", "revision"),
+)
+
+# Scoped findings on a confirmed citation (EDT-07, workbench.findings): how one opinion of the judgment
+# treats one proposition of the judgment it cites, or what a court did to the order. One account
+# proposes and another approves; each step is a revision, and a finding is never updated in place.
+finding_revision = Table(
+    "finding_revision",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("finding_id", String(60), nullable=False),  # tas_<uuid4>: its id when staged
+    Column("work", String(160), nullable=False),  # the citing judgment
+    Column("act_id", String(140), nullable=False),  # the document (language version) it was saved on
+    Column("revision", Integer, nullable=False),
+    Column("finding", JSON, nullable=False),  # its citation, scope, conclusion, words and approval
+    Column("status", String(20), nullable=False),  # proposed | approved | rejected | contested | withdrawn
+    Column("comment", Text, nullable=False, default=""),
+    Column("author", String(320), nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    UniqueConstraint("finding_id", "revision"),
 )
 
 review_denial = Table(
@@ -1979,6 +1998,14 @@ class Store:
 
     def citation_revisions(self, work: str | None = None) -> list[dict]:
         return self._revisions(citation_revision, work)
+
+    def finding_revisions(self, work: str | None = None) -> list[dict]:
+        return self._revisions(finding_revision, work)
+
+    def save_finding(self, finding_id: str, expected: int, author: str, **values) -> int:
+        return self._save_revision(
+            finding_revision, "finding_id", finding_id, expected, author, "finding_saved", **values
+        )
 
     def save_citation(self, citation_id: str, expected: int, author: str, **values) -> int:
         return self._save_revision(

@@ -13,8 +13,10 @@ This is the only place a treatment is recorded and the only form it is served in
 (migration 0042), is not written, served or announced any more; its table is left as it was, unread.
 """
 
+import argparse
 import hashlib
 import json
+import sys
 from datetime import date
 from typing import Literal
 
@@ -264,3 +266,27 @@ def findings(conn, citation_id: str) -> dict:
         else:
             out["treatments"].append(entry | {k: row.body[k] for k in ("treatment", "direction")})
     return out
+
+
+def main(argv=None) -> int:
+    """``python -m operations.treatments stage FILE``: record a findings file, as the workbench exports
+    it for one judgment (workbench.findings). All of it or none."""
+    parser = argparse.ArgumentParser(description=main.__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    staging = commands.add_parser("stage")
+    staging.add_argument("file")
+    args = parser.parse_args(argv)
+    from api.store import engine_for
+
+    try:
+        with open(args.file, encoding="utf-8") as handle:
+            report = stage(engine_for(), AssertionFile.model_validate_json(handle.read()))
+    except Refused as error:
+        print(f"Refused: {error}", file=sys.stderr)
+        return 1
+    print(json.dumps(report, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

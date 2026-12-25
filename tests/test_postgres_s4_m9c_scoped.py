@@ -21,6 +21,9 @@ from test_postgres_citations import (
 )
 from test_postgres_citations import store as store  # noqa: F401
 from test_postgres_citations import v1 as v1  # noqa: F401
+from test_workbench_citations import proposed as proposed  # noqa: F401
+from test_workbench_citations import signed_in
+from test_workbench_citations import world as world  # noqa: F401
 
 from operations import precedent
 from operations.dated_reviews import Refused
@@ -234,3 +237,46 @@ def test_what_is_refused(cases):
         finding(RIVAL, treatment="distinguishes", review_state="contested"))  # fmt: skip
     out = told(cases)
     assert out["treatments"] == [] and sorted(u["id"] for u in out["unresolved"]) == [FOLLOWS_P, RIVAL]
+
+
+def test_what_the_workbench_approves_is_what_is_staged_and_served(store, v1, world, proposed):  # noqa: F811
+    """From the workbench to the reader: two accounts record a finding on a confirmed citation, it is
+    exported, staged by the command, and served; contested in the workbench, it loses its conclusion."""
+    from test_workbench_findings import ADVOCATE, cited, decide, propose
+    from test_workbench_findings import URL as FINDINGS
+
+    from operations import citations, treatments
+
+    ids = cited(world, proposed)
+    approver, advocate = signed_in(world, "approver@example.org"), signed_in(world, "advocate@example.org")
+    exported = approver.get(f"/api/documents/{CITING}/citations/export").json()
+    citations.publish(store.engine, citations.CitationFile.model_validate(exported))
+    precedent.stage(store.engine, precedent.PrecedentFile.model_validate({"propositions": [proposition(P, "the first issue")]}))  # fmt: skip
+    fid = propose(advocate, ids[CITED], proposition=P, treatment="follows", direction="positive").json()[
+        "finding_id"
+    ]
+    assert decide(approver, fid, "approved", 1, approver_qualification=ADVOCATE).status_code == 200
+
+    def staged():
+        file = AssertionFile.model_validate(approver.get(f"{FINDINGS}/export").json())
+        return treatments.stage(store.engine, file)
+
+    assert staged() == {"added": 1, "unchanged": 0}
+    [item] = served(v1)
+    [told_] = item["treatments"]
+    assert (item["citation_id"], told_["id"], told_["treatment"], told_["revision"]) == (
+        ids[CITED],
+        fid,
+        "follows",
+        1,
+    )
+    assert staged() == {"added": 0, "unchanged": 1}  # the same export again changes nothing
+    assert decide(approver, fid, "contested", 2, comment="A rival reading is arguable.").status_code == 200
+    assert staged() == {"added": 1, "unchanged": 1}
+    [item] = served(v1)
+    assert item["treatments"] == [] and [(u["id"], u["state"]) for u in item["unresolved"]] == [
+        (fid, "contested")
+    ]
+    assert decide(advocate, fid, "withdrawn", 3, comment="Superseded.").status_code == 200
+    assert staged() == {"added": 1, "unchanged": 2}
+    assert served(v1) == []
