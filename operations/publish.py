@@ -3700,7 +3700,9 @@ def _run_once(
             }
         # Which series each record was published in (operations.series; M11b-02). Its safety part comes
         # with the take-downs: no refusal below stops it, and a failure of it fails the run.
-        series_step = series_step_for(series_checked, target_store, readings, library)
+        series_step = series_step_for(
+            series_checked, target_store, readings, library, scope=None if scope is None else scope[0]
+        )
         if not dry_run:
             series_step.safety(target_store.engine)
         if unavailable:
@@ -3884,7 +3886,7 @@ def series_export(review_store) -> dict | None:
         return None
 
 
-def series_step_for(export, target_store, readings, library=None):
+def series_step_for(export, target_store, readings, library=None, scope=None):
     """This run's series step (operations.series.Step) over what series_export read. The records that
     show no publication are those held for privacy, with names withheld, or being withdrawn for a reason
     that is not told. In a bounded run the readings name only the works of its plan: a publication of
@@ -3906,6 +3908,7 @@ def series_step_for(export, target_store, readings, library=None):
             series_host(manifest.get("retrieval_mirror"))
             for manifest, _ in getattr(library, "collections", ())
         },
+        scope=scope,
     )
 
 

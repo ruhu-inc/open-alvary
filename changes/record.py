@@ -431,10 +431,6 @@ def publish(
             _rights_changed(rec, item, now.get(item["work_id"]))
     for work_id in sorted(scope):
         _remember(rec, work_id, now.get(work_id), previous.get(work_id))
-    # Which series each record was published in, and the routes of its changes to them (M11b-02).
-    from changes import series
-
-    routed = series.plan(rec, scope, now, previous) if state["baselined"] else None
     # The section index follows the same public state, in the same transaction (migration 0031).
     from api import text_index
 
@@ -446,6 +442,12 @@ def publish(
             from api.store import Conflict
 
             raise Conflict("The change feed changed state while this was prepared: nothing was written.")
+    # Which series each record was published in, and the routes of its changes to them (M11b-02). After
+    # the fence: it reads the highest revision and may write the start of recording or a gap, which no
+    # two bounded saves may do at once (KW-M7-02, AG-WHOLE-05).
+    from changes import series
+
+    routed = series.plan(rec, scope, now, previous) if state["baselined"] else None
     _coverage(rec, record_events=state["baselined"])
     links = []
     if keeps_links:

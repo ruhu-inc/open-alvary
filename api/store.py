@@ -615,7 +615,14 @@ class Store:
             # What a publishing run copies beside the records (which series each was published in), in
             # this transaction and before its changes are recorded, so that they are one change.
             if self.before_changes is not None and conn.dialect.name == "postgresql":
-                affected |= set(self.before_changes(conn, affected | {v.source_id for v in corpus.versions}))
+                concerned = affected | {v.source_id for v in corpus.versions}
+                # A bounded save holds only its own works: the copy writes for those and no other.
+                locked = (
+                    {key.removeprefix("open-alvary:work:") for key in work_lock_keys(corpus)}
+                    if bounded
+                    else None
+                )
+                affected |= set(self.before_changes(conn, concerned, only=locked))
             publish(
                 conn,
                 affected | {v.source_id for v in corpus.versions},

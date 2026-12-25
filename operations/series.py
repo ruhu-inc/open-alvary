@@ -278,10 +278,14 @@ class Step:
     be read (then only holds are kept); ``approved``: each published work's record as approved, where this
     run read it; ``aliases``: workbench work -> published work; ``merges``: a merged work -> the work it
     went into; ``held``: published works that show no publication, and why (names_withheld, privacy_hold);
-    ``mirrors``: the hosts of the collections' retrieval mirrors, whose addresses are never published."""
+    ``mirrors``: the hosts of the collections' retrieval mirrors, whose addresses are never published;
+    ``scope``: in a bounded run (S2 M7), the works of its plan, the only ones it read. ``approved`` and
+    what the readings add to ``held`` then cover those works alone, so the step leaves every other
+    record as it is: it ends no hold outside them (AG-WHOLE-03) and copies nothing for them."""
 
     def __init__(self, export: dict | None, *, approved: dict, aliases: dict, merges: dict, held: dict,
-                 mirrors=()):  # fmt: skip
+                 mirrors=(), scope=None):  # fmt: skip
+        self.scope = None if scope is None else frozenset(scope)
         self.mirrors = frozenset(m for m in mirrors if m)
         self.export = export or {"series": {}, "appearances": [], "confidential": []}
         self.read = export is not None
@@ -327,7 +331,9 @@ class Step:
                 text(f"SELECT coalesce(max(publication_revision), 0) FROM {t['change_event']}")
             )
             was = {r.work_id for r in conn.execute(text(f"SELECT work_id FROM {t['series_hold']}"))}
-            began, ended = sorted(set(held) - was), sorted(was - set(held))
+            # A hold ends only for a record this run read: a bounded run knows nothing of the others.
+            began = sorted(set(held) - was)
+            ended = sorted(w for w in was - set(held) if self.scope is None or w in self.scope)
             hidden = [
                 (c["occurrence_id"], self.place(c["origin_work"])[1])
                 for c in self.export["confidential"]
@@ -385,16 +391,18 @@ class Step:
             self.report["safety"] = {"held": len(held), "holds_begun": len(began), "holds_ended": len(ended),
                                      "withdrawn_in_confidence": len(hidden)}  # fmt: skip
 
-    def copy(self, conn, written=(), *, write: bool = True) -> set[str]:
+    def copy(self, conn, written=(), *, write: bool = True, only=None) -> set[str]:
         """Copy inside the caller's transaction; returns the records whose publications changed, for the
         recorder. ``written``: the records the caller's write concerns, whose public state is read from
         the catalogue as that write leaves it; every other record's is as the change log last recorded
-        it. Never raises: a failure is undone to where the copy began, and reported."""
+        it. ``only``: the records a bounded save holds locked; nothing is written for any other record
+        or for a series, and none is returned: ``finish`` copies those under the catalogue lock
+        (KW-M7-01, AG-WHOLE-05). Never raises: a failure is undone to where the copy began, and reported."""
         if not self.read:
             return set()
         try:
             with conn.begin_nested():
-                return self._copy(conn, set(written), write)
+                return self._copy(conn, set(written), write, None if only is None else set(only))
         except Exception as error:  # noqa: BLE001 - what is published stays, and the run goes on
             self.report["failed"] = f"{type(error).__name__}: {error}"[:500]
             return set()
@@ -421,7 +429,7 @@ class Step:
             found = current(conn, rest) if rest else {}
         return found | (current(conn, works & written) if works & written else {})
 
-    def _copy(self, conn, written: set[str], write: bool) -> set[str]:
+    def _copy(self, conn, written: set[str], write: bool, only: set[str] | None = None) -> set[str]:
 
         t = self.ready(conn)
         if t is None:
@@ -429,7 +437,11 @@ class Step:
             return set()
         export = self.export
         start = conn.scalar(text(f"SELECT from_at FROM {t['series_window']} WHERE kind = 'start'"))
-        series = _copy_series(conn, t, export["series"], write)
+        series = _copy_series(conn, t, export["series"], write and only is None)
+        # A bounded run copies for the works of its plan alone: of any other record it read neither the
+        # approval nor whether its names are withheld (AG-WHOLE-03).
+        if self.scope is not None:
+            only = set(self.scope) if only is None else only & self.scope
         existing = {
             row.occurrence_id: row for row in conn.execute(text(f"SELECT * FROM {t['source_publication']}"))
         }
@@ -440,12 +452,14 @@ class Step:
             self.mirrors,
         )  # fmt: skip
         counts = {"added": 0, "updated": 0, "unchanged": len(kept), "removed": 0}
-        changed = set(self.ended)
+        changed = set(self.ended) if only is None else set(self.ended) & only
         for occurrence_id, row in sorted(rows.items()):
             was_row = existing.get(occurrence_id)
             if was_row is not None and all(getattr(was_row, k) == row[k] for k in PUBLICATION_COLUMNS):
                 counts["unchanged"] += 1
                 continue
+            if only is not None and not {row["work_id"], *((was_row.work_id,) if was_row else ())} <= only:
+                continue  # a record this save has not locked: left to finish
             counts["added" if was_row is None else "updated"] += 1
             changed |= {row["work_id"]} | ({was_row.work_id} if was_row is not None else set())
             if write:
@@ -466,6 +480,8 @@ class Step:
                     },
                 )
         for occurrence_id in sorted(set(existing) - set(rows) - kept):
+            if only is not None and existing[occurrence_id].work_id not in only:
+                continue
             counts["removed"] += 1
             changed.add(existing[occurrence_id].work_id)
             if write:
