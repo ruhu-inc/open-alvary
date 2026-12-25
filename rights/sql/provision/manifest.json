@@ -443,5 +443,13 @@
     "requires": [
       "corpus.treatment_assertion"
     ]
+  },
+  {
+    "revision": "0085",
+    "anchor": "changes.reference_state",
+    "file": "v0085.sql",
+    "requires": [
+      "changes.reference_state"
+    ]
   }
 ]
