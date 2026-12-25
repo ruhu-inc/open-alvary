@@ -32,6 +32,7 @@ from changes.record import (
     WITH_RIGHTS_REVISION,
     current,
     digest,
+    issuer_recorded,
     namespace,
     rights_summary,
 )
@@ -78,7 +79,7 @@ DIMENSIONS = {
     "class": "document_class",
     "language": "language",
 }
-UNSUPPORTED = ("issuer", "collection", "topic")
+UNSUPPORTED = ("collection", "topic")
 DOCUMENT_CLASSES = frozenset(get_args(Source.model_fields["document_type"].annotation))
 CAP = 50  # values per filter dimension (D19)
 SCAN_BUDGET = 2000  # positions one request may scan (D19)
@@ -105,14 +106,17 @@ class Filters:
     cls: tuple[str, ...] = ()
     language: tuple[str, ...] = ()
     q: str | None = None
+    # The catalogue authority of the record a change is about, as recorded with the change (M11a-01).
+    issuer: tuple[str, ...] = ()
 
     @classmethod
-    def parse(cls, values: dict[str, list[str]]) -> "Filters":
-        for name in UNSUPPORTED:
+    def parse(cls, values: dict[str, list[str]], *, stored: bool = False) -> "Filters":
+        """``stored``: a saved monitor's own filters, read back as they were accepted."""
+        for name in UNSUPPORTED + (() if stored or issuer_recorded() else ("issuer",)):
             if values.get(name):
                 raise FeedError(400, "unsupported_filter", f"Filtering by {name} is not available yet.")
         found = {}
-        for name in ("jurisdiction", "work", "type", "class", "language"):
+        for name in ("jurisdiction", "work", "type", "class", "language", "issuer"):
             given = tuple(dict.fromkeys(v.strip() for v in values.get(name, []) if v.strip()))
             if len(given) > CAP:
                 raise FeedError(400, "invalid_filter", f"At most {CAP} values for {name}.")
@@ -139,6 +143,9 @@ class Filters:
             "class": sorted(self.cls),
             "language": sorted(self.language),
             "q": self.q,
+            # A dimension added later is left out while empty: earlier filters keep their hash, and the
+            # tokens and monitors that carry it stay valid.
+            **({"issuer": sorted(self.issuer)} if self.issuer else {}),
         }
 
     def hash(self) -> str:
@@ -169,6 +176,11 @@ class Filters:
             if values:
                 params[name] = list(values)
                 dims.append(f"e.{column} = ANY(:{name})")
+        if self.issuer:
+            # A correction that moved a record to another authority also reaches those who follow the
+            # one it left. A change about a jurisdiction has no authority and is never selected.
+            params["issuer"] = list(self.issuer)
+            dims.append("(e.issuer_id = ANY(:issuer) OR e.prev_issuer_id = ANY(:issuer))")
         clauses = []
         if self.type:
             params["types"] = list(self.type)
@@ -220,6 +232,10 @@ class Filters:
                 if event[column] not in values:
                     return None
                 matched.append("class" if name == "cls" else name)
+        if self.issuer:
+            if event.get("issuer_id") not in self.issuer and event.get("prev_issuer_id") not in self.issuer:
+                return None
+            matched.append("issuer")
         if self.q:
             if not self.keyword(event):
                 return None
@@ -452,9 +468,11 @@ class Feed:
             raise FeedError(404, "unavailable", "This change is not available.")
         return shown
 
-    def validate(self, filters: Filters) -> None:
+    def validate(self, filters: Filters, kept: Filters | None = None) -> None:
         """Unknown or no-longer-public IDs answer one generic refusal, saying neither which value nor
-        whether it exists (SUB-03)."""
+        whether it exists (SUB-03). An authority is accepted while it has a public record, whether or
+        not it still exists as a body; ``kept`` is a saved monitor's filters as they stand, whose
+        authorities stay accepted when the monitor is edited (M11a-01)."""
         from api.store import tables
 
         def known(table, values):
@@ -469,8 +487,52 @@ class Feed:
             or not known("languages", filters.language)
             or any(c not in DOCUMENT_CLASSES for c in filters.cls)
             or (filters.work and set(current(self.conn, filters.work)) != set(filters.work))
+            or set(filters.issuer) - set(kept.issuer if kept else ()) - set(self.issuers(filters.issuer))
         ):
             raise FeedError(400, "invalid_filter", "The filter is not valid.")
+
+    def issuers(self, ids) -> dict[str, dict]:
+        """The authorities among ``ids`` that have a public record now: for each its current name and
+        kind, how many public records it has, and when a change was last recorded under it. One that is
+        unknown, or whose records are all withheld, is absent, with nothing to tell the two apart."""
+        from api.store import tables
+
+        ids = sorted(set(ids))
+        if not ids:
+            return {}
+        counts = dict(
+            self.conn.execute(
+                text(
+                    f"SELECT projection ->> 'authority_id', count(*) FROM {self.t['published_state']}"
+                    " WHERE visible AND projection ->> 'authority_id' = ANY(:ids) GROUP BY 1"
+                ),
+                {"ids": ids},
+            ).all()
+        )
+        table = tables["authorities"]
+        known = dict(
+            self.conn.execute(select(table.c.id, table.c.payload).where(table.c.id.in_(list(counts)))).all()
+        )
+        last = dict(
+            self.conn.execute(
+                text(
+                    f"SELECT issuer_id, max(committed_at) FROM {self.t['change_event']}"
+                    " WHERE issuer_id = ANY(:ids) GROUP BY 1"
+                ),
+                {"ids": list(known)},
+            ).all()
+        )
+        return {
+            a: {
+                "id": a,
+                "name": known[a].get("name"),
+                "kind": known[a].get("kind"),
+                "public_works": counts[a],
+                "last_change_at": last.get(a) and _time(last[a]),
+            }
+            for a in ids
+            if a in known
+        }
 
     def recent(self, filters: Filters) -> list[dict]:
         """Newest first: the Atom and RSS window. Not a replay API."""
@@ -691,6 +753,9 @@ class Feed:
             "work": self._work(row, payload, work)
             if named
             else (self._ids(row, merged=merged_into is not None) if by_id else None),
+            # The record's catalogue authority when the change was recorded, under its current name; null
+            # for a change recorded before authorities were, and whenever the record is not named.
+            "issuer": visible.authority(row.get("issuer_id")) if named else None,
             "version": version,
             # The rights record revision in force after the change, where it was recorded (OA-R1).
             "rights_revision": payload.get("rights_revision")
@@ -772,7 +837,11 @@ class Feed:
             "feed_epoch": str(state["epoch"]),
             "earliest_replayable_at": earliest and _time(earliest),
             "supported_event_types": list(SUPPORTED),
-            "supported_filters": ["jurisdiction", "work", "type", "class", "language", "q"],
+            "supported_filters": ["jurisdiction", "work", "type", "class", "language", "q"]
+            + (["issuer"] if issuer_recorded() else []),
+            # The first publication recorded with authorities: `issuer` selects nothing before it.
+            "issuer_filter_since_revision": state.get("issuer_since_revision"),
+            "issuer_filter_since": state.get("issuer_since_at") and _time(state["issuer_since_at"]),
             "jurisdictions": [
                 {
                     "id": r["jurisdiction_id"],
@@ -967,7 +1036,7 @@ class _Visibility:
     """Current public state, looked up once per work per request."""
 
     def __init__(self, conn, rows=()):
-        self.conn, self.works, self.names = conn, {}, {}
+        self.conn, self.works, self.names, self.authorities = conn, {}, {}, {}
         self._withdrawals: Withdrawals | None = None
         self.lineage = restrictions()
         self.cutoffs = {}
@@ -1091,6 +1160,22 @@ class _Visibility:
         if work_id not in self.works:
             self.works[work_id] = current(self.conn, [work_id]).get(work_id)
         return self.works[work_id]
+
+    def authority(self, authority_id):
+        """An authority's ID with its current name and kind, or None where there is none to name."""
+        if authority_id is None:
+            return None
+        if authority_id not in self.authorities:
+            from api.store import tables
+
+            table = tables["authorities"]
+            payload = self.conn.scalar(select(table.c.payload).where(table.c.id == authority_id)) or {}
+            self.authorities[authority_id] = {
+                "id": authority_id,
+                "name": payload.get("name"),
+                "kind": payload.get("kind"),
+            }
+        return self.authorities[authority_id]
 
     def jurisdiction(self, jurisdiction_id):
         if jurisdiction_id not in self.names:

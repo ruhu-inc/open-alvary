@@ -147,7 +147,7 @@ def test_pages_cursors_resume_tokens_and_their_refusals(feed, cleared):
     other = client.get("/changes", params={"limit": 1, "cursor": first["next_cursor"], "type": "withdrawal"})
     assert other.status_code == 400 and other.json()["code"] == "invalid_cursor"
     assert client.get("/changes", params={"colour": "red"}).json()["code"] == "invalid_input"
-    assert client.get("/changes", params={"issuer": "x"}).json()["code"] == "unsupported_filter"
+    assert client.get("/changes", params={"collection": "x"}).json()["code"] == "unsupported_filter"
 
 
 def test_a_new_epoch_tells_clients_to_reconcile(feed, cleared, monkeypatch):
@@ -802,10 +802,12 @@ def test_each_change_to_a_rights_record_is_a_revision_the_text_events_name(feed,
     assert v1.get(f"/rights/{work}/history").json()["code"] == "unavailable"  # hidden: as if absent
 
 
-def test_the_rights_history_downgrade_drops_a_baseline_but_never_history(feed, cleared):
+def test_the_rights_history_downgrade_drops_a_baseline_but_never_history(feed, cleared, monkeypatch):
     from alembic import command
     from alembic.config import Config
 
+    # Changes recorded with their authority stop a downgrade first (0082); off, it reaches these.
+    monkeypatch.setenv("CHANGES_ISSUER_FILTER", "off")
     store, _ = feed  # seeded: each work's rights record is its baseline revision only
     config = Config("alembic.ini")
 

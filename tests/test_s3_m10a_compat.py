@@ -96,6 +96,16 @@ ADDED = {
     "GET /sources/{source_id}/treatment-findings: new operation": "treatment-findings",
     "GET /sources/{source_id}/propositions: new operation": "get-propositions",
     "GET /propositions/{proposition_id}: new operation": "get-proposition",
+    # M11a-01: changes read by the authority that issued their record.
+    "GET /change-coverage 200.issuer_filter_since: new field": "issuer_filter_since",
+    "GET /change-coverage 200.issuer_filter_since_revision: new field": "issuer_filter_since_revision",
+    "GET /changes query:issuer: new parameter": "accept `issuer`",
+    "GET /changes 200.events[].issuer: new field": "`issuer` object",
+    "GET /changes/feed.atom query:issuer: new parameter": "Atom and RSS feeds",
+    "GET /changes/feed.rss query:issuer: new parameter": "Atom and RSS feeds",
+    "GET /changes/recent query:issuer: new parameter": "accept `issuer`",
+    "GET /changes/recent 200.events[].issuer: new field": "`issuer` object",
+    "GET /changes/{event_id} 200.issuer: new field": "`issuer` object",
 }
 
 

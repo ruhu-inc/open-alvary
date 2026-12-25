@@ -22,8 +22,21 @@ from changes.feed import Feed, FeedError, Filters, _Visibility
 
 MATCHER = "lexical-1"  # pinned matching rules; a change needs a visible new revision (SUB-03)
 EMAIL = ("off", "daily", "weekly")
-DIMENSIONS = ("jurisdiction", "work", "type", "class", "language")
+DIMENSIONS = ("jurisdiction", "work", "type", "class", "language", "issuer")
+# Said of a saved monitor that follows an authority with no public record now, whatever the reason: a
+# record moved to another authority and one withheld read the same (M11a-01).
+NO_PUBLIC_WORKS = (
+    "An authority this monitor follows has no public records that new changes can match now. You can"
+    " pause or remove the monitor."
+)
 TIME = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
+
+
+ISSUER_NOTICE = (
+    "Matches the one catalogue authority recorded for each record: a record issued by several bodies is"
+    " found under one of them only. Changes recorded before the date shown are not matched, nor are"
+    " changes about a country's coverage, memberships or suspensions."
+)
 
 
 def plan_limits(access: dict) -> dict:
@@ -56,8 +69,20 @@ def parse_filters(raw) -> Filters:
         filters = Filters.parse(values)
     except FeedError as error:
         raise AccountError(error.code, 400, error.detail) from None
-    if not any((filters.jurisdiction, filters.work, filters.type, filters.cls, filters.language, filters.q)):
-        raise AccountError("invalid_input", 400, "Choose at least one country, record, type or keyword.")
+    if not any(
+        (
+            filters.jurisdiction,
+            filters.work,
+            filters.type,
+            filters.cls,
+            filters.language,
+            filters.issuer,
+            filters.q,
+        )
+    ):
+        raise AccountError(
+            "invalid_input", 400, "Choose at least one country, record, authority, type or keyword."
+        )
     return filters
 
 
@@ -65,7 +90,7 @@ def stored_filters(canonical: dict) -> Filters:
     values = {k: v for k, v in canonical.items() if k != "q" and v}
     if canonical.get("q"):
         values["q"] = [canonical["q"]]
-    return Filters.parse(values)
+    return Filters.parse(values, stored=True)
 
 
 def token_hash(token: str) -> str:
@@ -95,6 +120,11 @@ class Watches:
                 {"p": person_id, "o": organisation_id},
             ).mappings()
             watches = [self._view(dict(r)) for r in rows]
+            followed = {a for w in watches for a in w["filters"].get("issuer") or ()}
+            public = self._feed(conn).issuers(followed) if followed else {}
+            for watch in watches:
+                gone = any(a not in public for a in watch["filters"].get("issuer") or ())
+                watch["notice"] = NO_PUBLIC_WORKS if gone else None
             total = conn.scalar(
                 text(f"SELECT count(*) FROM {self._t(conn, 'watch')} WHERE organisation_id = :o"),
                 {"o": organisation_id},
@@ -118,6 +148,8 @@ class Watches:
             "created_at": row["created_at"],
             "activated_at": row["activated_at"],
             "paused_at": row["paused_at"],
+            # Set where the monitors are listed: something about this one its owner should know.
+            "notice": None,
         }
 
     def _watch(self, conn, person_id, organisation_id, watch_id, *, owner=False, lock=False):
@@ -223,7 +255,9 @@ class Watches:
             feed = self._feed(conn)
             if "filters" in data:
                 filters = parse_filters(data["filters"])
-                self._validate(feed, filters)
+                # An authority the monitor already follows stays accepted: the monitor can be renamed, or
+                # another authority dropped from it, after that one's last public record is gone.
+                self._validate(feed, filters, stored_filters(row["filters"]))
                 if filters.hash() != row["filter_hash"]:
                     # New filters, new boundary: nothing earlier is rematched (SUB-03).
                     changes |= {
@@ -336,9 +370,9 @@ class Watches:
         return Feed(conn, None)
 
     @staticmethod
-    def _validate(feed: Feed, filters: Filters):
+    def _validate(feed: Feed, filters: Filters, kept: Filters | None = None):
         try:
-            feed.validate(filters)
+            feed.validate(filters, kept)
         except FeedError as error:
             raise AccountError(
                 error.code, 400, "One of the countries, records or other filters isn't available."
@@ -357,6 +391,10 @@ class Watches:
                 "feed_started_at": coverage["feed_started_at"],
                 "jurisdictions": coverage["jurisdictions"],
                 "notice": "A preview of recent changes. A watch notifies only changes after it starts.",
+                # Each authority followed: its current name, its public records and its last change.
+                "issuers": list(feed.issuers(filters.issuer).values()),
+                "issuer_filter_since": coverage["issuer_filter_since"],
+                "issuer_notice": ISSUER_NOTICE if filters.issuer else None,
             }
 
     def inbox(self, person_id, organisation_id, origin, *, watch_id=None, unread=False, limit=50) -> dict:

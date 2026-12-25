@@ -32,6 +32,7 @@ nothing.
 
 import hashlib
 import json
+import os
 import uuid
 from collections.abc import Iterable
 from datetime import UTC, datetime
@@ -63,6 +64,15 @@ PUBLIC_FIELDS = (
     "year",
     "rights_status",
 )
+
+
+def issuer_recorded() -> bool:
+    """Whether changes are recorded with their record's authority and may be filtered by it (M11a-01).
+    Turning it off (CHANGES_ISSUER_FILTER=off) is the way back after it has been used: the columns and
+    every row stay, new changes carry no authority, and the filter is refused."""
+    return os.getenv("CHANGES_ISSUER_FILTER", "on").strip().lower() != "off"
+
+
 # Public events say which version of their shape they are; new event types and fields may be added
 # within a version, and consumers ignore what they do not know (SUB-02).
 SCHEMA_VERSION = "change-event-1"
@@ -200,6 +210,18 @@ class _Recorder:
             self.t[name] = ns.qualified(conn, "corpus", name)
         self.allocate = ns.qualified(conn, "policy", "allocate_publication_revision") + "()"
         self.events: list[dict] = []
+        # Whether this write records each change's authority: the switch is on and the log has the columns
+        # (a write may run before the revision that adds them, when code is released ahead of it).
+        self.issuers = issuer_recorded() and bool(
+            conn.dialect.name == "postgresql"
+            and conn.scalar(
+                text(
+                    "SELECT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass(:t)"
+                    " AND attname = 'issuer_id' AND NOT attisdropped)"
+                ),
+                {"t": self.t["change_event"]},
+            )
+        )
         self.rights_revision: dict[str, int] = {}  # work -> the rights revision in force after this write
         self.revised: set[str] = set()  # works whose rights record this write changed (a new revision)
         # Works that stay public with a text withdrawn in confidence by this write.
@@ -236,10 +258,12 @@ class _Recorder:
         corrects=None,
         legal_effective=None,
         observed_at=None,
+        left_issuer=None,
     ):
         """Plan one event; ``corrects`` (event_id, event_revision) makes it the next revision of that
         event (SUB C1); ``observed_at`` is when Open Alvary saw at the official source what it announces,
-        where that is recorded (the module's notes). Returns the planned event."""
+        where that is recorded (the module's notes); ``left_issuer`` is the authority a correction moved
+        the record from. Returns the planned event."""
         projection = facts["projection"]
         payload = {
             "schema_version": SCHEMA_VERSION,
@@ -270,6 +294,10 @@ class _Recorder:
             "language": (version or {}).get("language") or projection.get("language"),
             "change_reason": "corrected" if corrects else reason,
             "observed_at": observed_at,
+            # The record's catalogue authority as this change leaves it (M11a-01), and the one a correction
+            # moved it from; a jurisdiction has none. Written only where the log records them (_insert).
+            "issuer_id": projection.get("authority_id"),
+            "prev_issuer_id": left_issuer,
             "payload": payload,
         }
         self.events.append(event)
@@ -390,6 +418,15 @@ def publish(
 def _insert(rec: _Recorder, revision: int, epoch) -> None:
     """Append the planned events under one publication revision of the feed's epoch."""
     evidence = rec.conn.get_execution_options().get("publication_evidence")
+    if rec.issuers:
+        # The first publication that records authorities says from where the issuer filter answers.
+        rec.conn.execute(
+            text(
+                f"UPDATE {rec.t['feed_state']} SET issuer_since_revision = :r, issuer_since_at ="
+                " statement_timestamp() WHERE issuer_since_revision IS NULL"
+            ),
+            {"r": revision},
+        )
     for event in rec.events:
         if evidence is not None:
             evidence.append(
@@ -410,15 +447,19 @@ def _insert(rec: _Recorder, revision: int, epoch) -> None:
                 f"INSERT INTO {rec.t['change_event']} (event_id, event_revision, event_type, logical_event_key,"
                 " reviewed_revision, publication_revision, feed_epoch, legal_effective, jurisdiction_id,"
                 " work_id, version_id, document_class, language, change_reason, supersedes_event_id,"
-                " supersedes_revision, observed_at, payload, payload_hash) VALUES (:event_id, :event_revision,"
-                " :event_type, :logical_event_key, :reviewed_revision, :revision, :epoch,"
-                " CAST(:legal_effective AS jsonb), :jurisdiction_id, :work_id, :version_id, :document_class,"
-                " :language, :change_reason, :supersedes_event_id, :supersedes_revision,"
-                " CAST(:observed_at AS timestamptz), CAST(:payload AS jsonb), :hash)"
+                f" supersedes_revision, observed_at{', issuer_id, prev_issuer_id' if rec.issuers else ''},"
+                " payload, payload_hash) VALUES"
+                " (:event_id, :event_revision, :event_type, :logical_event_key, :reviewed_revision, :revision,"
+                " :epoch, CAST(:legal_effective AS jsonb), :jurisdiction_id, :work_id, :version_id,"
+                " :document_class, :language, :change_reason, :supersedes_event_id, :supersedes_revision,"
+                f" CAST(:observed_at AS timestamptz){', :issuer_id, :prev_issuer_id' if rec.issuers else ''},"
+                " CAST(:payload AS jsonb), :hash)"
             ),
             event
             | {
                 "observed_at": event.get("observed_at"),
+                "issuer_id": event.get("issuer_id"),
+                "prev_issuer_id": event.get("prev_issuer_id"),
                 "revision": revision,
                 "epoch": epoch,
                 "payload": json.dumps(event["payload"], ensure_ascii=False),
@@ -1497,6 +1538,8 @@ def _compare(rec: _Recorder, work_id: str, now: dict | None, before, status_fiel
             changed=changed,
             summary=f"The catalogue record for {title} was corrected ({', '.join(f.replace('_', ' ') for f in changed)}).",
             extra={"previous": {f: before["projection"].get(f) for f in changed if f in SAFE_PREVIOUS}},
+            # Routes the correction to those who follow the authority it left; never served.
+            left_issuer=before["projection"].get("authority_id") if "authority_id" in changed else None,
         )
     had = set(before["readable_versions"])
     for version_id, facts in sorted(now["versions"].items()):

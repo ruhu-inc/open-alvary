@@ -80,6 +80,14 @@ FILTERS = [
     ),
     ("class", "Document types, such as `act` or `regulation`. Up to 50."),
     ("language", "Languages of the affected text, such as `en`. Up to 50."),
+    (
+        "issuer",
+        "Authority IDs, such as `ng-cbn`: changes to records whose catalogue authority this is. One "
+        "authority is recorded for each record, so a record issued by several bodies is found under one of "
+        "them only. Changes recorded before `issuer_filter_since` in `/change-coverage` carry no authority "
+        "and are not matched, nor are changes about a jurisdiction. An authority with no public record "
+        "is refused like an unknown one. Up to 50.",
+    ),
     ("q", "A keyword: whole words in the title, citation or summary, ignoring case. Up to 200 characters."),
 ]
 
@@ -805,6 +813,14 @@ SCHEMAS: dict[str, dict] = {
                 "withdrawal from a record that is no longer public names it by its IDs only when the reason "
                 "may be told (see `withdrawal`).",
             },
+            "issuer": {
+                "type": ["object", "null"],
+                "description": "The record's catalogue authority when the change was recorded: {id, name, "
+                "kind}. The name and kind are the authority's current ones. Null for a change recorded "
+                "before authorities were (see `issuer_filter_since` in `/change-coverage`), for a change "
+                "about a jurisdiction, and whenever the record is not named.",
+                "properties": {"id": {"type": S}, "name": NULL_S, "kind": NULL_S},
+            },
             "version": {
                 "type": ["object", "null"],
                 "description": "For a published or withdrawn text: {id, content_hash, language}. A text withdrawn "
@@ -983,6 +999,13 @@ SCHEMAS: dict[str, dict] = {
                 "items": {"type": S},
                 "description": "Filters you can use.",
             },
+            "issuer_filter_since_revision": {
+                "type": ["integer", "null"],
+                "description": "The first catalogue revision whose changes carry their record's authority: "
+                "`issuer` matches nothing earlier. Null until one is recorded.",
+            },
+            "issuer_filter_since": NULL_S
+            | {"format": "date-time", "description": "When that revision was recorded."},
             "jurisdictions": {
                 "type": "array",
                 "description": "Per jurisdiction: {id, name, works, readable_works, last_change_at, "
