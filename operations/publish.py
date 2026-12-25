@@ -318,11 +318,18 @@ def from_workbench(
         statuses = {}
     for work, documents in sorted(works.items()):
         found = None
-        for listed in documents:
-            act = library.act(listed["id"])
-            now = review.state(act)
+        read = [
+            (listed, act, review.state(act)) for listed in documents for act in [library.act(listed["id"])]
+        ]
+        whole = work_draft(review, [(act, now) for _, act, now in read])
+        if whole and into is not None:
+            into.drafts.add(work)
+        for listed, act, now in read:
+            draft = whole or draft_family(review, act, now)
             if into is not None:
-                bound = read_approvals(into, act, now, library, review)
+                bound = read_approvals(into, act, now, library, review, draft=draft)
+            if draft:
+                continue  # never approved for publishing, never held public: what is public of it comes down
             if not now["approved"]:
                 if into is not None and stays_public(bound, now):
                     into.edited.setdefault(work, set()).add(listed["id"])
@@ -439,6 +446,73 @@ DOCUMENT_TYPES = {
     "treaty": "treaty",
 }
 KIND_TYPES = {"circular": "guidance"}
+
+
+# The families that are not enacted law: a bill, and the draft families that may follow it. Nothing of one
+# is ever published, whatever its print form says: a certificate on a bill is not assent (M11 spec, section
+# 0; M11-T8a). An Act printed as a certified bill is of the legislation family and is not touched.
+DRAFT_FAMILIES = frozenset({"bill", "draft_rule", "consultation"})
+DRAFT_REFUSED = "a bill or other draft is never published: only the enacted law is, under its own approval"
+
+
+def draft_family(review, act: dict, now: dict) -> str | None:
+    """The draft family the document's latest approval stands on, or None. A current approval stands on
+    the Details as they are; one an edit waits on stands on the Details as they were when it was given, so
+    a draft of an edit neither takes a valid Act down nor keeps a published bill up."""
+    head = now.get("head")
+    if not head or head.get("decision") != "approved":
+        return None
+    family = None if now.get("approved") else review.family_when_approved(act, head)
+    if family is None:
+        # A current approval; or one with no Details found at its time (clock skew, an import, a hand
+        # edit): then the Details as they are decide, so a draft never stays for want of a row (KM11-02).
+        record = review.built(act, now.get("view"))
+        family = record.identity.family if record is not None else (now.get("view") or {}).get("family")
+    return family if family in DRAFT_FAMILIES else None
+
+
+def newest_approvals(kept: tuple | None, act: dict, now: dict) -> tuple | None:
+    """(when, [(act, state), ...]) of the newest approvals seen of one work, with this document read in:
+    several only where their timestamps are equal. Nothing older is held."""
+    head = now.get("head")
+    if not (head and head.get("decision") == "approved" and head.get("created_at")):
+        return kept
+    when = _aware(head["created_at"])
+    if kept is None or when > kept[0]:
+        return (when, [(act, now)])
+    if when == kept[0]:
+        kept[1].append((act, now))
+    return kept
+
+
+def work_draft(review, states: list[tuple[dict, dict]]) -> str | None:
+    """The draft family of a whole work, or None: what its newest approval stands on. Its language versions
+    share one Details record, so "this is a bill" is a fact of the work (owner, 24 December 2026, KM11-01):
+    approved as a bill in one language, nothing of it stays public as an Act in the others. An older
+    approval that stood on a bill does not hold down a work approved as an Act since. Approvals at the same
+    instant: a draft among them wins, whatever order they are read in (KF-01)."""
+    kept = None
+    for act, now in states:
+        kept = newest_approvals(kept, act, now)
+    for act, now in kept[1] if kept else ():
+        if draft := draft_family(review, act, now):
+            return draft
+    return None
+
+
+def draft_works(review, library, jurisdiction: str, only=None) -> set[str]:
+    """The works of a jurisdiction that are drafts as a whole (work_draft), read without building a text.
+    Each state is read once and only a work's newest approval is held (KF-04)."""
+    works: dict[str, tuple | None] = {}
+    for listed in library.documents():
+        if listed.get("jurisdiction") != jurisdiction or listed.get("part"):
+            continue
+        if only is not None and listed["id"] not in only:
+            continue
+        act = library.act(listed["id"])
+        work = published_work_id(act)
+        works[work] = newest_approvals(works.get(work), act, review.state(act))
+    return {work for work, kept in works.items() if kept and work_draft(review, kept[1])}
 
 
 def document_type(family: str | None, kind: str | None) -> str:
@@ -614,6 +688,8 @@ def catalogue_entries(item: Approved, decision: dict) -> dict:
     """The legacy catalogue rows for one approved work: its source, rights record, citation and
     issuing authority. Raises Refused when the record lacks what a catalogue entry needs."""
     record, place = item.record, item.record.place.code
+    if record.identity.family in DRAFT_FAMILIES:
+        raise Refused(f"{item.work}: {DRAFT_REFUSED}")
     url = next((str(p.url) for p in record.publications if p.url), None)
     if url is None:
         if item.has_publication_url:
@@ -1262,7 +1338,7 @@ class Bound:
     # Every text any approval of it bound, which is how a published text is known to be its own. None where
     # the approvals were not read: it then answers for every text of its language.
     past: set[str] | None = None
-    why: str | None = None  # what someone recorded when nothing is bound: "revoked" or "held"
+    why: str | None = None  # what someone recorded when nothing is bound: "revoked", "held" or "draft"
     # Its approval is out of date and not revoked (edit_waits): `hashes` is then every text its approvals
     # accept, so whichever of them is public stays.
     edited: bool = False
@@ -1315,6 +1391,7 @@ class Texts:
     legacy_versions: dict[str, set[str]] = field(default_factory=dict)  # unresolved versions per document
     preserve: set[str] = field(default_factory=set)  # never infer withdrawal of unresolved versions
     statuses: dict[str, dict] = field(default_factory=dict)
+    drafts: set[str] = field(default_factory=set)  # works that are drafts as a whole (work_draft)
 
     invalid_preference: bool = False
 
@@ -1345,7 +1422,7 @@ class Texts:
         return Bound(document)
 
 
-def read_approvals(found: Texts, act: dict, now: dict, library, review=None) -> Bound:
+def read_approvals(found: Texts, act: dict, now: dict, library, review=None, *, draft=...) -> Bound:
     """Add to `found` what this document's approvals bind, from its review state (workbench.review)."""
     head, approvals = now["head"], now.get("approvals")
     work = published_work_id(act)
@@ -1414,6 +1491,12 @@ def read_approvals(found: Texts, act: dict, now: dict, library, review=None) -> 
         bound.hashes |= {head.get("text_sha256")} - {None} if bound.past is None else bound.past
         if (head.get("materials") or {}).get("withheld_wording"):
             found.withheld.add(work)  # withheld as approved: an edit that lifts it waits for approval too
+    if draft is ...:
+        draft = draft_family(review, act, now) if review is not None else None
+    if draft:
+        # Its approval binds nothing and holds nothing public: a recorded reason, as a revocation is.
+        bound.why, bound.hashes, bound.files = "draft", set(), set()
+        bound.current = bound.waits = bound.edited = False
     return bound
 
 
@@ -1460,12 +1543,17 @@ FILES_DISAGREE = (
 )
 
 
-def texts_from_workbench(review, library, store, jurisdiction: str, only=None, *, previous=None) -> Texts:
+def texts_from_workbench(
+    review, library, store, jurisdiction: str, only=None, *, previous=None, drafts=None
+) -> Texts:
     """Each language version whose latest approval covers its current pages, details and text, built
     again from those pages; refused when the text or structure differ from what the approval bound.
     With them, what each document's approvals bind, publishable or not. Of the documents in `only` when
     given."""
     found = Texts()
+    # The works that are drafts as a whole: every text of one is refused, an annex's too. A run has read
+    # them already (from_workbench); the texts command reads them here.
+    found.drafts = set(draft_works(review, library, jurisdiction, only) if drafts is None else drafts)
     raw_by_published: dict[str, set[str]] = {}
     for listed in library.documents():
         if listed.get("jurisdiction") != jurisdiction:
@@ -1484,7 +1572,11 @@ def texts_from_workbench(review, library, store, jurisdiction: str, only=None, *
         now = review.state(act, text=True)
         head, built = now["head"], now["text"]
         language = language_of(act.get("language"))
-        approvals = read_approvals(found, act, now, library, review)
+        whole = DRAFT_REFUSED if work in found.drafts else ...
+        approvals = read_approvals(found, act, now, library, review, draft=whole)
+        if approvals.why == "draft":
+            found.skipped[act["id"]] = DRAFT_REFUSED
+            continue
         if not now["approved"]:
             continue
         if act.get("text_held"):
@@ -2937,11 +3029,14 @@ def publish_country(
         }
         for i in reading.documents
     }
+    drafts = {reading.work(i) for i in reading.documents if reading.texts.of(i).why == "draft"}
     for i, row in rows.items():
         if reading.work(i) in taken["taken_down"]:
             why = (
                 "names are withheld in this case: its details return without them at a later run"
                 if reading.work(i) in reading.texts.withheld
+                else DRAFT_REFUSED
+                if reading.work(i) in drafts
                 else "its approval lapsed or was revoked"
             )
             row.update(details="taken_down", reason=why)
@@ -3101,6 +3196,8 @@ def publish_country(
             row["details"] = "public"
         elif work in reading.texts.edited and work in taken["records_public"]:
             row["details"] = "public"
+        elif work in drafts and row["details"] != "taken_down":
+            row.update(details="blocked", reason=DRAFT_REFUSED)
         elif work in reading.waiting and row["details"] != "taken_down":
             row["reason"] = NOT_CURRENT
     summary = {
@@ -3121,7 +3218,9 @@ def publish_country(
         summary["texts"] = {"blocked": str(refused)} | undone
         return name_too_large(summary), settled()
     # A country's texts are built here, and let go with it: they are the bulk of what a run could hold.
-    texts = texts_from_workbench(review, library, review_store, jurisdiction, only=set(reading.documents))
+    texts = texts_from_workbench(
+        review, library, review_store, jurisdiction, only=set(reading.documents), drafts=reading.texts.drafts
+    )
     texts.preserve.update(reading.texts.preserve)
     texts.unsupported.update(reading.texts.unsupported)
     settle_edits(texts, previous, set(), set())

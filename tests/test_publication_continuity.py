@@ -437,6 +437,9 @@ class History(Collection):
     def role_when_approved(self, act, head):
         return (head or {}).get("role") or "main"
 
+    def family_when_approved(self, act, head):
+        return "legislation"  # every history here is of an enacted law (M11-T8a)
+
     def state(self, act, text=False):
         base, f = super().state(act, text), self.docs[act["id"]]
         head = f["history"][0]

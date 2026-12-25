@@ -824,6 +824,9 @@ def test_a_judgment_whose_text_is_held_waits_for_its_details_alone(tmp_path, mon
         def state(self, act, text=False):
             return {"head": {"decision": "approved"}, "text": None, "approved": True}
 
+        def built(self, act, view):
+            return None  # its details make no record here: no family to refuse (M11-T8a)
+
     texts = publish.texts_from_workbench(Approved(), library, store, "ng")
     assert texts.approved == [] and texts.skipped[act["id"]].startswith("its text is held: 4 words masked")
 

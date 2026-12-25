@@ -1227,6 +1227,9 @@ class Collection:
     def role_when_approved(self, act, head):
         return self.docs[act["id"]].get("role", "main")
 
+    def family_when_approved(self, act, head):
+        return "legislation"  # the laws here were approved as laws (M11-T8a has its own double)
+
     # the review store
     def legal_event_revisions(self):
         return []
