@@ -60,6 +60,7 @@ from workbench import looks as warning_looks
 from workbench import operators as operators_section
 from workbench import publishing as publishing_section
 from workbench import reader_reports as reader_reports_section
+from workbench import series as series_register
 from workbench import status as legal_status
 from workbench import traffic as traffic_section
 from workbench.review import Review, blind, research_pending, to_do
@@ -2955,6 +2956,7 @@ def create_app(
         }
 
     legal_status.install(app, store, library, review, leads=status_leads)
+    series_register.install(app, store, library, review)
     warning_looks.install(app, store, library, review, siblings=sibling_act_ids, evict=_evict_work)
     citations.install(app, store, library, review)
     findings.install(app, store, library, review)

@@ -445,3 +445,59 @@ def test_the_review_tables_hold_the_same_rules_on_postgresql(pg_engine):
 
     store.metadata.create_all(pg_engine, tables=list(TABLES))
     check(pg_engine)
+
+
+def test_the_workbench_rules_for_series_and_appearances_hold_on_postgresql(pg_engine):
+    """The same flow the SQLite tests run through the routes, here on PostgreSQL with its lock and its
+    partial index: propose and check a series, tie a record to it, and the refusals between."""
+    from workbench import series as register
+    from workbench import store as review
+
+    review.metadata.create_all(pg_engine)
+    store = review.Store(pg_engine)
+    store.add_operator("reviewer@example.org", "Rev", {"reviewer"})
+    store.add_operator("approver@example.org", "App", {"reviewer", "approver"})
+    reviewer = {"email": "reviewer@example.org", "operator": {"roles": ["reviewer"]}}
+    approver = {"email": "approver@example.org", "operator": {"roles": ["reviewer", "approver"]}}
+    gazette = {
+        "jurisdiction": "ng", "kind": "gazette", "languages": ["en"], "evidence_url": "https://example.org/g",
+        "names": [{"language": "en", "name": "Made-up Official Gazette", "role": "current"}],
+    }  # fmt: skip
+    made = register.propose_series(store, reviewer, gazette)
+    assert made == {"series_id": "ng-made-up-official-gazette", "revision": 1}
+    with pytest.raises(register.Refused):
+        register.propose_series(store, reviewer, gazette)  # the ID is taken
+    with pytest.raises(register.Refused):
+        register.decide_series(store, reviewer, made["series_id"], {"revision": 1, "decision": "checked"})
+    register.decide_series(store, approver, made["series_id"], {"revision": 1, "decision": "checked"})
+    back = {**gazette, "relations": [{"other_series": made["series_id"], "kind": "succeeded_by"}]}
+    with pytest.raises(register.Refused):
+        register.propose_series(store, reviewer, {**back, "expected_revision": 1}, made["series_id"])
+
+    work = "ng-made-up-act"
+    values = {
+        "identity.family": "legislation",
+        "publication.kind": "gazette",
+        "publication.name": "Made-up Official Gazette",
+    }
+    store.save_details(work, 0, "reviewer@example.org", details=values, absent={}, status="confirmed")
+    body = {"kind": "tied", "series_id": made["series_id"], "evidence": {"page": 1}}
+    tied = register.propose_appearance(store, approver, work, work, body)
+    with pytest.raises(register.Refused) as second:
+        register.propose_appearance(store, reviewer, work, work, body)
+    assert second.value.code == 409 and "already has an appearance" in str(second.value)
+    with pytest.raises(register.Refused):
+        register.decide_appearance(
+            store, approver, work, work, tied["occurrence_id"], {"revision": 1, "decision": "checked"}
+        )
+    done = register.decide_appearance(
+        store, reviewer, work, work, tied["occurrence_id"], {"revision": 1, "decision": "checked"}
+    )
+    assert done["decision"] == "checked"
+    shown = register.appearances(store, work)["appearances"][0]
+    assert (shown["state"], shown["in_force"], shown["series"]["name"]) == (
+        "checked",
+        1,
+        "Made-up Official Gazette",
+    )
+    assert register.register(store, "ng", "official")[0]["appearances"] == 1

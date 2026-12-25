@@ -506,6 +506,7 @@ async function loadMe() {
   who.replaceChildren(
     el("a", { class: "nav-link", href: "#/", text: "Documents" }),
     el("a", { class: "nav-link", href: "#/queue", text: "Work queue" }),
+    el("a", { class: "nav-link", href: "#/series", text: "Series" }),
     result.data.agents ? el("a", { class: "nav-link", href: "#/agents", text: "Agents" }) : "",
     result.data.access ? el("a", { class: "nav-link", href: "#/access", text: "Access" }) : "",
     result.data.operators ? el("a", { class: "nav-link", href: "#/operators", text: "Operators" }) : "",
@@ -2291,6 +2292,8 @@ async function detailsView(actId) {
       const groupFields = fields.filter((f) => f.group === group.key);
       // The legal status has a record of its own (Phase 1b): one panel in place of its three fields.
       const drawn = groupFields.map((f) => !STATUS_FIELDS.has(f.key) ? row(f) : f.key === "status.legal" ? statusSummary(actId) : null);
+      // Which series the publication is in has a record of its own too (M11b-02): a line that leads to it.
+      if (group.key === "publication" && groupFields.length) drawn.push(publicationsSummary(actId));
       return groupFields.length ? el("div", { class: "card details-group" }, el("h3", { text: group.label }), drawn) : null;
     });
     groupsSlot.replaceChildren(...cards.filter(Boolean));
@@ -2725,6 +2728,27 @@ function statusSummary(actId) {
         el("p", {}, el("strong", { text: said }), waiting),
         el("p", {}, el("a", { href: `#/doc/${id}/changes` }, el("button", { text: "Status and changes" })), " ",
           el("span", { class: "muted small", text: "The status and the changes later laws make are researched and recorded there, apart from the Details: saving them never takes an approved text down." }))),
+      el("span"));
+  });
+  return box;
+}
+
+// The Details page's line for the record's publications in a series (series.js has the page itself):
+// what is recorded, and the way there.
+function publicationsSummary(actId) {
+  const id = encodeURIComponent(actId);
+  const box = el("div", { class: "detail-row stacked", "data-key": "publications" }, el("p", { class: "muted", text: "Loading the series…" }));
+  api(`/api/documents/${id}/publications`).then((result) => {
+    if (!result.ok) return box.replaceChildren(el("p", { class: "muted", text: message(result) }));
+    const all = result.data.appearances;
+    const checked = all.filter((a) => a.in_force).length, waiting = all.filter((a) => !a.latest.decision).length;
+    const said = !all.length ? "Not linked to a series yet" : `${checked} checked${waiting ? `, ${waiting} waiting for a check` : ""}`;
+    box.replaceChildren(
+      el("label", {}, "Series"),
+      el("div", { class: "detail-input" },
+        el("p", {}, el("strong", { text: said })),
+        el("p", {}, el("a", { href: `#/doc/${id}/publications`, text: "Open Publications" }), " ",
+          el("span", { class: "muted small", text: "Which gazette or journal series this is in is recorded there, apart from the Details." }))),
       el("span"));
   });
   return box;
@@ -5714,7 +5738,7 @@ async function route() {
   const { parts } = parseHash(location.hash);
   if (!location.hash.includes("/page/") || !document.querySelector(".review")) main(el("div", { class: "loading" }, el("span", { class: "spinner" }), "Loading…"));
   for (const link of document.querySelectorAll("#who .nav-link")) {
-    const section = ["access", "operators", "agents", "reports", "traffic", "queue", "publishing"].includes(parts[0]) ? `#/${parts[0]}` : "#/";
+    const section = ["access", "operators", "agents", "reports", "traffic", "queue", "publishing", "series"].includes(parts[0]) ? `#/${parts[0]}` : "#/";
     link.classList.toggle("on", link.hash === section);
   }
   try {
@@ -5726,6 +5750,8 @@ async function route() {
     if (parts[0] === "doc" && parts[2] === "changes") return await lawChangesView(parts[1]);
     if (parts[0] === "doc" && parts[2] === "instructions") return await instructionsView(parts[1]);
     if (parts[0] === "doc" && parts[2] === "citations") return await citationsView(parts[1]);
+    if (parts[0] === "doc" && parts[2] === "publications") return await publicationsView(parts[1]);
+    if (parts[0] === "series") return await seriesView(parts.slice(1));
     if (parts[0] === "doc" && parts[2] === "findings") return await findingsView(parts[1]);
     if (parts[0] === "doc" && parts[2] === "propositions") return await propositionsView(parts[1]);
     if (parts[0] === "claim") return await claimView();
