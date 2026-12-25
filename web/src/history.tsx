@@ -24,7 +24,12 @@ export type Related = {
   // The reviewed changes to a law's words that this link restates (GRF-11): how many, whether one reaches
   // the whole law, the parts they reach, and whether two give different dates. Absent: the link is
   // between the records as wholes and says nothing of any provision.
-  effects?: { changes: number; whole: boolean; parts: string[]; dates_differ: boolean };
+  effects?: {
+    changes: number;
+    whole: boolean;
+    parts: string[];
+    dates_differ: boolean;
+  };
 };
 export type History = {
   source_id: string;
@@ -99,8 +104,7 @@ function Item({ item }: { item: Related }) {
       <span className="history-meta">
         {paragraph(item)}
         {item.effective_date ? ` · from ${day(item.effective_date)}` : ""}
-        {item.kind !== "repealed_by" &&
-        item.kind !== "superseded_by" &&
+        {item.kind !== "repealed_by" && item.kind !== "superseded_by"
           ? ` · ${LEGAL_STATUS[item.legal_status] ?? item.legal_status}`
           : ""}
         {" · "}
