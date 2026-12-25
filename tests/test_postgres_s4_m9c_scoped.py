@@ -280,3 +280,31 @@ def test_what_the_workbench_approves_is_what_is_staged_and_served(store, v1, wor
     assert decide(advocate, fid, "withdrawn", 3, comment="Superseded.").status_code == 200
     assert staged() == {"added": 1, "unchanged": 2}
     assert served(v1) == []
+
+
+def test_a_reviewers_private_words_are_served_nowhere(cases, v1):
+    """EDT-08, no public headnotes (the part of EDT-T8 this build can show): a reviewer's reasons, the
+    statement of a proposition, the contrary cases considered and the reviewers' names stay in the record.
+    None of them is told by the findings route, the links, the record, the change feed or a search."""
+    secret = "Zyxquil"
+    private = {
+        "reasons": f"{secret} reasons the court never wrote.",
+        "contrary_considered": (f"{secret} v. Nobody",),
+    }
+    people = {"proposed_by": f"{secret} Reviewer", "approved_by": f"{secret} Advocate",
+              "approver_qualification": f"{secret} of the High Court"}  # fmt: skip
+    summary = (
+        proposition(ELSEWHERE.replace("3", "9"), "a third issue", statement=f"{secret} headnote.") | people
+    )
+    precedent.stage(cases.engine, precedent.PrecedentFile.model_validate({"propositions": [summary]}))
+    put(cases, finding(FOLLOWS_P) | private | people, order() | private | people)
+    assert len(served(v1)) == 1 and served(v1)[0]["treatments"] and served(v1)[0]["procedure"]
+    asked = [
+        f"/sources/{CITED}/treatment-findings", f"/sources/{CITING}/treatment-findings",
+        f"/sources/{CITED}/relationships", f"/sources/{CITING}/relationships",
+        f"/sources/{CITED}", f"/sources/{CITING}", "/changes", f"/search?q={secret}",
+    ]  # fmt: skip
+    for path in asked:
+        answer = v1.get(path)
+        assert answer.status_code == 200, (path, answer.text)
+        assert secret.lower() not in answer.text.lower(), path
