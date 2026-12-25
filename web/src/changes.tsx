@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Bell, Check, Copy, ExternalLink, History, Rss } from "lucide-react";
 import { Link, PageTitle, jurisdictionName } from "./site";
 import { copyText } from "./tools";
+import { type Card, ChangeCard } from "./change-card";
 
 export type ChangeEvent = {
   event_id: string;
@@ -16,6 +17,7 @@ export type ChangeEvent = {
   change_reason: string | null;
   summary: string;
   sources: string[];
+  card?: Card;
 };
 type Coverage = {
   feed_started_at: string | null;
@@ -76,7 +78,7 @@ export function ChangeList({ events, showWork = true }: { events: ChangeEvent[];
             <span className={"badge" + (e.event_type === "withdrawal" ? "" : " green")}>
               {LABEL[e.event_type] ?? e.event_type}
             </span>
-            <time dateTime={e.committed_at}>{day(e.committed_at)}</time>
+            <time dateTime={e.committed_at}>Recorded by Open Alvary {day(e.committed_at)}</time>
             {e.jurisdiction ? <span>{e.jurisdiction.name || jurisdictionName(e.jurisdiction.id)}</span> : null}
           </div>
           {showWork && e.work ? (
@@ -85,6 +87,10 @@ export function ChangeList({ events, showWork = true }: { events: ChangeEvent[];
             </h3>
           ) : null}
           <p>{e.summary}</p>
+          <ChangeCard
+            card={e.card}
+            record={(id, title) => <Link to={"/sources/" + encodeURIComponent(id)}>{title}</Link>}
+          />
           {showWork && e.sources.length ? (
             <a className="text-link" href={e.sources[0]} target="_blank" rel="noreferrer">
               Official source <ExternalLink size={14} aria-hidden="true" />

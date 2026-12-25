@@ -6,8 +6,18 @@ import { ApiError, api, go } from "./api";
 import { Dialog, External, Loading, Mark, Pill, Problem, useAsync, when } from "./ui";
 import { Heading, type PageProps } from "./pages";
 import { setUnsaved } from "./route";
+import { type Card, ChangeCard } from "../change-card";
 
-type Filters = { jurisdiction: string[]; work: string[]; type: string[]; class: string[]; language: string[]; q: string | null };
+type Filters = {
+  jurisdiction: string[];
+  work: string[];
+  type: string[];
+  class: string[];
+  language: string[];
+  q: string | null;
+  // The catalogue authorities followed; left out of a monitor that follows none.
+  issuer?: string[];
+};
 type Watch = {
   id: string;
   revision: number;
@@ -19,6 +29,8 @@ type Watch = {
   email: "off" | "daily" | "weekly";
   unread: number;
   activated_at: string;
+  // What its owner should know about it: an authority with no public records now, a webhook paused.
+  notices: string[];
 };
 type Limits = { watches: number; digest: "off" | "weekly" | "daily"; shared: boolean; used: number };
 type ChangeEvent = {
@@ -29,7 +41,30 @@ type ChangeEvent = {
   // A record no longer public, named by its IDs only, has no title or link.
   work: { id: string; title: string | null; url: string | null } | null;
   summary: string;
+  card?: Card;
 };
+// What a list of matches may be taken to mean, and what is known of each country it looks at.
+type Coverage = {
+  wording: string;
+  status: { id: string; name: string; state: "checked" | "incomplete" | "unavailable"; wording: string }[];
+  not_covered: string[];
+};
+type Authority = { id: string; name: string; public_works?: number };
+type Preview = {
+  events: ChangeEvent[];
+  coverage: Coverage;
+  issuers: Authority[];
+  issuer_notice: string | null;
+  withdrawal_notice: string | null;
+};
+// A catalogue search as a monitor: what is kept, what is left out, and how its matching differs.
+type FromSearch = Preview & {
+  filters: Filters;
+  dropped: { filter: string; label: string; value: string }[];
+  matching: string;
+  starts: string;
+};
+type Prefill = { work?: string; title?: string; authority?: Authority; issuer?: string; search?: FromSearch };
 type InboxItem = { id: string; watch: { id: string; name: string }; matched_at: string; read: boolean; event: ChangeEvent };
 type Country = { id: string; name: string; works: number };
 
@@ -52,6 +87,9 @@ function describe(filters: Filters, countries: Country[]) {
   const parts = [
     filters.jurisdiction.length ? filters.jurisdiction.map(name).join(", ") : null,
     filters.work.length ? `${filters.work.length} ${filters.work.length === 1 ? "record" : "records"}` : null,
+    filters.issuer?.length ? `${filters.issuer.length} ${filters.issuer.length === 1 ? "authority" : "authorities"}` : null,
+    filters.class.length ? filters.class.join(", ") : null,
+    filters.language.length ? filters.language.map((l) => l.toUpperCase()).join(", ") : null,
     filters.type.length ? filters.type.map((t) => LABEL[t] ?? t).join(", ") : null,
     filters.q ? `“${filters.q}”` : null,
   ].filter(Boolean);
@@ -73,26 +111,46 @@ function useCountries() {
 export function WatchesPage({ org }: PageProps) {
   const [tab, setTab] = useState<"inbox" | "watches">("inbox");
   const watches = useAsync(() => api<{ watches: Watch[]; limits: Limits }>(`/organisations/${org.id}/watches`), [org.id]);
-  const inbox = useAsync(() => api<{ items: InboxItem[] }>(`/organisations/${org.id}/inbox`), [org.id]);
+  const inbox = useAsync(() => api<{ items: InboxItem[]; coverage: Coverage }>(`/organisations/${org.id}/inbox`), [org.id]);
   const countries = useCountries();
   const [editing, setEditing] = useState<Watch | "new" | null>(null);
-  const [prefill, setPrefill] = useState<{ work?: string; title?: string } | null>(null);
+  const [prefill, setPrefill] = useState<Prefill | null>(null);
   const [deleting, setDeleting] = useState<Watch | null>(null);
   const [error, setError] = useState<unknown>(null);
   useEffect(() => {
-    // "Monitor this record" on a record page arrives as /console/monitor?new=1&work=<id>.
+    // "Follow updates" on a record page arrives as /console/monitor?new=1&work=<id>. A search arrives
+    // as ?new=1&from=search with the search itself in this tab's session storage, never in the address.
     const params = new URLSearchParams(location.search);
     const work = params.get("work");
-    if (params.get("new") && work) {
+    if (!params.get("new")) return;
+    history.replaceState(null, "", "/console/monitor");
+    if (work) {
       fetch("/site/v1/sources/" + encodeURIComponent(work))
         .then((r) => (r.ok ? r.json() : null))
         .then((source) => {
-          setPrefill({ work, title: source?.title });
+          const authority = source?.authority_id
+            ? { id: source.authority_id, name: source.authority_name || source.authority_id }
+            : undefined;
+          setPrefill({ work, title: source?.title, authority });
           setEditing("new");
         });
-      history.replaceState(null, "", "/console/monitor");
+    } else if (params.get("from") === "search") {
+      let search: unknown = null;
+      try {
+        search = JSON.parse(sessionStorage.getItem("oa.monitor.search") ?? "null");
+        sessionStorage.removeItem("oa.monitor.search");
+      } catch {
+        search = null;
+      }
+      if (!search) return;
+      api<FromSearch>(`/organisations/${org.id}/watches/from-search`, { method: "POST", body: { search } })
+        .then((found) => {
+          setPrefill({ search: found });
+          setEditing("new");
+        })
+        .catch(setError); // says why this search can't be a monitor: nothing is cut to fit
     }
-  }, []);
+  }, [org.id]);
   if (watches.loading && !watches.data) return <Loading />;
   if (watches.error) return <Problem error={watches.error} />;
   const { watches: list, limits } = watches.data!;
@@ -141,7 +199,10 @@ export function WatchesPage({ org }: PageProps) {
         items.length ? (
           <div className="card">
             <div className="card-head">
-              <h2>Latest matches</h2>
+              <div>
+                <h2>Latest matches</h2>
+                <CoverageNote coverage={inbox.data?.coverage} />
+              </div>
               {unread ? (
                 <button className="link" type="button" onClick={() => act(() => api(`/organisations/${org.id}/inbox/read`, { method: "POST", body: {} }))}>
                   <Check size={14} aria-hidden="true" /> Mark all read
@@ -153,7 +214,7 @@ export function WatchesPage({ org }: PageProps) {
                 <li key={item.id} className={item.read ? "" : "unread"}>
                   <div className="inbox-meta">
                     <Pill>{LABEL[item.event.event_type] ?? item.event.event_type}</Pill>
-                    <span>{when(item.event.committed_at)}</span>
+                    <span>Recorded by Open Alvary {when(item.event.committed_at)}</span>
                     <span>· {item.watch.name}</span>
                   </div>
                   {item.event.work?.url ? (
@@ -164,6 +225,7 @@ export function WatchesPage({ org }: PageProps) {
                     <span className="inbox-title">{item.event.work.id}</span>
                   ) : null}
                   <p>{item.event.summary}</p>
+                  <ChangeCard card={item.event.card} />
                 </li>
               ))}
             </ol>
@@ -177,6 +239,7 @@ export function WatchesPage({ org }: PageProps) {
                 ? "A monitor tells you about changes after it starts. New matches will appear here."
                 : "Create a monitor to hear when laws in a country, or a record you follow, change."}
             </p>
+            {list.length ? <CoverageNote coverage={inbox.data?.coverage} /> : null}
             {!list.length ? (
               <button className="btn" type="button" onClick={() => setEditing("new")}>
                 <Plus size={16} aria-hidden="true" /> New monitor
@@ -202,7 +265,14 @@ export function WatchesPage({ org }: PageProps) {
                 <tr key={w.id} className={w.state === "paused" ? "dim" : ""}>
                   <td>
                     {w.name} {w.visibility === "organisation" ? <Pill>Shared</Pill> : null}
-                    <small>{describe(w.filters, countries)}</small>
+                    <small>
+                      {describe(w.filters, countries)} · started {when(w.activated_at)}
+                    </small>
+                    {(w.notices ?? []).map((notice) => (
+                      <small key={notice} className="row-notice">
+                        {notice}
+                      </small>
+                    ))}
                   </td>
                   <td>{w.email === "off" ? "Off" : w.email === "daily" ? "Daily" : "Weekly"}</td>
                   <td>{w.state === "active" ? <Pill tone="good">Active</Pill> : <Pill tone="warn">Paused</Pill>}</td>
@@ -289,6 +359,34 @@ export function WatchesPage({ org }: PageProps) {
   );
 }
 
+// What a list of matches may be taken to mean. The wording differs for an empty and a non-empty list;
+// what is known of each country's sources opens beneath it.
+function CoverageNote({ coverage }: { coverage?: Coverage | null }) {
+  if (!coverage) return null;
+  return (
+    <div className="coverage-note">
+      <p className="fine">{coverage.wording}</p>
+      {coverage.status.length || coverage.not_covered.length ? (
+        <details>
+          <summary>What is known about each country's sources</summary>
+          <ul>
+            {coverage.status.map((s) => (
+              <li key={s.id}>
+                <b>{s.name}</b> {s.wording}
+              </li>
+            ))}
+            {coverage.not_covered.map((id) => (
+              <li key={id}>
+                <b>{id.toUpperCase()}</b> No public records are held for this country.
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+    </div>
+  );
+}
+
 function EmailChoice({ org, watch, limits, onChange }: { org: string; watch: Watch; limits: Limits; onChange: () => void }) {
   return (
     <label className="inline-select">
@@ -320,25 +418,48 @@ function WatchDialog({
 }: {
   org: string;
   watch: Watch | null;
-  prefill: { work?: string; title?: string } | null;
+  prefill: Prefill | null;
   limits: Limits;
   countries: Country[];
   onClose: () => void;
   onSaved: () => void;
 }) {
-  const start = watch?.filters;
-  const [name, setName] = useState(watch?.name ?? prefill?.title ?? "");
+  const search = prefill?.search;
+  const start = watch?.filters ?? search?.filters;
+  const [name, setName] = useState(watch?.name ?? prefill?.title ?? search?.filters.q ?? "");
   const [chosen, setChosen] = useState<string[]>(start?.jurisdiction ?? []);
   const [types, setTypes] = useState<string[]>(start?.type ?? []);
   const [works, setWorks] = useState<string[]>(start?.work ?? (prefill?.work ? [prefill.work] : []));
+  // Kept as they came: a monitor's document types, languages and authorities are not lost on an edit.
+  const [classes, setClasses] = useState<string[]>(start?.class ?? []);
+  const [languages, setLanguages] = useState<string[]>(start?.language ?? []);
+  const [issuers, setIssuers] = useState<string[]>(start?.issuer ?? []);
   const [q, setQ] = useState(start?.q ?? "");
   const [email, setEmail] = useState<Watch["email"]>(watch?.email ?? "weekly");
   const [shared, setShared] = useState(watch?.visibility === "organisation");
-  const [preview, setPreview] = useState<ChangeEvent[] | null>(null);
+  const [preview, setPreview] = useState<Preview | null>(search ?? null);
   const [error, setError] = useState<unknown>(null);
   const [saving, setSaving] = useState(false);
-  const filters = { jurisdiction: chosen, work: works, type: types, q: q.trim() || undefined };
-  const empty = !chosen.length && !works.length && !types.length && !q.trim();
+  const filters = {
+    jurisdiction: chosen,
+    work: works,
+    type: types,
+    class: classes,
+    language: languages,
+    ...(issuers.length ? { issuer: issuers } : {}),
+    q: q.trim() || undefined,
+  };
+  const empty =
+    !chosen.length && !works.length && !types.length && !classes.length && !languages.length && !issuers.length && !q.trim();
+  // An authority's name: from the record that brought the person here, or from the last preview.
+  const authorityName = (id: string) =>
+    (prefill?.authority?.id === id ? prefill.authority.name : null) ?? preview?.issuers.find((a) => a.id === id)?.name ?? id;
+  const following = prefill?.authority && issuers.includes(prefill.authority.id) ? "authority" : "record";
+  useEffect(() => {
+    // Arriving from a record page: show what following it would have told you, without a click.
+    if (!watch && prefill?.work) showPreview();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   function toggle(list: string[], set: (v: string[]) => void, value: string) {
     set(list.includes(value) ? list.filter((v) => v !== value) : [...list, value]);
     setPreview(null);
@@ -346,11 +467,7 @@ function WatchDialog({
   async function showPreview() {
     setError(null);
     try {
-      const answer = await api<{ events: ChangeEvent[] }>(`/organisations/${org}/watches/preview`, {
-        method: "POST",
-        body: { filters },
-      });
-      setPreview(answer.events.slice(0, 5));
+      setPreview(await api<Preview>(`/organisations/${org}/watches/preview`, { method: "POST", body: { filters } }));
     } catch (e) {
       setError(e);
     }
@@ -380,6 +497,86 @@ function WatchDialog({
           <label htmlFor="watch-name">Name</label>
           <input id="watch-name" type="text" required maxLength={100} value={name} onChange={(e) => setName(e.target.value)} placeholder="Nigerian legislation" />
         </div>
+        {search ? (
+          <div className="consent" role="note" aria-label="What this monitor keeps from your search">
+            <p>{search.matching}</p>
+            <p>{search.starts}</p>
+            {search.dropped.length ? (
+              <p>
+                <b>Not kept:</b> {search.dropped.map((d) => `${d.label} (${d.value})`).join(", ")}. A monitor
+                can't narrow by {search.dropped.length === 1 ? "this" : "these"}, and{" "}
+                {search.dropped.length === 1 ? "it is" : "they are"} not saved anywhere.
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+        {!watch && prefill?.work && prefill.authority ? (
+          <fieldset className="field plain">
+            <legend>What to follow</legend>
+            <div className="row">
+              <label className={"choice compact" + (following === "record" ? " on" : "")}>
+                <input
+                  type="radio"
+                  name="watch-follow"
+                  checked={following === "record"}
+                  onChange={() => (setWorks([prefill.work!]), setIssuers([]), setPreview(null))}
+                />
+                <span>This record</span>
+              </label>
+              <label className={"choice compact" + (following === "authority" ? " on" : "")}>
+                <input
+                  type="radio"
+                  name="watch-follow"
+                  checked={following === "authority"}
+                  onChange={() => (setWorks([]), setIssuers([prefill.authority!.id]), setPreview(null))}
+                />
+                <span>Everything from {prefill.authority.name}</span>
+              </label>
+            </div>
+          </fieldset>
+        ) : null}
+        {issuers.length ? (
+          <div className="field">
+            <span>Catalogue authority / issuer</span>
+            <div className="row">
+              {issuers.map((id) => (
+                <Pill key={id}>
+                  {authorityName(id)}{" "}
+                  <button className="link" type="button" aria-label={`Stop following ${authorityName(id)}`} onClick={() => toggle(issuers, setIssuers, id)}>
+                    ×
+                  </button>
+                </Pill>
+              ))}
+            </div>
+            <small>
+              The authority a record is filed under in this catalogue. Changes are matched from when authorities
+              began to be recorded, not before.
+            </small>
+          </div>
+        ) : null}
+        {classes.length || languages.length ? (
+          <div className="field">
+            <span>Document type and language</span>
+            <div className="row">
+              {classes.map((c) => (
+                <Pill key={"c" + c}>
+                  {c.replace(/_/g, " ")}{" "}
+                  <button className="link" type="button" aria-label={`Remove document type ${c}`} onClick={() => toggle(classes, setClasses, c)}>
+                    ×
+                  </button>
+                </Pill>
+              ))}
+              {languages.map((l) => (
+                <Pill key={"l" + l}>
+                  {l.toUpperCase()}{" "}
+                  <button className="link" type="button" aria-label={`Remove language ${l}`} onClick={() => toggle(languages, setLanguages, l)}>
+                    ×
+                  </button>
+                </Pill>
+              ))}
+            </div>
+          </div>
+        ) : null}
         {works.length ? (
           <div className="field">
             <span>Record</span>
@@ -428,7 +625,8 @@ function WatchDialog({
         </fieldset>
         <div className="field">
           <label htmlFor="watch-q">Keyword</label>
-          <input id="watch-q" type="text" maxLength={200} value={q} onChange={(e) => (setQ(e.target.value), setPreview(null))} placeholder="Words in the title or citation" />
+          <input id="watch-q" type="text" maxLength={200} value={q} onChange={(e) => (setQ(e.target.value), setPreview(null))} placeholder="Words in the title or citation" aria-describedby="watch-q-help" />
+          <small id="watch-q-help">Whole words in a record's title or citation. The full text is not searched. Up to 200 characters.</small>
         </div>
         <div className="grid2">
           <div className="field">
@@ -456,18 +654,30 @@ function WatchDialog({
               Preview recent changes
             </button>
           </div>
-          {preview ? (
-            preview.length ? (
-              <ul className="preview-list">
-                {preview.map((e) => (
-                  <li key={e.event_id}>
-                    <b>{LABEL[e.event_type] ?? e.event_type}</b> · {when(e.committed_at)} · {e.summary}
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="fine">No changes like this in the last 90 days.</p>
-            )
+          <div aria-live="polite">
+            {preview ? (
+              <>
+                {preview.events.length ? (
+                  <ul className="preview-list">
+                    {preview.events.slice(0, 5).map((e) => (
+                      <li key={e.event_id}>
+                        <b>{LABEL[e.event_type] ?? e.event_type}</b> · {when(e.committed_at)} · {e.summary}
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+                <p className="fine">
+                  {preview.events.length ? "" : "Last 90 days: "}
+                  {preview.coverage.wording}
+                </p>
+                {preview.issuer_notice && issuers.length ? <p className="fine">{preview.issuer_notice}</p> : null}
+              </>
+            ) : null}
+          </div>
+          {preview?.withdrawal_notice ? (
+            <p className="callout" role="note">
+              {preview.withdrawal_notice}
+            </p>
           ) : null}
         </div>
         <Problem error={error} />

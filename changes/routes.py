@@ -12,6 +12,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response
 from sqlalchemy.engine import Connection
 
+from changes.cards import with_card
 from changes.feed import Feed, FeedError, Filters, Tokens, atom, rss
 from rights.lineage import restrictions
 
@@ -76,7 +77,10 @@ def _one(values, name):
 
 
 def create_router(
-    connect: Callable[[], AbstractContextManager[Connection]], origin: Callable[[Request], str] = site_origin
+    connect: Callable[[], AbstractContextManager[Connection]],
+    origin: Callable[[Request], str] = site_origin,
+    *,
+    cards: bool = False,
 ) -> APIRouter:
     router = APIRouter()
 
@@ -130,7 +134,13 @@ def create_router(
     @router.get("/changes/recent")
     def recent(request: Request):
         """Newest first, the same window as the feeds, for pages that show the latest changes."""
-        return run(request, lambda feed: {"events": feed.recent(Filters.parse(_values(request, PARAMETERS)))})
+
+        def work(feed: Feed):
+            events = feed.recent(Filters.parse(_values(request, PARAMETERS)))
+            # The website's pages show each change's card (changes.cards); the API's events stay as they are.
+            return {"events": [with_card(e) for e in events] if cards else events}
+
+        return run(request, work)
 
     @router.get("/changes/feed.atom")
     def feed_atom(request: Request):

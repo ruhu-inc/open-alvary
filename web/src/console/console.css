@@ -1385,6 +1385,73 @@ svg .chart-label {
   width: auto;
 }
 
+/* Monitor: what a search keeps, what a list of matches means, a monitor's own notices. */
+.consent {
+  border-left: 3px solid var(--accent-text);
+  background: var(--panel);
+  padding: 10px 14px;
+  font-size: 13.5px;
+  display: grid;
+  gap: 6px;
+}
+.coverage-note {
+  display: grid;
+  gap: 4px;
+  max-width: 72ch;
+}
+.coverage-note details {
+  font-size: 13px;
+  color: var(--muted);
+}
+.coverage-note summary {
+  cursor: pointer;
+  min-height: 28px;
+  display: flex;
+  align-items: center;
+}
+.coverage-note ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 4px;
+}
+td small.row-notice {
+  display: block;
+  color: var(--warn-ink);
+}
+.change-card {
+  font-size: 13px;
+}
+.change-card dl {
+  margin: 0;
+  display: grid;
+  gap: 2px;
+}
+.change-card dl > div {
+  display: grid;
+  grid-template-columns: minmax(110px, 180px) 1fr;
+  gap: 10px;
+}
+.change-card dt {
+  color: var(--muted);
+}
+.change-card dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.inbox .change-card p.change-note,
+.change-card .change-note {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+@media (max-width: 560px) {
+  .change-card dl > div {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+}
+
 /* Webhooks (SUB C3) */
 .endpoint-url {
   display: flex;

@@ -1354,6 +1354,15 @@ def create_console_app(
             session["person_id"], organisation_id, data.get("filters"), site_origin(request)
         )
 
+    @app.post(watch_path + "/from-search")
+    def watch_from_search(request: Request, organisation_id: str, sent: object = Depends(json_sent)):
+        """A catalogue search as a monitor, to read before saving. The search travels in the body: its
+        words are never in a path or a query string."""
+        session = guard(request, write=True)
+        return watches.convert(
+            session["person_id"], organisation_id, body(sent).get("search"), site_origin(request)
+        )
+
     @app.patch(watch_path + "/{watch_id}")
     def update_watch(
         request: Request, organisation_id: str, watch_id: str, sent: object = Depends(json_sent)

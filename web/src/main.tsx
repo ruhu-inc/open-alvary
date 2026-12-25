@@ -10,6 +10,7 @@ import { createRoot } from "react-dom/client";
 import {
   ArrowUpRight,
   ArrowRight,
+  Bell,
   Search,
   BookOpen,
   ShieldCheck,
@@ -557,6 +558,38 @@ function plural(n: number, one: string, many: string) {
   return `${n} ${n === 1 ? one : many}`;
 }
 // The catalogue for a route's query: results, filters with counts, sorting and pages. Compact, on the
+// A search as a monitor (console, "Monitor"). The search is handed over in this tab's session storage,
+// not in the address: its words stay out of the address bar, the history and any server's logs.
+const MONITOR_KEPT = ["jurisdiction", "type", "language"];
+function MonitorSearch({ q, params }: { q: string; params: URLSearchParams }) {
+  if (!q && !MONITOR_KEPT.some((name) => params.get(name))) return null;
+  return (
+    <p className="monitor-search">
+      <button
+        type="button"
+        className="text-link"
+        onClick={() => {
+          const search: Record<string, string> = {};
+          if (q) search.q = q;
+          for (const [name] of FILTERS) {
+            const value = params.get(name);
+            if (value) search[name] = value;
+          }
+          try {
+            sessionStorage.setItem("oa.monitor.search", JSON.stringify(search));
+          } catch {
+            // Without session storage the console opens an empty monitor: nothing is sent another way.
+          }
+          location.assign("/console/monitor?new=1&from=search");
+        }}
+      >
+        <Bell size={14} aria-hidden="true" /> Monitor catalogue changes matching these filters
+      </button>
+      <span> You will see what a monitor keeps before anything is saved.</span>
+    </p>
+  );
+}
+
 // home page, it shows the first few sources and a link to the rest.
 function SourceList({
   compact = false,
@@ -756,6 +789,7 @@ function SourceList({
             </label>
           </div>
         </div>
+        <MonitorSearch q={q} params={params} />
         {list}
       </section>
     </div>

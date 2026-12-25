@@ -292,7 +292,7 @@ def create_site_app(
             yield connection
 
     if store.engine.dialect.name == "postgresql":  # the change log lives in PostgreSQL
-        app.include_router(create_changes_router(change_session))
+        app.include_router(create_changes_router(change_session, cards=True))
 
     @app.get("/project")
     def project(request: Request):

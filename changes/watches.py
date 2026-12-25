@@ -18,6 +18,8 @@ from sqlalchemy import text
 
 from accounts.ids import new_id, valid
 from accounts.store import AccountError, Accounts
+from changes import cards
+from changes.cards import with_card
 from changes.feed import Feed, FeedError, Filters, _Visibility
 
 MATCHER = "lexical-1"  # pinned matching rules; a change needs a visible new revision (SUB-03)
@@ -102,6 +104,53 @@ def parse_filters(raw) -> Filters:
             "invalid_input", 400, "Choose at least one country, record, authority, type or keyword."
         )
     return filters
+
+
+# A catalogue search made into a monitor (M11a). A monitor keeps the search's words, countries, document
+# types and languages. The other things a search can narrow by are no part of a change, so a monitor
+# cannot keep them: they are named to the person and stored nowhere.
+SEARCH_KEPT = {"jurisdiction": "jurisdiction", "type": "class", "language": "language"}
+SEARCH_DROPPED = {"year": "Year", "status": "Status", "access": "Text"}
+SEARCH_MATCHING = (
+    "A monitor matches whole words in a record's title and citation and in the summary of each change. It"
+    " does not read the full text, so it can match fewer records than this search found."
+)
+SEARCH_STARTS = "A monitor tells you of changes recorded after you save it, not of what is already there."
+KEYWORD_LIMIT = 200
+
+
+def from_search(search) -> tuple[dict, list[dict]]:
+    """A monitor's filters for a search as the catalogue's search page sent it, and what was left out.
+    Nothing is shortened to fit: words past the limit are refused, and so is a search of which nothing
+    a monitor can keep is left."""
+    if not isinstance(search, dict) or not set(search) <= {"q", *SEARCH_KEPT, *SEARCH_DROPPED}:
+        raise AccountError("invalid_input", 400, "This search can't be made into a monitor.")
+    if not all(isinstance(v, str) for v in search.values()):
+        raise AccountError("invalid_input", 400, "This search can't be made into a monitor.")
+    words = search.get("q", "").strip()
+    if len(words) > KEYWORD_LIMIT:
+        raise AccountError(
+            "keyword_too_long",
+            400,
+            f"A monitor's keywords are limited to {KEYWORD_LIMIT} characters. Shorten the search first:"
+            " nothing is cut off for you.",
+        )
+    raw = {kept: [search[name]] for name, kept in SEARCH_KEPT.items() if search.get(name, "").strip()}
+    if words:
+        raw["q"] = words
+    dropped = [
+        {"filter": name, "label": label, "value": search[name]}
+        for name, label in SEARCH_DROPPED.items()
+        if search.get(name, "").strip()
+    ]
+    if not raw:
+        raise AccountError(
+            "nothing_to_monitor",
+            400,
+            "A monitor can't keep any of this search's filters. Add words, a country, a document type or a"
+            " language.",
+        )
+    return raw, dropped
 
 
 def stored_filters(canonical: dict) -> Filters:
@@ -434,8 +483,11 @@ class Watches:
             feed = Feed(conn, None, origin, keyed=self.accounts.keyed(organisation_id, conn))
             self._validate(feed, filters)
             coverage = feed.coverage()
+            events = [with_card(e) for e in feed.recent(filters)[:20]]
             return {
-                "events": feed.recent(filters)[:20],
+                "events": events,
+                # What an empty or a non-empty preview may be taken to mean (changes.cards.coverage).
+                "coverage": cards.coverage(len(events), coverage, list(filters.jurisdiction)),
                 "feed_started_at": coverage["feed_started_at"],
                 "jurisdictions": coverage["jurisdictions"],
                 "notice": "A preview of recent changes. A watch notifies only changes after it starts.",
@@ -445,6 +497,20 @@ class Watches:
                 "issuer_notice": ISSUER_NOTICE if filters.issuer else None,
                 "withdrawal_notice": None if hears_withdrawals(filters.canonical()) else NO_WITHDRAWALS,
             }
+
+    def convert(self, person_id: str, organisation_id: str, search, origin: str) -> dict:
+        """What a monitor made from a catalogue search would be, for the person to read before saving:
+        the filters kept, those left out, how its matching differs from the search, and a preview.
+        Nothing is saved, and what was left out is kept nowhere."""
+        raw, dropped = from_search(search)
+        found = self.preview(person_id, organisation_id, raw, origin)
+        return found | {
+            "filters": parse_filters(raw).canonical(),
+            "dropped": dropped,
+            "matching": SEARCH_MATCHING,
+            "starts": SEARCH_STARTS,
+            "keyword_limit": KEYWORD_LIMIT,
+        }
 
     def inbox(self, person_id, organisation_id, origin, *, watch_id=None, unread=False, limit=50) -> dict:
         with self.engine.connect() as conn:
@@ -485,10 +551,11 @@ class Watches:
                         "matched_at": row["matched_at"],
                         "match_reasons": row["match_reasons"],
                         "read": row["read_at"] is not None,
-                        "event": event,
+                        "event": with_card(event),
                     }
                 )
-            return {"items": items}
+            # Shown with the inbox whether or not any email is sent: what its matches may be taken to mean.
+            return {"items": items, "coverage": cards.coverage(len(items), feed.coverage())}
 
     def mark_read(self, person_id, organisation_id, item_ids=None) -> None:
         with self.engine.begin() as conn:

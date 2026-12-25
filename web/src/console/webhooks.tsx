@@ -13,6 +13,9 @@ type Endpoint = {
   description: string | null;
   state: "pending_verification" | "active" | "paused" | "failing" | "disabled";
   watch_ids: string[];
+  // Monitors still attached to which nothing is sent, and why (a monitor that leaves out withdrawals).
+  paused_watch_ids?: string[];
+  notice?: string | null;
   signing_keys: { kid: string; created_at: string; retires_at: string | null }[];
   failure: { consecutive_failures: number; first_failure_at: string | null; last_error: string | null };
   last_delivery: { state: string; last_status: number | null; created_at: string } | null;
@@ -135,6 +138,20 @@ export function WebhooksPage({ org }: PageProps) {
                     {e.last_delivery ? ` · last delivery ${ago(e.last_delivery.created_at)} (${e.last_delivery.state})` : ""}
                   </p>
                   {e.failure.last_error && e.state !== "active" ? <p className="fine bad-text">{e.failure.last_error}</p> : null}
+                  {e.notice ? (
+                    <p className="callout" role="note">
+                      <span>
+                        <b>
+                          Paused for{" "}
+                          {(e.paused_watch_ids ?? []).map((id) => names[id] ?? "a monitor").join(", ") || "a monitor"}.
+                        </b>{" "}
+                        {e.notice}
+                      </span>
+                      <button className="link" type="button" onClick={() => go("/console/monitor")}>
+                        Go to Monitor
+                      </button>
+                    </p>
+                  ) : null}
                 </div>
               </div>
               <div className="row">

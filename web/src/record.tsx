@@ -156,20 +156,40 @@ export function RecordActions({
   children?: ReactNode;
 }) {
   const [copied, setCopied] = useState<"" | "copied" | "failed">("");
+  const [feed, setFeed] = useState<"" | "copied" | "failed">("");
+  // The record's public feed: anyone may follow it in a feed reader, with no account.
+  const feedLink =
+    location.origin + "/api/changes/feed.atom?work=" + encodeURIComponent(s.id);
   return (
     <div className="record-actions">
+      {/* Signed in or not, this opens the console's monitor with this record chosen and a preview. */}
       <a
         className="button outline"
         href={"/console/monitor?new=1&work=" + encodeURIComponent(s.id)}
       >
-        <Bell size={16} aria-hidden="true" /> Monitor this record
+        <Bell size={16} aria-hidden="true" /> Follow updates
       </a>
-      <a
+      <button
+        type="button"
         className="button ghost"
-        href={"/api/changes/feed.atom?work=" + encodeURIComponent(s.id)}
+        title="A feed of this record's changes, for a feed reader. No account needed."
+        onClick={async () =>
+          setFeed((await copyText(feedLink)) ? "copied" : "failed")
+        }
       >
-        <Rss size={16} aria-hidden="true" /> Feed
-      </a>
+        {feed === "copied" ? (
+          <Check size={16} aria-hidden="true" />
+        ) : (
+          <Rss size={16} aria-hidden="true" />
+        )}
+        <span aria-live="polite">
+          {feed === "copied"
+            ? "Feed link copied"
+            : feed === "failed"
+              ? "Copy failed"
+              : "Copy feed link"}
+        </span>
+      </button>
       <button
         type="button"
         className="button ghost"
