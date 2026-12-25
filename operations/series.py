@@ -198,8 +198,15 @@ def mirrored(url: str | None, mirrors) -> bool:
     return bool(at) and any(at == m or at.endswith("." + m) for m in mirrors)
 
 
-def _eligible(export, public, held, approved, place, start, existing, mirrors=()):
-    """Each publication in force as the row to publish, kept as it is published now, or skipped and why."""
+def _languages(versions) -> set[str]:
+    """The languages of a record's readable texts."""
+    return {(facts or {}).get("language") for facts in versions.values()}
+
+
+def _eligible(export, public, held, approved, place, start, existing, mirrors=(), texts=None):
+    """Each publication in force as the row to publish, kept as it is published now, or skipped and why.
+    ``texts``: the documents whose approved text this run read, each with its work; None where the run
+    did not say."""
     rows, kept, skipped = {}, set(), Counter()
     examples: dict[str, list[str]] = {}
 
@@ -225,6 +232,23 @@ def _eligible(export, public, held, approved, place, start, existing, mirrors=()
         if not evidence.get("url") and not public[work]["versions"]:
             skip("evidence_not_published", occurrence_id)
             continue
+        # An appearance of one language edition, by a page of it: that edition is the text to be public,
+        # not any other (KW-SR-04).
+        language = (a["scope"] or {}).get("language")
+        if not evidence.get("url") and language and language not in _languages(public[work]["versions"]):
+            skip("evidence_not_published", occurrence_id)
+            continue
+        # And it is a page of a document of this very record whose text this run publishes: a public
+        # text of another document of the record shows nothing of this one's page (W10). Where the run
+        # did not read the document as approved (an edit waits), what is public stays.
+        if not evidence.get("url") and texts is not None:
+            of = texts.get(evidence.get("document"))
+            if of is None and occurrence_id in existing:
+                kept.add(occurrence_id)
+                continue
+            if of is None or place(of)[0] != origin:
+                skip("evidence_not_published", occurrence_id)
+                continue
         tied = a["kind"] == "tied"
         if tied:
             if origin not in approved:
@@ -303,12 +327,15 @@ class Step:
     run read it; ``aliases``: workbench work -> published work; ``merges``: a merged work -> the work it
     went into; ``held``: published works that show no publication, and why (names_withheld, privacy_hold);
     ``mirrors``: the hosts of the collections' retrieval mirrors, whose addresses are never published;
+    ``texts``: each document whose approved text this run read, with its workbench work: a page of a
+    document is evidence only while that document's text is published (None: not said, nothing asked);
     ``scope``: in a bounded run (S2 M7), the works of its plan, the only ones it read. ``approved`` and
     what the readings add to ``held`` then cover those works alone, so the step leaves every other
     record as it is: it ends no hold outside them (AG-WHOLE-03) and copies nothing for them."""
 
     def __init__(self, export: dict | None, *, approved: dict, aliases: dict, merges: dict, held: dict,
-                 mirrors=(), scope=None):  # fmt: skip
+                 mirrors=(), scope=None, texts=None):  # fmt: skip
+        self.texts = texts
         self.scope = None if scope is None else frozenset(scope)
         self.mirrors = frozenset(m for m in mirrors if m)
         self.export = export or {"series": {}, "appearances": [], "confidential": []}
@@ -451,19 +478,24 @@ class Step:
     def _public(conn, t, works: set[str], written: set[str]) -> dict[str, dict]:
         """Which of these records are public, and each one's readable texts. One query for the records
         this write did not touch (a run copies inside every write, and a country has tens of thousands)."""
-        from changes.record import current
+        from changes.record import _version_facts, current
 
         rest = sorted(works - written)
         if rest and conn.scalar(text(f"SELECT baselined FROM {t['feed_state']}")):
+            kept = conn.execute(
+                text(
+                    f"SELECT work_id, readable_versions FROM {t['published_state']}"
+                    " WHERE visible AND work_id = ANY(:w)"
+                ),
+                {"w": rest},
+            ).all()
+            # Each readable text with its language, read once for them all.
+            ids, facts = sorted({v for row in kept for v in row.readable_versions or ()}), {}
+            for at in range(0, len(ids), 5000):
+                facts |= _version_facts(conn, ids[at : at + 5000])
             found = {
-                row.work_id: {"versions": list(row.readable_versions or ())}
-                for row in conn.execute(
-                    text(
-                        f"SELECT work_id, readable_versions FROM {t['published_state']}"
-                        " WHERE visible AND work_id = ANY(:w)"
-                    ),
-                    {"w": rest},
-                )
+                row.work_id: {"versions": {v: facts.get(v) for v in row.readable_versions or ()}}
+                for row in kept
             }
         else:
             found = current(conn, rest) if rest else {}
@@ -489,7 +521,7 @@ class Step:
         public = self._public(conn, t, works, written)
         rows, kept, skipped, examples = _eligible(
             export, public, self.held, self.approved, self.place, start.date() if start else None, existing,
-            self.mirrors,
+            self.mirrors, self.texts,
         )  # fmt: skip
         counts = {"added": 0, "updated": 0, "unchanged": len(kept), "removed": 0}
         changed = set(self.ended) if only is None else set(self.ended) & only

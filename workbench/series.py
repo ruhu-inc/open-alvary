@@ -20,7 +20,7 @@ here is public: a publishing run copies what is in force (stage 3).
 import hashlib
 import json
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from uuid import uuid4
 
 from fastapi import Body, FastAPI, HTTPException, Request
@@ -447,14 +447,20 @@ def facts_values(kind: str, body: dict) -> dict:
     return {key: value for key, value in out.items() if value is not None}
 
 
-def evidence_values(body: dict, act_id: str) -> dict:
+def evidence_values(body: dict, act_id: str, pages: int | None = None) -> dict:
+    """The evidence of an appearance: a page of this document, or a link and the day it was checked.
+    ``pages``: how many pages the document has, where that is known; a page past its end is refused
+    (W10). The day a link was checked is a day that has come."""
     given = body.get("evidence") or {}
     if given.get("url"):
         checked = str(given.get("checked_on") or "")
         try:
-            date.fromisoformat(checked)
+            day = date.fromisoformat(checked)
         except ValueError:
             raise Refused(422, "Give the day the link was checked") from None
+        # The reviewer's own day may be a day ahead of the clock here (UTC).
+        if day > now().date() + timedelta(days=1):
+            raise Refused(422, "The day the link was checked is not a day to come")
         return {"url": _url(given["url"], "The evidence"), "checked_on": checked}
     try:
         page = int(given.get("page") or 0)
@@ -465,6 +471,8 @@ def evidence_values(body: dict, act_id: str) -> dict:
             422,
             "Give the page of this document that shows the appearance, or a link and the day it was checked",
         )
+    if pages is not None and page > pages:
+        raise Refused(422, f"This document has {pages} pages: give the page that shows the appearance")
     return {"document": act_id, "page": page}
 
 
@@ -494,7 +502,9 @@ def needs_approver(head: dict, details: dict, decision: str) -> bool:
     )
 
 
-def propose_appearance(store, who: dict, work: str, act_id: str, body: dict) -> dict:
+def propose_appearance(
+    store, who: dict, work: str, act_id: str, body: dict, pages: int | None = None
+) -> dict:
     if "reviewer" not in who["operator"]["roles"]:
         raise Refused(403, "This needs the reviewer role")
     details = details_publication(store, work)
@@ -533,7 +543,7 @@ def propose_appearance(store, who: dict, work: str, act_id: str, body: dict) -> 
                     scope=body.get("scope") if isinstance(body.get("scope"), dict) else None,
                     facts=facts_values(kind, body),
                     tie_fingerprint=details["fingerprint"] if kind == "tied" else None,
-                    evidence=evidence_values(body, act_id), historic=historic,
+                    evidence=evidence_values(body, act_id, pages), historic=historic,
                     historic_reason=_text(body.get("historic_reason"), 2000, "The reason it is historic") or "",
                     reason=_text(body.get("reason"), 2000, "The reason") or "",
                     author=who["email"], created_at=now(),
@@ -881,9 +891,15 @@ def install(app: FastAPI, store, library, review) -> None:
     @app.post("/api/documents/{act_id}/publications")
     def publication_propose(request: Request, act_id: str, body: dict = JSON_BODY):
         who = auth.current(request, store, write=True)
-        _, work = document(act_id)
+        act, work = document(act_id)
+        count = act.get("page_count")
+        if not isinstance(count, int):
+            try:
+                count = len(library.reading(act_id)["pages"])
+            except Exception:  # no reading kept for it: the page is not checked against a count
+                count = None
         try:
-            return propose_appearance(store, who, work, act_id, body)
+            return propose_appearance(store, who, work, act_id, body, count)
         except (Refused, Conflict) as error:
             raise refuse(error) from error
 

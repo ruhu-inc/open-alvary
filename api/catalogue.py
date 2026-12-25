@@ -859,7 +859,7 @@ class LegacyCatalogue:
         )
         conn = self.repository.connection
         items = [
-            treatments.findings(conn, edge.assertion_id)
+            treatments.findings(conn, edge.assertion_id, self)
             | {"kind": edge.kind, "source_id": edge.source_id, "title": edge.title, "citation": edge.citation}
             for edge in page.items
             if edge.assertion_id

@@ -15,7 +15,7 @@ from test_postgres import migrate
 from test_postgres import pg_engine as pg_engine
 
 from api.store import Store, seed
-from changes.record import namespace
+from changes.record import current, namespace
 from operations.series import Step, fingerprint
 
 pytestmark = pytest.mark.postgres
@@ -70,8 +70,8 @@ def printed(name="Made-up Gazette", number="12", when=date(2031, 3, 4), kind="ga
                              pages="3-4", notice=None, when=N(value=when, precision="day"))])  # fmt: skip
 
 
-def step(what, *, approved=None, merges=None, held=None):
-    return Step(what, approved=approved or {}, aliases={}, merges=merges or {}, held=held or {})
+def step(what, *, approved=None, merges=None, held=None, texts=None):
+    return Step(what, approved=approved or {}, aliases={}, merges=merges or {}, held=held or {}, texts=texts)
 
 
 def run(store, what, **given):
@@ -298,6 +298,62 @@ def test_a_tied_publication_reads_the_approved_details_and_a_correction_or_move_
     # Taken away and added again is told, but the recorder still knows it had been seen.
     [seen] = rows(store, "publication_state_occurrence")
     assert seen["present"] is False
+
+
+def test_a_page_is_evidence_only_of_a_document_this_run_publishes(public_catalogue, cleared):
+    """W10: a record with a public text, and an appearance shown by a page of another document of it
+    that is not published. The record's public text shows nothing of that page: the appearance waits.
+    One already public stays while its document is not read as approved (an edit waits)."""
+    store, works = public_catalogue
+    store.save(cleared)
+    work = cleared.sources[0].id
+    what = export(appearance(1, work, url=False), series={GAZETTE: a_series()})
+    what["appearances"][0]["evidence"] = {"document": "ng-made-up-unpublished-document", "page": 9999}
+    report = run(store, what, texts={"ng-made-up-published-document": work})
+    assert report["skipped"] == {"evidence_not_published": 1}
+    assert rows(store, "source_publication", "corpus") == []
+    # Of a document of another record: no evidence of this one's page either.
+    report = run(store, what, texts={"ng-made-up-unpublished-document": works[-1]})
+    assert report["skipped"] == {"evidence_not_published": 1}
+    # Its own document published: shown.
+    report = run(store, what, texts={"ng-made-up-unpublished-document": work})
+    assert report["publications"]["added"] == 1
+    # Not read as approved in a later run: what is public stays.
+    report = run(store, what, texts={})
+    assert report["publications"]["unchanged"] == 1 and report["skipped"] == {}
+    assert len(rows(store, "source_publication", "corpus")) == 1
+
+
+def test_a_page_of_one_language_edition_needs_that_edition_public(public_catalogue, cleared):
+    """KW-SR-04: an appearance of the French edition, shown by a page, while only another edition of
+    the record is public: it waits. Of the edition that is public: shown."""
+    store, works = public_catalogue
+    store.save(cleared)
+    work = cleared.sources[0].id
+    with store.engine.connect() as conn:
+        [language] = {v["language"] for v in current(conn, [work])[work]["versions"].values()}
+    other = "fr" if language != "fr" else "en"
+    absent, present = appearance(1, work, url=False), appearance(2, work, url=False)
+    absent["scope"], present["scope"] = {"language": other}, {"language": language}
+    report = run(store, export(absent, present, series={GAZETTE: a_series()}))
+    assert report["skipped"] == {"evidence_not_published": 1}
+    assert [r["occurrence_id"] for r in rows(store, "source_publication", "corpus")] == [occ(2)]
+    # The same answer once the record is read from what was recorded of it, not afresh.
+    report = run(store, export(absent, present, series={GAZETTE: a_series()}))
+    assert report["skipped"] == {"evidence_not_published": 1} and report["publications"]["unchanged"] == 1
+
+
+def test_an_appearance_scoped_to_one_text_supplies_no_route(public_catalogue):
+    """W10: an appearance scoped more narrowly than a language edition is shown nowhere, so it is no
+    change of the record's publications and no route to its series."""
+    store, works = public_catalogue
+    narrow = appearance(1, works[0])
+    narrow["scope"] = {"language": "en", "version": "ng-made-up-version"}
+    whole = appearance(2, works[1])
+    run(store, export(narrow, whole, series={GAZETTE: a_series()}))
+    assert len(rows(store, "source_publication", "corpus")) == 2
+    told = {r[1] for r in routes(store)}
+    assert works[0] not in told and told <= {works[1]}
 
 
 def test_what_is_not_ready_is_skipped_and_said_and_is_no_error(public_catalogue, cleared):

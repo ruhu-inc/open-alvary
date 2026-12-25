@@ -234,16 +234,19 @@ def stage(engine, file: AssertionFile) -> dict:
 SHOWN = ("opinion", "issue", "forum", "forum_jurisdiction", "matter", "assessed_on")
 
 
-def findings(conn, citation_id: str) -> dict:
+def findings(conn, citation_id: str, service=None) -> dict:
     """A citation's live findings, in three groups that are never merged: treatments, procedure, and
     what is unresolved. A contested finding, and one whose proposition no longer stands as it was
-    assessed, keeps its scope and loses its conclusion. Each names the citing paragraph and, for a
-    treatment, the passage of the cited judgment it is about; a reviewer's reasons, summary and name
-    are not told."""
+    assessed, keeps its scope and loses its conclusion. So does one whose evidence has changed since it
+    was recorded: the citing paragraph no longer holds the words it quoted, or the cited paragraph no
+    longer holds its proposition's (W13). ``service``: the catalogue of this request, which reads both
+    paragraphs as they are public now. Each names the citing paragraph and, for a treatment, the
+    passage of the cited judgment it is about; a reviewer's reasons, summary and name are not told."""
     t = tables(conn)
     out = {"citation_id": citation_id, "treatments": [], "procedure": [], "unresolved": []}
     if t is None:
         return out
+    held = _Passages(conn, t, citation_id, service)
     rows = conn.execute(
         text(
             f"SELECT a.assertion_id, a.revision, a.family, a.review_state, a.body, a.family = 'procedure' OR"
@@ -258,7 +261,7 @@ def findings(conn, citation_id: str) -> dict:
         entry |= {k: row.body.get(k) for k in SHOWN}
         if row.family == "treatment":
             entry["cited_locator"] = row.cited_locator
-        if row.review_state == "contested" or not row.stands:
+        if row.review_state == "contested" or not row.stands or not held.both(row):
             why = "contested" if row.review_state == "contested" else "unassessed"
             out["unresolved"].append(entry | {"family": row.family, "state": why})
         elif row.family == "procedure":
@@ -266,6 +269,49 @@ def findings(conn, citation_id: str) -> dict:
         else:
             out["treatments"].append(entry | {k: row.body[k] for k in ("treatment", "direction")})
     return out
+
+
+class _Passages:
+    """Whether a finding's two passages still hold their words in the public texts, read once for a
+    citation. Without a catalogue to read them from (``service`` None), nothing is doubted."""
+
+    def __init__(self, conn, t: dict, citation_id: str, service):
+        self.conn, self.t, self.service, self.parts = conn, t, service, {}
+        self.link = None
+        if service is not None:
+            self.link = conn.execute(
+                text(f"SELECT citing_work, cited_work FROM {t['citation']} WHERE citation_id = :c"),
+                {"c": citation_id},
+            ).one_or_none()
+
+    def _of(self, work: str) -> dict:
+        from operations.citations import _parts
+
+        if work not in self.parts:
+            try:
+                self.parts[work] = _parts(self.service, work)
+            except LookupError:  # not public now: nothing of it holds
+                self.parts[work] = {}
+        return self.parts[work]
+
+    def both(self, row) -> bool:
+        from operations.citations import words_of
+
+        if self.service is None:
+            return True
+        if self.link is None:
+            return False
+        citing = self._of(self.link.citing_work).get(row.body["locator"])
+        if citing is None or words_of(row.body["quote"]) not in citing["words"]:
+            return False
+        if row.family != "treatment":
+            return True
+        of = self.conn.execute(
+            text(f"SELECT body FROM {self.t['proposition']} WHERE proposition_id = :p AND revision = :r"),
+            {"p": row.body["proposition"], "r": row.body["proposition_revision"]},
+        ).scalar()
+        cited = self._of(self.link.cited_work).get((of or {}).get("locator"))
+        return cited is not None and of["quote"] in cited["words"]
 
 
 def main(argv=None) -> int:

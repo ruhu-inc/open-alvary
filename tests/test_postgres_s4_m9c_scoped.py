@@ -10,6 +10,7 @@ import json
 
 import pytest
 from pydantic import ValidationError
+from sqlalchemy import text
 from test_citations import ACT, CITED, CITING, case_law
 from test_postgres import pg_engine as pg_engine  # noqa: F401
 from test_postgres_citations import (
@@ -27,6 +28,7 @@ from test_workbench_citations import proposed as proposed  # noqa: F401
 from test_workbench_citations import signed_in
 from test_workbench_citations import world as world  # noqa: F401
 
+from changes.record import namespace
 from operations import precedent
 from operations.dated_reviews import Refused
 from operations.treatments import AssertionFile, findings, stage
@@ -64,6 +66,8 @@ def order(**values):
                    order_scope="the order for costs only") | doctrine | values  # fmt: skip
 
 
+CITED_PARAGRAPH_3 = "The confession was voluntary, as the exhibits show."
+UNHELD = "prp_00000000-0000-4000-8000-000000000009"
 FOUR = (
     finding(FOLLOWS_P),
     finding(DISTINGUISHES_Q, Q, "distinguishes", direction="neutral", issue="the second issue"),
@@ -103,7 +107,8 @@ def cases(store):
     judgment (and one of another case)."""
     case_law(store)
     publish(store, to_act(), to_judgment())
-    file = {"propositions": [proposition(P, "the first issue"), proposition(Q, "the second issue", locator="para_3"),
+    file = {"propositions": [proposition(P, "the first issue"),
+                             proposition(Q, "the second issue", locator="para_3", quote=CITED_PARAGRAPH_3),
                              proposition(ELSEWHERE, "another case", decision=CITING)]}  # fmt: skip
     precedent.stage(store.engine, precedent.PrecedentFile.model_validate(file))
     return store
@@ -174,6 +179,37 @@ def test_a_finding_whose_proposition_no_longer_stands_loses_its_conclusion(cases
     assert served(v1)[0]["treatments"] == []
     put(cases, finding(FOLLOWS_P, revision=2, proposition_revision=3))
     assert [t["id"] for t in served(v1)[0]["treatments"]] == [FOLLOWS_P]
+
+
+def test_a_finding_whose_passages_no_longer_hold_their_words_loses_its_conclusion(cases, v1):
+    """W13: a finding is evidence of two passages. When the cited paragraph does not hold the words of
+    the proposition, or the citing paragraph no longer holds the words the finding quoted, the finding
+    keeps its scope and is told as unassessed; the proposition itself is told without its words."""
+    unheld = proposition(
+        UNHELD, "the third issue", locator="para_3", quote="words that paragraph never held."
+    )
+    precedent.stage(cases.engine, precedent.PrecedentFile.model_validate({"propositions": [unheld]}))
+    put(cases, finding(FOLLOWS_P), finding(RIVAL, UNHELD, "follows", issue="the third issue"))
+    [item] = served(v1)
+    assert [t["id"] for t in item["treatments"]] == [FOLLOWS_P]
+    assert [(u["id"], u["state"], u["cited_locator"]) for u in item["unresolved"]] == [
+        (RIVAL, "unassessed", "para_3")
+    ]
+    assert all("treatment" not in u and "direction" not in u for u in item["unresolved"])
+    # The citing paragraph as it would be after its text was replaced: the words quoted are not in it.
+    with cases.engine.begin() as conn:
+        table = namespace(conn).qualified(conn, "corpus", "treatment_assertion")
+        conn.execute(
+            text(
+                f"UPDATE {table} SET body = jsonb_set(body, '{{quote}}', '\"Words since taken out.\"')"
+                " WHERE assertion_id = :id"
+            ),
+            {"id": FOLLOWS_P},
+        )
+    [item] = served(v1)
+    assert item["treatments"] == [] and {u["id"] for u in item["unresolved"]} == {FOLLOWS_P, RIVAL}
+    # Read without a catalogue (the staging tool), nothing is doubted: the rule is the reader's.
+    assert [t["id"] for t in told(cases)["treatments"]] == [FOLLOWS_P, RIVAL]
 
 
 def test_findings_are_served_only_between_public_judgments_and_on_a_reviewed_citation(cases, v1):
@@ -325,10 +361,10 @@ def test_the_judgments_page_reads_what_it_decided_and_how_it_is_treated(cases, t
     assert cited.status_code == 200, cited.text
     page = cited.json()
     assert page["source_id"] == CITED and page["more_findings"] is False
-    # In paragraph order. Q's passage is not in its paragraph's words, so it is told without them.
+    # In paragraph order.
     assert [(p["proposition_id"], p["state"], p.get("role")) for p in page["propositions"]] == [
-        (Q, "unassessed", None), (P, "reviewed", "holding")]  # fmt: skip
-    assert "quote" not in page["propositions"][0] and page["propositions"][1]["quote"]
+        (Q, "reviewed", "holding"), (P, "reviewed", "holding")]  # fmt: skip
+    assert page["propositions"][0]["quote"] and page["propositions"][1]["quote"]
     [pair] = page["findings"]
     assert (pair["kind"], pair["source_id"]) == ("cited_by", CITING)
     assert len(pair["treatments"]) == 3 and len(pair["procedure"]) == 1 and pair["unresolved"] == []

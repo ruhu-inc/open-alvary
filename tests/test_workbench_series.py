@@ -474,3 +474,24 @@ def test_the_panel_says_whether_a_historic_mark_will_be_honoured_for_the_record(
     assert shown(p["reviewer"])["recording"]["historic_honoured"] is False
     script = (content.Path(series.__file__).parent / "static" / "series.js").read_text()
     assert "historicHint(data.recording)" in script and "A historic mark is ignored" in script
+
+
+def test_evidence_is_a_page_the_document_has_or_a_link_checked_on_a_day_that_has_come():
+    """W10: a page past the document's end is refused where its length is known, and so is a link said
+    to have been checked on a day to come."""
+    from datetime import date, timedelta
+
+    from workbench.series import Refused, evidence_values
+
+    assert evidence_values({"evidence": {"page": 3}}, "ng-made-up-doc", 3) == {
+        "document": "ng-made-up-doc",
+        "page": 3,
+    }
+    assert evidence_values({"evidence": {"page": 9999}}, "ng-made-up-doc")["page"] == 9999  # length unknown
+    with pytest.raises(Refused, match="has 3 pages"):
+        evidence_values({"evidence": {"page": 9999}}, "ng-made-up-doc", 3)
+    link = {"url": "https://example.org/made-up", "checked_on": date.today().isoformat()}
+    assert evidence_values({"evidence": link}, "ng-made-up-doc", 3)["url"] == link["url"]
+    later = link | {"checked_on": (date.today() + timedelta(days=3)).isoformat()}
+    with pytest.raises(Refused, match="not a day to come"):
+        evidence_values({"evidence": later}, "ng-made-up-doc", 3)

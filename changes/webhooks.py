@@ -104,7 +104,11 @@ def check_url(url) -> str:
     """An endpoint URL anyone may register: HTTPS on 443, a public host, no credentials."""
     if not isinstance(url, str) or not 9 <= len(url) <= 2000:
         raise Refused("Give an HTTPS URL of up to 2,000 characters.")
-    parts = urlsplit(url.strip())
+    try:
+        parts = urlsplit(url.strip())
+        port = parts.port  # a port that is no number is refused here, not an error later (KW-M11-02)
+    except ValueError:
+        raise Refused("Give an HTTPS URL of up to 2,000 characters.") from None
     host = (parts.hostname or "").lower()
     if parts.scheme != "https" or not host:
         raise Refused("Webhooks are delivered over HTTPS only.")
@@ -112,7 +116,7 @@ def check_url(url) -> str:
         raise Refused("The URL must not contain a user name or password.")
     if parts.fragment:
         raise Refused("The URL must not have a fragment (#).")
-    if parts.port not in (None, 443):
+    if port not in (None, 443):
         raise Refused("Webhooks are delivered to port 443.")
     if host in BLOCKED_NAMES or host.endswith(BLOCKED_NAMES[1:]):
         raise Refused("That address is not reachable from the internet.")
@@ -122,7 +126,9 @@ def check_url(url) -> str:
         literal = None
     if literal is not None and not public(str(literal)):
         raise Refused("That address is not reachable from the internet.")
-    return parts._replace(netloc=parts.netloc.replace(":443", ""), fragment="").geturl()
+    # Only the port is dropped: ":443" may also end an IPv6 address inside its brackets (KW-M11-01).
+    netloc = parts.netloc[: -len(":443")] if port == 443 else parts.netloc
+    return parts._replace(netloc=netloc, fragment="").geturl()
 
 
 def public(address: str) -> bool:
@@ -509,6 +515,9 @@ class Webhooks:
                 text(
                     f"SELECT id, filters FROM {self._t(conn, 'watch')} WHERE id = ANY(:ids)"
                     " AND organisation_id = :o AND (owner_person_id = :p OR visibility = 'organisation')"
+                    # Held until this write ends: an edit that drops withdrawals at the same moment
+                    # waits, and is then refused for the endpoint this write attached (KW-M11-03).
+                    " ORDER BY id FOR SHARE"
                 ),
                 {"ids": [w for w in watch_ids if isinstance(w, str)], "o": organisation_id, "p": person_id},
             ).all()

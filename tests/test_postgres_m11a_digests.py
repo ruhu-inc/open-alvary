@@ -396,6 +396,24 @@ def test_a_claim_with_no_attempts_left_is_closed_and_none_is_left_open(due, writ
     assert window["request_sealed"] is None and len(provider.calls) == int(written_down)
 
 
+@pytest.mark.parametrize("attempts", [1, MAX_ATTEMPTS])
+@pytest.mark.parametrize("left", ["request_sealed", "event_ids"])
+def test_a_claim_with_part_of_a_request_written_down_is_uncertain_at_either_limit(due, attempts, left):
+    """W15: a claim marked unattempted that still holds a sealed request, or the changes it listed, and
+    no fingerprint. Something may have been handed over: it is never called failed, and nothing is sent."""
+    (store, accounts, watches), owner, organisation, watch, later = due
+    provider = Provider()
+    digests = Digests(accounts, provider, BASE, SEALER)
+    digests.claim(owner, "weekly", *digests.window(owner, "weekly", later))
+    value = "'sealed-by-a-run-that-stopped'" if left == "request_sealed" else "'[]'::jsonb"
+    alter(accounts, f"{left} = {value}, attempts = :n", n=attempts)
+    lapse(accounts)
+    assert run(accounts, provider, later) == 0
+    [window] = windows(accounts)
+    assert window["outcome"] == "uncertain" and window["request_sealed"] is None
+    assert provider.calls == []
+
+
 def test_what_the_provider_says_decides_how_a_window_ends(due):
     (store, accounts, watches), owner, organisation, watch, later = due
     provider = Provider()

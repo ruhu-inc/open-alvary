@@ -32,6 +32,8 @@ from changes.webhooks import (
         "https://[::1]/hook",
         "https://user:pass@example.org/hook",
         "https://example.org:8443/hook",
+        "https://example.org:abc/hook",  # KW-M11-02: refused, not an error
+        "https://example.org:99999/hook",
         "https://example.org/hook#part",
         "ftp://example.org/hook",
     ],
@@ -227,3 +229,10 @@ def test_the_name_lookup_is_inside_the_deadline(monkeypatch):
         "https://hooks.example.org/x", b"{}", {}
     )
     assert outcome.status is None and "resolved within" in outcome.error and time.monotonic() - started < 0.8
+
+
+def test_only_the_port_is_dropped_from_an_address():
+    """KW-M11-01: ":443" inside an IPv6 address is part of the address."""
+    assert check_url("https://[2606:4700:4700::443]/hook") == "https://[2606:4700:4700::443]/hook"
+    assert check_url("https://[2606:4700:4700::443]:443/hook") == "https://[2606:4700:4700::443]/hook"
+    assert check_url("https://hooks.example.org:443/a:443/b") == "https://hooks.example.org/a:443/b"

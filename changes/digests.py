@@ -194,6 +194,15 @@ def _shown(prepared: Prepared) -> list[str]:
     return found
 
 
+# What a claim writes down before it hands a message over. While none of it is there and the claim says
+# unattempted, nothing was sent; with any of it there, something may have been (T4, W15). The one proof,
+# for a claim taken up again and for one with no attempts left.
+WRITTEN_DOWN = ("request_fingerprint", "request_sealed", "event_ids")
+NOTHING_HANDED_OVER = "handoff_state = 'unattempted' AND " + " AND ".join(
+    f"{c} IS NULL" for c in WRITTEN_DOWN
+)
+
+
 class Digests:
     def __init__(self, accounts: Accounts, mailer, base: str, sealer=None):
         self.accounts, self.mailer, self.base, self.sealer = accounts, mailer, base, sealer
@@ -257,9 +266,7 @@ class Digests:
             return "lost"
 
     def _attempt(self, row: dict, key: str) -> str:
-        if row["handoff_state"] == "unattempted" and not any(
-            row[k] is not None for k in ("request_fingerprint", "request_sealed", "event_ids")
-        ):
+        if row["handoff_state"] == "unattempted" and not any(row[k] is not None for k in WRITTEN_DOWN):
             # Nothing was written down, so nothing was sent: start afresh.
             with self.accounts.engine.begin() as conn:
                 self.accounts._require_instance(conn)
@@ -397,8 +404,7 @@ class Digests:
             conn.execute(
                 text(
                     f"UPDATE {self._t(conn, 'digest')} SET request_sealed = NULL, outcome = CASE WHEN"
-                    " handoff_state = 'unattempted' AND request_fingerprint IS NULL AND event_ids IS NULL"
-                    " THEN 'failed' ELSE 'uncertain' END WHERE outcome = 'claimed'"
+                    f" {NOTHING_HANDED_OVER} THEN 'failed' ELSE 'uncertain' END WHERE outcome = 'claimed'"
                     " AND attempt_lease_until < statement_timestamp() AND attempts >= :max"
                 ),
                 {"max": MAX_ATTEMPTS},

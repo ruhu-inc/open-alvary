@@ -305,7 +305,8 @@ def test_the_calling_key_is_described_and_nothing_else(contract):
     secret = server["secret"]
     stored = keys.secret_hash(secret, PEPPER).hex()
     for leaked in (secret, secret.rsplit("_", 1)[1], stored, other["id"], other["id"].removeprefix("key_")):
-        assert leaked not in answer.text
+        # The secret's random part may itself hold "_": a tail of a letter or two proves nothing.
+        assert len(leaked) < 8 or leaked not in answer.text
     # It counts as one request, like any other read.
     [day] = accounts.usage(person, organisation)
     assert day["requests"] == 1 and day["class"] == "rest"

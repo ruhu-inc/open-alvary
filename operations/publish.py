@@ -4099,6 +4099,7 @@ def series_step_for(export, target_store, readings, library=None, scope=None):
             for manifest, _ in getattr(library, "collections", ())
         },
         scope=scope,
+        texts={a.document_id: a.work for r in readings for a in r.texts.approved},
     )
 
 

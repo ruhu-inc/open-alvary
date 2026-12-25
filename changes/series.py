@@ -358,12 +358,16 @@ def _recorder_tables(conn) -> dict[str, str] | None:
 def _sets(conn, t, works=None) -> dict[str, dict]:
     """Each record's publications as the catalogue has them: {work: {occurrence: facts}}. A duplicate
     series is the series it duplicates."""
+    from api.series import SHOWN_SCOPE
+
     rows = conn.execute(
         text(
             "SELECT p.work_id, p.occurrence_id, coalesce(s.duplicate_of, p.series_id) AS series_id, p.facts_hash,"
             f" p.historic, p.published_revision, p.origin_work_id FROM {t['source_publication']} p"
-            f" JOIN {t['source_series']} s USING (series_id)"
-            + ("" if works is None else " WHERE p.work_id = ANY(:w)")
+            # An appearance scoped more narrowly than a language edition is shown nowhere in this
+            # version, so it supplies no route and causes no change either (W10).
+            f" JOIN {t['source_series']} s USING (series_id) WHERE {SHOWN_SCOPE}"
+            + ("" if works is None else " AND p.work_id = ANY(:w)")
         ),
         {} if works is None else {"w": sorted(works)},
     )
