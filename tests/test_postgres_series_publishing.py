@@ -309,7 +309,7 @@ def test_a_page_is_evidence_only_of_a_document_this_run_publishes(public_catalog
     store.save(cleared)
     work = cleared.sources[0].id
     what = export(appearance(1, work, url=False), series={GAZETTE: a_series()})
-    what["appearances"][0]["evidence"] = {"document": "ng-made-up-unpublished-document", "page": 9999}
+    what["appearances"][0]["evidence"] = {"document": "ng-made-up-unpublished-document", "page": 3}
     public_ids = {v.id for v in cleared.versions}
     report = run(store, what, texts={"ng-made-up-published-document": public_ids})
     assert report["skipped"] == {"evidence_not_published": 1}
@@ -318,6 +318,7 @@ def test_a_page_is_evidence_only_of_a_document_this_run_publishes(public_catalog
     report = run(store, what, texts={"ng-made-up-unpublished-document": {"other-version"}})
     assert report["skipped"] == {"evidence_not_published": 1}
     # Matching the exact document does not make a page past its end valid.
+    what["appearances"][0]["evidence"]["page"] = 9999
     report = run(store, what, texts={"ng-made-up-unpublished-document": public_ids})
     assert report["skipped"] == {"evidence_not_published": 1}
     assert rows(store, "source_publication", "corpus") == []

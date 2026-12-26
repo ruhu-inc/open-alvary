@@ -123,12 +123,18 @@ const TYPES: [string, string][] = [
 const CLOSED = "treatment_recorded";
 // Told only to a monitor that asks for it, and set apart from the other kinds: one record cites another.
 const REFERENCE = "reference_recorded";
-const LABEL: Record<string, string> = { ...Object.fromEntries(TYPES), [REFERENCE]: "Reference" };
+const LABEL: Record<string, string> = {
+  ...Object.fromEntries(TYPES),
+  [REFERENCE]: "Reference",
+  source_publication_observed: "Publication observed",
+  proposal_recorded: "Proposal",
+};
 
-// The kinds a monitor names, apart from reviewed references; none when it has every kind a monitor is given by default.
+// Only the exact default set can be sent back as an empty selection. A saved
+// monitor may also carry a retired kind that must survive a rename.
 function namedKinds(filters: Filters | undefined, everyKind: string[]) {
   const kinds = (filters?.type ?? []).filter((t) => t !== REFERENCE);
-  return everyKind.length && everyKind.every((k) => kinds.includes(k)) ? [] : kinds;
+  return everyKind.length === kinds.length && everyKind.every((k) => kinds.includes(k)) ? [] : kinds;
 }
 
 function describe(filters: Filters, countries: Country[], everyKind: string[]) {
