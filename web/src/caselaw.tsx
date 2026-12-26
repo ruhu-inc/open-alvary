@@ -83,10 +83,10 @@ const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 function limit(f: Finding) {
   const parts = [
-    f.forum ? `in ${f.forum}` : "",
+    f.forum ? `the court ${f.forum}` : "",
     f.matter ? `${f.matter} matters` : "",
   ].filter(Boolean);
-  return parts.length ? ` Limited to ${parts.join(", ")}.` : "";
+  return parts.length ? ` Limited to ${parts.join(" and ")}.` : "";
 }
 
 function Findings({ item }: { item: CitationFindings }) {

@@ -1052,7 +1052,8 @@ SCHEMAS: dict[str, dict] = {
             "supported_event_types": {
                 "type": "array",
                 "items": {"type": S},
-                "description": "Kinds of change.",
+                "description": "Kinds of change that `type` accepts. `reference_recorded` is among them "
+                "while it is recorded, and is given only to a read that names it.",
             },
             "supported_filters": {
                 "type": "array",

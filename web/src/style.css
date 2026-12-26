@@ -4184,8 +4184,10 @@ header nav a {
 .linked-records .timeline-detail { display: block; }
 .linked-filter select { max-width: 100%; }
 .linked-status { color: #6b6b6b; margin: 6px 0; }
+.notice .link-button,
 .linked-records .link-button,
 .timeline-more .link-button { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.notice .link-button:focus-visible,
 .linked-records .link-button:focus-visible,
 .timeline-more .link-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 

@@ -151,9 +151,16 @@ function useData<T>(path: string) {
 function Feedback({ error }: { error?: string }) {
   return (
     <div className="notice" role={error ? "alert" : "status"}>
-      {error
-        ? `Unable to load the corpus. ${error}. Please reload or try again shortly.`
-        : "Loading the catalogue…"}
+      {error ? (
+        <>
+          {`Unable to load this page. ${error}. `}
+          <button type="button" className="link-button" onClick={() => window.location.reload()}>
+            Try again
+          </button>
+        </>
+      ) : (
+        "Loading…"
+      )}
     </div>
   );
 }

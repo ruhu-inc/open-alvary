@@ -51,7 +51,7 @@ If the catalogue changes while you page, a record can move between pages. For a 
 
 ## A record's links: cursors
 
-[Get a record's history](/docs/api/get-relationships) answers `items`, `total` and, while there are more, `next_cursor`. Ask again with `cursor` set to it, within 15 minutes, with the same `kind`, `locator` and `limit` and the same credential. Stop when a page has no `next_cursor`.
+[Get a record's history](/docs/api/get-relationships) answers `items`, `total` and, while there are more, `next_cursor`. Ask again with `cursor` set to it, within 15 minutes, with the same `kind`, `locator` and `limit` and the same credential, on the same day (UTC): a cursor does not cross midnight. Stop when a page has no `next_cursor`.
 
 A cursor continues one list as it stood. If a link is added or withdrawn before you ask for the next page, or the cursor expires, the answer is `409` [`stale_cursor`](/docs/errors#stale_cursor): start again from the first page. So the pages you collect never skip a link or repeat one. A cursor is not a position to keep: it holds nothing you can read, and it is no use to another caller or for another filter.
 

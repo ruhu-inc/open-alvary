@@ -265,6 +265,13 @@ export const AI_HOSTS: readonly AiHost[] = [
 ];
 
 const UTC_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+// Written as a UTC instant, and a real one: a day that does not exist (2027-02-31) is read by no
+// engine the same way, so it is no date.
+const realInstant = (value: string) => {
+  if (!UTC_INSTANT.test(value)) return false;
+  const at = new Date(value);
+  return !Number.isNaN(at.getTime()) && at.toISOString().slice(0, 19) + "Z" === value;
+};
 
 // Why a host may not be shown as verified at `now`, or null when its proof holds. Anything missing,
 // inconsistent, dated in the future, lapsed or made against another contract fails; nothing is assumed.
@@ -280,7 +287,7 @@ export function claimProblem(
   const texts = [proof.owner, proof.evidence, proof.scope, proof.clientSurface, proof.authMode];
   if (!build || [build.host, build.protocols, build.server, ...texts].some((value) => !value || !value.trim()))
     return "incomplete_record";
-  if (!UTC_INSTANT.test(proof.verifiedAt) || !UTC_INSTANT.test(proof.expiresAt)) return "invalid_date";
+  if (!realInstant(proof.verifiedAt) || !realInstant(proof.expiresAt)) return "invalid_date";
   const verified = Date.parse(proof.verifiedAt);
   const expires = Date.parse(proof.expiresAt);
   const at = now.getTime();

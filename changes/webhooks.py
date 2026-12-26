@@ -59,6 +59,7 @@ VERIFY_PER_HOUR, REPLAYS_PER_HOUR = 5, 10
 TESTS_PER_ENDPOINT, TESTS_PER_ORGANISATION = 10, 20
 USER_AGENT = "Open-Alvary-Webhooks/1"
 BLOCKED_NAMES = ("localhost", ".localhost", ".local", ".internal", ".home.arpa")
+NOT_PUBLIC_V6 = tuple(ipaddress.ip_network(net) for net in ("64:ff9b::/96", "64:ff9b:1::/48", "fec0::/10"))
 
 
 # ---------- sealed secrets ----------
@@ -109,7 +110,8 @@ def check_url(url) -> str:
         port = parts.port  # a port that is no number is refused here, not an error later (KW-M11-02)
     except ValueError:
         raise Refused("Give an HTTPS URL of up to 2,000 characters.") from None
-    host = (parts.hostname or "").lower()
+    # A name ending in a dot is the same name (`localhost.`).
+    host = (parts.hostname or "").lower().rstrip(".")
     if parts.scheme != "https" or not host:
         raise Refused("Webhooks are delivered over HTTPS only.")
     if parts.username or parts.password or "@" in parts.netloc:
@@ -124,6 +126,10 @@ def check_url(url) -> str:
         literal = ipaddress.ip_address(host.strip("[]"))
     except ValueError:
         literal = None
+        # An IPv4 address written short, as one number or in hex (`127.1`, `2130706433`, `0x7f.1`) is
+        # read as an address when it is connected to: refused here as delivery refuses it (KW-M11-04).
+        if re.fullmatch(r"(?:0x[0-9a-f]+|[0-9]+)(?:\.(?:0x[0-9a-f]+|[0-9]+)){0,3}", host):
+            raise Refused("Give the endpoint's host by name.") from None
     if literal is not None and not public(str(literal)):
         raise Refused("That address is not reachable from the internet.")
     # Only the port is dropped: ":443" may also end an IPv6 address inside its brackets (KW-M11-01).
@@ -135,6 +141,10 @@ def public(address: str) -> bool:
     ip = ipaddress.ip_address(address)
     if ip.version == 6 and ip.ipv4_mapped:
         ip = ip.ipv4_mapped
+    # An address that only reaches another one (NAT64), or a site-local one no longer assigned, is not
+    # a public endpoint (KW-M11-05).
+    if ip.version == 6 and any(ip in net for net in NOT_PUBLIC_V6):
+        return False
     return ip.is_global and not ip.is_multicast
 
 

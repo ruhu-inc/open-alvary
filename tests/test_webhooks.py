@@ -32,6 +32,12 @@ from changes.webhooks import (
         "https://[::1]/hook",
         "https://user:pass@example.org/hook",
         "https://example.org:8443/hook",
+        "https://127.1/hook",  # KW-M11-04: an address written short, as a number, or in hex
+        "https://2130706433/hook",
+        "https://0x7f.0.0.1/hook",
+        "https://localhost./hook",
+        "https://[64:ff9b::7f00:1]/hook",  # KW-M11-05: reaches another address
+        "https://[fec0::1]/hook",
         "https://example.org:abc/hook",  # KW-M11-02: refused, not an error
         "https://example.org:99999/hook",
         "https://example.org/hook#part",

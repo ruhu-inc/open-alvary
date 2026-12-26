@@ -997,7 +997,8 @@ class Feed:
             "feed_started_at": state["baseline_at"] and _time(state["baseline_at"]),
             "feed_epoch": str(state["epoch"]),
             "earliest_replayable_at": earliest and _time(earliest),
-            "supported_event_types": list(SUPPORTED),
+            # With the kind told only to those who name it, while it is recorded (KW-DOC-09).
+            "supported_event_types": [*SUPPORTED, *(OPT_IN if references_recorded() else ())],
             "supported_filters": ["jurisdiction", "work", "type", "class", "language", "q"]
             + (["issuer"] if issuer_recorded() else [])
             + (["collection"] if series.serving() and recorded["start"] else []),

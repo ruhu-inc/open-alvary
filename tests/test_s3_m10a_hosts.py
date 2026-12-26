@@ -192,6 +192,8 @@ def test_the_pages_read_the_list_when_they_are_shown_not_when_the_site_is_built(
         ({"verification": {"expiresAt": "2027-01-23"}}, "invalid_date"),  # a day is not an instant
         ({"verification": {"expiresAt": "2027-01-23T00:00:00+01:00"}}, "invalid_date"),  # UTC only
         ({"verification": {"verifiedAt": "2026-13-45T00:00:00Z"}}, "invalid_date"),
+        ({"verification": {"expiresAt": "2027-02-31T00:00:00Z"}}, "invalid_date"),  # no such day
+        ({"verification": {"expiresAt": "2027-01-23T24:00:00Z"}}, "invalid_date"),
         ({"verification": {"expiresAt": "2026-11-01T00:00:00Z"}}, "inconsistent_dates"),
         ({"verification": {"verifiedAt": "2026-12-30T00:00:00Z"}}, "dated_in_the_future"),
         ({"verification": {"expiresAt": "2026-12-23T23:59:59Z"}}, "expired"),  # yesterday's deadline

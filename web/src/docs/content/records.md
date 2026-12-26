@@ -72,7 +72,8 @@ Every field is listed in the [reference](/docs/api/get-source).
 |---|---|
 | `series` | The series: its ID, which never changes, the name it goes by now and its kind. |
 | `name` | The series' name as printed on that issue, when recorded. A gazette that was renamed keeps one ID. |
-| `number`, `second_number`, `volume`, `part`, `issue`, `pages`, `notice` | As printed. A field left out was not recorded. |
+| `number`, `second_number`, `volume`, `part`, `pages`, `notice` | As printed. A field left out was not recorded. |
+| `issue` | The kind of issue: `ordinary`, `extraordinary`, `special` or `supplement`, when recorded. |
 | `date` | The date printed, as precisely as it is printed: `2019`, `2019-04` or `2019-04-30`. |
 | `language` | The language edition the issue printed, where it printed one only. |
 | `url` | Where a republication can be read officially, when a reviewer checked one. |
