@@ -158,9 +158,17 @@ function namedKinds(filters: Filters | undefined, everyKind: string[]) {
   return sameKinds(everyKind, kinds) ? [] : kinds;
 }
 
+function describeKinds(filters: Filters, everyKind: string[]) {
+  const names = namedKinds(filters, everyKind).map((t) => LABEL[t] ?? t).join(", ");
+  if (!filters.type.includes(REFERENCE)) return names;
+  // The edit form leaves the ordinary checkboxes empty for both of these selections.
+  if (filters.type.length === 1) return "Reviewed references only";
+  if (sameKinds(filters.type, [...everyKind, REFERENCE])) return "All default changes and reviewed references";
+  return `${names} · Reviewed references`;
+}
+
 function describe(filters: Filters, countries: Country[], everyKind: string[]) {
   const name = (id: string) => countries.find((c) => c.id === id)?.name ?? id.toUpperCase();
-  const kinds = namedKinds(filters, everyKind);
   const parts = [
     filters.jurisdiction.length ? filters.jurisdiction.map(name).join(", ") : null,
     filters.work.length ? `${filters.work.length} ${filters.work.length === 1 ? "record" : "records"}` : null,
@@ -168,8 +176,7 @@ function describe(filters: Filters, countries: Country[], everyKind: string[]) {
     filters.collection?.length ? `${filters.collection.length} series` : null,
     filters.class.length ? filters.class.join(", ") : null,
     filters.language.length ? filters.language.map((l) => l.toUpperCase()).join(", ") : null,
-    kinds.length ? kinds.map((t) => LABEL[t] ?? t).join(", ") : null,
-    filters.type.includes(REFERENCE) ? "Reviewed references" : null,
+    describeKinds(filters, everyKind),
     filters.q ? `“${filters.q}”` : null,
   ].filter(Boolean);
   return parts.join(" · ") || "Everything";
@@ -767,6 +774,9 @@ function WatchDialog({
     q: q.trim() || undefined,
   };
   const empty = !filters.type.length && !hasOtherFilters(filters);
+  // Preview validates a new selection. A rename can keep a retired kind.
+  const hasRetiredKind = filters.type.includes(CLOSED);
+  const canPreview = !empty && !hasRetiredKind;
   function changeKinds(next: string[]) {
     // Keep reserved kinds on an unchanged selection or removal of Treatment
     // alone. A new selection comes entirely from the visible checkboxes.
@@ -818,6 +828,7 @@ function WatchDialog({
     setPreview(null);
   }
   async function showPreview() {
+    if (!canPreview) return;
     setError(null);
     try {
       setPreview(await api<Preview>(`/organisations/${org}/watches/preview`, { method: "POST", body: { filters } }));
@@ -1081,11 +1092,23 @@ function WatchDialog({
         <div className="preview-box">
           <div className="card-head">
             <span className="fine">A monitor tells you about changes after it starts.</span>
-            <button className="link" type="button" disabled={empty} onClick={showPreview}>
+            <button
+              className="link"
+              type="button"
+              disabled={!canPreview}
+              aria-describedby={hasRetiredKind ? "watch-preview-retired" : undefined}
+              onClick={showPreview}
+            >
               Preview recent changes
             </button>
           </div>
           <div aria-live="polite">
+            {hasRetiredKind ? (
+              <p className="fine" id="watch-preview-retired">
+                Treatment is retired. You can rename this monitor without changing its filters.
+                Preview is unavailable while Treatment is selected.
+              </p>
+            ) : null}
             {preview ? (
               <>
                 {preview.events.length ? (

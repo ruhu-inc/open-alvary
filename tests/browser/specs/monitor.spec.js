@@ -55,6 +55,7 @@ test("removing only the retired kind leaves the other saved kinds intact", async
   await expect(retired).toBeChecked();
   await retired.click();
   await expect(retired).toHaveCount(0);
+  await expect(page.getByText(/Treatment is retired/)).toHaveCount(0);
   await expectKinds(page, defaults);
 });
 
@@ -85,12 +86,52 @@ const defaults = [
 ];
 const previous = [...defaults, "treatment_recorded"].sort();
 
+for (const [label, saved] of [
+  ["previous defaults", previous],
+  ["Treatment alone", ["treatment_recorded"]],
+]) {
+  test(`a monitor with ${label} can be renamed without offering a retired preview`, async ({ page }) => {
+    const previews = [];
+    page.on("request", (request) => {
+      if (request.url().endsWith("/watches/preview")) previews.push(request.url());
+    });
+    await openMonitor(page, saved);
+    const preview = page.getByRole("button", { name: "Preview recent changes" });
+    await expect(preview).toBeDisabled();
+    await expect(preview).toHaveAccessibleDescription(/Treatment is retired.*can rename.*Preview is unavailable/);
+    await expect(page.getByText(/Treatment is retired/)).toBeVisible();
+    expect((await rename(page)).filters.type).toEqual(saved);
+    expect(previews).toEqual([]);
+  });
+}
+
+test("the list distinguishes references alone, default changes and specific kinds", async ({ page }) => {
+  await listMonitors(page, [
+    { id: "references", name: "Citations", type: ["reference_recorded"] },
+    { id: "both", name: "All news", type: [...defaults, "reference_recorded"].sort() },
+    { id: "custom", name: "Selected", type: ["metadata_corrected", "reference_recorded"] },
+    { id: "ordinary", name: "Ordinary", type: defaults },
+  ]);
+  const row = (name) => page.getByRole("row").filter({
+    has: page.getByRole("button", { name: `Edit ${name}`, exact: true }),
+  });
+  await expect(row("Citations")).toContainText("Nigeria · Reviewed references only · started");
+  await expect(row("All news")).toContainText("Nigeria · All default changes and reviewed references · started");
+  await expect(row("Selected")).toContainText("Nigeria · Corrected · Reviewed references · started");
+  await expect(row("Ordinary")).toContainText("Nigeria · started");
+});
+
 async function openMonitor(page, saved, jurisdiction = ["ng"]) {
-  const monitor = {
-    id: "original", name: "Nigeria", mine: true, visibility: "private", state: "active",
+  await listMonitors(page, [{ id: "original", name: "Nigeria", type: saved, jurisdiction }]);
+  await page.getByRole("button", { name: "Edit Nigeria" }).click();
+}
+
+async function listMonitors(page, selections) {
+  const watches = selections.map(({ id, name, type, jurisdiction = ["ng"] }) => ({
+    id, name, mine: true, visibility: "private", state: "active",
     email: "weekly", revision: 1, activated_at: "2026-12-01T00:00:00Z",
-    filters: { jurisdiction, type: saved, class: [], work: [], language: [], q: null },
-  };
+    filters: { jurisdiction, type, class: [], work: [], language: [], q: null },
+  }));
   const access = { state: "active", tier: { id: "developer", name: "Developer", includes: ["api"] }, scope: { all: true } };
   const replies = {
     me: {
@@ -100,7 +141,7 @@ async function openMonitor(page, saved, jurisdiction = ["ng"]) {
     },
     projects: { projects: [] },
     preview: { events: [], coverage: { wording: "No matches." }, issuers: [] },
-    watches: { watches: [monitor], limits: { watches: 10, used: 1, digest: "daily", shared: true }, default_kinds: defaults },
+    watches: { watches, limits: { watches: 10, used: watches.length, digest: "daily", shared: true }, default_kinds: defaults },
     "watch-packs": { packs: [] },
     inbox: { items: [], coverage: { status: [], not_covered: [], wording: "" } },
     "change-coverage": { jurisdictions: [{ id: "ng", name: "Nigeria", works: 1 }] },
@@ -120,5 +161,4 @@ async function openMonitor(page, saved, jurisdiction = ["ng"]) {
 
   await page.goto(site + "/console/monitor");
   await page.getByRole("tab", { name: /Your monitors/ }).click();
-  await page.getByRole("button", { name: "Edit Nigeria" }).click();
 }
