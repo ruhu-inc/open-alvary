@@ -380,3 +380,19 @@ def test_the_judgments_page_reads_what_it_decided_and_how_it_is_treated(cases, t
     # A law's page has neither.
     law = site.get(f"/sources/{ACT}/case-law").json()
     assert law["propositions"] == [] and law["findings"] == []
+
+
+@pytest.mark.parametrize("work", [CITING, CITED])
+def test_findings_require_both_public_texts_even_where_metadata_remains(cases, v1, work):
+    put(cases, *FOUR)
+    assert served(v1) and served(v1, CITING)
+    with cases.engine.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE rights SET payload = jsonb_set(payload::jsonb, '{approved_content_hashes}',"
+                " '[]'::jsonb) WHERE source_id = :w"
+            ),
+            {"w": work},
+        )
+    assert v1.get(f"/sources/{work}").status_code == 200
+    assert served(v1) == [] and served(v1, CITING) == []

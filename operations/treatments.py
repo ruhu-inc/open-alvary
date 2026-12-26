@@ -247,6 +247,10 @@ def findings(conn, citation_id: str, service=None) -> dict:
     if t is None:
         return out
     held = _Passages(conn, t, citation_id, service)
+    if not held.readable():
+        # A metadata-only citation can remain a link. None of its findings,
+        # including unresolved ones and their locators, can be shown.
+        return out
     rows = conn.execute(
         text(
             f"SELECT a.assertion_id, a.revision, a.family, a.review_state, a.body, a.family = 'procedure' OR"
@@ -293,6 +297,11 @@ class _Passages:
             except LookupError:  # not public now: nothing of it holds
                 self.parts[work] = {}
         return self.parts[work]
+
+    def readable(self) -> bool:
+        return self.service is None or bool(
+            self.link and self._of(self.link.citing_work) and self._of(self.link.cited_work)
+        )
 
     def both(self, row) -> bool:
         from operations.citations import words_of

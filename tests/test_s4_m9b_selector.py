@@ -70,3 +70,40 @@ def test_an_end_that_is_not_known_is_not_an_open_end(editions):
     french = cell(c, "11-01", "fr").json()
     assert FRENCH in french["canonical_text"] and french["dated_context"]["warnings"] == [INCOMPLETE]
     assert not french["dated_context"]["translation"]
+
+
+def test_file_reviews_preserve_the_named_provision_and_two_accounts_in_sqlite(editions):
+    import pytest
+    from pydantic import ValidationError
+    from test_postgres_s4_m9b_stored import entries
+
+    from operations.dated_reviews import DatedReviewFile
+
+    client, reviews = editions
+    file = entries(reviews)
+    checked = DatedReviewFile.model_validate(file)
+    first = checked.reviews[0].review()
+    assert first.component == "permit-term" and first.selected == reviews[0].selected
+    read = client(lambda: [first])
+    assert passage(read, "06-30", first.selected).status_code == 200
+    other = replace(first.selected, anchor="n_unreviewed")
+    assert passage(read, "06-30", other).status_code == 404
+    file["reviews"][0]["approved_by"] = " TEST REVIEWER "
+    with pytest.raises(ValidationError, match="not the account that reviewed"):
+        DatedReviewFile.model_validate(file)
+
+
+def test_both_legal_review_files_refuse_one_account_even_offline(store):
+    import pytest
+    from pydantic import ValidationError
+    from test_postgres_s4_m9a_precedent import proposition
+    from test_postgres_s4_m9c_scoped import FOLLOWS_P, finding
+
+    from operations.precedent import PropositionIn
+    from operations.treatments import AssertionIn
+
+    assert store.engine.dialect.name == "sqlite"
+    for model, entry in [(PropositionIn, proposition()), (AssertionIn, finding(FOLLOWS_P))]:
+        model.model_validate(entry)
+        with pytest.raises(ValidationError, match="not the account that reviewed"):
+            model.model_validate(entry | {"approved_by": "  TEST REVIEWER "})
