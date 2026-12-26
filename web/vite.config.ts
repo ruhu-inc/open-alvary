@@ -3,6 +3,7 @@ import react from "@vitejs/plugin-react";
 import { docsFiles } from "./docs-files";
 export default defineConfig({
   plugins: [react(), docsFiles()],
+  define: { __HOST_BUILD_TIME__: String(Date.now()) },
   // The public site and the developer console (/console) are two pages of one build.
   build: { rollupOptions: { input: { main: "index.html", console: "console.html" } } },
   server: {

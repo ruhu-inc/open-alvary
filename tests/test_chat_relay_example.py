@@ -430,3 +430,40 @@ def test_the_example_settings_load_and_incomplete_ones_do_not(tmp_path):
     )
     with pytest.raises(SystemExit, match="slack or teams"):
         relay.load(str(wrong))
+
+
+def test_ambiguous_oversized_or_unsigned_bodies_are_never_read(monkeypatch):
+    from email.message import Message
+    from io import BytesIO
+    from unittest.mock import Mock
+
+    monkeypatch.setattr(relay.time, "time", lambda: NOW)
+    signed_headers, body = change()
+    headers = Message()
+    stream, conn = BytesIO(body), Mock()
+    for size, result in (("-1", 400), ("0", 400), (str(relay.MAX_BODY + 1), 413), (str(len(body)), 401)):
+        del headers["Content-Length"]
+        headers["Content-Length"] = size
+        assert refused(lambda: relay.read_delivery(headers, stream, conn))[0] == result
+    for name, value in signed_headers.items():
+        headers[name] = value
+    for name, value in (("Content-Length", "5"), ("Transfer-Encoding", "chunked")):
+        headers[name] = value
+        assert refused(lambda: relay.read_delivery(headers, stream, conn))[0] == 400
+        del headers[name]
+        if name == "Content-Length":
+            headers[name] = str(len(body))
+    assert stream.tell() == 0
+    assert relay.read_delivery(headers, stream, conn) == body
+    assert 0 < conn.settimeout.call_args.args[0] <= relay.READ_TIMEOUT
+    assert refused(lambda: relay.read_delivery(headers, stream, conn))[0] == 400
+    slow = Mock()
+    slow.read1.side_effect = TimeoutError()
+    assert refused(lambda: relay.read_delivery(headers, slow, conn))[0] == 408
+
+
+def test_a_redirect_is_never_counted_as_a_chat_delivery(tmp_path):
+    settings, store = config(tmp_path), relay.Store(":memory:")
+    relay.receive(settings, store, *change(), NOW)
+    assert relay.work(settings, store, fetch=api(), post=lambda *_: 302, now=NOW) == {"retry": 1}
+    assert store.jobs()[0]["state"] != "sent"

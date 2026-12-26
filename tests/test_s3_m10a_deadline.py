@@ -236,6 +236,7 @@ def test_the_two_limits_are_separate_and_the_outcome_is_the_same_on_both_profile
     if outcome == "refused":
         assert len(text.encode()) < MAX_TOOL_BYTES < ENVELOPE_LIMIT < len(json.dumps(text).encode())
         assert result["isError"] and result["structuredContent"]["code"] == "result_too_large"
+        assert result.get("resultType") == ("complete" if caller is rpc26 else None)
     else:
         assert result["isError"] is False and _answer(result)["text"] == text
 
@@ -281,3 +282,35 @@ def test_an_answer_that_fits_is_sent_exactly_as_before(store, cleared, caller):
     assert shown == json.dumps(json.loads(shown), ensure_ascii=False) and '": ' in shown
     if caller is rpc26:
         assert json.loads(shown) == result["structuredContent"]
+
+
+def test_the_payload_limit_includes_exactly_sixty_kibibytes():
+    from api.mcp import TooLarge, _bounded
+
+    empty = len(json.dumps({"text": ""}).encode())
+    exact = {"text": "é" + "a" * (60 * 1024 - empty - 2)}
+    assert len(json.dumps(exact, ensure_ascii=False).encode()) == MAX_TOOL_BYTES == 60 * 1024
+    assert _bounded(exact) == exact
+    with pytest.raises(TooLarge):
+        _bounded({"text": exact["text"] + "a"})
+
+
+@pytest.mark.parametrize("caller", PROFILES)
+def test_the_deadline_is_checked_again_after_encoding(store, cleared, caller, monkeypatch):
+    from types import SimpleNamespace
+
+    from api import mcp
+
+    store.save(cleared)
+    real, elapsed = mcp.JSONResponse, [0]
+
+    def encode(*args, **kwargs):
+        reply = real(*args, **kwargs)
+        elapsed[0] = 15
+        return reply
+
+    monkeypatch.setattr(mcp, "time", SimpleNamespace(monotonic=lambda: time.monotonic() + elapsed[0]))
+    monkeypatch.setattr(mcp, "JSONResponse", encode)
+    client, _ = _app(store)
+    _is_the_bounded_timeout(caller(client, "tools/call", {"name": "get_coverage", "arguments": {}}))
+    assert elapsed[0] == 15

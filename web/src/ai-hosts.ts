@@ -301,9 +301,17 @@ export function claimProblem(
   return null;
 }
 
-// The hosts every page lists as verified. Read at display, with the reader's clock: a page left open or
-// restored from a cache stops listing a host at its deadline without a new release.
-export function verifiedHosts(now: Date = new Date()): AiHost[] {
+// An old device clock cannot revive a proof already expired when the site was built.
+// Elapsed time since navigation also survives a backwards change to the device clock.
+declare const __HOST_BUILD_TIME__: number;
+const buildTime = typeof __HOST_BUILD_TIME__ === "number" ? __HOST_BUILD_TIME__ : 0;
+function displayTime(): Date {
+  const elapsed = typeof performance === "undefined" ? 0 : performance.now();
+  const opened = typeof performance === "undefined" ? 0 : performance.timeOrigin;
+  return new Date(Math.max(Date.now(), Math.max(buildTime, opened) + elapsed));
+}
+
+export function verifiedHosts(now: Date = displayTime()): AiHost[] {
   return AI_HOSTS.filter((host) => claimProblem(host, now) === null);
 }
 

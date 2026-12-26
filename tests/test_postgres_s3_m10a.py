@@ -54,6 +54,8 @@ def test_the_journal_tools_accept_a_valid_call_on_both_profiles(journal, caller)
         pytest.param("list_changes", {"unexpected_field": "x"}, id="list_changes-unknown-field"),
         pytest.param("get_change", {"event_id": NO_EVENT, "unexpected_field": "x"}, id="get_change-unknown"),
         pytest.param("get_change", {}, id="get_change-missing-required"),
+        pytest.param("get_change", {"event_id": NO_EVENT[:-1]}, id="35-characters"),
+        pytest.param("get_change", {"event_id": NO_EVENT + "0"}, id="37-characters"),
     ],
 )
 def test_the_journal_tools_refuse_unknown_and_missing_fields(journal, caller, name, arguments):

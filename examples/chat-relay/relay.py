@@ -43,6 +43,7 @@ from urllib.parse import quote, urlsplit
 log = logging.getLogger("chat_relay")
 TOLERANCE = 300  # seconds either side of now
 MAX_BODY = 512_000
+READ_TIMEOUT = 10
 RETRIES = (60, 300, 1800, 7200)  # seconds before each further attempt; then the job is given up
 LABELS = {
     "catalogue_added": "A record was added",
@@ -435,16 +436,53 @@ def load(path: str) -> dict:
     return config
 
 
+def read_delivery(headers, stream, connection) -> bytes:
+    """Reject ambiguous framing and unsigned requests before consuming a body."""
+    lengths = headers.get_all("Content-Length", [])
+    if headers.get_all("Transfer-Encoding") or len(lengths) != 1:
+        raise Refused(400, "invalid_length")
+    raw = lengths[0].strip()
+    if not raw.isascii() or not raw.isdecimal() or len(raw) > 10 or int(raw) == 0:
+        raise Refused(400, "invalid_length")
+    length = int(raw)
+    if length > MAX_BODY:
+        raise Refused(413, "too_large")
+    for name in ("Open-Alvary-Timestamp", "Open-Alvary-Signature"):
+        values = headers.get_all(name, [])
+        if len(values) != 1 or not values[0].strip() or not values[0].isascii():
+            raise Refused(401, "invalid_signature")
+    stamp = headers["Open-Alvary-Timestamp"]
+    if not stamp.isdecimal() or len(stamp) > 12 or abs(time.time() - int(stamp)) > TOLERANCE:
+        raise Refused(401, "invalid_signature")
+    deadline = time.monotonic() + READ_TIMEOUT
+    body = bytearray()
+    while len(body) < length:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise Refused(408, "read_timeout")
+        connection.settimeout(remaining)
+        try:
+            part = stream.read1(length - len(body))
+        except TimeoutError:
+            raise Refused(408, "read_timeout") from None
+        if not part:
+            raise Refused(400, "short_body")
+        body.extend(part)
+    return bytes(body)
+
+
 def serve(config: dict) -> None:
     store = Store(config["database"])
 
     class Handler(BaseHTTPRequestHandler):
+        def setup(self):
+            self.request.settimeout(READ_TIMEOUT)
+            super().setup()
+
         def do_POST(self):
             try:
-                length = int(self.headers.get("Content-Length") or 0)
-                if length > MAX_BODY:
-                    raise Refused(413, "too_large")
-                status, answer = receive(config, store, dict(self.headers), self.rfile.read(length))
+                data = read_delivery(self.headers, self.rfile, self.connection)
+                status, answer = receive(config, store, dict(self.headers), data)
             except Refused as refused:
                 status, answer = refused.status, {"error": refused.code}
             except Exception:
