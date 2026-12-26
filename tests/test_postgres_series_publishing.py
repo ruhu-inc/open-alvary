@@ -46,7 +46,7 @@ def appearance(n, work, series=GAZETTE, *, revision=1, tied=False, facts=None, u
         "kind": "tied" if tied else "extra", "scope": None,
         "facts": facts if facts is not None else {"number": "12", "date": "2031-03-04"},
         "tie_fingerprint": fingerprint("gazette", name) if tied else None,
-        "evidence": {"url": "https://example.org/made-up", "checked_on": "2031-03-05"} if url
+        "evidence": {"url": "https://example.org/made-up", "checked_on": "2031-03-05", "capture_sha256": "a" * 64} if url
         else {"document": work, "page": 1},
         "historic": historic, "historic_reason": reason,
     }  # fmt: skip
@@ -309,19 +309,23 @@ def test_a_page_is_evidence_only_of_a_document_this_run_publishes(public_catalog
     work = cleared.sources[0].id
     what = export(appearance(1, work, url=False), series={GAZETTE: a_series()})
     what["appearances"][0]["evidence"] = {"document": "ng-made-up-unpublished-document", "page": 9999}
-    report = run(store, what, texts={"ng-made-up-published-document": work})
+    public_ids = {v.id for v in cleared.versions}
+    report = run(store, what, texts={"ng-made-up-published-document": public_ids})
     assert report["skipped"] == {"evidence_not_published": 1}
     assert rows(store, "source_publication", "corpus") == []
     # Of a document of another record: no evidence of this one's page either.
-    report = run(store, what, texts={"ng-made-up-unpublished-document": works[-1]})
+    report = run(store, what, texts={"ng-made-up-unpublished-document": {"other-version"}})
     assert report["skipped"] == {"evidence_not_published": 1}
     # Its own document published: shown.
-    report = run(store, what, texts={"ng-made-up-unpublished-document": work})
+    report = run(store, what, texts={"ng-made-up-unpublished-document": public_ids})
     assert report["publications"]["added"] == 1
     # Not read as approved in a later run: what is public stays.
     report = run(store, what, texts={})
     assert report["publications"]["unchanged"] == 1 and report["skipped"] == {}
     assert len(rows(store, "source_publication", "corpus")) == 1
+    # A sibling still being served cannot keep a withdrawn document's appearance public.
+    report = run(store, what, texts={"ng-made-up-unpublished-document": set()})
+    assert report["publications"]["removed"] == 1 and report["skipped"] == {"evidence_not_published": 1}
 
 
 def test_a_page_of_one_language_edition_needs_that_edition_public(public_catalogue, cleared):
@@ -576,3 +580,45 @@ def test_a_record_compared_again_with_nothing_changed_is_not_written_again(recor
     changed = appearance(1, works[0], facts={"number": "13", "date": "2031-03-04"}, revision=2)
     run(store, export(changed, appearance(2, works[0], REPORTS)))
     assert kept()[0] != before
+
+
+def test_a_changed_original_needs_new_page_evidence(public_catalogue, cleared):
+    store, _ = public_catalogue
+    store.save(cleared)
+    version = cleared.versions[0]
+    work = version.source_id
+    page = appearance(1, work, url=False)
+    page["evidence"]["raw_hash"] = version.raw_hash
+    proof = {work: {version.id}}
+    checked = export(page)
+    assert run(store, checked, texts=proof)["publications"]["added"] == 1
+    page["evidence"]["raw_hash"] = "0" * 64 if version.raw_hash != "0" * 64 else "1" * 64
+    assert run(store, checked, texts=proof)["skipped"] == {"evidence_not_published": 1}
+    assert rows(store, "source_publication", "corpus") == []
+
+
+def test_a_link_without_a_retrievable_passage_supplies_no_support(recording):
+    store, works, _ = recording
+    a = appearance(1, works[0])
+    del a["evidence"]["capture_sha256"]
+    assert run(store, export(a))["skipped"] == {"evidence_capture_missing": 1}
+    assert rows(store, "source_publication", "corpus") == []
+
+
+def test_per_record_copies_never_count_all_appearances_or_read_the_whole_register(recording):
+    from sqlalchemy import event
+
+    store, works, _ = recording
+    run(store, export(appearance(1, works[0]), appearance(2, works[1])))
+    one = step(export(appearance(1, works[0], revision=2), appearance(2, works[1])))
+    seen = []
+    with store.engine.begin() as conn:
+        event.listen(conn, "before_cursor_execute", lambda c, cur, sql, *args: seen.append(sql))
+        assert one.copy(conn, [works[0]], only=[works[0]]) == {works[0]}
+        assert one.copy(conn, [works[0]], only=[works[0]]) == set()
+        assert "failed" not in one.report
+    reads = [
+        s for s in seen if s.startswith("SELECT") and "source_publication" in s and "to_regclass" not in s
+    ]
+    assert reads and all("WHERE" in s and "count(" not in s.lower() for s in reads)
+    assert not any("source_series_name" in s for s in seen)

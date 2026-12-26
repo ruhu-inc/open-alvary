@@ -2258,7 +2258,9 @@ def _retire_merged(texts, approved, corpus, rights, new_ids):
     texts.moved.update(retiring)
 
 
-def publish_texts(store, jurisdiction: str, texts: Texts, decision: dict, dry_run=False) -> dict:
+def publish_texts(
+    store, jurisdiction: str, texts: Texts, decision: dict, dry_run=False, *, series_versions=None
+) -> dict:
     """Write each approved text not yet published, with its structure and rights, and take down the
     texts no current approval binds, in one write (the change log records what changed), so a correction
     replaces what it corrects. A text already published with the same bytes and structure is left as it
@@ -2395,6 +2397,11 @@ def publish_texts(store, jurisdiction: str, texts: Texts, decision: dict, dry_ru
         if not rights_decision(rights[version.source_id], version).full_text:
             raise Refused(f"{entry['document']}: the rights record would not serve this text")
     report["too_large_for_record_page"] = too_large_texts(corpus, jurisdiction, texts)
+    if series_versions is not None:
+        # The catalogue save copies appearances in its transaction. Credit only the exact
+        # versions this document verified, including an unchanged version on a repeat run.
+        for item in texts.approved:
+            series_versions[item.document_id] = texts.verified.get(item.document_id, set())
     if not dry_run:
         store.save(corpus, confidential=texts.withheld)
     return report
@@ -3092,6 +3099,7 @@ def publish_country(
     previous: dict[str, dict],
     *,
     unresolved_versions: dict[str, list[str]],
+    series_versions: dict[str, set[str]],
     cap: int | None = 50,
 ):
     """One country's run, after its take-downs (`taken`): its details, then its texts, each under its
@@ -3309,7 +3317,7 @@ def publish_country(
     settle_edits(texts, previous, set(), set())
     texts.approved = [a for a in texts.approved if a.work not in held_back]
     text_snapshot = texts
-    report = publish_texts(public_store, jurisdiction, texts, text_decision)
+    report = publish_texts(public_store, jurisdiction, texts, text_decision, series_versions=series_versions)
     published = {entry["document"] for entry in report["published"]} | set(report["unchanged"])
     for i, row in rows.items():
         if i in published:
@@ -3953,8 +3961,14 @@ def _run_once(
                 taken[reading.jurisdiction],
                 previous,
                 unresolved_versions=unresolved_versions,
+                series_versions=series_step.texts,
                 cap=cap,
             )
+            # The final copy (and protected activation) can also use an earlier
+            # publication that still stands through a pending edit.
+            for row in found:
+                proof = row.get("publication_evidence") or {}
+                series_step.texts[row["document_id"]] = set(proof.get("versions", ()))
             if not protected:
                 pending_replacements.pop(reading.jurisdiction)
             if scope is not None:
@@ -4099,7 +4113,15 @@ def series_step_for(export, target_store, readings, library=None, scope=None):
             for manifest, _ in getattr(library, "collections", ())
         },
         scope=scope,
-        texts={a.document_id: a.work for r in readings for a in r.texts.approved},
+        # The initial readings deliberately contain no built texts. The text pass
+        # supplies exact verified version IDs before each save, one country at a time.
+        texts={
+            bound.document: set()
+            for r in readings
+            for group in r.texts.bound.values()
+            for bound in group
+            if bound.why
+        },
     )
 
 

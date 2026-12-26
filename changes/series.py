@@ -15,6 +15,7 @@ the matcher, each send, each inbox read and each digest are to use this and noth
 """
 
 import os
+from datetime import UTC, datetime
 
 from sqlalchemy import text
 
@@ -118,12 +119,12 @@ def page(conn, series: list[str], position: tuple, high: int, budget: int) -> li
 # A duplicate's ID is the series it duplicates, both ways (owner, D14): a filter on either selects the
 # routes recorded under both, and a change says the real series. ``families`` does the first, ``told``
 # the second. ``public`` is what may be named: the same rule as the series routes (api.series), read from
-# what the change log last recorded as public, as the authorities of a filter are (Feed.issuers).
+# live catalogue rights on this connection.
 
 FOLLOWING = (
     "You will hear about changes to records that Open Alvary holds and has linked to this series, from"
-    " {since}. Not every issue is held, and not every record is linked yet. Linking an older record does"
-    " not send an alert. Changes to a whole place's coverage are not included."
+    " {since}. Not every issue is held, and not every record is linked yet. The first historic link to a"
+    " record already public when recording began sends no alert. Changes to a whole place's coverage are not included."
 )
 NOT_BEGUN = "the day recording by series begins"
 MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September",
@@ -139,7 +140,7 @@ def following(since) -> str:
 
 def _reading(conn) -> dict[str, str] | None:
     ns = namespace(conn)
-    t = tables(conn) | {"published_state": ns.qualified(conn, "changes", "published_state")}
+    t = tables(conn)
     for name in ("source_series", "source_series_name", "source_publication"):
         t[name] = ns.qualified(conn, "corpus", name)
     if conn.scalar(text("SELECT to_regclass(:t)"), {"t": t["change_event_series"]}) is None:
@@ -176,7 +177,8 @@ def public(conn, ids=None, *, jurisdiction: str | None = None) -> dict[str, dict
     """The series among ``ids`` (or of a place) that are public now, by ID: listed, of a kind shown, and
     with a public record that is not held. One that is unknown, not checked, a duplicate or without such
     a record is absent, with nothing to tell them apart. Nothing is counted (owner, D6, D7, D13)."""
-    from api.series import PUBLIC_KINDS, SHOWN_SCOPE, shown_name
+    from api.repositories import LegacyRepository
+    from api.series import PUBLIC_KINDS, Series, shown_name
 
     t = _reading(conn)
     if t is None or (ids is not None and not ids):
@@ -186,16 +188,14 @@ def public(conn, ids=None, *, jurisdiction: str | None = None) -> dict[str, dict
             f"SELECT s.series_id, s.kind, s.languages, s.jurisdiction_id FROM {t['source_series']} s"
             " WHERE s.listed AND s.kind = ANY(:kinds) AND "
             + ("s.series_id = ANY(:ids)" if ids is not None else "s.jurisdiction_id = :place")
-            + f" AND EXISTS (SELECT 1 FROM {t['source_publication']} p JOIN {t['published_state']} w"
-            " ON w.work_id = p.work_id AND w.visible WHERE (p.series_id = s.series_id OR p.series_id IN"
-            f" (SELECT d.series_id FROM {t['source_series']} d WHERE d.duplicate_of = s.series_id))"
-            f" AND {SHOWN_SCOPE} AND NOT EXISTS (SELECT 1 FROM {t['series_hold']} h WHERE h.work_id = p.work_id))"
-            " ORDER BY s.series_id"
+            + " ORDER BY s.series_id"
         ),
         {"kinds": list(PUBLIC_KINDS)}
         | ({"ids": sorted(set(ids))} if ids is not None else {"place": jurisdiction}),
     ).mappings()
-    found = {r["series_id"]: dict(r) for r in rows}
+    # The recorder can lag a rights change. Ask the same live question as detail.
+    reader = Series(LegacyRepository(conn), datetime.now(UTC))
+    found = {r["series_id"]: dict(r) for r in rows if reader.has_public_record(r["series_id"])}
     names: dict[str, list] = {}
     for row in conn.execute(
         text(
@@ -300,6 +300,7 @@ def note_serving(conn, reached: int) -> None:
             text(
                 f"INSERT INTO {t['series_window']} (kind, from_revision, from_at, reason) VALUES"
                 " ('filter_off', :r, statement_timestamp(), 'the collection filter was switched off')"
+                " ON CONFLICT (kind) WHERE to_revision IS NULL DO NOTHING"
             ),
             {"r": reached},
         )
@@ -307,7 +308,7 @@ def note_serving(conn, reached: int) -> None:
         conn.execute(
             text(
                 f"UPDATE {t['series_window']} SET to_revision = greatest(:r, from_revision),"
-                " to_at = statement_timestamp() WHERE window_id = :w"
+                " to_at = statement_timestamp() WHERE window_id = :w AND to_revision IS NULL"
             ),
             {"r": reached, "w": open_id},
         )
@@ -358,7 +359,7 @@ def _recorder_tables(conn) -> dict[str, str] | None:
 def _sets(conn, t, works=None) -> dict[str, dict]:
     """Each record's publications as the catalogue has them: {work: {occurrence: facts}}. A duplicate
     series is the series it duplicates."""
-    from api.series import SHOWN_SCOPE
+    from api.series import PUBLIC_KINDS, SHOWN_SCOPE
 
     rows = conn.execute(
         text(
@@ -366,10 +367,13 @@ def _sets(conn, t, works=None) -> dict[str, dict]:
             f" p.historic, p.published_revision, p.origin_work_id FROM {t['source_publication']} p"
             # An appearance scoped more narrowly than a language edition is shown nowhere in this
             # version, so it supplies no route and causes no change either (W10).
-            f" JOIN {t['source_series']} s USING (series_id) WHERE {SHOWN_SCOPE}"
+            f" JOIN {t['source_series']} s USING (series_id)"
+            f" JOIN {t['source_series']} real ON real.series_id = coalesce(s.duplicate_of, s.series_id)"
+            f" WHERE real.listed AND real.kind = ANY(:shown) AND {SHOWN_SCOPE}"
+            f" AND NOT EXISTS (SELECT 1 FROM {t['series_hold']} h WHERE h.work_id IN (p.work_id, p.origin_work_id))"
             + ("" if works is None else " AND p.work_id = ANY(:w)")
         ),
-        {} if works is None else {"w": sorted(works)},
+        {"shown": list(PUBLIC_KINDS)} | ({} if works is None else {"w": sorted(works)}),
     )
     found: dict[str, dict] = {}
     for row in rows.mappings():

@@ -87,6 +87,7 @@ def tables(conn) -> dict[str, str]:
     changes = (
         "change_event",
         "series_hold",
+        "publication_state_occurrence",
         "series_denial",
         "series_window",
         "feed_state",
@@ -205,8 +206,7 @@ def _languages(versions) -> set[str]:
 
 def _eligible(export, public, held, approved, place, start, existing, mirrors=(), texts=None):
     """Each publication in force as the row to publish, kept as it is published now, or skipped and why.
-    ``texts``: the documents whose approved text this run read, each with its work; None where the run
-    did not say."""
+    ``texts``: the verified version IDs of each document, or None if the caller supplied no evidence map."""
     rows, kept, skipped = {}, set(), Counter()
     examples: dict[str, list[str]] = {}
 
@@ -221,13 +221,16 @@ def _eligible(export, public, held, approved, place, start, existing, mirrors=()
         if series is None or not series["checked"]:
             skip("series_not_in_force", occurrence_id)
             continue
-        if work in held:
+        if origin in held or work in held:
             skipped["record_held"] += 1  # counted, never named
             continue
         if work not in public:
             skip("record_not_public", occurrence_id)
             continue
         evidence = a["evidence"] or {}
+        if evidence.get("url") and not evidence.get("capture_sha256"):
+            skip("evidence_capture_missing", occurrence_id)
+            continue
         # A page of the record's own document is evidence a reader can see only while a text of it is public.
         if not evidence.get("url") and not public[work]["versions"]:
             skip("evidence_not_published", occurrence_id)
@@ -242,11 +245,20 @@ def _eligible(export, public, held, approved, place, start, existing, mirrors=()
         # text of another document of the record shows nothing of this one's page (W10). Where the run
         # did not read the document as approved (an edit waits), what is public stays.
         if not evidence.get("url") and texts is not None:
-            of = texts.get(evidence.get("document"))
-            if of is None and occurrence_id in existing:
+            verified = texts.get(evidence.get("document"))
+            if verified is None and occurrence_id in existing:
                 kept.add(occurrence_id)
                 continue
-            if of is None or place(of)[0] != origin:
+            versions = public[work]["versions"]
+            if not any(
+                vid in versions
+                and (not language or (versions[vid] or {}).get("language") == language)
+                and (
+                    not evidence.get("raw_hash")
+                    or (versions[vid] or {}).get("raw_hash") == evidence["raw_hash"]
+                )
+                for vid in verified or ()
+            ):
                 skip("evidence_not_published", occurrence_id)
                 continue
         tied = a["kind"] == "tied"
@@ -318,6 +330,21 @@ def begin_hold(conn, t: dict, work: str, reason: str, reached: int, formerly=())
                 ),
                 {"w": denied, "n": reached},
             )
+        # A former record may now appear on a different work. Deny just its
+        # appearances there, including earlier routes that no longer have a live copy.
+        # No workbench withdrawal revision is consumed by an operator's hold.
+        conn.execute(
+            text(
+                f"INSERT INTO {t['series_denial']} (work_id, occurrence_id, through_revision, reason)"
+                " SELECT work_id, occurrence_id, :n, 'confidential_withdrawal' FROM ("
+                f" SELECT work_id, occurrence_id FROM {t['source_publication']}"
+                " WHERE origin_work_id = :w AND work_id <> :w UNION"
+                f" SELECT a.work_id, a.occurrence_id FROM {t['publication_state_occurrence']} a"
+                f" JOIN {t['publication_state_occurrence']} b USING (occurrence_id)"
+                " WHERE b.work_id = :w AND a.work_id <> :w) AS moved"
+            ),
+            {"w": work, "n": reached},
+        )
     return bool(new)
 
 
@@ -327,7 +354,7 @@ class Step:
     run read it; ``aliases``: workbench work -> published work; ``merges``: a merged work -> the work it
     went into; ``held``: published works that show no publication, and why (names_withheld, privacy_hold);
     ``mirrors``: the hosts of the collections' retrieval mirrors, whose addresses are never published;
-    ``texts``: each document whose approved text this run read, with its workbench work: a page of a
+    ``texts``: each document with its verified version IDs, filled by the text pass: a page of a
     document is evidence only while that document's text is published (None: not said, nothing asked);
     ``scope``: in a bounded run (S2 M7), the works of its plan, the only ones it read. ``approved`` and
     what the readings add to ``held`` then cover those works alone, so the step leaves every other
@@ -422,7 +449,8 @@ class Step:
                 touched |= set(
                     conn.scalars(
                         text(
-                            f"DELETE FROM {t['source_publication']} WHERE work_id = ANY(:w) RETURNING work_id"
+                            f"DELETE FROM {t['source_publication']} WHERE work_id = ANY(:w)"
+                            " OR origin_work_id = ANY(:w) RETURNING work_id"
                         ),
                         {"w": sorted(held)},
                     )
@@ -466,6 +494,7 @@ class Step:
             "confidential": [*self.export["confidential"], *late],
             "appearances": [a for a in self.export["appearances"] if a["occurrence_id"] not in gone],
         }
+        self._indexed = None
         self.safety(engine)
 
     def copy(self, conn, written=(), *, write: bool = True, only=None) -> set[str]:
@@ -519,7 +548,10 @@ class Step:
             return set()
         export = self.export
         start = conn.scalar(text(f"SELECT from_at FROM {t['series_window']} WHERE kind = 'start'"))
-        series = _copy_series(conn, t, export["series"], write and only is None)
+        # A per-record save never changes the series dictionary. Reconcile it and
+        # count untouched publications once, when the run finishes under the fence.
+        bounded_save = only is not None
+        series = {} if bounded_save else _copy_series(conn, t, export["series"], write)
         # A bounded run copies for the works of its plan alone: of any other record it read neither the
         # approval nor whether its names are withheld (AG-WHOLE-03).
         if self.scope is not None:
@@ -559,17 +591,47 @@ class Step:
                 }
             export = export | {"appearances": list(mine.values())}
             # Every publication it did not read is as it was: counted so, for the run's report.
-            beyond = conn.scalar(
-                text(
-                    f"SELECT count(*) FROM {t['source_publication']}"
-                    " WHERE NOT (work_id = ANY(:w) OR occurrence_id = ANY(:o))"
-                ),
-                {"w": sorted(only), "o": sorted(mine)},
-            )
-        works = {self.place(a["origin_work"])[1] for a in export["appearances"]}
+            if not bounded_save:
+                beyond = conn.scalar(
+                    text(
+                        f"SELECT count(*) FROM {t['source_publication']}"
+                        " WHERE NOT (work_id = ANY(:w) OR occurrence_id = ANY(:o))"
+                    ),
+                    {"w": sorted(only), "o": sorted(mine)},
+                )
+        places = {self.place(a["origin_work"]) for a in export["appearances"]}
+        works = {work for _, work in places}
+        # A confidential withdrawal may have landed since the run read the register.
+        live = conn.scalars(
+            text(f"SELECT work_id FROM {t['series_hold']} WHERE work_id = ANY(:w)"),
+            {"w": sorted(works | {origin for origin, _ in places})},
+        )
+        held = set(self.held).union(live)
         public = self._public(conn, t, works, written)
+        if self.texts is not None:
+            # Bind a reviewed page to the source file as well as to the exact
+            # versions approved for this document. A replacement needs a new check.
+            from sqlalchemy import select
+
+            from api.store import tables as catalogue
+
+            ids = {
+                vid
+                for a in export["appearances"]
+                if a["evidence"].get("raw_hash")
+                for vid in self.texts.get(a["evidence"]["document"], ())
+            }
+            if ids:
+                v = catalogue["versions"].c
+                hashes = dict(
+                    conn.execute(select(v.id, v.payload["raw_hash"].as_string()).where(v.id.in_(ids))).all()
+                )
+                for record in public.values():
+                    for vid, facts in record["versions"].items():
+                        if facts and vid in hashes:
+                            facts["raw_hash"] = hashes[vid]
         rows, kept, skipped, examples = _eligible(
-            export, public, self.held, self.approved, self.place, start.date() if start else None, existing,
+            export, public, held, self.approved, self.place, start.date() if start else None, existing,
             self.mirrors, self.texts,
         )  # fmt: skip
         counts = {"added": 0, "updated": 0, "unchanged": len(kept) + beyond, "removed": 0}
@@ -612,6 +674,8 @@ class Step:
                 )
         # The last copy of the run is the one reported: earlier ones in the same run did part of its work.
         for key, value in (("series", series), ("publications", counts)):
+            if not value:
+                continue
             before = self.report.get(key) or {}
             self.report[key] = {
                 k: value[k] if k == "unchanged" else before.get(k, 0) + value[k] for k in value

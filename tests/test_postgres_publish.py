@@ -255,7 +255,13 @@ def test_a_run_publishes_the_series_a_record_was_published_in_with_the_record(
         second.post(f"/api/series/{sid}/decision", json={"revision": 1, "decision": "checked"}).status_code
         == 200
     )
-    seen = {"evidence": {"url": "https://example.org/made-up/12", "checked_on": "2026-12-25"}}
+    seen = {
+        "evidence": {
+            "url": "https://example.org/made-up/12",
+            "checked_on": "2026-12-25",
+            "capture": "Made-up Gazette 12",
+        }
+    }
     tied = approver.post(
         f"/api/documents/{ACT}/publications", json={"kind": "tied", "series_id": sid, **seen}
     )
@@ -290,6 +296,28 @@ def test_a_run_publishes_the_series_a_record_was_published_in_with_the_record(
     assert rows("source_publication", "corpus") == []
     assert after["series"]["skipped"] == {"record_not_public": 1}
     assert [s["series_id"] for s in rows("source_series", "corpus")] == [sid]  # the series stays
+
+
+def test_a_real_text_write_supplies_its_own_evidence_on_an_ordinary_run(
+    store, tmp_path, monkeypatch, both_decisions
+):
+    from test_postgres_series_publishing import appearance, export, rows
+    from test_publish import Collection
+
+    collection = Collection(tmp_path)
+    collection.add("rw-doc", "rw-law")
+    collection.add("rw-sibling", "rw-law", "fr", words="Le fonds prête.", raw="8" * 64)
+    published = appearance(1, "rw-law", url=False)
+    published["evidence"] = {"document": "rw-doc", "page": 1}
+    monkeypatch.setattr("workbench.series.export", lambda _: export(published))
+    first = collection.run(store)
+    assert first["series"]["publications"]["added"] == 1
+    assert len(rows(store, "source_publication", "corpus")) == 1
+    collection.run(store, full=True)
+    assert len(rows(store, "source_publication", "corpus")) == 1
+    collection.docs["rw-doc"].update(approved=False, decision="revoked")
+    collection.run(store)
+    assert rows(store, "source_publication", "corpus") == []
 
 
 def stored(store):

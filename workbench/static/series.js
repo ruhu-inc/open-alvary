@@ -345,6 +345,7 @@ function appearanceForm(data, known, from, pages, onSend) {
   const page = el("select", {}, el("option", { value: "", text: "—" }), pages.map((n) => el("option", { value: String(n), text: `Page ${n}` })));
   page.value = e.page ? String(e.page) : "";
   const link = el("input", { type: "url", value: e.url || "", placeholder: "https://… if it is not shown in this document" });
+  const capture = el("textarea", { rows: 4, maxlength: "65536", placeholder: "Copy the passage that shows the publication. The review history keeps this text privately." });
   const historic = el("input", { type: "checkbox", checked: from ? from.latest.historic : false });
   const historicReason = el("textarea", { rows: 2, maxlength: "2000" });
   historicReason.value = from ? from.latest.historic_reason : "";
@@ -368,7 +369,7 @@ function appearanceForm(data, known, from, pages, onSend) {
     const given = Object.fromEntries(Object.entries(facts).map(([key, control]) => [key, control.value.trim()]));
     await onSend({
       kind: kind.value, series_id: picker.value, facts: { ...(kind.value === "extra" ? given : {}), second_number: second.value.trim() },
-      evidence: link.value.trim() ? { url: link.value.trim(), checked_on: today() } : { page: page.value },
+      evidence: link.value.trim() ? { url: link.value.trim(), checked_on: today(), capture: capture.value } : { page: page.value },
       historic: historic.checked, historic_reason: historicReason.value, reason: reason.value,
     });
     send.disabled = false;
@@ -380,6 +381,7 @@ function appearanceForm(data, known, from, pages, onSend) {
   el("div", { class: "editor-grid wide-pair" },
     seriesField("Where it is shown: a page of this document", page),
     seriesField("…or an address, checked today", link)),
+  seriesField("Passage from the checked address (required for a link, up to 64 KiB)", capture),
   el("label", { class: "role-choice" }, historic, el("span", {}, el("strong", { text: "Historic" }), el("span", { class: "muted", text: " · an old publication now being recorded: followers of the series are not told of it as news" }))),
   historicHint(data.recording),
   seriesField("If historic and undated: how it is known to be old", historicReason),
@@ -442,6 +444,8 @@ async function publicationsView(actId) {
         evidence.url ? el("a", { href: evidence.url, target: "_blank", rel: "noopener noreferrer", text: `at ${evidence.url} (checked ${evidence.checked_on})` })
           : el("a", { href: `#/doc/${id}/page/${evidence.page}`, text: `on page ${evidence.page}` }),
         head.decision ? ` · ${head.decision.decision} by ${operatorName(head.decision.decided_by)}, ${ago(head.decision.decided_at)}${head.decision.reason ? `: ${head.decision.reason}` : ""}` : ""),
+      evidence.capture ? el("details", {}, el("summary", { text: "Saved passage from the checked address" }),
+        el("p", { class: "saved-passage", text: evidence.capture })) : null,
       why ? el("p", { class: "warn", text: why }) : null,
       canDecide ? el("p", { class: "editor-actions" },
         a.state === "waiting_check" ? el("button", { class: "primary", text: "Confirm as checked", title: "Confirms the publication exactly as proposed, in your name", on: { click: () => decide("checked") } }) : null,

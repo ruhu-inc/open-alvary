@@ -168,6 +168,11 @@ def test_the_start_of_recording_never_moves_and_a_denial_is_never_taken_back(pg_
             conn.execute(text(add), {"k": "recording_gap", "r": 51})
         close = f"UPDATE {window} SET to_revision = :to, to_at = statement_timestamp() WHERE kind = 'recording_gap'"
         refused(conn, f"UPDATE {window} SET from_revision = 49 WHERE kind = 'recording_gap'")
+        refused(
+            conn,
+            f"UPDATE {window} SET reason = 'different', to_revision = 60,"
+            " to_at = statement_timestamp() WHERE kind = 'recording_gap'",
+        )
         conn.execute(text(close), {"to": 60})
         refused(conn, close, {"to": 70})
         conn.execute(text(add), {"k": "recording_gap", "r": 80})

@@ -205,3 +205,54 @@ def test_a_notice_for_everyone_stands_for_a_monitor_that_follows_a_series(record
         assert by_series.stands(conn, unnamed, {"collection": [GAZETTE]})
         assert not by_series.stands(conn, routed_nowhere, {"collection": [GAZETTE]})
         assert by_series.stands(conn, routed_nowhere, {})
+
+
+def test_the_filter_reads_live_rights_before_any_recorder_refresh(recording):
+    from datetime import UTC, datetime
+
+    from api.repositories import LegacyRepository
+    from api.series import Series
+
+    store, works, _ = recording
+    run(store, export(appearance(1, works[0])))
+    with store.engine.begin() as conn:
+        for visible in (True, False, True):
+            conn.execute(
+                text(
+                    "UPDATE rights SET payload = jsonb_set(payload::jsonb, '{metadata_public}',"
+                    " to_jsonb(CAST(:visible AS boolean))) WHERE source_id=:w"
+                ),
+                {"w": works[0], "visible": visible},
+            )
+            assert Series(LegacyRepository(conn), datetime.now(UTC)).has_public_record(GAZETTE) is visible
+            assert bool(by_series.public(conn, [GAZETTE])) is visible
+
+
+def test_a_hold_on_a_merged_origin_hides_only_its_own_appearances(recording):
+    store, works, _ = recording
+    work, kept = works[:2]
+    register = export(appearance(1, work), appearance(2, kept))
+    run(store, register)
+
+    def merge(corpus):
+        target = next(s for s in corpus.sources if s.id == kept)
+        target.former_ids = sorted({*target.former_ids, work})
+        next(r for r in corpus.rights if r.source_id == work).metadata_public = False
+
+    stale = step(register, merges={work: kept})
+    edit(store, merge, hook=stale.copy)
+    edit(store, summary(kept, "Two independent supports."))
+    assert len(rows(store, "source_publication", "corpus")) == 2
+    before = events(store)
+    holder = step(register, merges={work: kept}, held={work: "names_withheld"})
+    holder.safety(store.engine)
+    # Neither the old copy nor a publishing pass started before the hold can bring it back.
+    stale.finish(store.engine)
+    [remaining] = rows(store, "source_publication", "corpus")
+    assert remaining["origin_work_id"] == kept
+    assert events(store) == before
+    assert all(w == kept for _, w in told(store)) and told(store)
+    assert any(
+        d["occurrence_id"] == occ(1) and d["occurrence_revision"] is None
+        for d in rows(store, "series_denial")
+    )

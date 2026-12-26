@@ -461,9 +461,22 @@ def evidence_values(body: dict, act_id: str, pages: int | None = None) -> dict:
         # The reviewer's own day may be a day ahead of the clock here (UTC).
         if day > now().date() + timedelta(days=1):
             raise Refused(422, "The day the link was checked is not a day to come")
-        return {"url": _url(given["url"], "The evidence"), "checked_on": checked}
+        capture = given.get("capture")
+        if (
+            not isinstance(capture, str)
+            or not capture.strip()
+            or "\x00" in capture
+            or len(capture.encode()) > 65536
+        ):
+            raise Refused(422, "Save the passage showing the publication as plain text, up to 64 KiB")
+        return {
+            "url": _url(given["url"], "The evidence"),
+            "checked_on": checked,
+            "capture": capture,
+            "capture_sha256": hashlib.sha256(capture.encode()).hexdigest(),
+        }
     try:
-        page = int(given.get("page") or 0)
+        page = int(str(given.get("page") or 0))
     except (TypeError, ValueError):
         page = 0
     if page < 1:
@@ -503,7 +516,7 @@ def needs_approver(head: dict, details: dict, decision: str) -> bool:
 
 
 def propose_appearance(
-    store, who: dict, work: str, act_id: str, body: dict, pages: int | None = None
+    store, who: dict, work: str, act_id: str, body: dict, pages: int | None = None, *, raw_hash=None
 ) -> dict:
     if "reviewer" not in who["operator"]["roles"]:
         raise Refused(403, "This needs the reviewer role")
@@ -535,6 +548,9 @@ def propose_appearance(
             select(series_revision.c.id).where(series_revision.c.series_id == series_id).limit(1)
         ):
             raise Refused(422, "Choose a series from the register, or propose it first")
+        evidence = evidence_values(body, act_id, pages)
+        if raw_hash and "page" in evidence:
+            evidence["raw_hash"] = raw_hash
         try:
             db.execute(
                 insert(occurrence_revision).values(
@@ -543,7 +559,7 @@ def propose_appearance(
                     scope=body.get("scope") if isinstance(body.get("scope"), dict) else None,
                     facts=facts_values(kind, body),
                     tie_fingerprint=details["fingerprint"] if kind == "tied" else None,
-                    evidence=evidence_values(body, act_id, pages), historic=historic,
+                    evidence=evidence, historic=historic,
                     historic_reason=_text(body.get("historic_reason"), 2000, "The reason it is historic") or "",
                     reason=_text(body.get("reason"), 2000, "The reason") or "",
                     author=who["email"], created_at=now(),
@@ -595,6 +611,8 @@ def decide_appearance(store, who: dict, work: str, act_id: str, occurrence_id: s
         if decision == "withdrawn" and not in_force(history):
             raise Refused(409, "Only an appearance in force can be withdrawn: reject this proposal instead")
         if decision == "checked":
+            if head["evidence"].get("url") and not _saved_capture(head["evidence"]):
+                raise Refused(409, "Propose this publication again with a saved passage from the link")
             if not in_force(series_histories(db, [head["series_id"]])[head["series_id"]]):
                 raise Refused(409, "Its series is not checked yet: the appearance waits for it")
             if head["kind"] == "tied" and head["tie_fingerprint"] != details["fingerprint"]:
@@ -738,6 +756,27 @@ def unlinked(store, jurisdiction: str | None, limit: int = 200) -> dict:
     }
 
 
+def _saved_capture(evidence: dict) -> bool:
+    capture = evidence.get("capture")
+    return bool(
+        isinstance(capture, str)
+        and capture.strip()
+        and hashlib.sha256(capture.encode()).hexdigest() == evidence.get("capture_sha256")
+    )
+
+
+def _export_evidence(evidence: dict) -> dict:
+    # Keep the passage in the private review history. Publishing needs only
+    # proof that the reviewer can still retrieve the exact text that was saved.
+    if not evidence.get("url"):
+        return evidence
+    return {
+        "url": evidence["url"],
+        "checked_on": evidence["checked_on"],
+        "capture_sha256": evidence.get("capture_sha256") if _saved_capture(evidence) else None,
+    }
+
+
 def export(store) -> dict:
     """What a publishing run copies (operations.series): every series that has ever been checked, as its
     revision in force or, withdrawn since, as it last stood; every publication in force; and every
@@ -779,8 +818,9 @@ def export(store) -> dict:
                 {
                     "occurrence_id": occurrence_id,
                     "origin_work": origin,
+                    "evidence": _export_evidence(effective["evidence"]),
                     **{k: effective[k] for k in ("revision", "series_id", "kind", "scope", "facts",
-                                                 "tie_fingerprint", "evidence", "historic", "historic_reason")},
+                                                 "tie_fingerprint", "historic", "historic_reason")},
                 }
             )  # fmt: skip
     return {"series": series, "appearances": appearances, "confidential": confidential}
@@ -899,7 +939,11 @@ def install(app: FastAPI, store, library, review) -> None:
             except Exception:  # no reading kept for it: the page is not checked against a count
                 count = None
         try:
-            return propose_appearance(store, who, work, act_id, body, count)
+            if not (body.get("evidence") or {}).get("url") and count is None:
+                raise Refused(422, "The page count is unavailable. Give a checked link and save the passage.")
+            return propose_appearance(
+                store, who, work, act_id, body, count, raw_hash=library.provenance(act_id).get("sha256")
+            )
         except (Refused, Conflict) as error:
             raise refuse(error) from error
 

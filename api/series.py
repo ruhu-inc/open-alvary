@@ -76,7 +76,7 @@ class Series:
                     f" FROM {t['source_publication']} p JOIN {t['source_series']} d ON d.series_id = p.series_id"
                     f" JOIN {t['source_series']} s ON s.series_id = coalesce(d.duplicate_of, d.series_id)"
                     f" WHERE p.work_id = :w AND s.listed AND s.kind = ANY(:kinds) AND {SHOWN_SCOPE}"
-                    f" AND NOT EXISTS (SELECT 1 FROM {t['series_hold']} h WHERE h.work_id = p.work_id)"
+                    f" AND NOT EXISTS (SELECT 1 FROM {t['series_hold']} h WHERE h.work_id IN (p.work_id, p.origin_work_id))"
                 ),
                 {"w": work_id, "kinds": list(PUBLIC_KINDS)},
             ).mappings()
@@ -116,7 +116,7 @@ class Series:
             found.setdefault(row["series_id"], []).append(dict(row))
         return found
 
-    def _has_public_record(self, series_id: str) -> bool:
+    def has_public_record(self, series_id: str) -> bool:
         """Whether a record that is public now, and not held, appears in the series or in a duplicate of
         it. The copy keeps no row of a record that is not public, so the first one read nearly always
         answers; the rest are read only where a record left public view since the last publishing run."""
@@ -128,12 +128,14 @@ class Series:
                         f"SELECT DISTINCT p.work_id FROM {t['source_publication']} p"
                         f" JOIN {t['source_series']} d ON d.series_id = p.series_id"
                         f" WHERE coalesce(d.duplicate_of, d.series_id) = :s AND {SHOWN_SCOPE}"
-                        f" AND NOT EXISTS (SELECT 1 FROM {t['series_hold']} h WHERE h.work_id = p.work_id)"
+                        f" AND NOT EXISTS (SELECT 1 FROM {t['series_hold']} h WHERE h.work_id IN (p.work_id, p.origin_work_id))"
                         " AND p.work_id > :after ORDER BY p.work_id LIMIT :n"
                     ),
                     {"s": series_id, "n": CANDIDATES, "after": after},
                 ).all()
-                found = any(self._record_public(work) for work in works)
+                # Apply the catalogue gate in one query before reading any payload.
+                candidates = self.repository.public_among(works)
+                found = any(self._record_public(work) for work in works if work in candidates)
                 if len(works) < CANDIDATES:
                     break
                 after = works[-1]
@@ -159,7 +161,7 @@ class Series:
                 .mappings()
                 .all()
             )
-            shown += [dict(row) for row in rows if self._has_public_record(row["series_id"])]
+            shown += [dict(row) for row in rows if self.has_public_record(row["series_id"])]
             if len(rows) < MAX_SERIES:
                 break
             after = rows[-1]["series_id"]
@@ -180,7 +182,7 @@ class Series:
             {"s": ids, "kinds": list(PUBLIC_KINDS)},
         ).mappings():
             # A relation is told only to a series that is itself public: its name is not public otherwise.
-            if self._has_public_record(row["other"]):
+            if self.has_public_record(row["other"]):
                 related.setdefault(row["series_id"], []).append(dict(row))
         names = self._names({*ids, *(r["other"] for found in related.values() for r in found)})
         return tuple(

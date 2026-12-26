@@ -29,7 +29,7 @@ from api.store import Store
 from api.v1 import create_v1_app
 from operations import publish
 from rights.policy import public_corpus
-from workbench.store import publication_run, publication_status
+from workbench.store import metadata, publication_run, publication_status
 
 W = "rw-law"
 D = "rw-case"
@@ -42,8 +42,10 @@ def pair(request, tmp_path, both_decisions):
     if request.param == "postgres":
         engine = request.getfixturevalue("pg_engine")
         migrate(engine)
-        publication_run.create(engine)
-        publication_status.create(engine)
+        # This fixture shares the catalogue connection with the review log. Include the
+        # register read by a real run, even when no document has a publication yet.
+        register = [t for t in metadata.tables.values() if t.name.startswith(("series_", "occurrence_"))]
+        metadata.create_all(engine, tables=[publication_run, publication_status, *register])
         c.engine = engine
         s = Store(engine)
     else:

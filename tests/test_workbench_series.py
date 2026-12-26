@@ -252,7 +252,13 @@ def test_a_republication_a_withdrawal_and_an_undated_historic_mark_need_an_appro
     }
     nameless = appear(p["agent"], kind="extra", series_id=sid, facts={"number": "40"}, **PAGE)
     assert nameless.status_code == 422
-    link = {"evidence": {"url": "https://example.org/g/40", "checked_on": "2026-12-25"}}
+    link = {
+        "evidence": {
+            "url": "https://example.org/g/40",
+            "checked_on": "2026-12-25",
+            "capture": "Made-up Gazette 40",
+        }
+    }
     assert (
         appear(
             p["agent"], kind="extra", series_id=sid, facts=facts, evidence={"url": "https://example.org/g"}
@@ -265,6 +271,12 @@ def test_a_republication_a_withdrawal_and_an_undated_historic_mark_need_an_appro
     assert shown(p["reviewer"])["appearances"][0]["needs_approver"] is True
     assert verdict(p["reviewer"], extra, 1).status_code == 403
     assert verdict(p["approver"], extra, 1).status_code == 200
+    saved = shown(p["reviewer"])["appearances"][0]["latest"]["evidence"]
+    assert saved["capture"] == "Made-up Gazette 40"
+    from workbench.series import export
+
+    public = export(world[0])["appearances"][0]["evidence"]
+    assert "capture" not in public and public["capture_sha256"] == saved["capture_sha256"]
     # Withdrawing: a new revision, decided "withdrawn" by an approver, in confidence if need be.
     appear(
         p["reviewer"],
@@ -491,7 +503,12 @@ def test_evidence_is_a_page_the_document_has_or_a_link_checked_on_a_day_that_has
     with pytest.raises(Refused, match="has 3 pages"):
         evidence_values({"evidence": {"page": 9999}}, "ng-made-up-doc", 3)
     link = {"url": "https://example.org/made-up", "checked_on": date.today().isoformat()}
-    assert evidence_values({"evidence": link}, "ng-made-up-doc", 3)["url"] == link["url"]
+    with pytest.raises(Refused, match="Save the passage"):
+        evidence_values({"evidence": link}, "ng-made-up-doc", 3)
+    link["capture"] = "é" * 32768
+    assert evidence_values({"evidence": link}, "ng-made-up-doc", 3)["capture"] == link["capture"]
+    with pytest.raises(Refused, match="64 KiB"):
+        evidence_values({"evidence": link | {"capture": link["capture"] + "x"}}, "ng-made-up-doc", 3)
     later = link | {"checked_on": (date.today() + timedelta(days=3)).isoformat()}
     with pytest.raises(Refused, match="not a day to come"):
         evidence_values({"evidence": later}, "ng-made-up-doc", 3)
