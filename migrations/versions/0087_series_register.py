@@ -97,6 +97,11 @@ CREATE UNIQUE INDEX source_publication_work ON {corpus}.source_publication (work
 CREATE INDEX source_publication_series ON {corpus}.source_publication (series_id, work_id);
 CREATE UNIQUE INDEX source_publication_tie ON {corpus}.source_publication (origin_work_id) WHERE tied;
 
+-- Keep the top-level transaction on each new event. Two transactions may use
+-- the same position. A row's xmin can instead belong to a released savepoint.
+-- Events recorded before the register have no writer here and cannot gain a route.
+ALTER TABLE {changes}.change_event ADD COLUMN series_writer xid8;
+
 CREATE TABLE {changes}.change_event_series (
     event_id uuid NOT NULL,
     event_revision integer NOT NULL,
@@ -206,9 +211,10 @@ BEGIN
     -- Written in the transaction that wrote its change, and at no other time: a route added afterwards,
     -- even at the newest position, would show a reader a change at a position already read (W12).
     IF EXISTS (
-        SELECT 1 FROM added a
-        WHERE a.publication_revision::text
-            IS DISTINCT FROM current_setting('open_alvary.series_change_revision', true)
+        SELECT 1 FROM added a JOIN {changes}.change_event e USING (event_id, event_revision)
+        WHERE e.series_writer IS DISTINCT FROM pg_current_xact_id()
+           OR a.publication_revision::text
+              IS DISTINCT FROM current_setting('open_alvary.series_change_revision', true)
     ) THEN
         RAISE EXCEPTION 'route_late' USING ERRCODE = '23514';
     END IF;
@@ -222,10 +228,10 @@ AS $function$
 BEGIN
     -- What a route rests on is written with the route, in the transaction that wrote their change.
     IF EXISTS (
-        SELECT 1 FROM added a JOIN {changes}.change_event_series r
-            ON (r.event_id, r.event_revision, r.series_id) = (a.event_id, a.event_revision, a.series_id)
-        WHERE r.publication_revision::text
-            IS DISTINCT FROM current_setting('open_alvary.series_change_revision', true)
+        SELECT 1 FROM added a JOIN {changes}.change_event e USING (event_id, event_revision)
+        WHERE e.series_writer IS DISTINCT FROM pg_current_xact_id()
+           OR e.publication_revision::text
+              IS DISTINCT FROM current_setting('open_alvary.series_change_revision', true)
     ) THEN
         RAISE EXCEPTION 'route_late' USING ERRCODE = '23514';
     END IF;
@@ -237,6 +243,8 @@ CREATE FUNCTION {changes}.series_change_written() RETURNS trigger
 LANGUAGE plpgsql SET search_path TO 'pg_catalog'
 AS $function$
 BEGIN
+    -- Always use the database's value, including when the insert supplies its own.
+    NEW.series_writer := pg_current_xact_id();
     -- The newest position this transaction has written a change at, kept for the transaction alone.
     PERFORM set_config(
         'open_alvary.series_change_revision',
@@ -246,7 +254,7 @@ BEGIN
         )::text,
         true
     );
-    RETURN NULL;
+    RETURN NEW;
 END
 $function$;
 
@@ -279,7 +287,7 @@ CREATE TRIGGER change_event_series_support_with_change AFTER INSERT
     ON {changes}.change_event_series_support
     REFERENCING NEW TABLE AS added
     FOR EACH STATEMENT EXECUTE FUNCTION {changes}.series_support_with_its_change();
-CREATE TRIGGER change_event_series_position AFTER INSERT ON {changes}.change_event
+CREATE TRIGGER change_event_series_position BEFORE INSERT ON {changes}.change_event
     FOR EACH ROW EXECUTE FUNCTION {changes}.series_change_written();
 CREATE TRIGGER series_window_kept BEFORE UPDATE OR DELETE ON {changes}.series_window
     FOR EACH ROW EXECUTE FUNCTION {changes}.series_record_kept();
@@ -373,6 +381,7 @@ def downgrade():
         f" DROP FUNCTION {changes}.series_routes_with_their_change();"
         f" DROP FUNCTION {changes}.series_support_with_its_change();"
         f" DROP TRIGGER change_event_series_position ON {changes}.change_event;"
+        f" ALTER TABLE {changes}.change_event DROP COLUMN series_writer;"
         f" DROP FUNCTION {changes}.series_change_written();"
         f" DROP FUNCTION {changes}.series_record_kept();"
     )

@@ -136,6 +136,29 @@ def test_a_route_is_written_with_its_change_and_never_afterwards_or_edited(pg_en
         assert conn.scalar(text(f"SELECT count(*) FROM {routes}")) == 3
 
 
+def test_a_second_writer_at_the_same_position_cannot_amend_the_first_writers_routes(pg_engine):
+    migrate(pg_engine)
+    with pg_engine.begin() as conn:
+        first = event(conn, 10)
+        route(conn, first, "ng-official-gazette", 10)
+    with pg_engine.begin() as conn:
+        # A savepoint can own the event or the route. Both belong to this transaction.
+        with conn.begin_nested():
+            second = event(conn, 10)
+        with conn.begin_nested():
+            route(conn, second, "ng-law-reports", 10)
+        with pytest.raises(DBAPIError, match="route_late"), conn.begin_nested():
+            route(conn, first, "ng-law-reports", 10, occurrence=None)
+        with pytest.raises(DBAPIError, match="route_late"), conn.begin_nested():
+            conn.execute(
+                text(
+                    f"INSERT INTO {t(conn, 'change_event_series_support')} (event_id, event_revision, series_id,"
+                    f" occurrence_id, occurrence_revision) VALUES (:e, 1, 'ng-official-gazette', {OCC.format(n=99)}, 1)"
+                ),
+                {"e": first},
+            )
+
+
 def test_a_route_goes_only_when_the_purge_removes_its_change(pg_engine):
     migrate(pg_engine)
     with pg_engine.begin() as conn:
