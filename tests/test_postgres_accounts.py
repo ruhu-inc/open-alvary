@@ -6,12 +6,11 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import text
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from test_postgres import migrate
 from test_postgres import pg_engine as pg_engine
 
 from accounts import keys, policies
-from accounts.ids import new_id
 from accounts.store import (
     PERSONAL_KEYS_PER_MEMBER,
     SERVICE_KEYS_PER_ORGANISATION,
@@ -900,27 +899,36 @@ def test_an_app_holds_one_live_connection_per_person_and_connecting_it_again_mov
     )
 
 
+def second_grant_id(first):
+    # Duplicate the app connection, never the grant's primary key.
+    initial = "Y" if first.startswith("grt_X") else "X"
+    return "grt_" + initial * 26
+
+
 def test_a_second_live_grant_for_the_same_app_is_refused_by_the_database(accounts):
     owner, first = person(accounts)
     second = accounts.create_organisation(owner, "Second")
     grant(accounts, first)
     grant(accounts, second)
     one = accounts.create_grant(owner, first, resource="mcp", **CLAUDE)
-    with pytest.raises(DBAPIError):
+    with pytest.raises(IntegrityError) as refused:
         sql(
             accounts,
             "INSERT INTO {client_grant} (id, organisation_id, person_id, membership_id, client_id, client_name,"
-            " client_label, resource) SELECT 'grt_X' || substr(id, 6), :o, person_id,"
+            " client_label, resource) SELECT :n, :o, person_id,"
             " (SELECT id FROM {membership} WHERE person_id = :p AND organisation_id = :o),"
             " client_id, client_name, client_label, 'api' FROM {client_grant} WHERE id = :g",
+            n=second_grant_id(one),
             o=second,
             p=owner,
             g=one,
         )
+    assert refused.value.orig.diag.constraint_name == "client_grant_one_active"
 
 
 @pytest.mark.fresh_migrations
-def test_migration_ends_duplicate_grants_keeping_the_one_last_active(pg_engine):
+@pytest.mark.parametrize("initial", ["X", "Z"])
+def test_migration_ends_duplicate_grants_keeping_the_one_last_active(pg_engine, initial):
     """Before 0062 a person could hold one live grant per organisation and resource for the same app.
     The provider holds one of them: the one approved last, which renewals keep using. Approving again
     returned an older grant, so the newest is not always it; the one used or made last is kept."""
@@ -938,7 +946,8 @@ def test_migration_ends_duplicate_grants_keeping_the_one_last_active(pg_engine):
     grant(store, first)
     grant(store, second)
     # Grants as the code before projects wrote them (create_grant now names a project).
-    used, other = new_id("grt"), new_id("grt")
+    # Exercise the former grt_X collision and both ID orderings relative to the newer grant.
+    used, other = "grt_" + initial * 26, "grt_" + "A" * 26
     for grant_id, organisation, client_id in (
         (used, first, CLAUDE["client_id"]),
         (other, second, "https://x.test/m"),
@@ -953,7 +962,7 @@ def test_migration_ends_duplicate_grants_keeping_the_one_last_active(pg_engine):
             p=owner,
             cid=client_id,
         )
-    newer = "grt_X" + used[5:]  # a duplicate as the code before 0062 allowed: another organisation
+    newer = second_grant_id(used)  # a duplicate as the code before 0062 allowed: another organisation
     sql(
         store,
         "INSERT INTO {client_grant} (id, organisation_id, person_id, membership_id, client_id, client_name,"
