@@ -2,8 +2,11 @@
 
 Served at /site/v1 on the website's origin, and the public release files at /downloads. Anonymous by
 design: a request carrying credentials is refused, so the path cannot become an API by accident.
-Lists come in fixed pages of 20, pages 1-25 for each query or filter set; there is no page size,
-cursor, bulk export or whole-catalogue enumeration. Every response is ``no-store``, so a withdrawal
+Catalogue search and browse return pages of 20, pages 1–25 per query. A record can continue its
+relationships in pages of 20 with a site cursor. Its case-law view checks the first 100 citations.
+A series list requires a jurisdiction and returns up to 500 public series. A series detail names
+the publication and its public relations. These routes take no page size or export option. The
+site change feed has its own continuation rules. Every response is ``no-store``, so a withdrawal
 or permission change takes effect on the next request, and no CORS headers are sent. Errors are RFC
 9457 problem details carrying the MAC-06 codes. Admission is the ACS-05 machinery in its own
 ``site`` class (``ALVARY_SITE_ADMISSION_CONFIG``), separate from any API allowance.
