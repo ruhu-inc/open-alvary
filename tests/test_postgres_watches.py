@@ -496,3 +496,33 @@ def test_one_digest_entry_names_the_other_matching_monitor(world):
     assert digests_at(accounts, mailer, datetime.now(UTC) + timedelta(days=8)) == 1
     [message] = mailer.sent
     assert message.text.count("Also matched: B") == 1
+
+
+def test_retired_treatment_is_readable_only_on_historical_monitors(world):
+    from changes.watches import stored_filters
+
+    _, accounts, watches = world
+    owner, organisation = person(accounts, "amina")
+    retired = {"type": ["treatment_recorded"]}
+    with pytest.raises(AccountError, match="retired"):
+        watches.create(owner, organisation, {"name": "Retired", "filters": retired})
+    watch = watches.create(owner, organisation, {"name": "Nigeria", "filters": NIGERIA})
+    assert "treatment_recorded" not in watch["filters"]["type"]
+    with pytest.raises(AccountError, match="retired"):
+        watches.update(owner, organisation, watch["id"], {"filters": retired})
+    with pytest.raises(AccountError, match="retired"):
+        watches.preview(owner, organisation, retired, BASE)
+    # An earlier watch still round-trips with the original filters. A rename must not rewrite them.
+    earlier = stored_filters(retired)
+    with accounts.engine.begin() as conn:
+        conn.execute(
+            text(
+                f"UPDATE {accounts._t(conn, 'watch')} SET filters=CAST(:f AS jsonb), filter_hash=:h WHERE id=:w"
+            ),
+            {"f": json.dumps(earlier.canonical()), "h": earlier.hash(), "w": watch["id"]},
+        )
+    renamed = watches.update(owner, organisation, watch["id"], {"name": "Old", "filters": retired})
+    assert renamed["filters"]["type"] == ["treatment_recorded"]
+    assert (
+        watches.update(owner, organisation, watch["id"], {"filters": NIGERIA})["filters"] == watch["filters"]
+    )

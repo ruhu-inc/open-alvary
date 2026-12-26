@@ -30,8 +30,9 @@ from changes.record import issuer_recorded
 # saved or given new filters since is "lexical-2": it lists its kinds, so it says exactly what it tells
 # of, and a kind added to Open Alvary later is not added to it unasked (M11b-04).
 MATCHER = "lexical-2"
-# The kinds a monitor is given when its maker names none: every kind but those told only on request.
-KINDS = tuple(sorted(t for t in TYPES if t not in OPT_IN))
+# Retain retired types in the feed and stored filters for corrections to historical events.
+RETIRED = ("treatment_recorded",)
+KINDS = tuple(sorted(t for t in TYPES if t not in OPT_IN and t not in RETIRED))
 FIXED_KINDS = (
     "This monitor tells you of the kinds of change listed here. A kind that Open Alvary adds later is"
     " not added to it: edit the monitor to add one."
@@ -199,7 +200,19 @@ def from_search(search) -> tuple[dict, list[dict]]:
 
 def listed(filters: Filters) -> Filters:
     """The filters as a monitor keeps them from now on: with its kinds of change written out."""
+    if any(kind in RETIRED for kind in filters.type):
+        raise AccountError("invalid_filter", 400, "This change type is retired. Choose another type.")
     return filters if filters.type else dataclasses.replace(filters, type=KINDS)
+
+
+def current_match(event, start_revision: int) -> bool:
+    """Use the matcher's boundary again at dispatch, without rewriting inbox history.
+
+    Each filter edit or resume moves the start to the committed high-water mark.
+    Even restoring the old filters cannot revive a queued match from before that
+    boundary. A withdrawal addressed to everyone remains a safety notice.
+    """
+    return event["publication_revision"] > start_revision or series.notice(event)
 
 
 def stored_filters(canonical: dict) -> Filters:

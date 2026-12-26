@@ -36,7 +36,7 @@ from accounts.ids import new_id
 from accounts.store import Accounts
 from changes import series
 from changes.feed import Feed, _Visibility, keyword_stands
-from changes.watches import Watches
+from changes.watches import Watches, current_match
 
 log = logging.getLogger("open_alvary.changes.digests")
 PER_EMAIL = 50  # D19 proposal
@@ -105,7 +105,7 @@ def prepare(accounts: Accounts, watches: Watches, conn, base: str, row) -> Prepa
     rows = conn.execute(
         text(
             f"SELECT w.id AS watch_id, w.name AS watch_name, w.organisation_id AS watch_organisation,"
-            " w.filters AS watch_filters, i.match_reasons, e.*"
+            " w.filters AS watch_filters, w.start_revision AS watch_start, i.match_reasons, e.*"
             f" FROM {accounts._t(conn, 'inbox_item')} i"
             f" JOIN {accounts._t(conn, 'watch')} w ON w.id = i.watch_id"
             f" JOIN {accounts._t(conn, 'watch_member')} m ON m.watch_id = w.id AND m.person_id = :p"
@@ -125,6 +125,8 @@ def prepare(accounts: Accounts, watches: Watches, conn, base: str, row) -> Prepa
     listed: dict[tuple, dict] = {}
     projected: dict[tuple, dict | None] = {}
     for found in rows:
+        if not current_match(found, found["watch_start"]):
+            continue
         # What a monitor matched by a series is listed only while that route may still be told.
         if not series.stands(conn, found, found["watch_filters"], found["match_reasons"]):
             continue

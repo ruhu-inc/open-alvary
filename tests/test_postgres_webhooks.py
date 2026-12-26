@@ -815,3 +815,81 @@ def test_two_owner_notice_mail_skips_owner_suspended_after_composition_and_retry
     )
     webhooks._endpoint_state(accounts, real_mailer, BASE, row, "disabled", "answered 410 Gone")
     assert delivered_to == ["a@example.org"]
+
+
+@pytest.mark.parametrize("other", [False, True])
+def test_changed_filters_end_queued_dispatch_but_keep_inbox_history(world, other):
+    from test_postgres_series_publishing import GAZETTE, appearance, export, run
+
+    from changes import digests
+
+    store, accounts, hooks, receiver, owner, organisation = world
+    plan(accounts, organisation, "developer")
+    run(store, export(appearance(1, "ng-foi-act-2011")))
+    watches = Watches(accounts)
+    selected = {"collection": [GAZETTE], "q": "information"}
+    monitor = watches.create(owner, organisation, {"name": "A", "filters": selected, "email": "weekly"})
+    ids = [monitor["id"]]
+    if other:
+        ids.append(
+            watches.create(owner, organisation, {"name": "B", "filters": NIGERIA, "email": "weekly"})["id"]
+        )
+    hooks.create(owner, organisation, {"url": URL, "watch_ids": ids})
+    worker.match(accounts)
+    change(store, "Information published.")
+    assert worker.match(accounts) == len(ids)
+    window = {
+        "person_id": owner,
+        "cadence": "weekly",
+        "window_start": datetime.now(UTC) - timedelta(days=1),
+        "window_end": datetime.now(UTC) + timedelta(days=1),
+    }
+
+    def groups():
+        with accounts.engine.connect() as conn:
+            return digests.prepare(accounts, watches, conn, BASE, window).groups
+
+    assert groups()[0][0] == ids[0]
+    watches.update(owner, organisation, ids[0], {"name": "A renamed", "filters": {"q": "unrelated"}})
+    assert len(watches.inbox(owner, organisation, BASE, watch_id=ids[0])["items"]) == 1
+    if other:
+        # Returning to identical filters starts a fresh interval, too.
+        watches.update(owner, organisation, ids[0], {"filters": selected})
+    prepared = groups()
+    deliver(accounts, hooks, Mailer(), BASE)
+    assert [p["watch_ids"] for p, _ in receiver.deliveries()] == ([ids[1:]] if other else [])
+    assert [group[0] for group in prepared] == ids[1:]
+    if other:
+        assert "also_matched" not in prepared[0][2][0]
+    else:
+        assert delivery(accounts)["state"] == "withheld"
+
+
+def test_filter_edit_between_delivery_attempts_stops_the_retry(world):
+    _, monitor = endpoint_with_monitor(world)
+    store, accounts, hooks, receiver, owner, organisation = world
+    change(store, "Retry only while authorised.")
+    worker.match(accounts)
+    receiver.answers = [(500, {})]
+    deliver(accounts, hooks, Mailer(), BASE)
+    pending = delivery(accounts)
+    assert pending["state"] == "pending"
+    Watches(accounts).update(owner, organisation, monitor["id"], {"filters": {"q": "unrelated"}})
+    deliver(accounts, hooks, Mailer(), BASE, now=pending["next_attempt_at"])
+    assert len(receiver.deliveries()) == 1
+    assert delivery(accounts)["state"] == "withheld"
+
+
+def test_filter_change_keeps_the_notice_addressed_to_everyone(world, monkeypatch):
+    from changes import admin
+
+    _, monitor = endpoint_with_monitor(world)
+    store, accounts, hooks, receiver, owner, organisation = world
+    monkeypatch.setattr(admin, "engine_for", lambda: store.engine)
+    assert admin.main(["withdraw-confidentially", "--work", "ng-cbn-act-2007"]) == 0
+    assert worker.match(accounts) == 1
+    Watches(accounts).update(owner, organisation, monitor["id"], {"filters": {"q": "unrelated"}})
+    assert deliver(accounts, hooks, Mailer(), BASE)["delivered"] == 1
+    [(payload, _)] = receiver.deliveries()
+    assert payload["event"]["event_type"] == "withdrawal"
+    assert payload["event"]["work"] is None

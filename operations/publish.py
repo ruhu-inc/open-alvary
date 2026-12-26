@@ -3764,7 +3764,7 @@ def _run_once(
                     # over an already established denial. Report after all take-downs.
                     unavailable.add(country)
             readings.append(reading)
-        series_checked = series_export(review_store)
+        series_checked = series_export(review_store, library)
         summary["inputs"] = rules_inputs = run_inputs(countries, readings, series_checked)
         scope, why = (None, "a dry run, protected activation or a full reconciliation")
         if inventory is not None:
@@ -3978,18 +3978,23 @@ def _run_once(
                 )
             rows += found
         if protected:
+            rechecked = None
 
             def recheck():
+                nonlocal rechecked
                 if review_store.publication_fenced():
                     raise Refused("Review recovery started during activation")
-                for country in sorted(frozen):
-                    ids = {i for i, d in listed.items() if d.get("jurisdiction") == country}
-                    current = read_country(review, library, review_store, country, ids, previous)
-                    if _activation_inputs(current) != frozen[country]:
-                        raise Refused("Approval, hold or decision changed during activation")
-                # The register is read again: a publication withdrawn in confidence since the run read it
-                # stops the activation, and the next run hides it first (W03).
-                if fingerprint(*related_inputs(), register=series_export(review_store)) != inputs:
+                try:
+                    for country in sorted(frozen):
+                        ids = {i for i, d in listed.items() if d.get("jurisdiction") == country}
+                        current = read_country(review, library, review_store, country, ids, previous)
+                        if _activation_inputs(current) != frozen[country]:
+                            raise Refused("Approval, hold or decision changed during activation")
+                    current_related = related_inputs()
+                finally:
+                    # Read withdrawals last, even if a country check already vetoed activation.
+                    rechecked = series_export(review_store, library)
+                if fingerprint(*current_related, register=rechecked) != inputs:
                     raise Refused("Reviewed events or privacy restrictions changed during activation")
 
             def related(connection):
@@ -4005,19 +4010,26 @@ def _run_once(
                 summary["legal_changes"] = result
 
             jurisdictions = sorted(frozen)
-            operation, receipt, replayed = activate_batch(
-                target_store.engine,
-                activation_log,
-                country=jurisdictions,
-                works=[row["work"] for row in rows],
-                inputs=inputs,
-                expected=expected,
-                projected=staged.load(),
-                recheck=recheck,
-                related=related,
-                rows=rows,
-                before_changes=series_step.copy,
-            )
+            try:
+                operation, receipt, replayed = activate_batch(
+                    target_store.engine,
+                    activation_log,
+                    country=jurisdictions,
+                    works=[row["work"] for row in rows],
+                    inputs=inputs,
+                    expected=expected,
+                    projected=staged.load(),
+                    recheck=recheck,
+                    related=related,
+                    rows=rows,
+                    before_changes=series_step.copy,
+                )
+            except Exception:
+                # A refusal rolls back the positive copy and releases the catalogue lock.
+                # Commit any withdrawal we observed separately, also on a refused replay.
+                if rechecked is not None:
+                    series_step.withdrawn_since(rechecked, target_store.engine)
+                raise
             if replayed:
                 summary["legal_changes"] = {"replayed": True}
             for country in jurisdictions:
@@ -4075,14 +4087,29 @@ def _run_once(
     return {"run": number, **summary}
 
 
-def series_export(review_store) -> dict:
+def series_export(review_store, library=None) -> dict:
     """What the workbench has checked of series and publications (workbench.series.export). A read that
     fails stops the run: a withdrawal in confidence it could not read would stay shown, so nothing is
     published on a guess (KW-SR-03, W03; design 3.1)."""
     from workbench import series as register
 
     try:
-        return register.export(review_store)
+        current = register.export(review_store)
+        if library is None:
+            return current
+        # Recheck old as well as new evidence against the collection. Bind the
+        # bounds to the run inputs and to the protected activation's second read.
+        pages = {}
+        appearances = []
+        for item in current["appearances"]:
+            evidence = item["evidence"]
+            if not evidence.get("url"):
+                document = evidence.get("document")
+                if document not in pages:
+                    pages[document] = register.document_pages(library, document)
+                item = item | {"page_count": pages[document]}
+            appearances.append(item)
+        return current | {"appearances": appearances}
     except Exception as error:
         raise Refused(
             f"The series register could not be read ({type(error).__name__}): nothing is published until it"

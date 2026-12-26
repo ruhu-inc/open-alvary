@@ -20,7 +20,7 @@ here is public: a publishing run copies what is in force (stage 3).
 import hashlib
 import json
 import re
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from uuid import uuid4
 
 from fastapi import Body, FastAPI, HTTPException, Request
@@ -447,7 +447,16 @@ def facts_values(kind: str, body: dict) -> dict:
     return {key: value for key, value in out.items() if value is not None}
 
 
-def evidence_values(body: dict, act_id: str, pages: int | None = None) -> dict:
+def document_pages(library, act_id: str) -> int | None:
+    """The collection's page bound, independent of the reviewer's evidence."""
+    try:
+        count = library.act(act_id).get("page_count")
+        return count if type(count) is int else len(library.reading(act_id)["pages"])
+    except Exception:  # unavailable original or reading: a page cannot be verified
+        return None
+
+
+def evidence_values(body: dict, act_id: str, pages: int | None = None, *, at: datetime | None = None) -> dict:
     """The evidence of an appearance: a page of this document, or a link and the day it was checked.
     ``pages``: how many pages the document has, where that is known; a page past its end is refused
     (W10). The day a link was checked is a day that has come."""
@@ -458,8 +467,8 @@ def evidence_values(body: dict, act_id: str, pages: int | None = None) -> dict:
             day = date.fromisoformat(checked)
         except ValueError:
             raise Refused(422, "Give the day the link was checked") from None
-        # The reviewer's own day may be a day ahead of the clock here (UTC).
-        if day > now().date() + timedelta(days=1):
+        # UTC+14 is the first local calendar to reach the next day.
+        if day > ((at or now()).astimezone(UTC) + timedelta(hours=14)).date():
             raise Refused(422, "The day the link was checked is not a day to come")
         capture = given.get("capture")
         if (
@@ -611,7 +620,7 @@ def decide_appearance(store, who: dict, work: str, act_id: str, occurrence_id: s
         if decision == "withdrawn" and not in_force(history):
             raise Refused(409, "Only an appearance in force can be withdrawn: reject this proposal instead")
         if decision == "checked":
-            if head["evidence"].get("url") and not _saved_capture(head["evidence"]):
+            if head["evidence"].get("url") and not _saved_capture(head["evidence"], head["created_at"]):
                 raise Refused(409, "Propose this publication again with a saved passage from the link")
             if not in_force(series_histories(db, [head["series_id"]])[head["series_id"]]):
                 raise Refused(409, "Its series is not checked yet: the appearance waits for it")
@@ -756,24 +765,24 @@ def unlinked(store, jurisdiction: str | None, limit: int = 200) -> dict:
     }
 
 
-def _saved_capture(evidence: dict) -> bool:
-    capture = evidence.get("capture")
-    return bool(
-        isinstance(capture, str)
-        and capture.strip()
-        and hashlib.sha256(capture.encode()).hexdigest() == evidence.get("capture_sha256")
-    )
+def _saved_capture(evidence: dict, created_at: str) -> bool:
+    # A date that was impossible at submission stays invalid as the clock advances.
+    try:
+        checked = evidence_values({"evidence": evidence}, "", at=datetime.fromisoformat(created_at))
+    except (Refused, ValueError):
+        return False
+    return checked["capture_sha256"] == evidence.get("capture_sha256")
 
 
-def _export_evidence(evidence: dict) -> dict:
+def _export_evidence(evidence: dict, created_at: str) -> dict:
     # Keep the passage in the private review history. Publishing needs only
     # proof that the reviewer can still retrieve the exact text that was saved.
     if not evidence.get("url"):
         return evidence
     return {
         "url": evidence["url"],
-        "checked_on": evidence["checked_on"],
-        "capture_sha256": evidence.get("capture_sha256") if _saved_capture(evidence) else None,
+        "checked_on": evidence.get("checked_on"),
+        "capture_sha256": evidence.get("capture_sha256") if _saved_capture(evidence, created_at) else None,
     }
 
 
@@ -818,7 +827,7 @@ def export(store) -> dict:
                 {
                     "occurrence_id": occurrence_id,
                     "origin_work": origin,
-                    "evidence": _export_evidence(effective["evidence"]),
+                    "evidence": _export_evidence(effective["evidence"], effective["created_at"]),
                     **{k: effective[k] for k in ("revision", "series_id", "kind", "scope", "facts",
                                                  "tie_fingerprint", "historic", "historic_reason")},
                 }
@@ -931,13 +940,8 @@ def install(app: FastAPI, store, library, review) -> None:
     @app.post("/api/documents/{act_id}/publications")
     def publication_propose(request: Request, act_id: str, body: dict = JSON_BODY):
         who = auth.current(request, store, write=True)
-        act, work = document(act_id)
-        count = act.get("page_count")
-        if not isinstance(count, int):
-            try:
-                count = len(library.reading(act_id)["pages"])
-            except Exception:  # no reading kept for it: the page is not checked against a count
-                count = None
+        _, work = document(act_id)
+        count = document_pages(library, act_id) if not (body.get("evidence") or {}).get("url") else None
         try:
             if not (body.get("evidence") or {}).get("url") and count is None:
                 raise Refused(422, "The page count is unavailable. Give a checked link and save the passage.")

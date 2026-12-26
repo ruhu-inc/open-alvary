@@ -1486,3 +1486,52 @@ def test_real_two_cluster_independence_without_mocking_cluster_id(pg_engine, mon
         )
         assert capsys.readouterr().out.strip() == '{"status": "distinct_clusters"}'
         structure_holds.reset_pools(clear_watermarks=True)
+
+
+@pytest.mark.parametrize("replay", [False, True])
+def test_late_series_withdrawal_survives_protected_refusal(
+    authorities, tmp_path, both_decisions, monkeypatch, replay
+):
+    from test_postgres_series_privacy import told
+    from test_postgres_series_publishing import GAZETTE, appearance, export, occ, rows
+
+    from changes import series
+
+    store, log = authorities
+    collection = Collection(tmp_path)
+    collection.add("rw-doc", "rw-law")
+    register = export()
+    monkeypatch.setenv("CHANGES_COLLECTION_RECORDING", "on")
+    monkeypatch.setattr("workbench.series.export", lambda _: json.loads(json.dumps(register)))
+    collection.run(store, activation_log=log)
+    register["appearances"] = [appearance(1, "rw-law")]
+    collection.run(store, activation_log=log)
+    assert told(store)
+    with store.engine.connect() as conn:
+        assert series.public(conn, [GAZETTE])
+    previous = len(log.history())
+    if not replay:
+        register["series"][GAZETTE]["revision"] += 1
+    reads = 0
+
+    def reread(_):
+        nonlocal reads
+        reads += 1
+        if reads == 2:
+            register.update(export(confidential=[(1, "rw-law", 2)]))
+        return json.loads(json.dumps(register))
+
+    monkeypatch.setattr("workbench.series.export", reread)
+    with pytest.raises(publish.Refused, match="changed during activation"):
+        collection.run(store, activation_log=log)
+    history = log.history()
+    assert len(history) == previous + (not replay)
+    if not replay:
+        assert "aborted" in list(history.values())[-1]
+    assert rows(store, "source_publication", "corpus") == []
+    assert told(store) == []
+    assert [(d["occurrence_id"], d["occurrence_revision"]) for d in rows(store, "series_denial")] == [
+        (occ(1), 2)
+    ]
+    with store.engine.connect() as conn:
+        assert series.public(conn, [GAZETTE]) == {}

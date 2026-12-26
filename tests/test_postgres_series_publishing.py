@@ -48,6 +48,7 @@ def appearance(n, work, series=GAZETTE, *, revision=1, tied=False, facts=None, u
         "tie_fingerprint": fingerprint("gazette", name) if tied else None,
         "evidence": {"url": "https://example.org/made-up", "checked_on": "2031-03-05", "capture_sha256": "a" * 64} if url
         else {"document": work, "page": 1},
+        "page_count": None if url else 3,
         "historic": historic, "historic_reason": reason,
     }  # fmt: skip
 
@@ -316,7 +317,12 @@ def test_a_page_is_evidence_only_of_a_document_this_run_publishes(public_catalog
     # Of a document of another record: no evidence of this one's page either.
     report = run(store, what, texts={"ng-made-up-unpublished-document": {"other-version"}})
     assert report["skipped"] == {"evidence_not_published": 1}
-    # Its own document published: shown.
+    # Matching the exact document does not make a page past its end valid.
+    report = run(store, what, texts={"ng-made-up-unpublished-document": public_ids})
+    assert report["skipped"] == {"evidence_not_published": 1}
+    assert rows(store, "source_publication", "corpus") == []
+    what["appearances"][0]["evidence"]["page"] = 3
+    # Its own document published, and evidence on its final page: shown.
     report = run(store, what, texts={"ng-made-up-unpublished-document": public_ids})
     assert report["publications"]["added"] == 1
     # Not read as approved in a later run: what is public stays.

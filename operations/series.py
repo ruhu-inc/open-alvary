@@ -232,9 +232,13 @@ def _eligible(export, public, held, approved, place, start, existing, mirrors=()
             skip("evidence_capture_missing", occurrence_id)
             continue
         # A page of the record's own document is evidence a reader can see only while a text of it is public.
-        if not evidence.get("url") and not public[work]["versions"]:
-            skip("evidence_not_published", occurrence_id)
-            continue
+        if not evidence.get("url"):
+            page, count = evidence.get("page"), a.get("page_count")
+            if not (
+                type(page) is int and type(count) is int and 1 <= page <= count and public[work]["versions"]
+            ):
+                skip("evidence_not_published", occurrence_id)
+                continue
         # An appearance of one language edition, by a page of it: that edition is the text to be public,
         # not any other (KW-SR-04).
         language = (a["scope"] or {}).get("language")
@@ -405,7 +409,7 @@ class Step:
         from api.store import check_legacy_authority
         from changes.record import publish as record
 
-        held = self.held
+        held = self.held.copy()
         if engine.dialect.name != "postgresql":
             return
         with engine.connect() as conn, conn.begin():
@@ -419,6 +423,23 @@ class Step:
                 text(f"SELECT coalesce(max(publication_revision), 0) FROM {t['change_event']}")
             )
             was = {r.work_id for r in conn.execute(text(f"SELECT work_id FROM {t['series_hold']}"))}
+            # The operator takes this same lock. A newer operator block must survive even
+            # when the run read its inputs before the withdrawal (including merged origins).
+            if candidates := sorted(was - held.keys()):
+                from api.store import tables as catalogue
+                from changes.record import namespace
+
+                privacy = namespace(conn).qualified(conn, "corpus", "privacy_hold")
+                rights = catalogue["rights"].name
+                blocked = conn.scalars(
+                    text(
+                        f"SELECT work_id FROM {privacy} WHERE work_id = ANY(:ids)"
+                        f" UNION SELECT source_id FROM {rights} WHERE source_id = ANY(:ids)"
+                        " AND CAST(payload AS jsonb) ->> 'privacy_status' = 'blocked'"
+                    ),
+                    {"ids": candidates},
+                )
+                held.update(dict.fromkeys(blocked, "privacy_hold"))
             # A hold ends only for a record this run read: a bounded run knows nothing of the others.
             began = sorted(set(held) - was)
             ended = sorted(w for w in was - set(held) if self.scope is None or w in self.scope)
@@ -488,8 +509,9 @@ class Step:
         late = [c for c in export["confidential"] if (c["occurrence_id"], c["revision"]) not in known]
         if not late:
             return
-        standing = {a["occurrence_id"] for a in export["appearances"]}
-        gone = {c["occurrence_id"] for c in late} - standing
+        # An ID can already stand again under new facts. None of those revisions
+        # authorised the snapshot this run copied. A fresh run can check the replacement.
+        gone = {c["occurrence_id"] for c in late}
         self.export = self.export | {
             "confidential": [*self.export["confidential"], *late],
             "appearances": [a for a in self.export["appearances"] if a["occurrence_id"] not in gone],

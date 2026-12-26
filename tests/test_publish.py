@@ -1178,6 +1178,7 @@ class Collection:
         found = self.docs[doc]
         return {
             "id": doc, "work": found["work"], "language": found["language"],
+            "page_count": found.get("page_count", 1),
             "jurisdiction": found["jurisdiction"], "text_held": found["text_held"],
             **({"merged_ids": found["merged_ids"]} if found.get("merged_ids") else {}),
         }  # fmt: skip

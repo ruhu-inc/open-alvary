@@ -512,3 +512,23 @@ def test_evidence_is_a_page_the_document_has_or_a_link_checked_on_a_day_that_has
     later = link | {"checked_on": (date.today() + timedelta(days=3)).isoformat()}
     with pytest.raises(Refused, match="not a day to come"):
         evidence_values({"evidence": later}, "ng-made-up-doc", 3)
+
+
+def test_external_evidence_day_must_have_begun_somewhere(monkeypatch):
+    from datetime import UTC, datetime
+
+    from workbench import series
+
+    body = {
+        "evidence": {"url": "https://example.org/test", "checked_on": "2026-12-27", "capture": "Issue 12"}
+    }
+    monkeypatch.setattr(series, "now", lambda: datetime(2026, 12, 26, 9, 59, 59, tzinfo=UTC))
+    with pytest.raises(series.Refused, match="day to come"):
+        series.evidence_values(body, "doc")
+    monkeypatch.setattr(series, "now", lambda: datetime(2026, 12, 26, 10, tzinfo=UTC))
+    saved = series.evidence_values(body, "doc")
+    assert saved["checked_on"] == "2026-12-27"
+    for submitted, valid in (("2026-12-26T09:59:59+00:00", False), ("2026-12-26T10:00:00+00:00", True)):
+        exported = series._export_evidence(saved, submitted)
+        assert "capture" not in exported
+        assert bool(exported["capture_sha256"]) is valid

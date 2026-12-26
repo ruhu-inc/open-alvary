@@ -43,7 +43,7 @@ from accounts.ids import new_id, valid
 from accounts.store import AccountError, Accounts
 from changes import series
 from changes.feed import OPT_IN, Feed, _Visibility, keyword_stands
-from changes.watches import hears_withdrawals, plan_limits
+from changes.watches import current_match, hears_withdrawals, plan_limits
 
 log = logging.getLogger("open_alvary.webhooks")
 TIMEOUT = 10.0  # seconds for the whole delivery, and for each phase within it (D19)
@@ -1045,7 +1045,7 @@ def _standing(
             )
     rows = conn.execute(
         text(
-            f"SELECT w.id, w.filters, i.match_reasons FROM {accounts._t(conn, 'watch')} w"
+            f"SELECT w.id, w.filters, w.start_revision, i.match_reasons FROM {accounts._t(conn, 'watch')} w"
             f" JOIN {accounts._t(conn, 'inbox_item')} i ON i.watch_id = w.id"
             f"{join} WHERE w.id = ANY(:w) AND i.event_id = :e AND i.event_revision = :v"
             " AND w.state = 'active' AND (w.visibility = 'organisation' OR EXISTS (SELECT 1 FROM"
@@ -1057,7 +1057,8 @@ def _standing(
     allowed = {
         r.id
         for r in rows
-        if series.stands(conn, event, r.filters, r.match_reasons)
+        if current_match(event, r.start_revision)
+        and series.stands(conn, event, r.filters, r.match_reasons)
         and (shown is None or keyword_stands(shown, r.match_reasons))
     }
     return [w for w in watch_ids if w in allowed]

@@ -756,3 +756,33 @@ def test_a_text_too_large_for_the_record_page_is_named_with_the_bytes_the_site_s
     refused = client.get("/sources/rw-law/text", params={"version": "ver-replaced", "language": "fr"})
     assert refused.status_code == 413 and refused.json()["code"] == "result_too_large"
     assert client.get("/sources/rw-law/text", params={"language": "en"}).status_code == 200
+
+
+def test_publication_checks_legacy_page_against_bound_original(store, tmp_path, monkeypatch, both_decisions):
+    from test_postgres_series_publishing import appearance, export, rows
+    from test_publish import Collection
+
+    collection = Collection(tmp_path)
+    collection.add("rw-doc", "rw-law", page_count=None)
+    pages = [{"text": "first"}, {"text": "second"}, {"text": "last"}]
+    monkeypatch.setattr(collection, "reading", lambda _: {"pages": pages}, raising=False)
+    published = appearance(1, "rw-law", url=False)
+    evidence = {"document": "rw-doc", "page": 9999, "raw_hash": collection.docs["rw-doc"]["raw"]}
+    published["evidence"] = evidence
+    monkeypatch.setattr("workbench.series.export", lambda _: export(published))
+    collection.run(store, full=True)
+    assert rows(store, "source_publication", "corpus") == []
+    evidence["page"] = 3
+    collection.run(store, full=True)
+    assert len(rows(store, "source_publication", "corpus")) == 1
+    pages.pop()
+    collection.run(store, full=True)
+    assert rows(store, "source_publication", "corpus") == []
+    evidence["page"] = 1
+
+    def missing(_):
+        raise FileNotFoundError
+
+    monkeypatch.setattr(collection, "reading", missing)
+    collection.run(store, full=True)
+    assert rows(store, "source_publication", "corpus") == []

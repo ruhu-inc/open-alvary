@@ -256,3 +256,58 @@ def test_a_hold_on_a_merged_origin_hides_only_its_own_appearances(recording):
         d["occurrence_id"] == occ(1) and d["occurrence_revision"] is None
         for d in rows(store, "series_denial")
     )
+
+
+def test_late_withdrawal_and_recheck_never_restore_the_old_facts(recording):
+    store, works, _ = recording
+    work = works[0]
+    old = export(appearance(1, work, facts={"number": "private"}))
+    run(store, old)
+    pending = step(old)
+    pending.safety(store.engine)
+    with store.engine.begin() as conn:
+        pending.copy(conn, only=[work])  # prime the lookup used by a bounded save
+    newer = export(appearance(1, work, revision=3, facts={"number": "new"}), confidential=[(1, work, 2)])
+    for _ in range(2):
+        pending.withdrawn_since(newer, store.engine)
+        assert "failed" not in pending.finish(store.engine)
+        assert rows(store, "source_publication", "corpus") == []
+        assert told(store) == []
+        assert [r["occurrence_revision"] for r in rows(store, "series_denial")] == [2]
+        with store.engine.connect() as conn:
+            assert by_series.public(conn, [GAZETTE]) == {}
+    run(store, newer)
+    [current] = rows(store, "source_publication", "corpus")
+    assert (current["published_revision"], current["facts"]["number"]) == (3, "new")
+    assert told(store) == [("metadata_corrected", work)]
+
+
+@pytest.mark.parametrize("operator_first", [True, False])
+def test_pending_publisher_respects_operator_hold_on_merged_origin(recording, monkeypatch, operator_first):
+    store, works, _ = recording
+    origin, kept = works[:2]
+    register = export(appearance(1, origin), appearance(2, kept))
+    run(store, register)
+
+    def merge(corpus):
+        next(s for s in corpus.sources if s.id == kept).former_ids = [origin]
+        next(r for r in corpus.rights if r.source_id == origin).metadata_public = False
+
+    pending = step(register, merges={origin: kept})
+    edit(store, merge, hook=pending.copy)
+    edit(store, summary(kept, "Independent support."))
+    monkeypatch.setattr(admin, "engine_for", lambda: store.engine)
+    if not operator_first:
+        pending.safety(store.engine)
+    assert admin.main(["withdraw-confidentially", "--work", origin]) == 0
+    before = told(store)
+    if operator_first:
+        pending.safety(store.engine)
+    report = pending.finish(store.engine)
+    assert "failed" not in report
+    assert publish.privacy_blocked(store) == {origin}
+    assert [row["work_id"] for row in rows(store, "series_hold")] == [origin]
+    assert [row["origin_work_id"] for row in rows(store, "source_publication", "corpus")] == [kept]
+    assert told(store) == before and all(work == kept for _, work in before) and before
+    with store.engine.connect() as conn:
+        assert set(by_series.public(conn, [GAZETTE])) == {GAZETTE}
