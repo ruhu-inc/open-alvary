@@ -1,6 +1,7 @@
 // Monitor (SUB C2; "watches" in the specification): follow countries, records and kinds of change; matches arrive in the inbox here
 // and, if chosen, in a daily or weekly email. Also the digest settings and the unsubscribe page.
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import { SERIES_KINDS } from "../site";
 import { Bell, Check, ListPlus, Pause, Pencil, Play, Plus, Trash2 } from "lucide-react";
 import { ApiError, api, go } from "./api";
 import { Dialog, External, Loading, Mark, Pill, Problem, useAsync, when } from "./ui";
@@ -33,6 +34,7 @@ type Watch = {
   activated_at: string;
   // What its owner should know about it: an authority with no public records now, a webhook paused.
   notices: string[];
+  missed_changes?: string;
   // The public series it follows, as they are named now. One no longer available is not among them.
   collections?: Series[];
 };
@@ -55,11 +57,6 @@ type Coverage = {
 };
 type Authority = { id: string; name: string; public_works?: number };
 type Series = { id: string; name: string; kind: string };
-const SERIES_KINDS: Record<string, string> = {
-  gazette: "Gazette",
-  gazette_supplement: "Gazette supplement",
-  journal_officiel: "Official journal",
-};
 type Preview = {
   events: ChangeEvent[];
   coverage: Coverage;
@@ -342,6 +339,9 @@ export function WatchesPage({ org }: PageProps) {
                     <small>
                       {describe(w.filters, countries, everyKind)} · started {when(w.activated_at)}
                     </small>
+                    {w.missed_changes && (
+                      <a className="text-link" href={w.missed_changes}>See changes in these series during the pause</a>
+                    )}
                     {(w.notices ?? []).map((notice) => (
                       <small key={notice} className="row-notice">
                         {notice}
@@ -720,6 +720,10 @@ function WatchDialog({
   const [preview, setPreview] = useState<Preview | null>(search ?? null);
   const [error, setError] = useState<unknown>(null);
   const [saving, setSaving] = useState(false);
+  const failure = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (error && !saving) failure.current?.focus();
+  }, [error, saving]);
   const filters = {
     jurisdiction: chosen,
     work: works,
@@ -750,6 +754,7 @@ function WatchDialog({
           .map((m) => ({
             id: (kind === "issuer" ? m.filters.issuer : m.filters.collection)?.[0] ?? "",
             name: m.name.replace(` (${pack.name})`, ""),
+            kind: m.series_kind,
           })),
       }))
       .filter((group) => group.members.length);
@@ -775,6 +780,10 @@ function WatchDialog({
     if (!watch && prefill?.work) showPreview();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  function remove(list: string[], set: (v: string[]) => void, value: string, picker = "watch-name") {
+    toggle(list, set, value);
+    requestAnimationFrame(() => (document.getElementById(picker) ?? document.getElementById("watch-name"))?.focus());
+  }
   function toggle(list: string[], set: (v: string[]) => void, value: string) {
     set(list.includes(value) ? list.filter((v) => v !== value) : [...list, value]);
     setPreview(null);
@@ -857,7 +866,7 @@ function WatchDialog({
               {classes.map((c) => (
                 <Pill key={"c" + c}>
                   {c.replace(/_/g, " ")}{" "}
-                  <button className="link" type="button" aria-label={`Remove document type ${c}`} onClick={() => toggle(classes, setClasses, c)}>
+                  <button className="link" type="button" aria-label={`Remove document type ${c}`} onClick={() => remove(classes, setClasses, c)}>
                     ×
                   </button>
                 </Pill>
@@ -865,7 +874,7 @@ function WatchDialog({
               {languages.map((l) => (
                 <Pill key={"l" + l}>
                   {l.toUpperCase()}{" "}
-                  <button className="link" type="button" aria-label={`Remove language ${l}`} onClick={() => toggle(languages, setLanguages, l)}>
+                  <button className="link" type="button" aria-label={`Remove language ${l}`} onClick={() => remove(languages, setLanguages, l)}>
                     ×
                   </button>
                 </Pill>
@@ -880,7 +889,7 @@ function WatchDialog({
               {works.map((w) => (
                 <Pill key={w}>
                   {w === prefill?.work && prefill.title ? prefill.title : w}{" "}
-                  <button className="link" type="button" aria-label="Stop following this record" onClick={() => toggle(works, setWorks, w)}>
+                  <button className="link" type="button" aria-label="Stop following this record" onClick={() => remove(works, setWorks, w)}>
                     ×
                   </button>
                 </Pill>
@@ -915,7 +924,7 @@ function WatchDialog({
                 {issuers.map((id) => (
                   <Pill key={id}>
                     {authorityName(id)}{" "}
-                    <button className="link" type="button" aria-label={`Stop following ${authorityName(id)}`} onClick={() => toggle(issuers, setIssuers, id)}>
+                    <button className="link" type="button" aria-label={`Stop following ${authorityName(id)}`} onClick={() => remove(issuers, setIssuers, id, "watch-issuer")}>
                       ×
                     </button>
                   </Pill>
@@ -950,7 +959,7 @@ function WatchDialog({
                 {collections.map((id) => (
                   <Pill key={id}>
                     {seriesName(id)}{" "}
-                    <button className="link" type="button" aria-label={`Stop following ${seriesName(id)}`} onClick={() => toggle(collections, setCollections, id)}>
+                    <button className="link" type="button" aria-label={`Stop following ${seriesName(id)}`} onClick={() => remove(collections, setCollections, id, "watch-series")}>
                       ×
                     </button>
                   </Pill>
@@ -969,7 +978,7 @@ function WatchDialog({
                   <optgroup key={pack.id} label={pack.name}>
                     {members.map((m) => (
                       <option key={m.id} value={m.id} disabled={collections.includes(m.id)}>
-                        {m.name}
+                        {m.name} · {SERIES_KINDS[m.kind ?? ""] ?? "Official publication"}
                       </option>
                     ))}
                   </optgroup>
@@ -1015,8 +1024,8 @@ function WatchDialog({
         </fieldset>
         <div className="field">
           <label htmlFor="watch-q">Keyword</label>
-          <input id="watch-q" type="text" maxLength={200} value={q} onChange={(e) => (setQ(e.target.value), setPreview(null))} placeholder="Words in the title or citation" aria-describedby="watch-q-help" />
-          <small id="watch-q-help">Whole words in a record's title or citation. The full text is not searched. Up to 200 characters.</small>
+          <input id="watch-q" type="text" maxLength={200} value={q} onChange={(e) => (setQ(e.target.value), setPreview(null))} placeholder="Words in the title, citation or summary" aria-describedby="watch-q-help" />
+          <small id="watch-q-help">Whole words in the title, citation or change summary. The full text is not searched. Up to 200 characters.</small>
         </div>
         <div className="grid2">
           <div className="field">
@@ -1071,12 +1080,19 @@ function WatchDialog({
             </p>
           ) : null}
         </div>
-        <Problem error={error} />
+        {error ? <div ref={failure} tabIndex={-1}><Problem error={error} /></div> : null}
+        {empty || !name.trim() ? (
+          <p className="fine" id="watch-required" aria-live="polite">
+            {!name.trim() ? "Enter a monitor name. " : ""}
+            {empty ? "Choose at least one filter or enter a keyword." : ""}
+          </p>
+        ) : null}
         <div className="dialog-actions">
           <button className="btn secondary" type="button" onClick={onClose}>
             Cancel
           </button>
-          <button className="btn" type="submit" disabled={saving || empty || !name.trim()}>
+          <button className="btn" type="submit" disabled={saving || empty || !name.trim()}
+            aria-describedby={empty || !name.trim() ? "watch-required" : undefined}>
             {saving ? "Saving…" : watch ? "Save monitor" : "Create monitor"}
           </button>
         </div>

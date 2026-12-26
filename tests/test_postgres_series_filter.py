@@ -41,8 +41,8 @@ EMPTY, PROPOSED, REPORTED = "ng-made-up-empty", "ng-made-up-proposed", "ng-made-
 NAME, OLD_NAME = "Made-up Gazette", "Made-up Old Gazette"
 WORDS = (
     "You will hear about changes to records that Open Alvary holds and has linked to this series, from"
-    " {since}. Not every issue is held, and not every record is linked yet. Linking an older record does"
-    " not send an alert. Changes to a whole place's coverage are not included."
+    " {since}. Not every issue is held, and not every record is linked yet. The first historic link to a"
+    " record already public when recording began sends no alert. Changes to a whole place's coverage are not included."
 )
 
 
@@ -394,6 +394,11 @@ def test_with_the_filter_off_series_monitors_pause_and_nothing_is_sent_for_that_
     assert len(feed(client, collection=GAZETTE)) == 4  # the missed time is readable through the feed
     gazette = next(w for w in watches.listing(owner, organisation)["watches"] if w["name"] == "Gazette")
     assert any("was paused from" in n for n in gazette["notices"])
+    # A signed, bounded replay covers the pause alone, even after more changes.
+    response = client.get("/api" + gazette["missed_changes"])
+    assert response.status_code == 200, response.text
+    [missed] = response.json()["events"]
+    assert missed["event_id"] == feed(client, collection=GAZETTE)[1]["event_id"]
 
 
 def test_a_pack_offers_each_public_series_and_the_words_on_following_one_are_fixed(followed):
@@ -695,3 +700,23 @@ def test_the_badge_and_the_page_count_only_what_the_inbox_shows(followed):
     assert unread["id"] == item["id"]
     watches.mark_read(owner, organisation)
     assert watches.listing(owner, organisation)["watches"][0]["unread"] == 0
+
+
+def test_matcher_first_to_observe_a_pause_links_the_unprocessed_backlog(followed, monkeypatch):
+    store, client, accounts, watches, works = followed
+    owner, organisation = person(accounts, "amina")
+    work = works[0]
+    run(store, export(appearance(1, work), series=register()))
+    watches.create(owner, organisation, {"name": "Gazette", "filters": {"collection": [GAZETTE]}})
+    edit(store, summary(work, "Already processed."))
+    assert worker.match(accounts) == 1
+    edit(store, summary(work, "Still waiting at the switch."))
+    monkeypatch.setenv("CHANGES_COLLECTION_FILTER", "off")
+    assert worker.match(accounts) == 0
+    monkeypatch.delenv("CHANGES_COLLECTION_FILTER")
+    assert worker.match(accounts) == 0
+    [watch] = watches.listing(owner, organisation)["watches"]
+    page = client.get("/api" + watch["missed_changes"])
+    assert page.status_code == 200
+    [missed] = page.json()["events"]
+    assert missed["event_id"] == feed(client, collection=GAZETTE)[-1]["event_id"]

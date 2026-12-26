@@ -160,11 +160,11 @@ A monitor watches for changes to the records you care about: laws added, catalog
 - {1} A name, such as "Nigeria: new and corrected laws".
 - {2} Countries to follow. A country includes its states and local law.
 - {3} Kinds of change: **Added**, **Corrected**, **Text published**, **Legal effect**, **Withdrawn**, **Coverage**, **Membership**, **Suspension** and **Rights**. (**Treatment** is closed: no new change of that kind is made, so a new monitor is not offered it.)
-- {4} Optionally, a keyword from the title or citation.
+- {4} Optionally, a keyword from the title, citation or change summary.
 - {5} Email: **No email, inbox only**, a **Weekly digest**, or a **Daily digest** on every plan except Starter. On Team and above you can also share a monitor with your organisation.
 - {6} **Create monitor**.
 
-![The New monitor form: name, countries, kinds of change, keyword, email and Create monitor](/guide/monitor-new.webp)
+![The New monitor form with country, authority, series, change types, reviewed references, keyword and email options](/guide/monitor-new.webp)
 
 Leave countries empty to follow every country, or kinds empty to follow every kind in that list, but choose at least one country, record, authority, series, kind or keyword: a monitor with none is refused. A monitor keeps the kinds it was saved with: a kind Open Alvary adds later is not added to it, and you edit the monitor to add one.
 

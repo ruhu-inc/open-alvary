@@ -345,7 +345,8 @@ ul.plain li:first-child { border-top: 0; }
 .details-source .viewer { position: static; max-height: calc(100vh - 9rem); }
 .details-source .viewer-tools select { font-size: 13px; }
 @media (max-width: 1200px) {
-  .details-layout { grid-template-columns: 1fr; }
+  .details-layout { grid-template-columns: minmax(0, 1fr); }
+  .details-layout > * { min-width: 0; overflow-wrap: anywhere; }
   .details-source { position: static; }
   .details-source .viewer { max-height: 60vh; }
 }
@@ -626,3 +627,22 @@ table.publishing th, table.publishing td { text-align: left; padding: .35rem .5r
 .series-facts th { width: 11rem; font-weight: 600; vertical-align: top; }
 .series-unlinked { columns: 2 18rem; padding-left: 1.1rem; }
 .series-form > .hint { margin: .2rem 0 .8rem; font-size: 13px; }
+
+
+.saved-passage { white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .bar, .toolbar-line, .editor-actions, .viewer-tools { flex-wrap: wrap; }
+  .finding-more input, .finding-more select, .finding-more textarea { max-width: 100%; box-sizing: border-box; }
+  #crumbs { white-space: normal; }
+  .bar > *, #crumbs, .editor-field, .editor-grid > *, .finding-more fieldset,
+  .editor-card, .series-row > *, .toolbar-line > * { min-width: 0; max-width: 100%; }
+  .editor-grid, .editor-grid.wide, .editor-grid.wide-pair { grid-template-columns: minmax(0, 1fr); }
+  .card, .series-list td, .series-facts td, #crumbs { overflow-wrap: anywhere; }
+  .series-list thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .series-list, .series-list tbody { display: block; }
+  .series-list tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); padding: .65rem 0; border-bottom: 1px solid var(--line); }
+  table.series-list td { padding: .25rem; white-space: normal; border: none; }
+  .series-list td:first-child { grid-column: 1 / -1; }
+  .series-list td:last-child::before { content: "Records "; color: var(--muted); }
+  .series-facts th { width: 38%; }
+}

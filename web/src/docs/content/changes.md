@@ -130,7 +130,7 @@ A later text of the same record names the one it replaces in `prior_version_id`,
 
 | `scope_disclosure` | `action` | What to do |
 |---|---|---|
-| `named`, with `version` | `stop_serving` | Stop serving the text in `version`. `reason_code` says why: `rights_changed` (its rights record changed or lapsed) or `correction` (no current approval binds it: its approval was revoked, its text was held or a published correction replaces it). A corrected text, if there is one, arrives as a new `text_version_published`. |
+| `named`, with `version` | `stop_serving` | Stop serving the text in `version`. The reason `rights_changed` covers a change or lapse in rights. The reason `correction` means the rights record still has an open status and has not expired, but its grants no longer cover this version or its text hash. A corrected text, if there is one, arrives as a new `text_version_published`. |
 | `named`, `version` null | `stop_serving` | With a key only: the record in `work` is no longer public because its rights record changed (`reason_code` `rights_changed`). Stop serving it and every text of it. |
 | `named`, `reason_code` `merged` | `stop_serving` | To everyone: the record in `work` proved to be the same legal work as the record in `merged_into` (the same judgment published twice, say) and was merged into it. Stop serving the old ID and use `merged_into`; the kept record lists the old ID in `former_ids`. Reading the old ID answers `410` [`withdrawn`](/docs/errors#withdrawn) with `reason_code` `merged` and `merged_into`. A merge is final: the old ID is not published again as its own record. |
 | `revalidate_releases` | `revalidate` | A record stopped being public, and which one is not said. Check each record you hold: one that answers `404` or `410` is no longer public; stop serving it. |
@@ -170,7 +170,7 @@ A resume token belongs to its filters: keep one token per set of filters.
 What it tells you, and what it does not:
 
 - You hear about changes to records that Open Alvary holds and has linked to the series. Not every issue is held, and not every record is linked yet. Nothing says how much of a series is held.
-- Linking an older record to its series sends no change. A record linked when it is first published, or a new republication, does.
+- When a record was already public at the start of recording, adding a previously unseen publication marked historic is silent. Other new links and republications can trigger a correction. A link added on first publication travels with the record’s announcement.
 - A correction that moves a record to another series reaches those who follow either. The change names only the series the record is in now.
 - Changes recorded before `collection_filter_since` in [`/change-coverage`](/docs/api/get-change-coverage) are not matched, nor are changes inside one of its `collection_filter_gaps`. Changes about a jurisdiction (coverage, memberships, suspensions) belong to no series.
 - A series with no public record is refused as [`invalid_filter`](/docs/errors#invalid_filter), in the same words as one that does not exist. A resume token you already hold for it goes on working.

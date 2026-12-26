@@ -429,6 +429,22 @@ class Feed:
             high = self.high()
         return self._scan(filters, limit, position, high, epoch)
 
+    def period_cursor(self, filters: Filters, start: int, end: int) -> str | None:
+        """Open a feed at a monitored pause, exclusive of its start and inclusive of its end.
+
+        This is a normal, short-lived feed cursor. Its filter and high-water mark
+        stay fixed across pages and the usual retention and epoch checks apply.
+        """
+        if self.tokens is None:
+            return None
+        state = self.state()
+        if start < state["purged_through_revision"] or end < start:
+            return None
+        position = (start, HIGHEST, 2**31 - 1)
+        return self._answer([], True, position, position, filters, str(state["epoch"]), end, 25)[
+            "next_cursor"
+        ]
+
     def _check(self, body, filters, epoch, state):
         if body.get("f") != filters.hash():
             raise FeedError(

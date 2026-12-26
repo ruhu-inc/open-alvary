@@ -104,6 +104,33 @@ export function ChangeList({ events, showWork = true }: { events: ChangeEvent[];
 
 export function ChangesPage({ route }: { route: string }) {
   const initial = new URLSearchParams(route.split("?")[1] ?? "");
+  if (initial.has("collection") && initial.has("cursor")) return <PausedChanges params={initial} />;
+  return <RecentChanges initial={initial} />;
+}
+
+function PausedChanges({ params }: { params: URLSearchParams }) {
+  const page = useSite<{ events: ChangeEvent[]; next_cursor?: string }>("/changes?" + params);
+  const next = new URLSearchParams(params);
+  if (page.data?.next_cursor) next.set("cursor", page.data.next_cursor);
+  return (
+    <div className="page">
+      <PageTitle label="CHANGES" title="Changes during the pause">
+        Changes in the series you follow, oldest first. This includes withdrawal notices for everyone.
+      </PageTitle>
+      {page.error ? (
+        <p role="alert">This feed could not be opened. Return to your monitors for a fresh link.</p>
+      ) : !page.data ? <p>Loading…</p> : (
+        <>
+          {page.data.events.length ? <ChangeList events={page.data.events} /> : <p>No changes to show on this page.</p>}
+          {page.data.next_cursor && <a className="text-link" href={"/changes?" + next}>Next page</a>}
+        </>
+      )}
+      <p><a className="text-link" href="/console/monitor">Return to your monitors</a></p>
+    </div>
+  );
+}
+
+function RecentChanges({ initial }: { initial: URLSearchParams }) {
   const [filters, setFilters] = useState({
     jurisdiction: initial.get("jurisdiction") ?? "",
     type: initial.get("type") ?? "",

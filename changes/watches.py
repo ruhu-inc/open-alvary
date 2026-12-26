@@ -13,6 +13,7 @@ import json
 import re
 import secrets
 from datetime import UTC, datetime, timedelta
+from urllib.parse import urlencode
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import text
@@ -63,7 +64,7 @@ SERIES_GONE = (
 SERIES_OFF = "Following by series is switched off for now. This monitor has been paused since {since}."
 SERIES_WAS_OFF = (
     "This monitor was paused from {since} to {until}, while following by series was switched off."
-    " Nothing from that time was sent. See what changed in that time in its recent changes."
+    " Only withdrawal notices for everyone were sent during the pause."
 )
 # For how long after the filter comes back a monitor says it was paused.
 SERIES_OFF_SHOWN_DAYS = 30
@@ -237,6 +238,8 @@ class Watches:
                 ),
                 {"p": person_id, "o": organisation_id},
             ).mappings()
+            rows = list(rows)
+            starts = {r["id"]: r["start_revision"] for r in rows}
             watches = [self._view(dict(r)) for r in rows]
             unread = self._unread(conn, person_id, organisation_id)
             for watch in watches:
@@ -261,10 +264,26 @@ class Watches:
                 mine = [real[s] for s in watch["filters"].get("collection") or ()]
                 # A series recorded twice is shown as the series it is, under that series' name.
                 watch["collections"] = [named[s] for s in dict.fromkeys(mine) if s in named]
+                pauses = self._series_paused(off, watch) if mine else []
+                if pauses and series.serving() and all(s in named for s in mine):
+                    from changes.routes import tokens
+
+                    last = off[-1]
+                    if last["to_revision"] is not None:
+                        values = {"collection": list(dict.fromkeys(mine))}
+                        cursor = Feed(conn, tokens(), "").period_cursor(
+                            Filters.parse(values),
+                            max(last["from_revision"], starts[watch["id"]]),
+                            last["to_revision"],
+                        )
+                        if cursor:
+                            watch["missed_changes"] = "/changes?" + urlencode(
+                                values | {"cursor": cursor}, doseq=True
+                            )
                 watch["notices"] = (
                     [NO_PUBLIC_WORKS] * gone
                     + [SERIES_GONE] * any(s not in named for s in mine)
-                    + (self._series_paused(off, watch) if mine else [])
+                    + pauses
                     + [WEBHOOK_PAUSED] * (watch["id"] in held)
                 )
             total = conn.scalar(

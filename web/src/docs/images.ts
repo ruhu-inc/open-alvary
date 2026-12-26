@@ -18,7 +18,7 @@ export const SIZES: Record<string, [number, number]> = {
   consent: [588, 578],
   "apps-list": [1280, 800],
   "monitor-empty": [1280, 800],
-  "monitor-new": [608, 873],
+  "monitor-new": [560, 1300],
   "monitor-preview": [542, 121],
   "monitor-inbox": [1280, 800],
   "record-monitor": [1200, 433],
