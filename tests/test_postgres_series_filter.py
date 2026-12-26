@@ -710,6 +710,9 @@ def test_matcher_first_to_observe_a_pause_links_the_unprocessed_backlog(followed
     watches.create(owner, organisation, {"name": "Gazette", "filters": {"collection": [GAZETTE]}})
     edit(store, summary(work, "Already processed."))
     assert worker.match(accounts) == 1
+    # Two revisions must survive in the link, even when the event IDs happen to
+    # sort in the other order within a revision.
+    edit(store, summary(work, "Waiting for the matcher."))
     edit(store, summary(work, "Still waiting at the switch."))
     monkeypatch.setenv("CHANGES_COLLECTION_FILTER", "off")
     assert worker.match(accounts) == 0
@@ -718,5 +721,6 @@ def test_matcher_first_to_observe_a_pause_links_the_unprocessed_backlog(followed
     [watch] = watches.listing(owner, organisation)["watches"]
     page = client.get("/api" + watch["missed_changes"])
     assert page.status_code == 200
-    [missed] = page.json()["events"]
-    assert missed["event_id"] == feed(client, collection=GAZETTE)[-1]["event_id"]
+    expected = feed(client, collection=GAZETTE)[-2:]
+    assert len(expected) == 2
+    assert [e["event_id"] for e in page.json()["events"]] == [e["event_id"] for e in expected]

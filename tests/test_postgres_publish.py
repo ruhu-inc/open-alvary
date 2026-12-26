@@ -301,17 +301,21 @@ def test_a_run_publishes_the_series_a_record_was_published_in_with_the_record(
 def test_a_real_text_write_supplies_its_own_evidence_on_an_ordinary_run(
     store, tmp_path, monkeypatch, both_decisions
 ):
-    from test_postgres_series_publishing import appearance, export, rows
+    from test_postgres_series_publishing import GAZETTE, appearance, export, routes, rows, run
     from test_publish import Collection
 
     collection = Collection(tmp_path)
     collection.add("rw-doc", "rw-law")
     collection.add("rw-sibling", "rw-law", "fr", words="Le fonds prête.", raw="8" * 64)
+    # Establish the series before the first text. A copy delayed until the end
+    # would still look correct on the record but lose the two text events.
+    run(store, export())
     published = appearance(1, "rw-law", url=False)
     published["evidence"] = {"document": "rw-doc", "page": 1}
     monkeypatch.setattr("workbench.series.export", lambda _: export(published))
     first = collection.run(store)
     assert first["series"]["publications"]["added"] == 1
+    assert [s for kind, _, s, _, _ in routes(store) if kind == "text_version_published"] == [GAZETTE] * 2
     assert len(rows(store, "source_publication", "corpus")) == 1
     collection.run(store, full=True)
     assert len(rows(store, "source_publication", "corpus")) == 1
