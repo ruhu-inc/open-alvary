@@ -90,7 +90,22 @@ def match(accounts: Accounts, now: datetime | None = None) -> int:
             watch["parsed"] = feed.resolve(stored_filters(watch["filters"]))
         # While the filter by series is switched off, monitors that follow a series match nothing, and
         # nothing of that time is sent to them later (CHANGES_COLLECTION_FILTER; the period is kept).
-        series.note_serving(conn, high)
+        # When the matcher is first to see the switch off, pause at the last
+        # completed position, including unprocessed backlog in the recovery link.
+        # An earlier writer may already have recorded a more precise boundary.
+        events_table = accounts.namespace.qualified(conn, "changes", "change_event")
+        boundary = high
+        if not series.serving():
+            boundary = position[0]
+            if boundary and conn.scalar(
+                text(
+                    f"SELECT EXISTS (SELECT 1 FROM {events_table} WHERE publication_revision = :r"
+                    " AND (event_id, event_revision) > (:e, :v))"
+                ),
+                {"r": boundary, "e": position[1], "v": position[2]},
+            ):
+                boundary -= 1  # the matcher stopped part-way through this revision
+        series.note_serving(conn, boundary)
         off = [(w["from_revision"], w["to_revision"]) for w in series.windows(conn)["filter_off"]]
 
         def paused(revision: int) -> bool:
@@ -98,7 +113,6 @@ def match(accounts: Accounts, now: datetime | None = None) -> int:
 
         endpoints = webhooks.attached(conn, accounts)  # C3: matches also go to these
         consents = webhooks.reference_consents(conn, accounts)  # and references, only under these
-        events_table = accounts.namespace.qualified(conn, "changes", "change_event")
         visible, scanned, reached_end = _Visibility(conn), 0, False
         while scanned < PER_RUN:
             rows = (
@@ -140,6 +154,8 @@ def match(accounts: Accounts, now: datetime | None = None) -> int:
                             )
                         if "q" in reasons:
                             kept["q"] = parsed.q
+                        if watch["id"] in endpoints and event["event_type"] not in webhooks.OPT_IN:
+                            kept["attachments"] = endpoints[watch["id"]]
                         webhooks.enqueue(conn, accounts, watch["id"], event, endpoints, consents)
                         matched += conn.execute(
                             text(

@@ -95,7 +95,7 @@ def _still_members(accounts: Accounts, conn) -> str:
     return (
         f" JOIN {accounts._t(conn, 'organisation')} o ON o.id = w.organisation_id AND o.state IN {MONITORING}"
         f" JOIN {accounts._t(conn, 'membership')} c ON c.organisation_id = w.organisation_id"
-        " AND c.person_id = m.person_id"
+        " AND c.person_id = m.person_id AND (w.visibility = 'organisation' OR w.owner_person_id = m.person_id)"
     )
 
 

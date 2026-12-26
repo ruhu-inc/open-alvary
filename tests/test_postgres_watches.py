@@ -482,3 +482,17 @@ def test_owner_notice_rechecks_before_handoff(world, monkeypatch):
     monkeypatch.setattr(accounts, "notice_recipients", pause)
     assert worker.enforce_limits(accounts, mailer, BASE) == 1
     assert mailer.sent == []
+
+
+def test_one_digest_entry_names_the_other_matching_monitor(world):
+    store, accounts, watches = world
+    owner, organisation = person(accounts, "amina")
+    for name in ("A", "B"):
+        watches.create(owner, organisation, {"name": name, "filters": NIGERIA, "email": "weekly"})
+    worker.match(accounts)
+    change(store, "One change, two monitors.")
+    assert worker.match(accounts) == 2
+    mailer = Mailer()
+    assert digests_at(accounts, mailer, datetime.now(UTC) + timedelta(days=8)) == 1
+    [message] = mailer.sent
+    assert message.text.count("Also matched: B") == 1

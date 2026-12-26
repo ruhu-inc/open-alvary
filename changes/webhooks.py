@@ -1020,34 +1020,47 @@ def _surviving(conn, accounts: Accounts, row: dict) -> list[str]:
     )
 
 
-def _standing(conn, accounts: Accounts, event, watch_ids: list[str], shown: dict | None = None) -> list[str]:
-    """The monitors of a delivery whose match may still be told: all of them, but one that matched by a
-    series whose route for this change is no longer honoured (changes.series.stands), or by words the
-    change no longer shows (changes.feed.keyword_stands). Each match is judged by what it was recorded
-    with, not by the monitor's filters today (W07). Asked again at each send."""
+def _standing(
+    conn, accounts: Accounts, event, watch_ids: list[str], shown: dict | None = None, *, endpoint=None
+) -> list[str]:
+    """Check the original match and current authority together, including at the network handoff.
+
+    An ordinary delivery belongs to one attachment and address. A new attachment cannot
+    revive an old match. Reference deliveries also need their original consent generation.
+    """
     if not watch_ids:
         return []
-    filters = dict(
-        conn.execute(
-            text(f"SELECT id, filters FROM {accounts._t(conn, 'watch')} WHERE id = ANY(:w)"),
-            {"w": list(watch_ids)},
-        ).all()
+    join, binding = "", ""
+    if endpoint is not None:
+        join = (
+            f" JOIN {accounts._t(conn, 'webhook_endpoint_watch')} x ON x.watch_id = w.id"
+            " AND x.endpoint_id = :endpoint AND x.paused_at IS NULL"
+            f" JOIN {accounts._t(conn, 'webhook_endpoint')} e ON e.id = x.endpoint_id"
+            " AND e.organisation_id = w.organisation_id"
+        )
+        if event["event_type"] not in OPT_IN:
+            binding = (
+                " AND i.match_reasons -> 'attachments' -> e.id ="
+                " jsonb_build_array(x.attachment_id, e.url_revision)"
+            )
+    rows = conn.execute(
+        text(
+            f"SELECT w.id, w.filters, i.match_reasons FROM {accounts._t(conn, 'watch')} w"
+            f" JOIN {accounts._t(conn, 'inbox_item')} i ON i.watch_id = w.id"
+            f"{join} WHERE w.id = ANY(:w) AND i.event_id = :e AND i.event_revision = :v"
+            " AND w.state = 'active' AND (w.visibility = 'organisation' OR EXISTS (SELECT 1 FROM"
+            f" {accounts._t(conn, 'membership')} m WHERE m.organisation_id = w.organisation_id"
+            " AND m.person_id = w.owner_person_id))" + binding
+        ),
+        {"w": list(watch_ids), "e": event["event_id"], "v": event["event_revision"], "endpoint": endpoint},
     )
-    reasons = dict(
-        conn.execute(
-            text(
-                f"SELECT watch_id, match_reasons FROM {accounts._t(conn, 'inbox_item')}"
-                " WHERE watch_id = ANY(:w) AND event_id = :e AND event_revision = :v"
-            ),
-            {"w": list(watch_ids), "e": event["event_id"], "v": event["event_revision"]},
-        ).all()
-    )
-    return [
-        w
-        for w in watch_ids
-        if series.stands(conn, event, filters.get(w), reasons.get(w))
-        and (shown is None or keyword_stands(shown, reasons.get(w)))
-    ]
+    allowed = {
+        r.id
+        for r in rows
+        if series.stands(conn, event, r.filters, r.match_reasons)
+        and (shown is None or keyword_stands(shown, r.match_reasons))
+    }
+    return [w for w in watch_ids if w in allowed]
 
 
 def enqueue(
@@ -1055,14 +1068,14 @@ def enqueue(
     accounts: Accounts,
     watch_id: str,
     event: dict,
-    endpoints: dict[str, list[str]],
+    endpoints: dict[str, dict[str, list]],
     consents: dict[tuple[str, str], dict] | None = None,
 ) -> None:
     """Called by the matcher for each match: one delivery per endpoint per event revision. A reviewed
     reference goes only to an endpoint the matching monitor's consent covers (``consents``), and its
     delivery records that consent, so it can be checked again when it is sent."""
     reference = event["event_type"] in OPT_IN
-    for endpoint_id in endpoints.get(watch_id, []):
+    for endpoint_id in endpoints.get(watch_id, {}):
         contributor = (consents or {}).get((watch_id, endpoint_id)) if reference else None
         if reference and contributor is None:
             continue
@@ -1092,19 +1105,19 @@ def enqueue(
 MONITORING = "('active', 'ownerless')"
 
 
-def attached(conn, accounts: Accounts) -> dict[str, list[str]]:
-    """Monitor ID -> the endpoints that receive its matches (active or failing ones)."""
-    found: dict[str, list[str]] = {}
+def attached(conn, accounts: Accounts) -> dict[str, dict[str, list]]:
+    """For each monitor, remember the attachment and address that received each match."""
+    found: dict[str, dict[str, list]] = {}
     rows = conn.execute(
         text(
-            f"SELECT w.watch_id, w.endpoint_id FROM {accounts._t(conn, 'webhook_endpoint_watch')} w"
+            f"SELECT w.watch_id, w.endpoint_id, w.attachment_id, e.url_revision FROM {accounts._t(conn, 'webhook_endpoint_watch')} w"
             f" JOIN {accounts._t(conn, 'webhook_endpoint')} e ON e.id = w.endpoint_id"
             f" JOIN {accounts._t(conn, 'organisation')} o ON o.id = e.organisation_id"
             f" WHERE e.state IN ('active', 'failing') AND o.state IN {MONITORING} AND w.paused_at IS NULL"
         )
     )
-    for watch_id, endpoint_id in rows:
-        found.setdefault(watch_id, []).append(endpoint_id)
+    for watch_id, endpoint_id, attachment, revision in rows:
+        found.setdefault(watch_id, {})[endpoint_id] = [str(attachment), revision]
     return found
 
 
@@ -1271,7 +1284,7 @@ def _attempt(accounts, hooks, mailer, base, delivery_id, now) -> str:
         reference = bool(source) and source["event_type"] in OPT_IN
         watch_ids = _surviving(conn, accounts, row) if reference else row["watch_ids"]
         if event is not None:
-            watch_ids = _standing(conn, accounts, source, watch_ids, event)
+            watch_ids = _standing(conn, accounts, source, watch_ids, event, endpoint=row["endpoint_id"])
     if event is None or not watch_ids:
         # No longer public (SUB-06 reauthorisation), or no monitor's consent still covers it: nothing is sent.
         _finish(accounts, delivery_id, "withheld", None, None, now)
@@ -1305,12 +1318,12 @@ def _attempt(accounts, hooks, mailer, base, delivery_id, now) -> str:
             )
             if current_event is None:
                 return "withheld"
-            if reference and (still := _surviving(conn, accounts, row)) != watch_ids:
-                # A consent ended since the body was made: none left, nothing is sent; some left, the
-                # next attempt sends to those alone.
-                return "deferred" if still else "withheld"
-            if (standing := _standing(conn, accounts, current_source, watch_ids, current_event)) != watch_ids:
-                # A record held back, or a publication withdrawn in confidence, since the body was made.
+            current = _surviving(conn, accounts, row) if reference else row["watch_ids"]
+            standing = _standing(
+                conn, accounts, current_source, current, current_event, endpoint=row["endpoint_id"]
+            )
+            if standing != watch_ids:
+                # Rebuild a changed body on the next attempt. No contributor left means no delivery.
                 return "deferred" if standing else "withheld"
             if (
                 not keys

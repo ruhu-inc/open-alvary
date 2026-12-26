@@ -416,3 +416,50 @@ def test_the_revision_goes_back_only_before_a_consent_is_given(pg_engine, world)
     # An attachment made before this revision has no consent, and a generation of its own.
     migrate(pg_engine)
     assert len(set(generations(accounts).values())) == len(generations(accounts))
+
+
+@pytest.mark.parametrize("lost", ["detached", "reattached", "paused", "missing match", "monitor paused"])
+def test_ordinary_shared_delivery_names_only_remaining_authorised_monitors(two, lost):
+    (store, accounts, hooks, receiver, owner, organisation), _, endpoint, first, second = two
+    change(store, "Two ordinary matches.")
+    assert worker.match(accounts) == 2
+    if lost in {"detached", "reattached"}:
+        hooks.update(owner, organisation, endpoint, {"watch_ids": [second]})
+        if lost == "reattached":
+            hooks.update(owner, organisation, endpoint, {"watch_ids": [first, second]})
+    else:
+        with accounts.engine.begin() as conn:
+            statement = {
+                "paused": f"UPDATE {accounts._t(conn, 'webhook_endpoint_watch')} SET paused_at=now(),"
+                " paused_reason='withdrawal_required' WHERE watch_id=:w",
+                "monitor paused": f"UPDATE {accounts._t(conn, 'watch')} SET state='paused' WHERE id=:w",
+                "missing match": f"DELETE FROM {accounts._t(conn, 'inbox_item')} WHERE watch_id=:w",
+            }[lost]
+            conn.execute(text(statement), {"w": first})
+    assert deliver(accounts, hooks, Mailer(), BASE)["delivered"] == 1
+    [payload] = sent(receiver, "metadata_corrected")
+    assert payload["watch_ids"] == [second]
+
+
+def test_ordinary_delivery_losing_all_contributors_during_resolution_sends_nothing(two):
+    (store, accounts, hooks, receiver, owner, organisation), _, endpoint, first, second = two
+    change(store, "An ordinary match.")
+    worker.match(accounts)
+
+    def resolve(host):
+        with accounts.engine.begin() as conn:
+            conn.execute(text(f"DELETE FROM {accounts._t(conn, 'webhook_endpoint_watch')}"))
+        return ["93.184.216.34"]
+
+    hooks.sender.resolver = resolve
+    assert deliver(accounts, hooks, Mailer(), BASE)["withheld"] == 1
+    assert not receiver.deliveries()
+
+
+def test_an_ordinary_change_queued_for_one_address_cannot_follow_it_to_another(two):
+    (store, accounts, hooks, receiver, owner, organisation), _, endpoint, first, second = two
+    change(store, "Bound to the original address.")
+    worker.match(accounts)
+    hooks.update(owner, organisation, endpoint, {"url": OTHER})
+    assert deliver(accounts, hooks, Mailer(), BASE)["withheld"] == 1
+    assert not receiver.deliveries()
