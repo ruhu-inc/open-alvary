@@ -35,6 +35,24 @@ MAX_SERIES = 500
 SHOWN_SCOPE = "(p.scope IS NULL OR (p.scope - 'language') = '{}'::jsonb)"
 
 
+def has_candidate(t: dict[str, str]) -> str:
+    """Filter empty series in the initial query, before the list limit (W18).
+
+    The register follows the catalogue gate columns of 0045. Use the same cheap
+    checks as LegacyRepository.public_among. A positive answer still needs the
+    live policy decision in has_public_record. The outer series is named s.
+    """
+    return (
+        f"EXISTS (SELECT 1 FROM {t['source_series']} d"
+        f" JOIN {t['source_publication']} p ON p.series_id = d.series_id"
+        " JOIN sources ON sources.id = p.work_id AND sources.gate_identity"
+        " JOIN rights ON rights.source_id = p.work_id AND rights.gate_public"
+        f" WHERE (d.series_id = s.series_id OR d.duplicate_of = s.series_id) AND {SHOWN_SCOPE}"
+        f" AND NOT EXISTS (SELECT 1 FROM {t['series_hold']} h"
+        " WHERE h.work_id IN (p.work_id, p.origin_work_id)))"
+    )
+
+
 class SeriesUnavailable(LookupError):
     pass
 
@@ -154,7 +172,8 @@ class Series:
                 self.conn.execute(
                     text(
                         f"SELECT * FROM {self.t['source_series']} s WHERE s.listed AND s.kind = ANY(:kinds)"
-                        f" AND {where} AND s.series_id > :after_series ORDER BY s.series_id LIMIT :n"
+                        f" AND {where} AND s.series_id > :after_series AND {has_candidate(self.t)}"
+                        " ORDER BY s.series_id LIMIT :n"
                     ),
                     params | {"kinds": list(PUBLIC_KINDS), "n": MAX_SERIES, "after_series": after},
                 )

@@ -216,6 +216,35 @@ def test_series_that_are_not_public_take_no_place_in_the_list(served, monkeypatc
     assert client.get(f"/api/v1/series/{late}", headers=headers).status_code == 200
 
 
+def test_empty_and_unknown_series_take_the_same_queries(served):
+    """W18. A checked but empty series should need no per-record query, even for a picker."""
+    from datetime import UTC, datetime
+
+    from sqlalchemy import event
+
+    from api.repositories import LegacyRepository
+    from api.series import Series, SeriesUnavailable
+    from changes import series
+
+    store, _, _, works = served
+    run(store, export(appearance(1, works[0]), series=register()))
+    with store.engine.connect() as conn:
+        queries = []
+        event.listen(conn, "before_cursor_execute", lambda c, cur, sql, *args: queries.append(sql))
+
+        def compare(series_id):
+            reader = Series(LegacyRepository(conn), datetime.now(UTC))
+            queries.clear()
+            with pytest.raises(SeriesUnavailable):
+                reader.one(series_id)
+            detail = list(queries)
+            queries.clear()
+            assert series.public(conn, [series_id]) == {}
+            return detail, list(queries)
+
+        assert compare(EMPTY) == compare("ng-no-such-gazette")
+
+
 def test_a_series_stops_being_public_with_its_last_public_record_before_any_run(served):
     store, client, headers, works = served
     run(store, export(appearance(1, works[0], OLD), series=register()))

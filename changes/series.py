@@ -178,7 +178,7 @@ def public(conn, ids=None, *, jurisdiction: str | None = None) -> dict[str, dict
     with a public record that is not held. One that is unknown, not checked, a duplicate or without such
     a record is absent, with nothing to tell them apart. Nothing is counted (owner, D6, D7, D13)."""
     from api.repositories import LegacyRepository
-    from api.series import PUBLIC_KINDS, Series, shown_name
+    from api.series import PUBLIC_KINDS, Series, has_candidate, shown_name
 
     t = _reading(conn)
     if t is None or (ids is not None and not ids):
@@ -188,7 +188,7 @@ def public(conn, ids=None, *, jurisdiction: str | None = None) -> dict[str, dict
             f"SELECT s.series_id, s.kind, s.languages, s.jurisdiction_id FROM {t['source_series']} s"
             " WHERE s.listed AND s.kind = ANY(:kinds) AND "
             + ("s.series_id = ANY(:ids)" if ids is not None else "s.jurisdiction_id = :place")
-            + " ORDER BY s.series_id"
+            + f" AND {has_candidate(t)} ORDER BY s.series_id"
         ),
         {"kinds": list(PUBLIC_KINDS)}
         | ({"ids": sorted(set(ids))} if ids is not None else {"place": jurisdiction}),
