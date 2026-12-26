@@ -5,16 +5,91 @@ import { expect, test } from "@playwright/test";
 const site = `http://127.0.0.1:${Number(process.env.RECORD_PAGE_PORT || 8774)}`;
 
 test("renaming an older monitor keeps its original change types", async ({ page }) => {
-  const defaults = [
-    "catalogue_added", "coverage_changed", "legal_effect_recorded", "membership_recorded",
-    "metadata_corrected", "proposal_recorded", "rights_changed", "source_publication_observed",
-    "suspension_recorded", "text_version_published", "withdrawal",
-  ];
-  const saved = [...defaults, "treatment_recorded"].sort();
+  await openMonitor(page, previous);
+  const body = await rename(page);
+  expect(body.filters.type).toEqual(previous);
+  await page.getByRole("button", { name: "New monitor" }).first().click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: "Treatment" })).toHaveCount(0);
+});
+
+test("clearing every visible kind restores the default selection", async ({ page }) => {
+  await openMonitor(page, previous);
+  const kinds = page.getByRole("group", { name: "Kinds of change" });
+  const checked = kinds.getByRole("checkbox", { checked: true });
+  await expect(checked).toHaveCount(10);
+  for (let i = 0; i < 10; i++) await checked.first().click();
+  await expect(checked).toHaveCount(0);
+  await expectKinds(page, []);
+});
+
+test("keeping just one visible kind drops the reserved kinds", async ({ page }) => {
+  await openMonitor(page, previous);
+  const kinds = page.getByRole("group", { name: "Kinds of change" });
+  const selected = kinds.getByRole("checkbox", { checked: true });
+  await expect(selected).toHaveCount(10);
+  for (let i = 0; i < 9; i++) await selected.last().click();
+  await expect(kinds.getByRole("checkbox", { name: "Added" })).toBeChecked();
+  await expectKinds(page, ["catalogue_added"]);
+});
+
+test("the default kinds alone are a valid saved filter", async ({ page }) => {
+  await openMonitor(page, defaults, []);
+  await expectKinds(page, defaults);
+});
+
+test("a references-only monitor stays references-only on rename", async ({ page }) => {
+  await openMonitor(page, ["reference_recorded"]);
+  await expectKinds(page, ["reference_recorded"]);
+});
+
+test("opting into references on an ordinary monitor keeps the defaults", async ({ page }) => {
+  await openMonitor(page, defaults);
+  await page.getByRole("checkbox", { name: /Reviewed references/ }).check();
+  await expectKinds(page, [...defaults, "reference_recorded"]);
+});
+
+test("removing only the retired kind leaves the other saved kinds intact", async ({ page }) => {
+  await openMonitor(page, previous);
+  const retired = page.getByRole("checkbox", { name: "Treatment" });
+  await expect(retired).toBeChecked();
+  await retired.click();
+  await expect(retired).toHaveCount(0);
+  await expectKinds(page, defaults);
+});
+
+async function expectKinds(page, expected) {
+  const preview = page.getByRole("button", { name: "Preview recent changes" });
+  await expect(preview).toBeEnabled();
+  const request = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/watches/preview"));
+  await preview.click();
+  expect((await request).postDataJSON().filters.type).toEqual(expected);
+  expect((await rename(page)).filters.type).toEqual(expected);
+}
+
+async function rename(page) {
+  await page.locator("#watch-name").fill("Renamed");
+  const save = page.getByRole("button", { name: "Save monitor" });
+  await expect(save).toBeEnabled();
+  const patch = page.waitForRequest((r) => r.method() === "PATCH" && r.url().endsWith("/watches/original"));
+  await save.click();
+  const body = (await patch).postDataJSON();
+  expect(body.name).toBe("Renamed");
+  return body;
+}
+
+const defaults = [
+  "catalogue_added", "coverage_changed", "legal_effect_recorded", "membership_recorded",
+  "metadata_corrected", "proposal_recorded", "rights_changed", "source_publication_observed",
+  "suspension_recorded", "text_version_published", "withdrawal",
+];
+const previous = [...defaults, "treatment_recorded"].sort();
+
+async function openMonitor(page, saved, jurisdiction = ["ng"]) {
   const monitor = {
     id: "original", name: "Nigeria", mine: true, visibility: "private", state: "active",
     email: "weekly", revision: 1, activated_at: "2026-12-01T00:00:00Z",
-    filters: { jurisdiction: ["ng"], type: saved, class: [], work: [], language: [], q: null },
+    filters: { jurisdiction, type: saved, class: [], work: [], language: [], q: null },
   };
   const access = { state: "active", tier: { id: "developer", name: "Developer", includes: ["api"] }, scope: { all: true } };
   const replies = {
@@ -24,6 +99,7 @@ test("renaming an older monitor keeps its original change types", async ({ page 
       policies: { current: {}, pending: [], paths: {} }, invitations: [],
     },
     projects: { projects: [] },
+    preview: { events: [], coverage: { wording: "No matches." }, issuers: [] },
     watches: { watches: [monitor], limits: { watches: 10, used: 1, digest: "daily", shared: true }, default_kinds: defaults },
     "watch-packs": { packs: [] },
     inbox: { items: [], coverage: { status: [], not_covered: [], wording: "" } },
@@ -45,13 +121,4 @@ test("renaming an older monitor keeps its original change types", async ({ page 
   await page.goto(site + "/console/monitor");
   await page.getByRole("tab", { name: /Your monitors/ }).click();
   await page.getByRole("button", { name: "Edit Nigeria" }).click();
-  await page.locator("#watch-name").fill("Renamed");
-  const patch = page.waitForRequest((r) => r.method() === "PATCH" && r.url().endsWith("/watches/original"));
-  await page.getByRole("button", { name: "Save monitor" }).click();
-  const body = (await patch).postDataJSON();
-  expect(body.name).toBe("Renamed");
-  expect(body.filters.type).toEqual(saved);
-  await page.getByRole("button", { name: "New monitor" }).first().click();
-  await expect(page.getByRole("dialog")).toBeVisible();
-  await expect(page.getByRole("checkbox", { name: "Treatment" })).toHaveCount(0);
-});
+}

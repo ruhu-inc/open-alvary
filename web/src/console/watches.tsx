@@ -130,11 +130,32 @@ const LABEL: Record<string, string> = {
   proposal_recorded: "Proposal",
 };
 
-// Only the exact default set can be sent back as an empty selection. A saved
-// monitor may also carry a retired kind that must survive a rename.
+function hasOtherFilters(filters: Partial<Filters>) {
+  return Boolean(
+    filters.jurisdiction?.length ||
+    filters.work?.length ||
+    filters.class?.length ||
+    filters.language?.length ||
+    filters.issuer?.length ||
+    filters.collection?.length ||
+    filters.q?.trim(),
+  );
+}
+
+function sameKinds(a: string[], b: string[]) {
+  return a.length === b.length && a.every((id) => b.includes(id));
+}
+
+function visibleKinds(kinds: string[]) {
+  return kinds.filter((id) => TYPES.some(([kind]) => id === kind));
+}
+
+// Empty means the defaults only alongside another filter. A monitor that
+// names just the kinds needs to keep them explicit, even for the default set.
 function namedKinds(filters: Filters | undefined, everyKind: string[]) {
   const kinds = (filters?.type ?? []).filter((t) => t !== REFERENCE);
-  return everyKind.length === kinds.length && everyKind.every((k) => kinds.includes(k)) ? [] : kinds;
+  if (!filters || !hasOtherFilters(filters)) return kinds;
+  return sameKinds(everyKind, kinds) ? [] : kinds;
 }
 
 function describe(filters: Filters, countries: Country[], everyKind: string[]) {
@@ -710,7 +731,8 @@ function WatchDialog({
   const start = watch?.filters ?? search?.filters;
   const [name, setName] = useState(watch?.name ?? prefill?.title ?? search?.filters.q ?? "");
   const [chosen, setChosen] = useState<string[]>(start?.jurisdiction ?? []);
-  const [types, setTypes] = useState<string[]>(namedKinds(start, everyKind));
+  const savedKinds = namedKinds(start, everyKind);
+  const [types, setTypes] = useState(savedKinds);
   const [references, setReferences] = useState((start?.type ?? []).includes(REFERENCE));
   const [works, setWorks] = useState<string[]>(start?.work ?? (prefill?.work ? [prefill.work] : []));
   // Kept as they came: a monitor's document types, languages and authorities are not lost on an edit.
@@ -730,27 +752,28 @@ function WatchDialog({
   useEffect(() => {
     if (error && !saving) failure.current?.focus();
   }, [error, saving]);
+  // The checkbox adds references to the ordinary selection. A saved monitor
+  // that requests only references keeps that narrower choice on edit.
+  const referencesOnly = references && !types.length && start?.type?.length === 1 && start.type[0] === REFERENCE;
+  const ordinary = types.length || referencesOnly ? types : everyKind;
   const filters = {
     jurisdiction: chosen,
     work: works,
-    // With references asked for and no other kind chosen, every kind listed is meant, not references alone.
-    type: references ? [...(types.length ? types : everyKind), REFERENCE] : types,
+    type: references ? [...ordinary, REFERENCE] : types,
     class: classes,
     language: languages,
     ...(issuers.length ? { issuer: issuers } : {}),
     ...(collections.length ? { collection: collections } : {}),
     q: q.trim() || undefined,
   };
-  const empty =
-    !chosen.length &&
-    !works.length &&
-    !types.length &&
-    !references &&
-    !classes.length &&
-    !languages.length &&
-    !issuers.length &&
-    !collections.length &&
-    !q.trim();
+  const empty = !filters.type.length && !hasOtherFilters(filters);
+  function changeKinds(next: string[]) {
+    // Keep reserved kinds on an unchanged selection or removal of Treatment
+    // alone. A new selection comes entirely from the visible checkboxes.
+    const visible = visibleKinds(next);
+    const kept = savedKinds.filter((id) => id !== CLOSED || next.includes(CLOSED));
+    setTypes(visible.length && sameKinds(visible, visibleKinds(kept)) ? kept : visible);
+  }
   const choices = (kind: PackMember["kind"]) =>
     (offered.data?.packs ?? [])
       .map((pack) => ({
@@ -1003,14 +1026,16 @@ function WatchDialog({
           <div className="row">
             {TYPES.filter(([id]) => id !== CLOSED || types.includes(id)).map(([id, label]) => (
               <label key={id} className={"choice compact" + (types.includes(id) ? " on" : "")}>
-                <input type="checkbox" checked={types.includes(id)} onChange={() => toggle(types, setTypes, id)} />
+                <input type="checkbox" checked={types.includes(id)} onChange={() => toggle(types, changeKinds, id)} />
                 <span>{label}</span>
               </label>
             ))}
           </div>
           <small>
-            None chosen means every kind listed here. A kind that Open Alvary adds later is not added to a saved monitor: edit the monitor to add
-            one.
+            {referencesOnly
+              ? "This monitor follows reviewed references only. Choose a kind above to include it."
+              : "None chosen means every kind listed here."}{" "}
+            If Open Alvary adds another kind later, edit the monitor to include it.
           </small>
           <label className={"choice" + (references ? " on" : "")}>
             <input
@@ -1022,8 +1047,9 @@ function WatchDialog({
             <span>
               Reviewed references
               <small id="watch-references-help">
-                Also tell me when a reviewer confirms that another record cites a matching record. It is never a reading of how a court treated
-                it. They go to the Inbox and this monitor's email. A webhook receives them only if you allow it on the Webhooks page.
+                {referencesOnly ? "Tell" : "Also tell"} me when a reviewer confirms that another record cites a matching record.
+                It is never a reading of how a court treated it. They go to the Inbox and this monitor's email. A webhook receives
+                them only if you allow it on the Webhooks page.
               </small>
             </span>
           </label>
