@@ -92,9 +92,20 @@ WEBHOOK_PAUSED = (
 )
 ISSUER_NOTICE = (
     "Matches the one catalogue authority recorded for each record: a record issued by several bodies is"
-    " found under one of them only. Changes recorded before the date shown are not matched, nor are"
-    " changes about a country's coverage, memberships or suspensions."
+    " found under one of them only. {since} Changes about a country's coverage, memberships or suspensions are"
+    " not matched."
 )
+
+
+def issuer_notice(since) -> str:
+    """The fixed words on following an authority, with the day changes began to be recorded by authority."""
+    since = since and since.astimezone(UTC)
+    day = f"{since.day} {series.MONTHS[since.month - 1]} {since.year}" if since else None
+    return ISSUER_NOTICE.format(
+        since=f"Changes recorded before {day} are not matched."
+        if day
+        else "No change has been recorded by authority yet, so nothing earlier is matched."
+    )
 
 
 def hears_withdrawals(filters: dict) -> bool:
@@ -784,7 +795,9 @@ class Watches:
                 # Each authority followed: its current name, its public records and its last change.
                 "issuers": list(feed.issuers(filters.issuer).values()),
                 "issuer_filter_since": coverage["issuer_filter_since"],
-                "issuer_notice": ISSUER_NOTICE if filters.issuer else None,
+                "issuer_notice": issuer_notice(feed.state().get("issuer_since_at"))
+                if filters.issuer
+                else None,
                 # Each series followed, as it is named now, and the fixed words on what following one means.
                 "collections": list(series.public(conn, filters.collection).values()),
                 "collection_filter_since": coverage["collection_filter_since"],

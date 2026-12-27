@@ -2369,6 +2369,12 @@ nav.breadcrumb a:hover {
   min-height: 44px;
   padding: 10px 18px;
 }
+.change-feeds-note {
+  margin: 0 0 20px;
+  color: var(--muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
 .change-feeds {
   display: flex;
   flex-wrap: wrap;

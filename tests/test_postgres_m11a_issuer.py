@@ -5,6 +5,7 @@ one (the Constitution), so moving or withholding that one record leaves an autho
 """
 
 import json
+from datetime import datetime
 
 import pytest
 from alembic import command
@@ -262,6 +263,8 @@ def test_a_monitor_follows_an_authority_and_its_preview_says_what_that_covers(wo
     )
     assert told["last_change_at"] and preview["issuer_filter_since"]
     assert "one of them only" in preview["issuer_notice"] and "coverage" in preview["issuer_notice"]
+    since = datetime.fromisoformat(preview["issuer_filter_since"])
+    assert f"before {since.day} {since:%B} {since.year} are not matched" in preview["issuer_notice"]
     assert watches.preview(owner, organisation, {"jurisdiction": ["ng"]}, BASE)["issuer_notice"] is None
 
     watch = watches.create(owner, organisation, {"name": "Presidency", "filters": {"issuer": [GOVERNMENT]}})

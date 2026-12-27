@@ -142,12 +142,19 @@ function RecentChanges({ initial }: { initial: URLSearchParams }) {
   const coverage = useSite<Coverage>("/change-coverage");
   const recent = useSite<{ events: ChangeEvent[] }>("/changes/recent" + query(filters));
   useEffect(() => {
-    // Keep the address in step so the view can be shared; search terms go in only when typed here.
-    history.replaceState(null, "", "/changes" + query(filters));
+    // Keep the address in step so the view can be shared. A keyword stays out of it, and so out of the
+    // browser's history and of any link copied from there.
+    history.replaceState(null, "", "/changes" + query({ jurisdiction: filters.jurisdiction, type: filters.type }));
     setCopied(false);
   }, [filters]);
   const feed = useMemo(() => location.origin + "/api/changes/feed.atom" + query(filters), [filters]);
   const countries = coverage.data?.jurisdictions ?? [];
+  // What a copied feed link gives away to whoever is handed it.
+  const holds = [
+    filters.jurisdiction && (countries.find((c) => c.id === filters.jurisdiction)?.name ?? filters.jurisdiction),
+    filters.type && `“${LABEL[filters.type] ?? filters.type}”`,
+    filters.q && `the keyword “${filters.q}”`,
+  ].filter(Boolean);
   return (
     <div className="page">
       <PageTitle label="CHANGES" title="What changed in the catalogue.">
@@ -209,6 +216,7 @@ function RecentChanges({ initial }: { initial: URLSearchParams }) {
         <button
           className="text-link"
           type="button"
+          aria-describedby="feed-link-holds"
           onClick={async () => setCopied(await copyText(feed))}
           aria-live="polite"
         >
@@ -222,13 +230,18 @@ function RecentChanges({ initial }: { initial: URLSearchParams }) {
           Changes API and MCP
         </Link>
       </div>
+      <p className="change-feeds-note" id="feed-link-holds">
+        {holds.length
+          ? `The feed link holds your filters, and anyone you give it to can read them: ${holds.join(", ")}.`
+          : "The feed link covers every change."}
+      </p>
       {recent.data ? (
         recent.data.events.length ? (
           <ChangeList events={recent.data.events} />
         ) : (
           <div className="empty">
             <History size={36} aria-hidden="true" />
-            <h3>{filters.jurisdiction || filters.type || filters.q ? "No changes match." : "No changes yet."}</h3>
+            <h2 className="empty-title">{filters.jurisdiction || filters.type || filters.q ? "No changes match." : "No changes yet."}</h2>
             <p>This page shows the last 90 days. The API replays everything still kept.</p>
           </div>
         )

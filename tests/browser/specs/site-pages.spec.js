@@ -155,3 +155,18 @@ test("an incomplete change list cannot confirm the edition or show a misleading 
   await expect(page.locator(".changes-banner")).toContainText("cannot confirm whether this edition includes");
   await expect(page.locator(".changes-banner")).not.toContainText("2 later changes");
 });
+
+test("a keyword stays out of the address, and the copied feed link says what it holds", async ({ page }) => {
+  await page.route("**/site/v1/changes/recent*", (route) => route.fulfill({ json: { events: [] } }));
+  await page.route("**/site/v1/change-coverage", (route) =>
+    route.fulfill({ json: { feed_started_at: "2026-10-01T00:00:00Z", jurisdictions: [{ id: "ng", name: "Nigeria", works: 2 }] } }),
+  );
+  await page.goto("/changes");
+  await expect(page.locator("#feed-link-holds")).toHaveText("The feed link covers every change.");
+  await page.getByLabel("Country").selectOption("ng");
+  await page.getByLabel("Keyword").fill("Example Client Ltd");
+  await page.getByRole("button", { name: "Filter" }).click();
+  await expect(page.locator("#feed-link-holds")).toContainText("Nigeria, the keyword “Example Client Ltd”");
+  expect(new URL(page.url()).search).toBe("?jurisdiction=ng");
+  expect(await named(page)).toEqual([]);
+});

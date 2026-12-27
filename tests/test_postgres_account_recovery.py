@@ -49,6 +49,10 @@ def test_real_restore_replays_closure_and_fences_old_sessions(accounts, tmp_path
     secret = accounts.create_key(uid, org, kind="personal", name="key")["secret"]
     session, _ = accounts.create_session(uid, second_factor=False)
     watches = Watches(accounts)
+    keeper, keeps = person(accounts, "keeper")
+    monitors = [
+        watches.create(keeper, keeps, {"name": n, "filters": {"q": "levy"}})["id"] for n in ("one", "two")
+    ]
     with accounts.engine.begin() as conn:
         token = watches.issue_token(conn, uid, None)
         state = accounts.namespace.qualified(conn, "changes", "feed_state")
@@ -56,6 +60,8 @@ def test_real_restore_replays_closure_and_fences_old_sessions(accounts, tmp_path
     ns = accounts.namespace
     log = FileJournal(tmp_path)
     with snapshot(make_dataclass("Fixture", ["engine", "ns"])(accounts.engine, ns)) as backup:
+        # Paused after the backup was taken: the restored copy still holds it as active.
+        watches.update(keeper, keeps, monitors[0], {"state": "paused", "revision": 1})
         watches.unsubscribe(token)
         privacy.close_account(accounts, uid)
         with pytest.raises(RuntimeError, match="crash"), accounts.engine.begin() as conn:
@@ -98,6 +104,11 @@ def test_real_restore_replays_closure_and_fences_old_sessions(accounts, tmp_path
         with pytest.raises(EpochRefused, match="pending"):
             open_epoch(backup.engine, ns, log)
         with backup.engine.begin() as conn:
+            # Every restored monitor waits for its owner, the one never paused too (M11 T9).
+            held = conn.execute(
+                text(f"SELECT id, state, paused_at IS NOT NULL FROM {restored._t(conn, 'watch')}")
+            ).all()
+            assert sorted(held) == sorted((m, "paused", True) for m in monitors)
             assert conn.scalar(text(f"SELECT epoch FROM {state}")) != old
             assert (
                 conn.scalar(
@@ -255,6 +266,20 @@ def test_overdue_account_purge_requires_provider_and_recovery_before_reopening(a
             assert restored._permitted(conn)
             assert dispatch(conn, ns, log).pending == 0
         open_epoch(backup.engine, ns, log)
+
+
+def test_a_paused_monitor_reaches_the_independent_journal_once(accounts, tmp_path):
+    """M11 T9: a pause is a restriction its owner chose, kept with the others."""
+    uid, org = person(accounts, "pauser")
+    watches, ns, log = Watches(accounts), accounts.namespace, FileJournal(tmp_path)
+    watch = watches.create(uid, org, {"name": "Levies", "filters": {"q": "levy"}})
+    for state in ("paused", "paused", "active"):
+        watches.update(uid, org, watch["id"], {"state": state})
+    with accounts.engine.begin() as conn:
+        dispatch(conn, ns, log)
+    [event] = [e for _, e in log.read() if e.affected[0] == "watch.pause"]
+    assert event.kind == "subscription_deny" and event.revision_domain == "account"
+    assert all(value not in log.path.read_text() for value in (uid, org, watch["id"], "Levies"))
 
 
 def test_scope_changes_reach_the_independent_journal_once(accounts, tmp_path):

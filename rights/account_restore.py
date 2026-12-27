@@ -92,6 +92,14 @@ def restrict(conn, namespace, events):
         text(f"""UPDATE {t("webhook_delivery")}
          SET state='abandoned',finished_at=statement_timestamp() WHERE state='pending'""")
     )
+    # Every monitor stays paused until its owner resumes it, from then on: one paused after the backup
+    # was taken cannot start again by itself, and none matches when its organisation is let back in.
+    conn.execute(
+        text(
+            f"UPDATE {t('watch')} SET state='paused',paused_at=statement_timestamp(),revision=revision+1"
+            " WHERE state='active'"
+        )
+    )
     conn.execute(text(f"UPDATE {t('watch_member')} SET email='off' WHERE email<>'off'"))
     conn.execute(
         text(f"""INSERT INTO {t("notification_pref")}(person_id,email_on)
