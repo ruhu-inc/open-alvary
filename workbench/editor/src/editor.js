@@ -231,6 +231,29 @@ function splitReadings(flags, positions) {
   return blocked;
 }
 
+// Compare printed numbers without changing their stored spelling. Decimal
+// digits in Unicode occur in consecutive sets of ten, including adjacent sets.
+function markerKey(value) {
+  return value.normalize("NFKC").replace(/\p{Cf}/gu, "").replace(/[–—]/g, "-").replace(/\p{Nd}/gu, digit => {
+    const code = digit.codePointAt(0);
+    let start = code;
+    while (/\p{Nd}/u.test(String.fromCodePoint(start - 1))) start--;
+    return String((code - start) % 10);
+  });
+}
+
+function hasNumber(doc, key = null) {
+  let found = false;
+  doc.forEach(unit => {
+    if (found || unit.type !== N.unit) return;
+    unit.firstChild.forEach(child => {
+      if (child.type !== N.marker) return;
+      if (key === null || tokens(child.attrs.value).some(t => markerKey(t.word) === key)) found = true;
+    });
+  });
+  return found;
+}
+
 function gapSpec(doc, at, spec) {
   const { parent, parentOffset } = doc.resolve(at);
   return { ...spec, side: -1, parent, parentOffset };
@@ -248,15 +271,22 @@ export function initialDecorations(doc, flags, machineUnits, units, visible = ()
   const disputed = new Set();
   for (const conflict of conflicts) {
     for (const number of Object.values(conflict.checks || {}))
-      for (const { word } of tokens(number)) disputed.add(word.normalize("NFKC"));
+      for (const { word } of tokens(number)) disputed.add(markerKey(word));
   }
-  // A gap can repeat a marker that the readers already restored. Other
-  // readers can also propose competing numbers that restoration missed.
-  const restored = new Set(map.filter(t => t.field === "marker" && machineUnits[t.u].marker_source)
-    .map(t => t.word.normalize("NFKC")));
+  // A reader can move a number to a different item. Reserve every original
+  // chip, even when the comparison of its old position is hidden or resolved.
+  const occupied = new Set(map.filter(t => t.field === "marker").map(t => markerKey(t.word)));
+  // A moved marker may still be plain text on the other item.
+  for (const flag of flags) {
+    if (flag.compare || flag.kind !== "moved") continue;
+    for (const { word } of tokens(flag.primary)) {
+      const key = markerKey(word);
+      if (printedMarker.test(key)) occupied.add(key);
+    }
+  }
   const displaced = ({ word }) => {
-    const key = word.normalize("NFKC");
-    return disputed.has(key) || restored.has(key) || printedMarker.test(key);
+    const key = markerKey(word);
+    return disputed.has(key) || occupied.has(key) || printedMarker.test(key);
   };
   // The same dropped number may be in an insertion, the previous paragraph's
   // last replacement, or this item's first replacement. Only the number chip
@@ -269,7 +299,7 @@ export function initialDecorations(doc, flags, machineUnits, units, visible = ()
   const decorations = [];
   for (const flag of flags) {
     if (!visible(flag)) continue;
-    const spec = { flag: flag.id, severity: flag.severity, kind: flag.kind, blocked: blocked.get(flag) };
+    const spec = { flag: flag.id, severity: flag.severity, kind: flag.kind, blocked: blocked.get(flag), occupied };
     if (flag.kind === "marker_conflict") {
       // The check readings disagree on a number the main reading dropped: mark where it belongs.
       const matches = machineUnits.filter(unit => unit.kind !== "table" && unit.text?.startsWith(flag.primary));
@@ -300,7 +330,12 @@ export function initialDecorations(doc, flags, machineUnits, units, visible = ()
         { ...spec, marker: true, primary: flag.primary }));
       continue;
     }
-    if (disputed.size || restored.size) {
+    // The intact markers may be in another flag entirely, e.g. "Margin 1."
+    // versus "3 . Margin". Preserve simple amount corrections in the body.
+    spec.checkNumbers = Boolean(disputed.size || occupied.size);
+    spec.amount = anchor.field === "text" && machineUnits[anchor.u].kind !== "heading" &&
+      /^\p{Nd}+$/u.test(flag.primary);
+    if (spec.checkNumbers) {
       // A check can place the same list number inside a heading or note.
       // Other readers may lose its punctuation, so guessing which of their
       // tokens are numbers is unsafe. Allow only a separate check that reads
@@ -422,16 +457,26 @@ function applicable(state, range, words, reader) {
   const { spec, from, to } = range;
   if (spec.blocked && (reader == null || spec.blocked.has(reader))) return false;
   if (spec.wording && words !== spec.wording) return false;
+  if (spec.marker || spec.kind === "marker_conflict") {
+    // Recheck the live document as well: a different choice, or a manual
+    // edit since this flag was drawn, may already have supplied the number.
+    if (!singleMarker(words)) return false;
+    const key = markerKey(words);
+    if (spec.disputed?.has(key) || spec.occupied.has(key) || hasNumber(state.doc, key)) return false;
+  } else if (words && !(spec.amount && /^\p{Nd}+$/u.test(words))) {
+    const reading = words.normalize("NFKC").replace(/\p{Cf}/gu, "");
+    // OCR can split off the punctuation, insert invisible characters or
+    // leave only a digit. Keep the reading visible for manual comparison.
+    const numbered = /\p{N}|\(\s*(?:[a-z]{1,2}|[ivxl]{1,6})\s*\)/iu.test(reading);
+    if (numbered && (spec.checkNumbers || hasNumber(state.doc))) return false;
+  }
   if (spec.parent) {
     // A widget stays at its mapped position even if somebody has filled the gap.
     const pos = state.doc.resolve(from);
     if (from !== to || pos.parentOffset !== spec.parentOffset || !pos.parent.eq(spec.parent)) return false;
-    return spec.kind === "marker_conflict" ? singleMarker(words) : Boolean(words);
+    return Boolean(words);
   }
   if (spec.marker) {
-    // An empty check can mean the very same reader put the number
-    // elsewhere. Even an only_in_primary flag cannot justify deleting it.
-    if (!singleMarker(words) || spec.disputed.has(words.normalize("NFKC"))) return false;
     const chip = state.doc.nodeAt(from);
     return state.doc.resolve(from).parentOffset === 0 && chip?.type === N.marker && chip.attrs.value === spec.primary;
   }

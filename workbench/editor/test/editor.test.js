@@ -1224,6 +1224,129 @@ test("a displaced number in a replacement reserves competing readings for manual
   }
 });
 
+test("a third number before a heading or note cannot compete with numbers after it", () => {
+  // Azure and MinerU put their numbers after Margin. OCR reads "3 . Margin".
+  // The comparison drops the dot, so none of the checks on Old is a printed marker.
+  for (const [previous, at] of [
+    [{ kind: "heading", text: "Old Margin" }, 0],
+    [{ kind: "paragraph", text: "Here.", notes: ["Old Margin"] }, 1],
+  ]) {
+    for (const source of ["conflict", "restored", "original"]) {
+      const item = { kind: "list_item", text: "198 requests." };
+      if (source !== "conflict") item.marker = "1.";
+      if (source === "restored") item.marker_source = ["azure", "mineru"];
+      const units = [previous, item];
+      const chip = { ...registerFlag, id: "chip", kind: "marker_conflict", tokens: [0, 0],
+        primary: item.text, checks: { azure: "1.", mineru: "2." } };
+      for (const ocr of ["3", "3.\uFEFF", "３", "٣", "New 3", "( iii )"]) {
+        const reading = { ...registerFlag, primary: "Old", tokens: [at, at + 1],
+          checks: { azure: "", mineru: "", ocr } };
+        const flags = source === "conflict" ? [chip, reading] : [reading];
+        const page = flaggedPage(flags, units);
+        const blocked = state => assert.ok(readingTransaction(state, "ref", ocr, "ocr") === null, ocr);
+        blocked(page.state);
+        blocked(flaggedPage(flags, units, f => f === reading).state);
+        if (source === "conflict") {
+          page.accept("chip", "2.", "mineru");
+          blocked(page.state);
+          page.command(commands.undo);
+          blocked(page.state);
+          page.command(commands.redo);
+          blocked(page.state);
+        }
+        assert.deepEqual(fromDoc(page.state.doc), [previous, source === "conflict" ? { ...item, marker: "2." } : item]);
+        assert.deepEqual(page.resolve(["ref"], { decision: "keep" }), [{ id: "ref", resolution: { decision: "keep" } }]);
+      }
+    }
+  }
+});
+
+test("a separate numeric gap needs comparison only when there is a list number to compete with", () => {
+  const heading = { kind: "heading", text: "Margin" };
+  const gap = { ...registerFlag, kind: "missing_from_primary", tokens: [0, 0], primary: "", checks: { ocr: "3" } };
+  const item = { kind: "list_item", text: "198 requests.", marker: "1.", marker_source: ["azure"] };
+  const page = flaggedPage([gap], [heading, item]);
+  assert.ok(readingTransaction(page.state, "ref", "3", "ocr") === null);
+  const plain = flaggedPage([gap], [heading, { kind: "paragraph", text: item.text }]);
+  plain.accept("ref", "3", "ocr");
+  assert.equal(plain.words(), "3 Margin");
+});
+
+test("a moved number remains reserved for its own item even with its low flag hidden or resolved", () => {
+  // Azure reads "1. Margin 198 requests. 2. 199 requests." and MinerU
+  // reads "Margin 2. … 198 requests. 199 requests." Only one 2. exists.
+  for (const restored of [false, true]) {
+    const first = { kind: "list_item", text: "198 requests.", marker: "1." };
+    if (restored) first.marker_source = ["azure"];
+    const units = [{ kind: "heading", text: "Margin" }, first, { ...first, text: "199 requests.", marker: "2." }];
+    const moved = { ...registerFlag, id: "move", kind: "moved", severity: "low",
+      tokens: [4, 5], primary: "2.", checks: { mineru: "" } };
+    for (const mineru of ["2.", "２.", "٢."]) {
+      const change = { ...registerFlag, tokens: [1, 2], primary: "1.", checks: { azure: "", mineru } };
+      for (const visible of [() => true, f => f === change]) {
+        const page = flaggedPage([change, moved], units, visible);
+        const blocked = () => assert.ok(readingTransaction(page.state, "ref", mineru, "mineru") === null, mineru);
+        blocked();
+        page.resolve(["move"], { decision: "keep" });
+        blocked();
+        page.command(commands.undo);
+        blocked();
+        assert.deepEqual(fromDoc(page.state.doc), units);
+      }
+    }
+  }
+});
+
+test("a proposed number must still be free when a second choice is applied", () => {
+  const units = [{ kind: "list_item", marker: "1.", text: "First" },
+    { kind: "list_item", marker: "2.", text: "Second" }];
+  const first = { ...registerFlag, tokens: [0, 1], primary: "1.", checks: { azure: "3." } };
+  const second = { ...registerFlag, id: "second", tokens: [2, 3], primary: "2.", checks: { mineru: "3." } };
+  const page = flaggedPage([first, second], units);
+  const available = () => Boolean(readingTransaction(page.state, "second", "3.", "mineru"));
+  assert.ok(available());
+  page.accept("ref", "3.", "azure");
+  assert.equal(available(), false);
+  page.command(commands.undo);
+  assert.ok(available());
+  page.command(commands.redo);
+  assert.equal(available(), false);
+  assert.deepEqual(fromDoc(page.state.doc), [{ ...units[0], marker: "3." }, units[1]]);
+});
+
+test("a conflict can supply a new number but cannot repeat a number on another item", () => {
+  const units = [{ kind: "list_item", text: "First" },
+    { kind: "list_item", marker: "2.", text: "Second" }];
+  const conflict = { ...registerFlag, kind: "marker_conflict", tokens: [0, 0], primary: "First",
+    checks: { azure: "1.", mineru: "2." } };
+  const page = flaggedPage([conflict], units);
+  assert.ok(readingTransaction(page.state, "ref", "2.", "mineru") === null);
+  page.accept("ref", "1.", "azure");
+  assert.deepEqual(fromDoc(page.state.doc), [{ ...units[0], marker: "1." }, units[1]]);
+});
+
+test("a hidden move from a number in plain text also rules out using it as a chip", () => {
+  const units = [{ kind: "list_item", marker: "1.", text: "First" }, { kind: "paragraph", text: "2. Second" }];
+  const moved = { ...registerFlag, id: "move", kind: "moved", severity: "low",
+    tokens: [2, 3], primary: "2.", checks: { mineru: "" } };
+  const change = { ...registerFlag, tokens: [0, 1], primary: "1.", checks: { azure: "3.", mineru: "2." } };
+  const page = flaggedPage([change, moved], units, f => f !== moved);
+  assert.ok(readingTransaction(page.state, "ref", "2.", "mineru") === null);
+  page.accept("ref", "3.", "azure");
+  assert.deepEqual(fromDoc(page.state.doc), [{ ...units[0], marker: "3." }, units[1]]);
+});
+
+test("a number supplied by hand after opening the card protects a heading until undo", () => {
+  const units = [{ kind: "heading", text: "Old Margin" }, { kind: "list_item", text: "198 requests." }];
+  const flag = { ...registerFlag, tokens: [0, 1], primary: "Old", checks: { ocr: "3" } };
+  const page = flaggedPage([flag], units);
+  assert.ok(readingTransaction(page.state, "ref", "3", "ocr"));
+  const at = inWords(page.state.doc, 1);
+  const state = page.state.apply(page.state.tr.insert(at, N.marker.create({ value: "2." })));
+  assert.ok(readingTransaction(state, "ref", "3", "ocr") === null);
+  assert.ok(commands.undo(state, tr => assert.ok(readingTransaction(state.apply(tr), "ref", "3", "ocr"))));
+});
+
 test("restored numbers do not block independent corrections to wording or amounts", () => {
   const units = [{ kind: "heading", text: "Old Margin" },
     { kind: "list_item", text: "198 requests.", marker: "1.", marker_source: ["azure"] }];
