@@ -975,8 +975,9 @@ class _Details:
 
 def test_the_kind_a_reviewer_confirms_chooses_the_structure_rules():
     """Findings 2026-11-16, item 27: a document filed under a type with no rules is built by the rules of
-    the kind its confirmed details name, and one reclassified by the rules of its new kind; a draft, no
-    record, or a kind with no rules leaves the collection's type in charge."""
+    the kind its confirmed details name, and one reclassified by the rules of its new kind; a draft or no
+    record leaves the collection's type in charge. A confirmed kind with no rules has none (S7.1): it is
+    never read by the rules of the kind it was filed as."""
     filed = {"id": "ng-x-1", "jurisdiction": "ng", "type": "other"}
     assert structure.rules_for(filed) is None
 
@@ -990,10 +991,15 @@ def test_the_kind_a_reviewer_confirms_chooses_the_structure_rules():
     assert structure.rules_key(given(filed, "regulations")) == ("ng", "regulation")
     assert structure.rules_key(given(filed, "by_law")) == ("ng", "bye_laws")
     assert given(filed, "act", status="draft") is filed
-    assert given(filed, "bill") is filed  # no rules for bills
     assert publication.as_confirmed(filed, _Details(None)) is filed
     act = {"id": "ng-act-1", "jurisdiction": "ng", "type": "act"}
     assert structure.rules_key(given(act, "order")) == ("ng", "order")
+    bill = given(act, "bill")  # no rules for bills, and an Act's are not a bill's
+    assert structure.rules_key(bill) == ("ng", "bill") and structure.rules_for(bill) is None
+    built = publication.build(bill, [{"page": 1, "units": [{"kind": "paragraph", "text": "1. Title."}]}])
+    [error] = built.errors
+    assert error.code == structure.NO_RULES
+    assert error.message.startswith("No rules for this confirmed type: bill in ng.")
     rwanda = {"id": "rw-x-1", "jurisdiction": "rw", "type": "law"}
     assert structure.rules_key(given(rwanda, "regulations")) == ("rw", "regulations")  # its own name
 

@@ -64,8 +64,9 @@ _UNSET = object()
 
 def as_confirmed(document: dict, store, *, record=_UNSET) -> dict:
     """The document as its structure rules see it: of the kind a reviewer confirmed in its details
-    (identity.type), where rules are written for that kind in its jurisdiction; else of its collection's
-    type. Every place that builds a text asks here, so approval, routing, citations, editorial work and
+    (identity.type), under that name or its one other name (RULES_KIND); of its collection's type only
+    while no kind is confirmed. A confirmed kind with no rules is not read by the rules of the kind it was
+    filed as: it has none, and says so (S7.1), until its details or its preparation answer it. Every place that builds a text asks here, so approval, routing, citations, editorial work and
     consolidation all read it by the same rules (findings 2026-11-16, item 27: the confirmed kind never
     reached the rules, so a document filed "other" could never be approved, and one reclassified kept the
     rules of the kind it was filed as)."""
@@ -80,7 +81,7 @@ def as_confirmed(document: dict, store, *, record=_UNSET) -> dict:
         typed = {**document, "document_type": name}
         if name and structure.rules_for(typed):
             return typed
-    return document
+    return {**document, "document_type": kind, "type_confirmed": True}
 
 
 def build(document: dict, final: list[dict], reading: dict | None = None) -> Text:

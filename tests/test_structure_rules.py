@@ -204,7 +204,8 @@ def test_the_workbench_shows_a_document_with_no_rules_and_cannot_approve_it(worl
             "code": "no_structure_rules",
             "page": None,
             "unit": None,
-            "message": "No structure rules for ng/act: this layout is not supported yet",
+            "message": "No rules for this confirmed type: act in ng. Correct the type in Details if it is wrong; "
+            "if it is right, its pages wait for preparation.",
         }
     ]
     assert approver.get(f"/api/documents/{WORKBENCH_ACT}/canonical").json()["rules"] is None
@@ -249,6 +250,6 @@ def test_publishing_refuses_a_document_approved_before_its_kind_had_to_have_rule
     monkeypatch.setattr(structure, "RULES", {})
     found = publish.texts_from_workbench(review, library, review_store, "ng")
     assert found.approved == [] and found.skipped[WORKBENCH_ACT] == (
-        "1 problem(s) in its text's structure, first: No structure rules for ng/act: this layout is not "
-        "supported yet"
+        "1 problem(s) in its text's structure, first: No rules for this confirmed type: act in ng. Correct the "
+        "type in Details if it is wrong; if it is right, its pages wait for preparation."
     )

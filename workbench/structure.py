@@ -1277,7 +1277,10 @@ def for_document(document: dict, serialized: Serialized, pages: list[dict]) -> S
     root = Node("document", "document", leaves=list(range(len(serialized.leaves))))
     finish(root, serialized.leaves)
     message = (
-        f"No structure rules for {jurisdiction or '(no jurisdiction)'}/{kind or '(no type)'}: "
+        f"No rules for this confirmed type: {kind.replace('_', ' ')} in {jurisdiction}. Correct the type in "
+        "Details if it is wrong; if it is right, its pages wait for preparation."
+        if document.get("type_confirmed")
+        else f"No structure rules for {jurisdiction or '(no jurisdiction)'}/{kind or '(no type)'}: "
         "this layout is not supported yet"
     )
     issues = [Issue("error", NO_RULES, None, None, message)]
