@@ -1356,6 +1356,9 @@ test("damaged letter and Roman markers cannot become heading or note text", () =
     for (const [azure, mineru, ocr] of [
       ["(a)", "(b)", "c)"], ["(i)", "(ii)", "iii)"], ["(a)", "(b)", "(c"], ["(i)", "(ii)", "iii"], ["(a)", "(b)", "c"],
       ["(i)", "(ii)", "ⅲ）"], ["(a)", "(b)", "New c )"], ["(a)", "(b)", "c)\uFEFF"],
+      // Dot leaders, bullets and dashes attached to the number do not hide it.
+      ["(a)", "(b)", "\u2026c)"], ["(a)", "(b)", "...c)"], ["(i)", "(ii)", "...iii)"], ["(i)", "(ii)", "\u2026iii"],
+      ["(a)", "(b)", "\u2022c)"], ["(a)", "(b)", "\u2014c)"], ["(a)", "(b)", "New\u2026c)"], ["(a)", "(b)", "(\u2026c)"], ["(a)", "(b)", "a-b)"], ["(i)", "(ii)", "i-ii)"], ["(a)", "(b)", "\u20a6)"],
     ]) {
       const conflict = { ...registerFlag, id: "chip", kind: "marker_conflict", tokens: [0, 0],
         primary: units[1].text, checks: { azure, mineru } };
@@ -1437,7 +1440,7 @@ test("OCR lookalikes of letter markers cannot become a heading or margin note", 
     const chip = { ...registerFlag, id: "chip", kind: "marker_conflict", tokens: [0, 0],
       primary: units[1].text, checks: { azure: "(a)", mineru: "(b)" } };
     // Cyrillic es, Greek omicron and a Cyrillic letter inside a longer reading.
-    for (const ocr of ["\u0441)", "(\u0441)", "\u03bf)", "New (\u0441 )", "\u0441\uFEFF）"]) {
+    for (const ocr of ["\u0441)", "(\u0441)", "\u03bf)", "New (\u0441 )", "\u0441\uFEFF）", "\u2026\u0441)", "...\u0441)", "\u0456)", "\u2026\u03b9)"]) {
       const change = { ...registerFlag, primary: "Old", tokens: [at, at + 1], checks: { azure: "", mineru: "", ocr } };
       const page = flaggedPage([chip, change], units);
       assert.ok(readingTransaction(page.state, "ref", ocr, "ocr") === null, ocr);
@@ -1503,6 +1506,10 @@ test("equivalent OCR spelling cannot hide another item's printed number", () => 
   for (const [printed, mineru] of [
     ["2.―(1)", "2.—(1)"], ["2.(1)", "2.—(1)"], ["2. — (1)", "2.-(1)"],
     ["(\u0441)", "(c)"], ["(\u03bf)", "(o)"], ["(A)", "(a)"],
+    // Every hyphen and dash, letter case after a digit, spaces or filler inside
+    // brackets, and a body printed straight after the number.
+    ["2.\u2011(1)", "2.\u2014(1)"], ["2.\u2010(1)", "2.\u2014(1)"], ["2.\u2212(1)", "2.\u2014(1)"],
+    ["2a.", "2A."], ["(1a)", "(1A)"], ["2a.\u2014(1b)", "2A.\u2014(1B)"], ["2. ( 1 )", "2.\u2014(1)"], ["2 . (1)", "2.\u2014(1)"], ["2. _ (1)", "2.\u2014(1)"],
   ]) {
     const change = { ...registerFlag, primary: "1.", tokens: [0, 1], checks: { azure: "3.", mineru } };
     const other = { kind: "list_item", text: printed + " 199 requests." };
@@ -1513,8 +1520,41 @@ test("equivalent OCR spelling cannot hide another item's printed number", () => 
   }
 });
 
+test("a number printed straight against its body is still that item's number", () => {
+  const first = { kind: "list_item", marker: "1.", text: "198 requests." };
+  for (const [marker, text, reading] of [
+    ["2.", "(1)199 requests.", "2.\u2014(1)"], [null, "2. (1)199 requests.", "2.\u2014(1)"], [null, "2.(1)Requests.", "2.\u2014(1)"],
+    [null, "2.Requests.", "2."], [null, "(b)Requests.", "(b)"], [null, "2a.Requests.", "2A."], [null, "(1)\u2014Requests.", "(1)"],
+  ]) {
+    const other = { kind: "list_item", text, ...(marker ? { marker } : {}) };
+    const change = { ...registerFlag, tokens: [0, 1], primary: "1.", checks: { azure: "3.", mineru: reading } };
+    const page = flaggedPage([change], [first, other]);
+    assert.ok(readingTransaction(page.state, "ref", reading, "mineru") === null, text);
+    page.accept("ref", "3.", "azure");
+    assert.deepEqual(fromDoc(page.state.doc), [{ ...first, marker: "3." }, other]);
+  }
+});
+
+test("a reference in running text does not reserve the number it cites", () => {
+  const first = { kind: "list_item", marker: "1.", text: "Requests." };
+  for (const text of ["As in subsection (2), requests.", "Under section 3(2)(a) requests.", "Paid N2.50 for co-op."]) {
+    const change = { ...registerFlag, tokens: [0, 1], primary: "1.", checks: { azure: "(2)" } };
+    const page = flaggedPage([change], [first, { kind: "paragraph", text }]);
+    assert.ok(readingTransaction(page.state, "ref", "(2)", "azure"), text);
+  }
+});
+
+test("ordinary words after an apostrophe, hyphen or slash are not taken for numbers", () => {
+  const units = [{ kind: "heading", text: "Old Margin" }, { kind: "list_item", marker: "1.", text: "Requests." }];
+  for (const words of ["Minister's.", "co-op.", "and/or.", "Ministers\u2026"]) {
+    const change = { ...registerFlag, tokens: [0, 1], primary: "Old", checks: { azure: words } };
+    const page = flaggedPage([change], units);
+    assert.ok(readingTransaction(page.state, "ref", words, "azure"), words);
+  }
+});
+
 test("the target itself does not block a spelling correction but another owner still does", () => {
-  for (const [marker, azure] of [["2.", "٢."], ["2.—(1)", "2.-(1)"], ["2.—(1)", "2.--(1)"]]) {
+  for (const [marker, azure] of [["2.", "٢."], ["2.—(1)", "2.-(1)"], ["2.—(1)", "2.--(1)"], ["2a.", "2A."]]) {
     const first = { kind: "list_item", marker, text: "198 requests." };
     const change = { ...registerFlag, tokens: [0, 1], primary: marker, checks: { azure } };
     const page = flaggedPage([change], [first]);

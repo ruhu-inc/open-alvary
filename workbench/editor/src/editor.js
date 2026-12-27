@@ -231,14 +231,28 @@ function splitReadings(flags, positions) {
   return blocked;
 }
 
-// Match ingestion.compare.LOOK_ALIKES for comparisons only. Neither the
-// source reading nor the characters saved by the reviewer are rewritten.
-const lookAlikes = new Map([..."ΑΒΕΖΗΙΚΜΝΟΡΤΥΧοΑВЕКМНОРСТХаеорсух"]
-  .map((letter, i) => [letter, "ABEZHIKMNOPTYXoABEKMHOPCTXaeopcyx"[i]]));
+// ingestion.compare.LOOK_ALIKES, and the letters that also pass for a Roman
+// number. For comparisons only: neither the source reading nor the characters
+// saved by the reviewer are rewritten.
+const lookAlikes = new Map([..."ΑΒΕΖΗΙΚΜΝΟΡΤΥΧοΑВЕКМНОРСТХаеорсухІіνιѵ"]
+  .map((letter, i) => [letter, "ABEZHIKMNOPTYXoABEKMHOPCTXaeopcyxIiviv"[i]]));
+
+// One spelling for every printed form of a number: "2A.", "(c)" and "2.-(1)"
+// for a number in two parts. Characters, digits, letter case, dashes and the
+// spaces or filler within a number are all typography here. A number printed straight
+// against its body, "(1)Requests", becomes a word of its own.
+const numeral = "\\d{1,3}[a-z]?", letters = "[a-z]{1,2}|[ivxl]{1,6}";
+const numberParts = new RegExp(`\\(\\s*(${numeral}|${letters})\\s*\\)|\\b${numeral}\\s*\\.`, "giu");
+const numberJoin = new RegExp(`(?<![^ ])(${numeral}\\.)[ .…_·•\\p{Pd}\\u2212]*(?=\\(${numeral}\\))`, "gu");
+const numberAgainstBody = new RegExp(
+  `(?<![^ ])((?:${numeral}\\.-)?\\((?:${numeral}|${letters})\\))(?=[^ ,.;:)\\]\\p{Pd}\\u2212])` +
+  `|(?<![^ ])(${numeral}\\.)(?=\\p{L})` +
+  `|^((?:${numeral}\\.-)?\\((?:${numeral}|${letters})\\))(?=[^ ])`, "gu");
+const numberKey = new RegExp(`^(?:${numeral}\\.|\\((?:${numeral}|${letters})\\)|${numeral}\\.-\\(${numeral}\\))$`, "u");
 
 function markerKey(value) {
   return value.normalize("NFKC").replace(/\p{Cf}/gu, "")
-    .replace(/[\p{Script=Greek}\p{Script=Cyrillic}]/gu, letter => lookAlikes.get(letter) || letter)
+    .replace(/[₦₩]/gu, "N").replace(/[\p{Script=Greek}\p{Script=Cyrillic}]/gu, letter => lookAlikes.get(letter) || letter)
     .replace(/\p{Nd}/gu, digit => {
       // Decimal digits occur in consecutive sets of ten, including adjacent sets.
       const code = digit.codePointAt(0);
@@ -246,15 +260,16 @@ function markerKey(value) {
       while (/\p{Nd}/u.test(String.fromCodePoint(start - 1))) start--;
       return String((code - start) % 10);
     })
-    .replace(/\((?:[a-z]{1,2}|[ivxl]{1,6})\)/giu, part => part.toLowerCase())
     .replace(/[\p{White_Space}\u001c-\u001f]+/gu, " ")
-    .replace(/(\d[A-Z]?\.)[ —–―-]*(?=\(\d{1,3}[A-Z]?\)(?: |$))/gu, "$1-");
+    .replace(numberParts, part => part.toLowerCase().replaceAll(" ", ""))
+    .replace(numberJoin, "$1-")
+    .replace(numberAgainstBody, "$& ");
 }
 
 // Reconciliation can move just one part of 2. (1). Reserve both components
 // as well as the whole, even when the full number is printed with a dash.
 function markerKeys(word) {
-  return printedMarker.test(word) && word.includes("-") ? [word, ...word.split("-")] : [word];
+  return numberKey.test(word) && word.includes("-") ? [word, ...word.split("-")] : [word];
 }
 
 // The number and the start of its body can form a single printed marker.
@@ -268,7 +283,7 @@ function numberInventory(units) {
     [line, ...(unit.notes || [])].forEach((field, index) => {
       if (!field) return;
       for (const { word, start } of tokens(markerKey(field))) {
-        if (!(index === 0 && unit.marker && start === 0) && !printedMarker.test(word)) continue;
+        if (!(index === 0 && unit.marker && start === 0) && !numberKey.test(word)) continue;
         for (const key of markerKeys(word)) counts.set(key, (counts.get(key) || 0) + 1);
       }
     });
@@ -284,10 +299,12 @@ function liveAmount(doc, from, spec, words) {
 
 function possibleNumber(words) {
   // Ingestion treats c) and iii) as number-like even with a lost opening
-  // parenthesis. OCR may also split the brackets or lose the closing one.
-  const reading = markerKey(words);
+  // parenthesis. OCR may also split the brackets or lose the closing one, or
+  // leave dot leaders, a bullet or a dash against the number. Letters after an
+  // apostrophe, or ending a hyphenated word or sentence ("co-op."), are not numbers.
+  const reading = markerKey(words).replace(/(?<![^ ])[._·•]+/gu, "").trim();
   return /\p{N}/u.test(words) || /\p{N}/u.test(reading) ||
-    /^(?:[a-z]|[ivxl]{1,6})$|\(\s*[a-z]|(?:^|\s)(?:[a-z]{1,2}|[ivxl]{1,6})\s*[).]/iu.test(reading);
+    /^(?:[a-z]|[ivxl]{1,6})$|\(\s*[a-z]|(?<![\p{L}\p{N}]|\p{L}['’])(?:[a-z]{1,2}|[ivxl]{1,6})\s*\)|(?<![\p{L}\p{N}]|\p{L}['’\/\p{Pd}])(?:[a-z]{1,2}|[ivxl]{1,6})\s*\./iu.test(reading);
 }
 
 function gapSpec(doc, at, spec) {
@@ -316,8 +333,7 @@ export function initialDecorations(doc, flags, machineUnits, units, visible = ()
   }
   const occupied = numberInventory(machineUnits);
   const displaced = ({ word }) => {
-    const key = markerKey(word);
-    return disputed.has(key) || occupied.has(key) || printedMarker.test(key);
+    return tokens(markerKey(word)).some(({ word: key }) => disputed.has(key) || occupied.has(key) || numberKey.test(key));
   };
   // The same dropped number may be in an insertion, the previous paragraph's
   // last replacement, or this item's first replacement. Only the number chip
