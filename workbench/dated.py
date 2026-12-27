@@ -8,7 +8,9 @@ never edited. It is withdrawn; a different conclusion is another review that nam
 
 Nothing here is public, and nothing here turns the public date control on. The workbench does not read
 the catalogue, so a provision is named by what the workbench holds: the document, its approved text's
-hash, the provision's locator and the hash of its bytes. The version, anchor and publication day are
+hash, the provision's locator and the hash of its bytes, with the day the edition was published, which
+the reviewer states and the approver confirms (Q04.4: publication is recorded apart from legal effect).
+One edition has one publication day in everything approved. The catalogue's version and anchor are
 found from those when the approved items are staged (``operations.dated_reviews``), which refuses an
 item whose provision the catalogue does not hold with those bytes.
 """
@@ -49,6 +51,7 @@ COVERAGE_STATED = ("programme", "cutoff", "review_due", "evidence")
 # Stands in, while a review is checked here, for what only the catalogue knows of a provision.
 AT_STAGING = "(found when staged)"
 WORDS_SHOWN = 400
+DUE_SOON_DAYS = 30
 JSON_BODY = Body(...)
 
 
@@ -107,7 +110,7 @@ def _staged_pin(pin: dict | None) -> dict | None:
     return {
         "work": pin["work"], "language": pin["language"], "version": AT_STAGING,
         "content_hash": pin["content_hash"], "anchor": AT_STAGING, "locator": pin["locator"],
-        "span_hash": pin["span_hash"], "published": "1900-01-01",
+        "span_hash": pin["span_hash"], "published": pin["published"],
     }  # fmt: skip
 
 
@@ -264,6 +267,7 @@ def install(app: FastAPI, store, library, review, siblings=None) -> None:
         documents = {d["id"]: d for d in (siblings(work) if siblings else [])} | {act["id"]: act}
         statuses = store.publication_statuses()
         approvals = store.latest_approvals_for(list(documents))
+        days = {key: day for key, (day, _item) in edition_days().items()}
         out = []
         for doc_id, doc in sorted(documents.items()):
             status = statuses.get(doc_id) or {}
@@ -279,6 +283,8 @@ def install(app: FastAPI, store, library, review, siblings=None) -> None:
                     "usable": why is None,
                     "why": why,
                     "record_public": status.get("details") == "public",
+                    # The day already approved for the text that stands approved now: stated once.
+                    "published": days.get((doc_id, (approvals.get(doc_id) or [{}])[0].get("text_sha256"))),
                 }
             )
         return out
@@ -302,8 +308,16 @@ def install(app: FastAPI, store, library, review, siblings=None) -> None:
 
     def pin_of(stated, what: str) -> dict:
         """The provision a proposer named by document and locator, as the workbench holds it now."""
-        if not isinstance(stated, dict) or set(stated) - {"document", "locator"}:
-            raise HTTPException(422, f"{what}: name the document and the provision's locator")
+        if not isinstance(stated, dict) or set(stated) - {"document", "locator", "published"}:
+            raise HTTPException(
+                422, f"{what}: name the document, the provision's locator and the edition's publication day"
+            )
+        try:
+            published = date.fromisoformat(str(stated.get("published") or ""))
+        except ValueError:
+            raise HTTPException(422, f"{what}: give the day the edition was published") from None
+        if published > datetime.now(UTC).date():
+            raise HTTPException(422, f"{what}: the edition's publication day has not come")
         act = document(str(stated.get("document") or ""))
         text = standing(act)
         found = next((p for p in provisions(act, text) if p["locator"] == stated.get("locator")), None)
@@ -317,7 +331,44 @@ def install(app: FastAPI, store, library, review, siblings=None) -> None:
             "label": found["label"] or found["heading"] or found["locator"],
             "content_hash": text.text_sha256,
             "span_hash": found["span_hash"],
+            "published": published.isoformat(),
         }
+
+    def pins_of(held: dict) -> list[dict]:
+        out = [held[k] for k in (*PINS, "from_pin", "to_pin") if held.get(k)] + list(
+            held.get("requires") or ()
+        )
+        if held.get("absent_change"):
+            out.append(held["absent_change"]["amendment"])
+        return out
+
+    def edition_days() -> dict[tuple[str, str], tuple[str, str]]:
+        """The publication day approved for each edition (a document as one approved text), and the item
+        that says so: an edition has one day, whichever work's review names it."""
+        out = {}
+        for rows, key, noun in (
+            (store.dated_review_revisions(), "dated_review_id", "review"),
+            (store.component_mapping_revisions(), "mapping_id", "mapping"),
+        ):
+            for item, (head, *_) in histories(rows, key).items():
+                if head["status"] == "approved":
+                    for pin in pins_of(head[noun]):
+                        out.setdefault((pin["document"], pin["content_hash"]), (pin["published"], item))
+        return out
+
+    def one_day(held: dict, item: str | None = None) -> str | None:
+        """Why the item's editions' days disagree with each other or with what is approved, if they do."""
+        days = {k: v for k, v in edition_days().items() if v[1] != item}
+        for pin in pins_of(held):
+            said, by = days.setdefault(
+                (pin["document"], pin["content_hash"]), (pin["published"], "this proposal")
+            )
+            if said != pin["published"]:
+                return (
+                    f"{pin['document']} is recorded as published on {said} ({by}), not {pin['published']}: "
+                    "an edition has one publication day"
+                )
+        return None
 
     def save(saver, item, body, who, act_id, work, noun, held, status):
         try:
@@ -444,7 +495,7 @@ def install(app: FastAPI, store, library, review, siblings=None) -> None:
             joins = mapped and all(
                 mapped["mapping"][side][k] == held[pin][k]
                 for side, pin in (("from_pin", "previous"), ("to_pin", "selected"))
-                for k in ("document", "locator", "content_hash", "span_hash")
+                for k in ("document", "locator", "content_hash", "span_hash", "published")
             )
             if not joins:
                 raise HTTPException(
@@ -462,6 +513,8 @@ def install(app: FastAPI, store, library, review, siblings=None) -> None:
             answers = reach(held)
         except ValidationError as error:
             raise HTTPException(422, problems(error)) from error
+        if differs := one_day(held):
+            raise HTTPException(422, differs)
         if bool(body.get("preview")):
             return {
                 "preview": True,
@@ -489,8 +542,14 @@ def install(app: FastAPI, store, library, review, siblings=None) -> None:
             raise HTTPException(
                 422, "A mapping runs from an earlier edition to a later one: these are one text"
             )
+        if pins["from_pin"]["published"] >= pins["to_pin"]["published"]:
+            raise HTTPException(
+                422, "A mapping runs from an earlier edition to a later one: check the two publication days"
+            )
         held = {"component": component, "language": pins["to_pin"]["language"], **pins,
                 "proposed_by": who["email"], "proposed_at": datetime.now(UTC).isoformat()}  # fmt: skip
+        if differs := one_day(held):
+            raise HTTPException(422, differs)
         mapping_id = f"cmp_{uuid.uuid4()}"
         revision = save(store.save_component_mapping, mapping_id, body | {"expected_revision": 0}, who,
                         act_id, work, "mapping", held, "proposed")  # fmt: skip
@@ -561,18 +620,15 @@ def install(app: FastAPI, store, library, review, siblings=None) -> None:
             names = store.names({who["email"], held["proposed_by"]})
             # What it rests on is read again: an edition changed or taken down since it was proposed is
             # not approved on (Q04.3: "confirms with an expected revision").
-            pins = [held[k] for k in (*PINS, "from_pin", "to_pin") if held.get(k)] + list(
-                held.get("requires") or ()
-            )
-            if held.get("absent_change"):
-                pins.append(held["absent_change"]["amendment"])
-            for pin in pins:
-                fresh = pin_of({"document": pin["document"], "locator": pin["locator"]}, pin["label"])
+            for pin in pins_of(held):
+                fresh = pin_of({k: pin[k] for k in ("document", "locator", "published")}, pin["label"])
                 if (fresh["content_hash"], fresh["span_hash"]) != (pin["content_hash"], pin["span_hash"]):
                     raise HTTPException(
                         409,
                         f"{pin['label']} of {pin['document']} has changed since this was proposed: propose it again",
                     )
+            if differs := one_day(held, item):
+                raise HTTPException(409, differs)
             try:
                 if kind == "reviews":
                     check_review(item, held, names)
@@ -603,6 +659,31 @@ def install(app: FastAPI, store, library, review, siblings=None) -> None:
     @app.post("/api/documents/{act_id}/dated/coverage")
     def decide_coverage(request: Request, act_id: str, body: dict = JSON_BODY):
         return decide(request, act_id, body, "coverage")
+
+    @app.get("/api/dated/due")
+    def due(request: Request):
+        """The approved reviews and coverage statements overdue or due within 30 days, most overdue
+        first: once overdue each answers nothing, so each is work for the queue (Q04-T4)."""
+        auth.current(request, store)
+        today = datetime.now(UTC).date()
+        items = []
+        for rows, key, noun in (
+            (store.dated_review_revisions(), "dated_review_id", "review"),
+            (store.coverage_revisions(), "coverage_id", "coverage"),
+        ):
+            for head, *_ in histories(rows, key).values():
+                day = date.fromisoformat(head[noun]["review_due"])
+                if head["status"] == "approved" and day <= today + timedelta(days=DUE_SOON_DAYS):
+                    items.append(
+                        {
+                            "document": head["act_id"],
+                            "work": head["work"],
+                            "what": head[noun].get("component") or "Coverage of changes",
+                            "review_due": day.isoformat(),
+                            "overdue": day < today,
+                        }
+                    )
+        return {"items": sorted(items, key=lambda i: (i["review_due"], i["work"], i["what"]))}
 
     @app.get("/api/dated/export")
     def export(request: Request):

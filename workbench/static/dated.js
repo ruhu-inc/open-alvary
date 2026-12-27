@@ -5,7 +5,7 @@
 // role, approves or rejects; an approved item is withdrawn, never edited. Nothing here is public, and
 // nothing here turns the public date control on.
 // Uses app.js's helpers (el, api, main, toast, setCrumbs, pill, message, ago, operatorName, viewData,
-// field, choice, labelOf, historyList, sourcePanel). No inline handlers or styles (strict CSP).
+// choice, labelOf, historyList, sourcePanel, plural). No inline handlers or styles (strict CSP).
 
 const DATED_STATE = {
   proposed: ["warn", "Waiting for an approver"], approved: ["ok", "Approved"],
@@ -25,6 +25,16 @@ const datedDay = (iso) => new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-GB
 const datedToday = () => new Date().toISOString().slice(0, 10);
 const datedDate = (value, more = {}) => el("input", { type: "date", value: value || "", ...more });
 const datedText = (more = {}) => el("input", { type: "text", autocomplete: "off", ...more });
+// A labelled control: the label names it and nothing else does (a label that wraps a list also reads out
+// the list's chosen line), and the hint is its description.
+let datedFields = 0;
+function datedField(label, control, hint) {
+  const id = control.id || `dated-field-${++datedFields}`;
+  control.id = id;
+  const note = hint ? el("span", { class: "muted small", id: `${id}-hint`, text: hint }) : null;
+  if (note) control.setAttribute("aria-describedby", note.id);
+  return el("div", { class: "editor-field" }, el("label", { class: "editor-label", for: id, text: label }), control, note);
+}
 const datedGroup = (title, ...children) => el("fieldset", { class: "dated-group" }, el("legend", { text: title }), ...children);
 
 // An edition by its title, with its ID where another edition of the work has the same title.
@@ -39,7 +49,8 @@ function datedReach(rows) {
 }
 
 // Chooses one provision of one approved, public edition. The reviewer never types an ID or a hash: the
-// server reads the edition as it stands and names the provision by its own bytes.
+// server reads the edition as it stands and names the provision by its own bytes. The day the edition
+// was published is stated once: after an approval it is filled in and cannot be changed here.
 function datedPicker(editions, { label, other = false, hint = "" } = {}) {
   const edition = el("select", {},
     el("option", { value: "", text: editions.length ? "Choose an edition" : "No edition of this work is listed" }),
@@ -48,6 +59,16 @@ function datedPicker(editions, { label, other = false, hint = "" } = {}) {
   const provision = el("select", { disabled: true }, el("option", { value: "", text: "Choose the edition first" }));
   const words = el("blockquote", { class: "muted dated-words", hidden: true });
   const problem = el("p", { class: "warn", role: "alert", hidden: true });
+  const day = datedDate("", { max: datedToday() });
+  const dayField = datedField(`${label}: the edition was published on`, day, " ");
+  const dayHint = dayField.querySelector(".small");
+  const known = (doc) => (editions.find((e) => e.document === doc) || {}).published || "";
+  const setDay = (doc) => {
+    day.value = known(doc);
+    day.readOnly = Boolean(day.value);
+    dayHint.textContent = day.value ? "Already approved for this edition." : "As the edition prints it or its source records it. An approver confirms it.";
+  };
+  setDay("");
   let offered = [], held = "", asked = 0;
   const show = () => {
     const one = offered.find((p) => p.locator === provision.value);
@@ -57,6 +78,7 @@ function datedPicker(editions, { label, other = false, hint = "" } = {}) {
   const load = async (doc) => {
     const turn = ++asked;
     held = ""; offered = []; problem.hidden = true; words.hidden = true;
+    setDay(doc);
     provision.disabled = true;
     provision.replaceChildren(el("option", { value: "", text: doc ? "Loading its provisions…" : "Choose the edition first" }));
     if (!doc) return;
@@ -76,14 +98,17 @@ function datedPicker(editions, { label, other = false, hint = "" } = {}) {
   if (otherId) otherId.addEventListener("change", () => { edition.value = ""; load(otherId.value.trim()); });
   provision.addEventListener("change", show);
   const node = el("div", { class: "dated-picker" },
-    field(`${label}: the edition`, edition, hint),
-    otherId ? field("Or a document of another work", otherId, "For a provision of another law, such as the amending Act.") : null,
-    field(`${label}: the provision`, provision), words, problem);
+    datedField(`${label}: the edition`, edition, hint),
+    otherId ? datedField("Or a document of another work", otherId, "For a provision of another law, such as the amending Act.") : null,
+    datedField(`${label}: the provision`, provision), words, dayField, problem);
+  const chosen = () => Boolean((otherId && otherId.value.trim()) || edition.value);
   return {
     node,
-    value: () => (held && provision.value ? { document: held, locator: provision.value } : null),
+    value: () => (held && provision.value && day.value ? { document: held, locator: provision.value, published: day.value } : null),
+    // What is still to give, where the picker was started but not finished ("" when empty or complete).
+    missing: () => (!chosen() ? "" : !held ? "choose an edition that can be used" : !provision.value ? "choose the provision" : !day.value ? "give the day the edition was published" : ""),
     picked: () => offered.find((p) => p.locator === provision.value) || null,
-    focus: () => (held ? provision : edition).focus(),
+    focus: () => (!held ? edition : !provision.value ? provision : day).focus(),
     onPick: (fn) => provision.addEventListener("change", fn),
   };
 }
@@ -108,21 +133,39 @@ function datedActions(item, { path, key, noun, canApprove, mine, redraw }) {
   };
   const out = [];
   if (item.status === "proposed" && canApprove && !mine) out.push(
-    field("Your role and qualification", role, "Recorded with the approval, for example: Editor, legislation; called to the bar of the jurisdiction."),
+    datedField("Your role and qualification", role, "Recorded with the approval, for example: Editor, legislation; called to the bar of the jurisdiction."),
     el("p", { class: "editor-actions" },
       el("button", { class: "primary", text: `Approve this ${noun}`, on: { click: (e) => send("approved", "Approved and recorded in your name", e.currentTarget) } })),
     el("details", { class: "finding-more" }, el("summary", { text: `Reject this ${noun}` }),
-      field("Why", why, "Kept in the record. A rejected proposal is never used."),
+      datedField("Why", why, "Kept in the record. A rejected proposal is never used."),
       el("p", { class: "editor-actions" }, el("button", { class: "danger", text: "Reject", on: { click: (e) => send("rejected", "Rejected", e.currentTarget) } }))));
   if (item.status === "proposed" && mine) out.push(el("p", { class: "muted", text: `You proposed this ${noun}. Another account approves or rejects it.` }));
   if (item.status === "proposed" && !mine && !canApprove) out.push(el("p", { class: "muted", text: "Approving needs the approver role." }));
   if (item.status === "approved" && canApprove) out.push(
     el("details", { class: "finding-more" }, el("summary", { text: `Withdraw this ${noun}` }),
       el("p", { class: "muted", text: `An approved ${noun} is never edited. Withdraw it; a different conclusion is a new proposal.` }),
-      field("Why", why),
+      datedField("Why", why),
       el("p", { class: "editor-actions" }, el("button", { class: "danger small", text: "Withdraw", on: { click: (e) => send("withdrawn", "Withdrawn", e.currentTarget) } }))));
   out.push(problem, historyList(item));
   return out;
+}
+
+// On the work queue: the approved dated reviews and coverage statements whose review day has passed or
+// comes within 30 days. Each answers nothing once overdue, so it is work to do. Empty when there is none.
+function datedDueNotice() {
+  const box = el("div", { class: "dated-due" });
+  api("/api/dated/due").then((result) => {
+    if (!result.ok || !result.data.items.length) return;
+    const items = result.data.items, late = items.filter((i) => i.overdue).length;
+    box.append(el("div", { class: "card" },
+      el("h3", { text: "Wording by date: reviews due" }),
+      el("p", { class: "muted", text: `${late ? `${plural(late, "is", "are")} overdue and ${late === 1 ? "answers" : "answer"} nothing until reviewed again. ` : ""}Propose a new review or statement to replace each one.` }),
+      el("ul", {}, items.map((i) => el("li", {},
+        i.overdue ? pill("high", "Overdue") : pill("warn", "Due soon"), " ",
+        el("a", { href: `#/doc/${encodeURIComponent(i.document)}/dated`, text: `${i.what} — ${i.work}` }),
+        ` · review due ${datedDay(i.review_due)}`)))));
+  }).catch(() => {});
+  return box;
 }
 
 async function datedView(actId) {
@@ -144,7 +187,7 @@ async function datedView(actId) {
   const head = (item, extra) => el("div", { class: "editor-head" }, pill(...DATED_STATE[item.status]), ...(extra || []),
     el("span", { class: "muted", text: `revision ${item.revision} by ${operatorName(item.author)}, ${ago(item.at)}${item.comment ? ` — ${item.comment}` : ""}` }));
   const people = (held) => `Proposed by ${operatorName(held.proposed_by)}${held.approval ? `. Approved by ${operatorName(held.approval.approved_by)} (${held.approval.approver_role})` : ""}.`;
-  const pinText = (pin) => `${pin.label} of ${pin.document}`;
+  const pinText = (pin) => `${pin.label} of ${pin.document} (published ${datedDay(pin.published)})`;
   const approvedMappings = data.mappings.filter((m) => m.status === "approved");
 
   const reviewCard = (item) => {
@@ -197,7 +240,7 @@ async function datedView(actId) {
     selected.onPick(() => { const p = selected.picked(); if (p && !component.value) component.value = p.label || p.heading || ""; });
     const kind = choice(DATED_KINDS, "consolidation"), result = choice(DATED_RESULTS, "reviewed"), authority = choice(DATED_AUTHORITY, "authoritative");
     const starts = datedDate("", { required: true }), endState = choice(DATED_ENDS, "open"), ends = datedDate("");
-    const endsField = field("It ended on", ends, "The first day it no longer applied.");
+    const endsField = datedField("It ended on", ends, "The first day it no longer applied.");
     endsField.hidden = true;
     endState.addEventListener("change", () => { endsField.hidden = endState.value !== "known"; if (endsField.hidden) ends.value = ""; });
     const through = datedDate(datedToday(), { required: true }), due = datedDate("", { required: true });
@@ -217,7 +260,9 @@ async function datedView(actId) {
     const fail = (text, focus) => { problem.textContent = text; problem.hidden = false; if (focus) focus.focus(); };
     const stated = () => {
       const pin = selected.value();
-      if (!pin) return fail("Rests on: choose the edition and the provision.", selected) || null;
+      if (!pin) return fail(`Rests on: ${selected.missing() || "choose the edition and the provision"}.`, selected) || null;
+      for (const [name, picker] of [["Fallback", fallback], ["Translation", translation], ["Also rests on", requires], ["Change not included", amendment]])
+        if (picker.missing()) return fail(`${name}: ${picker.missing()}.`, picker) || null;
       if (endState.value === "known" && !ends.value) return fail("It ended on: give the day, or choose another ending.", ends) || null;
       if (Boolean(amendment.value()) !== Boolean(effective.value)) return fail("Change not included: give both the amending provision and the day it took effect.", effective) || null;
       const joined = approvedMappings.find((m) => m.mapping_id === mapping.value);
@@ -227,7 +272,7 @@ async function datedView(actId) {
         authority: authority.value, programme: programme.value.trim(), kind: kind.value, result: result.value,
         reviewer_role: role.value.trim(), selected: pin, supersedes: supersedes.value || null,
         mapping: joined ? joined.mapping_id : null,
-        previous: joined ? { document: joined.mapping.from_pin.document, locator: joined.mapping.from_pin.locator } : null,
+        previous: joined ? { document: joined.mapping.from_pin.document, locator: joined.mapping.from_pin.locator, published: joined.mapping.from_pin.published } : null,
         fallback: fallback.value(), translation: translation.value(), requires: requires.value() ? [requires.value()] : [],
         absent_change: amendment.value() ? { amendment: amendment.value(), effective: effective.value } : null,
       };
@@ -250,23 +295,23 @@ async function datedView(actId) {
       el("h3", { text: "Propose a dated review" }),
       el("p", { class: "muted", text: "Say which edition's words answer for a provision, for which days, and how far you checked. A reader is told nothing for a day no approved review reaches." }),
       datedGroup("The provision", selected.node,
-        field("Name of the provision", component, "As it is cited across editions, such as section 12. Reviews of one provision share this name."),
-        field("How it is cited", reference, "The full citation a reader would see.")),
+        datedField("Name of the provision", component, "As it is cited across editions, such as section 12. Reviews of one provision share this name."),
+        datedField("How it is cited", reference, "The full citation a reader would see.")),
       datedGroup("The days it answers for",
-        field("In effect from", starts, "The first day these words applied."),
-        field("Its end", endState), endsField,
-        field("Reviewed through", through, "The last day you checked. Nothing is answered for a later day."),
-        field("Next review due", due, "After this day the review answers nothing until it is reviewed again.")),
+        datedField("In effect from", starts, "The first day these words applied."),
+        datedField("Its end", endState), endsField,
+        datedField("Reviewed through", through, "The last day you checked. Nothing is answered for a later day."),
+        datedField("Next review due", due, "After this day the review answers nothing until it is reviewed again.")),
       datedGroup("What the review found",
-        field("Finding", result), field("Kind of text", kind), field("Standing of the text", authority)),
+        datedField("Finding", result), datedField("Kind of text", kind), datedField("Standing of the text", authority)),
       datedGroup("The review",
-        field("Programme", programme, "The review programme this belongs to."),
-        field("Your role", role, "Recorded with the proposal, for example: Reviewer, legislation.")),
+        datedField("Programme", programme, "The review programme this belongs to."),
+        datedField("Your role", role, "Recorded with the proposal, for example: Reviewer, legislation.")),
       el("details", { class: "finding-more" }, el("summary", { text: "More: replacing a review, joining an earlier edition, supporting provisions" }),
-        field("Replaces this approved review", supersedes, "The replaced review stops answering when this one is approved and staged."),
-        field("Joined to the earlier edition by this mapping", mapping, "An approved mapping that ends at the provision chosen above."),
+        datedField("Replaces this approved review", supersedes, "The replaced review stops answering when this one is approved and staged."),
+        datedField("Joined to the earlier edition by this mapping", mapping, "An approved mapping that ends at the provision chosen above."),
         fallback.node, translation.node, requires.node, amendment.node,
-        field("That change took effect on", effective)),
+        datedField("That change took effect on", effective)),
       problem, outcome);
     const check = el("button", { type: "button", text: "Check what a reader would be told", on: { click: (e) => send(true, e.currentTarget) } });
     const propose = el("button", { class: "primary", type: "submit", text: "Propose this review" });
@@ -284,8 +329,8 @@ async function datedView(actId) {
       event.preventDefault();
       problem.hidden = true;
       const fail = (text, picker) => { problem.textContent = text; problem.hidden = false; if (picker) picker.focus(); };
-      if (!from.value()) return fail("Earlier edition: choose the edition and the provision.", from);
-      if (!to.value()) return fail("Later edition: choose the edition and the provision.", to);
+      if (!from.value()) return fail(`Earlier edition: ${from.missing() || "choose the edition and the provision"}.`, from);
+      if (!to.value()) return fail(`Later edition: ${to.missing() || "choose the edition and the provision"}.`, to);
       submit.disabled = true;
       const sent = await api(`${base}/mappings/proposals`, { method: "POST", body: { mapping: { component: component.value.trim(), from_pin: from.value(), to_pin: to.value() } } });
       submit.disabled = false;
@@ -295,7 +340,7 @@ async function datedView(actId) {
     } } },
       el("h3", { text: "Propose a mapping" }),
       el("p", { class: "muted", text: "Says that a provision of an earlier edition is the same provision in a later one, even where its number changed. A review joins two editions only through an approved mapping." }),
-      from.node, to.node, field("Name of the provision", component, "The name its reviews use."),
+      from.node, to.node, datedField("Name of the provision", component, "The name its reviews use."),
       problem, el("p", { class: "editor-actions" }, submit));
   };
 
@@ -324,10 +369,10 @@ async function datedView(actId) {
       el("h3", { text: "Propose a coverage statement" }),
       el("p", { class: "muted", text: "Says the changes later laws made to this work were all looked for, up to a day. It tells readers nothing more than that, and nothing at all once a change is added or its review day passes." }),
       el("p", { text: n === 0 ? "No reviewed change is held for this work: the statement will say none was found." : `The statement will be bound to the ${plural(n, "reviewed change", "reviewed changes")} now held for this work.` }),
-      field("Changes checked up to", cutoff), field("Next review due", due),
-      field("It rests on", evidence, "The public record the check rests on, such as the official index of amendments."),
-      field("Or a document of another work", other),
-      field("Programme", programme),
+      datedField("Changes checked up to", cutoff), datedField("Next review due", due),
+      datedField("It rests on", evidence, "The public record the check rests on, such as the official index of amendments."),
+      datedField("Or a document of another work", other),
+      datedField("Programme", programme),
       problem, el("p", { class: "editor-actions" }, submit));
   };
 

@@ -3179,6 +3179,8 @@ async function queueView() {
   kind.addEventListener("input", () => { offset = 0; load(); });
   main(
     app.me.roles.includes("reviewer") && claimsOn() ? claimNextPanel() : null,
+    // From dated.js. The queue still loads if that script did not.
+    typeof datedDueNotice === "function" ? datedDueNotice() : null,
     el("div", { class: "card" },
       el("div", { class: "doc-tools" }, el("h3", { text: "Work queue" }), kind),
       notice,

@@ -78,13 +78,20 @@ def first_provision(browser, doc):
     return answer.json()["provisions"][0]["locator"]
 
 
+DAYS = {ACT: "2024-02-01", LATER: "2025-03-01"}
+
+
+def pin(browser, doc, **values):
+    return {"document": doc, "locator": first_provision(browser, doc), "published": DAYS[doc], **values}
+
+
 def stated(browser, doc=LATER, **values):
     return {
         "component": "section 1", "reference": "Made-up Accounts Act, s. 1", "starts_on": "2025-03-01",
         "end_state": "open", "reviewed_through": "2026-06-30", "authority": "authoritative",
         "programme": "made-up-acts-2026", "review_due": "2099-12-31", "kind": "consolidation",
         "result": "reviewed", "reviewer_role": "Reviewer, legislation",
-        "selected": {"document": doc, "locator": first_provision(browser, doc)}, **values,
+        "selected": pin(browser, doc), **values,
     }  # fmt: skip
 
 
@@ -116,8 +123,16 @@ def test_a_review_rests_only_on_an_approved_public_edition_named_by_what_the_wor
     one = offered["provisions"][0]
     assert "section 199" in one["words"] and len(one["span_hash"]) == 64
     for values, why in (
-        ({"selected": {"document": ACT, "locator": "no_such"}}, "no provision no_such"),
-        ({"selected": {"document": ACT, "locator": one["locator"], "version": "v"}}, "name the document"),
+        (
+            {"selected": {"document": ACT, "locator": "no_such", "published": DAYS[ACT]}},
+            "no provision no_such",
+        ),
+        ({"selected": pin(reviewer, ACT, version="v")}, "name the document"),
+        (
+            {"selected": {"document": ACT, "locator": one["locator"]}},
+            "give the day the edition was published",
+        ),
+        ({"selected": pin(reviewer, ACT, published="2999-01-01")}, "has not come"),
         ({"result": "settled"}, "result"),
         ({"reviewed_through": "2024-01-01"}, "on or after the start"),
         ({"ends_on": "2025-06-01"}, "only when, the end is known"),
@@ -137,9 +152,10 @@ def test_a_review_rests_only_on_an_approved_public_edition_named_by_what_the_wor
     made = propose(reviewer, doc=ACT)
     assert made.status_code == 200 and made.json()["revision"] == 1
     [held] = reviewer.get(URL).json()["reviews"]
-    pin = held["review"]["selected"]
-    assert held["status"] == "proposed" and pin["content_hash"] == offered["content_hash"]
-    assert pin["span_hash"] == one["span_hash"] and set(pin) >= {"document", "work", "language", "locator"}
+    kept = held["review"]["selected"]
+    assert held["status"] == "proposed" and kept["content_hash"] == offered["content_hash"]
+    assert kept["span_hash"] == one["span_hash"] and kept["published"] == DAYS[ACT]
+    assert set(kept) >= {"document", "work", "language", "locator"}
     # Its reach: no answer the day before, the edition's words from its first day to the day reviewed to.
     assert [r["day"] for r in held["reach"]] == ["2025-02-28", "2025-03-01", "2026-06-30", "2026-07-01"]
     assert "before it starts" in held["reach"][0]["answer"] and "only up to" in held["reach"][3]["answer"]
@@ -209,10 +225,12 @@ def test_a_mapping_joins_one_provision_across_two_editions_and_a_review_names_it
     world, tmp_path, monkeypatch
 ):
     reviewer, approver = two_editions(world, tmp_path, monkeypatch)
-    old, new = ({"document": d, "locator": first_provision(reviewer, d)} for d in (ACT, LATER))
+    old, new = (pin(reviewer, d) for d in (ACT, LATER))
     url = f"{URL}/mappings/proposals"
     same = reviewer.post(url, json={"mapping": {"component": "section 1", "from_pin": old, "to_pin": old}})
     assert same.status_code == 422 and "one text" in same.json()["message"]
+    back = reviewer.post(url, json={"mapping": {"component": "section 1", "from_pin": new, "to_pin": old}})
+    assert back.status_code == 422 and "earlier edition to a later one" in back.json()["message"]
     made = reviewer.post(url, json={"mapping": {"component": "section 1", "from_pin": old, "to_pin": new}})
     assert made.status_code == 200, made.text
     mapping_id = made.json()["mapping_id"]
@@ -306,3 +324,59 @@ def test_the_dated_script_shares_no_top_level_name_with_the_scripts_loaded_besid
     for other in loaded:
         if other != "dated.js":
             assert not mine & set(declared.findall((static / other).read_text())), other
+
+
+def test_an_edition_has_one_publication_day_in_everything_approved(world, tmp_path, monkeypatch):
+    reviewer, approver = two_editions(world, tmp_path, monkeypatch)
+    first = propose(reviewer).json()["dated_review_id"]
+    other = propose(reviewer, starts_on="2020-01-01", ends_on="2021-01-01", end_state="known",
+                    selected=pin(reviewer, LATER, published="2025-04-01"))  # fmt: skip
+    assert other.status_code == 200  # nothing is approved yet: either day may be the right one
+    assert decide(approver, "reviews", "dated_review_id", first, "approved", 1, approver_role=ROLE).is_success
+    refused = decide(approver, "reviews", "dated_review_id", other.json()["dated_review_id"], "approved", 1,
+                     approver_role=ROLE)  # fmt: skip
+    assert refused.status_code == 409 and "one publication day" in refused.json()["message"]
+    again = propose(reviewer, starts_on="2020-01-01", ends_on="2021-01-01", end_state="known",
+                    selected=pin(reviewer, LATER, published="2025-04-01"))  # fmt: skip
+    assert again.status_code == 422 and f"published on {DAYS[LATER]} ({first})" in again.json()["message"]
+    listed = {e["document"]: e for e in reviewer.get(URL).json()["editions"]}
+    assert listed[LATER]["published"] == DAYS[LATER] and listed[ACT]["published"] is None
+
+
+def test_the_queue_is_told_of_approved_reviews_and_statements_overdue_or_due_soon(
+    world, tmp_path, monkeypatch
+):
+    from datetime import date, timedelta
+
+    reviewer, approver = two_editions(world, tmp_path, monkeypatch)
+    today = date.today()
+    soon, far = ((today + timedelta(days=n)).isoformat() for n in (10, 400))
+    ids = [propose(reviewer, review_due=day, component=name, starts_on=start, ends_on=end, end_state="known")
+           .json()["dated_review_id"]
+           for day, name, start, end in ((soon, "section 1", "2025-03-01", "2025-06-01"),
+                                         (far, "section 2", "2025-03-01", "2025-06-01"))]  # fmt: skip
+    assert reviewer.get("/api/dated/due").json() == {"items": []}  # proposed only: nothing is in use
+    for review_id in ids:
+        assert decide(
+            approver, "reviews", "dated_review_id", review_id, "approved", 1, approver_role=ROLE
+        ).is_success
+    [due] = reviewer.get("/api/dated/due").json()["items"]
+    assert (due["what"], due["review_due"], due["overdue"], due["document"]) == (
+        "section 1",
+        soon,
+        False,
+        ACT,
+    )
+    # Its day passes: it is overdue, and the page says it answers nothing.
+    store, _ = world
+    from sqlalchemy import update
+
+    from workbench.store import dated_review_revision as table
+
+    with store.engine.begin() as db:
+        row = db.execute(table.select().where(table.c.dated_review_id == ids[0], table.c.revision == 2)).one()
+        db.execute(update(table).where(table.c.id == row.id).values(
+            review=row.review | {"review_due": (today - timedelta(days=1)).isoformat()}))  # fmt: skip
+    assert reviewer.get("/api/dated/due").json()["items"][0]["overdue"] is True
+    [held] = [r for r in reviewer.get(URL).json()["reviews"] if r["dated_review_id"] == ids[0]]
+    assert held["overdue"] and "Overdue" in held["reach"][-1]["answer"]
