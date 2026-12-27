@@ -595,25 +595,6 @@ table.publishing th, table.publishing td { text-align: left; padding: .35rem .5r
 .reported-banner { border-left: 4px solid var(--medium); }
 .reader-reports td { vertical-align: top; }
 
-/* Structure review keeps page evidence and the keyboard selection together. */
-.structure-source-pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1rem; }
-.structure-source-pair > div { min-width:0; overflow-wrap:anywhere; }
-.structure-source-pair h5 { font-size:1rem; margin:.7rem 0; }
-.structure-source-pair textarea { min-height:16rem; resize:vertical; }
-.structure-original { max-height:55vh; overflow:auto; background:var(--panel); }
-.structure-original img { max-width:none; }
-.structure-zoom { display:flex; gap:.45rem; flex-wrap:wrap; align-items:center; margin:.5rem 0; }
-.structure-source-pair :focus-visible { outline:2px solid currentColor; outline-offset:2px; }
-@media(max-width: 850px) {
-  .structure-source-pair { grid-template-columns:minmax(0,1fr); }
-  .structure-original { max-height:35vh; }
-}
-
-.structure-markers, .structure-followups { overflow-wrap:anywhere; margin:1rem 0; }
-.structure-markers select, .structure-followups textarea { width:100%; max-width:100%; }
-.structure-markers button, .structure-followups button { margin:.5rem .5rem .5rem 0; }
-.structure-followups input { width:6rem; }
-
 /* The series register and a record's publications (series.js). */
 .series-rows { display: grid; gap: .4rem; margin-bottom: .4rem; }
 .series-row { display: flex; gap: .4rem; flex-wrap: wrap; align-items: center; }
@@ -665,10 +646,7 @@ a.link-button.primary:hover { filter: brightness(1.12); }
 a.link-button.small { padding: .1rem .45rem; font-size: 13px; }
 a.link-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
-/* Section boundaries and contents (structure.js). */
 .structure-words { white-space: pre-wrap; overflow-wrap: anywhere; }
-.structure-fit { max-width: 100%; }
-.structure-fill { width: 100%; max-width: 100%; }
 
 /* The structure review screen (structure-review.js): three panels, one selection. */
 .sr { display: flex; flex-direction: column; gap: .6rem; }
@@ -732,6 +710,11 @@ a.link-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 
 .sr-slot { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .3rem; margin-right: .6rem; }
 .sr-more, .sr-keys { margin: 0; }
 .sr-more > summary, .sr-keys > summary { cursor: pointer; font-weight: 600; }
+.sr-prepare { display: grid; gap: .4rem; max-width: 46rem; }
+.sr-prepare textarea { width: 100%; }
+.sr-prepare .hint, .sr-prepare .field-error { margin: 0; }
+.sr-tasks { margin: .4rem 0 1rem; padding-left: 1.2rem; }
+.sr-tasks li { margin: .4rem 0; overflow-wrap: anywhere; }
 .sr-draft { border: 1px solid var(--medium); background: var(--warn-bg); border-radius: 6px; padding: .5rem .7rem; display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 .sr-draft p { margin: 0; flex: 1 1 20rem; }
 @media (max-width: 900px) {

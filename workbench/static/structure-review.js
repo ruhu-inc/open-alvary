@@ -1,8 +1,8 @@
 "use strict";
 
 // The structure review screen (M4, Area 03, E1): the original page, the reviewed words and the structure
-// side by side, worked one issue at a time. It is a second client of the three routes the card in
-// structure.js uses (read, preview, save); the rules are the server's (workbench/structure_edits.py,
+// side by side, worked one issue at a time, and the pages sent back to preparation. It is the only
+// client of the structure routes (read, preview, reading, save); the rules are the server's (workbench/structure_edits.py,
 // structure_followups.py, structure_issues.py). Not one word of the law is typed here.
 // Uses app.js's helpers. No inline handlers or style attributes (strict CSP).
 
@@ -448,6 +448,19 @@ async function structureView(actId, focusIssue = false) {
   level.addEventListener("change", () => drawIssue(false));
   // A recorded decision about one marker: why it stays, a referral, or the close of one. Saved at once,
   // apart from any boundary correction, as the server requires.
+  // Answers with what stopped it, or nothing once it is recorded and the screen has caught up.
+  async function recordTask(followup, why) {
+    const body = { base: r.data.base, reason: why, followup };
+    const first = await api(path + "/structure/preview", { method: "POST", body });
+    if (!first.ok) return message(first);
+    let second = null;
+    try { second = await api(path + "/structure", { method: "POST", body: { ...body, command: first.data.command, comparison: first.data.comparison } }); } catch { second = null; }
+    if (second && !second.ok) return message(second);
+    if (!second?.data?.followup_revision) { await refresh(); return "Not confirmed. Check the tasks listed below before sending it again."; }
+    toast("Recorded. " + plural(second.data.open_tasks, "task", "tasks") + " open.");
+    await refresh();
+    return "";
+  }
   function taskForm(issue, kind, label, action) {
     const reason = el("textarea", { id: "sr-task-reason", rows: 2, maxlength: 1000, "aria-describedby": "sr-task-error" });
     const error = el("p", { id: "sr-task-error", class: "field-error", role: "alert" });
@@ -455,14 +468,8 @@ async function structureView(actId, focusIssue = false) {
       if (!reason.value.trim()) { error.textContent = "Write the reason first."; reason.focus(); return; }
       const followup = kind === "resolve" ? { kind, revision: issue.task } : { kind, index: issue.marker };
       await withBusy(async () => {
-        const body = { base: r.data.base, reason: reason.value, followup };
-        const first = await api(path + "/structure/preview", { method: "POST", body });
-        if (!first.ok) { error.textContent = message(first); return; }
-        const second = await api(path + "/structure", { method: "POST", body: { ...body, command: first.data.command, comparison: first.data.comparison } });
-        if (!second.ok || !second.data?.followup_revision) { error.textContent = second.ok ? "Not confirmed. Record it again." : message(second); return; }
-        toast("Recorded. " + second.data.open_tasks + " referral" + (second.data.open_tasks === 1 ? "" : "s") + " open.");
-        await refresh();
-        issueTitle.focus();
+        error.textContent = await recordTask(followup, reason.value);
+        if (!error.textContent) issueTitle.focus();
       }, (text) => { error.textContent = text; });
     }, { class: "primary" });
     issueForm.replaceChildren(el("div", { class: "sr-task" }, el("label", { for: "sr-task-reason", text: label }), reason, error,
@@ -528,7 +535,8 @@ async function structureView(actId, focusIssue = false) {
     if (ticket !== generation) return null;
     if (!answer.ok) {
       const refused = answer.status === 422;
-      lookError = refused ? message(answer).replace(/^Change \d+\.\s*/, "")
+      const why = message(answer).replace(/^Change \d+\.\s*/, "");
+      lookError = refused ? (changed() ? why : "The saved correction no longer fits the text. " + why)
         : message(answer) + (answer.status === 409 ? " Your correction is kept. Reload this screen to try it on the text as it now stands." : "");
       shown = current.nodes; issues = r.data.issues;
       redraw();
@@ -555,8 +563,8 @@ async function structureView(actId, focusIssue = false) {
       const why = lookError;
       operations = past.pop(); future = held;
       await lookNow();
-      lookError = "That correction cannot be made. " + why;
-      drawOutcome();
+      // Where the saved correction itself no longer fits, that is what stops every other one: it is said.
+      if (!lookError) { lookError = "That correction cannot be made. " + why; drawOutcome(); }
     }
     remember();
   }
@@ -612,7 +620,8 @@ async function structureView(actId, focusIssue = false) {
     }
     r = next;
     remember();
-    if (changed()) await lookNow(); else { issues = r.data.issues; redraw(); }
+    if (changed() || r.data.stale) await lookNow(); else { issues = r.data.issues; redraw(); }
+    drawTasks();
   }
   const readerPreview = el("a", { class: "link-button", target: "_blank", rel: "noopener", text: "Open reader preview ↗",
     title: "The text as the public site would show it, with the correction in hand." });
@@ -706,6 +715,68 @@ async function structureView(actId, focusIssue = false) {
       el("p", {}, button("Go back to the machine's structure", () => change([]), { disabled: !operations.length })));
   }
 
+  // ── Pages for preparation, and every task recorded ──────────────────────────────────────────────
+  // Pages that hold two languages, or two instruments, cannot be put right by moving a boundary: they go
+  // back to preparation, and the text cannot be approved again until someone else has checked them.
+  const PREPARE = { mixed_language: "More than one language", mixed_instrument: "More than one instrument" };
+  const TASK = { ...PREPARE, check_marker: "Printed marker referred", keep_marker: "Marker kept inside", resolve: "Closed" };
+  const prepareTitle = el("summary");
+  const prepareBody = el("div");
+  const prepare = el("details", { class: "sr-more card" }, prepareTitle, prepareBody);
+  const taskPages = (t) => (t.pages[0] === t.pages[1] ? "page " + t.pages[0] : "pages " + t.pages[0] + " to " + t.pages[1]);
+  function drawTasks() {
+    const all = r.data.followups, open = all.filter((t) => t.open);
+    prepareTitle.textContent = "Preparation and tasks (" + open.length + " open)";
+    const option = (value, text) => el("option", { value: String(value), text });
+    const kind = el("select", { id: "sr-prepare-kind" }, Object.entries(PREPARE).map(([k, text]) => option(k, text)));
+    const first = el("select", { "aria-label": "First page" }, pageNumbers.map((n) => option(n, "Page " + n)));
+    const last = el("select", { "aria-label": "Last page" }, pageNumbers.map((n) => option(n, "Page " + n)));
+    first.value = last.value = String(page || pageNumbers[0]);
+    first.addEventListener("change", () => { if (Number(last.value) < Number(first.value)) last.value = first.value; });
+    last.addEventListener("change", () => { if (Number(last.value) < Number(first.value)) first.value = last.value; });
+    const why = el("textarea", { id: "sr-prepare-why", rows: 2, maxlength: 1000, "aria-describedby": "sr-prepare-hint sr-prepare-error" });
+    const error = el("p", { id: "sr-prepare-error", class: "field-error", role: "alert" });
+    const send = button("Send to preparation", async () => {
+      if (!why.value.trim()) { error.textContent = "Write what the original pages show first."; why.focus(); return; }
+      await withBusy(async () => {
+        error.textContent = await recordTask({ kind: kind.value, first: Number(first.value), last: Number(last.value) }, why.value);
+        if (!error.textContent) prepareTitle.focus();
+      }, (text) => { error.textContent = text; });
+    });
+    const row = (t) => {
+      const mine = t.author.toLowerCase() === app.me.email.toLowerCase();
+      const item = el("li", {}, pill(t.open ? "medium" : "low", t.open ? "Open" : "Recorded"), " ",
+        el("strong", { text: TASK[t.kind] || t.kind }), ", ", taskPages(t), t.marker ? el("span", { dir: "auto", text: " · " + t.marker.snippet }) : null,
+        el("br"), el("span", { dir: "auto", text: t.reason }), " ", el("span", { class: "muted small", text: "By " + operatorName(t.author) + "." }),
+        t.source_stale ? el("span", { class: "muted small", text: " The pages changed since: check them as they now stand." }) : null);
+      if (!t.open) return item;
+      if (mine) { item.append(" ", el("span", { class: "muted small", text: "A different reviewer closes it." })); return item; }
+      const close = button("Close after checking…", () => {
+        const found = el("textarea", { rows: 2, maxlength: 1000 });
+        const bad = el("p", { class: "field-error", role: "alert" });
+        close.hidden = true;
+        const form = el("div", { class: "sr-prepare" }, el("label", {}, "What you checked", found), bad, el("p", {},
+          button("Close the task", async () => {
+            if (!found.value.trim()) { bad.textContent = "Write what you checked first."; found.focus(); return; }
+            await withBusy(async () => {
+              bad.textContent = await recordTask({ kind: "resolve", revision: t.revision }, found.value);
+              if (!bad.textContent) prepareTitle.focus();
+            }, (text) => { bad.textContent = text; });
+          }, { class: "primary" }), " ", button("Cancel", () => { form.remove(); close.hidden = false; close.focus(); })));
+        item.append(form);
+        found.focus();
+      }, { class: "small", "aria-label": "Close after checking: " + TASK[t.kind] + ", " + taskPages(t) });
+      item.append(" ", close);
+      return item;
+    };
+    prepareBody.replaceChildren(
+      el("div", { class: "sr-prepare", role: "group", "aria-label": "Send pages to preparation" },
+        el("p", { id: "sr-prepare-hint", class: "hint", text: "For pages that hold more than one language or instrument. The public text stays as it is; the document cannot be approved again until a different reviewer has checked the pages and closed the task." }),
+        el("p", {}, el("label", { for: "sr-prepare-kind", text: "What the pages hold " }), kind, " from ", first, " to ", last),
+        el("label", { for: "sr-prepare-why", text: "What the original pages show" }), why, error, el("p", {}, send)),
+      all.length ? el("ul", { class: "sr-tasks", "aria-label": "Tasks" }, [...open, ...all.filter((t) => !t.open)].map(row)) : el("p", { class: "muted", text: "No task is recorded for this document." }));
+  }
+
   // ── Narrow screens: one panel at a time, the selection kept ─────────────────────────────────────
   const tabNames = { original: "Original", words: "Words", tree: "Structure" };
   const tabs = el("div", { class: "sr-tabs", role: "group", "aria-label": "Panel shown" }, Object.entries(tabNames).map(([key, text]) =>
@@ -751,8 +822,10 @@ async function structureView(actId, focusIssue = false) {
 
   const root = el("div", { class: "sr", "data-structure-work": workId, "data-structure-doc": actId },
     head, announce, draftBox,
-    r.data.stale ? el("p", { role: "alert", text: "The source or the rules changed since this structure was saved. Recheck the boundaries against the text as it now stands, or go back to the machine's structure." }) : null,
-    issueBar, tabs, panels, actions, more,
+    r.data.stale ? el("div", { class: "sr-draft", role: "alert" },
+      el("p", { text: "The text or the rules changed since this correction was saved. Check what the line above Reason for the correction says and save it again, or start again from the machine's structure." }),
+      r.data.operations.length ? button("Start again from the machine's structure", async () => { await change([]); issueTitle.focus(); }) : null) : null,
+    issueBar, tabs, panels, actions, more, prepare,
     el("details", { class: "sr-keys" }, el("summary", { text: "Keys" }),
       el("p", { text: "In the reviewed words: Up and Down move a line, Page Up and Page Down move twelve, Enter selects the provision. In the structure: arrows move and open, Home and End jump. In either: ] goes to the next issue and [ to the one before. Every action also has a button." })));
   main(root);
@@ -760,6 +833,8 @@ async function structureView(actId, focusIssue = false) {
   setZoom(100);
   drawTabs();
   redraw();
+  drawTasks();
+  if (r.data.stale) lookNow();
   const wanted = query.get("at");
   if (issueId && !issues.some((i) => i.id === issueId)) issueId = null;   // an address from before a save
   drawIssue(true);

@@ -47,6 +47,38 @@ def basis(text, content, details):
     return digest([content, details, text.profile_id, text.rules_id, text.text_sha256, text.structure_sha256])
 
 
+# What a reviewer's comparison was read from, in the order its parts stand in the base they send back.
+SEEN = (
+    ("pages", "the pages"),
+    ("details", "the Details"),
+    ("rules", "the machine reading or its rules"),
+    ("structure", "the saved structure"),
+    ("tasks", "the review tasks"),
+    ("approval", "the approval"),
+    ("claim", "your claim"),
+)
+
+
+def seen(parts: dict) -> str:
+    """One short digest for each part, so a refusal can name what moved instead of only that something did."""
+    return ".".join(digest(parts[name])[:24] for name, _ in SEEN)
+
+
+def moved(base, current: str) -> list[str]:
+    then, now = str(base).split("."), current.split(".")
+    if len(then) != len(now):
+        return [name for name, _ in SEEN]
+    return [name for (name, _), a, b in zip(SEEN, then, now, strict=True) if a != b]
+
+
+def refuse_moved(base, current: str):
+    changed = moved(base, current)
+    named = ", ".join(words for name, words in SEEN if name in changed)
+    raise HTTPException(
+        409, {"message": f"This document changed after you opened it: {named}.", "changed": changed}
+    )
+
+
 def source_state(reading, latest, record, component):
     """No routing assignments, reviewer labels or audit-sample flags in the digest."""
     return {
@@ -725,19 +757,21 @@ def register(app, store, state, act_or_404, still_approved, provenance):
             stale = any(issue.code == "stale_structure" for issue in text.errors)
             followup_revision = structure_followups.version(db, act_id)
             source_key = digest([key, source])
-            comparison = digest(
-                [
-                    key,
-                    followup_revision,
-                    digest(now["printed_markers"]),
-                    claim_id,
-                    source,
-                    revision,
-                    (now.get("head") or {}).get("revision"),
-                    text.structure_sha256,
-                    now["component"].get("revision", 0),
-                    now["readiness"].get("ready"),
-                ]
+            comparison = seen(
+                {
+                    "pages": [now["content_sha256"], source["pages"], digest(now["printed_markers"])],
+                    "details": [
+                        now["details_sha256"],
+                        source["details_revision"],
+                        source["component_revision"],
+                        now["component"].get("revision", 0),
+                    ],
+                    "rules": [base.profile_id, base.rules_id, source["source_sha256"]],
+                    "structure": [revision, text.structure_sha256],
+                    "tasks": [followup_revision, now["readiness"].get("ready")],
+                    "approval": (now.get("head") or {}).get("revision"),
+                    "claim": claim_id,
+                }
             )
             if action == "read":
                 followups = structure_followups.history(db, act_id, source_key, text.structure_sha256)
@@ -772,14 +806,14 @@ def register(app, store, state, act_or_404, still_approved, provenance):
                 if set(body) != {"base", "operations"}:
                     raise HTTPException(422, "Send the structure and the correction in hand.")
                 if body["base"] != comparison:
-                    raise HTTPException(409, "Source, approval or revision changed. Reload the comparison.")
+                    refuse_moved(body["base"], comparison)
                 try:
                     proposed = corrected(base, body["operations"])
                 except ValueError as exc:
                     raise HTTPException(422, str(exc)) from exc
                 return reader_preview.shown(act, provenance(act_id), now["view"], proposed)
             if body.get("base") != comparison:
-                raise HTTPException(409, "Source, approval or revision changed. Reload the comparison.")
+                refuse_moved(body.get("base"), comparison)
             operations = body.get("operations")
             reason = body.get("reason")
             # A reviewer sees what a correction would do before writing why. Nothing is saved without

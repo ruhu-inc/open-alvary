@@ -112,7 +112,7 @@ try {
   // A preview of a text that has moved on: said plainly, the correction kept.
   await act(button("Undo"));
   await page.route("**/structure/preview", (route) => route.fulfill({ status: 409, contentType: "application/json",
-    body: JSON.stringify({ message: "Source, approval or revision changed. Reload the comparison." }) }), { times: 1 });
+    body: JSON.stringify({ message: "This document changed after you opened it: the pages." }) }), { times: 1 });
   await act(button("Redo"));
   await expect(outcome).toContainText("Your correction is kept. Reload this screen");
   await expect(button("Undo")).toBeEnabled();

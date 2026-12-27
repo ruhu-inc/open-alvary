@@ -140,3 +140,15 @@ def test_bad_tasks_fail_closed(world, monkeypatch, action):
     body = {"base": editor.get(PATH).json()["base"], "followup": action, "reason": "Bad example"}
     assert editor.post(PATH + "/preview", json=body).status_code in (409, 422)
     assert not editor.get(PATH).json()["followups"]
+
+
+def test_a_refused_structure_request_names_what_moved(world, monkeypatch):
+    editor, _ = ready(world, monkeypatch)
+    old = {"base": editor.get(PATH).json()["base"], "followup": REQUEST, "reason": "Two columns."}
+    first = preview(editor)
+    assert editor.post(PATH, json=first).is_success
+    refused = editor.post(PATH + "/preview", json=old)
+    assert refused.status_code == 409 and refused.json()["changed"] == ["tasks"]
+    assert refused.json()["message"] == "This document changed after you opened it: the review tasks."
+    refused = editor.post(PATH + "/reading", json={"base": "x", "operations": []})
+    assert refused.status_code == 409 and len(refused.json()["changed"]) == 7
