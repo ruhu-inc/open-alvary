@@ -120,6 +120,14 @@ def test_a_series_cannot_be_checked_without_evidence_and_bad_proposals_are_refus
         assert answer.status_code == 422, (wrong, answer.json())
 
 
+@pytest.mark.parametrize("code", ["english!", "english", "e", "en_GB"])
+def test_a_language_is_given_by_its_code(world, code):
+    p = people(world)
+    name = {**GAZETTE["names"][0], "language": code}
+    refused = p["reviewer"].post("/api/series", json={**GAZETTE, "languages": [code], "names": [name]})
+    assert refused.status_code == 422 and "language" in refused.json()["message"].lower()
+
+
 def test_a_later_proposal_leaves_the_checked_series_in_force_until_it_is_checked_itself(world):
     p = people(world)
     sid = checked_series(p)
@@ -354,6 +362,9 @@ def test_the_unlinked_list_is_the_public_records_with_no_appearance_in_force(wor
     verdict(p["reviewer"], oid, 1)
     after = p["reviewer"].get("/api/series-unlinked").json()
     assert after["unlinked"] == 1 and after["records"][0]["work"] == "ng-other-work"
+    assert after["places"] == [{"code": "ng", "public": 2, "unlinked": 1}]
+    elsewhere = p["reviewer"].get("/api/series-unlinked", params={"jurisdiction": "gh"}).json()
+    assert (elsewhere["public"], elsewhere["records"], elsewhere["places"]) == (0, [], after["places"])
     assert p["reviewer"].get("/api/series").json()["series"][0]["appearances"] == 1
 
 
@@ -532,3 +543,85 @@ def test_external_evidence_day_must_have_begun_somewhere(monkeypatch):
         exported = series._export_evidence(saved, submitted)
         assert "capture" not in exported
         assert bool(exported["capture_sha256"]) is valid
+
+
+def test_marking_a_duplicate_moves_its_publications_and_withdraws_one_recorded_twice(world):
+    """M11-32: each keeps its ID, and the same issue of the same record is not left there twice."""
+    p = people(world)
+    real = checked_series(p)
+    twin = {**GAZETTE, "names": [{"language": "en", "name": "Made-up Offical Gazette", "role": "current"}]}
+    copy = checked_series(p, **twin)
+    details(world, kind="gazette", name="Made-up Official Gazette", number="12")
+
+    def extra(series_id, number):
+        facts = {"name": "Made-up Official Gazette", "number": number}
+        return appear(p["agent"], kind="extra", series_id=series_id, facts=facts, **PAGE).json()[
+            "occurrence_id"
+        ]
+
+    there, again, only, waiting = extra(real, "7"), extra(copy, " 7 "), extra(copy, "8"), extra(copy, "9")
+    tied = appear(p["agent"], kind="tied", series_id=copy, **PAGE).json()["occurrence_id"]
+    for oid in (there, again, only, tied):
+        assert verdict(p["approver"], oid, 1).status_code == 200
+    # One of them has a change waiting too: what is in force moves, and so does the change, still waiting.
+    changed = appear(p["second"], occurrence_id=only, expected_revision=1, series_id=copy,
+                     facts={"name": "Made-up Official Gazette", "number": "8", "pages": "3"}, **PAGE)  # fmt: skip
+    assert changed.status_code == 200, changed.json()
+    mark = p["reviewer"].post(
+        f"/api/series/{copy}", json={**twin, "duplicate_of": real, "expected_revision": 1}
+    )
+    assert mark.status_code == 200, mark.json()
+    # The approver is told what it does before doing it.
+    will = {"move": 2, "twice": 1, "waiting": 2}
+    assert p["approver"].get(f"/api/series/{copy}").json()["move"] == will
+    done = decide(p["approver"], copy, 2)
+    assert done.status_code == 200 and done.json()["moved"] == will
+    listed = {
+        a["occurrence_id"]: a
+        for a in p["reviewer"].get(f"/api/documents/{ACT}/publications").json()["appearances"]
+    }
+    assert set(listed) == {there, again, only, waiting, tied}
+    assert {o: (a["latest"]["series_id"], a["state"]) for o, a in listed.items()} == {
+        there: (real, "checked"),
+        again: (copy, "withdrawn"),
+        only: (real, "waiting_check"),
+        waiting: (real, "waiting_check"),
+        tied: (real, "checked"),
+    }
+    assert listed[only]["in_force"] == 3 and listed[only]["latest"]["facts"]["pages"] == "3"
+    # Written as any change is: by the one who proposed the duplicate, decided by the approver.
+    moved = listed[tied]["latest"]
+    assert (moved["author"], moved["decision"]["decided_by"]) == (
+        "reviewer@example.org",
+        "approver@example.org",
+    )
+    assert listed[waiting]["latest"]["author"] == "agent@example.org"
+    given = {a["occurrence_id"]: a["series_id"] for a in series.export(world[0])["appearances"]}
+    assert given == {there: real, only: real, tied: real}
+    counts = {s["series_id"]: s["appearances"] for s in p["reviewer"].get("/api/series").json()["series"]}
+    assert counts == {real: 4, copy: 1}
+    # Nothing new is recorded in a duplicate.
+    refused = appear(p["agent"], kind="extra", series_id=copy, facts={"name": "x"}, **PAGE)
+    assert refused.status_code == 422 and real in refused.json()["message"]
+
+
+def test_the_panel_says_what_publishing_made_of_a_publication(world):
+    from sqlalchemy import insert
+
+    from workbench.store import appearance_outcome, now
+
+    p = people(world)
+    sid = checked_series(p)
+    details(world, kind="gazette", name="Made-up Official Gazette")
+    oid = appear(p["agent"], kind="tied", series_id=sid, **PAGE).json()["occurrence_id"]
+
+    def said():
+        return p["reviewer"].get(f"/api/documents/{ACT}/publications").json()["appearances"][0]["publishing"]
+
+    assert said() is None
+    with world[0].engine.begin() as db:
+        db.execute(insert(appearance_outcome).values(
+            occurrence_id=oid, revision=1, outcome="evidence_not_published", run_id=1, at=now()))  # fmt: skip
+    assert said() is None  # not in force: it has not been to publishing
+    assert verdict(p["reviewer"], oid, 1).status_code == 200
+    assert said()["outcome"] == "evidence_not_published" and said()["at"]

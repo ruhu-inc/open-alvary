@@ -308,9 +308,9 @@ def _eligible(export, public, held, approved, place, start, existing, mirrors=()
             "historic": historic,
             "scope": a["scope"],
             "facts": facts,
-            "facts_hash": digest([a["series_id"], tied, a["scope"], facts]),
+            "facts_hash": digest([tied, a["scope"], facts]),  # which series it is in is compared apart
         }
-    return rows, kept, skipped, {why: ids[:SHOWN] for why, ids in sorted(examples.items())}
+    return rows, kept, skipped, dict(sorted(examples.items()))
 
 
 def begin_hold(conn, t: dict, work: str, reason: str, reached: int, formerly=()) -> bool:
@@ -373,6 +373,9 @@ class Step:
         self.read = export is not None
         self.approved, self.aliases, self.merges, self.held = approved, aliases, merges, dict(held)
         self.report: dict = {} if self.read else {"not_read": True}
+        # Each appearance the closing copy looked at, by the revision read and what became of it, for the
+        # workbench to say on the record. None: one of a record held back, which is not named.
+        self.outcomes: dict[str, tuple[int, str | None]] = {}
         self.ended: set[str] = set()
         self._indexed: tuple[dict, dict] | None = None
 
@@ -702,10 +705,21 @@ class Step:
             self.report[key] = {
                 k: value[k] if k == "unchanged" else before.get(k, 0) + value[k] for k in value
             }
+        if not bounded_save:
+            left_out = {o: why for why, ids in examples.items() for o in ids}
+            self.outcomes = {
+                a["occurrence_id"]: (
+                    a["revision"],
+                    "published" if a["occurrence_id"] in rows
+                    else "waiting" if a["occurrence_id"] in kept
+                    else left_out.get(a["occurrence_id"]),
+                )
+                for a in export["appearances"]
+            }  # fmt: skip
         self.report["skipped"] = dict(sorted(skipped.items()))
         self.report.pop("skipped_examples", None)
         if examples:
-            self.report["skipped_examples"] = examples
+            self.report["skipped_examples"] = {why: ids[:SHOWN] for why, ids in examples.items()}
         self.report.pop("failed", None)
         return changed
 

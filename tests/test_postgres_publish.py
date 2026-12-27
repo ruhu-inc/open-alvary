@@ -285,6 +285,9 @@ def test_a_run_publishes_the_series_a_record_was_published_in_with_the_record(
     assert added["event_id"] in {r["event_id"] for r in told}
     assert {(r["series_id"], r["role"]) for r in told} == {(sid, "current")}
     assert not any("publications" in (e["payload"].get("changed_fields") or ()) for e in logged)
+    # The record's own panel says so (M11-31), and says why once it is not.
+    panel = f"/api/documents/{ACT}/publications"
+    assert approver.get(panel).json()["appearances"][0]["publishing"]["outcome"] == "published"
     # The next run finds nothing to do.
     again = publish.run(review, library, review_store, store, log)
     assert again["series"]["publications"] == {"added": 0, "updated": 0, "unchanged": 1, "removed": 0}
@@ -295,6 +298,7 @@ def test_a_run_publishes_the_series_a_record_was_published_in_with_the_record(
     assert after["countries"]["ng"]["records"]["taken_down"] == 1
     assert rows("source_publication", "corpus") == []
     assert after["series"]["skipped"] == {"record_not_public": 1}
+    assert approver.get(panel).json()["appearances"][0]["publishing"]["outcome"] == "record_not_public"
     assert [s["series_id"] for s in rows("source_series", "corpus")] == [sid]  # the series stays
 
 

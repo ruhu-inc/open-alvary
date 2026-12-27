@@ -20,6 +20,17 @@ const APPEARANCE_STATE = {
   series_rejected: ["high", "Its series was rejected"], details_changed: ["high", "The Details changed: propose again"],
   checked: ["ok", "Checked"], rejected: ["high", "Rejected"], withdrawn: ["high", "Withdrawn"],
 };
+// What the last publishing run made of a checked publication (operations.series), and what to do about it.
+const PUBLISHING_OUTCOME = {
+  published: ["ok", "Published"],
+  waiting: ["warn", "Published as it was", "The record has an edit waiting for approval. What is public stays until then."],
+  record_not_public: ["warn", "Not published", "The record is not public. The publication follows when the record is."],
+  series_not_in_force: ["high", "Not published", "Its series is not in force. Have the series checked, or propose this publication again with the right series."],
+  details_not_approved: ["warn", "Not published", "The Details it is read from are not approved yet. Approve the document."],
+  tie_no_longer_stands: ["high", "Not published", "The approved Details no longer name this publication. Propose it again."],
+  evidence_not_published: ["high", "Not published", "It is shown by a page readers cannot see: that text is not public, or was replaced. Publish the text, or propose it again with a checked address."],
+  evidence_capture_missing: ["high", "Not published", "No passage was saved from the checked address. Propose it again with the passage."],
+};
 const ISSUE_KINDS = ["", "ordinary", "extraordinary", "special", "supplement"];
 
 const statePill = (table, state) => pill(...(table[state] || ["low", state]));
@@ -55,7 +66,8 @@ async function seriesListView() {
   if (turn !== app.turn) return;
   const { series, places, may } = listed.data;
   const placeName = (code) => (places.find((p) => p.code === code) || { name: code }).name;
-  const used = [...new Set(series.map((s) => s.jurisdiction))].sort((a, b) => placeName(a).localeCompare(placeName(b)));
+  const left = unlinked.ok ? unlinked.data : null;
+  const used = [...new Set([...series.map((s) => s.jurisdiction), ...(left ? left.places.map((p) => p.code) : [])])].sort((a, b) => placeName(a).localeCompare(placeName(b)));
   const search = el("input", { type: "search", placeholder: "Find a series by any of its names", "aria-label": "Find a series" });
   const place = el("select", { "aria-label": "Place" }, el("option", { value: "", text: "Every place" }), used.map((code) => el("option", { value: code, text: placeName(code) })));
   const waiting = el("input", { type: "checkbox" });
@@ -82,7 +94,31 @@ async function seriesListView() {
   };
   for (const control of [search, place, waiting]) control.addEventListener("input", draw);
   draw();
-  const left = unlinked.ok ? unlinked.data : null;
+  // The records still to link, for the place chosen above: every place first shows how many it has.
+  const records = el("div", { "aria-live": "polite" });
+  let asked = 0;
+  const drawRecords = (found, all = false) => {
+    const shown = all ? found.records : found.records.slice(0, 20);
+    records.replaceChildren(
+      el("p", {}, el("strong", { text: `${found.unlinked.toLocaleString()} of ${found.public.toLocaleString()}` }),
+        ` public records${place.value ? ` of ${placeName(place.value)}` : ""} have no checked publication in a series.`),
+      place.value || found.places.length < 2 ? "" : el("ul", { class: "series-places" }, found.places.filter((p) => p.unlinked).map((p) => el("li", {},
+        el("button", { type: "button", class: "small", text: `${placeName(p.code)} · ${p.unlinked.toLocaleString()} of ${p.public.toLocaleString()}`, on: { click: () => { place.value = p.code; draw(); askRecords(); place.focus(); } } })))),
+      shown.length ? el("ul", { class: "series-unlinked" }, shown.map((r) => el("li", {},
+        el("a", { href: `#/doc/${encodeURIComponent(r.document_id)}/publications`, text: r.title || r.work }),
+        place.value ? null : el("span", { class: "muted small", text: ` · ${placeName(r.jurisdiction)}` })))) : "",
+      found.records.length > shown.length ? el("p", {}, el("button", { type: "button", class: "small", text: `Show ${found.records.length.toLocaleString()}`, on: { click: () => drawRecords(found, true) } })) : "",
+      all && found.unlinked > shown.length ? el("p", { class: "muted small", text: `The first ${shown.length.toLocaleString()} are listed. Link these and the next ones appear.` }) : "");
+  };
+  const askRecords = async () => {
+    const mine = ++asked;
+    const found = await api("/api/series-unlinked" + (place.value ? `?jurisdiction=${encodeURIComponent(place.value)}` : ""));
+    if (mine !== asked || turn !== app.turn) return;
+    if (found.ok) drawRecords(found.data);
+    else records.replaceChildren(el("p", { class: "warn", text: message(found) }));
+  };
+  if (left) drawRecords(left);
+  place.addEventListener("change", askRecords);
   main(
     el("div", { class: "card" },
       el("h2", { text: "Series" }),
@@ -92,19 +128,15 @@ async function seriesListView() {
         may.propose ? el("a", { class: "link-button primary", href: "#/series/new", text: "Propose a series" }) : null),
       table,
       none),
-    left && left.public ? el("div", { class: "card" },
-      el("h3", { text: "Records not yet linked" }),
-      el("p", {}, el("strong", { text: `${left.unlinked.toLocaleString()} of ${left.public.toLocaleString()}` }), " public records have no checked publication in a series."),
-      left.records.length ? el("ul", { class: "series-unlinked" }, left.records.slice(0, 20).map((r) => el("li", {},
-        el("a", { href: `#/doc/${encodeURIComponent(r.document_id)}/publications`, text: r.work }), el("span", { class: "muted small", text: ` · ${placeName(r.jurisdiction)}` })))) : null,
-      left.unlinked > 20 ? el("p", { class: "muted small", text: `The first 20 of ${left.unlinked.toLocaleString()} are shown.` }) : null) : null);
+    left && left.public ? el("div", { class: "card" }, el("h3", { text: "Records not yet linked" }), records) : null);
 }
 
 // The form a series is proposed or changed with. `from` is the revision it starts from, if any.
-function seriesForm(lists, from, onSend) {
+// `start`: what a new one begins with (a name and a place). `onCancel`: where it is not a page of its own.
+function seriesForm(lists, from, onSend, { start = {}, onCancel = null } = {}) {
   const { places, kinds, relations: relationKinds, series: known } = lists;
   const place = el("select", { required: true, disabled: Boolean(from) }, el("option", { value: "", text: "Choose…" }), places.map((p) => el("option", { value: p.code, text: p.name })));
-  place.value = from ? from.jurisdiction : "";
+  place.value = from ? from.jurisdiction : start.jurisdiction || "";
   const kind = el("select", {}, kinds.map((k) => el("option", { value: k, text: SERIES_KIND_LABELS[k] || k })));
   kind.value = from ? from.kind : "gazette";
   const languages = textInput(from ? from.languages.join(", ") : "", { placeholder: "en, or rw, en, fr", required: true });
@@ -132,7 +164,7 @@ function seriesForm(lists, from, onSend) {
     row.append(...Object.values(row.fields), el("button", { type: "button", class: "small", text: "Remove", on: { click: () => row.remove() } }));
     nameRows.append(row);
   };
-  (from && from.names.length ? from.names : [{}]).forEach(addName);
+  (from && from.names.length ? from.names : [{ name: start.name }]).forEach(addName);
 
   const relationRows = el("div", { class: "series-rows" });
   const addRelation = (r = {}) => {
@@ -180,7 +212,8 @@ function seriesForm(lists, from, onSend) {
     el("button", { type: "button", class: "small", text: "Add a relation", on: { click: () => addRelation() } })),
   seriesField("Is this a duplicate of another series?", duplicate, "A duplicate is kept so its ID still resolves, and is never listed."),
   from ? seriesField("Why the change (optional)", reason) : null,
-  el("p", { class: "editor-actions" }, send, el("a", { href: from ? `#/series/${encodeURIComponent(from.series_id)}` : "#/series", text: "Cancel" })));
+  el("p", { class: "editor-actions" }, send, onCancel ? el("button", { type: "button", text: "Cancel", on: { click: onCancel } })
+    : el("a", { href: from ? `#/series/${encodeURIComponent(from.series_id)}` : "#/series", text: "Cancel" })));
 }
 
 async function seriesNewView() {
@@ -214,6 +247,18 @@ function seriesFacts(revision, nameOf) {
     line("Reason given", revision.reason)));
 }
 
+// What confirming a duplicate does to the publications recorded in it (workbench.series.duplicate_move).
+function moveSaid(move, real) {
+  const n = (count) => `${count.toLocaleString()} publication${count === 1 ? "" : "s"}`;
+  const lines = [
+    move.move ? `${n(move.move)} will be moved to ${real}.` : null,
+    move.waiting ? `${n(move.waiting)} still waiting for a check will be moved to ${real}, and still wait for it.` : null,
+    move.twice ? `${n(move.twice)} will be withdrawn: the same issue is already recorded there for the same record.` : null,
+  ].filter(Boolean);
+  if (!lines.length) return el("p", { text: "No publication is recorded in it, so nothing is moved." });
+  return [el("p", {}, el("strong", { text: "If you confirm this duplicate:" })), el("ul", {}, lines.map((text) => el("li", { text })))];
+}
+
 async function seriesOneView(seriesId) {
   const turn = ++app.turn;
   const id = encodeURIComponent(seriesId);
@@ -230,7 +275,7 @@ async function seriesOneView(seriesId) {
   const decide = async (decision, reason = "") => {
     const saved = await api(`/api/series/${id}/decision`, { method: "POST", body: { revision: head.revision, decision, reason } });
     if (!saved.ok) return toast(message(saved));
-    toast(decision === "checked" ? "Series checked, in your name" : decision === "rejected" ? "Proposal rejected" : "Series withdrawn");
+    toast(saved.data.moved ? "Recorded as a duplicate. Its publications were moved, in your name" : decision === "checked" ? "Series checked, in your name" : decision === "rejected" ? "Proposal rejected" : "Series withdrawn");
     again();
   };
   const slot = el("div");
@@ -241,6 +286,7 @@ async function seriesOneView(seriesId) {
     el("p", {}, `Proposed by ${operatorName(head.author)}, ${ago(head.created_at)}. `,
       mine ? "Another account decides it: an approver." : may.decide_series ? "Compare it with the evidence, then decide." : "It waits for an approver."),
     seriesFacts(head, nameOf),
+    data.move ? el("div", { class: "series-move" }, moveSaid(data.move, nameOf(head.duplicate_of))) : null,
     may.decide_series && !mine ? el("p", { class: "editor-actions" },
       el("button", { class: "primary", text: "Confirm as checked", title: "Confirms the series exactly as proposed, in your name", on: { click: () => decide("checked") } }),
       el("button", { class: "danger", text: "Reject…", on: { click: () => open(reasonForm("Reject this proposal", "Reject the proposal", (reason) => decide("rejected", reason))) } }),
@@ -280,7 +326,34 @@ async function seriesView(parts) {
 // --- a record's publications -------------------------------------------------------------------------
 
 // A search box over the register that fills a hidden choice: the series is chosen, never typed.
-function seriesPicker(known, chosen, offeredNote = null) {
+// Proposes a series in a dialog over the page. Answers the series as the picker lists one, or null.
+function proposeSeriesDialog(lists, start) {
+  return new Promise((resolve) => {
+    let made = null;
+    const problem = el("p", { class: "warn", role: "alert", hidden: true });
+    const dialog = el("dialog", { class: "series-dialog", "aria-labelledby": "series-dialog-title" },
+      el("h2", { id: "series-dialog-title", text: "Propose a new series" }),
+      el("p", { class: "muted", text: "An approver checks it. You can record the publication now: it waits for its series." }),
+      seriesForm(lists, null, async (body) => {
+        const saved = await api("/api/series", { method: "POST", body });
+        problem.hidden = saved.ok;
+        if (!saved.ok) { problem.textContent = message(saved); return problem.scrollIntoView({ block: "nearest" }); }
+        const names = body.names.map((n) => n.name);
+        made = { series_id: saved.data.series_id, name: names[0], names, jurisdiction: body.jurisdiction, kind: body.kind,
+          lifecycle: body.lifecycle, duplicate_of: body.duplicate_of, state: "proposed" };
+        toast("Series proposed: an approver checks it");
+        dialog.close();
+      }, { start, onCancel: () => dialog.close() }),
+      problem);
+    dialog.addEventListener("close", () => { dialog.remove(); resolve(made); });
+    window.addEventListener("hashchange", () => dialog.close(), { once: true });
+    document.body.append(dialog);
+    dialog.showModal();
+  });
+}
+
+function seriesPicker(lists, chosen, { offeredNote = null, start = {} } = {}) {
+  const known = lists.series;
   // A plain text box and a list of buttons: no listbox roles, which promise arrow keys and a chosen
   // option the list never had. The arrow keys move through the matches all the same, and Esc leaves the
   // words typed (a search box clears them).
@@ -291,7 +364,7 @@ function seriesPicker(known, chosen, offeredNote = null) {
   box.value = chosen || "";
   const show = () => {
     const one = known.find((s) => s.series_id === box.value);
-    picked.replaceChildren(one ? el("span", {}, "Chosen: ", el("strong", { text: one.name }), ` (${one.series_id}) `, statePill(SERIES_STATE, one.state),
+    picked.replaceChildren(one ? el("span", {}, "Chosen: ", el("strong", { text: one.name, tabindex: "-1" }), ` (${one.series_id}) `, statePill(SERIES_STATE, one.state),
       offeredNote && one.series_id === chosen ? ` ${offeredNote}` : "") : "No series chosen yet.");
   };
   const draw = () => {
@@ -299,7 +372,16 @@ function seriesPicker(known, chosen, offeredNote = null) {
     const found = q ? known.filter((s) => !s.duplicate_of && s.state !== "withdrawn" && (s.series_id.includes(q) || s.names.some((n) => n.toLowerCase().includes(q)))).slice(0, 8) : [];
     list.replaceChildren(...found.map((s) => el("li", {}, el("button", { type: "button", class: "small", on: { click: () => { box.value = s.series_id; input.value = ""; draw(); show(); } } },
       el("strong", { text: s.name }), ` · ${SERIES_KIND_LABELS[s.kind] || s.kind} · ${s.jurisdiction}`))));
-    if (q && !found.length) list.replaceChildren(el("li", { class: "muted small" }, "No series by that name. ", el("a", { href: "#/series/new", text: "Propose it" }), " and come back."));
+    if (!q) return;
+    // Not in the list: proposed here, over the form being filled in, which keeps what was entered.
+    list.append(el("li", { class: "muted small" }, found.length ? "None of these? " : "No series by that name. ",
+      el("button", { type: "button", class: "small", text: "Propose a new series", on: { click: async () => {
+        const made = await proposeSeriesDialog(lists, { ...start, name: input.value.trim() });
+        if (!made) return input.focus();
+        known.push(made);
+        box.value = made.series_id; input.value = ""; draw(); show();
+        picked.querySelector("strong").focus();
+      } } })));
   };
   input.addEventListener("input", draw);
   box.addEventListener("keydown", (event) => {
@@ -322,7 +404,8 @@ function publicationFacts(facts) {
   return parts.join(" · ") || "—";
 }
 
-function appearanceForm(data, known, from, pages, onSend) {
+function appearanceForm(data, lists, from, pages, onSend) {
+  const known = lists.series;
   const tied = from ? from.kind === "tied" : null;
   const kind = el("select", { disabled: Boolean(from) },
     el("option", { value: "tied", text: "The publication in the Details" }), el("option", { value: "extra", text: "A republication or second printing" }));
@@ -330,8 +413,9 @@ function appearanceForm(data, known, from, pages, onSend) {
   // A series that has exactly the name the Details print is offered, never chosen silently: it is said so.
   const printedName = (data.details.name || "").trim().toLowerCase();
   const offered = !from && kind.value === "tied" && printedName ? known.filter((s) => !s.duplicate_of && s.state !== "withdrawn" && s.names.some((n) => n.toLowerCase() === printedName)) : [];
-  const picker = seriesPicker(known, from ? from.latest.series_id : offered.length === 1 ? offered[0].series_id : "",
-    offered.length === 1 ? "Offered because it has the name the Details print. Check it is the right series." : null);
+  const picker = seriesPicker(lists, from ? from.latest.series_id : offered.length === 1 ? offered[0].series_id : "", {
+    offeredNote: offered.length === 1 ? "Offered because it has the name the Details print. Check it is the right series." : null,
+    start: { jurisdiction: data.jurisdiction } });
   const f = from ? from.latest.facts || {} : {};
   const facts = {
     name: textInput(f.name, { maxlength: "300" }), number: textInput(f.number), volume: textInput(f.volume), part: textInput(f.part),
@@ -404,7 +488,7 @@ async function publicationsView(actId) {
   const turn = ++app.turn;
   const [listing, doc, register] = await Promise.all([viewData(`/api/documents/${id}/publications`), viewData(`/api/documents/${id}`), viewData("/api/series")]);
   if (turn !== app.turn) return;
-  const data = listing.data, may = data.may, known = register.data.series;
+  const data = listing.data, may = data.may, lists = register.data;
   app.names = { ...(app.names || {}), ...data.names };
   setCrumbs(el("a", { href: "#/", text: "Documents" }), el("a", { href: `#/doc/${id}`, text: doc.data.act.title }), "Publications");
   const pages = doc.data.pages.map((p) => p.page);
@@ -430,6 +514,7 @@ async function publicationsView(actId) {
     };
     const shownFacts = a.kind === "tied" ? { ...data.details, second_number: (head.facts || {}).second_number } : head.facts || {};
     const evidence = head.evidence || {};
+    const told = a.publishing && (PUBLISHING_OUTCOME[a.publishing.outcome] || ["low", "Not published", "The last run left it out."]);
     const why = a.state === "waiting_series" ? "Its series is not checked yet: an approver checks the series first."
       : a.state === "details_changed" ? "The Details' publication changed after this was proposed. Propose it again so the check is of what the Details say now."
       : a.state === "series_rejected" ? "Its series was rejected or withdrawn. Propose it again with the right series."
@@ -438,7 +523,7 @@ async function publicationsView(actId) {
       : null;
     return el("div", { class: `card${pending ? " draft" : ""}` },
       el("h3", {}, a.series ? el("a", { href: `#/series/${encodeURIComponent(a.series.series_id)}`, text: a.series.name }) : head.series_id, " ", statePill(APPEARANCE_STATE, a.state),
-        " ", pill("low", a.kind === "tied" ? "From the Details" : "Republication"), head.historic ? pill("low", "Historic") : null),
+        " ", pill("low", a.kind === "tied" ? "From the Details" : "Republication"), head.historic ? pill("low", "Historic") : null, told ? [" ", statePill(PUBLISHING_OUTCOME, a.publishing.outcome)] : null),
       el("p", {}, publicationFacts(shownFacts)),
       el("p", { class: "muted small" }, `Proposed by ${operatorName(head.author)}, ${ago(head.created_at)} · shown `,
         evidence.url ? el("a", { href: evidence.url, target: "_blank", rel: "noopener noreferrer", text: `at ${evidence.url} (checked ${evidence.checked_on})` })
@@ -447,6 +532,7 @@ async function publicationsView(actId) {
       evidence.capture ? el("details", {}, el("summary", { text: "Saved passage from the checked address" }),
         el("p", { class: "saved-passage", text: evidence.capture })) : null,
       why ? el("p", { class: "warn", text: why }) : null,
+      told ? el("p", { class: told[2] ? "warn" : "muted small" }, told[2] ? `${told[2]} ` : "", el("span", { class: "muted small", text: `Last publishing run: ${ago(a.publishing.at)}.` })) : null,
       canDecide ? el("p", { class: "editor-actions" },
         a.state === "waiting_check" ? el("button", { class: "primary", text: "Confirm as checked", title: "Confirms the publication exactly as proposed, in your name", on: { click: () => decide("checked") } }) : null,
         el("button", { class: "danger", text: "Reject…", on: { click: () => open(reasonForm("Reject this proposal", "Reject the proposal", (reason) => decide("rejected", reason))) } }),
@@ -454,7 +540,7 @@ async function publicationsView(actId) {
       slot,
       may.propose ? el("details", {}, el("summary", { text: pending ? "Propose it again, changed" : "Propose a change or a withdrawal" }),
         el("p", { class: "muted small", text: "To withdraw a checked publication, propose it again with the reason; an approver then withdraws it." }),
-        appearanceForm(data, known, a, pages, (body) => propose(body, a))) : null,
+        appearanceForm(data, lists, a, pages, (body) => propose(body, a))) : null,
       a.history.length > 1 ? el("details", {}, el("summary", { text: `History (${a.history.length} revisions)` }),
         el("ul", { class: "plain" }, a.history.map((r) => el("li", {}, `Revision ${r.revision} by ${operatorName(r.author)}, ${ago(r.created_at)}: `,
           r.decision ? `${r.decision.decision} by ${operatorName(r.decision.decided_by)}${r.decision.reason ? ` (${r.decision.reason})` : ""}` : "waiting")))) : null);
@@ -468,6 +554,6 @@ async function publicationsView(actId) {
     ...(cards.length ? cards : [el("div", { class: "card" }, el("p", { class: "muted", text: may.propose ? "No publication is recorded for this record yet. Record the one its Details name below." : "No publication is recorded for this record yet." }))]),
     // With one recorded already, a further one is the rarer case: it waits behind its heading.
     may.propose ? (cards.length
-      ? el("details", { class: "card" }, el("summary", { text: "Record another publication of this record" }), appearanceForm(data, known, null, pages, (body) => propose(body, null)))
-      : el("div", { class: "card" }, el("h3", { text: "Record a publication" }), appearanceForm(data, known, null, pages, (body) => propose(body, null)))) : null);
+      ? el("details", { class: "card" }, el("summary", { text: "Record another publication of this record" }), appearanceForm(data, lists, null, pages, (body) => propose(body, null)))
+      : el("div", { class: "card" }, el("h3", { text: "Record a publication" }), appearanceForm(data, lists, null, pages, (body) => propose(body, null)))) : null);
 }

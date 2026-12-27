@@ -20,6 +20,7 @@ here is public: a publishing run copies what is in force (stage 3).
 import hashlib
 import json
 import re
+from collections import Counter
 from datetime import UTC, date, datetime, timedelta
 from uuid import uuid4
 
@@ -33,6 +34,7 @@ from workbench import status as legal_status
 from workbench.store import (
     SERIES_KINDS,
     Conflict,
+    appearance_outcome,
     now,
     occurrence_decision,
     occurrence_revision,
@@ -45,12 +47,14 @@ from workbench.store import (
 from workbench.store import _aware as aware
 
 SERIES_ID = re.compile(r"[a-z]{2}(-[a-z0-9]{1,40})+")
+LANGUAGE = re.compile(r"[a-z]{2,3}(-[a-z0-9]{2,8})*")
 PLACE = re.compile(r"[a-z]{2}(-[a-z0-9]{1,12})?")
 PARTIAL_DATE = re.compile(r"\d{4}(-\d{2}(-\d{2})?)?")
 URL = re.compile(r"https?://\S{3,1990}")
 RELATIONS = ("succeeded_by", "split_into", "merged_into")
 FACTS = ("name", "number", "second_number", "volume", "part", "issue", "date", "pages", "notice", "url")
 DETAILS = ("kind", "name", "number", "volume", "part", "issue", "date", "place", "pages", "notice", "url")
+ISSUE = ("number", "volume", "part", "issue", "date")  # what tells one issue of a series from another
 LOCK = 0x6F61736572696573  # "oaseries": one decision on the register at a time (cycles are checked whole)
 JSON_BODY = Body(...)
 
@@ -120,11 +124,13 @@ def series_values(body: dict) -> tuple[dict, list[dict], list[dict]]:
     languages = [str(code).strip().lower() for code in body.get("languages") or [] if str(code).strip()]
     if not languages or len(set(languages)) != len(languages) or any(len(code) > 16 for code in languages):
         raise Refused(422, "Give the languages the series is printed in, each once")
+    if any(not LANGUAGE.fullmatch(code) for code in languages):
+        raise Refused(422, "A language is given by its code, such as en, fr or rw")
     names = []
     for given in body.get("names") or []:
         role = given.get("role") or "current"
         language = str(given.get("language") or "").strip().lower()
-        if role not in ("current", "former") or not language or len(language) > 16:
+        if role not in ("current", "former") or not LANGUAGE.fullmatch(language) or len(language) > 16:
             raise Refused(422, "Each name has a language and is current or former")
         names.append(
             {
@@ -189,17 +195,19 @@ def _history(db, revisions, decisions, key, ids) -> dict[str, list[dict]]:
     out: dict[str, list[dict]] = {i: [] for i in ids}
     if not ids:
         return out
-    decided = {
-        (row._mapping[key], row.revision): _aware(row)
-        for row in db.execute(select(decisions).where(decisions.c[key].in_(ids)))
-    }
-    rows = db.execute(
-        select(revisions).where(revisions.c[key].in_(ids)).order_by(revisions.c.revision.desc())
-    )
-    for row in rows:
-        entry = _aware(row)
-        entry["decision"] = decided.get((entry[key], entry["revision"]))
-        out[entry[key]].append(entry)
+    for at in range(0, len(ids), 1000):  # a database takes only so many values in one question
+        some = ids[at : at + 1000]
+        decided = {
+            (row._mapping[key], row.revision): _aware(row)
+            for row in db.execute(select(decisions).where(decisions.c[key].in_(some)))
+        }
+        rows = db.execute(
+            select(revisions).where(revisions.c[key].in_(some)).order_by(revisions.c.revision.desc())
+        )
+        for row in rows:
+            entry = _aware(row)
+            entry["decision"] = decided.get((entry[key], entry["revision"]))
+            out[entry[key]].append(entry)
     return out
 
 
@@ -268,6 +276,28 @@ def summary(series_id: str, history: list[dict], used: int = 0) -> dict:
 def _all_series(db) -> dict[str, list[dict]]:
     ids = db.execute(select(series_revision.c.series_id).distinct()).scalars().all()
     return series_histories(db, ids)
+
+
+def _used(db) -> dict[str, int]:
+    """How many publications stand in each series now: by the latest revision of each."""
+    latest = (
+        select(
+            occurrence_revision.c.occurrence_id, func.max(occurrence_revision.c.revision).label("revision")
+        )
+        .group_by(occurrence_revision.c.occurrence_id)
+        .subquery()
+    )
+    return dict(
+        db.execute(
+            select(occurrence_revision.c.series_id, func.count())
+            .join(
+                latest,
+                (latest.c.occurrence_id == occurrence_revision.c.occurrence_id)
+                & (latest.c.revision == occurrence_revision.c.revision),
+            )
+            .group_by(occurrence_revision.c.series_id)
+        ).all()
+    )
 
 
 def _lock(db) -> None:
@@ -348,6 +378,85 @@ def propose_series(store, who: dict, body: dict, series_id: str | None = None) -
     return {"series_id": series_id, "revision": head + 1}
 
 
+def _issue(head: dict, details: dict) -> tuple:
+    """Which issue an appearance names, as printed: empty where it gives nothing that tells one from another."""
+    facts = details if head["kind"] == "tied" else head["facts"] or {}
+    named = tuple(" ".join(str(facts.get(k) or "").casefold().split()) for k in ISSUE)
+    return named if any(named) else ()
+
+
+def duplicate_move(store, db, series_id: str, real: str) -> dict:
+    """What marking a series as a duplicate does to the publications recorded in it. Each keeps its ID and
+    goes to the real series. One in force whose record already has that same issue there is withdrawn
+    instead: it is the same publication, recorded twice. One still waiting moves and goes on waiting."""
+    ids = db.scalars(
+        select(occurrence_revision.c.occurrence_id)
+        .where(occurrence_revision.c.series_id.in_((series_id, real)))
+        .distinct()
+    ).all()
+    histories = _history(db, occurrence_revision, occurrence_decision, "occurrence_id", ids)
+    standing = {o: in_force(h) for o, h in histories.items()}
+    details: dict[str, dict] = {}
+
+    def issue(row: dict) -> tuple:
+        work = row["origin_work"]
+        if row["kind"] == "tied" and work not in details:
+            details[work] = details_publication(store, work)
+        return _issue(row, details.get(work, {}))
+
+    there = {(r["origin_work"], issue(r)) for r in standing.values() if r and r["series_id"] == real}
+    move, twice, waiting = [], [], []
+    for occurrence_id, history in sorted(histories.items()):
+        head, stands = history[0], standing[occurrence_id]
+        if stands and stands["series_id"] == series_id:
+            named = issue(stands)
+            again = bool(named) and (stands["origin_work"], named) in there
+            (twice if again else move).append((stands, head["revision"]))
+            if not again:
+                there.add((stands["origin_work"], named))
+        if not head["decision"] and head["series_id"] == series_id:
+            waiting.append((head, head["revision"]))
+    return {"move": move, "twice": twice, "waiting": waiting}
+
+
+def _move_duplicate(store, db, who: dict, head: dict) -> dict:
+    """The move, in the transaction of the decision it goes with. The one who proposed the duplicate is
+    the author of each new revision and the approver decides it, as for any other change."""
+    real = head["duplicate_of"]
+    plan = duplicate_move(store, db, head["series_id"], real)
+    latest: dict[str, int] = {}
+    reason = f"{head['series_id']} is a duplicate of {real}"
+
+    def write(row: dict, at: int, decision: str | None) -> None:
+        occurrence_id = row["occurrence_id"]
+        at = latest.get(occurrence_id, at)
+        latest[occurrence_id] = at + 1
+        copied = {k: row[k] for k in ("occurrence_id", "origin_work", "kind", "scope", "facts",
+                                      "tie_fingerprint", "evidence", "historic", "historic_reason")}  # fmt: skip
+        db.execute(
+            insert(occurrence_revision).values(
+                **copied, series_id=row["series_id"] if decision == "withdrawn" else real, revision=at + 1,
+                expected_head=at, reason=reason, author=head["author"] if decision else row["author"],
+                created_at=now(),
+            )
+        )  # fmt: skip
+        if decision:
+            db.execute(
+                insert(occurrence_decision).values(
+                    occurrence_id=occurrence_id, revision=at + 1, decision=decision, confidential=False,
+                    reason=reason, decided_by=who["email"], decided_at=now(),
+                )
+            )  # fmt: skip
+
+    for row, at in plan["move"]:
+        write(row, at, "checked")
+    for row, at in plan["twice"]:
+        write(row, at, "withdrawn")
+    for row, at in plan["waiting"]:
+        write(row, at, None)
+    return {name: len(rows) for name, rows in plan.items()}
+
+
 def decide_series(store, who: dict, series_id: str, body: dict) -> dict:
     decision, reason = body.get("decision"), _text(body.get("reason"), 2000, "The reason") or ""
     if decision not in ("checked", "rejected", "withdrawn"):
@@ -408,15 +517,16 @@ def decide_series(store, who: dict, series_id: str, body: dict) -> dict:
                 decided_by=who["email"], decided_at=now(),
             )
         )  # fmt: skip
-        store._audit(
-            db,
-            who["email"],
-            f"series_{decision}",
-            None,
-            None,
-            {"series": series_id, "revision": head["revision"]},
-        )
-    return {"series_id": series_id, "revision": head["revision"], "decision": decision}
+        said = {"series": series_id, "revision": head["revision"]}
+        if decision == "checked" and head["duplicate_of"]:
+            said["moved"] = _move_duplicate(store, db, who, head)
+        store._audit(db, who["email"], f"series_{decision}", None, None, said)
+    return {
+        "series_id": series_id,
+        "revision": head["revision"],
+        "decision": decision,
+        "moved": said.get("moved"),
+    }
 
 
 def details_publication(store, work: str) -> dict:
@@ -557,6 +667,8 @@ def propose_appearance(
             select(series_revision.c.id).where(series_revision.c.series_id == series_id).limit(1)
         ):
             raise Refused(422, "Choose a series from the register, or propose it first")
+        if real := (in_force(series_histories(db, [series_id])[series_id]) or {}).get("duplicate_of"):
+            raise Refused(422, f"That series is a duplicate: choose {real}")
         evidence = evidence_values(body, act_id, pages)
         if raw_hash and "page" in evidence:
             evidence["raw_hash"] = raw_hash
@@ -622,8 +734,13 @@ def decide_appearance(store, who: dict, work: str, act_id: str, occurrence_id: s
         if decision == "checked":
             if head["evidence"].get("url") and not _saved_capture(head["evidence"], head["created_at"]):
                 raise Refused(409, "Propose this publication again with a saved passage from the link")
-            if not in_force(series_histories(db, [head["series_id"]])[head["series_id"]]):
+            known = in_force(series_histories(db, [head["series_id"]])[head["series_id"]])
+            if not known:
                 raise Refused(409, "Its series is not checked yet: the appearance waits for it")
+            if known["duplicate_of"]:
+                raise Refused(
+                    409, f"Its series is a duplicate: propose it again with {known['duplicate_of']}"
+                )
             if head["kind"] == "tied" and head["tie_fingerprint"] != details["fingerprint"]:
                 raise Refused(
                     409,
@@ -683,11 +800,18 @@ def appearances(store, work: str) -> dict:
         histories = _history(db, occurrence_revision, occurrence_decision, "occurrence_id", ids)
         series = series_histories(db, {h[0]["series_id"] for h in histories.values()} | {
             (in_force(h) or h[0])["series_id"] for h in histories.values()})  # fmt: skip
+        outcomes = {
+            row.occurrence_id: row
+            for row in db.execute(
+                select(appearance_outcome).where(appearance_outcome.c.occurrence_id.in_(ids))
+            )
+        }
     listed = []
     for occurrence_id, history in histories.items():
         head = history[0]
         effective = in_force(history)
         known = series.get(head["series_id"]) or []
+        told = outcomes.get(occurrence_id)
         listed.append(
             {
                 "occurrence_id": occurrence_id,
@@ -696,6 +820,10 @@ def appearances(store, work: str) -> dict:
                 "needs_approver": needs_approver(head, details, "checked"),
                 "latest": head,
                 "in_force": effective["revision"] if effective else None,
+                # Of the revision in force only: a later one has not been to publishing yet.
+                "publishing": {"outcome": told.outcome, "at": aware(told.at).isoformat()}
+                if told and told.outcome and effective and told.revision == effective["revision"]
+                else None,
                 "series": summary(head["series_id"], known) if known else None,
                 "history": history,
             }
@@ -715,12 +843,7 @@ def appearances(store, work: str) -> dict:
 def register(store, jurisdiction: str | None, query: str | None) -> list[dict]:
     with store.engine.connect() as db:
         every = _all_series(db)
-        used = dict(
-            db.execute(
-                select(occurrence_revision.c.series_id, func.count(func.distinct(occurrence_revision.c.occurrence_id)))
-                .group_by(occurrence_revision.c.series_id)
-            ).all()
-        )  # fmt: skip
+        used = _used(db)
     wanted = " ".join((query or "").casefold().split())
     out = []
     for series_id, history in every.items():
@@ -735,29 +858,30 @@ def register(store, jurisdiction: str | None, query: str | None) -> list[dict]:
 
 
 def unlinked(store, jurisdiction: str | None, limit: int = 200) -> dict:
-    """Records whose details are public and which have no appearance in force: the list linking works from."""
+    """Records whose details are public and which have no appearance in force: the list linking works from,
+    for one place or all, with how many each place has."""
     with store.engine.connect() as db:
-        public = select(publication_status.c.work, func.min(publication_status.c.document_id).label("document_id"),
-                        func.min(publication_status.c.jurisdiction).label("jurisdiction")).where(
-            publication_status.c.details == "public").group_by(publication_status.c.work)  # fmt: skip
-        if jurisdiction:
-            public = public.where(publication_status.c.jurisdiction == jurisdiction)
-        rows = db.execute(public.order_by(publication_status.c.work)).all()
-        works = [row.work for row in rows]
-        linked = set()
-        for i in range(0, len(works), 500):
-            ids = db.execute(
-                select(occurrence_revision.c.occurrence_id).where(occurrence_revision.c.origin_work.in_(works[i : i + 500])).distinct()
-            ).scalars().all()  # fmt: skip
-            for history in _history(
-                db, occurrence_revision, occurrence_decision, "occurrence_id", ids
-            ).values():
-                if in_force(history):
-                    linked.add(history[0]["origin_work"])
-    left = [row for row in rows if row.work not in linked]
+        rows = db.execute(
+            select(
+                publication_status.c.work,
+                func.min(publication_status.c.document_id).label("document_id"),
+                func.min(publication_status.c.jurisdiction).label("jurisdiction"),
+            )
+            .where(publication_status.c.details == "public")
+            .group_by(publication_status.c.work)
+            .order_by(publication_status.c.work)
+        ).all()
+        ids = db.scalars(select(occurrence_revision.c.occurrence_id).distinct()).all()
+        histories = _history(db, occurrence_revision, occurrence_decision, "occurrence_id", ids)
+        linked = {h[0]["origin_work"] for h in histories.values() if in_force(h)}
+    public = Counter(row.jurisdiction for row in rows)
+    without = Counter(row.jurisdiction for row in rows if row.work not in linked)
+    here = [row for row in rows if not jurisdiction or row.jurisdiction == jurisdiction]
+    left = [row for row in here if row.work not in linked]
     return {
-        "public": len(rows),
+        "public": len(here),
         "unlinked": len(left),
+        "places": [{"code": c, "public": n, "unlinked": without[c]} for c, n in sorted(public.items())],
         "records": [
             {"work": r.work, "document_id": r.document_id, "jurisdiction": r.jurisdiction}
             for r in left[:limit]
@@ -875,7 +999,13 @@ def install(app: FastAPI, store, library, review) -> None:
     @app.get("/api/series-unlinked")
     def series_unlinked(request: Request, jurisdiction: str | None = None):
         auth.current(request, store)
-        return unlinked(store, jurisdiction)
+        found = unlinked(store, jurisdiction)
+        for record in found["records"]:
+            try:
+                record["title"] = library.act(record["document_id"]).get("title")
+            except KeyError:  # a document of an earlier collection: its ID still says which it is
+                record["title"] = None
+        return found
 
     @app.get("/api/series/{series_id}")
     def series_one(request: Request, series_id: str):
@@ -884,11 +1014,10 @@ def install(app: FastAPI, store, library, review) -> None:
             history = series_histories(db, [series_id])[series_id]
             if not history:
                 raise HTTPException(404, "No such series")
-            used = db.scalar(
-                select(func.count(func.distinct(occurrence_revision.c.occurrence_id))).where(
-                    occurrence_revision.c.series_id == series_id
-                )
-            )
+            used = _used(db).get(series_id, 0)
+            # What checking the proposal would do to the publications recorded here, before it is checked.
+            real = history[0]["duplicate_of"] if not history[0]["decision"] else None
+            move = duplicate_move(store, db, series_id, real) if real else None
             duplicates = [
                 i for i, h in _all_series(db).items() if (in_force(h) or {}).get("duplicate_of") == series_id
             ]
@@ -896,9 +1025,10 @@ def install(app: FastAPI, store, library, review) -> None:
             r["decision"]["decided_by"] for r in history if r["decision"]
         }
         return {
-            **summary(series_id, history, used or 0),
+            **summary(series_id, history, used),
             "history": history,
             "duplicates": duplicates,
+            "move": {name: len(rows) for name, rows in move.items()} if move is not None else None,
             "names_of": store.names(people),
             "kinds": list(SERIES_KINDS),
             "relations_allowed": list(RELATIONS),
@@ -934,8 +1064,8 @@ def install(app: FastAPI, store, library, review) -> None:
     @app.get("/api/documents/{act_id}/publications")
     def publications(request: Request, act_id: str):
         who = auth.current(request, store)
-        _, work = document(act_id)
-        return {**appearances(store, work), "may": may(who)}
+        act, work = document(act_id)
+        return {**appearances(store, work), "jurisdiction": act.get("jurisdiction"), "may": may(who)}
 
     @app.post("/api/documents/{act_id}/publications")
     def publication_propose(request: Request, act_id: str, body: dict = JSON_BODY):

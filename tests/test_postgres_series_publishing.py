@@ -373,23 +373,29 @@ def test_what_is_not_ready_is_skipped_and_said_and_is_no_error(public_catalogue,
     works = [cleared.sources[0].id, *[w for w in works if w != cleared.sources[0].id]]
     edit(store, public(works[2], False))
     series = {GAZETTE: a_series(), REPORTS: a_series(checked=False, name="Made-up Reports")}
-    report = run(
-        store,
-        export(
-            appearance(1, works[0], url=False),  # a page of its own public text
-            appearance(2, works[1], url=False),  # no public text to show the page
-            appearance(3, works[2]),  # not a public record
-            appearance(4, works[3], REPORTS),  # its series is withdrawn
-            appearance(5, works[3], "ng-made-up-unknown"),
-            appearance(6, works[3], tied=True),  # tied, and its Details were never read as approved
-            series=series,
-        ),
+    what = export(
+        appearance(1, works[0], url=False),  # a page of its own public text
+        appearance(2, works[1], url=False),  # no public text to show the page
+        appearance(3, works[2]),  # not a public record
+        appearance(4, works[3], REPORTS),  # its series is withdrawn
+        appearance(5, works[3], "ng-made-up-unknown"),
+        appearance(6, works[3], tied=True),  # tied, and its Details were never read as approved
+        series=series,
     )
+    report = run(store, what)
     assert report["publications"]["added"] == 1 and "failed" not in report
     assert report["skipped"] == {
         "details_not_approved": 1, "evidence_not_published": 1, "record_not_public": 1, "series_not_in_force": 2,
     }  # fmt: skip
     assert report["skipped_examples"]["record_not_public"] == [occ(3)]
+    # And of each publication, for the workbench to say on its record (M11-31).
+    looked = step(what)
+    looked.safety(store.engine)
+    looked.finish(store.engine, dry_run=True)
+    assert looked.outcomes == {
+        occ(1): (1, "published"), occ(2): (1, "evidence_not_published"), occ(3): (1, "record_not_public"),
+        occ(4): (1, "series_not_in_force"), occ(5): (1, "series_not_in_force"), occ(6): (1, "details_not_approved"),
+    }  # fmt: skip
     assert [r["occurrence_id"] for r in rows(store, "source_publication", "corpus")] == [occ(1)]
 
 

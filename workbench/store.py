@@ -692,6 +692,18 @@ occurrence_decision = Table(
     CheckConstraint("NOT confidential OR decision = 'withdrawn'", name="occurrence_decision_confidential"),
 )
 
+# What the last publishing run that looked at an appearance made of it (operations.series): shown, or left
+# out and why. A record held back is counted by the run and named nowhere, so nothing is said of it here either.
+appearance_outcome = Table(
+    "appearance_outcome",
+    metadata,
+    Column("occurrence_id", String(60), primary_key=True),
+    Column("revision", Integer, nullable=False),  # the revision in force the run read
+    Column("outcome", String(40)),  # published | waiting | why it was left out; null: nothing is said
+    Column("run_id", Integer, nullable=False),
+    Column("at", Moment(), nullable=False),
+)
+
 publication_fence = Table(
     "publication_fence",
     metadata,
@@ -921,7 +933,7 @@ PUBLISHER_READS = (
     "occurrence_revision",
     "occurrence_decision",
 )
-PUBLISHER_WRITES = ("publication_run", "publication_status")
+PUBLISHER_WRITES = ("publication_run", "publication_status", "appearance_outcome")
 
 
 def session_authorized(db, who, role):

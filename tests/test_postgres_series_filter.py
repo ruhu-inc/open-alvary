@@ -20,6 +20,7 @@ from test_postgres_series_publishing import (
     a_series,
     appearance,
     edit,
+    events,
     export,
     rows,
     run,
@@ -224,6 +225,11 @@ def test_a_series_recorded_twice_is_the_series_it_duplicates_both_ways(followed)
     assert all(e["collections"] == [{"id": GAZETTE, "name": NAME, "kind": "gazette"}] for e in under_real)
     # Resolving a duplicate is not news of the record.
     assert [e["changed_fields"] for e in under_real] == [["publications"], ["summary"]]
+    # Nor is moving its publications to the real series, which the workbench does with that decision (M11-32).
+    before = len(events(store))
+    run(store, export(appearance(1, work, GAZETTE, revision=2), series=merged))
+    assert len(events(store)) == before
+    assert [r["series_id"] for r in rows(store, "source_publication", "corpus")] == [GAZETTE]
     # A new filter on the duplicate is refused; a token issued for it before, and a saved monitor, go on.
     assert refusal(client, collection=OLD)[0] == 400
     resumed = client.get("/api/changes", params={"collection": OLD, "resume_token": token})

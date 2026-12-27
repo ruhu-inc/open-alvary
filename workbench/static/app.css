@@ -31,7 +31,7 @@ button.primary { background: var(--accent); color: var(--accent-ink); border-col
 button.primary:hover { filter: brightness(1.12); }
 button.small { padding: .1rem .45rem; font-size: 13px; }
 button:disabled { opacity: .5; cursor: not-allowed; }
-input[type=text], input[type=email], select, textarea { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: .35rem .5rem; }
+input[type=text], input[type=email], .toolbar-line input[type=search], select, textarea { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: .35rem .5rem; }
 textarea { width: 100%; resize: vertical; }
 /* A field with the focus: a slightly darker edge, never a heavy outline or a ring (as the site and console,
    the owner 2026-12-10). The transparent outline is for forced colours, which draw it in the system's colour. */
@@ -609,6 +609,11 @@ table.publishing th, table.publishing td { text-align: left; padding: .35rem .5r
 .series-picker button { width: min(100%, 32rem); text-align: left; }
 .series-facts th { width: 11rem; font-weight: 600; vertical-align: top; }
 .series-unlinked { columns: 2 18rem; padding-left: 1.1rem; }
+.series-places { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: .4rem; }
+.series-move { border-left: 4px solid var(--accent, var(--line)); padding-left: .8rem; margin: .6rem 0; }
+.series-dialog { width: min(56rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); overflow: auto; border: 1px solid var(--line); border-radius: 10px; padding: 1.1rem; background: var(--panel); color: var(--ink); }
+.series-dialog::backdrop { background: rgb(0 0 0 / 45%); }
+.series-dialog h2 { margin-top: 0; }
 .series-form > .hint { margin: .2rem 0 .8rem; font-size: 13px; }
 
 
@@ -617,6 +622,7 @@ table.publishing th, table.publishing td { text-align: left; padding: .35rem .5r
   .bar, .toolbar-line, .editor-actions, .viewer-tools { flex-wrap: wrap; }
   .finding-more input, .finding-more select, .finding-more textarea { max-width: 100%; box-sizing: border-box; }
   #crumbs { white-space: normal; }
+  #who { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .8rem; }
   .bar > *, #crumbs, .editor-field, .editor-grid > *, .finding-more fieldset,
   .editor-card, .series-row > *, .toolbar-line > * { min-width: 0; max-width: 100%; }
   .editor-grid, .editor-grid.wide, .editor-grid.wide-pair { grid-template-columns: minmax(0, 1fr); }

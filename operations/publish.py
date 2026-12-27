@@ -108,7 +108,13 @@ from schema.models import (
 from workbench import content
 from workbench.content import Library
 from workbench.review import Review
-from workbench.store import PUBLISH_TIME_LIMIT, STOPPED_RUN, publication_run, publication_status
+from workbench.store import (
+    PUBLISH_TIME_LIMIT,
+    STOPPED_RUN,
+    appearance_outcome,
+    publication_run,
+    publication_status,
+)
 from workbench.store import Store as ReviewStore
 
 DECISIONS = Path(__file__).resolve().parents[1] / "ingestion" / "decisions"
@@ -2604,6 +2610,16 @@ class PublicationLog:
                 if not done.rowcount:
                     db.execute(insert(publication_status).values(**values))
 
+    def appearances(self, run: int, outcomes: dict[str, tuple[int, str | None]]) -> None:
+        """What this run made of each appearance it looked at, in place of what an earlier one had."""
+        now = datetime.now(UTC)
+        with self.engine.begin() as db:
+            for occurrence_id, (revision, outcome) in sorted(outcomes.items()):
+                values = {"revision": revision, "outcome": outcome, "run_id": run, "at": now}
+                mine = appearance_outcome.c.occurrence_id == occurrence_id
+                if not db.execute(update(appearance_outcome).where(mine).values(**values)).rowcount:
+                    db.execute(insert(appearance_outcome).values(occurrence_id=occurrence_id, **values))
+
 
 def record_withdrawals_on_failure(log, number, previous, store):
     """A later refusal cannot undo a committed withdrawal or leave its pill public.
@@ -4070,6 +4086,7 @@ def _run_once(
             )  # fmt: skip
         if not dry_run:
             log.record(number, rows, previous)
+            log.appearances(number, series_step.outcomes)
     except Exception as error:
         target_store.before_changes = None
         if not dry_run:
