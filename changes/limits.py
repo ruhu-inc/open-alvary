@@ -24,6 +24,7 @@ SERIES_OFF_SHOWN_DAYS = 30  # how long a monitor says it was paused, once the fi
 
 # --- matching (changes.worker) ---
 BATCH, PER_RUN = 500, 10_000
+LAG_WARNING = timedelta(minutes=30)
 
 # --- digests (changes.digests) ---
 PER_EMAIL = 50
@@ -44,4 +45,8 @@ FAILING_AFTER, PAUSE_AFTER = 3, 20  # consecutive failed attempts
 OVERLAP = timedelta(hours=24)  # an old secret keeps signing after a rotation
 VERIFY_PER_HOUR, REPLAYS_PER_HOUR = 5, 10
 TESTS_PER_ENDPOINT, TESTS_PER_ORGANISATION = 10, 20
+DELIVERIES_PER_RUN = 100
+# At most this many of a run's deliveries for one organisation: a burst for one never holds up the rest,
+# and one organisation cannot spend the whole of every run.
+DELIVERIES_PER_ORGANISATION = 50
 BUDGET = 150.0  # seconds one run may spend on deliveries

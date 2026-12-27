@@ -212,4 +212,4 @@ Feeds are for reading, not for keeping a copy: use the feed API above for that. 
 
 ## From an AI tool
 
-Connected AI tools read the same changes with the `list_changes` and `get_change` [tools](/docs/api/mcp#list_changes). `list_changes` takes `collection` as the feed does. Ask, for example, "What changed in Nigeria's catalogue this month?"
+Connected AI tools read the same changes with the `list_changes` and `get_change` [tools](/docs/api/mcp#list_changes). `list_changes` takes `collection` and `issuer` as the feed does. Ask, for example, "What changed in Nigeria's catalogue this month?"

@@ -45,6 +45,8 @@ from changes import series
 from changes.feed import OPT_IN, Feed, _Visibility, keyword_stands
 from changes.limits import (
     BUDGET,
+    DELIVERIES_PER_ORGANISATION,
+    DELIVERIES_PER_RUN,
     FAILING_AFTER,
     MAX_ANSWER,
     MAX_BODY,
@@ -1139,12 +1141,13 @@ def deliver(
     mailer,
     base: str,
     now: datetime | None = None,
-    limit: int = 100,
+    limit: int = DELIVERIES_PER_RUN,
     budget: float = BUDGET,
     clock: Callable[[], float] = time.monotonic,
 ) -> dict:
     """Attempt due deliveries. Each is claimed in a short transaction, sent outside it, then
-    recorded, so a slow endpoint holds no database locks. One delivery that fails in any way is
+    recorded, so a slow endpoint holds no database locks. Organisations take turns: each one's oldest due
+    delivery goes before any one's second, and none has more than its share of a run (M11). One delivery that fails in any way is
     recorded against it and the rest go on; once the time budget is spent, the rest wait."""
     now = now or datetime.now(UTC)
     started = clock()
@@ -1162,15 +1165,24 @@ def deliver(
         claimed = (
             conn.execute(
                 text(
-                    f"UPDATE {table} SET next_attempt_at = :lease WHERE id IN (SELECT d.id FROM {table} d"
+                    f"UPDATE {table} SET next_attempt_at = :lease WHERE id IN (SELECT d.id FROM {table} d JOIN (SELECT w.id,"
+                    " row_number() OVER (PARTITION BY x.organisation_id ORDER BY w.next_attempt_at, w.id) AS turn"
+                    f" FROM {table} w JOIN {accounts._t(conn, 'webhook_endpoint')} x ON x.id = w.endpoint_id"
+                    " WHERE w.state = 'pending' AND w.next_attempt_at <= :now"
+                    " AND x.state IN ('active', 'failing')) q ON q.id = d.id AND q.turn <= :share"
                     f" JOIN {accounts._t(conn, 'webhook_endpoint')} e ON e.id = d.endpoint_id"
                     f" JOIN {accounts._t(conn, 'organisation')} o ON o.id = e.organisation_id"
                     " WHERE d.state = 'pending' AND d.next_attempt_at <= :now AND e.state IN ('active', 'failing')"
                     # Held while its organisation is suspended or deleted (item 9); in time, abandoned.
-                    f" AND o.state IN {MONITORING} ORDER BY d.next_attempt_at"
+                    f" AND o.state IN {MONITORING} ORDER BY q.turn, d.next_attempt_at"
                     " LIMIT :n FOR UPDATE OF d SKIP LOCKED) RETURNING id"
                 ),
-                {"now": now, "lease": now + timedelta(minutes=15), "n": limit},
+                {
+                    "now": now,
+                    "lease": now + timedelta(minutes=15),
+                    "n": limit,
+                    "share": DELIVERIES_PER_ORGANISATION,
+                },
             )
             .scalars()
             .all()

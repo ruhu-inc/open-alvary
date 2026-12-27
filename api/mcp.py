@@ -429,7 +429,7 @@ TOOLS = [
         "reviewer checked) recorded or withdrawn, reviewed memberships of the African Union and the "
         "regional bodies recorded, ended or corrected, and members' suspensions from participation recorded "
         "or lifted (a suspended member remains one). Filter by jurisdiction, work, type, document class, "
-        "language, series (collection) or keyword. Pass the returned resume_token next time to get only newer changes. With a "
+        "language, authority (issuer), series (collection) or keyword. Pass the returned resume_token next time to get only newer changes. With a "
         "key, a record withdrawn because its rights record changed is named by its IDs only; other "
         "withdrawals of records no longer public, and a text withdrawn for privacy, name nothing. Reflects "
         "catalogue commits only, not every change in a jurisdiction's law.",
@@ -471,6 +471,15 @@ TOOLS = [
                     "items": {"type": "string"},
                     "maxItems": 50,
                     "description": "Languages of the affected text, such as en.",
+                },
+                "issuer": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "maxItems": 50,
+                    "description": "Catalogue authority IDs, such as ng-cbn (authority_id on a source). "
+                    "One authority is recorded for each record, so a record issued by several is found under "
+                    "one of them only, and changes recorded before authorities were carry none. An authority "
+                    "with no public record is refused like an unknown one.",
                 },
                 "collection": {
                     "type": "array",
@@ -904,7 +913,7 @@ def changes_tool(conn, name, arguments, keyed: bool = False):
         if set(arguments) != {"event_id"} or not isinstance(event_id, str) or len(event_id) != 36:
             return None
         return feed.event(event_id)
-    lists = ("jurisdiction", "work", "type", "class", "language", "collection")
+    lists = ("jurisdiction", "work", "type", "class", "language", "issuer", "collection")
     if not set(arguments) <= {*lists, "q", "resume_token", "cursor", "limit"}:
         return None
     if any(

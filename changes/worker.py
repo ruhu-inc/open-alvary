@@ -19,7 +19,7 @@ from sqlalchemy.engine import Engine
 from accounts import mail
 from accounts.ids import new_id
 from accounts.store import AccountError, Accounts
-from changes import series, webhooks
+from changes import metrics, series, webhooks
 from changes.digests import PER_EMAIL as PER_EMAIL
 from changes.digests import Digests
 from changes.digests import last_send as last_send
@@ -351,6 +351,13 @@ def expire(accounts: Accounts) -> int:
         return expired(conn)
 
 
+def delivering() -> bool:
+    """Whether anything is sent. ``ALVARY_CHANGES_DELIVERY=off`` stops every digest and webhook at once;
+    matching goes on, so each inbox stays complete. A webhook delivery held for longer than a day is given
+    up as any other is, and a digest due meanwhile is prepared when sending is on again."""
+    return os.getenv("ALVARY_CHANGES_DELIVERY", "on").strip().lower() != "off"
+
+
 class StepsFailed(RuntimeError):
     """Raised after every step has had its turn, so the job is marked failed (and alerts) while one
     step's failure never stops the others."""
@@ -361,12 +368,15 @@ def run(accounts: Accounts, mailer: mail.Mailer, base: str, hooks: "webhooks.Web
     steps = [
         ("expired", lambda: expire(accounts)),
         ("matched", lambda: match(accounts)),
-        ("digests", lambda: digests(accounts, mailer, base)),
     ]
-    if webhooks.Sealer.from_environment() is not None or hooks._sealer is not None:
-        steps.append(("webhooks", lambda: webhooks.deliver(accounts, hooks, mailer, base)))
+    if not delivering():
+        log.warning("Digests and webhooks are off: ALVARY_CHANGES_DELIVERY is off")
     else:
-        log.warning("Webhook delivery is off: ALVARY_WEBHOOK_KEYS is not set")
+        steps.append(("digests", lambda: digests(accounts, mailer, base)))
+        if webhooks.Sealer.from_environment() is not None or hooks._sealer is not None:
+            steps.append(("webhooks", lambda: webhooks.deliver(accounts, hooks, mailer, base)))
+        else:
+            log.warning("Webhook delivery is off: ALVARY_WEBHOOK_KEYS is not set")
     steps += [("paused", lambda: enforce_limits(accounts, mailer, base)), ("purged", lambda: purge(accounts))]
     result, failed = {}, []
     for name, step in steps:
@@ -381,6 +391,10 @@ def run(accounts: Accounts, mailer: mail.Mailer, base: str, hooks: "webhooks.Web
                 raise
             log.exception("The worker's %s step failed", name)
             failed.append(name)
+    try:
+        metrics.report(accounts)
+    except Exception:
+        log.exception("The worker's metrics could not be read")
     if failed:
         raise StepsFailed(f"Steps failed: {', '.join(failed)}; the others ran: {result}")
     return result
