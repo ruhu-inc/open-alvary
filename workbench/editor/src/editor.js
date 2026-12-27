@@ -231,29 +231,45 @@ function splitReadings(flags, positions) {
   return blocked;
 }
 
-// Compare printed numbers without changing their stored spelling. Decimal
-// digits in Unicode occur in consecutive sets of ten, including adjacent sets.
+// Match ingestion.compare.LOOK_ALIKES for comparisons only. Neither the
+// source reading nor the characters saved by the reviewer are rewritten.
+const lookAlikes = new Map([..."ΑΒΕΖΗΙΚΜΝΟΡΤΥΧοΑВЕКМНОРСТХаеорсух"]
+  .map((letter, i) => [letter, "ABEZHIKMNOPTYXoABEKMHOPCTXaeopcyx"[i]]));
+
 function markerKey(value) {
-  return value.normalize("NFKC").replace(/\p{Cf}/gu, "").replace(/\p{Nd}/gu, digit => {
-    const code = digit.codePointAt(0);
-    let start = code;
-    while (/\p{Nd}/u.test(String.fromCodePoint(start - 1))) start--;
-    return String((code - start) % 10);
-  }).replace(/(\d[A-Z]?\.)[\p{White_Space}\u001c-\u001f—–-]+(?=\(\d)/gu, "$1-"); // 2. (1), 2.—(1), 2.--(1)
+  return value.normalize("NFKC").replace(/\p{Cf}/gu, "")
+    .replace(/[\p{Script=Greek}\p{Script=Cyrillic}]/gu, letter => lookAlikes.get(letter) || letter)
+    .replace(/\p{Nd}/gu, digit => {
+      // Decimal digits occur in consecutive sets of ten, including adjacent sets.
+      const code = digit.codePointAt(0);
+      let start = code;
+      while (/\p{Nd}/u.test(String.fromCodePoint(start - 1))) start--;
+      return String((code - start) % 10);
+    })
+    .replace(/\((?:[a-z]{1,2}|[ivxl]{1,6})\)/giu, part => part.toLowerCase())
+    .replace(/[\p{White_Space}\u001c-\u001f]+/gu, " ")
+    .replace(/(\d[A-Z]?\.)[ —–―-]*(?=\(\d{1,3}[A-Z]?\)(?: |$))/gu, "$1-");
 }
 
-// A number can be a chip or printed words, even without a movement flag.
-// Count occurrences so a change of spelling can retain the current number
-// without borrowing the same number from a different item.
+// Reconciliation can move just one part of 2. (1). Reserve both components
+// as well as the whole, even when the full number is printed with a dash.
+function markerKeys(word) {
+  return printedMarker.test(word) && word.includes("-") ? [word, ...word.split("-")] : [word];
+}
+
+// The number and the start of its body can form a single printed marker.
+// Keep notes and different items separate. Count occurrences so an isolated
+// chip can still change spelling without taking another item's number.
 function numberInventory(units) {
   const counts = new Map();
   for (const unit of units) {
     if (unit.kind === "table") continue;
-    const fields = [unit.marker, unit.text, ...(unit.notes || [])];
-    fields.forEach((field, index) => {
+    const line = [unit.marker, unit.text].filter(Boolean).join(" ");
+    [line, ...(unit.notes || [])].forEach((field, index) => {
       if (!field) return;
-      for (const { word } of tokens(markerKey(field))) {
-        if (index === 0 || printedMarker.test(word)) counts.set(word, (counts.get(word) || 0) + 1);
+      for (const { word, start } of tokens(markerKey(field))) {
+        if (!(index === 0 && unit.marker && start === 0) && !printedMarker.test(word)) continue;
+        for (const key of markerKeys(word)) counts.set(key, (counts.get(key) || 0) + 1);
       }
     });
   }
@@ -269,7 +285,7 @@ function liveAmount(doc, from, spec, words) {
 function possibleNumber(words) {
   // Ingestion treats c) and iii) as number-like even with a lost opening
   // parenthesis. OCR may also split the brackets or lose the closing one.
-  const reading = words.normalize("NFKC").replace(/\p{Cf}/gu, "");
+  const reading = markerKey(words);
   return /\p{N}/u.test(words) || /\p{N}/u.test(reading) ||
     /^(?:[a-z]|[ivxl]{1,6})$|\(\s*[a-z]|(?:^|\s)(?:[a-z]{1,2}|[ivxl]{1,6})\s*[).]/iu.test(reading);
 }
@@ -293,7 +309,9 @@ export function initialDecorations(doc, flags, machineUnits, units, visible = ()
     for (const number of Object.values(conflict.checks || {})) {
       if (!number) continue;
       disputed.add(markerKey(number));
-      for (const { word } of tokens(number)) disputed.add(markerKey(word));
+      for (const { word } of tokens(markerKey(number))) {
+        for (const key of markerKeys(word)) disputed.add(key);
+      }
     }
   }
   const occupied = numberInventory(machineUnits);

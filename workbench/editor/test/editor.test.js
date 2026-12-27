@@ -1428,6 +1428,91 @@ test("a compound marker has one identity across dash runs and separate printed w
   }
 });
 
+test("OCR lookalikes of letter markers cannot become a heading or margin note", () => {
+  for (const [previous, at] of [
+    [{ kind: "heading", text: "Old Margin" }, 0],
+    [{ kind: "paragraph", text: "Here.", notes: ["Old Margin"] }, 1],
+  ]) {
+    const units = [previous, { kind: "list_item", text: "198 requests." }];
+    const chip = { ...registerFlag, id: "chip", kind: "marker_conflict", tokens: [0, 0],
+      primary: units[1].text, checks: { azure: "(a)", mineru: "(b)" } };
+    // Cyrillic es, Greek omicron and a Cyrillic letter inside a longer reading.
+    for (const ocr of ["\u0441)", "(\u0441)", "\u03bf)", "New (\u0441 )", "\u0441\uFEFF）"]) {
+      const change = { ...registerFlag, primary: "Old", tokens: [at, at + 1], checks: { azure: "", mineru: "", ocr } };
+      const page = flaggedPage([chip, change], units);
+      assert.ok(readingTransaction(page.state, "ref", ocr, "ocr") === null, ocr);
+      page.accept("chip", "(b)", "mineru");
+      assert.ok(readingTransaction(page.state, "ref", ocr, "ocr") === null, ocr);
+      assert.deepEqual(fromDoc(page.state.doc), [previous, { ...units[1], marker: "(b)" }]);
+    }
+  }
+});
+
+test("a moved part of a compound number stays reserved when the movement is hidden or resolved", () => {
+  const first = { kind: "list_item", marker: "1.", text: "198 requests." };
+  const moved = { ...registerFlag, id: "move", kind: "moved", severity: "low", tokens: [4, 5],
+    primary: "2.", checks: { mineru: "" } };
+  for (const second of [
+    { kind: "list_item", marker: "2. (1)", text: "199 requests." },
+    { kind: "list_item", text: "2. (1) 199 requests." },
+    { kind: "list_item", marker: "２.―(１)", text: "199 requests." },
+    { kind: "list_item", marker: "2.—(1)", text: "199 requests." },
+  ]) {
+    const units = [{ kind: "heading", text: "Margin" }, first, second];
+    for (const mineru of ["2.", "(1)", "٢."]) {
+      const change = { ...registerFlag, tokens: [1, 2], primary: "1.", checks: { azure: "3.", mineru } };
+      for (const visible of [() => true, f => f !== moved]) {
+        const page = flaggedPage([change, moved], units, visible);
+        const blocked = () => assert.ok(readingTransaction(page.state, "ref", mineru, "mineru") === null, mineru);
+        blocked();
+        page.resolve(["move"], { decision: "keep" });
+        blocked();
+        page.command(commands.undo);
+        blocked();
+        assert.ok(readingTransaction(page.state, "ref", "3.", "azure"));
+        assert.deepEqual(fromDoc(page.state.doc), units);
+      }
+    }
+  }
+});
+
+test("a marker and leading body number reserve their compound on both original and edited pages", () => {
+  const first = { kind: "list_item", marker: "1.", text: "198 requests." };
+  const second = { kind: "list_item", marker: "2.", text: "199 requests." };
+  const change = { ...registerFlag, tokens: [0, 1], primary: "1.", checks: { azure: "2.—(2)", mineru: "2.—(1)" } };
+  const available = page => Boolean(readingTransaction(page.state, "ref", "2.—(1)", "mineru"));
+  for (const prefix of ["(1) ", "(١) ", "— (１) "]) {
+    const printed = [first, { ...second, text: prefix + second.text }];
+    const original = flaggedPage([change], printed);
+    assert.equal(available(original), false);
+    assert.ok(readingTransaction(original.state, "ref", "2.—(2)", "azure"));
+    const page = flaggedPage([change], [first, second]);
+    assert.equal(available(page), true);
+    page.type(inWords(page.state.doc, 1), prefix);
+    assert.deepEqual(fromDoc(page.state.doc), printed);
+    assert.equal(available(page), false);
+    page.command(commands.undo);
+    assert.equal(available(page), true);
+    page.command(commands.redo);
+    assert.equal(available(page), false);
+  }
+});
+
+test("equivalent OCR spelling cannot hide another item's printed number", () => {
+  const first = { kind: "list_item", marker: "1.", text: "198 requests." };
+  for (const [printed, mineru] of [
+    ["2.―(1)", "2.—(1)"], ["2.(1)", "2.—(1)"], ["2. — (1)", "2.-(1)"],
+    ["(\u0441)", "(c)"], ["(\u03bf)", "(o)"], ["(A)", "(a)"],
+  ]) {
+    const change = { ...registerFlag, primary: "1.", tokens: [0, 1], checks: { azure: "3.", mineru } };
+    const other = { kind: "list_item", text: printed + " 199 requests." };
+    const page = flaggedPage([change], [first, other]);
+    assert.ok(readingTransaction(page.state, "ref", mineru, "mineru") === null, printed);
+    page.accept("ref", "3.", "azure");
+    assert.deepEqual(fromDoc(page.state.doc), [{ ...first, marker: "3." }, other]);
+  }
+});
+
 test("the target itself does not block a spelling correction but another owner still does", () => {
   for (const [marker, azure] of [["2.", "٢."], ["2.—(1)", "2.-(1)"], ["2.—(1)", "2.--(1)"]]) {
     const first = { kind: "list_item", marker, text: "198 requests." };
