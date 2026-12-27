@@ -725,6 +725,7 @@ a.link-button:hover { border-color: var(--accent); }
 .sr-reason { flex: 1 1 22rem; min-width: 0; display: grid; gap: .2rem; }
 .sr-reason .hint, .sr-reason .field-error { margin: 0; }
 .sr-buttons { margin: 0; display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; }
+.sr-slot { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .3rem; margin-right: .6rem; }
 .sr-more, .sr-keys { margin: 0; }
 .sr-more > summary, .sr-keys > summary { cursor: pointer; font-weight: 600; }
 .sr-draft { border: 1px solid var(--medium); background: var(--warn-bg); border-radius: 6px; padding: .5rem .7rem; display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }

@@ -248,7 +248,7 @@ async function structureView(actId, focusIssue = false) {
     return "";
   };
   const drawTree = () => {
-    const kids = new Map(), before = new Map(current.nodes.map((n) => [n.locator, n]));
+    const kids = new Map(), before = new Map(current.nodes.map((n) => [n.locator, n])), now = byLocator();
     for (const node of shown) {
       if (node.kind === "document") continue;
       if (!kids.has(node.parent)) kids.set(node.parent, []);
@@ -259,7 +259,7 @@ async function structureView(actId, focusIssue = false) {
       const isOpen = open.has(node.locator) ? open.get(node.locator) : !closedByDefault.has(node.kind);
       const badge = changed() ? badgeFor(node, before) : "";
       const name = node.kind === "contents_entry"
-        ? "Contents " + (node.label || node.heading || node.locator) + " → " + (node.target ? structureNodeName(byLocator().get(node.target)) : "nothing")
+        ? "Contents " + (node.label || node.heading || node.locator) + " → " + (node.target ? structureNodeName(now.get(node.target)) : "nothing")
         : structureNodeName(node);
       const item = el("li", { role: "treeitem", "data-loc": node.locator, "aria-level": String(level), tabindex: "-1",
         "aria-selected": String(node.locator === sel.locator), "aria-expanded": children.length ? String(isOpen) : null },
@@ -631,36 +631,35 @@ async function structureView(actId, focusIssue = false) {
   function openMore(form) {
     more.open = true;
     drawMore();
-    (moreBody.querySelector(`[data-form="${form}"] select, [data-form="${form}"] button`) || more.querySelector("summary")).focus();
+    (moreBody.querySelector(`[data-form="${form}"] button:not([disabled]), [data-form="${form}"] select`) || more.querySelector("summary")).focus();
   }
+  // Provisions a correction needs besides the selected one are taken from the selection too, one at a
+  // time, rather than from lists: a list of every provision of a long Act is thousands of lines.
+  const picks = {};
   function drawMore() {
     if (!more.open) return;
-    const nodes = shown.filter((n) => n.kind !== "document"), map = byLocator();
-    const picked = map.get(sel.locator);
+    const map = byLocator(), picked = map.get(sel.locator);
     const pickedName = picked ? structureNodeName(picked) : "nothing selected";
-    const pick = (label, items, value) => {
-      const select = el("select", { class: "structure-fit" }, items.map((n) => el("option", { value: n.locator, text: structureNodeName(n) + (n.page_start ? " · p. " + n.page_start : "") })));
-      if (value && items.some((n) => n.locator === value)) select.value = value;
-      return [el("label", {}, label + " ", select), select];
-    };
     const plain = (label, values) => { const select = el("select", {}, values.map((v) => el("option", { value: v, text: v }))); return [el("label", {}, label + " ", select), select]; };
     const group = (form, title, ...children) => el("fieldset", { class: "dated-group", "data-form": form }, el("legend", { text: title }), ...children);
+    const slot = (key, label, allow = () => true) => {
+      const node = map.get(picks[key]);
+      if (!node) delete picks[key];
+      return el("span", { class: "sr-slot" }, label + ": ", el("strong", { dir: "auto", text: node ? structureNodeName(node) : "not chosen" }), " ",
+        button("Use the selected one", () => { picks[key] = sel.locator; drawMore(); moreBody.querySelector(`[data-slot="${key}"]`)?.focus(); },
+          { "data-slot": key, "aria-label": label + ": use the selected provision", disabled: !picked || !allow(picked) }));
+    };
     const [startLabel, startLevel] = plain("Level", STRUCTURE_LEVELS);
     const skips = el("input", { type: "checkbox" });
     const at = sel.start ?? lines[activeLine].start;
     const atLine = lines[lineAt(at)];
     // A line picked whole starts at its printed number or letter, past any opening quotation mark.
     const from = at === atLine.start ? atLine.start + enc.encode(atLine.text.match(/^[\s“‘«"']*/)[0]).length : at;
-    const [parentLabel, parent] = pick("New parent", shown, picked?.parent);
     const [kindLabel, kind] = plain("Level", STRUCTURE_LEVELS);
-    const [firstLabel, first] = pick("First", nodes, sel.locator);
-    const [lastLabel, last] = pick("Last", nodes, sel.locator);
     const [asLabel, as] = plain("Mark as", ["quotation", "notice", "schedule", "opinion", "list"]);
-    const entries = nodes.filter((n) => n.kind === "contents_entry"), targets = nodes.filter((n) => n.kind === "section");
-    const [entryLabel, entry] = pick("Contents entry", entries, picked?.kind === "contents_entry" ? sel.locator : null);
-    const [targetLabel, target] = pick("Opens", targets, picked?.kind === "section" ? sel.locator : null);
+    const hasEntries = shown.some((n) => n.kind === "contents_entry");
     moreBody.replaceChildren(
-      el("p", { class: "muted", text: "Selected: " + pickedName + ". Select a provision in the structure, or a line in the reviewed words, then choose." }),
+      el("p", { class: "muted", text: "Selected: " + pickedName + ". Select a provision in the structure, or a line in the reviewed words, then use it below." }),
       group("start", "Start a provision at the selected line",
         el("p", { class: "structure-words", dir: "auto", text: "Line: " + (atLine.text.slice(0, 120) || "(empty line)") }),
         el("p", {}, startLabel, " ", el("label", {}, skips, " The printed numbering skips a number here (sections only)"), " ",
@@ -668,15 +667,17 @@ async function structureView(actId, focusIssue = false) {
       group("merge", "Merge with the one before",
         el("p", {}, button("Merge " + pickedName + " into the one before", () => change([...operations, { merge_previous: sel.locator }]), { disabled: !picked }))),
       group("move", "Change level or parent",
-        el("p", {}, parentLabel, " ", kindLabel, " ", button("Move " + pickedName, () => change([...operations, { move: sel.locator, parent: parent.value, kind: kind.value }]), { disabled: !picked }))),
+        el("p", {}, slot("move", "Provision to move"), " ", slot("parent", "New parent"), " ", kindLabel, " ",
+          button("Move it", () => change([...operations, { move: picks.move, parent: picks.parent, kind: kind.value }]), { disabled: !picks.move || !picks.parent }))),
       group("range", "Mark a range as something other than provisions",
-        el("p", {}, firstLabel, " ", lastLabel, " ", asLabel, " ", button("Mark the range", () => change([...operations, { scope: as.value, first: first.value, last: last.value }]), { disabled: !nodes.length })),
+        el("p", {}, slot("first", "First"), " ", slot("last", "Last"), " ", asLabel, " ",
+          button("Mark the range", () => change([...operations, { scope: as.value, first: picks.first, last: picks.last }]), { disabled: !picks.first || !picks.last })),
         el("p", { class: "hint", text: "A marked range loses its separate provision addresses. Check every link the line above lists before saving." })),
       group("entry", "What a contents entry opens",
-        entries.length
-          ? el("p", {}, entryLabel, " ", targetLabel, " ",
-              button("Relink the entry", () => change([...operations, { entry: entry.value, target: target.value }]), { disabled: !targets.length }), " ",
-              button("Remove the link", () => change([...operations, { unlink_entry: entry.value }])))
+        hasEntries
+          ? el("p", {}, slot("entry", "Contents entry", (n) => n.kind === "contents_entry"), " ", slot("target", "Opens", (n) => n.kind === "section"), " ",
+              button("Relink the entry", () => change([...operations, { entry: picks.entry, target: picks.target }]), { disabled: !picks.entry || !picks.target }), " ",
+              button("Remove the link", () => change([...operations, { unlink_entry: picks.entry }]), { disabled: !picks.entry }))
           : el("p", { class: "muted", text: "This text has no contents entry." })),
       el("p", {}, button("Go back to the machine's structure", () => change([]), { disabled: !operations.length })));
   }

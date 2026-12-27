@@ -161,6 +161,28 @@ try {
   await expect(button("Undo")).toBeDisabled();
   await expect(page.getByText("This text has no contents entry.")).toBeVisible();
 
+  // The other corrections take their provisions from the selection, one at a time.
+  await expect(button("Move it")).toBeDisabled();
+  await tree.getByRole("treeitem", { name: /Section 3/ }).click();
+  await act(page.getByRole("button", { name: "Provision to move: use the selected provision" }));
+  await expect(page.locator('[data-form="move"]')).toContainText("Provision to move: Section 3");
+  await expect(page.getByRole("button", { name: "Provision to move: use the selected provision" })).toBeFocused();
+  await tree.getByRole("treeitem", { name: /Section 2/ }).click();
+  await act(page.getByRole("button", { name: "New parent: use the selected provision" }));
+  await page.locator('[data-form="move"] select').selectOption("subsection");
+  await act(button("Move it"));
+  // The server knows a subsection by its printed number; the refusal is shown and nothing is left in hand.
+  await expect(outcome).toContainText("That correction cannot be made. A subsection needs its printed number in parentheses.");
+  await expect(button("Undo")).toBeDisabled();
+  await tree.getByRole("treeitem", { name: /Section 3/ }).click();
+  await act(button("Merge Section 3 into the one before"));
+  await expect(outcome).toContainText("Section 3 removed");
+  await expect(outcome).toContainText("0 words changed");
+  await expect(tree.getByRole("treeitem", { name: /Section 3/ })).toHaveCount(0);
+  await act(button("Undo"));
+  await expect(outcome).toContainText("Nothing is changed yet");
+  await expect(tree.getByRole("treeitem", { name: /Section 3/ })).toHaveCount(1);
+
   // Keyboard: the tree moves the selection, and the words and the page follow.
   await tree.getByRole("treeitem", { name: /Section 1/ }).click();
   await expect(page.getByText("Page 1 of 2")).toBeVisible();
