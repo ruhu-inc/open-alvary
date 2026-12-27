@@ -47,7 +47,7 @@ try {
   // The issue's words are marked in the reviewed words, and its provision in the structure.
   await expect(words.locator("mark")).toHaveText(/3\. A permit lasts one year\./);
   await expect(tree.getByRole("treeitem", { selected: true })).toContainText("Section 2");
-  await expect(page.getByText("Find line 2 of unit 1 on page 2. No position on the page image is recorded for this line.")).toBeVisible();
+  await expect(page.getByText("Find line 2 of unit 1 on page 2. No position on the page image is recorded for this page.")).toBeVisible();
 
   // E5.1: the words are the same bytes before and after a boundary correction.
   // Read as the page reads it: the request carries the claim.
@@ -229,6 +229,32 @@ try {
   // The place is in the address: a reload comes back to it.
   await tree.getByRole("treeitem", { name: /Section 3/ }).click();
   expect(page.url()).toContain("at=sec_3");
+
+  // Where another reader recorded the printed lines, the one with the selected words is marked on the image,
+  // and a press on a printed line selects its words. Two lines with the same words: neither is marked.
+  const printed = [{ text: "2. Substitute the following", box: [0, 0.02, 0.5, 0.05] }, { text: "sections.", box: [0, 0.05, 0.2, 0.07] },
+    { text: "5 . Fees are payable in June.", box: [0, 0.2, 0.5, 0.23] }, { text: "3. This Act commences on 1 July.", box: [0, 0.075, 0.24, 0.092] }];
+  let recorded = printed;
+  await page.route("**/pages/2/lines", (route) => route.fulfill({ json: { lines: recorded } }));
+  await page.reload();
+  const mark = page.locator(".sr-frame .region.line");
+  await expect(page.getByText("Marked on the page: the printed line with these words, as another reader recorded it.")).toBeVisible();
+  await expect(mark).toBeVisible();
+  const share = () => page.evaluate(() => { const a = document.querySelector(".sr-frame img").getBoundingClientRect(), b = document.querySelector(".sr-frame .region.line").getBoundingClientRect(); return (b.top - a.top) / a.height; });
+  await expect.poll(share).toBeCloseTo(0.075, 2);
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+  const at = await page.locator(".sr-frame img").boundingBox();
+  // Pressed as a person would: the image is still first, wherever the page has settled.
+  await page.locator(".sr-frame img").click({ position: { x: at.width * 0.2, y: at.height * 0.215 } });
+  await expect(words.locator("mark, .sr-line.is-selected").first()).toContainText("5. Fees are payable in June.");
+  await expect(tree.getByRole("treeitem", { selected: true })).toContainText("Section 2");
+  await expect.poll(share).toBeCloseTo(0.2, 2);
+  recorded = [...printed, { ...printed[3], box: [0, 0.5, 0.24, 0.52] }];
+  await page.reload();
+  await tree.getByRole("treeitem", { name: /Section 3/ }).click();
+  await expect(page.getByText(/2 printed lines begin with these words, so none is marked\./)).toBeVisible();
+  await expect(mark).toBeHidden();
+  await page.unroute("**/pages/2/lines");
 
   // Narrow: one panel at a time, the selection kept; nothing runs off the side.
   await page.setViewportSize({ width: 390, height: 820 });

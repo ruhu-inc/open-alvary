@@ -55,6 +55,10 @@ jobs:
           cd tests/browser
           npx playwright install --with-deps chromium firefox webkit
           npx playwright test
+      - name: The review workbench and the dated reader in the same browsers, each check on its own disposable server
+        run: node tests/browser/workbench.mjs
+        env:
+          WORKBENCH_BROWSERS: chromium,firefox,webkit
       - name: Review editor tests, and both committed workbench bundles built from their source
         run: |
           npm --prefix workbench/editor ci

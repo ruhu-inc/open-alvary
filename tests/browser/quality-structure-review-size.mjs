@@ -115,10 +115,15 @@ try {
   });
   expect(await inView(words.locator(".sr-line.is-active"))).toBe(true);
 
-  await timed("open More corrections", 5000, async () => {
-    await page.locator(".sr-more > summary").click();
-    await expect(page.locator('.sr-more [data-form="start"]')).toBeVisible();
+  // Timed in the page: Playwright's own polling of so large a page takes far longer than the page does.
+  const opened = await page.evaluate(async () => {
+    const more = document.querySelector(".sr-more"), from = performance.now();
+    more.querySelector("summary").click();
+    while (!more.querySelector('[data-form="start"]')?.checkVisibility() && performance.now() - from < 5000) await new Promise(requestAnimationFrame);
+    return Math.round(performance.now() - from);
   });
+  console.log("open More corrections: " + opened + " ms");
+  expect(opened).toBeLessThan(300);
   // No list of every provision is built: the page stays a few controls, however long the Act.
   expect(await page.locator(".sr-more option").count()).toBeLessThan(20);
   expect(problems).toEqual([]);

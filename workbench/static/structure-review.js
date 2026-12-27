@@ -24,6 +24,39 @@ function structureNodeName(node) {
   return [kind, label, node.heading].filter(Boolean).join(" ");
 }
 
+// The words of a line, folded, each with the byte it starts at: accents, case and punctuation read
+// differently by two readers do not keep the same printed line apart. Works in any script.
+function lineWords(text, from = 0) {
+  const enc = new TextEncoder();
+  let at = 0, bytes = from;
+  return [...text.matchAll(/[\p{L}\p{N}\p{M}]+/gu)].map((m) => {
+    bytes += enc.encode(text.slice(at, m.index)).length;
+    at = m.index;
+    const start = bytes;
+    return { start, end: start + enc.encode(m[0]).length, word: m[0].normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase() };
+  }).filter((w) => w.word);
+}
+
+// The one printed line where `words` begin, or how many could be it. A line is recorded on the page
+// image by another reader, so it is matched by its words, and only a single match is shown: one of
+// several would be a guess, and a guess is not where the words are printed.
+function printedAt(printed, words) {
+  let best = 0, found = [];
+  for (const line of printed) {
+    const own = lineWords(line.text).map((w) => w.word);
+    for (let i = 0; i < own.length; i++) {
+      let n = 0;
+      while (n < words.length && i + n < own.length && own[i + n] === words[n]) n++;
+      // The words run on to the end of the printed line, or end before it does.
+      if (!n || (i + n < own.length && n < words.length)) continue;
+      if (n < 3 && n < words.length && i > 0) continue;   // a word or two at a line's end is no evidence
+      if (n > best) { best = n; found = [line]; }
+      else if (n === best && found.at(-1) !== line) found.push(line);
+    }
+  }
+  return { line: found.length === 1 ? found[0] : null, count: found.length };
+}
+
 async function structureView(actId, focusIssue = false) {
   const id = encodeURIComponent(actId), path = "/api/documents/" + id;
   const turn = ++app.turn;
@@ -90,13 +123,38 @@ async function structureView(actId, focusIssue = false) {
 
   // ── Original page ───────────────────────────────────────────────────────────────────────────────
   const image = el("img", { alt: "", draggable: "false" });
-  const frame = el("div", { class: "sr-frame" }, image);
+  const lineBox = el("div", { class: "region line", hidden: true });
+  const frame = el("div", { class: "sr-frame" }, image, lineBox);
   const pageNote = el("p", { class: "sr-note", role: "status" });
   const zoomLabel = el("output", { "aria-label": "Zoom" });
   const pagePick = el("select", { "aria-label": "Original page" },
     pageNumbers.map((n) => el("option", { value: String(n), text: "Page " + n })));
   const editPage = el("a", { target: "_blank", rel: "noopener" });
-  let zoom = 100, placeNote = "";
+  let zoom = 100, placeNote = "", place = null;   // place: the page and words now looked for on the image
+  const printed = new Map();   // page -> its printed lines, asked for once
+  const printedLines = (n) => {
+    if (!printed.has(n)) printed.set(n, api(path + "/pages/" + n + "/lines").then((a) => { if (!a.ok) throw new Error(message(a)); return a.data.lines; }));
+    return printed.get(n);
+  };
+  // Lights the printed line, where one is recorded, and says in words where to look where none is.
+  async function showPlace() {
+    const wanted = place;
+    lineBox.hidden = true;
+    const say = (text) => { if (wanted === place) { placeNote = text; if (!image.hidden && image.complete) pageNote.textContent = text; } };
+    if (!wanted) return say("Between two units of the page. No printed place.");
+    let recorded;
+    try { recorded = await printedLines(wanted.page); }
+    catch { printed.delete(wanted.page); return say(wanted.look + ". Its position on the page image could not be loaded."); }
+    if (wanted !== place) return;
+    if (!recorded.length) return say(wanted.look + ". No position on the page image is recorded for this page.");
+    const { line, count } = printedAt(recorded, wanted.words);
+    if (!line) return say(wanted.look + (count ? ". " + count + " printed lines begin with these words, so none is marked." : ". No recorded printed line has these words, so none is marked."));
+    say("Marked on the page: the printed line with these words, as another reader recorded it.");
+    if (page !== wanted.page || image.hidden) return;
+    placeBox(lineBox, line.box);
+    const top = lineBox.offsetTop, height = pageBox.clientHeight;
+    if (top < pageBox.scrollTop + 20 || top + lineBox.offsetHeight > pageBox.scrollTop + height - 20) pageBox.scrollTop = Math.max(0, top - height / 3);
+  }
   const setZoom = (value) => {
     zoom = Math.max(75, Math.min(400, value));
     zoomLabel.textContent = zoom + "%";
@@ -107,6 +165,7 @@ async function structureView(actId, focusIssue = false) {
     pageCount.textContent = "Page " + n + " of " + pageNumbers.length;
     if (n === page) return;
     page = n;
+    lineBox.hidden = true;
     pagePick.value = String(n);
     editPage.href = `#/doc/${id}/page/${n}`;
     editPage.textContent = "Edit page " + n + " ↗";
@@ -114,26 +173,53 @@ async function structureView(actId, focusIssue = false) {
     scan.hidden = false;
     scan.alt = "Original page " + n;
     pageNote.textContent = "Loading the original…";
-    scan.onload = () => { if (page === n) pageNote.textContent = placeNote; };
+    scan.onload = () => { if (page === n) { pageNote.textContent = placeNote; if (place?.page === n) showPlace(); } };
     scan.onerror = () => { if (page === n) { scan.hidden = true; pageNote.textContent = "The original page is not available here. Its printed place cannot be checked on this screen."; } };
     scan.src = path + "/pages/" + n + "/image";
   };
   pagePick.addEventListener("change", () => showPage(Number(pagePick.value)));
   // The image is moved by dragging, by the scroll bars, or with the arrow keys once the box has focus.
-  const pageBox = el("div", { class: "sr-scroll sr-page-box", tabindex: "0", role: "group", "aria-label": "Page image. Drag, scroll or use the arrow keys to move around it." }, frame);
+  const pageBox = el("div", { class: "sr-scroll sr-page-box", tabindex: "0", role: "group", "aria-label": "Page image. Drag, scroll or use the arrow keys to move around it. Press a printed line to select its words." }, frame);
   let drag = null;
   pageBox.addEventListener("pointerdown", (event) => {
     if (event.button !== 0) return;
-    drag = { x: event.clientX, y: event.clientY, left: pageBox.scrollLeft, top: pageBox.scrollTop };
+    drag = { x: event.clientX, y: event.clientY, left: pageBox.scrollLeft, top: pageBox.scrollTop, moved: false };
     pageBox.setPointerCapture(event.pointerId);
     pageBox.classList.add("is-dragging");
   });
   pageBox.addEventListener("pointermove", (event) => {
     if (!drag) return;
+    if (Math.abs(event.clientX - drag.x) + Math.abs(event.clientY - drag.y) > 4) drag.moved = true;
+    if (!drag.moved) return;
     pageBox.scrollLeft = drag.left - (event.clientX - drag.x);
     pageBox.scrollTop = drag.top - (event.clientY - drag.y);
   });
-  for (const name of ["pointerup", "pointercancel"]) pageBox.addEventListener(name, () => { drag = null; pageBox.classList.remove("is-dragging"); });
+  for (const name of ["pointerup", "pointercancel"]) pageBox.addEventListener(name, (event) => {
+    if (name === "pointerup" && drag && !drag.moved && !image.hidden) pickPrinted(event);
+    drag = null;
+    pageBox.classList.remove("is-dragging");
+  });
+  // A printed line pressed on the image selects its words in the other two panels.
+  async function pickPrinted(event) {
+    const box = image.getBoundingClientRect(), n = page;
+    const x = (event.clientX - box.left) / box.width, y = (event.clientY - box.top) / box.height;
+    let recorded;
+    try { recorded = await printedLines(n); } catch { return; }
+    const line = recorded.find((l) => x >= l.box[0] && x <= l.box[2] && y >= l.box[1] && y <= l.box[3]);
+    if (!line || n !== page) return;
+    const wanted = lineWords(line.text).map((w) => w.word), hits = [];
+    for (const unit of r.data.units.filter((u) => u.page <= n && n <= u.last_page)) {
+      const own = lineWords(words(unit.start, unit.end), unit.start);
+      for (let i = 0; wanted.length && i + wanted.length <= own.length; i++) {
+        if (wanted.every((w, j) => own[i + j].word === w)) hits.push([own[i].start, own[i + wanted.length - 1].end]);
+      }
+    }
+    if (hits.length !== 1) return say(hits.length ? "These words are in the text more than once. Pick the line in the reviewed words." : "The reviewed words do not have this printed line as it is recorded. Compare them.");
+    selectRange(hits[0][0], hits[0][1], "original");
+    sel.picked = true;
+    syncAddress();
+    say("Selected: " + words(...hits[0]).slice(0, 120));
+  }
   const step = (by) => showPage(pageNumbers[Math.max(0, Math.min(pageNumbers.length - 1, pageNumbers.indexOf(page) + by))]);
   const originalPanel = el("section", { class: "sr-panel sr-p-original", "aria-label": "Original page" },
     el("h3", { text: "Original page" }),
@@ -168,12 +254,12 @@ async function structureView(actId, focusIssue = false) {
   const ownerOf = (byte) => shown.findLast((n) => n.kind !== "document" && n.start_byte <= byte && byte < n.end_byte);
   const describePlace = (byte) => {
     const unit = unitAt(byte), owner = ownerOf(byte);
-    if (!unit) { placeNote = "Between two units of the page. No printed place."; return "Between two units of the page."; }
+    if (!unit) { place = null; showPlace(); return "Between two units of the page."; }
     const lineNo = words(unit.start, byte).split("\n").length;
     const pages = unit.page + (unit.last_page !== unit.page ? "–" + unit.last_page : "");
-    placeNote = "Find line " + lineNo + " of unit " + (unit.unit + 1) + " on page " + pages +
-      ". No position on the page image is recorded for this line.";
-    if (page === unit.page && !image.hidden && image.complete) pageNote.textContent = placeNote;
+    place = { page: unit.page, look: "Find line " + lineNo + " of unit " + (unit.unit + 1) + " on page " + pages,
+      words: lineWords(words(byte, unit.end)).slice(0, 40).map((w) => w.word) };
+    showPlace();
     return "Page " + pages + " · unit " + (unit.unit + 1) + " · line " + lineNo + (unit.joined ? " · joined across pages" : "") +
       " · in " + (owner ? structureNodeName(owner) : "no provision");
   };
@@ -352,6 +438,7 @@ async function structureView(actId, focusIssue = false) {
     sel = { start, end, locator: owner?.locator || null };
     paint(start, end, from !== "words");
     setActiveLine(lineAt(start), false);
+    placeLine.textContent = describePlace(start);   // the words themselves, not the start of their line
     markTree(from !== "tree");
     drawMore();
   }

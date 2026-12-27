@@ -1,5 +1,6 @@
 """AT05–11 fictional research reader. Run with python -m demo.quality.reader."""
 
+import os
 from dataclasses import dataclass
 from datetime import date
 from hashlib import sha256
@@ -215,4 +216,6 @@ def application(access=None):
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run(application(), host="127.0.0.1", port=49671, access_log=False)
+    uvicorn.run(
+        application(), host="127.0.0.1", port=int(os.environ.get("UI_PORT", "49671")), access_log=False
+    )

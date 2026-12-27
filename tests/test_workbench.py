@@ -886,7 +886,17 @@ def test_page_regions_come_from_the_positional_readers_output(world):
         ],
     }
     (folder / "azure.json").write_text(json.dumps({"raw": {"analyze": analyze}}))
+    analyze["pages"][0]["lines"] = [{"content": "1. Accounts", "polygon": [1, 2, 7.5, 2, 7.5, 3.1, 1, 3.1]}]
+    (folder / "azure.json").write_text(json.dumps({"raw": {"analyze": analyze}}))
     browser = signed_in(world, "reviewer@example.org")
+    # The lines alone, for the structure screen; none recorded for page 2 is an empty list, never a guess.
+    [line] = browser.get(f"/api/documents/{ACT}/pages/1/lines").json()["lines"]
+    assert (
+        line["text"] == "1. Accounts"
+        and line == browser.get(f"/api/documents/{ACT}/pages/1").json()["lines"][0]
+    )
+    assert browser.get(f"/api/documents/{ACT}/pages/2/lines").json() == {"lines": []}
+    assert client(world).get(f"/api/documents/{ACT}/pages/1/lines").status_code == 401
     region = browser.get(f"/api/documents/{ACT}/pages/1").json()["regions"][0]
     assert region["text"] == "1. Accounts prepared"
     assert [round(v, 3) for v in region["box"]] == [

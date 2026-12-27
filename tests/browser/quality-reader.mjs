@@ -2,7 +2,7 @@
 import { chromium, expect } from "@playwright/test";
 import assert from "node:assert/strict";
 const browser=await chromium.launch();
-const origin="http://127.0.0.1:49671/";
+const origin="http://127.0.0.1:"+(process.env.UI_PORT || "49671")+"/";
 try{
   const context=await browser.newContext({permissions:["clipboard-read","clipboard-write"]});
   const page=await context.newPage();

@@ -1245,6 +1245,17 @@ def create_app(
             result["correction"] = comparison
         return result
 
+    def printed_lines(act_id: str, page: int, found: dict) -> list[dict]:
+        """Where each line is printed on the page image: from the positional check reader, else as the
+        reading carries them on its page. Empty where neither recorded it."""
+        return content.lines(library.staging_for(act_id), act_id, page) or list(found.get("lines") or [])
+
+    @app.get("/api/documents/{act_id}/pages/{page}/lines")
+    def page_lines(request: Request, act_id: str, page: int):
+        auth.current(request, store)
+        act_or_404(act_id)
+        return {"lines": printed_lines(act_id, page, reading_page(act_id, page)[1])}
+
     @app.get("/api/documents/{act_id}/pages/{page}")
     def page_detail(request: Request, act_id: str, page: int):
         auth.current(request, store)
@@ -1262,8 +1273,7 @@ def create_app(
             # Boxes from the positional check reader, else those the reading carries on its page.
             "regions": content.regions(library.staging_for(act_id), act_id, page)
             or list(found.get("regions") or []),
-            "lines": content.lines(library.staging_for(act_id), act_id, page)
-            or list(found.get("lines") or []),
+            "lines": printed_lines(act_id, page, found),
             "reading_sha256": content.reading_sha256(found),
             "latest": {
                 "revision": latest["revision"],
