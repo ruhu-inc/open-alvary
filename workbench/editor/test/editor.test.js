@@ -1169,6 +1169,72 @@ test("dot leaders on either side of a unit boundary cannot hide a number conflic
   assert.ok(readingTransaction(page.state, "chip", "1.", "azure"));
 });
 
+test("split readings use the comparison's whitespace even around dot leaders", () => {
+  const chip = { ...registerFlag, id: "chip", primary: "1.", tokens: [0, 1], checks: { azure: "199", mineru: "2." } };
+  const body = { ...registerFlag, tokens: [2, 3], checks: { azure: "", mineru: "199" } };
+  for (const separator of ["\u0085", "\u001c", "\u001d", "\u001e", "\u001f", "\u00a0", "\u2028", "\u3000"]) {
+    for (const space of [separator, separator + " "]) {
+      const units = [{ kind: "paragraph", marker: "1.", text: "…" + space + "198 requests." }];
+      const number = flaggedPage([chip, { ...body, checks: { azure: "" } }], units);
+      assert.ok(readingTransaction(number.state, "chip", "199", "azure") === null);
+      assert.ok(readingTransaction(number.state, "chip", "2.", "mineru"));
+      const page = flaggedPage([{ ...chip, checks: { azure: "199" } }, body], units);
+      assert.ok(readingTransaction(page.state, "ref", "", "azure") === null);
+      page.accept("ref", "199", "mineru");
+      assert.equal(page.words(), "…" + space + "199 requests.");
+    }
+  }
+});
+
+test("a byte order mark within the text is not a comparison word break", () => {
+  const units = [{ kind: "paragraph", text: "Section 198 requests." }];
+  for (const [offset, extra] of [[8, "0\ufeff"], [11, "\ufeff0"]]) {
+    const page = flaggedPage([{ ...registerFlag, tokens: [1, 2] }], units);
+    page.type(inWords(page.state.doc, 0, offset), extra);
+    assert.ok(readingTransaction(page.state, "ref", "199", "azure") === null);
+    assert.ok(readingTransaction(page.state, "ref", "", "azure") === null);
+  }
+});
+
+test("a disputed list number cannot also be inserted before a short heading or margin note", () => {
+  // restore_markers accepts a missing number before this item's heading or
+  // the previous item's notes. The text comparison reports a separate gap.
+  for (const [previous, at] of [
+    [{ kind: "heading", text: "Margin" }, 0],
+    [{ kind: "paragraph", text: "Section ends here.", notes: ["Margin"] }, 3],
+    [{ kind: "paragraph", text: "Ends here.", notes: ["See", "Margin"] }, 2],
+  ]) {
+    const units = [previous, { kind: "list_item", text: "198 requests." }];
+    const conflict = { ...registerFlag, id: "chip", kind: "marker_conflict", tokens: [0, 0],
+      primary: units[1].text, checks: { azure: "1.", mineru: "2." } };
+    const gap = { ...conflict, id: "gap", kind: "missing_from_primary", tokens: [at, at], primary: "" };
+    const page = flaggedPage([gap, conflict], units);
+    assert.ok(readingTransaction(page.state, "gap", "1.", "azure") === null);
+    page.accept("chip", "2.", "mineru");
+    assert.ok(readingTransaction(page.state, "gap", "1.", "azure") === null);
+    assert.deepEqual(fromDoc(page.state.doc), [previous, { ...units[1], marker: "2." }]);
+    page.command(commands.undo);
+    assert.ok(readingTransaction(page.state, "gap", "2.", "mineru") === null);
+    page.command(commands.redo);
+    assert.ok(readingTransaction(page.state, "gap", "2.", "mineru") === null);
+    const hidden = flaggedPage([gap, conflict], units, f => f === gap);
+    assert.ok(readingTransaction(hidden.state, "gap", "1.", "azure") === null);
+  }
+});
+
+test("a displaced number in a longer reading cannot replace text, but an independent wording can", () => {
+  const units = [{ kind: "heading", text: "Old Margin" }, { kind: "list_item", text: "198 requests." }];
+  const conflict = { ...registerFlag, id: "chip", kind: "marker_conflict", tokens: [0, 0],
+    primary: units[1].text, checks: { azure: "1.", mineru: "2. (a)" } };
+  for (const words of ["New 1.", "1. New", "New 2. (a)", "(a) New", "New １."]) {
+    const heading = { ...registerFlag, tokens: [0, 1], primary: "Old", checks: { azure: words, mineru: "New" } };
+    const page = flaggedPage([conflict, heading], units);
+    assert.ok(readingTransaction(page.state, "ref", words, "azure") === null);
+    page.accept("ref", "New", "mineru");
+    assert.equal(page.words(), "New Margin");
+  }
+});
+
 test("a number chip dropped inside the selected words cannot be replaced or deleted as text", () => {
   const units = [{ kind: "paragraph", marker: "1.", text: "198 requests." }];
   const page = flaggedPage([{ ...registerFlag, tokens: [1, 2] }], units);

@@ -114,7 +114,15 @@ export function fromDoc(doc) {
 
 // --- flags as decorations ----------------------------------------------------------------------------
 
-const tokens = (value) => [...String(value || "").matchAll(/\S+/g)].map((m) => ({ word: m[0], start: m.index, end: m.index + m[0].length }));
+// Match ingestion.compare.TOKEN (Python str.isspace). JavaScript \s
+// misses NEXT LINE and the four information separators, and splits at
+// U+FEFF. Even one different boundary can point a flag at the wrong word.
+const whitespace = /[\p{White_Space}\u001c-\u001f]/u;
+const wordBefore = node => Boolean(node?.text && !whitespace.test(node.text.slice(-1)));
+const wordAfter = node => Boolean(node?.text && !whitespace.test(node.text[0]));
+const singleMarker = words => Boolean(words && words.length <= 12 && !whitespace.test(words));
+const tokens = value => [...String(value || "").matchAll(/[^\p{White_Space}\u001c-\u001f]+/gu)]
+  .map(m => ({ word: m[0], start: m.index, end: m.index + m[0].length }));
 
 function matchesPrimary(doc, from, to, primary) {
   // Insertions at the edges of an inline decoration stay outside it. A match
@@ -124,8 +132,8 @@ function matchesPrimary(doc, from, to, primary) {
   const text = doc.textBetween(from, to);
   return start.sameParent(end) && text.length === to - from &&
     !(start.nodeBefore?.type === N.marker && start.parentOffset !== 1) && end.nodeAfter?.type !== N.marker &&
-    !/\S$/.test(start.nodeBefore?.text || "") && !/^\S/.test(end.nodeAfter?.text || "") &&
-    text.replace(/\s+/g, " ") === primary;
+    !wordBefore(start.nodeBefore) && !wordAfter(end.nodeAfter) &&
+    text.replace(/[\p{White_Space}\u001c-\u001f]+/gu, " ") === primary;
 }
 
 function sameUnit(a, b) {
@@ -230,6 +238,15 @@ export function initialDecorations(doc, flags, machineUnits, units, visible = ()
   const positions = comparisonPositions(map);
   const blocked = splitReadings(flags, positions);
   const conflicts = flags.filter(f => f.kind === "marker_conflict");
+  // restore_markers can associate a number with an item even when the
+  // check placed it before a heading or margin note. The comparison gives
+  // no reliable offset for that number. Reserve each disputed token for
+  // the dedicated chip action, wherever the check reading put it.
+  const disputed = new Set();
+  for (const conflict of conflicts) {
+    for (const number of Object.values(conflict.checks || {}))
+      for (const { word } of tokens(number)) disputed.add(word.normalize("NFKC"));
+  }
   // The same dropped number may be in an insertion, the previous paragraph's
   // last replacement, or this item's first replacement. Only the number chip
   // can supply it. Keep both sides protected even after resolving the conflict.
@@ -254,6 +271,7 @@ export function initialDecorations(doc, flags, machineUnits, units, visible = ()
       continue;
     }
     const [from, to] = flag.tokens;
+    if (disputed.size) spec.disputed = disputed;
     if (numberAt.has(positions[from]) || numberAt.has(positions[to])) continue;
     if (from === to && flag.kind !== "missing_from_primary") continue;
     const anchor = from < map.length ? map[from] : map[map.length - 1];
@@ -377,16 +395,17 @@ function applicable(state, range, words, reader) {
   if (!range || range.spec.partial) return false;
   const { spec, from, to } = range;
   if (spec.blocked && (reader == null || spec.blocked.has(reader))) return false;
+  if (spec.disputed && tokens(words).some(t => spec.disputed.has(t.word.normalize("NFKC")))) return false;
   if (spec.parent) {
     // A widget stays at its mapped position even if somebody has filled the gap.
     const pos = state.doc.resolve(from);
     if (from !== to || pos.parentOffset !== spec.parentOffset || !pos.parent.eq(spec.parent)) return false;
-    return spec.kind === "marker_conflict" ? /^\S{1,12}$/.test(words || "") : Boolean(words);
+    return spec.kind === "marker_conflict" ? singleMarker(words) : Boolean(words);
   }
   if (spec.marker) {
     const chip = state.doc.nodeAt(from);
     return state.doc.resolve(from).parentOffset === 0 && chip?.type === N.marker && chip.attrs.value === spec.primary &&
-      (words === "" || /^\S{1,12}$/.test(words || ""));
+      (words === "" || singleMarker(words));
   }
   return Boolean(spec.primary && matchesPrimary(state.doc, from, to, spec.primary));
 }
@@ -402,8 +421,8 @@ export function readingTransaction(state, id, words, reader) {
     tr.replaceWith(range.from, range.to, N.marker.create({ value: words, source: null }));
   } else if (range.from === range.to) {
     const { nodeBefore, nodeAfter } = state.doc.resolve(range.from);
-    const before = /\S$/.test(nodeBefore?.text || "") ? " " : "";
-    const after = /^\S/.test(nodeAfter?.text || "") ? " " : "";
+    const before = wordBefore(nodeBefore) ? " " : "";
+    const after = wordAfter(nodeAfter) ? " " : "";
     tr.insertText(before + words + after, range.from);
   } else if (words) tr.insertText(words, range.from, range.to);
   else tr.delete(range.from, range.to);
