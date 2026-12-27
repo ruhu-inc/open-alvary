@@ -3031,7 +3031,7 @@ def create_app(
     privileged.install(app, store, relying)
     access_section.install(app, store, access, relying)
     traffic_section.install(app, store, access)
-    reader_reports_section.install(app, store, library, access)
+    reader_reports_section.install(app, store, library, access, review)
     operators_section.install(app, store, relying)
     publishing_section.install(app, store, library, state, relying)
 

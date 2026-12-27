@@ -720,7 +720,7 @@ const TYPE_LABEL = {
 };
 // A document's place in public view, in the list (workbench/publishing.py: short).
 const PUBLICATION_PILL = { evidence_waits: ["warn", "public, check history"], public: ["ok", "public"], next_run: ["medium", "public at next run"], blocked: ["warn", "not publishable"], public_edited: ["medium", "public, change not approved"], taken_down_next: ["warn", "comes down at next run"], text_withdrawn: ["warn", "text withdrawn"], waiting_main: ["medium", "waiting for the main law"] };
-const ACTION_LABEL = { page_saved: "saved", details_saved: "saved the details of", act_approved: "approved", act_revoked: "revoked approval of", signed_in: "signed in", signed_out: "signed out", operator_saved: "updated operator", sign_in_refused: "was refused sign-in", warning_looked_at: "looked at a warning in", warning_shown_again: "put back a warning in" };
+const ACTION_LABEL = { page_saved: "saved", details_saved: "saved the details of", act_approved: "approved", act_revoked: "revoked approval of", signed_in: "signed in", signed_out: "signed out", operator_saved: "updated operator", sign_in_refused: "was refused sign-in", warning_looked_at: "looked at a warning in", warning_shown_again: "put back a warning in", reader_reports_closed: "closed reader reports on" };
 
 const STATUS_CLASS = { "Approved": "ok", "Approval out of date": "warn", "Ready for approval": "ok", "Not started": "medium", "In review": "medium" };
 

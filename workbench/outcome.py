@@ -131,6 +131,17 @@ def facts(
     return out | {"next": {"words": action, "role": role} if action else None}
 
 
+def asked() -> bool:
+    """Whether this workbench is set up to ask the public site."""
+    return bool(os.environ.get(SITE))
+
+
+def address(work: str, anchor: str | None = None) -> str | None:
+    """The record's page on the public site, at one of its parts."""
+    site = os.environ.get(SITE, "").rstrip("/")
+    return f"{site}/sources/{quote(work, safe='')}{f'#{quote(anchor)}' if anchor else ''}" if site else None
+
+
 def _get(url: str) -> tuple[int, dict]:
     request = urllib.request.Request(url, headers={"User-Agent": "open-alvary-workbench"})
     try:

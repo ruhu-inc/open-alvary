@@ -93,21 +93,26 @@ async function readerReportView(sourceId) {
       const buttons = [];
       const where = spot.where || {};
       const open = where.document
-        ? el("a", { href: `#/doc/${encodeURIComponent(where.document)}${where.page ? `/page/${where.page}?reported=${encodeURIComponent(spot.quote || "")}` : ""}` },
-            el("button", { text: where.page ? `Open page ${where.page} at these words` : "Open the document" }))
+        ? el("a", { class: "link-button", href: `#/doc/${encodeURIComponent(where.document)}${where.page ? `/page/${where.page}?reported=${encodeURIComponent(spot.quote || "")}` : ""}`,
+            text: where.page ? `Open page ${where.page} at these words` : "Open the document" })
         : "";
       return el("div", { class: "reported-spot" },
         el("div", { class: "reported-head" }, reportedWhere(spot), el("span", { class: "muted small", text: networks(spot.networks) })),
         el("div", { class: "muted small" }, spot.reason_label, spot.language ? ` · ${spot.language.toUpperCase()}` : ""),
         where.found === false ? el("p", {}, pill("ok", "No longer in the reviewed text: likely fixed already")) : "",
         spot.changed_by.length ? el("p", { class: "small" }, "Law that changed it, as the reader chose: ", spot.changed_by.join(", ")) : "",
+        // "Fixed" is about what readers have: it waits until the approved correction is public.
+        el("p", { class: "small", id: `fix-${spot.ids[0]}` }, spot.destination.verified ? pill("ok", "Correction public") : pill("medium", "Not public yet"), " ", spot.destination.words, " ",
+          spot.destination.href ? el("a", { href: spot.destination.href, target: "_blank", rel: "noopener", text: "See it as readers do ↗" }) : ""),
         el("div", { class: "reported-actions" }, open, ...CLOSE_AS.map(([state, label]) => {
-          const button = el("button", { class: state === "spam" ? "muted" : "", text: label, on: { click: () => close(spot, state, buttons) } });
+          const waits = state === "fixed" && !spot.destination.verified;
+          const button = el("button", { class: state === "spam" ? "muted" : "", text: label, disabled: waits, "aria-describedby": waits ? `fix-${spot.ids[0]}` : null, on: { click: () => close(spot, state, buttons) } });
+          if (waits) return button; // not among those a failed close enables again
           buttons.push(button);
           return button;
         })));
     }),
-    el("p", { class: "muted small", text: "Closing a spot clears its reports; new ones start a fresh count. A fix goes back through approval before it is republished." })));
+    el("p", { class: "muted small", text: "Closing a spot clears its reports; new ones start a fresh count. A fix goes back through approval before it is republished, and a spot closes as fixed once readers have it." })));
 }
 
 // On a page opened from a report: the words the reader pointed at, above the page.

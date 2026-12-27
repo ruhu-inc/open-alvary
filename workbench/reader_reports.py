@@ -6,7 +6,9 @@ limited connection, which never sees the day's network code; without that connec
 A report is grouped with the others on the same spot (the same words, part or whole record, and reason).
 The section finds the page of the review document where a report's words are, and says when they are no
 longer in the reviewed text (likely fixed already). Closing a spot marks its reports fixed, nothing wrong
-or spam, with who closed them; nothing public changes because of a report.
+or spam, with who closed them; nothing public changes because of a report. "Fixed" is a statement about what
+readers have, so it needs a destination: the document whose present approval is the one that is public. The
+audit trail keeps which document and approval that was.
 """
 
 from datetime import UTC, datetime
@@ -15,7 +17,7 @@ from fastapi import FastAPI, HTTPException, Request
 from sqlalchemy import text
 
 from accounts.access_admin import AccessAdmin
-from workbench import auth, content
+from workbench import auth, content, outcome
 from workbench.privileged import refuse
 from workbench.store import Store
 
@@ -45,7 +47,7 @@ def spot_of(row: dict) -> tuple:
     return (row["scope"], row["language"] or "", row["anchor"] or "", row["quote"] or "", row["reason"])
 
 
-def install(app: FastAPI, store: Store, library, admin: AccessAdmin | None) -> None:
+def install(app: FastAPI, store: Store, library, admin: AccessAdmin | None, review) -> None:
     def operator(request: Request, *, write: bool = False) -> dict:
         if admin is None:
             refuse(404, "reader_reports_off", "Reader reports are not set up on this workbench.")
@@ -142,6 +144,36 @@ def install(app: FastAPI, store: Store, library, admin: AccessAdmin | None) -> N
                     return {"document": document["id"], "page": page["page"], "found": True}
         return {"document": candidates[0]["id"] if candidates else None, "page": None, "found": False}
 
+    def destination(source_id: str, spot: dict, document_id: str | None) -> dict:
+        """Whether readers have the document as it is now approved, which is what "fixed" says of a spot."""
+        document = next((d for d in documents_of(source_id) if d["id"] == document_id), None)
+        if document is None:
+            return {"verified": False, "words": "No review document is published as this record."}
+        approvals = store.approvals(document["id"])
+        head = approvals[0] if approvals else None
+        status = store.publication_statuses().get(document["id"])
+        public = outcome.public(status)
+        # Words are fixed by a public text; the title, status and other details by a public record.
+        part = "record" if spot["scope"] == "record" else "text"
+        out = {"verified": False, "document": document["id"], "approval": (head or {}).get("revision")}
+        if not review.approved(document):
+            said = outcome.approval(head, False, False)["words"]
+            return out | {"words": f"{said}. Readers do not have the correction yet."}
+        if public[part] != head["revision"]:
+            return out | {
+                "words": f"Approval {head['revision']} is not public yet. Public now: {public['words']}."
+            }
+        texts = {row["revision"]: row["text_sha256"] for row in approvals if row["text_sha256"]}
+        now = outcome.served(source_id, status, texts)
+        if now["state"] == "gone" or (now["state"] == "unconfirmed" and outcome.asked()):
+            return out | {"words": f"{now['words']}. {now.get('why', '')}".strip()}
+        confirmed = "by the public site" if outcome.asked() else "by the last run"
+        return out | {
+            "verified": True,
+            "words": f"Approval {head['revision']} is public, confirmed {confirmed}.",
+            "href": outcome.address(source_id, spot["anchor"]),
+        }
+
     @app.get("/api/reader-reports")
     def listed(request: Request):
         operator(request)
@@ -176,6 +208,7 @@ def install(app: FastAPI, store: Store, library, admin: AccessAdmin | None) -> N
         documents = documents_of(source_id)
         for spot in record["spots"]:
             spot["where"] = locate(spot, documents)
+            spot["destination"] = destination(source_id, spot, spot["where"]["document"])
         return record
 
     @app.post("/api/reader-reports/close")
@@ -186,6 +219,16 @@ def install(app: FastAPI, store: Store, library, admin: AccessAdmin | None) -> N
             raise HTTPException(422, "state must be fixed, nothing_wrong or spam")
         if not isinstance(ids, list) or not 1 <= len(ids) <= 1000 or not all(isinstance(i, int) for i in ids):
             raise HTTPException(422, "ids must list the reports to close")
+        went = None
+        if state == "fixed":
+            named = [row for row in open_rows() if row["id"] in set(ids)]
+            if len({(row["source_id"], spot_of(row)) for row in named}) > 1:
+                raise HTTPException(422, "Close one place at a time as fixed.")
+            if named:
+                where = locate(named[0], documents_of(named[0]["source_id"]))
+                went = destination(named[0]["source_id"], named[0], where["document"])
+                if not went["verified"]:
+                    raise HTTPException(409, f"Not closed as fixed. {went['words']}")
         with admin.accounts.engine.begin() as connection:
             closed = connection.execute(
                 text(
@@ -194,4 +237,12 @@ def install(app: FastAPI, store: Store, library, admin: AccessAdmin | None) -> N
                 ),
                 {"state": state, "who": who["email"], "at": datetime.now(UTC), "ids": ids},
             ).rowcount
+        if closed:
+            store.audit(
+                who["email"],
+                "reader_reports_closed",
+                (went or {}).get("document"),
+                None,
+                {"ids": ids, "state": state, "approval": (went or {}).get("approval")},
+            )
         return {"closed": closed}

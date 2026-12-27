@@ -44,6 +44,7 @@ def bench(world, tmp_path):
     store.add_operator("approver@example.org", "App", {"approver"})
     library = _MiniLibrary(DOCS, {DOCS[0]["id"]: {**_make_reading(pages=3), "pages": pages()}})
     app = create_app(store, library, dev_login=True, access=admin)
+    app.state.store = store
     reports = Reports(owner_store.engine, owner_store.namespace)
     return owner_store, app, reports
 
@@ -101,6 +102,45 @@ def test_reviewers_see_reports_by_spot_find_the_page_and_close_each_spot(bench):
         == 422
     )
     assert reviewer.get(f"/api/reader-reports/{WORK}").json()["reports"] == 2
+
+
+def test_a_spot_closes_as_fixed_only_when_the_approved_correction_is_public(bench, monkeypatch):
+    _, app, reports = bench
+    store, document = app.state.store, DOCS[0]["id"]
+    reports.record(
+        WORK, {"scope": "quote", "reason": "words_wrong", "text_id": "t-1", "quote": "forty days"}, "aa" * 16
+    )
+    reviewer = browser(app, "reviewer@example.org")
+    spot = reviewer.get(f"/api/reader-reports/{WORK}").json()["spots"][0]
+    assert spot["destination"]["verified"] is False
+    fixed = {"ids": spot["ids"], "state": "fixed"}
+    refused = reviewer.post("/api/reader-reports/close", json=fixed)
+    assert refused.status_code == 409 and "Readers do not have the correction" in refused.json()["message"]
+
+    head = {"revision": 2, "decision": "approved", "text_sha256": "a" * 64}
+    monkeypatch.setattr(store, "approvals", lambda _: [head])
+    monkeypatch.setattr("workbench.review.Review.approved", lambda *_: True)
+    public = {"details": "public", "text": "public", "reason": "", "publication_evidence": {}}
+
+    def left(revision):
+        proof = {"record": {"revision": revision}, "versions": {"ver_1": {"revision": revision}}}
+        monkeypatch.setattr(
+            store, "publication_statuses", lambda: {document: public | {"publication_evidence": proof}}
+        )
+
+    left(1)  # the approval before the correction is what readers have
+    refused = reviewer.post("/api/reader-reports/close", json=fixed)
+    assert refused.status_code == 409 and "Approval 2 is not public yet" in refused.json()["message"]
+    left(2)
+    monkeypatch.setenv("ALVARY_PUBLIC_SITE_URL", "https://public.example")
+    monkeypatch.setattr("workbench.reader_reports.outcome.served", lambda *_: {"state": "gone", "words": "x"})
+    assert reviewer.post("/api/reader-reports/close", json=fixed).status_code == 409
+    monkeypatch.setattr("workbench.reader_reports.outcome.served", lambda *_: {"state": "served"})
+    spot = reviewer.get(f"/api/reader-reports/{WORK}").json()["spots"][0]
+    assert spot["destination"]["href"] == f"https://public.example/sources/{WORK}"
+    assert reviewer.post("/api/reader-reports/close", json=fixed).json() == {"closed": 1}
+    [event] = [e for e in store.events() if e["action"] == "reader_reports_closed"]
+    assert event["act_id"] == document and event["detail"]["approval"] == 2
 
 
 def test_words_no_longer_in_the_reviewed_text_are_said_to_be_fixed_already(bench):
