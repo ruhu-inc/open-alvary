@@ -382,6 +382,76 @@ test.describe("a published law in three languages", () => {
     await expect(page.locator("#article-3")).toBeInViewport();
   });
 
+  test("language switches keep the shared Contents heading in view, including a cached text", async ({ page }) => {
+    await page.goto(LAW + "?lang=en");
+    await contents(page).getByRole("link", { name: /Article 3:/ }).press("Enter");
+    for (const [language, code] of [["Français", "fr"], ["Ikinyarwanda", "rw"], ["English", "en"]]) {
+      await languages(page).getByRole("link", { name: language }).press("Enter");
+      await expect(text(page)).toHaveAttribute("lang", code);
+      await expect(page).toHaveURL(LAW + "?lang=" + code + "#article-3");
+      await expect(page.locator("#article-3")).toBeFocused();
+      await expect(page.locator("#article-3")).toBeInViewport();
+    }
+  });
+
+  test("a language without the selected heading drops the old anchor", async ({ page }) => {
+    await page.goto(LAW + "?lang=en#article-3");
+    await expect(page.locator("#article-3")).toBeInViewport();
+    await page.route(/\/text\?version=/, async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...await response.json(), nodes: [] } });
+    });
+    await languages(page).getByRole("link", { name: "Français" }).press("Enter");
+    await expect(page.locator("pre.legal-text")).toHaveAttribute("lang", "fr");
+    await expect(page.locator("#article-3")).toHaveCount(0);
+    await expect(page).toHaveURL(LAW + "?lang=fr");
+  });
+
+  test("the provision choices use each printed article label once", async ({ page }) => {
+    await page.goto(LAW + "?lang=en");
+    const panel = page.locator(".provision-tools");
+    await panel.locator("summary").press("Enter");
+    await expect(panel.locator("option")).toHaveText([
+      "Choose a provision",
+      "Article One Purpose of this Law",
+      "Article 2 Definition of terms",
+      "Article 3 Entries in the register",
+      "Article 4 Commencement",
+    ]);
+    await panel.locator("select").selectOption({ label: "Article 3 Entries in the register" });
+    await panel.getByText("Check source", { exact: true }).press("Enter");
+    await expect(panel.locator(".checked-provision")).toContainText("Article 3");
+    await page.goto(await panel.locator("a").getAttribute("href"));
+    await expect(page.locator("#article-3")).toBeInViewport();
+    await languages(page).getByRole("link", { name: "Ikinyarwanda" }).press("Enter");
+    await expect(panel.locator("option").nth(3)).toHaveText("Ingingo ya 3 Ibyandikwa mu gitabo");
+    await expect(page).toHaveURL(LAW + "?lang=rw#article-3");
+    await expect(panel.locator(".checked-provision")).toHaveCount(0);
+  });
+
+  test("a phone reader can return to the long Contents without adding a history entry", async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 760 });
+    await page.goto("/browse");
+    await page.goto(LONG);
+    const toggle = contents(page).getByRole("button", { name: "Contents", exact: true });
+    await toggle.press("Enter");
+    await contents(page).getByRole("link", { name: /^Article 2:/ }).press("Enter");
+    const article = page.locator("#article-2");
+    await expect(article).toBeInViewport();
+    await expect(article).toBeFocused();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(toggle).toBeInViewport();
+    const panel = await contents(page).boundingBox();
+    expect(await top(article)).toBeGreaterThan(panel.y + panel.height);
+    await toggle.press("Enter");
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await expect(contents(page).getByRole("link")).toHaveCount(14);
+    await expect(contents(page).getByRole("link", { name: /^Article 2:/ })).toBeInViewport();
+    await expect(page).toHaveURL(/#article-2$/);
+    await page.goBack();
+    await expect(page).toHaveURL("/browse");
+  });
+
   test("on a phone the Contents comes before the text, closed, and nothing scrolls sideways @smoke", async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 740 });
     await page.goto(LAW + "?lang=en");

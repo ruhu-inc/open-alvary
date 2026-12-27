@@ -3537,28 +3537,33 @@ a.record-card:hover {
   margin-bottom: 8px;
 }
 @media (max-width: 800px) {
-  /* The Contents comes before the text, closed until asked for. */
+  /* Keep the Contents toggle within reach while the reader scrolls. */
   .record-body.has-contents {
-    grid-template-areas:
-      "contents"
-      "main"
-      "about";
-    grid-template-rows: auto;
+    display: flex;
+    flex-direction: column;
     row-gap: 20px;
   }
   .record-body.has-contents > aside {
     margin-top: 16px;
   }
   .record-body > .pub-contents {
-    position: static;
+    top: 0;
+    z-index: 2;
+    align-self: stretch;
     max-height: none;
     padding: 6px 20px;
+    border-bottom: 1px solid var(--line);
   }
   .pub-contents ol {
+    max-height: 50vh;
+    overflow-y: auto;
     margin: 4px 0 14px;
   }
   .pub-contents a {
     padding: 6px 0;
+  }
+  .record-body.has-contents .pub-text [id] {
+    scroll-margin-top: 76px;
   }
 }
 @media print {

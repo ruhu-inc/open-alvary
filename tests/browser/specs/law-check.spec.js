@@ -384,6 +384,26 @@ test.describe("saved proofs", () => {
 });
 
 test.describe("the thread", () => {
+  test("New chat restores the quote examples below earlier results, even after reload", async ({ page }) => {
+    await page.goto("/agents/");
+    const original = page.getByRole("button", { name: "Try a true quote" });
+    const altered = page.getByRole("button", { name: "Try with one word changed" });
+    await original.press("Enter");
+    await expect(bands(page).first()).toContainText("Quoted words found");
+    await expect(altered).toBeHidden();
+    await page.getByRole("button", { name: "New chat" }).press("Enter");
+    await expect(original).toBeInViewport();
+    await expect(altered).toBeInViewport();
+    await expect(bands(page)).toHaveCount(1);
+    await page.reload();
+    await expect(page.locator(".lc-divider").last()).toHaveText("New chat");
+    await expect(altered).toBeInViewport();
+    await altered.press("Enter");
+    await expect(bands(page)).toHaveCount(2);
+    await expect(bands(page).last()).toContainText("Quoted words not found");
+    await expect(original).toBeHidden();
+  });
+
   test("a reload brings the thread back, verified again, at its latest message", async ({ page }) => {
     await page.goto("/agents/");
     await page.getByRole("button", { name: "Try a true quote" }).click();

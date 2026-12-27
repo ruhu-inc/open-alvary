@@ -126,7 +126,27 @@ async function openMonitor(page, saved, jurisdiction = ["ng"]) {
   await page.getByRole("button", { name: "Edit Nigeria" }).click();
 }
 
-async function listMonitors(page, selections) {
+test("inbox shows the reference qualification once and keeps other notes", async ({ page }) => {
+  const note = "No assessment of judicial treatment.";
+  const items = ["A reference was recorded. " + note, "A reference was recorded."].map((summary, id) => ({
+    id: String(id), watch: { name: "Citations" }, read: true,
+    event: {
+      event_type: "reference_recorded", committed_at: "2026-12-01T00:00:00Z", summary,
+      card: { lines: [{ label: "Related title", value: "Register" }], dates: [], notes: [note, "Source available."] },
+    },
+  }));
+  await listMonitors(page, [], items);
+  await page.getByRole("tab", { name: /Inbox/ }).click();
+  const rows = page.locator(".inbox > li");
+  await expect(rows).toHaveCount(2);
+  for (const row of await rows.all()) {
+    expect((await row.innerText()).split(note)).toHaveLength(2);
+    await expect(row).toContainText("Register");
+    await expect(row).toContainText("Source available.");
+  }
+});
+
+async function listMonitors(page, selections, items = []) {
   const watches = selections.map(({ id, name, type, jurisdiction = ["ng"] }) => ({
     id, name, mine: true, visibility: "private", state: "active",
     email: "weekly", revision: 1, activated_at: "2026-12-01T00:00:00Z",
@@ -143,7 +163,7 @@ async function listMonitors(page, selections) {
     preview: { events: [], coverage: { wording: "No matches." }, issuers: [] },
     watches: { watches, limits: { watches: 10, used: watches.length, digest: "daily", shared: true }, default_kinds: defaults },
     "watch-packs": { packs: [] },
-    inbox: { items: [], coverage: { status: [], not_covered: [], wording: "" } },
+    inbox: { items, coverage: { status: [], not_covered: [], wording: "" } },
     "change-coverage": { jurisdictions: [{ id: "ng", name: "Nigeria", works: 1 }] },
   };
   await page.route("**/*", async (route) => {

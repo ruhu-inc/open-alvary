@@ -918,8 +918,9 @@ function claimBanner(actId, serverClaim, redraw, options = {}) {
     // "status" for legal status research or a Details-only fix: releasing a "review" claim as done draws
     // audit pages in the claimant's name, so claim for review only when the pages are being reviewed.
     // An agent account may only claim an approved work for status research.
+    const statusOnly = approved && agent;
     const taskSelect = el("select", { name: "task", class: "claim-task-select", "aria-label": "Task" },
-      approved && agent ? null : el("option", { value: "review", text: "review — pages and printed details" }),
+      statusOnly ? null : el("option", { value: "review", text: "review — pages and printed details" }),
       el("option", { value: "status", text: "status — legal status research" }));
     const claimBtn = el("button", { class: "small primary", text: "Claim this work", on: { click: async () => {
       const label = labelInput ? setTabLabel(labelInput.value) : getTabLabel();
@@ -970,8 +971,11 @@ function claimBanner(actId, serverClaim, redraw, options = {}) {
         claimBtn.disabled = false;
       }
     } } });
+    const messageText = !approved ? "This work is unclaimed."
+      : statusOnly ? "This work is approved and unclaimed. You can claim it for legal status research only."
+      : "This work is approved and unclaimed. You can claim it for boundary review or legal status research.";
     banner.append(el("div", { class: "claim-line" },
-      el("span", { text: approved ? "This work is approved and unclaimed: it may be claimed for its legal status and changes only." : "This work is unclaimed." }),
+      el("span", { text: messageText }),
       el("span", { class: "claim-controls" },
         labelInput || el("span", { class: "muted claim-label-shown", text: `Label: ${existingLabel}` }),
         taskSelect, claimBtn),

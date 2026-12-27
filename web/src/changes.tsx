@@ -89,6 +89,7 @@ export function ChangeList({ events, showWork = true }: { events: ChangeEvent[];
           <p>{e.summary}</p>
           <ChangeCard
             card={e.card}
+            summary={e.summary}
             record={(id, title) => <Link to={"/sources/" + encodeURIComponent(id)}>{title}</Link>}
           />
           {showWork && e.sources.length ? (

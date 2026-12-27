@@ -16,11 +16,13 @@ import {
   useContext,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type ReactNode,
 } from "react";
+import { flushSync } from "react-dom";
 import { provisions, validReview, dateLines, type DatedReview } from "./provision";
 import { ChevronDown } from "lucide-react";
 import {
@@ -226,6 +228,7 @@ export function useReading(source: string): {
     source: string;
     version: string | null;
     attempt: number;
+    anchor?: string;
   }>({ source, version: null, attempt: 0 });
   const [held, setHeld] = useState<Held>({ source: "", state: "loading" });
   const read = useRef({ source, answers: new Map<string, ReaderAnswer>() });
@@ -253,7 +256,6 @@ export function useReading(source: string): {
     const answers = read.current.answers;
     const kept = version && !navigator.serviceWorker?.controller ? answers.get(version) : undefined;
     if (kept?.text) {
-      // A text chosen with the switch: the anchor belonged to the text before it.
       setHeld({ source, state: "ready", answer: kept });
       nameInAddress(kept.text, kept.texts, false);
       return;
@@ -407,6 +409,13 @@ export function useReading(source: string): {
     if (!text) return null;
     return nodes.length ? layoutText(text.canonical_text, nodes) : null;
   }, [text, nodes]);
+  // Only carry a Contents destination shared by both texts. The previous text's
+  // pin and date have already been cleared, even when the translation was cached.
+  useLayoutEffect(() => {
+    const id = want.anchor;
+    if (text?.id === version && id && laid?.contents.some((entry) => entry.id === id))
+      goToHeading(id, location.pathname + location.search);
+  }, [text, version, laid, want.anchor]);
   return {
     state: mine.state,
     retry: () => setWant({ source, version, attempt: attempt + 1 }),
@@ -434,7 +443,15 @@ export function useReading(source: string): {
               if (next.id === text.id && !mine.failed) return;
               // The line belonged to the link that was opened: it goes with the first choice.
               setHeld((before) => ({ ...before, line: null }));
-              setWant({ source, version: next.id, attempt: attempt + 1 });
+              const id = location.hash.slice(1);
+              const anchor =
+                next.language !== text.language &&
+                next.component_key === text.component_key &&
+                next.component_role === text.component_role &&
+                laid?.contents.some((entry) => entry.id === id)
+                  ? id
+                  : undefined;
+              setWant({ source, version: next.id, attempt: attempt + 1, anchor });
             },
           }
         : null,
@@ -879,6 +896,16 @@ function useNarrow() {
   return narrow;
 }
 
+function goToHeading(id: string, address: string) {
+  const target = document.getElementById(id);
+  if (!target) return;
+  // The address names the provision, so it can be copied. Back still leaves the record.
+  history.replaceState(history.state, "", address + "#" + id);
+  window.dispatchEvent(new Event("oa-provision-navigation"));
+  target.scrollIntoView({ block: "start" });
+  target.focus({ preventScroll: true });
+}
+
 // The text's parts and provisions, each a link to its place in the text. Beside the text on a wide
 // screen; above it and closed on a narrow one, where it would otherwise push the text off the screen.
 export function TextContents({ reading }: { reading: Reading }) {
@@ -931,17 +958,9 @@ export function TextContents({ reading }: { reading: Reading }) {
                 )
                   return;
                 event.preventDefault();
-                const target = document.getElementById(entry.id);
-                if (!target) return;
-                // The address names the provision, so it can be copied; Back still leaves the record.
-                history.replaceState(
-                  history.state,
-                  "",
-                  address + "#" + entry.id,
-                );
-                window.dispatchEvent(new Event("oa-provision-navigation"));
-                target.scrollIntoView({ block: "start" });
-                target.focus({ preventScroll: true });
+                // Collapse the phone list before measuring the destination below it.
+                if (narrow) flushSync(() => setOpen(false));
+                goToHeading(entry.id, address);
               }}
             >
               {entry.label}

@@ -689,6 +689,12 @@ main:focus {
 .lc-welcome[hidden] {
   display: none;
 }
+.lc-chat.has-thread .lc-welcome {
+  margin-block: 0;
+}
+.lc-chat.has-thread .lc-welcome > p {
+  display: none;
+}
 .lc-welcome-title {
   font-size: 20px;
   font-weight: 600;

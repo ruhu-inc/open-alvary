@@ -330,7 +330,7 @@ export function WatchesPage({ org }: PageProps) {
                     <span className="inbox-title">{item.event.work.id}</span>
                   ) : null}
                   <p>{item.event.summary}</p>
-                  <ChangeCard card={item.event.card} />
+                  <ChangeCard card={item.event.card} summary={item.event.summary} />
                 </li>
               ))}
             </ol>

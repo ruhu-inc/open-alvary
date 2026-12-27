@@ -2312,7 +2312,13 @@ class LawCheckController {
     const li = document.createElement("li");
     li.className = "lc-msg lc-divider";
     li.textContent = text;
-    this._appendItem(li, { reveal });
+    // Reuse the original example buttons after a fresh start, including on tab restore.
+    const examples = text === "New chat" && $("welcome");
+    this._appendItem(li, { reveal: reveal && !examples });
+    if (examples) {
+      examples.hidden = false;
+      if (reveal) this._reveal(examples);
+    }
     if (save) this._save({ t: "divider", text });
     return li;
   }

@@ -1090,12 +1090,16 @@ def test_unclaimed_work_claim_this_work_button_and_guards():
 (async () => {
   sandbox.app.csrf = "c";
 
-  // Hidden when claims is "warn", when a person opens an approved work, or when user is not a reviewer.
+  // Hidden in warn mode, outside boundary review for approved works opened by people, and for non-reviewers.
   sandbox.app.me = { email: "claude@example.org", roles: ["reviewer"], claims: "warn", agent: true };
   const warnBanner = sandbox.claimBanner("rw-1-en", null, null, { workId: "rw-1", approved: false });
 
   sandbox.app.me = { email: "ada@example.org", roles: ["reviewer", "approver"], claims: "enforce", agent: false };
   const approvedBanner = sandbox.claimBanner("rw-1-en", null, null, { workId: "rw-1", approved: true });
+  const boundaryBanner = sandbox.claimBanner("rw-1-en", null, null, {
+    workId: "rw-1", approved: true, boundaries: true,
+  });
+  const boundaryTask = boundaryBanner.findInputs().find((i) => i.attrs.name === "task");
 
   // An agent account on an approved work: offered for its status only (a status and its changes are
   // outside the approval; the server refuses any other task on it).
@@ -1173,6 +1177,8 @@ def test_unclaimed_work_claim_this_work_button_and_guards():
   console.log(JSON.stringify({
     warnBanner: warnBanner === null,
     approvedBanner: approvedBanner === null,
+    boundaryOptions: boundaryTask.children.map((o) => o.value || o.attrs.value),
+    boundaryText: boundaryBanner.allText(),
     approvedTaskOptions,
     approvedText,
     approvedCall,
@@ -1198,8 +1204,12 @@ def test_unclaimed_work_claim_this_work_button_and_guards():
     )
     assert result["warnBanner"] is True
     assert result["approvedBanner"] is True
+    assert result["boundaryOptions"] == ["review", "status"]
+    assert "boundary review or legal status research" in result["boundaryText"]
+    assert "only" not in result["boundaryText"]
     assert result["approvedTaskOptions"] == ["status"]
     assert "approved and unclaimed" in result["approvedText"]
+    assert "legal status research only" in result["approvedText"]
     assert result["approvedCall"] == {
         "path": "/api/claims/rw-1",
         "body": {"label": "claude-m1-09", "task": "status"},
