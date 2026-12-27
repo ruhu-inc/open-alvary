@@ -179,12 +179,15 @@ def standing(
     approved_at = head.get("created_at")
     changed = bool(approved_at and status and _after(approved_at, status["updated_at"]))
     replacement = public and status.get("publication_evidence") and pending_record(status, head)
+    blocked_at_last_run = status and status["details"] == "blocked" and not changed
     if (not public or changed or replacement) and (problem := publication_problem(now)):
+        reason = status.get("reason") if blocked_at_last_run else None
         return {
             "state": "blocked",
             "words": ("An earlier record is public. " if public else "")
             + "Approved, but publication is blocked. "
-            + problem,
+            + problem
+            + (f" The last run reported “{reason}”." if reason else ""),
             "text": _text_words(act, kind_of(now), status, decided, True)
             if act.get("text_held") or (public and status["text"] == "public")
             else "Text publication is blocked with the record.",
@@ -196,7 +199,7 @@ def standing(
             + (status.get("reason") or ""),
             "text": _text_words(act, kind_of(now), status, decided, True),
         }
-    if status and status["details"] == "blocked" and not changed:
+    if blocked_at_last_run:
         # The latest run looked at this approval and could not publish it: say why, not "next run".
         return {
             "state": "blocked",

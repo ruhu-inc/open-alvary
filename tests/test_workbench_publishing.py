@@ -124,6 +124,15 @@ def test_approval_without_a_named_official_link_does_not_promise_publication(fie
     )
     assert "Approved" in where["words"] and message in where["words"]
     assert "blocked" in where["text"] and "next run" not in str(where)
+    # Keep the recorded reason alongside the guidance only for the approval the run checked.
+    skipped = row(details="blocked", reason="no official publication link in its details")
+    after_run = publishing.standing({}, now, skipped, decided)
+    assert after_run["state"] == "blocked"
+    assert skipped["reason"] in after_run["words"] and message in after_run["words"]
+    newer = {**now, "head": {**now["head"], "created_at": NOW + timedelta(hours=2)}}
+    current = publishing.standing({}, newer, skipped, decided)
+    assert current["state"] == "blocked" and message in current["words"]
+    assert skipped["reason"] not in current["words"]
     # A replacement must not erase the standing of the previously published version.
     earlier = row(text="public", text_since=NOW, publication_evidence={"record": {"revision": 1}})
     now["head"]["revision"] = 2
