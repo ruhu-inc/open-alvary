@@ -254,10 +254,10 @@ export function initialDecorations(doc, flags, machineUnits, units, visible = ()
   // readers can also propose competing numbers that restoration missed.
   const restored = new Set(map.filter(t => t.field === "marker" && machineUnits[t.u].marker_source)
     .map(t => t.word.normalize("NFKC")));
-  const carriesNumber = (words, chip = false) => tokens(words).some(({ word }) => {
+  const displaced = ({ word }) => {
     const key = word.normalize("NFKC");
-    return disputed.has(key) || (!chip && (restored.has(key) || (disputed.size && printedMarker.test(key))));
-  });
+    return disputed.has(key) || restored.has(key) || printedMarker.test(key);
+  };
   // The same dropped number may be in an insertion, the previous paragraph's
   // last replacement, or this item's first replacement. Only the number chip
   // can supply it. Keep both sides protected even after resolving the conflict.
@@ -282,12 +282,6 @@ export function initialDecorations(doc, flags, machineUnits, units, visible = ()
       continue;
     }
     const [from, to] = flag.tokens;
-    // All choices at one missing-number gap are competing insertions,
-    // even if only two readers supplied a structured marker proposal.
-    if (disputed.size || restored.size) {
-      if (flag.kind === "missing_from_primary" && Object.values(flag.checks || {}).some(words => carriesNumber(words))) continue;
-      spec.carriesNumber = carriesNumber;
-    }
     if (numberAt.has(positions[from]) || numberAt.has(positions[to])) continue;
     if (from === to && flag.kind !== "missing_from_primary") continue;
     const anchor = from < map.length ? map[from] : map[map.length - 1];
@@ -298,13 +292,27 @@ export function initialDecorations(doc, flags, machineUnits, units, visible = ()
       // A number is a separate node. Never use it as the replacement range
       // for a gap or for a disagreement that includes the following words.
       const at = unitStart(doc, anchor.u) + 2;
-      // A moved marker is still printed. Removing it would lose the number.
       if (flag.kind === "moved") continue;
+      spec.disputed = disputed;
       const chip = doc.nodeAt(at);
       if (chip?.type !== N.marker || to !== from + 1 || chip.attrs.value !== flag.primary) continue;
       decorations.push(Decoration.node(at, at + 1, { class: `flag ${flag.severity}`, "data-flag": flag.id },
         { ...spec, marker: true, primary: flag.primary }));
       continue;
+    }
+    if (disputed.size || restored.size) {
+      // A check can place the same list number inside a heading or note.
+      // Other readers may lose its punctuation, so guessing which of their
+      // tokens are numbers is unsafe. Allow only a separate check that reads
+      // exactly the prose the numbered checks agree on, e.g. "New" alongside
+      // "New 1." and "New 2.". Never insert a fragment of a check.
+      const numbered = Object.values(flag.checks || {}).map(tokens).filter(parts => parts.some(displaced));
+      if (numbered.length) {
+        if (flag.kind === "missing_from_primary") continue;
+        const prose = numbered.map(parts => parts.filter(t => !displaced(t)).map(t => t.word).join(" "));
+        if (!prose[0] || prose.some(words => words !== prose[0])) continue;
+        spec.wording = prose[0];
+      }
     }
     const start = fieldStart(doc, anchor.u, anchor.field);
     if (start === null) continue;
@@ -413,7 +421,7 @@ function applicable(state, range, words, reader) {
   if (!range || range.spec.partial) return false;
   const { spec, from, to } = range;
   if (spec.blocked && (reader == null || spec.blocked.has(reader))) return false;
-  if (spec.carriesNumber?.(words, spec.marker)) return false;
+  if (spec.wording && words !== spec.wording) return false;
   if (spec.parent) {
     // A widget stays at its mapped position even if somebody has filled the gap.
     const pos = state.doc.resolve(from);
@@ -421,9 +429,11 @@ function applicable(state, range, words, reader) {
     return spec.kind === "marker_conflict" ? singleMarker(words) : Boolean(words);
   }
   if (spec.marker) {
+    // An empty check can mean the very same reader put the number
+    // elsewhere. Even an only_in_primary flag cannot justify deleting it.
+    if (!singleMarker(words) || spec.disputed.has(words.normalize("NFKC"))) return false;
     const chip = state.doc.nodeAt(from);
-    return state.doc.resolve(from).parentOffset === 0 && chip?.type === N.marker && chip.attrs.value === spec.primary &&
-      (words === "" || singleMarker(words));
+    return state.doc.resolve(from).parentOffset === 0 && chip?.type === N.marker && chip.attrs.value === spec.primary;
   }
   return Boolean(spec.primary && matchesPrimary(state.doc, from, to, spec.primary));
 }

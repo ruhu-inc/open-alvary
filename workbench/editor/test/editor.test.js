@@ -1177,6 +1177,78 @@ test("a gap or replacement cannot duplicate a number the readers already restore
   }
 });
 
+test("a comparison cannot remove a printed number that a reader placed elsewhere", () => {
+  // Azure reads '1. Margin 198 requests.' while another reader omits the
+  // number. The comparison calls both of these empty checks on the chip.
+  for (const sources of [null, ["azure"], ["azure", "mineru"]]) {
+    const marker = { kind: "list_item", marker: "1.", text: "198 requests." };
+    if (sources) marker.marker_source = sources;
+    const units = [{ kind: "heading", text: "Margin" }, marker];
+    const checks = { azure: "", mineru: "" };
+    if (sources?.length === 2) checks.ocr = "";
+    const flag = { ...registerFlag, kind: "only_in_primary", tokens: [1, 2], primary: "1.", checks };
+    const page = flaggedPage([flag], units);
+    for (const reader of Object.keys(checks)) {
+      assert.ok(readingTransaction(page.state, "ref", "", reader) === null);
+    }
+    assert.deepEqual(fromDoc(page.state.doc), units);
+    assert.equal(page.highlights().length, 1);
+  }
+});
+
+test("a displaced number in a replacement reserves competing readings for manual review", () => {
+  for (const [previous, at] of [
+    [{ kind: "heading", text: "Old Margin" }, 0],
+    [{ kind: "paragraph", text: "Here.", notes: ["Old Margin"] }, 1],
+  ]) {
+    for (const restored of [false, true]) {
+      const item = { kind: "list_item", text: "198 requests." };
+      if (restored) Object.assign(item, { marker: "1.", marker_source: ["azure", "mineru"] });
+      const units = [previous, item];
+      const conflict = { ...registerFlag, id: "chip", kind: "marker_conflict", tokens: [0, 0],
+        primary: item.text, checks: { azure: "1.", mineru: "2." } };
+      for (const ocr of ["3", "3.", "3.\uFEFF", "３", "٣", "3 .", "(iii)"]) {
+        const reading = { ...registerFlag, tokens: [at, at + 1], primary: "Old",
+          checks: { azure: "1.", mineru: restored ? "1." : "2.", ocr } };
+        const flags = restored ? [reading] : [conflict, reading];
+        const page = flaggedPage(flags, units);
+        if (!restored) page.accept("chip", "2.", "mineru");
+        for (const state of [page.state, flaggedPage(flags, units, f => f === reading).state]) {
+          for (const [reader, words] of Object.entries(reading.checks)) {
+            assert.ok(readingTransaction(state, "ref", words, reader) === null, words);
+          }
+        }
+        assert.deepEqual(fromDoc(page.state.doc), [previous, restored ? item : { ...item, marker: "2." }]);
+      }
+    }
+  }
+});
+
+test("restored numbers do not block independent corrections to wording or amounts", () => {
+  const units = [{ kind: "heading", text: "Old Margin" },
+    { kind: "list_item", text: "198 requests.", marker: "1.", marker_source: ["azure"] }];
+  const heading = { ...registerFlag, id: "heading", tokens: [0, 1], primary: "Old", checks: { azure: "New" } };
+  const amount = { ...registerFlag, tokens: [3, 4], checks: { mineru: "199" } };
+  const page = flaggedPage([heading, amount], units);
+  page.accept("heading", "New", "azure");
+  page.accept("ref", "199", "mineru");
+  assert.deepEqual(fromDoc(page.state.doc), [{ ...units[0], text: "New Margin" }, { ...units[1], text: "199 requests." }]);
+});
+
+test("when checks mix a number with prose only their independently confirmed wording can be used", () => {
+  const units = [{ kind: "heading", text: "Old Margin" }, { kind: "list_item", text: "198 requests." }];
+  const conflict = { ...registerFlag, id: "chip", kind: "marker_conflict", tokens: [0, 0],
+    primary: units[1].text, checks: { azure: "1.", mineru: "2." } };
+  for (const ocr of ["New 3", "New 3.\uFEFF", "New ( iii )", "New", ""]) {
+    const heading = { ...registerFlag, tokens: [0, 1], primary: "Old",
+      checks: { azure: "New 1.", mineru: "New 2.", ocr } };
+    const page = flaggedPage([heading, conflict], units);
+    page.accept("chip", "2.", "mineru");
+    assert.equal(Boolean(readingTransaction(page.state, "ref", ocr, "ocr")), ocr === "New");
+    assert.ok(readingTransaction(page.state, "ref", "New 1.", "azure") === null);
+  }
+});
+
 test("a conflicting number and a missing word at the same position cannot insert a number twice", () => {
   const units = [{ kind: "list_item", text: "198 requests." }];
   const conflict = { ...registerFlag, kind: "marker_conflict", id: "chip", tokens: [0, 0],
