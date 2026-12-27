@@ -719,7 +719,7 @@ const TYPE_LABEL = {
   ruling: "Ruling",
 };
 // A document's place in public view, in the list (workbench/publishing.py: short).
-const PUBLICATION_PILL = { evidence_waits: ["warn", "public, check history"], public: ["ok", "public"], next_run: ["medium", "public at next run"], blocked: ["warn", "not publishable"], public_edited: ["medium", "public, change not approved"], taken_down_next: ["warn", "comes down at next run"], text_withdrawn: ["warn", "text withdrawn"] };
+const PUBLICATION_PILL = { evidence_waits: ["warn", "public, check history"], public: ["ok", "public"], next_run: ["medium", "public at next run"], blocked: ["warn", "not publishable"], public_edited: ["medium", "public, change not approved"], taken_down_next: ["warn", "comes down at next run"], text_withdrawn: ["warn", "text withdrawn"], waiting_main: ["medium", "waiting for the main law"] };
 const ACTION_LABEL = { page_saved: "saved", details_saved: "saved the details of", act_approved: "approved", act_revoked: "revoked approval of", signed_in: "signed in", signed_out: "signed out", operator_saved: "updated operator", sign_in_refused: "was refused sign-in", warning_looked_at: "looked at a warning in", warning_shown_again: "put back a warning in" };
 
 const STATUS_CLASS = { "Approved": "ok", "Approval out of date": "warn", "Ready for approval": "ok", "Not started": "medium", "In review": "medium" };
@@ -839,6 +839,7 @@ async function dashboard() {
         el("strong", { class: "doc-title", text: d.title }),
         meter(pct),
         el("div", { class: "doc-foot" }, el("span", { class: "muted", text: d.text_held ? "Details only: text held" : `${d.checked} / ${d.pages} pages checked` }), pill(STATUS_CLASS[d.status] || "medium", d.status), d.open_high ? pill("high", `${d.open_high} high`) : null, d.publication ? pill(...PUBLICATION_PILL[d.publication]) : null, reported[d.id] ? pill("warn", `⚑ ${reported[d.id]} reader ${reported[d.id] === 1 ? "report" : "reports"}`) : null),
+        outcomeLine(d.outcome),
         el("div", { class: "muted small", text: d.last ? `Last activity: ${operatorName(d.last.actor)}, ${ago(d.last.at)}` : "No review activity yet" }));
     }) : [el("p", { class: "muted", text: "No documents match." })]));
     const last = Math.min(page.offset + page.documents.length, page.total);
@@ -1166,6 +1167,7 @@ async function actView(actId) {
       standingPanel(data.standing),
       approvalChecklist(actId, data, current, head),
       publicationLine(data.publication),
+      outcomeFacts(actId, data.publication.outcome),
       el("p", {},
         nextTodo && !act.text_held ? el("a", { class: "link-button primary", href: `#/doc/${encodeURIComponent(actId)}/page/${nextTodo.page}`, text: `Continue reviewing at page ${nextTodo.page}` }) : null, " ",
         el("a", { class: "link-button", href: `#/doc/${encodeURIComponent(actId)}/read`, text: "Read the whole document" }), " ",
@@ -1262,6 +1264,38 @@ function publicationLine(where, { link = true } = {}) {
     pill(tone, label), " ", el("span", { text: where.words }),
     where.text ? el("div", { class: "muted small", text: where.text }) : null,
     link && app.me && app.me.publishing ? el("div", { class: "small" }, el("a", { href: "#/publishing", text: "Publishing" })) : null);
+}
+
+// The five facts of a document's way to readers, each on its own line (workbench/outcome.py). What the
+// last run left public is a record of that run: `Check now` asks the public site itself.
+function outcomeFacts(actId, facts) {
+  if (!facts) return null;
+  const when = (at) => (at ? el("span", { class: "muted", text: ` · ${stamp(at)}` }) : null);
+  const now = el("span", { role: "status" });
+  const check = el("button", { class: "small", text: "Check now", "aria-label": "Check the public version now", on: { click: async () => {
+    check.disabled = true;
+    now.textContent = "Asking the public site…";
+    let said;
+    try {
+      const answer = await api(`/api/documents/${encodeURIComponent(actId)}/public-state`);
+      said = answer.ok ? `${answer.data.words}${answer.data.why ? `. ${answer.data.why}` : ", checked just now."}` : `Public state unconfirmed. ${message(answer)}`;
+    } catch (error) { said = `Public state unconfirmed. ${error.message}`; }
+    now.textContent = said;
+    check.disabled = false;
+  } } });
+  const left = facts.public.state === "public" && facts.last_run ? ", as the last run left it" : "";
+  return el("dl", { class: "outcome" },
+    el("dt", { text: "Approval" }), el("dd", {}, facts.approval.words, when(facts.approval.at)),
+    el("dt", { text: "Public version" }), el("dd", {}, facts.public.words, left, ". ", check, " ", now),
+    el("dt", { text: "Last run" }), el("dd", {}, facts.last_run ? [`Run ${facts.last_run.run ?? "—"}`, when(facts.last_run.at), facts.last_run.words ? ` · ${facts.last_run.words}` : null] : "No run has looked at it"),
+    el("dt", { text: "Next" }), el("dd", { text: facts.next ? facts.next.words : "Nothing to do" }),
+    el("dt", { text: "Who" }), el("dd", { text: facts.next ? facts.next.role : "Nobody" }));
+}
+
+// The same, in the width a list row has.
+function outcomeLine(facts) {
+  return facts && facts.public.state !== "never"
+    ? el("div", { class: "muted small", text: [`Public: ${facts.public.words}`, facts.next ? `Next: ${facts.next.words} (${facts.next.role})` : null].filter(Boolean).join(" · ") }) : null;
 }
 
 function approvalChecklist(actId, data, current, head) {
@@ -2829,7 +2863,8 @@ async function queueView() {
       return el("tr", {},
         el("td", {}, pill(...TASK_PRIORITY[t.priority])),
         el("td", {}, taskLine(t), claimPill ? " " : null, claimPill),
-        el("td", {}, el("a", { href: `#/doc/${encodeURIComponent(t.id)}`, text: t.title })),
+        el("td", {}, el("a", { href: `#/doc/${encodeURIComponent(t.id)}`, text: t.title }),
+          t.publication ? [" ", pill(...PUBLICATION_PILL[t.publication])] : null, outcomeLine(t.outcome)),
         el("td", { class: "muted", text: t.since ? ago(t.since) : "not started", title: stamp(t.since) }));
     })
       : [el("tr", {}, el("td", { colspan: 4, class: "muted", text: updating ? "Updating…" : "Nothing waiting." }))]));
@@ -5132,7 +5167,8 @@ async function publishingView() {
     const decided = (found, what) => found.refused ? el("li", { class: "warn" }, `${what}: none. `, el("span", { class: "muted", text: found.refused })) : el("li", { text: `${what}: by ${found.by}, until ${found.until}${found.types ? ` (${found.types.join(", ")})` : ""}` });
     const rows = country.documents.map((doc) => el("tr", {},
       el("td", {}, el("a", { href: `#/doc/${encodeURIComponent(doc.id)}`, text: doc.title })),
-      el("td", {}, publicationLine(doc, { link: false }))));
+      el("td", {}, publicationLine(doc, { link: false }),
+        el("details", {}, el("summary", { text: "Approval, public version, last run, next" }), outcomeFacts(doc.id, doc.outcome)))));
     return el("div", { class: "card" },
       el("h3", { text: country.name }),
       el("ul", {}, decided(d.catalogue, "Details decision"), decided(d.text, "Text decision")),

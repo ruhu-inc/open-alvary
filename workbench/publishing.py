@@ -17,7 +17,7 @@ from datetime import UTC, datetime
 
 from fastapi import FastAPI, Request
 
-from workbench import auth
+from workbench import auth, outcome
 from workbench.privileged import fresh, refuse
 from workbench.store import run_is_live
 
@@ -90,7 +90,25 @@ def standing(
     decided: dict,
     *,
     main_approved: bool = True,
+    ready: bool = False,
 ) -> dict:
+    """Where one document stands in public view, in words (_standing), with the five facts the lists and
+    the Publishing page show beside it (workbench.outcome). `ready`: it could be approved as it stands."""
+    where = _standing(act, now, status, decided, main_approved=main_approved)
+    return where | {
+        "outcome": outcome.facts(
+            where["state"],
+            head=now.get("head"),
+            approved=bool(now.get("approved")),
+            status=status,
+            ready=ready,
+            problem=publication_problem(now),
+            undecided="refused" in decided["catalogue"],
+        )
+    }
+
+
+def _standing(act: dict, now: dict, status: dict | None, decided: dict, *, main_approved: bool) -> dict:
     """Where one document stands in public view, and what the next run will do with it, in words:
     {"state", "words", "text"}. `now` is its review state (workbench.review), `status` what the latest
     run recorded, `decided` its country's decisions. A run takes down what was revoked, or now withholds
@@ -465,6 +483,7 @@ def install(app: FastAPI, store, library, state, relying) -> None:
                         }
                         slim_now = {
                             "edit": edit(now, lambda: store.approvals(act_id)),
+                            "ready": bool((now.get("readiness") or {}).get("ready")),
                             "head": now.get("head"),
                             "approved": now.get("approved"),
                             "component": now.get("component"),
@@ -512,7 +531,14 @@ def install(app: FastAPI, store, library, state, relying) -> None:
             is_main = comp.get("component_role", "main") == "main"
             wid = act.get("work") or act_id
             parent_ok = is_main or (wid in approved_main_works)
-            where = standing(act, now, statuses.get(act_id), country["decisions"], main_approved=parent_ok)
+            where = standing(
+                act,
+                now,
+                statuses.get(act_id),
+                country["decisions"],
+                main_approved=parent_ok,
+                ready=now["ready"],
+            )
             if where["state"] == "not_approved":
                 continue
             country["documents"].append(

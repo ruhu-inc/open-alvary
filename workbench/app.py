@@ -50,6 +50,7 @@ from workbench import (
     editorial,
     findings,
     inventory,
+    outcome,
     precedent,
     privileged,
     publication,
@@ -687,7 +688,7 @@ def create_app(
                 "stale": len(ready["stale_pages"]),
                 "ready": ready["ready"],
                 "approval": approval,
-                "missing_publication": bool(publishing_section.publication_problem(now)),
+                "publication_problem": publishing_section.publication_problem(now),
                 "last": {
                     "at": last_row["at"].isoformat(),
                     "actor": last_row["actor"],
@@ -972,15 +973,64 @@ def create_app(
             wid = details_key(library.listed(item["id"])) if library.has(item["id"]) else item["id"]
             return {**queue.shown(item, moment), "claim": live_claims.get(wid)}
 
+        page = [_with_claim(t) for t in chosen[offset : offset + limit]]
+        wanted = {t["id"] for t in page}
+        # What readers have of each document waited on: a correction to a public law matters sooner.
+        stands = {
+            row["id"]: {"publication": row["publication"], "outcome": row["outcome"]}
+            for row in with_outcomes([r for r in summaries() if r["id"] in wanted and r.get("last")])
+        }
         return {
             "total": len(chosen),
             "offset": offset,
             "limit": limit,
             "counts": counts,
-            "tasks": [_with_claim(t) for t in chosen[offset : offset + limit]],
+            "tasks": [{**t, **stands.get(t["id"], {})} for t in page],
             # Which verified generation of the collections this is, and whether a newer one waits.
             **({"inventory": served.ensure().shown()} if served is not None else {}),
         }
+
+    def with_outcomes(rows: list[dict]) -> list[dict]:
+        """Each list row with where its document stands in public view (the latest run, and whether it
+        awaits the next), and the five facts its own page shows (workbench.outcome)."""
+        statuses, decided = store.publication_statuses(), {}
+        heads = store.latest_approvals_for([row["id"] for row in rows]) if rows else {}
+        out = []
+        for row in rows:
+            code = row.get("jurisdiction") or ""
+            if code not in decided:
+                decided[code] = publishing_section.decisions(code)
+            status, approval = statuses.get(row["id"]), row.get("approval")
+            head = (heads.get(row["id"]) or [None])[0]
+            where = publishing_section.short(
+                approval,
+                status,
+                decided[code],
+                # Whether a change made after its approval leaves it public is read from every decision
+                # on it, as its own page reads it: asked only for the few rows shown that have one.
+                publishing_section.edit(state(library.act(row["id"]))) if approval == "out_of_date" else None,
+                head=head,
+                missing_publication=bool(row.get("publication_problem")),
+            )
+            act = library.listed(row["id"]) if approval == "approved" else {}
+            if act.get("component_role", "main") != "main" and not main_approved(library.act(row["id"])):
+                where = "waiting_main"
+            out.append(
+                {
+                    **row,
+                    "publication": where,
+                    "outcome": outcome.facts(
+                        where,
+                        head=head,
+                        approved=approval == "approved",
+                        status=status,
+                        ready=bool(row.get("ready")),
+                        problem=row.get("publication_problem"),
+                        undecided="refused" in decided[code]["catalogue"],
+                    ),
+                }
+            )
+        return out
 
     @app.get("/api/documents")
     def acts(
@@ -1013,37 +1063,7 @@ def create_app(
         limit = max(1, min(limit, 200))
         offset = max(0, offset)
         shown = rows[offset : offset + limit]
-        # Where each shown document stands in public view (the latest run, and whether it awaits the next).
-        statuses, decided = store.publication_statuses(), {}
-        for row in shown:
-            code = row.get("jurisdiction") or ""
-            if code not in decided:
-                decided[code] = publishing_section.decisions(code)
-        published = [
-            row["id"]
-            for row in shown
-            if row.get("approval") == "approved"
-            and (statuses.get(row["id"]) or {}).get("publication_evidence")
-        ]
-        heads = store.latest_approvals_for(published) if published else {}
-        shown = [
-            {
-                **row,
-                "publication": publishing_section.short(
-                    row.get("approval"),
-                    statuses.get(row["id"]),
-                    decided[row.get("jurisdiction") or ""],
-                    # Whether a change made after its approval leaves it public is read from every decision
-                    # on it, as its own page reads it: asked only for the few rows shown that have one.
-                    publishing_section.edit(state(library.act(row["id"])))
-                    if row.get("approval") == "out_of_date"
-                    else None,
-                    head=(heads.get(row["id"]) or [None])[0],
-                    missing_publication=row.get("missing_publication", False),
-                ),
-            }
-            for row in shown
-        ]
+        shown = with_outcomes(shown)
         return {
             "total": len(rows),
             "offset": offset,
@@ -1156,6 +1176,7 @@ def create_app(
                 store.publication_statuses().get(act_id),
                 publishing_section.decisions(act.get("jurisdiction") or ""),
                 main_approved=main_approved(act),
+                ready=bool(now["readiness"].get("ready")),
             ),
         }
 
@@ -1187,6 +1208,14 @@ def create_app(
         except ValueError:
             # Do not lose the document or the option to revoke on a stale comparison.
             return evidence | {"stale": True}
+
+    @app.get("/api/documents/{act_id}/public-state")
+    def public_state(request: Request, act_id: str):
+        """What readers are sent of the document at this moment, asked of the public site (E4)."""
+        auth.current(request, store)
+        act = act_or_404(act_id)
+        texts = {row["revision"]: row["text_sha256"] for row in store.approvals(act_id) if row["text_sha256"]}
+        return outcome.served(details_key(act), store.publication_statuses().get(act_id), texts)
 
     @app.get("/api/documents/{act_id}/since-approval")
     def since_last_approval(request: Request, act_id: str):

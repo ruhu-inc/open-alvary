@@ -36,8 +36,28 @@ try{
   await expect(group("Source and Details").locator("summary")).toContainText("no change");
   await expect(group("Reader links").locator("summary")).toContainText("no change");
   await card.screenshot({path:process.env.SHOT || "test-results/since-approval.png"});
+  // P6.2: approval, public version, last run, next action and who does it are five facts, the same on
+  // the document, the list, the work queue and the Publishing page.
+  const facts=page.locator(".outcome").first();
+  const fact=name=>facts.locator("dt",{hasText:new RegExp("^"+name+"$")}).locator("+ dd");
+  await expect(fact("Approval")).toContainText("Correction awaiting approval");
+  await expect(fact("Who")).toHaveText(/Approver|Reviewer/);
+  await facts.getByRole("button",{name:"Check the public version now"}).click();
+  await expect(facts.getByRole("status")).toContainText("Public state unconfirmed. This workbench is not set up");
+  const next=await fact("Next").innerText();
+  if(process.env.SHOT_FACTS)await facts.screenshot({path:process.env.SHOT_FACTS});
+  await page.goto(origin+"/#/publishing");
+  const row=page.locator("table.publishing tr",{has:page.locator(`a[href$="${ACT}"]`)}).first();
+  await row.getByText("Approval, public version, last run, next").click();
+  await expect(row.locator(".outcome")).toContainText(next);
+  if(process.env.SHOT_FACTS)await page.screenshot({path:process.env.SHOT_FACTS.replace(".png","-publishing.png")});
+  await page.goto(origin+"/#/");
+  await expect(page.locator(`a.doc-card[href$="${ACT}"]`)).toContainText(next);
+  await page.goto(origin+"/#/doc/"+ACT);
+  await expect(card).toContainText("Compared with approval");
   await page.setViewportSize({width:375,height:800});
   expect(await card.evaluate(node=>node.scrollWidth<=node.clientWidth+1)).toBe(true);
+  expect(await page.locator(".outcome").first().evaluate(node=>node.scrollWidth<=node.clientWidth+1)).toBe(true);
   expect(problems).toEqual([]);
   console.log("PASS",engine);
 }finally{ await browser.close(); }

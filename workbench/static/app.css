@@ -752,3 +752,7 @@ a.link-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 
 .before-after dt { color: var(--muted); font-size: 13px; }
 .before-after dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 700px) { .before-after { display: block; } .before-after dd { margin-bottom: .4rem; } }
+/* A document's way to readers: five facts, each on its own line (workbench/outcome.py). */
+.outcome { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .25rem 1rem; margin: .5rem 0 .8rem; }
+.outcome dt { color: var(--muted); }
+.outcome dd { margin: 0; overflow-wrap: anywhere; }
