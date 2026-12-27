@@ -112,12 +112,13 @@ def _register_shown(register: courts.CourtRegister | None) -> dict:
     assessment can rest on (its precedent rule and its relations), with whether each is reviewed."""
     if register is None:
         return {"courts": [], "matters": [], "entries": []}
-    rests = [*([register.precedent] if register.precedent else []), *register.relations]
+    rests = [*register.rules(), *register.relations]
     names = {c.id: c.name for c in register.courts}
 
     def label(entry) -> str:
-        if entry.id == "precedent":
-            return "The precedent rule"
+        if isinstance(entry, courts.PrecedentRule):
+            span = f" from {entry.valid_from}" if entry.valid_from else ""
+            return "The precedent rule" + span + (f" until {entry.valid_until}" if entry.valid_until else "")
         on = names.get(entry.bound, entry.bound) if entry.bound else "the courts generally"
         limit = f", {entry.matter} matters" if entry.matter else ""
         return f"{names.get(entry.court, entry.court)} on {on}: {entry.relation.replace('_', ' ')}{limit}"
@@ -255,7 +256,7 @@ def install(app: FastAPI, store, library, review) -> None:
             )
         if held.get("matter") and held["matter"] not in {m.id for m in book.matters}:
             raise HTTPException(422, f"{held['matter']} is not a matter of the {book.jurisdiction} register")
-        entries = {e.id: e for e in [*([book.precedent] if book.precedent else []), *book.relations]}
+        entries = {e.id: e for e in [*book.rules(), *book.relations]}
         chosen = held.get("rests_on")
         if not isinstance(chosen, list) or set(chosen) - set(entries):  # an empty list was dropped above
             raise HTTPException(422, "Name the register entries the assessment rests on: its precedent rule or relations")  # fmt: skip

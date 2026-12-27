@@ -667,3 +667,43 @@ def test_a_court_answers_only_once_created_and_a_named_court_falls_back_to_the_g
     later = courts.CourtRegister.model_validate(reviewed(data))
     assert courts.relation(later, "apex", "xx", on=date(1970, 1, 1)) == "unknown"  # not yet created
     assert courts.relation(later, "apex", "xx", on=date(2020, 1, 1)) == "binding"
+
+
+def test_a_rule_on_precedent_that_changed_answers_for_its_own_days():
+    before = {"id": "precedent-until-2020", "binds": False, "note": "Decisions did not bind.",
+              "valid_until": "2020-01-01", "sources": ["constitution"]}  # fmt: skip
+    now = {
+        "binds": True,
+        "note": "They bind since 2020.",
+        "valid_from": "2020-01-01",
+        "sources": ["practice"],
+    }
+    relations = [
+        {"id": "apex-on-high", "court": "apex", "bound": "high", "relation": "binding", "valid_from": "2020-01-01",
+         "rests_on": says("practice"), "sources": ["practice"]},
+        {"id": "apex-on-high-before", "court": "apex", "bound": "high", "relation": "persuasive",
+         "valid_until": "2020-01-01", "rests_on": says("constitution"), "sources": ["constitution"]},
+    ]  # fmt: skip
+    data = register(precedent=now, precedent_before=[before], relations=relations)
+    book = courts.CourtRegister.model_validate(data)
+    old, new = date(2019, 12, 31), date(2020, 1, 1)
+    assert (book.rule(old).binds, book.rule(new).binds) == (False, True)
+    assert courts.relation(book, "apex", "xx", before="high", on=old) == "persuasive"
+    assert courts.relation(book, "apex", "xx", before="high", on=new) == "binding"
+    assert courts.public(book).precedent.valid_from == new
+    # Only the old rule's review is taken back: its own days answer unknown, the new rule's do not change.
+    half = courts.CourtRegister.model_validate(review_cli.withdrawn(data, "precedent-until-2020"))
+    assert half.rule(old) is None and half.rule(new).binds
+    assert courts.relation(half, "apex", "xx", before="high", on=old) == "unknown"
+    assert courts.relation(half, "apex", "xx", before="high", on=new) == "binding"
+    lines = review_cli.tally(half, new)
+    assert "precedent rules: 1 of 2 reviewed" in lines and "relations: 2 of 2 reviewed" in lines
+    assert "relations that answer today: 1 of 1 recorded for today" in lines
+    # Two rules of one day, a relation that binds while no decision does, and an old rule alone are refused.
+    for wrong in (
+        {"precedent_before": [before | {"valid_until": "2020-01-02"}]},
+        {"relations": [relations[0] | {"valid_from": "2019-01-01"}]},
+        {"precedent": None},
+    ):
+        with pytest.raises(ValidationError):
+            courts.CourtRegister.model_validate(register(review=False) | data | wrong)

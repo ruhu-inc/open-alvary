@@ -1368,6 +1368,8 @@ FIELDS: dict[str, dict[str, str]] = {
     | {
         "id": "`precedent`, the entry's ID for review.",
         "binds": "Whether decisions bind later courts there at all (stare decisis).",
+        "valid_from": "The first day the rule applies, when it has a start.",
+        "valid_until": "The first day it no longer applies.",
     },
     "CourtLevelView": COURT_ENTRY
     | {

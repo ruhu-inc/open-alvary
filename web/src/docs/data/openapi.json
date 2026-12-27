@@ -9549,6 +9549,32 @@
             "type": "boolean",
             "title": "Binds",
             "description": "Whether decisions bind later courts there at all (stare decisis)."
+          },
+          "valid_from": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Valid From",
+            "description": "The first day the rule applies, when it has a start."
+          },
+          "valid_until": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Valid Until",
+            "description": "The first day it no longer applies."
           }
         },
         "additionalProperties": false,

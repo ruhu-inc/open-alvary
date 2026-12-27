@@ -29,7 +29,7 @@ relation or precedent rule the register does not give, or one not yet reviewed, 
 import hashlib
 import json
 from collections.abc import Callable
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Annotated, ClassVar, Literal
 
@@ -160,11 +160,12 @@ class Relation(Dated):
     sources: tuple[Key, ...] = Field(min_length=1)
 
 
-class PrecedentRule(Entry):
-    """Whether decisions bind later courts in this jurisdiction at all (stare decisis), as its law says."""
+class PrecedentRule(Dated):
+    """Whether decisions bind later courts in this jurisdiction at all (stare decisis), as its law says, and
+    from when to when: a rule that replaced another starts on the day the other ends."""
 
     LEVEL: ClassVar[Level] = "doctrinal"
-    id: Literal["precedent"] = "precedent"
+    id: Key = "precedent"
     binds: bool
     note: Text  # "Decisions of the Supreme Court bind all other courts (Constitution, s. 287)."
     sources: tuple[Key, ...] = Field(min_length=1)
@@ -219,7 +220,8 @@ class Declaration(Dated):
 
 class CourtRegister(RecordModel):
     jurisdiction: PlaceCode
-    precedent: PrecedentRule | None = None
+    precedent: PrecedentRule | None = None  # the latest
+    precedent_before: tuple[PrecedentRule, ...] = ()  # each rule it replaced
     courts: tuple[Court, ...] = ()
     relations: tuple[Relation, ...] = ()
     matters: tuple[Matter, ...] = ()
@@ -265,7 +267,9 @@ class CourtRegister(RecordModel):
                 raise ValueError(f"{where}: a relation names a court the register does not list")
             if relation.members and (relation.bound is not None or not self.members):
                 raise ValueError(f"{where}: a relation to member states' courts names no court of its own")
-            if relation.relation == "binding" and self.precedent is not None and not self.precedent.binds:
+            if relation.relation == "binding" and any(
+                not rule.binds and rule.overlaps(relation) for rule in self.rules()
+            ):
                 raise ValueError(f"{where}: precedent does not bind here, yet {relation.court} binds")
             if relation.relation == "prevails_on_matter" and relation.matter is None:
                 raise ValueError(f"{where}: {relation.id} prevails on a matter, yet names none")
@@ -284,15 +288,29 @@ class CourtRegister(RecordModel):
                 for other in items[n + 1 :]:
                     if (other.state, other.court) == (item.state, item.court) and item.overlaps(other):
                         raise ValueError(f"{where}: two {kind}s of {item.state} apply at once")
+        rules = self.rules()
+        if rules and (self.precedent is None or self.precedent.id != "precedent"):
+            raise ValueError(f"{where}: the latest precedent rule is `precedent`")
+        for n, rule in enumerate(rules):
+            if any(rule.overlaps(other) for other in rules[n + 1 :]):
+                raise ValueError(f"{where}: two precedent rules apply at once")
         self._reviewed = frozenset(
             e.id for e in entries if e.review is not None and e.review.reviewed_sha256 == digest(self, e)
         )
         return self
 
+    def rules(self) -> list[PrecedentRule]:
+        """Every precedent rule, the latest first."""
+        return [*([self.precedent] if self.precedent else []), *self.precedent_before]
+
+    def rule(self, on: date) -> PrecedentRule | None:
+        """The precedent rule that applies on ``on``, once reviewed; None where none is known."""
+        return next((r for r in self.rules() if r.applies(on) and self.reviewed(r)), None)
+
     def entries(self) -> list[Entry]:
-        """Every entry, each reviewed on its own: the precedent rule, then each list in the file's order."""
+        """Every entry, each reviewed on its own: the precedent rules, then each list in the file's order."""
         return [
-            *([self.precedent] if self.precedent else []), *self.courts, *self.relations, *self.matters,
+            *self.rules(), *self.courts, *self.relations, *self.matters,
             *self.members, *self.member_routes, *self.declarations,
         ]  # fmt: skip
 
@@ -352,16 +370,15 @@ def written(root: Path | None = None) -> list[CourtRegister]:
     return [load(path.stem, root) for path in sorted((root or COURTS).glob("*.json"))]
 
 
-def answered(register: CourtRegister, relation: Relation) -> Answer:
-    """What a recorded relation answers: its value once it has its own doctrinal review and the courts it
-    names have their structural ones, and for ``binding`` and ``persuasive`` once the precedent rule is
-    reviewed too; ``unknown`` until then."""
+def answered(register: CourtRegister, relation: Relation, on: date) -> Answer:
+    """What a recorded relation answers on ``on``: its value once it has its own doctrinal review and the
+    courts it names have their structural ones, and for ``binding`` and ``persuasive`` once the precedent
+    rule of that day is reviewed too; ``unknown`` until then."""
     courts = {c.id: c for c in register.courts}
     named = [courts[relation.court], *([courts[relation.bound]] if relation.bound else [])]
     if not (register.reviewed(relation) and all(register.reviewed(c) for c in named)):
         return "unknown"
-    rule = register.precedent
-    if relation.relation in PRECEDENTIAL and not (rule is not None and register.reviewed(rule)):
+    if relation.relation in PRECEDENTIAL and register.rule(on) is None:
         return "unknown"
     return relation.relation
 
@@ -432,7 +449,7 @@ def relation(
     scoped = [r for r in found if matter is not None and r.matter == matter]
     found = scoped or [r for r in found if r.matter is None]
     found = [r for r in found if not case(r)] or found
-    return answered(register, found[0]) if len(found) == 1 else "unknown"
+    return answered(register, found[0], on) if len(found) == 1 else "unknown"
 
 
 def bearings(register: CourtRegister, court_id: str, on: date) -> tuple[Relation, ...]:
@@ -441,7 +458,7 @@ def bearings(register: CourtRegister, court_id: str, on: date) -> tuple[Relation
     return tuple(
         r
         for r in register.relations
-        if r.court == court_id and r.applies(on) and answered(register, r) != "unknown"
+        if r.court == court_id and r.applies(on) and answered(register, r, on) != "unknown"
     )
 
 
@@ -473,6 +490,15 @@ def state(register: CourtRegister) -> Literal["unreviewed", "partly_reviewed", "
     return "reviewed" if entries and done == len(entries) else "partly_reviewed" if done else "unreviewed"
 
 
+def _standing(relation: Relation) -> date:
+    """The day a recorded relation is answered for where no day is asked: today, or the nearest day to it
+    on which the relation applied."""
+    today = date.today()
+    if relation.valid_until and today >= relation.valid_until:
+        return relation.valid_until - timedelta(days=1)
+    return max(today, relation.valid_from or today)
+
+
 def public(register: CourtRegister) -> CourtRegisterView:
     """The register as REST v1 serves it: each entry with its own review and sources, and each relation
     with what is answered for it, ``unknown`` until reviewed, and the words it rests on."""
@@ -496,7 +522,7 @@ def public(register: CourtRegister) -> CourtRegisterView:
             CourtRelationView(
                 **entry(r, drop={"relation", "rests_on"}),
                 recorded=r.relation,
-                relation=answered(register, r),
+                relation=answered(register, r, _standing(r)),
                 rests_on=quotes(register, r),
             )
             for r in register.relations

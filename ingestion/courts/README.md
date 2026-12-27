@@ -114,7 +114,7 @@ reviewed.
 
 - **`jurisdiction`**: the place code, as in the file name.
 - **`id`**: every entry has one, unique in the register, which `operations.courts` reviews it by. The
-  precedent rule's is `precedent`.
+  latest precedent rule's is `precedent`.
 - **`review`**: an entry's review, written by `operations.courts`, never by hand: `review_level`,
   `reviewed_by`, `reviewer_role`, `reviewer_qualification` (a doctrinal review states one),
   `reviewed_on` and `reviewed_sha256`. Absent until the entry is reviewed.
@@ -123,7 +123,10 @@ reviewed.
   from the legal system. Without it, reviewed, a `binding` or `persuasive` relation answers
   `unknown`. A `not_applicable` relation does not wait for it: that a court sits in another hierarchy
   is a structural fact, answered once the relation and the courts it names are reviewed. Where `binds`
-  is false, no relation may be `binding`.
+  is false, no relation may be `binding`. A rule may have `valid_from` and `valid_until`. When the law
+  on precedent changes, end the old rule on the day the new one starts, move it to
+  `precedent_before` (a list) with an `id` of its own, and write the new one as `precedent`. Each is
+  reviewed on its own, and a question is answered by the rule of its day.
 - **`courts`**: each court or tribunal. Its `id` is the issuing authority's ID in the catalogue
   (`ke-hc`, `aa-ohada-ccja`), so a judgment's court is found by its record's `authority_id`. `kind`
   is `court`, `tribunal` or `quasi_judicial` (a body such as the African Commission, whose findings

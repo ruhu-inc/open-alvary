@@ -153,6 +153,31 @@ def test_before_and_after_a_rule_change_and_the_court_as_it_was_on_the_decisions
     assert late["court_relation"]["state"] == "unknown" and late["decided"]["state"] == "reviewed"
 
 
+def test_an_assessment_does_not_outlive_the_rule_on_precedent_it_rests_on(store):
+    """EDT-T6: the rule itself changes, with its own dates; the same question, a day apart."""
+    case_law(store)
+    before = {"id": "precedent-until-2025", "binds": True, "note": "Higher courts bind lower ones.",
+              "valid_until": "2025-01-01", "sources": ["constitution"]}  # fmt: skip
+    now = {
+        "binds": False,
+        "note": "Decisions no longer bind.",
+        "valid_from": "2025-01-01",
+        "sources": ["practice"],
+    }
+    says = {"rests_on": [{"source": "constitution", "provision": "s. 1", "quote": "Synthetic words."}],
+            "sources": ["constitution"], "court": "apex", "bound": "high"}  # fmt: skip
+    book = register(precedent=now, precedent_before=[before], relations=[
+        {"id": "apex-on-high", "relation": "binding", "valid_until": "2025-01-01", **says},
+        {"id": "apex-on-high-now", "relation": "persuasive", "valid_from": "2025-01-01", **says}])  # fmt: skip
+    rested = ("apex-on-high", "precedent-until-2025")
+    put(store, propositions=[proposition()], assessments=[assessment(book, entries=rested)])
+    old = ask(store, {"xx": book}, forum="high", on=date(2024, 12, 31))
+    new = ask(store, {"xx": book}, forum="high", on=date(2025, 1, 1))
+    assert (old["court_relation"]["state"], old["court_relation"]["precedent_binds"]) == ("binding", True)
+    assert (new["court_relation"]["state"], new["court_relation"]["precedent_binds"]) == ("persuasive", False)
+    assert old["applies_here"]["state"] == "binding" and new["applies_here"] == {"state": "unassessed"}
+
+
 def test_a_withheld_review_unassesses_what_rested_on_it_until_a_fresh_decision(store, xland):
     put(store, propositions=[proposition()], assessments=[assessment(xland)])
     assert ask(store, {"xx": xland}, forum="high")["applies_here"]["state"] == "binding"

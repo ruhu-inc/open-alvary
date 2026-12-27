@@ -287,8 +287,9 @@ def answer(
         # same name, or one abolished before, did not decide it.
         mapped = court is not None and own.reviewed(court) and court.applies(decided_on)
         # The rule of the register that answers: whether precedent binds there at all, once reviewed.
-        if register is not None and register.precedent is not None and register.reviewed(register.precedent):
-            rule = register.precedent.binds
+        # On the day asked about: a rule since replaced, or not yet in force, says nothing of that day.
+        if register is not None and (applying := register.rule(on)) is not None:
+            rule = applying.binds
         relation["precedent_binds"] = rule
         if mapped and register is not None and forum is not None:
             relation["state"] = courts.relation(
@@ -311,6 +312,7 @@ def answer(
             a = found[0].body
             standing = register is not None and all(
                 (entry := _entry(register, name)) is not None
+                and entry.applies(on)
                 and register.reviewed(entry)
                 and courts.digest(register, entry) == seen
                 for name, seen in a["rests_on"].items()

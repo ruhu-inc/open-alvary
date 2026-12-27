@@ -1385,6 +1385,8 @@ class CourtEntry(WireModel):
 class CourtPrecedentView(CourtEntry):
     id: Literal["precedent"]
     binds: bool
+    valid_from: date | None = Field(**OMIT)
+    valid_until: date | None = Field(**OMIT)
 
 
 class CourtLevelView(CourtEntry):

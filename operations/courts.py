@@ -29,7 +29,7 @@ import sys
 from datetime import date
 from pathlib import Path
 
-from api.courts import CourtRegister, Entry, digest
+from api.courts import CourtRegister, Entry, answered, digest
 from operations.publish import PLACEHOLDER
 
 
@@ -41,7 +41,15 @@ def located(data: dict, entry_id: str) -> dict:
     """The written entry ``entry_id``: the precedent rule, or an entry of one of the register's lists."""
     if entry_id == "precedent" and data.get("precedent"):
         return data["precedent"]
-    for key in ("courts", "relations", "matters", "members", "member_routes", "declarations"):
+    for key in (
+        "precedent_before",
+        "courts",
+        "relations",
+        "matters",
+        "members",
+        "member_routes",
+        "declarations",
+    ):
         for item in data.get(key) or ():
             if item.get("id") == entry_id:
                 return item
@@ -107,6 +115,30 @@ def withdrawn(data: dict, entry_id: str | None = None) -> dict:
     return written
 
 
+def tally(register: CourtRegister, on: date) -> list[str]:
+    """How far the review has come (EDT-08), each kind of entry apart and the precedent rule by itself, so
+    many reviewed courts never pass for a rule or a relation that answers."""
+
+    def line(name: str, entries) -> str:
+        done = sum(register.reviewed(e) for e in entries)
+        changed = sum(e.review is not None and not register.reviewed(e) for e in entries)
+        return f"{name}: {done} of {len(entries)} reviewed" + (
+            f", {changed} changed since" if changed else ""
+        )
+
+    kinds = {
+        "courts": register.courts, "relations": register.relations, "matters": register.matters,
+        "members": register.members, "routes": register.member_routes, "declarations": register.declarations,
+    }  # fmt: skip
+    lines = [line("precedent rules", register.rules())]
+    lines += [line(name, entries) for name, entries in kinds.items() if entries]
+    answers = sum(answered(register, r, on) != "unknown" for r in register.relations if r.applies(on))
+    current = sum(r.applies(on) for r in register.relations)
+    if register.relations:
+        lines.append(f"relations that answer today: {answers} of {current} recorded for today")
+    return lines
+
+
 def sheet(register: CourtRegister) -> list[str]:
     """Each entry with its review and the sources it cites, for the reviewer to check one by one."""
     sources = {s.id: s for s in register.sources}
@@ -131,10 +163,11 @@ def sheet(register: CourtRegister) -> list[str]:
 
     reviewed = sum(register.reviewed(e) for e in register.entries())
     lines = [f"{register.jurisdiction}: {reviewed} of {len(register.entries())} entries reviewed"]
-    if register.precedent:
-        rule = register.precedent
-        lines += [f"  precedent [{state(rule)}] binds: {rule.binds}. {rule.note}"] + cited(rule.sources)
-    else:
+    lines += [f"  {line}" for line in tally(register, date.today())]
+    for rule in register.rules():
+        lines += [f"  {rule.id} [{state(rule)}] binds: {rule.binds}. {rule.note}{dates(rule)}"]
+        lines += cited(rule.sources)
+    if not register.rules():
         lines += ["  precedent: not recorded (binding and persuasive answer unknown)"]
     for court in register.courts:
         appeals = f" → {', '.join(court.appeals_to)}" if court.appeals_to else ""

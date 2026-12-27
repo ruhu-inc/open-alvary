@@ -106,6 +106,9 @@ ADDED = {
     "GET /changes/recent query:issuer: new parameter": "accept `issuer`",
     "GET /changes/recent 200.events[].issuer: new field": "`issuer` object",
     "GET /changes/{event_id} 200.issuer: new field": "`issuer` object",
+    # M9a: the precedent rule has dates.
+    "GET /courts/{jurisdiction} 200.precedent<0>.valid_from: new field": "now has a `valid_from`",
+    "GET /courts/{jurisdiction} 200.precedent<0>.valid_until: new field": "a `valid_until`",
     # M11b-04: a reviewed reference names the record that cites.
     "GET /changes 200.events[].reference: new field": "`reference` object",
     "GET /changes/recent 200.events[].reference: new field": "`reference` object",
