@@ -51,7 +51,8 @@
   padding: 0;
   margin-left: auto;
 }
-.preview-link + a {
+.preview-link + a,
+.preview-bar a + a {
   margin-left: 0;
 }
 .preview-record {
@@ -67,4 +68,11 @@
   border: 1px solid #e8d49a;
   padding: 10px;
   font-size: 11px;
+}
+.candidate-title {
+  font-size: clamp(1.5rem, 4vw, 2.2rem);
+  overflow-wrap: anywhere;
+}
+.pub-text [id] {
+  scroll-margin-top: 72px;
 }

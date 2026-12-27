@@ -22,6 +22,7 @@ import {
   type LanguageVersion,
   type Source,
 } from "./site";
+import { CandidateReading } from "./candidate";
 import { DocumentPage, type DocumentPageContent } from "./document";
 import {
   legislationJsonLd,
@@ -68,9 +69,11 @@ const DETAIL_STATUS: Record<string, string> = {
 const linkTo = (query?: string) =>
   `${location.origin}${location.pathname}#/sources/${encodeURIComponent(documentId)}${query ? "?" + query : ""}`;
 
-const documentId = safeDecode(
-  location.pathname.replace(/^\/preview\//, "").replace(/\/$/, ""),
-);
+// /preview/<document> is the whole record page; /preview/<document>/reading is its text alone, by the
+// public page's own reader.
+const [, named = "", view = ""] =
+  location.pathname.match(/^\/preview\/([^/]*)(?:\/(reading))?\/?$/) ?? [];
+const documentId = safeDecode(named);
 
 function matches(source: Source, query: string) {
   const haystack = (source.title + " " + source.citation).toLowerCase();
@@ -185,6 +188,9 @@ function PreviewBar({
           Search engine record
         </button>
       ) : null}
+      <a href={`/preview/${encodeURIComponent(documentId)}/reading`}>
+        Published text
+      </a>
       <a href={"/#/doc/" + encodeURIComponent(documentId)}>Back to review</a>
     </div>
   );
@@ -357,7 +363,7 @@ createRoot(document.getElementById("root")!).render(
     {/* The preview keeps its own #/ addresses inside the workbench. */}
     <RootBoundary home={location.pathname}>
       <LinkStyle.Provider value="hash">
-        <Preview />
+        {view ? <CandidateReading documentId={documentId} /> : <Preview />}
       </LinkStyle.Provider>
     </RootBoundary>
   </React.StrictMode>,

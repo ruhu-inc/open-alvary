@@ -1,7 +1,7 @@
 // The structure review screen (M4 Area 03, E1). Run only against tests/structure_ui_server.py on a
 // disposable loopback port, freshly started: WORKBENCH_ORIGIN names it (default 127.0.0.1:49791).
 import { chromium, firefox, webkit, expect as base } from "@playwright/test";
-const expect = base.configure({ timeout: 30000 });   // the machine may be busy
+const expect = base.configure({ timeout: Number(process.env.UI_WAIT || 30000) });   // the machine may be busy
 const origin = process.env.WORKBENCH_ORIGIN || "http://127.0.0.1:49791";
 const engine = process.env.WORKBENCH_BROWSER || "chromium";
 const ACT = "ng-cybercrimes-amendment-act-2024";
@@ -74,6 +74,29 @@ try {
   await expect(words.locator(".sr-start.is-new")).toHaveText("Section 3");
   await page.getByText("Everything this changes").click();
   await expect(page.getByText("⟦section starts⟧")).toBeVisible();
+
+  // E4: the reader preview, in its own tab, draws the correction in hand with the public page's reader.
+  const opened = page.context().waitForEvent("page");
+  await act(page.getByRole("link", { name: "Open reader preview" }));
+  const preview = await opened;
+  preview.on("pageerror", (error) => problems.push(error.message));
+  const bar = preview.locator(".preview-bar");
+  await expect(bar).toContainText("Shows the correction you have not saved yet.");
+  await expect(preview.locator(".pub-text #section-3")).toContainText("3. This Act commences on 1 July.");
+  await expect(preview.getByRole("navigation", { name: "Contents" })).toContainText("3");
+  await preview.setViewportSize({ width: 375, height: 800 });
+  expect(await preview.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  if (process.env.SHOT_READER) await preview.screenshot({ path: process.env.SHOT_READER });
+  // Taken back here, it goes there too; and made again, for the steps below.
+  await act(button("Undo"));
+  await expect(bar).toContainText("Shows the text as last saved.");
+  await expect(preview.locator(".pub-text #section-3")).toHaveCount(0);
+  await preview.goto(preview.url() + "#section-99");
+  await preview.reload();
+  await expect(preview.getByText("This text has no part called “section-99”.")).toBeVisible();
+  await preview.close();
+  await act(button("Redo"));
+  await expect(outcome).toContainText("Section 3 added");
 
   // A slow answer: the screen says it is checking, and shows nothing stale meanwhile.
   await act(button("Undo"));

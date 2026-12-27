@@ -517,6 +517,7 @@ async function structureView(actId, focusIssue = false) {
   }
   async function lookNow() {
     const ticket = ++generation;
+    tellReader();
     look = null; lookError = "";
     if (!changed() && !r.data.stale) { shown = current.nodes; issues = r.data.issues; redraw(); return; }
     drawOutcome();
@@ -614,7 +615,30 @@ async function structureView(actId, focusIssue = false) {
     if (changed()) await lookNow(); else { issues = r.data.issues; redraw(); }
   }
   const readerPreview = el("a", { class: "link-button", target: "_blank", rel: "noopener", text: "Open reader preview ↗",
-    title: "The saved text as the public site would show it. A correction not yet saved is not in it." });
+    title: "The text as the public site would show it, with the correction in hand." });
+  // The preview tab asks for the correction in hand and is told of each change to it. It is passed
+  // from tab to tab and never stored, so closing this screen puts the preview back to the saved text.
+  const reader = new BroadcastChannel("oa-reading:" + actId);
+  let watched = false, told = 0;
+  async function tellReader() {
+    if (!watched || !root.isConnected) return;
+    const ticket = ++told;
+    if (!changed()) return reader.postMessage({ unsaved: false });
+    reader.postMessage({ unsaved: true });
+    let answer;
+    try { answer = await api(path + "/structure/reading", { method: "POST", body: { base: r.data.base, operations } }); }
+    catch (error) { answer = { ok: false, data: { detail: error.message } }; }
+    if (ticket !== told || !root.isConnected) return;
+    reader.postMessage(answer.ok ? { unsaved: true, reading: answer.data } : { unsaved: true, problem: message(answer) });
+  }
+  function leaveReader() { if (watched) reader.postMessage({ unsaved: false }); reader.close(); }
+  reader.addEventListener("message", (event) => {
+    if (!event.data?.ask) return;
+    if (!root.isConnected) return leaveReader();
+    watched = true;
+    tellReader();
+  });
+  addEventListener("pagehide", (event) => { if (!event.persisted && watched && root.isConnected) reader.postMessage({ unsaved: false }); });
   const actions = el("section", { class: "sr-actions card", "aria-label": "Save" },
     outcome, outcomeDetail,
     el("div", { class: "sr-save" },
@@ -732,7 +756,7 @@ async function structureView(actId, focusIssue = false) {
     el("details", { class: "sr-keys" }, el("summary", { text: "Keys" }),
       el("p", { text: "In the reviewed words: Up and Down move a line, Page Up and Page Down move twelve, Enter selects the provision. In the structure: arrows move and open, Home and End jump. In either: ] goes to the next issue and [ to the one before. Every action also has a button." })));
   main(root);
-  readerPreview.href = `/preview/${id}`;
+  readerPreview.href = `/preview/${id}/reading`;
   setZoom(100);
   drawTabs();
   redraw();

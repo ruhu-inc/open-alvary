@@ -1161,7 +1161,7 @@ def create_app(
 
     from workbench import structure_edits, structure_followups
 
-    structure_edits.register(app, store, state, act_or_404, still_approved)
+    structure_edits.register(app, store, state, act_or_404, still_approved, library.provenance)
 
     def can_read_comparison(who, claim):
         roles = who["operator"]["roles"]
@@ -1782,6 +1782,17 @@ def create_app(
             )
         return {"pages": out, "total": len(reading["pages"])}
 
+    @app.get("/api/documents/{act_id}/reading")
+    def saved_reading(request: Request, act_id: str):
+        """The saved text as the public reader would open it (E4)."""
+        from workbench import reader_preview
+
+        auth.current(request, store)
+        act = act_or_404(act_id)
+        now = state(act, text=True)
+        return reader_preview.shown(act, library.provenance(act_id), now["view"], now["text"])
+
+    @app.get("/preview/{act_id}/reading")
     @app.get("/preview/{act_id}")
     def public_preview_page(act_id: str):
         """The public site's page for a document, built from web/ (data comes from the API below)."""

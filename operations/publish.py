@@ -1702,6 +1702,36 @@ def texts_from_workbench(
     return found
 
 
+def structure_rows(work: str, version_id: str, built) -> list[StructureNode]:
+    """The nodes of a built text as the catalogue holds them, with IDs minted now (IDT-01)."""
+    raw = built.serialized.text.encode()
+    nodes = built.structure.nodes
+    ids = {id(node): f"nod_{uuid.uuid4()}" for node in nodes}
+    by_locator = {node.locator: ids[id(node)] for node in nodes}
+    return [
+        StructureNode(
+            id=ids[id(node)],
+            source_id=work,
+            version_id=version_id,
+            parent_id=ids[id(node.parent)] if node.parent else None,
+            kind=node.kind,
+            locator=node.locator,
+            order=node.order,
+            start_byte=node.start,
+            end_byte=node.end,
+            page=node.page_start,
+            page_end=node.page_end,
+            source_hash=built.text_sha256,
+            label=node.label or None,
+            heading=node.heading or None,
+            span_hash=hashlib.sha256(raw[node.start : node.end]).hexdigest(),
+            target_node_id=by_locator.get(node.target) if node.target else None,
+            cell_states=node.cell_states or None,
+        )
+        for node in nodes
+    ]
+
+
 def version_from(item: ApprovedText, source: Source, prior: SourceVersion | None) -> tuple:
     """A new text version of the work and its structure nodes, with IDs minted now (IDT-01)."""
     text, built = item.text.serialized.text, item.text
@@ -1733,33 +1763,7 @@ def version_from(item: ApprovedText, source: Source, prior: SourceVersion | None
         component_status_note=item.component_status_note,
         document_id=item.document_id if item.component_role in ("annex", "opinion") else None,
     )
-    raw = text.encode()
-    nodes = built.structure.nodes
-    ids = {id(node): f"nod_{uuid.uuid4()}" for node in nodes}
-    by_locator = {node.locator: ids[id(node)] for node in nodes}
-    rows = [
-        StructureNode(
-            id=ids[id(node)],
-            source_id=item.work,
-            version_id=version.id,
-            parent_id=ids[id(node.parent)] if node.parent else None,
-            kind=node.kind,
-            locator=node.locator,
-            order=node.order,
-            start_byte=node.start,
-            end_byte=node.end,
-            page=node.page_start,
-            page_end=node.page_end,
-            source_hash=built.text_sha256,
-            label=node.label or None,
-            heading=node.heading or None,
-            span_hash=hashlib.sha256(raw[node.start : node.end]).hexdigest(),
-            target_node_id=by_locator.get(node.target) if node.target else None,
-            cell_states=node.cell_states or None,
-        )
-        for node in nodes
-    ]
-    return version, rows
+    return version, structure_rows(item.work, version.id, built)
 
 
 def text_rights(rights: RightsRecord, decision: dict, hashes: list[str]) -> RightsRecord:

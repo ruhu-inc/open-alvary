@@ -622,7 +622,7 @@ def reconcile_hold_intents(store, act_id: str | None = None, *, execute: bool = 
     return counts
 
 
-def register(app, store, state, act_or_404, still_approved):
+def register(app, store, state, act_or_404, still_approved, provenance):
     def check(db, who, act, request):
         key, _ = claims._extract_work_id(act)
         holder = claims._held(db, key)
@@ -766,6 +766,18 @@ def register(app, store, state, act_or_404, still_approved):
                     ],
                     "stale": stale,
                 }
+            if action == "reading":  # the correction in hand, as the public reader would open it
+                from workbench import reader_preview
+
+                if set(body) != {"base", "operations"}:
+                    raise HTTPException(422, "Send the structure and the correction in hand.")
+                if body["base"] != comparison:
+                    raise HTTPException(409, "Source, approval or revision changed. Reload the comparison.")
+                try:
+                    proposed = corrected(base, body["operations"])
+                except ValueError as exc:
+                    raise HTTPException(422, str(exc)) from exc
+                return reader_preview.shown(act, provenance(act_id), now["view"], proposed)
             if body.get("base") != comparison:
                 raise HTTPException(409, "Source, approval or revision changed. Reload the comparison.")
             operations = body.get("operations")
@@ -901,6 +913,10 @@ def register(app, store, state, act_or_404, still_approved):
     @app.post("/api/documents/{act_id}/structure/preview")
     def compare(request: Request, act_id: str, body: dict):
         return run(request, act_id, "preview", body)
+
+    @app.post("/api/documents/{act_id}/structure/reading")
+    def reading(request: Request, act_id: str, body: dict):
+        return run(request, act_id, "reading", body)
 
     @app.post("/api/documents/{act_id}/structure")
     def save(request: Request, act_id: str, body: dict):
