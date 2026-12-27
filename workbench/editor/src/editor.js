@@ -120,9 +120,12 @@ function matchesPrimary(doc, from, to, primary) {
   // Insertions at the edges of an inline decoration stay outside it. A match
   // must still cover whole tokens, even across text nodes with different marks.
   const start = doc.resolve(from), end = doc.resolve(to);
-  return start.sameParent(end) &&
+  // textBetween skips inline atoms, e.g. a number dragged into the word.
+  const text = doc.textBetween(from, to);
+  return start.sameParent(end) && text.length === to - from &&
+    !(start.nodeBefore?.type === N.marker && start.parentOffset !== 1) && end.nodeAfter?.type !== N.marker &&
     !/\S$/.test(start.nodeBefore?.text || "") && !/^\S/.test(end.nodeAfter?.text || "") &&
-    doc.textBetween(from, to).replace(/\s+/g, " ") === primary;
+    text.replace(/\s+/g, " ") === primary;
 }
 
 function sameUnit(a, b) {
@@ -183,16 +186,50 @@ function caret(flag, title, symbol) {
   };
 }
 
-export function initialDecorations(doc, flags, machineUnits, units) {
+// The comparison splits a span when the set of disagreeing readers changes.
+// A reader spanning that split has its replacement on the first flag and an
+// empty string on the next. Neither is a standalone choice. Check the whole
+// page, including resolved and hidden flags, before drawing the visible ones.
+function splitReadings(flags, map) {
+  const blocked = new Map(), previous = new Map();
+  const spans = flags.filter(f => !f.compare && f.kind !== "marker_conflict" && f.tokens[0] < f.tokens[1]);
+  for (const flag of spans.sort((a, b) => a.tokens[0] - b.tokens[0])) {
+    for (const reader of Object.keys(flag.checks || {})) {
+      const last = previous.get(reader);
+      // Like ingestion.compare, skip dot leaders and other filler.
+      if (last && map.slice(last.tokens[1], flag.tokens[0]).every(t => /^[.…_·•]+$/.test(t.word))) {
+        for (const part of [last, flag]) {
+          if (!blocked.has(part)) blocked.set(part, new Set());
+          blocked.get(part).add(reader);
+        }
+      }
+      previous.set(reader, flag);
+    }
+  }
+  return blocked;
+}
+
+function gapSpec(doc, at, spec) {
+  const { parent, parentOffset } = doc.resolve(at);
+  return { ...spec, side: -1, parent, parentOffset };
+}
+
+export function initialDecorations(doc, flags, machineUnits, units, visible = () => true) {
   const map = tokenMap(machineUnits);
+  const blocked = splitReadings(flags, map);
+  const conflicts = flags.filter(f => f.kind === "marker_conflict");
   const decorations = [];
   for (const flag of flags) {
-    const spec = { flag: flag.id, severity: flag.severity, kind: flag.kind };
+    if (!visible(flag)) continue;
+    const spec = { flag: flag.id, severity: flag.severity, kind: flag.kind, blocked: blocked.get(flag) };
     if (flag.kind === "marker_conflict") {
       // The check readings disagree on a number the main reading dropped: mark where it belongs.
-      const u = units.findIndex((unit) => unit.kind !== "table" && unit.text && unit.text.startsWith(flag.primary));
-      if (u >= 0 && u < doc.childCount && doc.child(u).type === N.unit) {
-        decorations.push(Decoration.widget(unitStart(doc, u) + 2, caret(flag, "The check readings give different numbers here", "#?"), { ...spec, side: -1 }));
+      const matches = machineUnits.filter(unit => unit.kind !== "table" && unit.text?.startsWith(flag.primary));
+      if (matches.length !== 1) continue;
+      const u = machineUnits.indexOf(matches[0]);
+      if (sameUnit(matches[0], units[u]) && !units[u].marker && u < doc.childCount && doc.child(u).type === N.unit) {
+        const at = unitStart(doc, u) + 2;
+        decorations.push(Decoration.widget(at, caret(flag, "The check readings give different numbers here", "#?"), gapSpec(doc, at, spec)));
       }
       continue;
     }
@@ -214,11 +251,15 @@ export function initialDecorations(doc, flags, machineUnits, units) {
     }
     const start = fieldStart(doc, anchor.u, anchor.field);
     if (start === null) continue;
+    // A dropped number can be reported twice, as a marker conflict and as
+    // missing words. Only the number action can insert it as a structured chip.
+    if (anchor.field === "text" && map[from] && map[from - 1]?.u !== anchor.u &&
+        conflicts.some(f => units[anchor.u].text.startsWith(f.primary))) continue;
     if (from === to || flag.kind === "missing_from_primary") {
       // Past the last word: at the end of that word's own field (a margin note's, say), never past the
       // document (findings 2026-11-16, item 26).
       const at = Math.min(doc.content.size, from < map.length ? start + anchor.start : start + map[map.length - 1].end);
-      decorations.push(Decoration.widget(at, caret(flag, "Words only the check readings have here", "⁁"), { ...spec, side: -1 }));
+      decorations.push(Decoration.widget(at, caret(flag, "Words only the check readings have here", "⁁"), gapSpec(doc, at, spec)));
       continue;
     }
     // A flag that runs into the next unit is highlighted where it starts; the pop-up shows it all.
@@ -271,11 +312,11 @@ export function readingChanges(tr) {
   }));
 }
 
-export function flagPlugin(flags, machineUnits, units, onFlagClick) {
+export function flagPlugin(flags, machineUnits, units, onFlagClick, visible) {
   return new Plugin({
     key: flagKey,
     state: {
-      init: (_, state) => initialDecorations(state.doc, flags, machineUnits, units),
+      init: (_, state) => initialDecorations(state.doc, flags, machineUnits, units, visible),
       apply(tr, value) {
         let set = value.map(tr.mapping, tr.doc);
         tr.steps.forEach((step, i) => {
@@ -315,34 +356,39 @@ export function resolutionTransaction(state, ids, resolution) {
   return tr;
 }
 
-function applicable(state, range, words) {
+function applicable(state, range, words, reader) {
   if (!range || range.spec.partial) return false;
   const { spec, from, to } = range;
-  if (spec.kind === "marker_conflict") return /^\S{1,12}$/.test(words || "");
+  if (spec.blocked && (reader == null || spec.blocked.has(reader))) return false;
+  if (spec.parent) {
+    // A widget stays at its mapped position even if somebody has filled the gap.
+    const pos = state.doc.resolve(from);
+    if (from !== to || pos.parentOffset !== spec.parentOffset || !pos.parent.eq(spec.parent)) return false;
+    return spec.kind === "marker_conflict" ? /^\S{1,12}$/.test(words || "") : Boolean(words);
+  }
   if (spec.marker) {
     const chip = state.doc.nodeAt(from);
-    return chip?.type === N.marker && chip.attrs.value === spec.primary &&
+    return state.doc.resolve(from).parentOffset === 0 && chip?.type === N.marker && chip.attrs.value === spec.primary &&
       (words === "" || /^\S{1,12}$/.test(words || ""));
   }
-  if (spec.kind === "missing_from_primary") return from === to && Boolean(words);
   return Boolean(spec.primary && matchesPrimary(state.doc, from, to, spec.primary));
 }
 
 export function readingTransaction(state, id, words, reader) {
   const range = flagRange(state, id);
   // The text may have changed since the flag was drawn or the card opened.
-  if (!applicable(state, range, words)) return null;
+  if (!applicable(state, range, words, reader)) return null;
   const tr = resolutionTransaction(state, [id], { decision: "use_check", reader, note: "" });
   if (range.spec.kind === "marker_conflict") {
-    const bodyStart = state.doc.resolve(range.from).start();
-    const first = state.doc.nodeAt(bodyStart);
-    const chip = N.marker.create({ value: words, source: null });
-    if (first && first.type === N.marker) tr.replaceWith(bodyStart, bodyStart + 1, chip);
-    else tr.insert(bodyStart, chip);
+    tr.insert(range.from, N.marker.create({ value: words, source: null }));
   } else if (range.spec.marker && words) {
     tr.replaceWith(range.from, range.to, N.marker.create({ value: words, source: null }));
-  } else if (range.from === range.to) tr.insertText(`${words} `, range.from);
-  else if (words) tr.insertText(words, range.from, range.to);
+  } else if (range.from === range.to) {
+    const { nodeBefore, nodeAfter } = state.doc.resolve(range.from);
+    const before = /\S$/.test(nodeBefore?.text || "") ? " " : "";
+    const after = /^\S/.test(nodeAfter?.text || "") ? " " : "";
+    tr.insertText(before + words + after, range.from);
+  } else if (words) tr.insertText(words, range.from, range.to);
   else tr.delete(range.from, range.to);
   return tr;
 }
@@ -1012,7 +1058,7 @@ export function plugins(extra = []) {
 
 // --- the editor ------------------------------------------------------------------------------------
 
-export function createEditor(mount, { units, machineUnits, flags, pausedState, onChange, onFlagClick, onUnitFocus, onSelect, onMarkerEdit, onFind, onEscape, onNotice, label = "Page text", editable = true }) {
+export function createEditor(mount, { units, machineUnits, flags, visibleFlag, pausedState, onChange, onFlagClick, onUnitFocus, onSelect, onMarkerEdit, onFind, onEscape, onNotice, label = "Page text", editable = true }) {
   // Keys that reach beyond the page: Ctrl/Cmd+F opens the find bar, Escape (and Alt+F10, as in a
   // word processor) moves to the toolbar, so the keyboard is never trapped in the text.
   const outside = keymap({
@@ -1022,7 +1068,7 @@ export function createEditor(mount, { units, machineUnits, flags, pausedState, o
   });
   let lastUnit = -1;
   const notes = [];
-  const state = pausedState || EditorState.create({ doc: toDoc(units, notes), plugins: plugins([outside, flagPlugin(flags, machineUnits, units, onFlagClick)]) });
+  const state = pausedState || EditorState.create({ doc: toDoc(units, notes), plugins: plugins([outside, flagPlugin(flags, machineUnits, units, onFlagClick, visibleFlag)]) });
   const view = new EditorView(mount, {
     state,
     editable: () => editable,
@@ -1130,8 +1176,8 @@ export function createEditor(mount, { units, machineUnits, flags, pausedState, o
       return view.dom.querySelector(`[data-flag="${CSS.escape(id)}"]`);
     },
     // Whether a check reading can be applied to this flag with one click.
-    applicable(id, words) {
-      return applicable(view.state, flagRange(view.state, id), words);
+    applicable(id, words, reader) {
+      return applicable(view.state, flagRange(view.state, id), words, reader);
     },
     focusUnit(index) {
       if (index < 0 || index >= view.state.doc.childCount) return;

@@ -5006,7 +5006,8 @@ function editTab(view, pausedState) {
     pausedState,
     units: view.units,
     machineUnits: view.machineUnits,
-    flags: view.page.flags.filter((f) => !view.resolutions[f.id] && (view.showLow || f.severity !== "low")),
+    flags: view.page.flags,
+    visibleFlag: (f) => !view.resolutions[f.id] && (view.showLow || f.severity !== "low"),
     editable: canEdit,
     label: `Text of page ${view.pageNumber}`,
     onChange: (readings, highlightsChanged) => {
@@ -5163,7 +5164,7 @@ function flagCard(view, flag, inList) {
     el("q", { text: flag.primary || (flag.missing ? `no article ${flag.missing} found` : "—") }), el("span"));
   for (const [reader, text] of Object.entries(flag.checks)) {
     // Another language's text is shown for comparison only, never offered as a replacement.
-    const usable = !flag.compare && !resolution && highlighted && view.surface.applicable(flag.id, text);
+    const usable = !flag.compare && !resolution && highlighted && view.surface.applicable(flag.id, text, reader);
     const label = flag.kind === "marker_conflict" ? `Number ${text}` : text ? `Use ${reader}` : "Remove words";
     reads.append(el("span", { class: "muted", text: reader }), el("q", { text: text || "—" }),
       usable ? el("button", { class: "small", text: label, on: { click: () => {

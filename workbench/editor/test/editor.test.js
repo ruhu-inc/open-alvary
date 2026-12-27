@@ -951,8 +951,8 @@ test("a stale flag cannot guess between repeated words, jump to a note or replac
   }
 });
 
-function flaggedPage(flags, units = [{ kind: "paragraph", text: registerText, notes: ["Accounts"] }]) {
-  const plugin = flagPlugin(flags, units, units);
+function flaggedPage(flags, units = [{ kind: "paragraph", text: registerText, notes: ["Accounts"] }], visible) {
+  const plugin = flagPlugin(flags, units, units, undefined, visible);
   let state = EditorState.create({ doc: toDoc(units), plugins: plugins([plugin]) });
   const dispatch = tr => {
     state = state.apply(tr);
@@ -1080,6 +1080,89 @@ test("a number-only disagreement updates the chip, preserves the words and undoe
   assert.equal(page.highlights().length, 1);
   page.command(commands.redo);
   assert.equal(fromDoc(page.state.doc)[0].marker, "2.");
+});
+
+test("do not offer half a reader's replacement when another reader splits the disagreement", () => {
+  const units = [{ kind: "paragraph", marker: "1.", text: "198 requests." }];
+  // Azure reads "199 requests.". MinerU changes either just the marker or just
+  // the first word, so the shared disagreement is split into two flags.
+  for (const number of [true, false]) {
+    const chip = { ...registerFlag, id: "chip", primary: "1.", tokens: [0, 1],
+      checks: number ? { azure: "199", mineru: "2." } : { azure: "199" } };
+    const text = { ...registerFlag, tokens: [1, 2], kind: number ? "only_in_primary" : "differs",
+      checks: number ? { azure: "" } : { azure: "", mineru: "199" } };
+    const flags = number ? [chip, text] : [text, chip];
+    for (const visible of [() => true, f => f === flags[0]]) {
+      const page = flaggedPage(flags, units, visible);
+      assert.ok(readingTransaction(page.state, "chip", "199", "azure") === null);
+      assert.ok(readingTransaction(page.state, "ref", "", "azure") === null);
+      assert.deepEqual(fromDoc(page.state.doc), units);
+      page.accept(flags[0].id, flags[0].checks.mineru, "mineru");
+      assert.deepEqual(fromDoc(page.state.doc), [{ kind: "paragraph",
+        marker: number ? "2." : "1.", text: number ? "198 requests." : "199 requests." }]);
+      page.command(commands.undo);
+      assert.deepEqual(fromDoc(page.state.doc), units);
+    }
+  }
+});
+
+test("a real intervening word separates a reader's choices, a dot leader does not", () => {
+  const chip = { ...registerFlag, id: "chip", primary: "1.", tokens: [0, 1], checks: { azure: "199" } };
+  const body = { ...registerFlag, tokens: [2, 3], checks: { azure: "", mineru: "199" } };
+  for (const word of ["Section", "…"]) {
+    const units = [{ kind: "paragraph", marker: "1.", text: word + " 198 requests." }];
+    const page = flaggedPage([body, chip], units);
+    assert.equal(Boolean(readingTransaction(page.state, "ref", "", "azure")), word === "Section");
+    assert.ok(readingTransaction(page.state, "ref", "199", "mineru"));
+  }
+});
+
+test("a conflicting number and a missing word at the same position cannot insert a number twice", () => {
+  const units = [{ kind: "list_item", text: "198 requests." }];
+  const conflict = { ...registerFlag, kind: "marker_conflict", id: "chip", tokens: [0, 0],
+    primary: units[0].text, checks: { azure: "1.", mineru: "2." } };
+  const gap = { ...conflict, id: "gap", kind: "missing_from_primary", primary: "" };
+  const page = flaggedPage([gap, conflict], units);
+  assert.ok(readingTransaction(page.state, "gap", "1.", "azure") === null);
+  page.accept("chip", "1.", "azure");
+  assert.ok(readingTransaction(page.state, "gap", "2.", "mineru") === null);
+  assert.deepEqual(fromDoc(page.state.doc), [{ ...units[0], marker: "1." }]);
+  page.command(commands.undo);
+  assert.deepEqual(fromDoc(page.state.doc), units);
+  page.type(inWords(page.state.doc, 0), "2. ");
+  assert.ok(readingTransaction(page.state, "chip", "1.", "azure") === null);
+  const hidden = flaggedPage([gap, conflict], units, f => f === gap);
+  assert.ok(readingTransaction(hidden.state, "gap", "1.", "azure") === null);
+  const body = { ...registerFlag, tokens: [0, 1], checks: { mineru: "2. 199" } };
+  const mixed = flaggedPage([conflict, body], units);
+  assert.ok(readingTransaction(mixed.state, "ref", "2. 199", "mineru") === null);
+  assert.ok(readingTransaction(mixed.state, "chip", "2.", "mineru"));
+});
+
+test("a number chip dropped inside the selected words cannot be replaced or deleted as text", () => {
+  const units = [{ kind: "paragraph", marker: "1.", text: "198 requests." }];
+  const page = flaggedPage([{ ...registerFlag, tokens: [1, 2] }], units);
+  const pos = inWords(page.state.doc, 0) - 1;
+  const chip = NodeSelection.create(page.state.doc, pos);
+  const moved = page.state.apply(page.state.tr.delete(pos, pos + 1).insert(pos + 1, chip.node));
+  assert.equal(moved.doc.nodeAt(pos + 1).type, N.marker);
+  assert.ok(readingTransaction(moved, "ref", "199", "azure") === null);
+  assert.ok(readingTransaction(moved, "ref", "", "azure") === null);
+});
+
+test("a missing word at the end stays separate and cannot be inserted into a stale gap", () => {
+  const units = [{ kind: "paragraph", text: "Section 198" }];
+  const gap = { ...registerFlag, kind: "missing_from_primary", primary: "", tokens: [2, 2] };
+  const page = flaggedPage([gap], units);
+  page.accept("ref", "199", "azure");
+  assert.equal(page.words(), "Section 198 199");
+  page.command(commands.undo);
+  assert.equal(page.words(), "Section 198");
+  page.type(inWords(page.state.doc, 0, page.words().length), "0");
+  assert.ok(readingTransaction(page.state, "ref", "199", "azure") === null);
+  const inside = flaggedPage([{ ...gap, tokens: [1, 1] }], units);
+  inside.accept("ref", "199", "azure");
+  assert.equal(inside.words(), "Section 199 198");
 });
 
 test("a mapped highlight must still cover whole words at both edges", () => {
