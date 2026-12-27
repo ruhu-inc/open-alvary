@@ -418,7 +418,7 @@ def test_the_heartbeat_only_checks_and_real_work_keeps_the_claim(env):
     )
     with store.engine.connect() as db:
         after = db.execute(select(work_claim.c.expires_at)).scalar()
-    assert after > before and abs((after - now().replace(tzinfo=None)).total_seconds() - 3600) < 60
+    assert after > before and abs((after - now()).total_seconds() - 3600) < 60
 
 
 def test_a_tab_left_open_keeps_the_work_an_hour_at_most_and_is_told_so(env):

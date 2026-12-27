@@ -1,6 +1,6 @@
 // Run only against tests/structure_ui_server.py on a disposable loopback port.
 import { chromium, firefox, webkit, expect } from "@playwright/test";
-const origin="http://127.0.0.1:49791";
+const origin="http://127.0.0.1:"+(process.env.UI_PORT || "49791");
 const engine=process.env.WORKBENCH_BROWSER || "chromium";
 const browser=await ({chromium,firefox,webkit})[engine].launch();
 try{

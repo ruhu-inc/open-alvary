@@ -28,6 +28,7 @@ from sqlalchemy import (
     String,
     Table,
     Text,
+    TypeDecorator,
     UniqueConstraint,
     create_engine,
     false,
@@ -47,6 +48,23 @@ SESSION_MAX = timedelta(hours=12)
 CHALLENGE_TTL = timedelta(minutes=5)
 ENROLMENT_TTL = timedelta(hours=24)
 
+
+class Moment(TypeDecorator):
+    """A time in UTC, whatever keeps it: SQLite drops the zone and PostgreSQL answers in the session's, so
+    each is said again as UTC. Without it a browser reads a local copy's times as its own clock."""
+
+    impl = DateTime(timezone=True)
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        return value if value is None or value.tzinfo is None else value.astimezone(UTC)
+
+    def process_result_value(self, value, dialect):
+        if value is None:
+            return None
+        return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+
+
 metadata = MetaData()
 
 operator = Table(
@@ -60,7 +78,7 @@ operator = Table(
     # can then still add an operator to a database this code made.
     Column("agent", Boolean, nullable=False, default=False, server_default=false()),
     Column("may_change_approved", Boolean, nullable=False, default=False, server_default=false()),
-    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("created_at", Moment(), nullable=False),
 )
 
 session = Table(
@@ -69,13 +87,13 @@ session = Table(
     Column("token_hash", String(64), primary_key=True),
     Column("email", String(320), nullable=False),
     Column("csrf", String(64), nullable=False),
-    Column("created_at", DateTime(timezone=True), nullable=False),
-    Column("last_seen", DateTime(timezone=True), nullable=False),
-    Column("ended_at", DateTime(timezone=True)),
-    Column("passkey_at", DateTime(timezone=True)),  # the last passkey check in this session
+    Column("created_at", Moment(), nullable=False),
+    Column("last_seen", Moment(), nullable=False),
+    Column("ended_at", Moment()),
+    Column("passkey_at", Moment()),  # the last passkey check in this session
     Column("challenge", String(64)),  # one WebAuthn challenge at a time, used once
     Column("challenge_purpose", String(20)),
-    Column("challenge_at", DateTime(timezone=True)),
+    Column("challenge_at", Moment()),
 )
 
 # Operators' passkeys for the Access section (workbench/passkeys.py); never deleted, only revoked.
@@ -88,9 +106,9 @@ passkey = Table(
     Column("public_key", Text, nullable=False),
     Column("algorithm", Integer, nullable=False),
     Column("sign_count", BigInteger, nullable=False),
-    Column("created_at", DateTime(timezone=True), nullable=False),
-    Column("last_used_at", DateTime(timezone=True)),
-    Column("revoked_at", DateTime(timezone=True)),
+    Column("created_at", Moment(), nullable=False),
+    Column("last_used_at", Moment()),
+    Column("revoked_at", Moment()),
 )
 
 # One-time codes, issued on the server, that let an operator register a first passkey.
@@ -99,8 +117,8 @@ enrolment = Table(
     metadata,
     Column("code_hash", String(64), primary_key=True),
     Column("email", String(320), nullable=False),
-    Column("created_at", DateTime(timezone=True), nullable=False),
-    Column("used_at", DateTime(timezone=True)),
+    Column("created_at", Moment(), nullable=False),
+    Column("used_at", Moment()),
 )
 
 auth_flow = Table(
@@ -109,7 +127,7 @@ auth_flow = Table(
     Column("state", String(64), primary_key=True),
     Column("nonce", String(64), nullable=False),
     Column("verifier", String(128), nullable=False),
-    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("created_at", Moment(), nullable=False),
 )
 
 page_revision = Table(
@@ -128,7 +146,7 @@ page_revision = Table(
     Column("label", String(40)),
     Column("task", String(20)),
     Column("words", Integer),  # the page's words as saved: the Agents screen sums these, never the units
-    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("created_at", Moment(), nullable=False),
     UniqueConstraint("act_id", "page", "revision"),
 )
 
@@ -145,7 +163,7 @@ detail_revision = Table(
     Column("author", String(320), nullable=False),
     Column("label", String(40)),
     Column("task", String(20)),
-    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("created_at", Moment(), nullable=False),
     UniqueConstraint("act_id", "revision"),
 )
 
@@ -162,7 +180,7 @@ component_detail_revision = Table(
     Column("author", String(320), nullable=False),
     Column("label", String(40)),
     Column("task", String(20)),
-    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("created_at", Moment(), nullable=False),
     UniqueConstraint("act_id", "revision"),
 )
 
@@ -172,7 +190,7 @@ structure_revision = Table(
     Column("act_id", String(160), primary_key=True),
     Column("revision", Integer, primary_key=True),
     Column("author", String(320), nullable=False),
-    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("created_at", Moment(), nullable=False),
     Column("base_digest", String(64), nullable=False),
     Column("evidence", JSON),
     Column("operations", JSON, nullable=False),
@@ -187,7 +205,7 @@ structure_followup = Table(
     Column("act_id", String(160), primary_key=True),
     Column("revision", Integer, primary_key=True),
     Column("author", String(320), nullable=False),
-    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("created_at", Moment(), nullable=False),
     Column("kind", String(32), nullable=False),
     Column("resolves", Integer),
     Column("evidence", JSON, nullable=False),
@@ -218,7 +236,7 @@ structure_command = Table(
     Column("act_id", String(160), nullable=False),
     Column("author", String(320), nullable=False),
     Column("digest", String(64), nullable=False),
-    Column("issued_at", DateTime(timezone=True), nullable=False),
+    Column("issued_at", Moment(), nullable=False),
 )
 
 # Crash-safe, attributable private intent before any external structural hold decision (F02).
@@ -238,8 +256,8 @@ structure_hold_intent = Table(
     Column("actor", String(320), nullable=False),
     Column("reason", Text, nullable=False),
     Column("state", String(20), nullable=False),  # pending | completed | stale | refused
-    Column("created_at", DateTime(timezone=True), nullable=False),
-    Column("resolved_at", DateTime(timezone=True)),
+    Column("created_at", Moment(), nullable=False),
+    Column("resolved_at", Moment()),
     Column("resolution_note", Text),
     Index("ix_structure_hold_intent_doc_state", "act_id", "state"),
     Index("ix_structure_hold_intent_result", "result_event_id"),
@@ -268,7 +286,7 @@ approval = Table(
     # Under a verification-routing decision (CPR-01, D28): the routes, audit sample and escalation approved.
     Column("routing", JSON),
     Column("author", String(320), nullable=False),
-    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("created_at", Moment(), nullable=False),
     UniqueConstraint("act_id", "revision"),
 )
 
@@ -290,7 +308,7 @@ legal_event_revision = Table(
     Column("proposed_from", String(400)),  # what the text proposed (type, provision, title), if it did
     Column("comment", Text, nullable=False, default=""),
     Column("author", String(320), nullable=False),
-    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("created_at", Moment(), nullable=False),
     UniqueConstraint("event_id", "revision"),
 )
 
@@ -314,7 +332,7 @@ inclusion_decision = Table(
     Column("status", String(20), nullable=False),  # proposed | reviewed
     Column("reason", Text, nullable=False, default=""),
     Column("author", String(320), nullable=False),
-    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("created_at", Moment(), nullable=False),
     UniqueConstraint("event_id", "document_id", "revision"),
     CheckConstraint("answer IN ('yes', 'no', 'partly', 'unknown')", name="inclusion_decision_answer"),
     CheckConstraint("origin IN ('direct', 'batch_copy')", name="inclusion_decision_origin"),
@@ -342,7 +360,7 @@ work_status_revision = Table(
     Column("status", String(20), nullable=False),  # proposed | checked | rejected
     Column("comment", Text, nullable=False, default=""),
     Column("author", String(320), nullable=False),
-    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("created_at", Moment(), nullable=False),
     UniqueConstraint("work", "revision"),
 )
 
@@ -360,7 +378,7 @@ instruction_revision = Table(
     Column("status", String(20), nullable=False),  # proposed | reviewed | second_reviewed | rejected
     Column("comment", Text, nullable=False, default=""),
     Column("author", String(320), nullable=False),
-    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("created_at", Moment(), nullable=False),
     UniqueConstraint("instruction_id", "revision"),
 )
 
@@ -379,7 +397,7 @@ citation_revision = Table(
     Column("proposed_from", String(400)),  # the proposal's paragraph, work and part
     Column("comment", Text, nullable=False, default=""),
     Column("author", String(320), nullable=False),
-    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("created_at", Moment(), nullable=False),
     UniqueConstraint("citation_id", "revision"),
 )
 
@@ -398,7 +416,7 @@ finding_revision = Table(
     Column("status", String(20), nullable=False),  # proposed | approved | rejected | contested | withdrawn
     Column("comment", Text, nullable=False, default=""),
     Column("author", String(320), nullable=False),
-    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("created_at", Moment(), nullable=False),
     UniqueConstraint("finding_id", "revision"),
 )
 
@@ -418,7 +436,7 @@ dated_review_revision = Table(
     Column("status", String(20), nullable=False),  # proposed | approved | rejected | withdrawn
     Column("comment", Text, nullable=False, default=""),
     Column("author", String(320), nullable=False),
-    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("created_at", Moment(), nullable=False),
     UniqueConstraint("dated_review_id", "revision"),
 )
 
@@ -434,7 +452,7 @@ component_mapping_revision = Table(
     Column("status", String(20), nullable=False),  # proposed | approved | rejected | withdrawn
     Column("comment", Text, nullable=False, default=""),
     Column("author", String(320), nullable=False),
-    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("created_at", Moment(), nullable=False),
     UniqueConstraint("mapping_id", "revision"),
 )
 
@@ -450,7 +468,7 @@ coverage_revision = Table(
     Column("status", String(20), nullable=False),  # proposed | approved | rejected | withdrawn
     Column("comment", Text, nullable=False, default=""),
     Column("author", String(320), nullable=False),
-    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("created_at", Moment(), nullable=False),
     UniqueConstraint("coverage_id", "revision"),
 )
 
@@ -470,7 +488,7 @@ proposition_revision = Table(
     Column("status", String(20), nullable=False),  # proposed | approved | rejected | withdrawn
     Column("comment", Text, nullable=False, default=""),
     Column("author", String(320), nullable=False),
-    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("created_at", Moment(), nullable=False),
     UniqueConstraint("proposition_id", "revision"),
 )
 
@@ -486,7 +504,7 @@ assessment_revision = Table(
     Column("status", String(20), nullable=False),  # proposed | approved | rejected | withdrawn
     Column("comment", Text, nullable=False, default=""),
     Column("author", String(320), nullable=False),
-    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("created_at", Moment(), nullable=False),
     UniqueConstraint("assessment_id", "revision"),
 )
 
@@ -497,7 +515,7 @@ review_denial = Table(
     Column("event_id", String(36), nullable=False, unique=True),
     Column("kind", String(50), nullable=False),
     Column("subject", String(64), nullable=False),
-    Column("at", DateTime(timezone=True), nullable=False),
+    Column("at", Moment(), nullable=False),
     Column("sequence", Integer, unique=True),
     Column("chain", String(64)),
 )
@@ -528,7 +546,7 @@ series_revision = Table(
     Column("reason", Text, nullable=False, default=""),
     Column("expected_head", Integer),  # the revision this one was written against; none for the first
     Column("author", String(320), nullable=False),
-    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("created_at", Moment(), nullable=False),
     UniqueConstraint("series_id", "revision"),
     CheckConstraint("revision >= 1", name="series_revision_positive"),
     CheckConstraint(_in("kind", SERIES_KINDS), name="series_revision_kind"),
@@ -593,7 +611,7 @@ series_decision = Table(
     Column("decision", String(10), nullable=False),
     Column("reason", Text, nullable=False, default=""),
     Column("decided_by", String(320), nullable=False),
-    Column("decided_at", DateTime(timezone=True), nullable=False),
+    Column("decided_at", Moment(), nullable=False),
     UniqueConstraint("series_id", "revision"),  # one decision on one exact revision
     ForeignKeyConstraint(
         ["series_id", "revision"], ["series_revision.series_id", "series_revision.revision"]
@@ -622,7 +640,7 @@ occurrence_revision = Table(
     Column("reason", Text, nullable=False, default=""),
     Column("expected_head", Integer),
     Column("author", String(320), nullable=False),
-    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("created_at", Moment(), nullable=False),
     UniqueConstraint("occurrence_id", "revision"),
     CheckConstraint("revision >= 1", name="occurrence_revision_positive"),
     CheckConstraint("kind IN ('tied', 'extra')", name="occurrence_revision_kind"),
@@ -652,7 +670,7 @@ occurrence_decision = Table(
     Column("confidential", Boolean, nullable=False, default=False),  # a withdrawal that must tell no one
     Column("reason", Text, nullable=False, default=""),
     Column("decided_by", String(320), nullable=False),
-    Column("decided_at", DateTime(timezone=True), nullable=False),
+    Column("decided_at", Moment(), nullable=False),
     UniqueConstraint("occurrence_id", "revision"),
     ForeignKeyConstraint(
         ["occurrence_id", "revision"], ["occurrence_revision.occurrence_id", "occurrence_revision.revision"]
@@ -665,16 +683,16 @@ publication_fence = Table(
     "publication_fence",
     metadata,
     Column("id", Integer, primary_key=True, autoincrement=True),
-    Column("at", DateTime(timezone=True), nullable=False),
+    Column("at", Moment(), nullable=False),
     Column("incident", String(200), nullable=False),
-    Column("released_at", DateTime(timezone=True)),
+    Column("released_at", Moment()),
 )
 
 audit = Table(
     "audit_event",
     metadata,
     Column("id", Integer, primary_key=True, autoincrement=True),
-    Column("at", DateTime(timezone=True), nullable=False),
+    Column("at", Moment(), nullable=False),
     Column("actor", String(320), nullable=False),
     Column("action", String(60), nullable=False),
     Column("act_id", String(140)),
@@ -696,7 +714,7 @@ warning_look = Table(
     Column("page", Integer),
     Column("message", Text, nullable=False),  # as it read when it was looked at
     Column("author", String(320), nullable=False),
-    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("created_at", Moment(), nullable=False),
     Index("warning_look_act_id_id_idx", "act_id", "id"),
 )
 
@@ -709,12 +727,12 @@ work_claim = Table(
     Column("label", String(40), nullable=False),
     Column("token_hash", String(64), nullable=False),
     Column("task", String(20), nullable=False),
-    Column("claimed_at", DateTime(timezone=True), nullable=False),
-    Column("renewed_at", DateTime(timezone=True), nullable=False),
-    Column("expires_at", DateTime(timezone=True), nullable=False),
+    Column("claimed_at", Moment(), nullable=False),
+    Column("renewed_at", Moment(), nullable=False),
+    Column("expires_at", Moment(), nullable=False),
     # When the holder last did something on the work (opened or saved a page), not just kept a tab open:
     # the tab's heartbeat keeps the claim only while this is recent (claims.renew_claim).
-    Column("active_at", DateTime(timezone=True)),
+    Column("active_at", Moment()),
 )
 
 work_release = Table(
@@ -727,7 +745,7 @@ work_release = Table(
     Column("task", String(20), nullable=False),
     Column("outcome", String(20), nullable=False),  # done | parked | abandoned
     Column("reason", Text, nullable=False, default=""),
-    Column("released_at", DateTime(timezone=True), nullable=False),
+    Column("released_at", Moment(), nullable=False),
 )
 
 blocked_label = Table(
@@ -735,7 +753,7 @@ blocked_label = Table(
     metadata,
     Column("account", String(320), primary_key=True),
     Column("label", String(40), primary_key=True),
-    Column("blocked_at", DateTime(timezone=True), nullable=False),
+    Column("blocked_at", Moment(), nullable=False),
     Column("blocked_by", String(320), nullable=False),
     Column("reason", Text, nullable=False, default=""),
 )
@@ -751,20 +769,20 @@ review_audit = Table(
     Column("reviewer", String(320), nullable=False),
     Column("reviewer_label", String(40), nullable=False),
     Column("reviewer_revision", Integer, nullable=False),
-    Column("drawn_at", DateTime(timezone=True), nullable=False),
+    Column("drawn_at", Moment(), nullable=False),
     Column("auditor", String(320)),
     Column("auditor_label", String(40)),
     Column("auditor_units", JSON),
     Column("auditor_resolutions", JSON),
     Column("auditor_status", String(20)),
-    Column("audited_at", DateTime(timezone=True)),
+    Column("audited_at", Moment()),
     Column("paragraphs_changed", Integer),
     Column("words_changed", Integer),
     Column("other_changes", Integer),
     Column("verdict", String(20)),  # clean | minor | material
     Column("owner_decision", String(20)),  # accepted_auditor | kept_reviewer
     Column("owner_decided_by", String(320)),
-    Column("owner_decided_at", DateTime(timezone=True)),
+    Column("owner_decided_at", Moment()),
 )
 
 
@@ -776,12 +794,12 @@ publication_run = Table(
     "publication_run",
     metadata,
     Column("id", Integer, primary_key=True, autoincrement=True),
-    Column("requested_at", DateTime(timezone=True), nullable=False),
+    Column("requested_at", Moment(), nullable=False),
     Column("trigger", String(20), nullable=False),  # manual | schedule
     Column("requested_by", String(320)),  # who asked, for a manual run
     Column("status", String(20), nullable=False),  # requested | running | succeeded | failed
-    Column("started_at", DateTime(timezone=True)),
-    Column("finished_at", DateTime(timezone=True)),
+    Column("started_at", Moment()),
+    Column("finished_at", Moment()),
     Column("summary", JSON, nullable=False),  # per jurisdiction: decisions and what was done
     Column("error", Text),
     # What the run reconciled (S2 M7 step 5, AR22), written when it ends: "full" (the whole catalogue) or
@@ -801,8 +819,8 @@ inventory_generation = Table(
     metadata,
     Column("id", Integer, primary_key=True, autoincrement=True),
     Column("state", String(20), nullable=False),  # building | verified | refused
-    Column("started_at", DateTime(timezone=True), nullable=False),
-    Column("finished_at", DateTime(timezone=True)),
+    Column("started_at", Moment(), nullable=False),
+    Column("finished_at", Moment()),
     Column("sources", JSON, nullable=False),  # each collection: its manifest's SHA-256 and document count
     Column("digest", String(64)),  # of every document entry, in order: two equal generations have one
     Column("documents", Integer),
@@ -826,7 +844,7 @@ inventory_head = Table(
     metadata,
     Column("singleton", Boolean, primary_key=True),
     Column("generation", Integer, ForeignKey("inventory_generation.id"), nullable=False),
-    Column("exposed_at", DateTime(timezone=True), nullable=False),
+    Column("exposed_at", Moment(), nullable=False),
 )
 # The publish job's time limit (deployment/gcp-terraform/env/publish.tf, its task timeout): a run still "running"
 # longer than this was stopped by it, or its task lost, and never wrote its end. It no longer counts as running
@@ -859,14 +877,14 @@ publication_status = Table(
     # public | held | not_covered | no_decision | blocked | withdrawn | waiting
     Column("text", String(20), nullable=False),
     Column("reason", Text, nullable=False),
-    Column("details_since", DateTime(timezone=True)),
-    Column("text_since", DateTime(timezone=True)),
+    Column("details_since", Moment()),
+    Column("text_since", Moment()),
     Column("run_id", Integer, nullable=False),
-    Column("updated_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", Moment(), nullable=False),
     # When the approval was given that what is public of it stands under: the one the run read. While an
     # edit waits, what is public stays only if no revocation is later than this (operations.publish,
     # settle_edits). Null where a run has not found it public under an approval.
-    Column("approved_at", DateTime(timezone=True)),
+    Column("approved_at", Moment()),
     # Separate proof for the catalogue and each version actually served. NULL denotes legacy rows.
     Column("publication_evidence", JSON),
 )

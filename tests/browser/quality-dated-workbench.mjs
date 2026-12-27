@@ -3,7 +3,7 @@
 // reader would be told, and cannot approve; an approver states a role to approve and a reason to
 // withdraw; the edition's day is stated once; nothing overflows at a phone's width.
 import { chromium, firefox, webkit, expect } from "@playwright/test";
-const origin="http://127.0.0.1:49793";
+const origin="http://127.0.0.1:"+(process.env.UI_PORT || "49793");
 const engine=process.env.WORKBENCH_BROWSER || "chromium";
 const browser=await ({chromium,firefox,webkit})[engine].launch();
 const ACT="ng-cybercrimes-amendment-act-2024", LATER=ACT+"-2025";
@@ -34,7 +34,7 @@ try{
   // The reviewer: reached from Status and changes, proposes a mapping and a review.
   await signIn("reviewer@example.org");
   await page.goto(origin+"/#/doc/"+ACT+"/changes");
-  await page.getByRole("button",{name:"Wording by date"}).click();
+  await page.getByRole("link",{name:"Wording by date"}).click();
   await expect(page.getByText("2 editions can be relied on")).toBeVisible();
   await expect(page.getByRole("link",{name:/Export every approved/})).toHaveCount(0);
   const mapping=page.locator("form").filter({hasText:"Propose a mapping"});

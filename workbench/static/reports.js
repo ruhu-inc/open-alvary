@@ -87,7 +87,7 @@ async function readerReportView(sourceId) {
     el("p", { class: "muted", text: `${networks(record.networks)} · ${record.reports} ${record.reports === 1 ? "report" : "reports"} open · last ${day(record.last)}` }),
     record.burst ? el("p", {}, pill("warn", "Burst: one network reached its limit on this record")) : "",
     record.documents.length
-      ? el("p", {}, el("a", { href: `#/doc/${encodeURIComponent(record.documents[0])}/details` }, el("button", { text: "Open Details" })))
+      ? el("p", {}, el("a", { class: "link-button", href: `#/doc/${encodeURIComponent(record.documents[0])}/details`, text: "Open Details" }))
       : el("p", { class: "muted", text: "No review document is published as this record." }),
     record.spots.map((spot) => {
       const buttons = [];

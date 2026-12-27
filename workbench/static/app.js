@@ -86,6 +86,7 @@ const proxy = { renewed: null, resolve: null, poll: null, window: null };
 // --- multi-agent tab label, claim tokens, and lease heartbeat (§3.2, §4.5, §4.8) ----------------
 
 const TAB_LABEL_KEY = "oa-tab-label";
+const TAB_OWNER_KEY = "oa-tab-owner";
 const CLAIM_PREFIX = "oa-claim:";
 const CLAIM_GRACE_MS = 24 * 60 * 60 * 1000;
 const HEARTBEAT_MS = 5 * 60 * 1000;
@@ -110,6 +111,20 @@ function setTabLabel(label) {
     else sessionStorage.removeItem(TAB_LABEL_KEY);
   } catch { /* ignore unavailable sessionStorage */ }
   return cleaned;
+}
+
+// The tab's label belongs to the account that gave it: another account signing in here starts without one,
+// unless this address names one.
+function ownTabLabel(email) {
+  let owner = "";
+  try {
+    owner = sessionStorage.getItem(TAB_OWNER_KEY) || "";
+    sessionStorage.setItem(TAB_OWNER_KEY, email);
+  } catch { /* ignore unavailable sessionStorage */ }
+  if (owner && owner !== email) {
+    setTabLabel("");
+    captureTabLabel();
+  }
 }
 
 function captureTabLabel(hash = location.hash, search = location.search) {
@@ -493,6 +508,7 @@ function setCrumbs(...parts) {
   crumbs.replaceChildren(...parts.flatMap((part, i) => (i ? [" › ", part] : [part])));
   // The tab names the screen, most specific first: "Page 2 · Electricity Act, 2023 · Open Alvary Review".
   const names = parts.map((part) => (typeof part === "string" ? part : part.textContent || "")).filter(Boolean);
+  crumbs.title = names.join(" › ");  // a long title is cut to one line: the whole of it on hover
   document.title = [...names.reverse().slice(0, 2), "Open Alvary Review"].join(" · ");
 }
 
@@ -504,6 +520,12 @@ function main(...children) {
   // A child left out by a condition (null, false) is not drawn: replaceChildren would write "null".
   document.getElementById("main").replaceChildren(...children.filter((child) => child != null && child !== false));
   window.scrollTo(0, 0);
+}
+
+// A recorded time as it is kept, with its clock: "2026-12-27 09:05 UTC". People read these in several zones.
+function stamp(iso) {
+  const at = new Date(iso);
+  return iso && !Number.isNaN(at.getTime()) ? `${at.toISOString().slice(0, 16).replace("T", " ")} UTC` : "";
 }
 
 const pill = (cls, text) => el("span", { class: `pill ${cls}`, text });
@@ -518,6 +540,7 @@ async function loadMe() {
   if (!result.ok) return result.data || {};
   app.me = result.data;
   app.csrf = result.data.csrf;
+  ownTabLabel(result.data.email);
   const who = document.getElementById("who");
   who.replaceChildren(
     el("a", { class: "nav-link", href: "#/", text: "Documents" }),
@@ -539,6 +562,7 @@ async function signOut() {
   if (app.dirty && !confirm("Discard unsaved changes and sign out?")) return;
   stopClaimHeartbeat();
   clearStructureDrafts();
+  setTabLabel("");
   await api("/auth/logout", { method: "POST" });
   app.dirty = false;
   location.replace("/?signed_out=1");
@@ -776,7 +800,7 @@ async function dashboard() {
           el("div", { class: "muted", text: "Continue where you left off" }),
           el("strong", { text: `${data.resume.title}, page ${data.resume.page}` }),
           el("div", { class: "muted", text: `You last saved page ${data.resume.last_page} ${ago(data.resume.at)}.` })),
-        el("a", { href: `#/doc/${encodeURIComponent(data.resume.id)}/page/${data.resume.page}` }, el("button", { class: "primary", text: "Continue →" })))
+        el("a", { class: "link-button primary", href: `#/doc/${encodeURIComponent(data.resume.id)}/page/${data.resume.page}`, text: "Continue →" }))
     : null;
 
   const reasons = (d) => [
@@ -1143,9 +1167,9 @@ async function actView(actId) {
       approvalChecklist(actId, data, current, head),
       publicationLine(data.publication),
       el("p", {},
-        nextTodo && !act.text_held ? el("a", { href: `#/doc/${encodeURIComponent(actId)}/page/${nextTodo.page}` }, el("button", { class: "primary", text: `Continue reviewing at page ${nextTodo.page}` })) : null, " ",
-        el("a", { href: `#/doc/${encodeURIComponent(actId)}/read` }, el("button", { text: "Read the whole document" })), " ",
-        act.versions ? el("a", { href: `#/doc/${encodeURIComponent(actId)}/languages` }, el("button", { text: "Compare the language versions" })) : null, " ",
+        nextTodo && !act.text_held ? el("a", { class: "link-button primary", href: `#/doc/${encodeURIComponent(actId)}/page/${nextTodo.page}`, text: `Continue reviewing at page ${nextTodo.page}` }) : null, " ",
+        el("a", { class: "link-button", href: `#/doc/${encodeURIComponent(actId)}/read`, text: "Read the whole document" }), " ",
+        act.versions ? el("a", { class: "link-button", href: `#/doc/${encodeURIComponent(actId)}/languages`, text: "Compare the language versions" }) : null, " ",
         previewLink(actId)),
       el("h3", { text: "Pages" }),
       el("p", { class: "muted", text: "Green: checked. Yellow: needs attention. Red border: high flags open. Dashed: the machine reading changed since review." }),
@@ -1606,7 +1630,7 @@ function readPage(actId, page, canEdit) {
     el("div", { class: "viewer" }, el("img", { loading: "lazy", src: `/api/documents/${encodeURIComponent(actId)}/pages/${page.page}/image`, alt: `Original page ${page.page}` })),
     el("div", {},
       el("div", { class: "pagebar" }, el("strong", { text: `Page ${page.page}` }), status, flags,
-        el("a", { href: `#/doc/${encodeURIComponent(actId)}/page/${page.page}` }, el("button", { class: "small", text: "Edit page" })), mark),
+        el("a", { class: "link-button small", href: `#/doc/${encodeURIComponent(actId)}/page/${page.page}`, text: "Edit page" }), mark),
       el("div", { class: "card" }, renderUnits(page.units))));
 }
 
@@ -1614,10 +1638,10 @@ function readPage(actId, page, canEdit) {
 function previewLink(actId, page, cls) {
   const id = encodeURIComponent(actId);
   const at = page ? `#/sources/${id}?page=${page}` : "";
-  return el("a", { href: `/preview/${id}${at}`, target: "_blank", rel: "noopener", title: "How this document will look on the public site, from the latest saved pages" },
-    el("button", { class: cls, text: "Preview on the web" }));
+  return el("a", { class: `link-button ${cls || ""}`.trim(), href: `/preview/${id}${at}`, target: "_blank", rel: "noopener", title: "How this document will look on the public site, from the latest saved pages (opens in a new tab)", text: "Preview on the web" });
 }
 
+let approvalSaid = null;
 function approvalPanel(actId, data, current) {
   const address = location.hash;
   const ready = data.readiness;
@@ -1634,7 +1658,11 @@ function approvalPanel(actId, data, current) {
   if (ready.text && ready.text.errors) blockers.append(el("li", { text: `${ready.text.errors} problem${ready.text.errors === 1 ? "" : "s"} in the text's structure: see Text and structure above` }));
   if (ready.status_pending) blockers.append(el("li", {}, `${ready.status_pending_message || "Legal status: research pending."} `, el("a", { href: `#/doc/${encodeURIComponent(actId)}/changes`, text: "Status and changes" })));
   if(data.structure_tasks)blockers.append(el("li",{text:"Open structure tasks require a second reviewer. The existing publication decision is unchanged."}));
-  panel.append(ready.ready && !data.structure_tasks ? el("p", {}, pill("ok", "Ready for approval")) : el("div", {}, el("p", { text: "Before approval:" }), blockers));
+  // What was just recorded here stays on the page, where it was done, until the person leaves it.
+  if (approvalSaid?.address === address) panel.append(el("p", { class: "notice", role: "status", text: approvalSaid.text }));
+  approvalSaid = null;
+  if (current && ready.ready) panel.append(el("p", {}, pill("ok", "Approved"), ` as it stands, ${stamp(data.approvals[0].created_at)}.`));
+  else panel.append(ready.ready && !data.structure_tasks ? el("p", {}, pill("ok", "Ready for approval")) : el("div", {}, el("p", { text: "Before approval:" }), blockers));
   if (data.publication_problem) {
     panel.append(el("p", {
       class: "notice warn",
@@ -1654,7 +1682,7 @@ function approvalPanel(actId, data, current) {
       const box = el("input", { type: "checkbox", "data-key": key });
       return { key, box, row: el("label", {}, box, " ", label) };
     });
-    const note = el("textarea", { rows: 2, placeholder: "Note for the record (optional)" });
+    const note = el("textarea", { rows: 2 });
     const expected = data.approvals.length ? data.approvals[0].revision : 0;
     const choice = data.reading_choice;
     const prefer = el("input",{type:"checkbox"});
@@ -1693,7 +1721,10 @@ function approvalPanel(actId, data, current) {
       panel.append(el("label",{},"Evidence for the reading choice",reason));
     }
     let pendingDecision;
+    const refused = el("p", { class: "notice warn", role: "alert", hidden: true });
+    const refuse = (text) => { refused.textContent = text; refused.hidden = false; };
     const send = async (decision) => {
+      refused.hidden = true;
       const materials = Object.fromEntries(boxes.map(({ key, box }) => [key, box.checked]));
       // What this page showed: the server approves only if the document is still exactly that.
       const shown = { content_sha256: data.content_sha256, details_sha256: data.details_sha256, text_sha256: data.text_check && data.text_check.text_sha256, structure_sha256: data.text_check?.structure_sha256, structure_revision: data.structure_revision };
@@ -1705,17 +1736,20 @@ function approvalPanel(actId, data, current) {
       const intent = JSON.stringify(body);
       if (pendingDecision?.intent !== intent) {
         const prepared=await api(path+"/preview",{method:"POST",body});
-        if (!prepared.ok) return toast(message(prepared));
+        if (!prepared.ok) return refuse(message(prepared));
         pendingDecision={intent,command:prepared.data.command};
       }
       const result=await api(path,{method:"POST",body:{...body,command:pendingDecision.command}});
-      if (!result.ok) return toast(message(result));
+      if (!result.ok) return refuse(message(result));
+      let said = decision === "approved" ? "Approved and recorded." : "Approval revoked and recorded.";
       if (result.data.replayed) {
         const current=result.data.current;
-        toast("Previously recorded at revision "+result.data.revision+". "+(current ?
+        said = ("Previously recorded at revision "+result.data.revision+". "+(current ?
           "Revision "+current.revision+" is "+(current.approved?"approved":current.decision==="revoked"?"revoked":"awaiting approval")+".":"Current state unconfirmed."));
-      } else toast(decision === "approved" ? "Approved and recorded" : "Approval revoked");
-      if (location.hash === address) actView(actId);
+      }
+      if (location.hash !== address) return toast(said);
+      approvalSaid = { address, text: said };
+      actView(actId);
     };
     // Names withheld: the approver confirms what the catalogue will show, exactly as it will show it.
     const shown = data.withheld_wording;
@@ -1729,9 +1763,10 @@ function approvalPanel(actId, data, current) {
       shown.names_left ? el("p", { class: "notice warn", text: "A withheld name is still in this wording. Edit the details before approving." }) : null) : null;
     panel.append(
       ...(wording ? [wording] : []),
-      el("h4", { text: "Rights basis" }), basis,
+      field("Rights basis", basis),
       el("h4", { text: `Verification (confirm each against ${data.act.type === "judgment" || data.act.type === "ruling" ? "the official source" : "the gazette"})` }), el("div", { class: "materials" }, boxes.map((b) => b.row)),
-      note,
+      field("Note for the record (optional)", note),
+      refused,
       el("p", {},
         el("button", { class: "primary", text: "Approve this document", disabled: !ready.ready || Boolean(data.structure_tasks || edit?.stale || choice?.unavailable), on: { click: () => send("approved") } }), " ",
         // Offered while an approval stands, current or not: a document changed after its approval stays
@@ -1743,7 +1778,7 @@ function approvalPanel(actId, data, current) {
   }
   if (data.approvals.length) {
     panel.append(el("h4", { text: "Approval record" }), el("ul", {}, data.approvals.map((a) => el("li", {},
-      `${a.created_at.slice(0, 16).replace("T", " ")} · ${a.decision} by ${a.author} · content ${a.content_sha256.slice(0, 12)}… `,
+      `${stamp(a.created_at)} · ${a.decision} by ${a.author} · content ${a.content_sha256.slice(0, 12)}… `,
       a.content_sha256 !== data.content_sha256 ? pill("warn", "text changed since")
         : a.details_sha256 !== data.details_sha256 ? pill("warn", a.details_sha256 ? "details changed since" : "details not part of this approval")
         : pill("ok", "matches current text and details"),
@@ -1774,7 +1809,7 @@ function detailsSummary(actId, ready, act) {
       ? "Case name, court, division and seat, suit numbers, parties and their counsel, the bench, the date delivered, where it was published, its language. Confirmed details are approved with the text and shown to the public beside it."
       : "Title, number, the dates it passed, was assented to and commenced, its gazette, the form of this text, its status and related laws, its language. Confirmed details are approved with the text and shown to the public beside it." }),
     el("p", {}, state, " ",
-      el("a", { href: `#/doc/${encodeURIComponent(actId)}/details` }, el("button", { class: d.confirmed ? "" : "primary", text: d.confirmed ? "Review the details" : "Review and confirm the details" }))));
+      el("a", { class: `link-button${d.confirmed ? "" : " primary"}`, href: `#/doc/${encodeURIComponent(actId)}/details`, text: d.confirmed ? "Review the details" : "Review and confirm the details" })));
 }
 
 async function detailsView(actId) {
@@ -2178,7 +2213,7 @@ async function detailsView(actId) {
       : `Give the ${mainName}'s own title, number and pages here, never an annex's.` + (sharedBy ? " Every document below shares them:" : "") }),
     sharedBy);
   const history = data.history.length ? el("div", { class: "card" }, el("h3", { text: "Details record" }),
-    el("ul", {}, data.history.map((h) => el("li", { text: `${h.at.slice(0, 16).replace("T", " ")} · revision ${h.revision} · ${h.status} by ${h.author}${h.comment ? ` — ${h.comment}` : ""}` })))) : null;
+    el("ul", {}, data.history.map((h) => el("li", { text: `${stamp(h.at)} · revision ${h.revision} · ${h.status} by ${h.author}${h.comment ? ` — ${h.comment}` : ""}` })))) : null;
   main(
     el("div", { class: "details-layout" },
       el("div", { class: "details-form" },
@@ -2311,7 +2346,7 @@ function statusSummary(actId) {
       el("label", {}, "Legal status"),
       el("div", { class: "detail-input" },
         el("p", {}, el("strong", { text: said }), waiting),
-        el("p", {}, el("a", { href: `#/doc/${id}/changes` }, el("button", { text: "Status and changes" })), " ",
+        el("p", {}, el("a", { class: "link-button", href: `#/doc/${id}/changes`, text: "Status and changes" }), " ",
           el("span", { class: "muted small", text: "The status and the changes later laws make are researched and recorded there, apart from the Details: saving them never takes an approved text down." }))),
       el("span"));
   });
@@ -2746,7 +2781,7 @@ async function queueView() {
         el("td", {}, pill(...TASK_PRIORITY[t.priority])),
         el("td", {}, taskLine(t), claimPill ? " " : null, claimPill),
         el("td", {}, el("a", { href: `#/doc/${encodeURIComponent(t.id)}`, text: t.title })),
-        el("td", { class: "muted", text: t.since ? ago(t.since) : "not started", title: t.since ? new Date(t.since).toLocaleString() : "" }));
+        el("td", { class: "muted", text: t.since ? ago(t.since) : "not started", title: stamp(t.since) }));
     })
       : [el("tr", {}, el("td", { colspan: 4, class: "muted", text: updating ? "Updating…" : "Nothing waiting." }))]));
     const last = Math.min(data.offset + data.tasks.length, data.total);
@@ -2794,17 +2829,31 @@ function editorialSummary(actId) {
     el("p", { class: "muted", text: "When this law and its provisions came into force, were repealed or suspended (proposed from its text, checked by you), and, for an amending law, the instructions that consolidate the law it amends." }),
     line,
     el("p", {},
-      el("a", { href: `#/doc/${id}/changes` }, el("button", { text: "Status and changes" })), " ",
-      el("a", { href: `#/doc/${id}/events` }, el("button", { text: "Legal events" })), " ",
-      el("a", { href: `#/doc/${id}/instructions` }, el("button", { text: "Amendment instructions" }))));
+      el("a", { class: "link-button", href: `#/doc/${id}/changes`, text: "Status and changes" }), " ",
+      el("a", { class: "link-button", href: `#/doc/${id}/events`, text: "Legal events" }), " ",
+      el("a", { class: "link-button", href: `#/doc/${id}/instructions`, text: "Amendment instructions" })));
 }
 
-const field = (label, control, hint) => el("label", { class: "editor-field" }, el("span", { class: "editor-label", text: label }), control, hint ? el("span", { class: "muted small", text: hint }) : null);
+// A labelled control. The label names it and the hint describes it: a hint inside the label would be read
+// out as part of the control's name. A control made of several (a picker) is a named group.
+let fieldCount = 0;
+function field(label, control, hint) {
+  const id = control.id || `field-${++fieldCount}`;
+  control.id = id;
+  const note = hint ? el("span", { class: "muted small", id: `${id}-hint`, text: hint }) : null;
+  if (note) control.setAttribute("aria-describedby", note.id);
+  if (/^(INPUT|SELECT|TEXTAREA)$/.test(control.tagName)) {
+    return el("div", { class: "editor-field" }, el("label", { class: "editor-label", for: id, text: label }), control, note);
+  }
+  control.setAttribute("role", "group");
+  control.setAttribute("aria-labelledby", `${id}-label`);
+  return el("div", { class: "editor-field" }, el("span", { class: "editor-label", id: `${id}-label`, text: label }), control, note);
+}
 const optional = (value) => (value === "" ? null : value);
 
 function historyList(item) {
   return el("details", { class: "editor-history" }, el("summary", { text: `History (${item.history.length})` }),
-    el("ul", {}, item.history.map((h) => el("li", { text: `${h.at.slice(0, 16).replace("T", " ")} · revision ${h.revision} · ${spaced(h.status)} by ${operatorName(h.author)}${h.comment ? ` — ${h.comment}` : ""}` }))));
+    el("ul", {}, item.history.map((h) => el("li", { text: `${stamp(h.at)} · revision ${h.revision} · ${spaced(h.status)} by ${operatorName(h.author)}${h.comment ? ` — ${h.comment}` : ""}` }))));
 }
 
 // The provisions of this law, to choose some (the affected-provision picker), with a filter.
@@ -3014,7 +3063,7 @@ async function eventsView(actId) {
         el("p", {},
           canPropose ? el("button", { class: "primary", text: "Propose from the text", on: { click: propose } }) : null, " ",
           canPropose ? el("button", { text: "+ Add an event", on: { click: () => cards.prepend(card(null)) } }) : null, " ",
-          el("a", { href: `#/doc/${id}/changes` }, el("button", { text: "Status and changes" })), " ",
+          el("a", { class: "link-button", href: `#/doc/${id}/changes`, text: "Status and changes" }), " ",
           el("a", { href: `/api/documents/${id}/events/export`, text: `Export the ${reviewed} reviewed event${reviewed === 1 ? "" : "s"} (JSON, for the publishing step)` }))),
       cards,
       data.events.length ? null : el("p", { class: "muted", text: "No events recorded for this law yet." })),
@@ -3134,9 +3183,9 @@ async function lawChangesView(actId) {
       el("div", { class: "card" },
         el("h2", { text: "Status and changes" }),
         switcher,
-        el("p", { class: "toolbar-line" }, el("a", { href: `#/doc/${id}/details` }, el("button", { text: "Details" })), " ",
-          el("a", { href: `#/doc/${id}` }, el("button", { text: "Document" })), " ",
-          noStatus ? null : el("a", { href: `#/doc/${id}/dated` }, el("button", { text: "Wording by date" })))),
+        el("p", { class: "toolbar-line" }, el("a", { class: "link-button", href: `#/doc/${id}/details`, text: "Details" }), " ",
+          el("a", { class: "link-button", href: `#/doc/${id}`, text: "Document" }), " ",
+          noStatus ? null : el("a", { class: "link-button", href: `#/doc/${id}/dated`, text: "Wording by date" }))),
       el("div", { class: "card" },
         el("h3", { text: noStatus ? "Status" : "Is it in force?" }),
         judgment
@@ -3151,7 +3200,7 @@ async function lawChangesView(actId) {
       noStatus ? null : el("div", { class: "card" },
         el("h3", { text: "Changes to this law" }),
         el("p", { class: "muted", text: "Every change later laws make to this one: which provisions, what kind of change, by which law and section, from when, and whether the text shown already includes it. Enter the changes one amending law makes together below. Agents propose; an approver reviews each, here or on the Legal events page, where changes are edited. Reviewed changes are published every night: readers and AI assistants are told of each one beside the words it changes." }),
-        el("p", { class: "toolbar-line" }, filter, " ", stateFilter, " ", el("a", { href: `#/doc/${id}/events` }, el("button", { text: "Legal events" })))),
+        el("p", { class: "toolbar-line" }, filter, " ", stateFilter, " ", el("a", { class: "link-button", href: `#/doc/${id}/events`, text: "Legal events" }))),
       noStatus ? null : el("div", { class: "card" }, table),
       canPropose && !noStatus ? batchForm(data, id, () => { if (location.hash === address) lawChangesView(actId); }) : null),
     original.panel));
@@ -3463,7 +3512,7 @@ function citationsSummary(actId) {
     el("h3", { text: "Citations" }),
     el("p", { class: "muted", text: "The provisions and judgments this judgment's paragraphs cite (proposed from its published text, confirmed by you)." }),
     line,
-    el("p", {}, el("a", { href: `#/doc/${id}/citations` }, el("button", { text: "Citations" }))));
+    el("p", {}, el("a", { class: "link-button", href: `#/doc/${id}/citations`, text: "Citations" })));
 }
 
 async function citationsView(actId) {
@@ -4140,7 +4189,7 @@ function renderPage(view) {
     if (name === "changes") body.replaceChildren(changesView(view));
     if (name === "machine") { const box = el("div", { class: "card layout" }); box.innerHTML = page.machine_html; body.replaceChildren(box); }
     if (name === "checks") body.replaceChildren(...Object.entries(page.checks).map(([reader, text]) => el("div", {}, el("h4", { text: reader }), el("pre", { class: "check", text }))));
-    if (name === "history") body.replaceChildren(page.history.length ? el("ul", {}, page.history.map((h) => el("li", { text: `Revision ${h.revision} · ${h.status} · ${h.author} · ${h.created_at.slice(0, 16).replace("T", " ")}${h.comment ? ` — ${h.comment}` : ""}` }))) : el("p", { class: "muted", text: "Not reviewed yet." }));
+    if (name === "history") body.replaceChildren(page.history.length ? el("ul", {}, page.history.map((h) => el("li", { text: `Revision ${h.revision} · ${h.status} · ${h.author} · ${stamp(h.created_at)}${h.comment ? ` — ${h.comment}` : ""}` }))) : el("p", { class: "muted", text: "Not reviewed yet." }));
   };
   view.showTab = (name) => { pausedState = undefined; show(name); };
   view.joinSlot = el("div");
@@ -5046,7 +5095,7 @@ async function publishingView() {
     data.runs.length ? el("table", { class: "publishing" },
       el("thead", {}, el("tr", {}, el("th", { text: "Asked" }), el("th", { text: "By" }), el("th", { text: "Status" }), el("th", { text: "What it did" }))),
       el("tbody", {}, data.runs.map((run) => el("tr", {},
-        el("td", { text: new Date(run.requested_at).toLocaleString(), title: run.requested_at }),
+        el("td", { text: stamp(run.requested_at) }),
         el("td", { text: run.trigger === "schedule" ? "nightly run" : run.requested_by_name || run.requested_by || "—" }),
         el("td", {}, pill(...(RUN_STATUS[run.status] || ["medium", run.status]))),
         el("td", { class: "small", text: runWords(run) })))))

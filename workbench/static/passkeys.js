@@ -9,7 +9,7 @@ const b64 = {
   dec: (text) => Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((text.length + 3) % 4)), (c) => c.charCodeAt(0)),
 };
 const day = (value) => (value ? String(value).slice(0, 10) : "");
-const moment = (value) => (value ? String(value).slice(0, 16).replace("T", " ") : "");
+const moment = (value) => stamp(value);
 
 let passkeyAbort = null;
 

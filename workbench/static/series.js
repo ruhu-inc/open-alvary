@@ -89,7 +89,7 @@ async function seriesListView() {
       el("p", { class: "muted", text: "The gazettes, journals and law reports that records are published in. A series is proposed by a reviewer and checked by an approver; until then nothing can be linked to it publicly." }),
       el("p", { class: "toolbar-line" }, search, place,
         el("label", { class: "role-choice" }, waiting, el("span", { text: "Waiting for an approver" })),
-        may.propose ? el("a", { href: "#/series/new" }, el("button", { class: "primary", text: "Propose a series" })) : null),
+        may.propose ? el("a", { class: "link-button primary", href: "#/series/new", text: "Propose a series" }) : null),
       table,
       none),
     left && left.public ? el("div", { class: "card" },

@@ -182,3 +182,25 @@ async function listMonitors(page, selections, items = []) {
   await page.goto(site + "/console/monitor");
   await page.getByRole("tab", { name: /Your monitors/ }).click();
 }
+
+test("on a phone each monitor is a card that fits, under a bar no taller than itself", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 1200 });
+  const name = "Electricity tariffs and grid connection orders";
+  await listMonitors(page, [{ id: "one", name, type: defaults }]);
+  const card = page.locator(".monitors-table tbody tr");
+  await expect(card).toContainText(name);
+  const fits = await page.evaluate(() => {
+    const wide = [...document.querySelectorAll(".monitors-table, .monitors-table td")].filter((n) => n.scrollWidth > n.clientWidth + 1);
+    const side = document.querySelector(".side");
+    return {
+      wide: wide.length, page: document.documentElement.scrollWidth <= innerWidth,
+      band: side.getBoundingClientRect().height - side.querySelector(".side-top").getBoundingClientRect().height,
+    };
+  });
+  expect(fits.wide).toBe(0);
+  expect(fits.page).toBe(true);
+  expect(fits.band).toBeLessThanOrEqual(2);
+  for (const action of ["Edit", "Pause", "Delete"]) await expect(card.getByRole("button", { name: action })).toBeInViewport();
+  await card.screenshot({ path: test.info().outputPath("monitor-card.png") });
+  await page.screenshot({ path: test.info().outputPath("monitors-375.png") });
+});

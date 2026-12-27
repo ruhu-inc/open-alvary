@@ -463,8 +463,11 @@ code,
   max-width: 66ch;
 }
 @media (max-width: 860px) {
+  /* The bar is as tall as what it shows and the page takes the rest: without rows of its own the grid
+     shares a short page's spare height between them, as an empty band under the bar. */
   .shell {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
   }
   .side {
     position: sticky;
@@ -1596,6 +1599,27 @@ details.card summary {
     grid-column: 2;
     grid-row: 1;
     width: auto;
+  }
+  /* A monitor's name needs the whole width, and its actions are words: they take a line of their own. */
+  .monitors-table td.key-name {
+    display: block;
+    grid-column: 1 / -1;
+    overflow-wrap: anywhere;
+  }
+  .monitors-table td.actions {
+    grid-column: 1 / -1;
+    grid-row: auto;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    gap: 4px 18px;
+    padding-top: 6px;
+    white-space: normal;
+  }
+  .monitors-table td.actions .link {
+    min-height: 32px;
+  }
+  .monitors-table td.actions .link + .link {
+    margin-left: 0;
   }
 }
 

@@ -2,6 +2,7 @@
 public editions, and made-up accounts (reviewer@, approver@ and agent@example.org; sign in at /auth/dev)."""
 
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -29,4 +30,8 @@ if __name__ == "__main__":
         world = (store, library)
         edition(world, root, patch, ACT, "1. Accounts prepared under section 199 of this Act.")
         edition(world, root, patch, LATER, "1. Accounts prepared under section 200 of this Act.")
-        uvicorn.run(create_app(store, library, None, dev_login=True), host="127.0.0.1", port=49793)
+        uvicorn.run(
+            create_app(store, library, None, dev_login=True),
+            host="127.0.0.1",
+            port=int(os.environ.get("UI_PORT", "49793")),
+        )

@@ -1,5 +1,6 @@
 """Only a disposable developer exercise, with a synthetic two-page reading."""
 
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -33,4 +34,8 @@ if __name__ == "__main__":
         patch.setenv("ALVARY_READING_CHOICE_WORKS", ACT)
         with store.engine.begin() as db:
             db.execute(work_claim.delete().where(work_claim.c.work_id == ACT))
-        uvicorn.run(create_app(store, library, None, dev_login=True), host="127.0.0.1", port=49791)
+        uvicorn.run(
+            create_app(store, library, None, dev_login=True),
+            host="127.0.0.1",
+            port=int(os.environ.get("UI_PORT", "49791")),
+        )

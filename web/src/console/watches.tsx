@@ -353,7 +353,7 @@ export function WatchesPage({ org }: PageProps) {
           </div>
         )
       ) : list.length ? (
-        <div className="table-wrap">
+        <div className="table-wrap keys-table monitors-table">
           <table>
             <thead>
               <tr>
@@ -368,7 +368,7 @@ export function WatchesPage({ org }: PageProps) {
             <tbody>
               {list.map((w) => (
                 <tr key={w.id} className={w.state === "paused" ? "dim" : ""}>
-                  <td>
+                  <td className="key-name">
                     {w.name} {w.visibility === "organisation" ? <Pill>Shared</Pill> : null}
                     <small>
                       {describe(w.filters, countries, everyKind)} · started {when(w.activated_at)}
@@ -382,8 +382,8 @@ export function WatchesPage({ org }: PageProps) {
                       </small>
                     ))}
                   </td>
-                  <td>{w.email === "off" ? "Off" : w.email === "daily" ? "Daily" : "Weekly"}</td>
-                  <td>{w.state === "active" ? <Pill tone="good">Active</Pill> : <Pill tone="warn">Paused</Pill>}</td>
+                  <td data-label="Email">{w.email === "off" ? "Off" : w.email === "daily" ? "Daily" : "Weekly"}</td>
+                  <td data-label="State">{w.state === "active" ? <Pill tone="good">Active</Pill> : <Pill tone="warn">Paused</Pill>}</td>
                   <td className="actions">
                     {w.mine ? (
                       <>
