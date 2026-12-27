@@ -1837,6 +1837,25 @@ class Store:
         with self.engine.connect() as db:
             return {row.page: dict(row._mapping) for row in db.execute(query)}
 
+    def pages_as_of(self, act_id: str, when: datetime) -> dict[int, dict]:
+        """Each page's revision that stood at a time: what an approval made then covered."""
+        latest = (
+            select(page_revision.c.page, func.max(page_revision.c.revision).label("revision"))
+            .where(page_revision.c.act_id == act_id, page_revision.c.created_at <= when)
+            .group_by(page_revision.c.page)
+            .subquery()
+        )
+        query = (
+            select(page_revision)
+            .join(
+                latest,
+                (page_revision.c.page == latest.c.page) & (page_revision.c.revision == latest.c.revision),
+            )
+            .where(page_revision.c.act_id == act_id)
+        )
+        with self.engine.connect() as db:
+            return {row.page: dict(row._mapping) for row in db.execute(query)}
+
     def latest_pages_for(self, act_ids) -> dict[str, dict[int, dict]]:
         """Latest page_revision per page for each requested act_id in batched SQL queries."""
         ids = list(dict.fromkeys(act_ids))
@@ -2394,6 +2413,14 @@ class Store:
         )
 
     # --- approvals -----------------------------------------------------------------------------
+
+    def structure_at(self, act_id: str, revision: int) -> dict | None:
+        t = structure_revision
+        with self.engine.connect() as db:
+            row = (
+                db.execute(select(t).where(t.c.act_id == act_id, t.c.revision == revision)).mappings().first()
+            )
+        return dict(row) if row else None
 
     def structures_for(self, ids):
         t = structure_revision

@@ -1372,6 +1372,54 @@ function describeStructure(change) {
     ...change.changes.map(pair=>el("p",{dir:"auto",text:label(pair.before)+" → "+label(pair.after)})));
 }
 
+// What changed since the last approval, for the person asked to approve again (E4). Text, structure,
+// Details and reader links are apart: each is checked in its own way. Read when the card is drawn, since
+// it builds the approved reading again.
+function sinceApprovalCard(actId) {
+  const id = encodeURIComponent(actId), address = location.hash;
+  const body = el("div", { "aria-live": "polite" }, el("p", { class: "muted", text: "Comparing with the last approval…" }));
+  const card = el("section", { class: "since-approval", "aria-labelledby": "since-approval-title" },
+    el("h4", { id: "since-approval-title", text: "What changed since the last approval" }), body);
+  const load = async () => {
+    const answer = await api(`/api/documents/${id}/since-approval`);
+    if (location.hash !== address || !card.isConnected) return;
+    if (!answer.ok) {
+      return body.replaceChildren(el("p", { class: "notice warn", role: "alert" }, message(answer), " ",
+        el("button", { class: "small", text: "Try again", on: { click: load } })));
+    }
+    const c = answer.data.comparison;
+    if (!c) return card.remove();
+    const page = (n) => el("a", { href: `#/doc/${id}/page/${n}`, text: `Page ${n}` });
+    const pair = (before, after) => el("dl", { class: "before-after" },
+      el("dt", { text: "Approved" }), el("dd", { dir: "auto", text: before || "Nothing" }),
+      el("dt", { text: "Now" }), el("dd", { dir: "auto", text: after || "Nothing" }));
+    const rest = (group) => group.total > group.changes.length ? el("p", { class: "muted small", text: `The first ${group.changes.length} of ${group.total} are shown.` }) : null;
+    const group = (title, total, unsure, ...children) => el("details", { open: total > 0 && total <= 12 },
+      el("summary", {}, el("strong", { text: title }), " ", total ? pill("medium", plural(total, "change", "changes")) : el("span", { class: "muted", text: unsure ? "no change found" : "no change" })),
+      unsure ? el("p", { class: "notice warn", text: unsure }) : null, ...children);
+    const { text, structure, details, links, exact } = c;
+    const notExact = (what) => `The approved ${what} cannot be built again exactly, because the machine reading or the rules have changed since. Differences below may come from that. Check them against the original page.`;
+    const lines = (items) => items.length ? el("ul", {}, items) : null;
+    body.replaceChildren(
+      el("p", { class: "muted", text: `Compared with approval ${c.approved.revision}, ${stamp(c.approved.at)}, by ${operatorName(c.approved.by)}.` }),
+      group("Text", text.total, exact.text ? "" : notExact("text"),
+        text.returned.map((r) => el("p", { class: "notice warn" }, page(r.page), ` reads again as it did ${r.revision ? `at revision ${r.revision}` : "in the machine reading"}, before the correction that was approved. Check that the correction was not lost.`)),
+        text.changes.map((change) => el("div", { class: "change" }, page(change.page), pair(change.before, change.after))), rest(text)),
+      group("Structure", structure.total, exact.structure ? "" : notExact("structure"),
+        lines(structure.changes.map((s) => el("li", { dir: "auto" }, el("strong", { text: s.part }), ` ${s.change}${s.what ? `: ${s.what.join(", ")}` : ""}`))), rest(structure)),
+      group("Source and Details", details.total, exact.details ? "" : notExact("Details"),
+        details.changes.map((change) => el("div", { class: "change" }, el("strong", { text: change.field }), pair(change.before, change.after))), rest(details),
+        details.siblings.length ? el("div", {}, el("p", { text: "These files of the same law share the Details, so each needs its own approval again:" }),
+          lines(details.siblings.map((s) => el("li", {}, el("a", { href: `#/doc/${encodeURIComponent(s.id)}`, text: s.title }), s.approved ? "" : el("span", { class: "muted", text: " · approval out of date" }))))) : null),
+      group("Reader links", links.total, "",
+        lines(links.entries.map((l) => el("li", { dir: "auto", text: `Contents entry “${l.entry}”: ${l.gone ? `is gone. It opened ${l.before || "nothing"}` : `opened ${l.before || "nothing"}, now opens ${l.after || "nothing"}`}` }))),
+        links.lost.length ? el("p", {}, `Links and citations to ${links.lost.length === 1 ? "this part" : "these parts"} will no longer find ${links.lost.length === 1 ? "it" : "them"}: `, el("code", { text: links.lost.join(", ") })) : null,
+        lines(links.incoming.map((l) => el("li", {}, `${plural(l.count, l.kind, `${l.kind}s`)} on `, el("code", { text: l.locator }), ": unresolved until someone checks it. It is not moved for you.")))));
+  };
+  load().catch((error) => body.replaceChildren(el("p", { class: "notice warn", role: "alert", text: error.message })));
+  return card;
+}
+
 function textCheckCard(actId, text) {
   if (!text) return null;
   const page = (n) => (n ? el("a", { href: `#/doc/${encodeURIComponent(actId)}/page/${n}`, text: `page ${n}` }) : null);
@@ -1669,6 +1717,7 @@ function approvalPanel(actId, data, current) {
       text: "Publishing will skip this document. " + data.publication_problem,
     }));
   }
+  if (!current && data.can_compare && data.approvals.some((a) => a.decision === "approved")) panel.append(sinceApprovalCard(actId));
   if (canApprove) {
     const edit = data.structure_comparison;
     if (edit) {

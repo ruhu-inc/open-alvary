@@ -1137,6 +1137,7 @@ def create_app(
             "comparison": signing_context(act_id, now),
             "reading_choice": choice_panel(act_id, now) if "approver" in who["operator"]["roles"] else None,
             "structure_comparison": saved_comparison(act_id, now) if can_compare else None,
+            "can_compare": can_compare,
             "structure_holds_enabled": structure_edits.enabled(act_id)
             and structure_edits.structure_holds.enabled(),
             "structure_edit_enabled": can_compare and structure_edits.enabled(act_id),
@@ -1186,6 +1187,19 @@ def create_app(
         except ValueError:
             # Do not lose the document or the option to revoke on a stale comparison.
             return evidence | {"stale": True}
+
+    @app.get("/api/documents/{act_id}/since-approval")
+    def since_last_approval(request: Request, act_id: str):
+        """What changed since the last approval (E4): text, structure, Details and reader links apart."""
+        from workbench import since_approval
+
+        who = auth.current(request, store)
+        act = act_or_404(act_id)
+        work = details_key(act)
+        if not can_read_comparison(who, current_claim(work)):
+            raise HTTPException(403, "This comparison is for a reviewer of the document or an approver.")
+        others = [{**other, "title": shown_title(other)} for other in work_documents(work)]
+        return {"comparison": since_approval.comparison(review, act, state(act, text=True), others)}
 
     @app.get("/api/documents/{act_id}/canonical")
     def canonical(request: Request, act_id: str):
