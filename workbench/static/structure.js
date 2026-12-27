@@ -441,6 +441,9 @@ function boundaryCard(actId, data) {
   });
   return el("section",{class:"card","data-structure-work":data.claim?.work_id || getClaimForDoc(actId)?.work_id || actId,
     "data-structure-doc":actId},el("h3",{text:"Section boundaries and contents"}),
-    el("p",{text:"Structure revision "+data.structure_revision+". Correct wording and margin notes in the page editor."}), (claimed || data.structure_revision) ? load : null,
+    el("p",{text:"Structure revision "+data.structure_revision+". Correct wording and margin notes in the page editor."}),
+    claimed ? el("p",{},el("a",{class:"link-button",href:"#/doc/"+encodeURIComponent(actId)+"/structure",
+      text:"Open the structure review screen"})," The original page, the reviewed words and the structure side by side, one issue at a time.") : null,
+    (claimed || data.structure_revision) ? load : null,
     reviewHolds ? listLinks : null, status,links,panel);
 }

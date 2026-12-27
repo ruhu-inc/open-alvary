@@ -1,0 +1,233 @@
+// The structure review screen (M4 Area 03, E1). Run only against tests/structure_ui_server.py on a
+// disposable loopback port, freshly started: WORKBENCH_ORIGIN names it (default 127.0.0.1:49791).
+import { chromium, firefox, webkit, expect as base } from "@playwright/test";
+const expect = base.configure({ timeout: 30000 });   // the machine may be busy
+const origin = process.env.WORKBENCH_ORIGIN || "http://127.0.0.1:49791";
+const engine = process.env.WORKBENCH_BROWSER || "chromium";
+const ACT = "ng-cybercrimes-amendment-act-2024";
+const structurePath = "/api/documents/" + ACT + "/structure";
+const browser = await ({ chromium, firefox, webkit })[engine].launch();
+try {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  page.setDefaultTimeout(30000);
+  await page.route("**/*", (route) => (route.request().url().startsWith(origin + "/") ? route.continue() : route.abort()));
+  const problems = [];
+  page.on("pageerror", (error) => problems.push(error.message));
+  page.on("console", (line) => { if (/Content Security Policy|Refused to apply/i.test(line.text())) problems.push(line.text()); });
+  await page.route("**/pages/1/image", (route) => route.fulfill({ status: 404 }));
+  await page.route("**/pages/2/image", (route) => route.fulfill({ contentType: "image/svg+xml",
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="900"><text y="80">3. This Act commences on 1 July.</text></svg>' }));
+  expect((await page.request.post(origin + "/auth/dev", { data: { email: "reviewer@example.org" } })).status()).toBe(200);
+  await page.goto(origin + "/#/doc/" + ACT);
+  await page.getByRole("textbox", { name: "Agent label" }).fill("structure-screen");
+  await page.getByRole("button", { name: "Claim this work", exact: true }).click();
+  await page.getByRole("link", { name: "Open the structure review screen" }).click();
+
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  // WORKBENCH_INPUT=keyboard presses every button with Enter instead of clicking it.
+  const keyboard = process.env.WORKBENCH_INPUT === "keyboard";
+  const act = async (target) => {
+    if (!keyboard) return target.click();
+    await target.focus();
+    await page.keyboard.press("Enter");
+  };
+  const title = page.locator(".sr-issue-title");
+  const outcome = page.locator(".sr-outcome");
+  const meta = page.locator(".sr-meta");
+  const tree = page.getByRole("tree", { name: "Structure" });
+  const words = page.getByRole("group", { name: /Reviewed words/ });
+
+  // Three panels, one issue at a time, in reading order.
+  for (const name of ["Original page", "Reviewed words", "Structure"]) await expect(page.getByRole("region", { name, exact: true })).toBeVisible();
+  await expect(meta).toContainText("Issue 1 of 3");
+  await expect(title).toContainText("inside quotation marks in section 2");
+  // Starting a provision inside quoted words is not offered; the likeliest answer is the prominent one.
+  await expect(page.locator('[data-choice="start_here"]')).toHaveCount(0);
+  await expect(page.locator(".sr-choices .primary")).toHaveText("Keep inside Section 2");
+  // The issue's words are marked in the reviewed words, and its provision in the structure.
+  await expect(words.locator("mark")).toHaveText(/3\. A permit lasts one year\./);
+  await expect(tree.getByRole("treeitem", { selected: true })).toContainText("Section 2");
+  await expect(page.getByText("Find line 2 of unit 1 on page 2. No position on the page image is recorded for this line.")).toBeVisible();
+
+  // E5.1: the words are the same bytes before and after a boundary correction.
+  // Read as the page reads it: the request carries the claim.
+  const read = () => page.evaluate((path) => api(path).then((answer) => answer.data), structurePath);
+  const before = await read();
+  const text = before.current.text, hash = before.current.text_sha256;
+  const issue = before.issues.find((i) => i.kind === "number_inside_provision");
+  const unit = before.units.find((u) => u.start <= issue.start_byte && issue.start_byte < u.end);
+  // Byte 101 of the unit, which is 134 bytes with the line break that closes it.
+  expect([issue.start_byte - unit.start, unit.end - unit.start + 1]).toEqual([101, 134]);
+
+  await act(button("Next issue"));
+  await act(button("Next issue"));
+  await expect(title).toContainText("The printed number “3.” on page 2 is inside section 2");
+  await expect(title).toBeFocused();
+  await act(button("Start section here"));
+  await expect(outcome).toContainText("Section 3 added");
+  await expect(outcome).toContainText("Section 2 ends earlier");
+  await expect(outcome).toContainText("0 words changed");
+  await expect(title).toContainText("Answered by the correction in hand");
+  await expect(meta).toContainText("2 issues left");
+  await expect(tree.getByRole("treeitem", { name: /Section 3/ })).toContainText("new");
+  await expect(tree.getByRole("treeitem", { selected: true })).toContainText("Section 3");
+  await expect(words.locator(".sr-start.is-new")).toHaveText("Section 3");
+  await page.getByText("Everything this changes").click();
+  await expect(page.getByText("⟦section starts⟧")).toBeVisible();
+
+  // A slow answer: the screen says it is checking, and shows nothing stale meanwhile.
+  await act(button("Undo"));
+  await expect(outcome).toContainText("Nothing is changed yet");
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  await page.route("**/structure/preview", async (route) => { await held; await route.fallback(); }, { times: 1 });
+  await act(button("Redo"));
+  await expect(outcome).toHaveText("Checking what this changes…");
+  await expect(tree.getByRole("treeitem", { name: /Section 3/ })).toHaveCount(0);
+  release();
+  await expect(outcome).toContainText("Section 3 added");
+  // A preview of a text that has moved on: said plainly, the correction kept.
+  await act(button("Undo"));
+  await page.route("**/structure/preview", (route) => route.fulfill({ status: 409, contentType: "application/json",
+    body: JSON.stringify({ message: "Source, approval or revision changed. Reload the comparison." }) }), { times: 1 });
+  await act(button("Redo"));
+  await expect(outcome).toContainText("Your correction is kept. Reload this screen");
+  await expect(button("Undo")).toBeEnabled();
+  await act(button("Undo"));
+  await act(button("Redo"));
+  await expect(outcome).toContainText("Section 3 added");
+
+  // Undo brings the issue back; redo answers it again. Focus stays on the pair.
+  await act(button("Undo"));
+  await expect(title).toContainText("The printed number “3.”");
+  await expect(outcome).toContainText("Nothing is changed yet");
+  await expect(button("Redo")).toBeFocused();
+  await act(button("Redo"));
+  await expect(outcome).toContainText("Section 3 added");
+
+  // An unsaved correction survives a reload of the tab, and is offered back.
+  await page.reload();
+  await page.getByRole("button", { name: "Bring it back" }).click();
+  await expect(outcome).toContainText("Section 3 added");
+
+  // A reason is required, said beside the field, with focus put there.
+  await act(button("Save correction"));
+  await expect(page.locator("#sr-reason-error")).toContainText("Write why this correction is right");
+  await expect(page.locator("#sr-reason")).toBeFocused();
+  await page.locator("#sr-reason").fill("The page prints 3 as a section of the Act.");
+
+  // A save whose reply is lost is not sent blind a second time: the same save is sent again and recognised.
+  let lost = 0;
+  await page.route("**/structure", async (route) => {
+    if (route.request().method() !== "POST" || lost++) return route.fallback();
+    await route.fetch();          // it arrives …
+    await route.abort();          // … and the reply is lost
+  });
+  await act(button("Save correction"));
+  await expect(page.getByText("The save is not confirmed.")).toBeVisible();
+  await act(button("Save correction"));
+  await expect(page.getByText(/Already saved as revision 1\./)).toBeVisible();
+  await expect(meta).toContainText("Structure revision 1");
+  await expect(title).toBeFocused();
+  await expect(meta).toContainText("Issue 1 of 2");
+  const after = await read();
+  expect(after.current.text).toBe(text);
+  expect(after.current.text_sha256).toBe(hash);
+  expect(after.current.nodes.some((n) => n.kind === "section" && n.start_byte === issue.start_byte)).toBe(true);
+
+  // Why a marker stays: a reason, recorded at once, and the issue leaves the list.
+  await act(button("Keep inside Section 2"));
+  await act(button("Record the reason"));
+  await expect(page.locator("#sr-task-error")).toHaveText("Write the reason first.");
+  await page.locator("#sr-task-reason").fill("Quoted text of the amendment, inside quotation marks.");
+  await act(button("Record the reason"));
+  await expect(title).toContainText("Settled:");
+  await expect(meta).toContainText("1 issue left");
+  await expect(title).toBeFocused();
+  await act(button("Next issue"));
+  await expect(title).toContainText("“5.” on page 2 is inside quotation marks");
+  await act(button("Needs another review"));
+  await page.locator("#sr-task-reason").fill("Check 5 against the principal Act.");
+  await act(button("Refer it"));
+  await expect(page.getByText(/Waiting for a second reviewer/)).toBeVisible();
+  // The one who referred it cannot close it.
+  await expect(page.locator('[data-choice="close_referral"]')).toHaveCount(0);
+
+  // A step the rules refuse is taken back at once, with the reason.
+  await words.getByText("“3. A permit lasts one year.").click();
+  await page.getByText("More corrections", { exact: true }).click();
+  await act(button("Start it here"));
+  await expect(outcome).toContainText(/That correction cannot be made\. \S+/);
+  await expect(button("Undo")).toBeDisabled();
+  await expect(page.getByText("This text has no contents entry.")).toBeVisible();
+
+  // Keyboard: the tree moves the selection, and the words and the page follow.
+  await tree.getByRole("treeitem", { name: /Section 1/ }).click();
+  await expect(page.getByText("Page 1 of 2")).toBeVisible();
+  await expect(page.getByText(/The original page is not available here/)).toBeVisible();
+  await page.keyboard.press("ArrowDown");
+  await expect(tree.getByRole("treeitem", { selected: true })).toContainText("Section 2");
+  await expect(words.locator(".sr-line.is-selected").first()).toContainText("2. Substitute the following sections.");
+  await expect(page.getByText("Page 2 of 2")).toBeVisible();
+  await page.keyboard.press("End");
+  await expect(tree.getByRole("treeitem", { selected: true })).toContainText("Section 3");
+  await words.focus();
+  await page.keyboard.press("Control+Home");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await expect(words.locator(".sr-line.is-active")).toContainText("1. Accounts prepared");
+  await page.keyboard.press("Enter");
+  await expect(tree.getByRole("treeitem", { selected: true })).toContainText("Section 1");
+  await page.keyboard.press("]");
+  await expect(title).toBeFocused();
+
+  // The place is in the address: a reload comes back to it.
+  await tree.getByRole("treeitem", { name: /Section 3/ }).click();
+  expect(page.url()).toContain("at=sec_3");
+
+  // Narrow: one panel at a time, the selection kept; nothing runs off the side.
+  await page.setViewportSize({ width: 390, height: 820 });
+  await expect(page.getByRole("region", { name: "Original page", exact: true })).toBeHidden();
+  await expect(page.getByRole("region", { name: "Reviewed words", exact: true })).toBeVisible();
+  await page.getByRole("group", { name: "Panel shown" }).getByRole("button", { name: "Structure" }).click();
+  await expect(tree.getByRole("treeitem", { selected: true })).toContainText("Section 3");
+  await expect(page.getByRole("region", { name: "Reviewed words", exact: true })).toBeHidden();
+  expect(await page.evaluate(() => document.querySelector(".sr").scrollWidth - document.querySelector(".sr").clientWidth)).toBe(0);
+  // 200% zoom of a 1440px window is 720px of room: still nothing off the side.
+  await page.setViewportSize({ width: 720, height: 450 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+  await page.setViewportSize({ width: 390, height: 820 });
+  await page.reload();
+  await expect(tree.getByRole("treeitem", { selected: true })).toContainText("Section 3");
+  await expect(page.getByRole("group", { name: "Panel shown" }).getByRole("button", { name: "Structure" })).toHaveAttribute("aria-pressed", "true");
+
+  // A second reviewer closes the referral.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(origin + "/#/doc/" + ACT);
+  await act(button("Release"));
+  await page.getByLabel("Release outcome").selectOption("abandoned");
+  await act(button("Confirm release"));
+  await expect(page.getByText("Released (abandoned)")).toBeVisible();
+  // Leave only once the page has drawn itself again: a request cut off by leaving is the test's error.
+  await expect(button("Claim this work")).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  await page.goto("about:blank");
+  expect((await page.request.post(origin + "/auth/dev", { data: { email: "approver@example.org" } })).status()).toBe(200);
+  await page.goto(origin + "/#/doc/" + ACT);
+  await expect(button("Claim this work")).toBeVisible();
+  const label = page.getByRole("textbox", { name: "Agent label" });   // not asked again once the tab has one
+  if (await label.count()) await label.fill("structure-second");
+  await act(button("Claim this work"));
+  await page.getByRole("link", { name: "Open the structure review screen" }).click();
+  await expect(title).toContainText("“5.” on page 2");
+  await act(button("Close the referral after checking"));
+  await page.locator("#sr-task-reason").fill("Checked against the principal Act: quoted words.");
+  await act(button("Close the referral"));
+  await expect(title).toContainText("“5.” on page 2 is inside quotation marks");
+  await expect(page.locator('[data-choice="keep_inside"]')).toBeVisible();
+
+  expect(problems).toEqual([]);
+  console.log("ok: structure review screen (" + engine + (keyboard ? ", keyboard" : "") + ")");
+} finally {
+  await browser.close();
+}

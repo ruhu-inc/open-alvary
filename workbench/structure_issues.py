@@ -9,8 +9,19 @@ audit say the same thing.
 
 from hashlib import sha256
 
-# A printed marker in one of these places has been looked at by the rules or by a reviewer.
-SETTLED = {"at boundary", "quotation", "contents", "table", "notice", "opinion", "contents_entry"}
+# A printed marker in one of these places has been looked at by the rules or by a reviewer. A
+# provision's own number printed under its heading ("label after opening material") is where it
+# belongs: nearly every section of an Act with headings is printed so.
+SETTLED = {
+    "at boundary",
+    "label after opening material",
+    "quotation",
+    "contents",
+    "table",
+    "notice",
+    "opinion",
+    "contents_entry",
+}
 IDENTITY = ("page", "unit", "role", "detail", "line", "offset", "label")
 # Warnings and errors about where provisions start and what the contents open. Wording, tables and
 # page joins are corrected in the page editor, not here.
@@ -62,11 +73,8 @@ def _marker(index, marker, nodes, followups):
             f"“{label}” on page {page} is inside quotation marks in {where}. "
             "It may be quoted words, not a provision of this text."
         )
-        choices = ("keep_inside", "mark_quotation", "start_here", "refer")
-    elif status == "label after opening material":
-        kind = "number_after_opening"
-        words = f"The number “{label}” on page {page} is printed after the opening words of {where}."
-        choices = ("keep_inside", "start_here", "refer")
+        # No provision of this text starts inside quoted words: the server refuses one there.
+        choices = ("keep_inside", "mark_quotation", "refer")
     elif status == "check on page":
         kind = "marker_without_place"
         words = (
@@ -80,16 +88,26 @@ def _marker(index, marker, nodes, followups):
             f"The printed number “{label}” on page {page} is inside {where}, not at the start of a provision."
         )
         choices = ("start_here", "keep_inside", "refer")
-    if marker["byte"] is None:
-        choices = tuple(c for c in choices if c not in ("start_here", "mark_quotation"))
-    state = "open"
+    # A provision that starts exactly at the marker: the thing to mark as quoted words, if it is.
+    starts = owner is not None and marker["byte"] is not None and owner.start == marker["byte"]
+    if starts and kind == "possible_quotation":
+        words = (
+            f"“{label}” on page {page} starts {where} inside quotation marks. "
+            "It may be quoted words, not a provision of this text."
+        )
+        choices = ("mark_quotation", "keep_inside", "refer")
+    else:
+        choices = tuple(c for c in choices if c != "mark_quotation")
+    if marker["byte"] is None or starts:
+        choices = tuple(c for c in choices if c != "start_here")
+    state, task, referred_by = "open", None, None
     for item in followups:
         if not item.get("marker") or item.get("source_stale") or not same_marker(item["marker"], marker):
             continue
         if item["kind"] == "keep_marker":
             return None  # a reviewer recorded why it stays; it returns if the words or its owner change
         if item["kind"] == "check_marker" and item["open"]:
-            state = "referred"
+            state, task, referred_by = "referred", item.get("revision"), item.get("author")
     end = None if marker["byte"] is None else marker["byte"] + len(marker["snippet"].encode())
     return {
         "id": _id("marker", *(marker.get(k) for k in IDENTITY)),
@@ -103,8 +121,12 @@ def _marker(index, marker, nodes, followups):
         "owner": marker["owner"],
         "marker": index,
         "label": label,
+        "node": marker["owner"] if starts else None,
+        "task": task,
+        "referred_by": referred_by,
         "blocks_approval": state == "referred",  # an open referral stops a new approval
-        "choices": list(choices) if state == "open" else [],
+        # A referral is closed by a second reviewer, never by the one who made it.
+        "choices": list(choices) if state == "open" else ["close_referral"],
     }
 
 

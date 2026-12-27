@@ -770,7 +770,10 @@ def register(app, store, state, act_or_404, still_approved):
                 raise HTTPException(409, "Source, approval or revision changed. Reload the comparison.")
             operations = body.get("operations")
             reason = body.get("reason")
-            if not isinstance(reason, str) or not reason.strip() or len(reason) > 1000:
+            # A reviewer sees what a correction would do before writing why. Nothing is saved without
+            # a reason: the save is bound to the reason previewed, and a blank one is refused here.
+            looking = action == "preview" and not followup and reason == ""
+            if not looking and (not isinstance(reason, str) or not reason.strip() or len(reason) > 1000):
                 raise HTTPException(422, "Give a reason of at most 1,000 characters.")
             if followup:
                 return structure_followups.run(
@@ -824,6 +827,7 @@ def register(app, store, state, act_or_404, still_approved):
                 return {
                     "command": command,
                     "comparison": outcome,
+                    "saveable": not looking,
                     "proposed": publication.canonical(result),
                     "structural_denials": len(holds),
                     "denial_enabled": active,

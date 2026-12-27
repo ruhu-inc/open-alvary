@@ -21,5 +21,5 @@ def test_every_script_is_loaded_and_no_two_share_a_top_level_name():
 
 
 def test_the_scripts_written_for_a_strict_policy_set_no_style_attribute():
-    for name in ("structure.js", "dated.js", "series.js"):
+    for name in ("structure.js", "structure-review.js", "dated.js", "series.js"):
         assert not re.search(r"\bstyle\s*:\s*[\"'`]", (STATIC / name).read_text()), name

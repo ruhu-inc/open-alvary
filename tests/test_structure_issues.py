@@ -41,7 +41,10 @@ def test_each_kind_has_a_plain_sentence_and_only_the_choices_that_answer_it():
             words = text.serialized.text.encode()[issue["start_byte"] : issue["end_byte"]].decode()
             assert words.startswith(issue["label"])
     quoted = next(i for i in issues if i["kind"] == "possible_quotation")
-    assert "quotation marks" in quoted["sentence"] and quoted["choices"][0] == "keep_inside"
+    assert "quotation marks" in quoted["sentence"] and "refer" in quoted["choices"]
+    # Marking as quoted words is offered only for a provision that starts at the marker.
+    assert ("mark_quotation" in quoted["choices"]) == (quoted["node"] is not None)
+    assert "start_here" not in quoted["choices"] or quoted["node"] is None
     table = next(i for i in issues if i["kind"] == "marker_without_place")
     assert table["choices"] == ["keep_inside", "refer"] and "original page" in table["sentence"]
 
@@ -70,7 +73,8 @@ def test_a_referred_marker_stays_listed_as_waiting_with_nothing_to_choose():
     first = issues[0]
     task = {"kind": "check_marker", "marker": markers[first["marker"]], "open": True, "source_stale": False}
     waiting = next(i for i in issues_of(FINAL, [task])[0] if i["id"] == first["id"])
-    assert waiting["state"] == "referred" and waiting["choices"] == [] and waiting["blocks_approval"]
+    assert waiting["state"] == "referred" and waiting["choices"] == ["close_referral"]
+    assert waiting["blocks_approval"] and waiting["task"] is None
     closed = next(i for i in issues_of(FINAL, [task | {"open": False}])[0] if i["id"] == first["id"])
     assert closed["state"] == "open"
 
@@ -86,6 +90,9 @@ def test_a_provision_is_named_as_a_reviewer_says_it():
 def test_the_routes_list_issues_and_a_correction_or_a_reason_takes_one_off(world, monkeypatch):
     editor, _ = ready(world, monkeypatch)
     before = editor.get(PATH).json()
+    # A section's own number under its heading is where it belongs: a marker, never an issue.
+    own = [i for i, m in enumerate(before["markers"]) if m["status"] == "label after opening material"]
+    assert own and not {i["marker"] for i in before["issues"]} & set(own)
     issue = next(i for i in before["issues"] if i["kind"] == "number_inside_provision")
     assert "inside section 2" in issue["sentence"] and issue["choices"][0] == "start_here"
     answer = editor.post(
@@ -97,7 +104,32 @@ def test_the_routes_list_issues_and_a_correction_or_a_reason_takes_one_off(world
         },
     )
     assert answer.is_success, answer.text
+    assert answer.json()["saveable"]
     assert issue["id"] not in {i["id"] for i in answer.json()["issues"]}
+    # A look without a reason shows the same consequences and cannot be saved.
+    look = editor.post(
+        PATH + "/preview",
+        json={"base": before["base"], "reason": "", "operations": [{"start_section": issue["start_byte"]}]},
+    )
+    assert look.is_success and not look.json()["saveable"]
+    assert look.json()["changed_parts"] == answer.json()["changed_parts"]
+    refused = editor.post(
+        PATH,
+        json={
+            "base": before["base"],
+            "reason": "",
+            "operations": [{"start_section": issue["start_byte"]}],
+            "command": look.json()["command"],
+            "comparison": look.json()["comparison"],
+        },
+    )
+    assert refused.status_code == 422 and "reason" in refused.text.lower()
+    assert (
+        editor.post(
+            PATH + "/preview", json={"base": before["base"], "reason": " ", "operations": []}
+        ).status_code
+        == 422
+    )
     # Nothing was saved: the issue is still there.
     assert issue["id"] in {i["id"] for i in editor.get(PATH).json()["issues"]}
     keep = preview(editor, {"kind": "keep_marker", "index": issue["marker"]}, "Quoted in the amendment.")

@@ -333,6 +333,14 @@ async function api(path, { method = "GET", body } = {}) {
   return sendWorkbenchRequest(path, method, JSON.stringify(body));
 }
 
+// A request cut off because the page itself is going away (a reload, another address) has nothing to
+// report and nobody to tell: it is left unanswered rather than raised as "could not be reached".
+let leavingPage = false;
+if (typeof window !== "undefined" && window.addEventListener) {
+  window.addEventListener("pagehide", () => { leavingPage = true; });
+  window.addEventListener("pageshow", () => { leavingPage = false; });   // back from the browser's page cache
+}
+
 async function sendWorkbenchRequest(path, method, payload) {
   const options = { method, credentials: "same-origin", headers: { ...BACKGROUND } };
   if (payload !== undefined) {
@@ -346,6 +354,7 @@ async function sendWorkbenchRequest(path, method, payload) {
   try {
     response = await fetch(path, options);
   } catch {
+    if (leavingPage) return new Promise(() => {});
     // Unreachable, or a proxy redirect the CSP blocked. The request may have arrived, so it is not sent
     // again by itself: the person tries again once the notice has gone.
     offerRenewal(false);
@@ -353,6 +362,7 @@ async function sendWorkbenchRequest(path, method, payload) {
   }
   let data = null;
   try { data = await response.json(); } catch { data = null; }
+  if (leavingPage && data === null) return new Promise(() => {});   // the answer was cut off with the page
   if (response.status === 401 && (data === null || typeof data !== "object")) {
     // The proxy's session ended and the request never reached the workbench: send it again once renewed.
     await proxyRenewed();
@@ -5375,6 +5385,7 @@ async function route() {
     if (parts[0] === "series") return await seriesView(parts.slice(1));
     if (parts[0] === "doc" && parts[2] === "findings") return await findingsView(parts[1]);
     if (parts[0] === "doc" && parts[2] === "dated") return await datedView(parts[1]);
+    if (parts[0] === "doc" && parts[2] === "structure") return await structureView(parts[1]);
     if (parts[0] === "doc" && parts[2] === "propositions") return await propositionsView(parts[1]);
     if (parts[0] === "claim") return await claimView();
     if (parts[0] === "queue") return await queueView();
