@@ -11,14 +11,12 @@ from uuid import uuid4
 import pytest
 import uvicorn
 from postgres_support import database, validated_test_url
-from test_citations import CITED, CITING, case_law
+from test_citations import CITED, CITING
 from test_postgres import migrate
-from test_postgres_citations import publish, to_act, to_judgment
-from test_postgres_s4_m9c_scoped import ELSEWHERE, FOUR, P, Q, proposition, put
+from test_postgres_s4_m9c_scoped import FOUR, put, stage_cases
 
 from api.service import create_service
 from api.store import Store
-from operations import precedent
 
 if __name__ == "__main__":
     with (
@@ -35,17 +33,7 @@ if __name__ == "__main__":
             patch.delenv(name, raising=False)
         migrate(engine)
         store = Store(engine)
-        case_law(store)
-        publish(store, to_act(), to_judgment())
-        file = {
-            "propositions": [
-                proposition(P, "the first issue"),
-                proposition(Q, "the second issue", locator="para_3"),
-                proposition(ELSEWHERE, "whether the earlier decision stands", decision=CITING, locator="para_3",
-                            quote="That decision is overruled."),
-            ]
-        }  # fmt: skip
-        precedent.stage(engine, precedent.PrecedentFile.model_validate(file))
+        stage_cases(store)
         put(store, *FOUR)
         print(f"Judgments: /sources/{CITED} and /sources/{CITING}", flush=True)
         uvicorn.run(

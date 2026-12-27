@@ -415,11 +415,13 @@ export function SourceRow({
   source: s,
   number,
   query,
+  language,
 }: {
   source: Source;
   number: number;
   compact?: boolean;
   query?: string; // words to mark in the title
+  language?: string | null;
 }) {
   const summary =
     s.summary && s.summary !== s.title && s.summary !== s.citation
@@ -431,7 +433,7 @@ export function SourceRow({
       <span className="source-year">{s.year ?? ""}</span>
       <span className="source-info">
         <h3>
-          <Link to={"/sources/" + s.id}>
+          <Link to={"/sources/" + s.id + (language && s.has_full_text ? "?lang=" + encodeURIComponent(language) : "")}>
             <Highlight text={s.title} query={query} />
           </Link>
         </h3>
@@ -495,11 +497,13 @@ export function officialHost(url: string): string {
 export function SourceRecord({
   source: s,
   rights,
+  textLanguage,
   alone,
   brief,
 }: {
   source: Source;
   rights?: RightsRecord;
+  textLanguage?: string | null;
   alone?: boolean; // no document view beside it, whose status panel carries a judgment's note
   brief?: boolean; // the record page shows status, text and its rights note in their own sections
 }) {
@@ -525,12 +529,18 @@ export function SourceRecord({
           ) : null}
           <dt>Jurisdiction</dt>
           <dd>{s.jurisdiction_name || jurisdictionName(s.jurisdiction_id)}</dd>
-          <dt>Language</dt>
+          <dt>Record language</dt>
           <dd>
             {s.language_name ||
               (s.language && LANGUAGE_NAMES[s.language]) ||
               s.language}
           </dd>
+          {textLanguage && (
+            <>
+              <dt>Text language</dt>
+              <dd>{LANGUAGE_NAMES[textLanguage] ?? textLanguage}</dd>
+            </>
+          )}
           <dt>Citation</dt>
           <dd>{s.citation}</dd>
           {s.publications?.length ? (

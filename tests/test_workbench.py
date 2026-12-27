@@ -2807,6 +2807,27 @@ def test_option_a_blocks_publication_url_without_publication_name(world):
     assert confirmed.status_code == 422 and "name the publication" in confirmed.json()["message"]
 
 
+def test_approved_document_without_official_link_is_blocked_everywhere(world, monkeypatch):
+    from workbench import publishing
+
+    monkeypatch.setattr(publishing, "decisions", lambda _: {"catalogue": {}, "text": {"types": ["act"]}})
+    approver = signed_in(world, "approver@example.org")
+    save(approver, resolutions={flag_id(): {"decision": "use_check", "reader": "mineru"}})
+    save(approver, page=2, units=[{"kind": "paragraph", "text": "2. Citation."}])
+    confirm_details(approver)
+    assert approve(approver).json() == {"revision": 1}
+    document = approver.get(f"/api/documents/{ACT}").json()
+    assert document["approved"] and document["publication_url_missing"]
+    assert document["publication_problem"] in document["publication"]["words"]
+    assert document["publication"]["state"] == "blocked"
+    assert "next run" not in str(document["publication"])
+    [listed] = approver.get("/api/documents").json()["documents"]
+    assert listed["approval"] == "approved" and listed["publication"] == "blocked"
+    [country] = approver.get("/api/publishing").json()["countries"]
+    [overview] = country["documents"]
+    assert all(overview[key] == value for key, value in document["publication"].items())
+
+
 def test_document_response_flags_mirror_source_and_missing_publication_url(world):
     reviewer = signed_in(world, "reviewer@example.org")
     initial = reviewer.get(f"/api/documents/{ACT}").json()
@@ -2831,6 +2852,7 @@ def test_document_response_flags_mirror_source_and_missing_publication_url(world
     assert saved.status_code == 200
     after = reviewer.get(f"/api/documents/{ACT}").json()
     assert after["publication_url_missing"] is False
+    assert after["publication_problem"] is None
 
 
 def test_moved_margin_note_survives_correction_reload_and_public_preview(world):

@@ -157,14 +157,15 @@ MATCHED = f"""
     WITH matched AS {{held}} (
         SELECT {{columns}} FROM sources s JOIN rights r ON r.source_id = s.id WHERE {{scope}}
     ), readable AS (
-        SELECT DISTINCT source_id COLLATE "C" AS source_id FROM (
-            SELECT v.source_id, v.gate_content_hash, v.gate_verified_at,
+        SELECT source_id COLLATE "C" AS source_id, array_agg(DISTINCT language) AS languages FROM (
+            SELECT v.source_id, v.language, v.gate_content_hash, v.gate_verified_at,
                    r.gate_reviewed_at, r.gate_expires_at, r.gate_approved, r.gate_granted, v.id AS gate_version_id
             FROM {{texts}}
             WHERE v.gate_text AND r.gate_text
             OFFSET 0
         ) candidates
         WHERE {READ_NOW}
+        GROUP BY source_id COLLATE "C"
     )
 """
 EVERY_TEXT = {"held": "NOT MATERIALIZED", "texts": "versions v JOIN rights r ON r.source_id = v.source_id"}
@@ -173,15 +174,16 @@ TEXTS_MATCHED = {
     "texts": "matched m JOIN versions v ON v.source_id = m.id JOIN rights r ON r.source_id = m.id",
 }
 ACCESS = "CASE WHEN readable.source_id IS NULL THEN 'metadata' ELSE 'open' END"
-# Each of the catalogue's filters (api.catalogue.FACETS) but access, as a value of a record, as a filter names it.
+# Keep one row per record, even with multiple editions or several versions in one language.
+LANGUAGES = "COALESCE(readable.languages, ARRAY[s.language])"
+# The remaining filters depend only on the record.
 BROWSE_VALUES = {
     "jurisdiction": "s.jurisdiction_id",
     "type": "s.browse_type",
-    "language": "s.language",
     "status": "s.browse_status",
     "year": "s.browse_year::text",
 }
-BROWSE_FACETS = (*BROWSE_VALUES, "access")
+BROWSE_FACETS = (*BROWSE_VALUES, "language", "access")
 # What GROUPING says of each filter's row: a bit for each value not grouped by, the first filter's the highest.
 BROWSE_SETS = {
     (1 << len(BROWSE_FACETS)) - 1 - (1 << (len(BROWSE_FACETS) - 1 - n)): name
@@ -512,11 +514,17 @@ class LegacyRepository:
         pass over the records' columns, whatever the filters."""
         scope, params = self._browse_scope(query, by_text)
         params |= {f"f_{name}": value for name, value in filters.items()} | {"now": now}
-        columns = ", ".join(("s.id", *(f"{value} AS {name}" for name, value in BROWSE_VALUES.items())))
+        columns = ", ".join(
+            ("s.id", "s.language", *(f"{value} AS {name}" for name, value in BROWSE_VALUES.items()))
+        )
         names = ", ".join(BROWSE_FACETS)
 
         def counted(skip=None):
-            tests = [f"{name} = :f_{name}" for name in filters if name != skip]
+            tests = [
+                ":f_language = ANY(language)" if name == "language" else f"{name} = :f_{name}"
+                for name in filters
+                if name != skip
+            ]
             return f"count(*) FILTER (WHERE {' AND '.join(tests)})" if tests else "count(*)"
 
         rows = self.connection.execute(
@@ -526,8 +534,8 @@ class LegacyRepository:
                 SELECT GROUPING({names}) AS grouped, {names}, {counted()} AS counted
                     {"".join(f", {counted(name)} AS {name}_counted" for name in filters)}
                 FROM (
-                    SELECT {", ".join(BROWSE_VALUES)}, {ACCESS} AS access
-                    FROM matched LEFT JOIN readable ON readable.source_id = matched.id
+                    SELECT {", ".join(BROWSE_VALUES)}, {LANGUAGES} AS language, {ACCESS} AS access
+                    FROM matched s LEFT JOIN readable ON readable.source_id = s.id
                 ) catalogue
                 GROUP BY GROUPING SETS ({", ".join(f"({name})" for name in BROWSE_FACETS)}, ())
                 """
@@ -542,7 +550,9 @@ class LegacyRepository:
                 continue
             count = row[f"{name}_counted" if name in filters else "counted"]
             if row[name] and count:
-                counts[name][row[name]] = count
+                # A language can occur in more than one group of available editions.
+                for value in row[name] if name == "language" else (row[name],):
+                    counts[name][value] = counts[name].get(value, 0) + count
         return total, counts
 
     def browse_page(self, query, by_text, filters, sort, *, limit, offset, now) -> list[str]:
@@ -556,17 +566,22 @@ class LegacyRepository:
         searching = sort == "relevance" and query is not None
         order = f"{RANK} DESC, {ORDERS[sort]}" if searching else ORDERS[sort]
         page = f"ORDER BY {order} LIMIT :limit OFFSET :offset"
-        if "access" not in filters:
+        if "access" not in filters and "language" not in filters:
             statement = f"SELECT s.id FROM sources s JOIN rights r ON r.source_id = s.id WHERE {scope} {page}"
         else:
-            columns = "s.id, s.browse_title, s.browse_year" + (
+            columns = "s.id, s.language, s.browse_title, s.browse_year" + (
                 ", s.words_title, s.words_citation" if searching else ""
             )
             params["now"] = now
+            conditions = []
+            if "access" in filters:
+                conditions.append(f"{ACCESS} = :f_access")
+            if "language" in filters:
+                conditions.append(f":f_language = ANY({LANGUAGES})")
             statement = f"""
                 {MATCHED.format(columns=columns, scope=scope, **(TEXTS_MATCHED if query or tests else EVERY_TEXT))}
                 SELECT s.id FROM matched s LEFT JOIN readable ON readable.source_id = s.id
-                WHERE {ACCESS} = :f_access {page}
+                WHERE {" AND ".join(conditions)} {page}
             """
         return list(self.connection.scalars(text(statement), params))
 

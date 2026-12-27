@@ -676,6 +676,7 @@ function SourceList({
             number={first + i + 1}
             compact={compact}
             query={q}
+            language={params.get("language")}
           />
         ))}
       </div>
@@ -747,14 +748,19 @@ function SourceList({
         aria-label="Filter the catalogue"
       >
         {FILTERS.map(([name, label]) => {
-          const facet = data.facets[name] ?? [];
-          // Years read newest first; every other filter keeps the server's order (largest first).
-          const values = name === "year" ? [...facet].sort((a, b) => b.value.localeCompare(a.value)) : facet;
           const value = params.get(name) || "";
+          const values = [...(data.facets[name] ?? [])];
+          // The server omits zero counts. Keep the active filter removable, even on a fresh load.
+          if (value && !values.some((f) => f.value === value)) values.push({ value, count: 0 });
+          // Years read newest first; every other filter keeps the server's order (largest first).
+          if (name === "year") values.sort((a, b) => b.value.localeCompare(a.value));
           if (values.length < 2 && !value) return null;
           return (
             <fieldset key={name} className="filter-group">
               <legend>{label}</legend>
+              {name === "language" && (
+                <small>Languages of available texts, or the record language for details only.</small>
+              )}
               {values.map((f) => (
                 <button
                   key={f.value}
@@ -998,7 +1004,7 @@ function Reader({ id }: { id: string }) {
             <RecordTimeline source={s} history={history.data} />
           </div>
           <aside>
-            <SourceRecord source={s} rights={rights.data?.record} alone brief />
+            <SourceRecord source={s} rights={rights.data?.record} textLanguage={reading?.version.language} alone brief />
           </aside>
         </div>
       </div>

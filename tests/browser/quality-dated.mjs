@@ -61,6 +61,9 @@ for(const engine of [chromium,firefox,webkit]){
       expect(review.version).toBe(answer.text.id);
       expect(review.language).toBe(lang);
       await expect(page.locator(".pub-text")).toContainText(words);
+      const about=page.locator(".info-panel").filter({hasText:"About this record"});
+      await expect(about.locator("dt",{hasText:"Record language"}).locator("+ dd")).toHaveText("English");
+      await expect(about.locator("dt",{hasText:"Text language"}).locator("+ dd")).toHaveText(lang==="fr"?"Français":"English");
       const notice=page.locator(".pub-missed");
       await expect(notice).toContainText(day);
       if(warning)await expect(notice).toContainText(warning);

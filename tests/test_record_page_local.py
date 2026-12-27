@@ -59,6 +59,27 @@ def test_the_invented_law_is_kept_in_three_languages_with_the_structure_rwandan_
     )
 
 
+def test_catalogue_language_finds_each_readable_edition_and_counts_the_record_once(tmp_path):
+    client = _client(tmp_path)
+    url = "/site/v1/sources"
+    catalogue = client.get(url).json()
+    counts = {f["value"]: f["count"] for f in catalogue["facets"]["language"]}
+    assert counts == {"en": catalogue["total"], "fr": 1, "rw": 1}
+    for language in counts:
+        page = client.get(url, params={"language": language, "jurisdiction": "rw"}).json()
+        ids = [item["id"] for item in page["items"]]
+        assert ids.count(record_page_local.LAW_ID) == 1
+        assert page["total"] == (2 if language == "en" else 1)
+        assert page["facets"]["language"] == [
+            {"value": "en", "count": 2, "label": "English"},
+            {"value": "fr", "count": 1, "label": "French"},
+            {"value": "rw", "count": 1, "label": "Kinyarwanda"},
+        ]
+    metadata = client.get(url, params={"access": "metadata"}).json()
+    assert metadata["total"] > 0
+    assert [f["value"] for f in metadata["facets"]["language"]] == ["en"]
+
+
 def test_the_record_page_is_sent_one_text_as_reader_1_and_told_of_the_others(tmp_path):
     client = _client(tmp_path)
     texts, structure = _kept(record_page_local.LAW_ID)

@@ -1018,6 +1018,14 @@ class LegacyCatalogue:
             return self.repository.reading_preferences(reader.choice_key(source_id))
         return None
 
+    def _readable_details(self, source, rights):
+        """Reader and catalogue share one policy check without fetching editions' text."""
+        return [
+            details
+            for details in self.repository.text_details(source.id, rights.approved_content_hashes)
+            if decide(rights, details, now=self.now).full_text
+        ]
+
     def reading(self, source_id, *, version_id=None, language=None) -> dict:
         """One public text of a source as the website's record page reads it (``reader-1``, PRD-04): the
         text ``reader.reader_text`` chooses, chosen from the texts' details so that no other text is read
@@ -1026,11 +1034,7 @@ class LegacyCatalogue:
         # Take the preference stamp before the details pass. A second metadata
         # pass at send time would violate the reader's single-scan guarantee.
         self.preference_stamp = self.reading_preferences(source.id)
-        texts = [
-            details
-            for details in self.repository.text_details(source.id, rights.approved_content_hashes)
-            if decide(rights, details, now=self.now).full_text
-        ]
+        texts = self._readable_details(source, rights)
         chosen, matched, missed = reader.reader_text(
             texts, source.language, version_id, language, preferences=self.preference_stamp
         )
@@ -1403,17 +1407,12 @@ class LegacyCatalogue:
         )
         return SearchPage(total=total, items=self._views(pairs), notices=notices)
 
-    def _open(self, pairs) -> set[str]:
-        """Which of these sources have a text cleared for reuse now."""
-        return {
-            source.id for source, rights in pairs if next(self._approved(source, rights), None) is not None
-        }
-
     def browse(self, *, query=None, filters=None, sort="relevance", limit=20, offset=0):
         """The website's catalogue (MAC-01): an optional search, filters and sorting, with a count per
         filter value. Each count applies every other selected filter, so choosing a value never hides
-        the alternatives. A search matches words as search does; the database ranks each match (every
-        word in the title 3, in the citation 2, otherwise 1). The database counts and sorts from columns
+        the alternatives. Language counts each readable language once per source, falling back to the
+        record language for metadata only. A search matches words as search does. The database ranks
+        each match (every word in the title 3, in the citation 2, otherwise 1) and counts and sorts from columns
         kept beside each record (migration 0046), so only the page's sources are read; nothing is cached,
         and a withdrawn record is gone from the next answer (F01)."""
         filters = {k: v for k, v in (filters or {}).items() if v is not None}
@@ -1454,26 +1453,33 @@ class LegacyCatalogue:
         """browse with every public source's row read and sorted here: SQLite, or a database before migration
         0046. At most BROWSE_BOUND sources."""
         rows = self.repository.browse_rows(query, by_text)
-        # The few sources that may have a cleared text are read in full to tell open from metadata.
-        opened = self._open(self.repository.visible([row.id for row in rows if row.may_have_text]).values())
+        # Consult the reader's policy inputs without loading the texts themselves.
+        pairs = self.repository.visible([row.id for row in rows if row.may_have_text])
+        languages = {
+            source.id: {details.language for details in self._readable_details(source, rights)}
+            for source, rights in pairs.values()
+        }
         candidates = []
         for row in rows:
+            readable = languages.get(row.id)
             values = {
-                "jurisdiction": row.jurisdiction_id,
-                "type": row.type,
-                "language": row.language,
-                "status": row.status,
-                "year": str(row.year) if row.year else None,
-                "access": "open" if row.id in opened else "metadata",
+                "jurisdiction": (row.jurisdiction_id,),
+                "type": (row.type,),
+                "language": readable or (row.language,),
+                "status": (row.status,),
+                "year": (str(row.year),) if row.year else (),
+                "access": ("open" if readable else "metadata",),
             }
             candidates.append((row.rank, row, values))
 
         def selected(values, skip=None):
-            return all(values[k] == v for k, v in filters.items() if k != skip)
+            return all(v in values[k] for k, v in filters.items() if k != skip)
 
         results = [c for c in candidates if selected(c[2])]
         counts = {
-            name: Counter(c[2][name] for c in candidates if selected(c[2], skip=name) and c[2][name])
+            name: Counter(
+                value for _, _, values in candidates if selected(values, skip=name) for value in values[name]
+            )
             for name in FACETS
         }
         by_title = lambda c: c[1].title.casefold()  # noqa: E731

@@ -686,6 +686,7 @@ def create_app(
                 "stale": len(ready["stale_pages"]),
                 "ready": ready["ready"],
                 "approval": approval,
+                "missing_publication": bool(publishing_section.publication_problem(now)),
                 "last": {
                     "at": last_row["at"].isoformat(),
                     "actor": last_row["actor"],
@@ -1037,6 +1038,7 @@ def create_app(
                     if row.get("approval") == "out_of_date"
                     else None,
                     head=(heads.get(row["id"]) or [None])[0],
+                    missing_publication=row.get("missing_publication", False),
                 ),
             }
             for row in shown
@@ -1128,6 +1130,7 @@ def create_app(
             # UI labels it as a mirror rather than an official source.
             "source": source_info,
             "publication_url_missing": not bool((values.get("publication.url") or "").strip()),
+            "publication_problem": publishing_section.publication_problem(now),
             "readiness": blind(now["readiness"]),
             "text_check": warning_looks.summary(now["text"], store, act_id),
             "comparison": signing_context(act_id, now),

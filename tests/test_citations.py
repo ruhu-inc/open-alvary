@@ -37,7 +37,11 @@ CITING_UNITS = [
         "[3] In Bello v. The State [2019] NGSC 4 at [4], this court held that the first issue was resolved "
         "against the appellant. That decision is overruled."
     ),
-    para("[4] The appeal is allowed. See also s. 9 of the Unknown Act 1999."),
+    para(
+        "[4] On the second issue, we distinguish Bello because this case involves no confession. "
+        "The dissent doubts Bello on the first issue but would let it stand. "
+        "We reverse the order for costs only. See also s. 9 of the Unknown Act 1999."
+    ),
 ]
 COURT = "https://example.org/court/"
 

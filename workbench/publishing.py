@@ -73,6 +73,16 @@ def kind_of(now: dict) -> str:
     return publish.document_type(view.get("family"), view.get("kind"))
 
 
+def publication_problem(now: dict) -> str | None:
+    """The publisher needs a named publication with a URL, even for an approved document."""
+    values = (now.get("view") or {}).get("values") or {}
+    if not (values.get("publication.url") or "").strip():
+        return "The Official copy online link is missing. Save and confirm it with a Publication name in Details."
+    if not (values.get("publication.name") or "").strip():
+        return "Add the Publication name for the official link in Details, then save and confirm it."
+    return None
+
+
 def standing(
     act: dict,
     now: dict,
@@ -168,7 +178,18 @@ def standing(
         }
     approved_at = head.get("created_at")
     changed = bool(approved_at and status and _after(approved_at, status["updated_at"]))
-    if public and status.get("publication_evidence") and pending_record(status, head):
+    replacement = public and status.get("publication_evidence") and pending_record(status, head)
+    if (not public or changed or replacement) and (problem := publication_problem(now)):
+        return {
+            "state": "blocked",
+            "words": ("An earlier record is public. " if public else "")
+            + "Approved, but publication is blocked. "
+            + problem,
+            "text": _text_words(act, kind_of(now), status, decided, True)
+            if act.get("text_held") or (public and status["text"] == "public")
+            else "Text publication is blocked with the record.",
+        }
+    if replacement:
         return {
             "state": "blocked" if status.get("reason") and not changed else "next_run",
             "words": "An earlier record is public. This approval has not replaced it. "
@@ -287,7 +308,13 @@ def kept(now: dict, status: dict | None, found: dict | None = None) -> bool:
 
 
 def short(
-    row_approval: str | None, status: dict | None, decided: dict, found: dict | None = None, *, head=None
+    row_approval: str | None,
+    status: dict | None,
+    decided: dict,
+    found: dict | None = None,
+    *,
+    head=None,
+    missing_publication=False,
 ) -> str | None:
     """A document's publication in one word for the list: public, next_run, blocked, public_edited (changed
     after its approval and kept: `found` is its edit(now)), taken_down_next, text_withdrawn. The same words
@@ -299,6 +326,8 @@ def short(
         return "evidence_waits"
     if row_approval == "approved":
         if "refused" in decided["catalogue"] or (status and status["details"] == "blocked"):
+            return "blocked"
+        if missing_publication and (not public or (head and pending_record(status, head))):
             return "blocked"
         if public and head and pending_record(status, head):
             changed = head.get("created_at") and _after(head["created_at"], status["updated_at"])
@@ -440,9 +469,12 @@ def install(app: FastAPI, store, library, state, relying) -> None:
                                 "family": (now.get("view") or {}).get("family"),
                                 "kind": (now.get("view") or {}).get("kind"),
                                 "values": {
-                                    "profile.anonymisation": (
-                                        (now.get("view") or {}).get("values") or {}
-                                    ).get("profile.anonymisation")
+                                    key: ((now.get("view") or {}).get("values") or {}).get(key)
+                                    for key in (
+                                        "profile.anonymisation",
+                                        "publication.url",
+                                        "publication.name",
+                                    )
                                 },
                             },
                         }

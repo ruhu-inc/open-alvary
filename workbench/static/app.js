@@ -2056,10 +2056,10 @@ function approvalPanel(actId, data, current) {
   if (ready.status_pending) blockers.append(el("li", {}, `${ready.status_pending_message || "Legal status: research pending."} `, el("a", { href: `#/doc/${encodeURIComponent(actId)}/changes`, text: "Status and changes" })));
   if(data.structure_tasks)blockers.append(el("li",{text:"Open structure tasks require a second reviewer. The existing publication decision is unchanged."}));
   panel.append(ready.ready && !data.structure_tasks ? el("p", {}, pill("ok", "Ready for approval")) : el("div", {}, el("p", { text: "Before approval:" }), blockers));
-  if (data.publication_url_missing) {
+  if (data.publication_problem) {
     panel.append(el("p", {
       class: "notice warn",
-      text: "No Official copy online link is recorded in Details. Publishing will skip this document until an official link (with a Publication name) is saved and confirmed.",
+      text: "Publishing will skip this document. " + data.publication_problem,
     }));
   }
   if (canApprove) {

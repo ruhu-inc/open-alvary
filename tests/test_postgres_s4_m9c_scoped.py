@@ -1,6 +1,6 @@
 """S4 (M9c, EDT-07): scoped findings on one citation, the only form a treatment is recorded and served in.
 
-For the same citation a majority follows P and distinguishes Q, a dissent rejects P and a later court
+For the same citation a majority overrules P and distinguishes Q, a dissent doubts P and a later court
 reverses only the order. All four are told apart, through the route and in either input order; the
 record's links show the citation and no treatment. P disputed, a proposition withdrawn and a roll back
 each take a conclusion away and never bring one back.
@@ -37,8 +37,8 @@ pytestmark = pytest.mark.postgres
 PEOPLE = {"proposed_by": "Test Reviewer", "approved_by": "Test Advocate",
           "approver_qualification": "Advocate of the High Court of Xland"}  # fmt: skip
 P, Q, ELSEWHERE = (f"prp_00000000-0000-4000-8000-{n:012d}" for n in (1, 2, 3))
-FOLLOWS_P, DISTINGUISHES_Q, DISSENT_ON_P, ORDER, RIVAL = (
-    f"tas_00000000-0000-4000-8000-{n:012d}" for n in range(1, 6)
+FOLLOWS_P, DISTINGUISHES_Q, DISSENT_ON_P, ORDER, RIVAL, OVERRULES_P = (
+    f"tas_00000000-0000-4000-8000-{n:012d}" for n in range(1, 7)
 )
 
 
@@ -56,7 +56,7 @@ def finding(fid, target=P, treatment="follows", **values):
         "id": fid, "revision": 1, "citation": TO_JUDGMENT, "family": "treatment", "opinion": "majority",
         "proposition": target, "proposition_revision": 1, "treatment": treatment, "direction": "positive",
         "issue": "the first issue", "assessed_on": "2026-06-01", "locator": "para_3",
-        "quote": "That decision is overruled.", "reasons": "The paragraph says so in terms.", **PEOPLE, **values,
+        "quote": "the first issue was resolved against the appellant.", "reasons": "The paragraph says so in terms.", **PEOPLE, **values,
     }  # fmt: skip
 
 
@@ -69,10 +69,25 @@ def order(**values):
 CITED_PARAGRAPH_3 = "The confession was voluntary, as the exhibits show."
 UNHELD = "prp_00000000-0000-4000-8000-000000000009"
 FOUR = (
-    finding(FOLLOWS_P),
-    finding(DISTINGUISHES_Q, Q, "distinguishes", direction="neutral", issue="the second issue"),
-    finding(DISSENT_ON_P, treatment="doubts", opinion="dissent", direction="negative"),
-    order(),
+    finding(OVERRULES_P, treatment="overrules", direction="negative", quote="That decision is overruled."),
+    finding(
+        DISTINGUISHES_Q,
+        Q,
+        "distinguishes",
+        direction="neutral",
+        issue="the second issue",
+        locator="para_4",
+        quote="On the second issue, we distinguish Bello because this case involves no confession.",
+    ),
+    finding(
+        DISSENT_ON_P,
+        treatment="doubts",
+        opinion="dissent",
+        direction="negative",
+        locator="para_4",
+        quote="The dissent doubts Bello on the first issue but would let it stand.",
+    ),
+    order(locator="para_4", quote="We reverse the order for costs only."),
 )
 
 
@@ -101,16 +116,20 @@ def links(v1):
 CITATION_ONLY = ([("cited_by", CITING)], [("cites", CITED)])
 
 
-@pytest.fixture
-def cases(store):
-    """Two public judgments, a reviewed citation between them, and reviewed propositions of the cited
-    judgment (and one of another case)."""
+def stage_cases(store):
+    """The same two public judgments, citations and holdings for the tests and the local reader."""
     case_law(store)
     publish(store, to_act(), to_judgment())
     file = {"propositions": [proposition(P, "the first issue"),
                              proposition(Q, "the second issue", locator="para_3", quote=CITED_PARAGRAPH_3),
-                             proposition(ELSEWHERE, "another case", decision=CITING)]}  # fmt: skip
+                             proposition(ELSEWHERE, "whether the earlier decision stands", decision=CITING,
+                                         locator="para_3", quote="That decision is overruled.")]}  # fmt: skip
     precedent.stage(store.engine, precedent.PrecedentFile.model_validate(file))
+
+
+@pytest.fixture
+def cases(store):
+    stage_cases(store)
     return store
 
 
@@ -122,10 +141,10 @@ def test_four_facts_on_one_citation_are_told_apart(cases, v1, reverse):
     assert (item["citation_id"], item["kind"], item["source_id"]) == (TO_JUDGMENT, "cited_by", CITING)
     assert item["title"] == "Adeyemi v. Example Bank"
     by_id = {t["id"]: t for t in item["treatments"]}
-    assert by_id[FOLLOWS_P] == {
-        "id": FOLLOWS_P, "revision": 1, "opinion": "majority", "issue": "the first issue",
+    assert by_id[OVERRULES_P] == {
+        "id": OVERRULES_P, "revision": 1, "opinion": "majority", "issue": "the first issue",
         "citing_locator": "para_3", "cited_locator": "para_4", "forum": None, "forum_jurisdiction": None,
-        "matter": None, "assessed_on": "2026-06-01", "treatment": "follows", "direction": "positive",
+        "matter": None, "assessed_on": "2026-06-01", "treatment": "overrules", "direction": "negative",
     }  # fmt: skip
     assert (by_id[DISTINGUISHES_Q]["cited_locator"], by_id[DISTINGUISHES_Q]["treatment"]) == (
         "para_3",
@@ -148,17 +167,17 @@ def test_four_facts_on_one_citation_are_told_apart(cases, v1, reverse):
     assert links(v1) == CITATION_ONLY and treatment_events(cases) == []  # and none is announced
 
     # P is disputed: its finding keeps its scope and loses its conclusion.
-    put(cases, finding(FOLLOWS_P, revision=2, review_state="contested"))
+    put(cases, FOUR[0] | {"revision": 2, "review_state": "contested"})
     [item] = served(v1)
     [disputed] = item["unresolved"]
     assert (disputed["id"], disputed["state"], disputed["cited_locator"]) == (
-        FOLLOWS_P,
+        OVERRULES_P,
         "contested",
         "para_4",
     )
-    assert "treatment" not in disputed and FOLLOWS_P not in {t["id"] for t in item["treatments"]}
+    assert "treatment" not in disputed and OVERRULES_P not in {t["id"] for t in item["treatments"]}
     # Roll back: every finding withdrawn. Nothing is listed, and nothing else takes its place.
-    put(cases, finding(FOLLOWS_P, revision=3, review_state="withdrawn"),
+    put(cases, FOUR[0] | {"revision": 3, "review_state": "withdrawn"},
         *(f | {"revision": 2, "review_state": "withdrawn"} for f in FOUR[1:]))  # fmt: skip
     assert served(v1) == [] and links(v1) == CITATION_ONLY
 
@@ -371,6 +390,14 @@ def test_the_judgments_page_reads_what_it_decided_and_how_it_is_treated(cases, t
     other = site.get(f"/sources/{CITING}/case-law").json()
     assert [f["kind"] for f in other["findings"]] == ["cites"]
     assert [p["proposition_id"] for p in other["propositions"]] == [ELSEWHERE]
+    holding = other["propositions"][0]
+    assert holding["quote"] == "That decision is overruled."
+    for side in (pair, other["findings"][0]):
+        [majority] = [
+            t for t in side["treatments"] if t["opinion"] == "majority" and t["issue"] == "the first issue"
+        ]
+        assert majority["citing_locator"] == holding["locator"] == "para_3"
+        assert (majority["treatment"], majority["direction"]) == ("overrules", "negative")
     for answer in (cited.text, json.dumps(other)):
         assert not [
             w for w in ("statement", "reasons", "proposed_by", "approved_by", "qualification") if w in answer

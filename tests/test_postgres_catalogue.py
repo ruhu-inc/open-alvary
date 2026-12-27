@@ -97,7 +97,7 @@ def reference(ordered, corpus, now, *, query=None, filters=None, sort="relevance
         values = {
             "jurisdiction": source.jurisdiction_id,
             "type": source.document_type,
-            "language": source.language,
+            "language": {v.language for v in readable} or {source.language},
             "status": source.legal_status,
             "year": str(source.year) if source.year else None,
             "access": "open" if readable else "metadata",
@@ -105,7 +105,9 @@ def reference(ordered, corpus, now, *, query=None, filters=None, sort="relevance
         candidates.append((rank, source, values))
 
     def selected(values, skip=None):
-        return all(values[k] == v for k, v in filters.items() if k != skip)
+        return all(
+            (v in values[k] if k == "language" else values[k] == v) for k, v in filters.items() if k != skip
+        )
 
     results = [c for c in candidates if selected(c[2])]
     facets = {name: {} for name in FACETS}
@@ -113,7 +115,8 @@ def reference(ordered, corpus, now, *, query=None, filters=None, sort="relevance
         for candidate in candidates:
             value = candidate[2][name]
             if value and selected(candidate[2], skip=name):
-                facets[name][value] = facets[name].get(value, 0) + 1
+                for choice in value if name == "language" else [value]:
+                    facets[name][choice] = facets[name].get(choice, 0) + 1
     by_title = lambda c: c[1].title.casefold()  # noqa: E731
     if sort == "relevance":
         results.sort(key=lambda c: (-c[0], by_title(c)))
@@ -227,6 +230,30 @@ def varied(corpus, pg_engine):
         add_varied(corpus, title_at, template)
     save(pg_engine, corpus)
     return corpus
+
+
+def test_browse_counts_readable_languages_once_and_excludes_unapproved_editions(corpus, pg_engine):
+    template = corpus.sources[0]
+    translated, _, versions = add_record(corpus, template, extra_texts=2)
+    for version in versions[1:]:
+        version.language = "fr"
+    _, rights, hidden = add_record(corpus, template, extra_texts=1)
+    hidden[1].language = "fr"
+    rights.approved_versions.remove(hidden[1].id)  # even with an approved hash
+    save(pg_engine, corpus)
+    requests = [
+        {"filters": filters, "query": query}
+        for filters in ({}, {"language": "fr"}, {"language": "en"}, {"language": "fr", "access": "open"})
+        for query in (None, "text record")
+    ]
+    assert_same(pg_engine, corpus, ASKED, requests)
+    with pg_engine.begin() as conn:
+        service = LegacyCatalogue(LegacyRepository(conn))
+        service.now = ASKED
+        page, counts = service.browse(filters={"language": "fr"})
+        assert page.total == counts["language"]["fr"] == 1
+        assert [item.id for item in page.items] == [translated.id]
+        assert counts["access"] == {"open": 1}
 
 
 def test_the_columns_answer_as_the_policy_does_for_each_thing_it_asks(varied, pg_engine):

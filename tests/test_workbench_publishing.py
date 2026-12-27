@@ -83,7 +83,14 @@ def state(approved=True, at=NOW, family="legislation", decision="approved", anon
     return {
         "approved": approved and decision == "approved",
         "head": {"created_at": at, "decision": decision},
-        "view": {"family": family, "values": {"profile.anonymisation": anonymisation}},
+        "view": {
+            "family": family,
+            "values": {
+                "profile.anonymisation": anonymisation,
+                "publication.url": "https://example.org/gazette.pdf",
+                "publication.name": "Official Gazette",
+            },
+        },
     }
 
 
@@ -98,6 +105,41 @@ def row(details="public", text="no_decision", updated=NOW + timedelta(hours=1), 
         "updated_at": updated,
         **more,
     }
+
+
+@pytest.mark.parametrize(
+    ("field", "action"),
+    [("publication.url", "Official copy online"), ("publication.name", "Publication name")],
+)
+def test_approval_without_a_named_official_link_does_not_promise_publication(field, action):
+    now = state()
+    decided = {**DECIDED, "text": {"types": ["act"]}}
+    values = now["view"]["values"]
+    values[field] = " "
+    message = publishing.publication_problem(now)
+    assert action in message and "Details" in message
+    where = publishing.standing({}, now, None, decided)
+    assert (
+        where["state"] == publishing.short("approved", None, decided, missing_publication=True) == "blocked"
+    )
+    assert "Approved" in where["words"] and message in where["words"]
+    assert "blocked" in where["text"] and "next run" not in str(where)
+    # A replacement must not erase the standing of the previously published version.
+    earlier = row(text="public", text_since=NOW, publication_evidence={"record": {"revision": 1}})
+    now["head"]["revision"] = 2
+    replacement = publishing.standing({}, now, earlier, decided)
+    assert (
+        replacement["state"]
+        == publishing.short("approved", earlier, decided, head=now["head"], missing_publication=True)
+        == "blocked"
+    )
+    assert (
+        "earlier record is public" in replacement["words"]
+        and "earlier text stays public" in replacement["text"]
+    )
+    values[field] = state()["view"]["values"][field]
+    assert publishing.publication_problem(now) is None
+    assert publishing.standing({}, now, None, decided)["state"] == "next_run"
 
 
 def test_where_a_document_stands_is_said_in_words():

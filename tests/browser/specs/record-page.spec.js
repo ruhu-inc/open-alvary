@@ -36,6 +36,45 @@ const stated = (page) => page.locator(".pub-reader .pub-language-statement");
 const sideways = (page) =>
   page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 
+for (const input of ["pointer", "keyboard"]) {
+  test.describe(`Catalogue with ${input}`, () => {
+    const activate = (control) => input === "keyboard" ? control.press("Enter") : control.click();
+
+    test("a zero-result country stays selected across reload and can be removed without losing the search", async ({ page }) => {
+      await page.goto("/browse");
+      const rwanda = page.getByRole("button", { name: /^Rwanda\s*2$/ });
+      await activate(rwanda);
+      await expect(rwanda).toHaveAttribute("aria-pressed", "true");
+      const query = page.getByRole("textbox", { name: "Search the catalogue" });
+      await query.fill("Investments and Securities Act");
+      await query.press("Enter");
+      const empty = page.getByRole("button", { name: /^Rwanda\s*0$/ });
+      await expect(empty).toHaveAttribute("aria-pressed", "true");
+      await page.reload();
+      await expect(empty).toHaveAttribute("aria-pressed", "true");
+      await expect(page.locator(".source-row")).toHaveCount(0);
+      await activate(empty);
+      await expect(page.locator(".source-row")).toHaveCount(2);
+      await expect(query).toHaveValue("Investments and Securities Act");
+      expect(new URL(page.url()).searchParams.has("jurisdiction")).toBe(false);
+    });
+
+    test("the language filter opens the matching edition and distinguishes it from the record language", async ({ page }) => {
+      await page.goto("/browse");
+      await activate(page.getByRole("button", { name: /^French\s*1$/ }));
+      await expect(page.locator(".source-row")).toHaveCount(1);
+      await activate(page.getByRole("heading", { name: /governing an invented register/ }).getByRole("link"));
+      await expect(page).toHaveURL(SITE + LAW + "?lang=fr");
+      const info = page.locator(".info-panel").filter({ hasText: "About this record" });
+      await expect(info.locator("dt", { hasText: "Record language" }).locator("+ dd")).toHaveText("Kinyarwanda");
+      const current = info.locator("dt", { hasText: "Text language" }).locator("+ dd");
+      await expect(current).toHaveText("Français");
+      await activate(languages(page).getByRole("link", { name: "English" }));
+      await expect(current).toHaveText("English");
+    });
+  });
+}
+
 /** The record's texts as the data path serves them one at a time, by language: what the page is compared with. */
 async function served(page, source) {
   const first = await (await page.request.get(`/site/v1${source}/text`)).json();
