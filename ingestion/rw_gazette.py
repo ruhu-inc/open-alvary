@@ -111,7 +111,11 @@ from schema.jurisdictions import registry
 # table on a scanned page are matched with the table, not added again to the text beside it (correct_lines: a
 # 1982 convention's contents and index printed twice). Words only one reading has are no longer lost beside a
 # table, nor where the OCR was unsure of part of a run of words it read in another order (correct_lines).
-PIPELINE = "2026-12-18.2"
+# 2026-12-27.1: an instrument's title at the foot of a page in another language, or in none (a Gazette's front page
+# with its contents in three languages), opens the instrument its next page goes on with (title_at_foot): the
+# Kinyarwanda of Law n° 30/2005 (Official Gazette no Special bis of 31.12.2005, pages 1-8), printed whole before the
+# English and the French, reached no document. A year alone on a title's last line is the title's.
+PIPELINE = "2026-12-27.1"
 LANGUAGES = ("rw", "en", "fr")
 
 # Running headers and page numbers: printed on every page, not part of any instrument.
@@ -911,6 +915,74 @@ def split_issue(pages: list[dict], tables: dict[int, list[dict]] | None = None) 
     return out
 
 
+# A title's last words that a year goes on from ("… IMARI YA LETA Y'UMWAKA WA" / "2006").
+YEAR_GOES_ON = re.compile(r"(?i)\b(?:umwaka\s+wa|(?:fiscal\s+|financial\s+)?year|ann[ée]e|exercice)\s*$")
+YEAR_ALONE = re.compile(r"^(?:19|20)\d{2}\s*[.;]?$")
+
+
+def _year_of_title(title: str, line: str) -> bool:
+    return bool(YEAR_ALONE.match(line.strip()) and YEAR_GOES_ON.search(title.strip()))
+
+
+def _title_begins(texts: list[str], language: str) -> bool:
+    """Whether the first of these lines opens an instrument in this language, alone or with the next two."""
+    joined = (" ".join(texts[: n + 1]).translate(_HEADING_APOSTROPHE) for n in range(min(3, len(texts))))
+    return any(OPENING[language].match(text) or CONSTITUTION[language].match(text) for text in joined)
+
+
+def title_at_foot(split: list[dict]) -> list[dict]:
+    """An instrument's title printed at the foot of a page of another language, or of none (a front page with
+    the contents in every language), while its text begins on the next page: the title and what follows it on
+    the page become a column of the instrument's own language. The languages of some issues are printed one after
+    the other, so nothing beside such a title tells its language, and before 2026-12-27 the instrument opened
+    nowhere: its whole text in that language was in no document.
+
+    Only where the next page is one column of that language, goes on with a body or contents and opens no
+    instrument itself, no other page prints that number as a title in that language, and nothing under the title
+    is a contents line or in another language. Anything less sure stays reported (accounting.rwanda_issue)."""
+    out = list(split)
+    for k, page in enumerate(split[:-1]):
+        after = split[k + 1]
+        if [len(p["columns"]) for p in (page, after)] != [1, 1]:
+            continue
+        column, language = page["columns"][0], after["columns"][0]["language"]
+        if language not in LANGUAGES or column["language"] == language or after["page"] != page["page"] + 1:
+            continue
+        lines = column["lines"]
+        texts = [line["text"].strip() for line in lines]
+        at = max((i for i in range(len(lines)) if _title_begins(texts[i:], language)), default=None)
+        if at is None or any(
+            line.get("table") or LEADERS_TO_PAGE.search(text) or line_language(text) not in (None, language)
+            for line, text in zip(lines[at:], texts[at:], strict=True)
+        ):
+            continue
+        following = [line["text"].strip() for line in after["columns"][0]["lines"]]
+        if any(_title_begins(following[i:], language) for i in range(min(5, len(following)))) or not any(
+            PREAMBLE.match(text) or BODY.match(text) or CONTENTS.match(text) for text in following
+        ):
+            continue
+        title = [{**line, "page": page["page"]} for line in lines[at:]]
+        opened = openings(title, language)
+        elsewhere = openings(streams(split)[language], language)
+        if len(opened) != 1 or any(numbers_agree(o["number"], opened[0]["number"]) for o in elsewhere):
+            continue
+        # A year alone on the title's last line was taken for the page's number.
+        foot, last = [], lines[-1]
+        for line in page["furniture"]:
+            under = 0 < line["y0"] - last["y0"] <= 2.5 * (last["y1"] - last["y0"])
+            if under and abs(line["x0"] - last["x0"]) <= 5 and _year_of_title(last["text"], line["text"]):
+                foot.append(line)
+        out[k] = {
+            **page,
+            "columns": [
+                {**column, "lines": lines[:at]},
+                {**column, "language": language, "lines": lines[at:] + foot},
+            ],
+            "furniture": [line for line in page["furniture"] if line not in foot],
+        }
+    return out
+
+
 def flag_lost_pages(nodes: list[dict], pages: list[int], lost: dict[int, int]) -> None:
     """Tells the reviewer of a document which of its pages' words the layout lost (accounting.lost_pages:
     each page, its printed words): a page within the document's `pages`, or following on its last one, is
@@ -1441,6 +1513,10 @@ def openings(lines: list[dict], language: str) -> list[dict]:
         while j < len(lines) and len(" ".join(heading)) < HEADING_MAX:
             text = lines[j]["text"].strip()
             if lines[j].get("page") != lines[j - 1].get("page") and RUNNING_HEAD.search(text):
+                j += 1
+                continue
+            if _year_of_title(heading[-1], text):
+                heading.append(text)
                 j += 1
                 continue
             letters = [c for c in text if c.isalpha()]

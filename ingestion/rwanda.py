@@ -1302,6 +1302,7 @@ def prepare_selection(
                 else page
                 for page in split
             ]
+        split = rw_gazette.title_at_foot(split)
         # A page one of whose columns kept our OCR's words ("docai_part") still shows one_reading.
         read_pages = {page["page"] for page in split if page.get("read_by") == "docai"}
         one_reading = (ocr_pages & scanned) - read_pages
@@ -2335,7 +2336,7 @@ def survey_file(pdf: Path) -> dict:
     words = gazette_layout.text_layer(pdf)
     layouts = [len(gazette_layout.columns(page)) for page in words]
     tables = ruled_tables.document_tables(pdf, words, layouts)
-    split = rw_gazette.split_issue(words, tables)
+    split = rw_gazette.title_at_foot(rw_gazette.split_issue(words, tables))
     scanned = ruled_tables.image_pages(pdf)
     roles = rw_gazette.annex_pages(split)
     found = rw_gazette.instruments(rw_gazette.streams(split, skip=set(roles)))

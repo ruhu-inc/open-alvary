@@ -3371,3 +3371,101 @@ def test_a_page_read_in_another_order_keeps_one_copy_of_its_words():
     sure = [{"text": backwards, "doubtful": set()}, {"text": "Article one", "doubtful": set()}]
     kept = " ".join(line["text"] for line in RG.correct_lines(sure, better)).split()
     assert sorted(kept) == sorted(better.split())
+
+
+# --- an instrument's title at the foot of a page of another language, or of none (title_at_foot) ---------
+
+
+def _sheet(lines: list[str]) -> dict:
+    """A portrait page, its lines from the top but the last two, at its foot."""
+    words = []
+    for at, line in enumerate(lines):
+        x, y = 70.0, 60.0 + 14 * at if at < len(lines) - 2 else 740.0 + 14 * (at - len(lines) + 2)
+        for word in line.split():
+            words.append({"xmin": x, "ymin": y, "xmax": x + 5.0 * len(word), "ymax": y + 10, "text": word})
+            x += 5.0 * len(word) + 4
+    return {"width": 595.0, "height": 842.0, "words": words}
+
+
+SUMMARY = [
+    "Ibirimo/Summary/Sommaire",
+    "N° 30/2005 ryo kuwa 23/12/2005",
+    "Itegeko rigena imari ya Leta y’umwaka wa 2006................",
+    "N° 30/2005 of 23/12/2005",
+    "Law determining the state finances for the 2006 fiscal year.........",
+    "N° 30/2005 du 23/12/2005",
+    "Loi portant fixation des finances de l’Etat pour l’exercice 2006.......",
+]
+TITLE_RW = "ITEGEKO N° 30/2005 RYO KUWA 23/12/2005 RIGENA IMARI YA LETA Y’UMWAKA WA"
+BODY_RW = ["Twebwe, EXAMPLE Name,", "Perezida wa Repubulika;", *[line for line in RW if line]]
+BODY_EN = [
+    "LAW N° 30/2005 OF 23/12/2005 DETERMINING THE STATE FINANCES",
+    "We, EXAMPLE Name,",
+    "President of the Republic;",
+    *[line for line in EN if line],
+]
+BODY_FR = [
+    "LOI N° 30/2005 DU 23/12/2005 PORTANT FIXATION DES FINANCES DE L’ETAT",
+    "Nous, EXAMPLE Name,",
+    "Président de la République ;",
+    *[line for line in FR if line],
+]
+
+
+def _issue(*pages: list[str]) -> list[dict]:
+    """Pages printed in one column each."""
+    return RG.title_at_foot(
+        [RG.split_page(_sheet(lines), n, spans=[(60.0, 535.0)]) for n, lines in enumerate(pages, 1)]
+    )
+
+
+def test_a_title_at_the_foot_of_the_front_page_opens_the_language_printed_first():
+    """Official Gazette no Special bis of 31.12.2005: Law n° 30/2005 printed whole in Kinyarwanda, then in
+    English, then in French. The Kinyarwanda title stands under the contents on page 1, and its text (pages 2
+    to 8) was in no document."""
+    split = _issue([*SUMMARY, TITLE_RW, "2006"], BODY_RW, BODY_EN, BODY_FR)
+    assert [c["language"] for c in split[0]["columns"]] == [None, "rw"]
+    [law_30] = RG.instruments(RG.streams(split))
+    assert {k: v["pages"] for k, v in law_30["versions"].items()} == {
+        "rw": [1, 2],
+        "en": [3, 3],
+        "fr": [4, 4],
+    }
+    assert law_30["versions"]["rw"]["title"] == f"{TITLE_RW} 2006"  # the year is not the page's number
+    assert split[0]["furniture"] == []
+    nodes = RG.structure(RG.streams(split)["rw"], "rw")
+    assert RG.article_numbers(nodes) == ["1", "2"]
+    assert not any("Sommaire" in node.get("text", "") for node in nodes)  # the contents stay outside it
+
+
+def test_a_title_at_the_foot_of_another_languages_last_page_opens_there_too():
+    split = _issue(BODY_EN, [*BODY_FR[3:], TITLE_RW], BODY_RW)
+    assert [c["language"] for c in split[1]["columns"]] == ["fr", "rw"]
+    assert RG.openings(RG.streams(split)["rw"], "rw")[0]["page"] == 2
+
+
+def test_a_page_is_left_as_read_where_its_foot_does_not_surely_open_the_next_page():
+    front = [*SUMMARY, TITLE_RW]
+
+    def unchanged(*pages):
+        return all(len(page["columns"]) == 1 for page in _issue(*pages))
+
+    assert not unchanged(front, BODY_RW)
+    # the next page prints the title itself, so the foot's is a contents entry
+    assert unchanged(front, [TITLE_RW, *BODY_RW])
+    # the title is printed over the text further on
+    assert unchanged(front, BODY_RW, [TITLE_RW, *BODY_RW])
+    # a contents line, with its dots
+    assert unchanged([*SUMMARY, f"{TITLE_RW} 2006.........."], BODY_RW)
+    # another language goes on under it
+    assert unchanged([*front, "Loi portant fixation des finances de l’Etat pour les exercices"], BODY_RW)
+    # the next page is in another language, or begins no text
+    assert unchanged(front, BODY_FR[1:])
+    assert unchanged(front, ["Iri tegeko rigena ikigo kandi mu Rwanda na ku", "ya kandi mu Rwanda"])
+
+
+def test_a_figure_under_a_title_is_its_year_only_where_the_title_asks_for_one():
+    assert RG._year_of_title("RIGENA IMARI YA LETA Y’UMWAKA WA", "2006")
+    assert RG._year_of_title("DETERMINING THE STATE FINANCES FOR THE FISCAL YEAR", "2006")
+    assert not RG._year_of_title("RIGENA IMARI YA LETA Y’UMWAKA WA", "20")  # a page's number
+    assert not RG._year_of_title("GOVERNING EXAMPLES", "2006")
