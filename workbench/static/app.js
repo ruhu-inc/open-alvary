@@ -3554,7 +3554,8 @@ async function lawChangesView(actId) {
         el("h2", { text: "Status and changes" }),
         switcher,
         el("p", { class: "toolbar-line" }, el("a", { href: `#/doc/${id}/details` }, el("button", { text: "Details" })), " ",
-          el("a", { href: `#/doc/${id}` }, el("button", { text: "Document" })))),
+          el("a", { href: `#/doc/${id}` }, el("button", { text: "Document" })), " ",
+          noStatus ? null : el("a", { href: `#/doc/${id}/dated` }, el("button", { text: "Wording by date" })))),
       el("div", { class: "card" },
         el("h3", { text: noStatus ? "Status" : "Is it in force?" }),
         judgment
@@ -5806,6 +5807,7 @@ async function route() {
     if (parts[0] === "doc" && parts[2] === "publications") return await publicationsView(parts[1]);
     if (parts[0] === "series") return await seriesView(parts.slice(1));
     if (parts[0] === "doc" && parts[2] === "findings") return await findingsView(parts[1]);
+    if (parts[0] === "doc" && parts[2] === "dated") return await datedView(parts[1]);
     if (parts[0] === "doc" && parts[2] === "propositions") return await propositionsView(parts[1]);
     if (parts[0] === "claim") return await claimView();
     if (parts[0] === "queue") return await queueView();

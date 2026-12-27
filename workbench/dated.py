@@ -72,9 +72,8 @@ def reach(held: dict, today: date | None = None) -> list[dict]:
     today = today or datetime.now(UTC).date()
     first, last = window(held)
     due = date.fromisoformat(held["review_due"])
-    label = (held.get("selected") or {}).get("label") or (held.get("selected") or {}).get("locator")
     said = {
-        "reviewed": f"The words of {label} in the edition chosen",
+        "reviewed": f"The words of {held['component']}, as the edition chosen prints them",
         "no_consolidation": "No consolidated wording: the changes are shown apart from the earlier words",
         "language_gap": "No wording in this language for these days",
         "incomplete": "Coverage of amendments is incomplete: the words are shown with that warning",
@@ -217,8 +216,9 @@ def held_file(store, work: str | None = None) -> dict:
     return out
 
 
-def install(app: FastAPI, store, library, review) -> None:
-    """A work's dated reviews, mappings and coverage statements, beside its status and changes."""
+def install(app: FastAPI, store, library, review, siblings=None) -> None:
+    """A work's dated reviews, mappings and coverage statements, beside its status and changes.
+    ``siblings`` gives a work's documents: its editions and language versions."""
 
     def document(act_id: str) -> dict:
         try:
@@ -258,6 +258,31 @@ def install(app: FastAPI, store, library, review) -> None:
             )
         return text
 
+    def editions(act: dict, work: str) -> list[dict]:
+        """The work's documents, and whether each can be relied on as it stands, without reading its
+        text: that is read, and checked against the approval, when its provisions are asked for."""
+        documents = {d["id"]: d for d in (siblings(work) if siblings else [])} | {act["id"]: act}
+        statuses = store.publication_statuses()
+        approvals = store.latest_approvals_for(list(documents))
+        out = []
+        for doc_id, doc in sorted(documents.items()):
+            status = statuses.get(doc_id) or {}
+            approved = bool(approvals.get(doc_id)) and approvals[doc_id][0]["decision"] == "approved"
+            why = None if approved else "not approved"
+            if approved and status.get("text") != "public":
+                why = "its text is not public"
+            out.append(
+                {
+                    "document": doc_id,
+                    "title": doc.get("title") or doc_id,
+                    "language": doc.get("language"),
+                    "usable": why is None,
+                    "why": why,
+                    "record_public": status.get("details") == "public",
+                }
+            )
+        return out
+
     def provisions(act: dict, text: publication.Text) -> list[dict]:
         raw = text.serialized.text.encode()
         return [
@@ -271,7 +296,8 @@ def install(app: FastAPI, store, library, review) -> None:
                 "span_hash": hashlib.sha256(raw[n.start : n.end]).hexdigest(),
             }
             for n in text.structure.nodes
-            if n.end > n.start and n.kind != "contents_entry"
+            # A review is of a provision: not of the whole text, and not of a line of its contents page.
+            if n.end > n.start and n.kind not in ("document", "contents_entry")
         ]
 
     def pin_of(stated, what: str) -> dict:
@@ -367,7 +393,14 @@ def install(app: FastAPI, store, library, review) -> None:
         for item in out["coverage"]:
             item["stale"] = item["status"] in ("proposed", "approved") and item["coverage"]["inventory"] != events  # fmt: skip
             item["overdue"] = item["status"] == "approved" and date.fromisoformat(item["coverage"]["review_due"]) < today  # fmt: skip
-        return {"work": work, "document": act_id, **out, "events": events, "names": store.names(people)}
+        return {
+            "work": work,
+            "document": act_id,
+            **out,
+            "events": events,
+            "editions": editions(act, work),
+            "names": store.names(people),
+        }
 
     @app.get("/api/documents/{act_id}/dated/provisions")
     def offered(request: Request, act_id: str):

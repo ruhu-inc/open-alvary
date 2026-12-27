@@ -27,7 +27,7 @@ def edition(world, tmp_path, monkeypatch, doc, first, public=True):
     if doc != ACT:
         second = library.listed(ACT) | {"id": doc, "work": ACT}
         library._index[doc] = second
-        library._documents.append(second)
+        library._documents = [*library._documents, second]  # a new list: the work index is rebuilt
         library._places[doc] = library._places[ACT]
         (tmp_path / f"{doc}.reading.json").write_text(json.dumps(reading()))
         known = library.provenance
@@ -281,3 +281,28 @@ def test_an_agent_account_records_none_and_the_export_is_every_approved_and_with
         out[0]["reviewed_by"] == "Rev" and out[0]["approved_by"] == "App" and out[0]["approver_role"] == ROLE
     )
     assert "proposed_by" not in out[0] and out[0]["selected"]["document"] == LATER
+
+
+def test_the_listing_names_the_works_editions_and_whether_each_can_be_relied_on(world, tmp_path, monkeypatch):
+    reviewer, _ = edition(world, tmp_path, monkeypatch, ACT, "1. Accounts prepared under section 199.")
+    edition(world, tmp_path, monkeypatch, LATER, "1. Accounts prepared under section 200.", public=False)
+    listed = {e["document"]: e for e in reviewer.get(URL).json()["editions"]}
+    assert listed[ACT]["usable"] and listed[ACT]["record_public"] and listed[ACT]["why"] is None
+    assert not listed[LATER]["usable"] and listed[LATER]["why"] == "its text is not public"
+
+
+def test_the_dated_script_shares_no_top_level_name_with_the_scripts_loaded_beside_it():
+    """Classic scripts share one scope: a second `const` of a name stops the whole page from loading."""
+    import re
+    from pathlib import Path
+
+    from workbench import dated
+
+    static = Path(dated.__file__).parent / "static"
+    declared = re.compile(r"^(?:const|let|var|function|async function) ([A-Za-z_$][\w$]*)", re.M)
+    loaded = re.findall(r'<script src="/static/([\w.-]+)"', (static / "index.html").read_text())
+    assert "dated.js" in loaded
+    mine = set(declared.findall((static / "dated.js").read_text()))
+    for other in loaded:
+        if other != "dated.js":
+            assert not mine & set(declared.findall((static / other).read_text())), other

@@ -2969,7 +2969,7 @@ def create_app(
     warning_looks.install(app, store, library, review, siblings=sibling_act_ids, evict=_evict_work)
     citations.install(app, store, library, review)
     findings.install(app, store, library, review)
-    dated.install(app, store, library, review)
+    dated.install(app, store, library, review, siblings=work_documents)
     precedent.install(app, store, library, review)
     privileged.install(app, store, relying)
     access_section.install(app, store, access, relying)
