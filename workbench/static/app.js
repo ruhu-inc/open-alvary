@@ -2746,7 +2746,14 @@ function rowsEditor(columns, rows, onChange, { suggested = {}, pageLink = null, 
 // --- the work queue (CPR-06) ------------------------------------------------------------------------
 
 const TASK_PRIORITY = { high: ["high", "high flags"], full: ["medium", "review"], flags: ["warn", "flags"], proposal: ["role", "proposal"] };
-const TASK_KINDS = [["", "All work"], ["review", "Pages to review"], ["details", "Details only (text held)"], ["flags", "Flags to resolve"], ["events", "Legal events"], ["instructions", "Amendment instructions"], ["citations", "Citations"], ["structure", "Structure and preparation"]];
+const TASK_KINDS = [["", "All work"], ["review", "Pages to review"], ["details", "Details only (text held)"], ["flags", "Flags to resolve"], ["events", "Legal events"], ["instructions", "Amendment instructions"], ["citations", "Citations"], ["propositions", "What judgments decided"], ["findings", "How judgments treat one another"], ["dated", "Wording by date"], ["structure", "Structure and preparation"]];
+
+// Legal reviews (workbench/queue.py LEGAL): in the singular, in the plural, and the page where they are decided.
+const LEGAL_TASK = {
+  propositions: ["entry on what was decided", "entries on what was decided", "propositions"],
+  findings: ["finding", "findings", "findings"],
+  dated: ["entry on wording by date", "entries on wording by date", "dated"],
+};
 
 // One task in words, with a link to where it is done. Pages to review are listed alike whatever the
 // reason (an audit page is one of them: CPR-01).
@@ -2760,6 +2767,11 @@ function taskLine(t) {
     return el("span", {}, el("a", { href: `#/doc/${id}/page/${t.pages[0]}`, text: what }), el("span", { class: "muted", text: ` · pages ${pageRuns(t.pages.slice(0, 60))}${t.pages.length > 60 ? "…" : ""}` }));
   }
   if (t.kind === "events") return el("a", { href: `#/doc/${id}/events`, text: `${t.count} legal event${s} to review` });
+  if (LEGAL_TASK[t.kind]) {
+    const [one, many, view] = LEGAL_TASK[t.kind], what = `${t.count} ${t.count === 1 ? one : many}`;
+    return el("span", {}, el("a", { href: `#/doc/${id}/${view}`, text: t.step === "again" ? `${what} to look at again` : `${what} to approve or reject` }),
+      t.step === "again" ? el("span", { class: "muted", text: ` · ${t.why.join(" ")}` }) : null);
+  }
   if (t.kind === "structure") return el("a",{href:"#/doc/"+id,text:t.count+" structure task"+s+" for a second reviewer"});
   if (t.kind === "citations") return el("a", { href: `#/doc/${id}/citations`, text: `${t.count} citation${s} to confirm or reject` });
   return el("a", { href: `#/doc/${id}/instructions`, text: t.step === "second_review" ? `${t.count} instruction${s} awaiting a second editor` : `${t.count} instruction${s} to review` });
@@ -2969,10 +2981,38 @@ async function queueView() {
       el("div", { class: "doc-tools" }, el("h3", { text: "Work queue" }), kind),
       notice,
       summary,
-      el("table", { class: "list queue" }, el("thead", {}, el("tr", {}, ["Priority", "Task", "Document", "Waiting since"].map((h) => el("th", { text: h })))), rows),
-      pager));
+      el("div", { class: "scroll-x" }, el("table", { class: "list queue" }, el("thead", {}, el("tr", {}, ["Priority", "Task", "Document", "Waiting since"].map((h) => el("th", { text: h })))), rows)),
+      pager),
+    caseLawProgress());
   await load();
 }
+
+// How far the review of case law has come (EDT-07): read only when opened, a line for each country and
+// language, and never a share of a court, since nobody has listed the decisions a court made.
+function caseLawProgress() {
+  const body = el("div", { role: "status" });
+  const box = el("details", { class: "card case-law-progress" }, el("summary", { text: "Case law: how far the review has come" }), body);
+  const columns = [["held", "Judgments held"], ["readable", "With a text to read"], ["cited", "With citations recorded"], ["waiting", "Citations to confirm"],
+    ["citations", "Confirmed citations of judgments"], ["assessed", "Of these, with a finding"], ["contested", "Reviewers disagree"], ["again", "To look at again"]];
+  const load = async () => {
+    body.replaceChildren("Loading…");
+    const result = await api("/api/case-law/progress");
+    if (!result.ok) return body.replaceChildren(el("p", { role: "alert", text: `The counts could not be loaded. ${message(result)}` }), el("button", { class: "small", text: "Try again", on: { click: load } }));
+    const { lines, as_of } = result.data;
+    if (!lines.length) return body.replaceChildren(el("p", { class: "muted", text: "No judgments are held." }));
+    body.replaceChildren(
+      el("p", { class: "muted", text: `As at ${as_of}. These count the judgments held. How many each court has decided is not recorded, so they are never a share of a court. A judgment with no citations recorded may not have been checked for any.` }),
+      el("div", { class: "scroll-x", role: "region", "aria-label": "Case law counts", tabindex: 0 }, el("table", { class: "list" },
+        el("thead", {}, el("tr", {}, ["Country", "Language", ...columns.map(([, label]) => label)].map((h) => el("th", { scope: "col", text: h })))),
+        el("tbody", {}, lines.map((line) => el("tr", {}, el("th", { scope: "row", text: line.jurisdiction || "not stated" }), el("td", { text: line.language || "not stated" }),
+          columns.map(([key]) => el("td", { text: line[key] }))))))));
+  };
+  box.addEventListener("toggle", () => { if (box.open) load(); });
+  return box;
+}
+
+// An approved item that a change of the text, of a decision or of a register has overtaken.
+const lookAgain = (why) => why ? el("p", { class: "warn", text: `To look at again: ${why} Withdraw it, and propose a fresh one.` }) : null;
 
 // --- legal events and amendment instructions (CPR-02, CPR-03) ----------------------------------------
 
@@ -3844,6 +3884,7 @@ async function findingsView(actId) {
     return el("div", { class: `card editor-card status-${item.status}` },
       el("div", { class: "editor-head" }, pill(tone, label),
         el("span", { class: "muted", text: `revision ${item.revision} by ${operatorName(item.author)}, ${ago(item.at)}${item.comment ? ` — ${item.comment}` : ""}` })),
+      lookAgain((data.again || {})[item.finding_id]),
       el("p", {}, el("strong", { text: f.family === "procedure" ? "What happened to the order" : "How the law is treated" })),
       el("p", { text: findingSentence(f, paragraph) }),
       el("blockquote", { class: "muted", text: f.quote }),
@@ -4031,6 +4072,7 @@ async function propositionsView(actId) {
     const a = item.assessment;
     const until = a.valid_until ? ` until ${a.valid_until}` : "";
     return el("div", { class: `card editor-card status-${item.status}` }, head(item),
+      lookAgain((data.again || {})[item.assessment_id]),
       el("p", {}, el("strong", { text: `${labelOf(ASSESSMENT_OUTCOMES, a.outcome)} in ${a.forum} (${a.forum_jurisdiction})${a.matter ? `, ${a.matter} matters` : ""}` })),
       el("p", { class: "muted", text: `From ${a.valid_from}${until}. Rests on the register's: ${Object.keys(a.rests_on).join(", ")}.` }),
       el("p", { class: "muted", text: `Reasons (not published): ${a.reasons}` }),
@@ -4094,6 +4136,7 @@ async function propositionsView(actId) {
     const p = item.proposition, paragraph = paragraphOf[p.locator] || {};
     const assessed = byProposition[item.proposition_id] || [];
     return el("div", { class: `card editor-card status-${item.status}` }, head(item),
+      lookAgain((data.again || {})[item.proposition_id]),
       el("p", {}, el("strong", { text: `${labelOf(PROPOSITION_ROLES, p.role)} · ${labelOf(FINDING_OPINIONS, p.opinion)} opinion, paragraph ${paragraph.label || p.locator}` })),
       el("p", { text: `Issue: ${p.issue}` }),
       el("blockquote", { class: "muted", text: p.quote }),

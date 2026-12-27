@@ -8,6 +8,9 @@
   events        legal events proposed and waiting for an approver's review (CPR-02)
   instructions  amendment instructions waiting for an editor's review, or a second editor's (CPR-03)
   citations     a judgment's citations proposed and waiting for an approver to confirm or reject them
+  propositions  what a judgment decided, and its weight in a court: proposed, or to be assessed again
+  findings      how one judgment treats another: proposed, or to be assessed again (EDT-07)
+  dated         wording by date: reviews, mappings and coverage statements proposed (M9b)
 
 A task is one document's work of one kind and priority: pages with an open high flag first, then
 pages to review whole, then flags to resolve, then proposals. Work in documents already started comes
@@ -41,6 +44,17 @@ WAITING = {  # the statuses a proposal waits in, and for what
     "instructions": ("instruction_id", {"proposed": "review", "reviewed": "second_review"}),
     "citations": ("citation_id", {"proposed": "review"}),
 }
+# Legal reviews: what the store holds of each kind, by the queue's name for it.
+LEGAL = {
+    "propositions": (("proposition_revisions", "proposition_id"), ("assessment_revisions", "assessment_id")),
+    "findings": (("finding_revisions", "finding_id"),),
+    "dated": (
+        ("dated_review_revisions", "dated_review_id"),
+        ("component_mapping_revisions", "mapping_id"),
+        ("coverage_revisions", "coverage_id"),
+    ),
+}
+KINDS = ("review", "details", "flags", *WAITING, *LEGAL)
 
 
 def aware(moment: datetime) -> datetime:
@@ -125,6 +139,28 @@ def proposal_tasks(events: list[dict], instructions: list[dict], document_of, ci
         task(document_of(heads[-1]["act_id"]), kind, "proposal", len(heads),
              min(h["created_at"] for h in heads), step=step)
         for (kind, step, _), heads in groups.items()
+    ]  # fmt: skip
+
+
+def legal_tasks(store, again: dict[str, dict], document_of) -> list[dict]:
+    """Legal reviews that wait: a task per work and kind for what is proposed, and another for what was
+    approved and no longer stands as it was (``again``, workbench.case_law), with why."""
+    groups: dict[tuple[str, str, str], list[tuple[str, datetime, str | None]]] = {}
+    for kind, held in LEGAL.items():
+        for rows, key in held:
+            for revisions in histories(getattr(store, rows)(), key).values():
+                head = revisions[0]
+                if head["status"] == "proposed":
+                    waiting = (head["act_id"], head["created_at"], None)
+                    groups.setdefault((kind, "review", head["work"]), []).append(waiting)
+    for found in again.values():
+        groups.setdefault((found["kind"], "again", found["work"]), []).append(
+            (found["document"], found["since"], found["why"])
+        )
+    return [
+        task(document_of(items[-1][0]), kind, "proposal", len(items), min(aware(at) for _, at, _ in items),
+             step=step, why=sorted({why for *_, why in items if why}))
+        for (kind, step, _), items in groups.items()
     ]  # fmt: skip
 
 

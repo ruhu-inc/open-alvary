@@ -86,6 +86,20 @@ def paragraphs(text: publication.Text) -> dict[str, dict]:
     }
 
 
+# What an opinion's own heading says it is, where it says so in these words.
+HEADED = (("dissent", re.compile(r"\bdissent", re.I)), ("concurrence", re.compile(r"\bconcurr", re.I)))
+
+
+def said_otherwise(heading: str, opinion: str) -> str | None:
+    """The kind of opinion the paragraph's heading names, when the finding states another: a paragraph
+    under "DISSENTING JUDGMENT" is not recorded as the majority's, so no overruling rests on it
+    (KW-S4-01). A heading that names neither says nothing, and nothing is guessed from it."""
+    for named, pattern in HEADED:
+        if pattern.search(heading) and opinion != named:
+            return named
+    return None
+
+
 def citation_file(items: dict[str, list[dict]], names: dict[str, str], work: str) -> CitationFile:
     """The confirmed and withdrawn citations of a judgment, as ``python -m operations.citations
     publish`` reads them: each reviewed by the approver who confirmed it (by name), with their role."""

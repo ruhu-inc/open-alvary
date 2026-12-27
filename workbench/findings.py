@@ -25,8 +25,8 @@ from pydantic import ValidationError
 
 from operations.citations import words_of
 from operations.treatments import ASSERTION_ID, AssertionFile, AssertionIn
-from workbench import auth, content, publication
-from workbench.citations import AGENT_WRITE_REFUSED, paragraphs
+from workbench import auth, case_law, content, publication
+from workbench.citations import AGENT_WRITE_REFUSED, paragraphs, said_otherwise
 from workbench.editorial import head_of, histories, problems
 from workbench.store import Conflict
 
@@ -93,21 +93,7 @@ def _shown(revisions: list[dict]) -> dict:
     }  # fmt: skip
 
 
-# What an opinion's own heading says it is, where it says so in these words.
-HEADED = (("dissent", re.compile(r"\bdissent", re.I)), ("concurrence", re.compile(r"\bconcurr", re.I)))
-
-
-def said_otherwise(heading: str, opinion: str) -> str | None:
-    """The kind of opinion the paragraph's heading names, when the finding states another: a paragraph
-    under "DISSENTING JUDGMENT" is not recorded as the majority's, so no overruling rests on it
-    (KW-S4-01). A heading that names neither says nothing, and nothing is guessed from it."""
-    for named, pattern in HEADED:
-        if pattern.search(heading) and opinion != named:
-            return named
-    return None
-
-
-def install(app: FastAPI, store, library, review) -> None:
+def install(app: FastAPI, store, library, review, passages) -> None:
     """A judgment's scoped findings, beside its citations."""
 
     def document(act_id: str) -> dict:
@@ -186,6 +172,7 @@ def install(app: FastAPI, store, library, review) -> None:
                 for other in sorted({c["cited_work"] for c in cited.values()})
             },
             "findings": [_shown(revisions) for revisions in items.values()],
+            "again": {item: seen["why"] for item, seen in case_law.again(store, passages, work).items()},
             "names": store.names(people),
         }  # fmt: skip
 

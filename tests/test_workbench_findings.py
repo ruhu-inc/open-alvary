@@ -180,17 +180,17 @@ def test_a_paragraph_under_a_dissenting_heading_is_not_recorded_as_another_opini
     world, proposed, monkeypatch
 ):
     """KW-S4-01: the court's overruling cannot rest on a paragraph the text heads as a dissent."""
-    from workbench import findings
+    from workbench import citations, findings
 
-    assert findings.said_otherwise("DISSENTING JUDGMENT DELIVERED BY JANE ROE, JSC", "majority") == "dissent"
-    assert findings.said_otherwise("Dissent of Roe JSC", "unknown") == "dissent"
-    assert findings.said_otherwise("DISSENTING JUDGMENT", "dissent") is None
-    assert findings.said_otherwise("CONCURRING JUDGMENT OF ROE, JSC", "majority") == "concurrence"
-    assert findings.said_otherwise("Concurrence", "concurrence") is None
+    assert citations.said_otherwise("DISSENTING JUDGMENT DELIVERED BY JANE ROE, JSC", "majority") == "dissent"
+    assert citations.said_otherwise("Dissent of Roe JSC", "unknown") == "dissent"
+    assert citations.said_otherwise("DISSENTING JUDGMENT", "dissent") is None
+    assert citations.said_otherwise("CONCURRING JUDGMENT OF ROE, JSC", "majority") == "concurrence"
+    assert citations.said_otherwise("Concurrence", "concurrence") is None
     # A heading that names neither says nothing: the reviewer's own reading stands.
     for heading in ("LEAD JUDGMENT DELIVERED BY JOHN DOE, JSC", "", "JUDGMENT"):
         for opinion in ("majority", "dissent", "concurrence", "plurality", "unknown"):
-            assert findings.said_otherwise(heading, opinion) is None
+            assert citations.said_otherwise(heading, opinion) is None
     # In the workbench: the same paragraph, headed as a dissent in the text.
     ids = cited(world, proposed)
     reviewer = signed_in(world, "reviewer@example.org")

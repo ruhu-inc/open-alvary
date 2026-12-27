@@ -18,6 +18,7 @@ const CHECKS = [
   ["quality-approval", "tests/dated_workbench_ui_server"],
   ["quality-since-approval", "tests/dated_workbench_ui_server"],
   ["quality-dated-workbench", "tests/dated_workbench_ui_server"],
+  ["quality-case-law", "tests/findings_ui_server"],
   ["quality-dated", "tests/dated_ui_server", true],
   ["quality-reader", "demo.quality.reader", true],
 ];

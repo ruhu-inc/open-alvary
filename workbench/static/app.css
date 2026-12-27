@@ -528,7 +528,10 @@ table.publishing th, table.publishing td { text-align: left; padding: .35rem .5r
 .traffic-dot { fill: var(--chart); stroke: var(--panel); stroke-width: 2; }
 .traffic-readout { position: absolute; top: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: .15rem .45rem; font-size: 13px; white-space: nowrap; pointer-events: none; }
 .traffic-readout[hidden] { display: none; }
-.traffic-wide { overflow-x: auto; }
+.traffic-wide, .scroll-x { overflow-x: auto; }
+.scroll-x th, .scroll-x td { overflow-wrap: normal; word-break: normal; }
+.scroll-x > table { min-width: 34rem; }
+.case-law-progress .scroll-x > table { min-width: 56rem; }
 .traffic-list td { padding: .3rem .4rem; }
 .traffic-label { width: 45%; overflow-wrap: anywhere; }
 .traffic-size { width: 40%; }

@@ -42,6 +42,7 @@ from workbench import access as access_section
 from workbench import (
     akn,
     auth,
+    case_law,
     citations,
     claims,
     content,
@@ -838,6 +839,8 @@ def create_app(
     def summaries() -> list[dict]:
         return [both[0] if both else untouched(document) for document, both in worked_on()]
 
+    passages = case_law.Paragraphs(store, library)
+
     def all_page_tasks() -> list[dict]:
         """Every document's page tasks or, untouched, its place as not started."""
         out: list[dict] = []
@@ -955,10 +958,8 @@ def create_app(
             document_of,
             store.citation_revisions(),
         )
-        counts = {
-            name: sum(t["kind"] == name for t in tasks)
-            for name in ("review", "details", "flags", "events", "instructions", "citations")
-        }
+        tasks += queue.legal_tasks(store, case_law.again(store, passages), document_of)
+        counts = {name: sum(t["kind"] == name for t in tasks) for name in queue.KINDS}
         if who["operator"]["roles"] & {"reviewer", "approver"}:
             pending = structure_followups.tasks(store)
             if pending:
@@ -3112,9 +3113,10 @@ def create_app(
     series_register.install(app, store, library, review)
     warning_looks.install(app, store, library, review, siblings=sibling_act_ids, evict=_evict_work)
     citations.install(app, store, library, review)
-    findings.install(app, store, library, review)
+    findings.install(app, store, library, review, passages)
+    case_law.install(app, store, library, passages)
     dated.install(app, store, library, review, siblings=work_documents)
-    precedent.install(app, store, library, review)
+    precedent.install(app, store, library, review, passages)
     privileged.install(app, store, relying)
     access_section.install(app, store, access, relying)
     traffic_section.install(app, store, access)

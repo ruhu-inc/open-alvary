@@ -26,10 +26,9 @@ from pydantic import ValidationError
 from api import courts
 from operations.citations import words_of
 from operations.precedent import ASSESSMENT_ID, PROPOSITION_ID, AssessmentIn, PrecedentFile, PropositionIn
-from workbench import auth, content, publication
-from workbench.citations import AGENT_WRITE_REFUSED, paragraphs
+from workbench import auth, case_law, content, publication
+from workbench.citations import AGENT_WRITE_REFUSED, paragraphs, said_otherwise
 from workbench.editorial import head_of, histories, problems
-from workbench.findings import said_otherwise
 from workbench.store import Conflict
 
 # Each status, the status it follows, and the role that may record it.
@@ -130,7 +129,7 @@ def _register_shown(register: courts.CourtRegister | None) -> dict:
     }
 
 
-def install(app: FastAPI, store, library, review) -> None:
+def install(app: FastAPI, store, library, review, passages) -> None:
     """A judgment's propositions and their assessments, beside its citations."""
 
     def document(act_id: str) -> dict:
@@ -193,6 +192,7 @@ def install(app: FastAPI, store, library, review) -> None:
             "register": _register_shown(register_of(act["jurisdiction"])),
             "propositions": [_shown(revisions, "proposition") for revisions in propositions.values()],
             "assessments": [_shown(revisions, "assessment") for revisions in assessments.values()],
+            "again": {item: seen["why"] for item, seen in case_law.again(store, passages, work).items()},
             "names": store.names(people),
         }
 
@@ -303,12 +303,7 @@ def install(app: FastAPI, store, library, review) -> None:
                 of = head_of(store.proposition_revisions(work), "proposition_id", held["proposition"])
                 if of is None or of["status"] != "approved":
                     raise HTTPException(409, "Its proposition is no longer approved")
-                book = register_of(held["forum_jurisdiction"])
-                entries = {e.id: e for e in book.entries()} if book is not None else {}
-                moved = sorted(
-                    name for name, seen in held["rests_on"].items()
-                    if name not in entries or not book.reviewed(entries[name]) or courts.digest(book, entries[name]) != seen
-                )  # fmt: skip
+                moved = case_law.register_moved(held)
                 if moved:
                     raise HTTPException(409, f"The register changed since this was proposed ({', '.join(moved)}): reject it and assess again")  # fmt: skip
             held["approval"] = {"approved_by": who["email"], "approver_qualification": qualification,
