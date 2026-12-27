@@ -48,6 +48,7 @@ def history(db, act_id, source_key, structure_key):
                 "resolves": row["resolves"],
                 "open": row["kind"] not in ("resolve", "keep_marker") and row["revision"] not in closed,
                 "stale": ev["source"] != source_key or ev["structure"] != structure_key,
+                "source_stale": ev["source"] != source_key,
             }
         )
     return out

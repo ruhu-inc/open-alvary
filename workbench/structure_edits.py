@@ -12,7 +12,15 @@ from fastapi import HTTPException, Request
 from sqlalchemy import select
 
 from rights import structure_holds
-from workbench import auth, claims, publication, structure_changes, structure_followups, structure_inventory
+from workbench import (
+    auth,
+    claims,
+    publication,
+    structure_changes,
+    structure_followups,
+    structure_inventory,
+    structure_issues,
+)
 from workbench.serialize import Issue
 from workbench.store import (
     approval,
@@ -732,14 +740,17 @@ def register(app, store, state, act_or_404, still_approved):
                 ]
             )
             if action == "read":
+                followups = structure_followups.history(db, act_id, source_key, text.structure_sha256)
+                markers = structure_inventory.compare(now["printed_markers"], text)
                 return {
                     "base": comparison,
                     "draft_scope": digest(["structure-draft", act_id, claim_id, who["token_hash"]]),
-                    "followups": structure_followups.history(db, act_id, source_key, text.structure_sha256),
+                    "followups": followups,
                     "revision": revision,
                     "operations": saved.get("operations", []),
                     "current": publication.canonical(text),
-                    "markers": structure_inventory.compare(now["printed_markers"], text),
+                    "markers": markers,
+                    "issues": structure_issues.listed(text, markers, followups),
                     "source": publication.canonical(base),
                     "units": [
                         {
@@ -809,13 +820,20 @@ def register(app, store, state, act_or_404, still_approved):
                         digest=digest([comparison, operations, reason, outcome]),
                     )
                 )
+                markers = structure_inventory.compare(now["printed_markers"], result)
                 return {
                     "command": command,
                     "comparison": outcome,
                     "proposed": publication.canonical(result),
                     "structural_denials": len(holds),
                     "denial_enabled": active,
-                    "markers": structure_inventory.compare(now["printed_markers"], result),
+                    "markers": markers,
+                    # What would still be unsettled if this were saved.
+                    "issues": structure_issues.listed(
+                        result,
+                        markers,
+                        structure_followups.history(db, act_id, source_key, result.structure_sha256),
+                    ),
                     **change,
                     "approval_revision": (now.get("head") or {}).get("revision"),
                     "warnings": [issue.message for issue in result.warnings],
