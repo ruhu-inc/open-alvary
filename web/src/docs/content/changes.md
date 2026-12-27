@@ -145,6 +145,17 @@ Whether a withdrawal names what it withdraws depends on why it was withdrawn:
 
 When a rights review expires, its withdrawal is in the feed within minutes. Nothing already sent can be recalled, so poll at least daily if you serve texts to others.
 
+### If you keep copies, read withdrawals on their own
+
+A filtered read, a monitor and a webhook are for hearing about what interests you. They are not enough to keep copies of texts correct: a filter on `type` can leave withdrawals out, a monitor can be paused, and a delivery can be given up after 24 hours.
+
+If you keep or serve copies, also read the feed with **no filters**, with its own resume token:
+
+1. Take a token with `start=now`, then load what you hold from a current release.
+2. Poll at least daily from that token. Apply every `withdrawal`: for `stop_serving`, stop serving what it names; for `revalidate_releases`, check again every text you hold.
+3. Save the new resume token only after you have applied the page.
+4. On `410` `replay_window_expired` or `409` `feed_reset`, start again from step 1. Something may have been withdrawn in between.
+
 ### Filters
 
 Narrow the feed with any of these; repeat a parameter for several values. Values within one filter are alternatives; different filters must all match.

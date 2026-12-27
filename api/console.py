@@ -1403,10 +1403,21 @@ def create_console_app(
         return Response(status_code=204)
 
     @app.get("/api/v1/organisations/{organisation_id}/inbox")
-    def inbox(request: Request, organisation_id: str, watch: str | None = None, unread: bool = False):
+    def inbox(
+        request: Request,
+        organisation_id: str,
+        watch: str | None = None,
+        unread: bool = False,
+        before: str | None = None,
+    ):
         session = guard(request)
         return watches.inbox(
-            session["person_id"], organisation_id, site_origin(request), watch_id=watch, unread=unread
+            session["person_id"],
+            organisation_id,
+            site_origin(request),
+            watch_id=watch,
+            unread=unread,
+            before=before,
         )
 
     @app.post("/api/v1/organisations/{organisation_id}/inbox/read")

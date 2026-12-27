@@ -43,20 +43,26 @@ from accounts.ids import new_id, valid
 from accounts.store import AccountError, Accounts
 from changes import series
 from changes.feed import OPT_IN, Feed, _Visibility, keyword_stands
+from changes.limits import (
+    BUDGET,
+    FAILING_AFTER,
+    MAX_ANSWER,
+    MAX_BODY,
+    OVERLAP,
+    PAUSE_AFTER,
+    REPLAYS_PER_HOUR,
+    RETRIES,
+    TERMINAL,
+    TEST_TIMEOUT,
+    TESTS_PER_ENDPOINT,
+    TESTS_PER_ORGANISATION,
+    TIMEOUT,
+    VERIFY_PER_HOUR,
+)
 from changes.watches import current_match, hears_withdrawals, plan_limits
 
 log = logging.getLogger("open_alvary.webhooks")
-TIMEOUT = 10.0  # seconds for the whole delivery, and for each phase within it (D19)
-TEST_TIMEOUT = 5.0  # seconds for the whole of a test someone is waiting for in the console
-MAX_BODY = 64 * 1024
-MAX_ANSWER = 8 * 1024
-RETRIES = (60, 300, 1800, 7200, 28800)  # after attempts 1-5; terminal at 24 h (D19)
-TERMINAL = timedelta(hours=24)
-FAILING_AFTER, PAUSE_AFTER = 3, 20  # consecutive failed attempts (D19)
-OVERLAP = timedelta(hours=24)  # an old secret keeps signing after a rotation (D19)
-VERIFY_PER_HOUR, REPLAYS_PER_HOUR = 5, 10
 # Tests sent over a rolling hour, counted from the audit log so every instance sees the same (Webhooks.test).
-TESTS_PER_ENDPOINT, TESTS_PER_ORGANISATION = 10, 20
 USER_AGENT = "Open-Alvary-Webhooks/1"
 BLOCKED_NAMES = ("localhost", ".localhost", ".local", ".internal", ".home.arpa")
 NOT_PUBLIC_V6 = tuple(ipaddress.ip_network(net) for net in ("64:ff9b::/96", "64:ff9b:1::/48", "fec0::/10"))
@@ -1125,7 +1131,6 @@ def attached(conn, accounts: Accounts) -> dict[str, dict[str, list]]:
 # Seconds the delivery step may spend sending in one run of the worker (whose job is stopped at 280 s,
 # deployment/gcp-terraform/env/jobs.tf): room is left for the steps after it. A delivery not reached
 # in time goes back to the queue for the next run.
-BUDGET = 150.0
 
 
 def deliver(

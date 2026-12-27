@@ -23,6 +23,15 @@ from accounts.store import AccountError, Accounts
 from changes import cards, series
 from changes.cards import with_card
 from changes.feed import OPT_IN, TYPES, Feed, FeedError, Filters, _Visibility, keyword_stands
+from changes.limits import (
+    CATCH_UP,
+    INBOX_BATCH,
+    INBOX_SCAN,
+    KEYWORD_LIMIT,
+    MATCHING_LATE,
+    PACK_MEMBERS,
+    SERIES_OFF_SHOWN_DAYS,
+)
 from changes.record import issuer_recorded
 
 # Pinned matching rules; a change needs a visible new revision (SUB-03). A monitor saved under
@@ -44,7 +53,6 @@ REFERENCES_NOTICE = (
 )
 # A pack (M11b-03) is several ordinary monitors made together: "this country, or that authority" is
 # two monitors, since one monitor's filters all have to hold at once. Nothing joins them afterwards.
-PACK_MEMBERS = 50
 PACK_NOTICE = (
     "Each line becomes a monitor of its own. You can rename, edit, pause or delete each one afterwards."
     " Nothing changes them later: an authority that appears in a pack after you create it is not added"
@@ -68,7 +76,6 @@ SERIES_WAS_OFF = (
     " Only withdrawal notices for everyone were sent during the pause."
 )
 # For how long after the filter comes back a monitor says it was paused.
-SERIES_OFF_SHOWN_DAYS = 30
 # Said of a saved monitor that follows an authority with no public record now, whatever the reason: a
 # record moved to another authority and one withheld read the same (M11a-01).
 NO_PUBLIC_WORKS = (
@@ -172,7 +179,6 @@ SEARCH_MATCHING = (
     " does not read the full text, so it can match fewer records than this search found."
 )
 SEARCH_STARTS = "A monitor tells you of changes recorded after you save it, not of what is already there."
-KEYWORD_LIMIT = 200
 
 
 def from_search(search) -> tuple[dict, list[dict]]:
@@ -237,11 +243,6 @@ def token_hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-# The inbox is read in batches of this many items, and at most this many in one read: an item that may no
-# longer be told is passed over, so a read looks past them for what it was asked for.
-INBOX_BATCH, INBOX_SCAN = 200, 5000
-
-
 class Watches:
     def __init__(self, accounts: Accounts):
         self.accounts, self.engine = accounts, accounts.engine
@@ -265,7 +266,7 @@ class Watches:
             rows = list(rows)
             starts = {r["id"]: r["start_revision"] for r in rows}
             watches = [self._view(dict(r)) for r in rows]
-            unread = self._unread(conn, person_id, organisation_id)
+            unread, unread_changes = self._unread(conn, person_id, organisation_id)
             for watch in watches:
                 watch["unread"] = unread.get(watch["id"], 0)
             followed = {a for w in watches for a in w["filters"].get("issuer") or ()}
@@ -316,7 +317,12 @@ class Watches:
             )
             limits = plan_limits(self.accounts.access(organisation_id, conn))
             # default_kinds: what a monitor saved with no kinds named is given, for a form to say "every kind".
-            return {"watches": watches, "limits": limits | {"used": total}, "default_kinds": list(KINDS)}
+            return {
+                "watches": watches,
+                "unread": unread_changes,
+                "limits": limits | {"used": total},
+                "default_kinds": list(KINDS),
+            }
 
     @staticmethod
     def _series_paused(off: list[dict], watch: dict) -> list[str]:
@@ -354,6 +360,8 @@ class Watches:
             "created_at": row["created_at"],
             "activated_at": row["activated_at"],
             "paused_at": row["paused_at"],
+            # Resumed and still being told of what its pause held back.
+            "catching_up": row["replay_from"] is not None,
             # Set where the monitors are listed: what this one's owner should know about it.
             "notices": [],
             # The public series it follows, as they are named now (set where the monitors are listed).
@@ -504,6 +512,8 @@ class Watches:
                         "matcher_revision": MATCHER,
                         "start_epoch": feed.state()["epoch"],
                         "start_revision": feed.high(),
+                        "replay_from": None,
+                        "replay_through": None,
                     }
             if "visibility" in data:
                 self._check_channels(limits, "off", data["visibility"])
@@ -514,15 +524,22 @@ class Watches:
                 if data["state"] != row["state"]:
                     changes["state"] = data["state"]
                     if data["state"] == "paused":
-                        changes["paused_at"] = datetime.now(UTC)
+                        changes |= {
+                            "paused_at": datetime.now(UTC),
+                            "replay_from": None,
+                            "replay_through": None,
+                        }
                     else:
-                        # Resuming continues from now: paused intervals are not caught up (SUB-03).
+                        # Resuming continues from now, unless its owner asks to catch up (SUB-03).
+                        caught = self._catch_up(conn, feed, row) if data.get("catch_up") is True else None
                         changes |= {
                             "paused_at": None,
                             "activated_at": datetime.now(UTC),
                             "start_epoch": feed.state()["epoch"],
                             "start_revision": feed.high(),
-                        }
+                            "replay_from": None,
+                            "replay_through": None,
+                        } | (caught or {})
             if "email" in data:
                 self._set_email(conn, limits, row, person_id, data["email"])
             if changes:
@@ -825,11 +842,24 @@ class Watches:
             "keyword_limit": KEYWORD_LIMIT,
         }
 
-    def _told(self, conn, person_id, organisation_id, origin, *, watch_id=None, unread=False):
+    def _told(
+        self,
+        conn,
+        person_id,
+        organisation_id,
+        origin,
+        *,
+        watch_id=None,
+        unread=False,
+        start=None,
+        stopped=None,
+    ):
         """The person's inbox items that may be told now, newest first, each with its event as served:
         (row, event). An item whose change is no longer public, whose series route is no longer honoured
         or whose keyword the change no longer shows is passed over, however many of them there are: the
-        log is read in batches until the caller has what it asked for (W09)."""
+        log is read in batches until the caller has what it asked for (W09). From ``start``, the place an
+        earlier page ended, a change that page or one before it told is not told again under an older
+        copy; where the reading stopped short of the end is left in ``stopped``."""
         params = {"p": person_id, "o": organisation_id}
         where = ""
         if watch_id:
@@ -841,9 +871,9 @@ class Watches:
         # A keyed organisation's inbox is told of withdrawals what a keyed caller is.
         keyed = self.accounts.keyed(organisation_id, conn)
         feed, visible, projected = Feed(conn, None, origin, keyed=keyed), _Visibility(conn), {}
-        after, scanned = None, 0
-        while scanned < INBOX_SCAN:
-            rows = (
+
+        def read(more: str, given: dict) -> list:
+            return (
                 conn.execute(
                     text(
                         f"SELECT i.id AS item_id, i.matched_at, i.match_reasons, w.id AS watch_id, w.name AS watch_name,"
@@ -853,52 +883,169 @@ class Watches:
                         f" JOIN {events} e ON e.event_id = i.event_id AND e.event_revision = i.event_revision"
                         f" LEFT JOIN {self._t(conn, 'inbox_read')} r ON r.inbox_item_id = i.id AND r.person_id = :p"
                         " WHERE w.organisation_id = :o AND (w.owner_person_id = :p OR w.visibility = 'organisation')"
-                        f"{where}"
-                        + ("" if after is None else " AND (i.matched_at, i.id) < (:at, :after)")
-                        + " ORDER BY i.matched_at DESC, i.id DESC LIMIT :batch"
+                        f"{where}{more}"
                     ),
-                    params
-                    | {"batch": INBOX_BATCH}
-                    | ({} if after is None else {"at": after[0], "after": after[1]}),
+                    params | given,
                 )
                 .mappings()
                 .all()
             )
+
+        def served(row) -> dict | None:
+            """The row's event where it may be told now."""
+            # What a monitor matched by a series is shown only while that route may still be told.
+            if not series.stands(conn, row, row["watch_filters"], row["match_reasons"]):
+                return None
+            key = (row["event_id"], row["event_revision"])
+            if key not in projected:
+                projected[key] = feed.project(dict(row), visible)
+            event = projected[key]
+            # No longer public: gone from the inbox too. What it matched by keyword, only while the
+            # change still shows the words it matched.
+            return event if event is not None and keyword_stands(event, row["match_reasons"]) else None
+
+        after, scanned = start, 0
+        while scanned < INBOX_SCAN:
+            rows = read(
+                ("" if after is None else " AND (i.matched_at, i.id) < (:at, :after)")
+                + " ORDER BY i.matched_at DESC, i.id DESC LIMIT :batch",
+                {"batch": INBOX_BATCH} | ({} if after is None else {"at": after[0], "after": after[1]}),
+            )
+            earlier = set()
+            if start is not None and rows:
+                newer = read(
+                    " AND (i.matched_at, i.id) >= (:at, :after) AND i.event_id = ANY(:events)",
+                    {"at": start[0], "after": start[1], "events": [row["event_id"] for row in rows]},
+                )
+                earlier = {(r["event_id"], r["event_revision"]) for r in newer if served(r) is not None}
             for row in rows:
-                # What a monitor matched by a series is shown only while that route may still be told.
-                if not series.stands(conn, row, row["watch_filters"], row["match_reasons"]):
+                if (row["event_id"], row["event_revision"]) in earlier:
                     continue
-                key = (row["event_id"], row["event_revision"])
-                if key not in projected:
-                    projected[key] = feed.project(dict(row), visible)
-                event = projected[key]
-                # No longer public: gone from the inbox too. What it matched by keyword, only while the
-                # change still shows the words it matched.
-                if event is None or not keyword_stands(event, row["match_reasons"]):
-                    continue
-                yield row, event
+                if (event := served(row)) is not None:
+                    yield row, event
             scanned += len(rows)
             if len(rows) < INBOX_BATCH:
                 return
             after = (rows[-1]["matched_at"], rows[-1]["item_id"])
+        if stopped is not None:
+            stopped.append(after)
 
-    def _unread(self, conn, person_id, organisation_id) -> dict[str, int]:
-        """Each monitor's unread items that may be told now: the badge counts what the inbox would show,
-        never an item of a record since held back (W09)."""
+    def _unread(self, conn, person_id, organisation_id) -> tuple[dict[str, int], int]:
+        """Each monitor's unread items that may be told now, and how many changes they are in all, one
+        that several monitors matched counted once: the badge counts what the inbox would show, never an
+        item of a record since held back (W09)."""
         counted: dict[str, int] = {}
+        changes = set()
         for row, _ in self._told(conn, person_id, organisation_id, "", unread=True):
             counted[row["watch_id"]] = counted.get(row["watch_id"], 0) + 1
-        return counted
+            changes.add((row["event_id"], row["event_revision"]))
+        return counted, len(changes)
 
-    def inbox(self, person_id, organisation_id, origin, *, watch_id=None, unread=False, limit=50) -> dict:
+    def _places(self, conn, person_id, organisation_id, watch_id=None) -> list[str] | None:
+        """The countries the person's monitors look at, or None where one of them names none."""
+        params = {"p": person_id, "o": organisation_id, "w": watch_id}
+        found = conn.scalars(
+            text(
+                f"SELECT filters FROM {self._t(conn, 'watch')} WHERE organisation_id = :o"
+                " AND (owner_person_id = :p OR visibility = 'organisation')"
+                " AND (CAST(:w AS text) IS NULL OR id = :w)"
+            ),
+            params,
+        ).all()
+        named = [f.get("jurisdiction") or [] for f in found]
+        return sorted({j for places in named for j in places}) if named and all(named) else None
+
+    def _catch_up(self, conn, feed, row) -> dict | None:
+        """Where a resumed monitor starts so as to be told of its pause, seven days of it at most: what
+        the matcher has passed is left for the worker to go over again (``replay_from`` to
+        ``replay_through``), and what it has not is matched as any change is. None where nothing can be
+        caught up: the monitor then continues from now. A change already told is not told twice."""
+        if row["paused_at"] is None or row["start_epoch"] != feed.state()["epoch"]:
+            return None
+        # An hour more than the pause: what was committed just before it may not have been matched yet.
+        since = max(row["paused_at"] - timedelta(hours=1), datetime.now(UTC) - CATCH_UP)
+        events = self.accounts.namespace.qualified(conn, "changes", "change_event")
+        before = conn.scalar(
+            text(f"SELECT coalesce(max(publication_revision), 0) FROM {events} WHERE committed_at < :since"),
+            {"since": since},
+        )
+        start = max(before, row["start_revision"])
+        passed = conn.scalar(
+            text(f"SELECT publication_revision FROM {self._t(conn, 'matcher_checkpoint')} WHERE epoch = :e"),
+            {"e": row["start_epoch"]},
+        )
+        replay = passed is not None and passed > start
+        return {
+            "start_revision": start,
+            "replay_from": start if replay else None,
+            "replay_through": passed if replay else None,
+        }
+
+    def _delivery(self, conn, person_id, organisation_id) -> dict:
+        """What stands between a change and the person, told apart from "no matches" (SUB-04): matching
+        that is running late, monitors still catching up, and a last email that did not go."""
+        through = conn.scalar(text(f"SELECT completed_through_at FROM {self._t(conn, 'matcher_checkpoint')}"))
+        active, waiting = conn.execute(
+            text(
+                "SELECT count(*) FILTER (WHERE state = 'active'),"
+                " count(*) FILTER (WHERE state = 'active' AND replay_from IS NOT NULL)"
+                f" FROM {self._t(conn, 'watch')} WHERE organisation_id = :o"
+                " AND (owner_person_id = :p OR visibility = 'organisation')"
+            ),
+            {"o": organisation_id, "p": person_id},
+        ).one()
+        email = (
+            conn.execute(
+                text(
+                    f"SELECT cadence, outcome, window_end FROM {self._t(conn, 'digest')} WHERE person_id = :p"
+                    " AND outcome <> 'claimed' ORDER BY window_end DESC LIMIT 1"
+                ),
+                {"p": person_id},
+            )
+            .mappings()
+            .first()
+        )
+        late = bool(active) and (through is None or datetime.now(UTC) - through > MATCHING_LATE)
+        return {
+            "matched_through": through,
+            "late": late,
+            "catching_up": waiting,
+            "email": dict(email) if email and email["outcome"] in ("failed", "uncertain") else None,
+        }
+
+    @staticmethod
+    def _page(before) -> tuple | None:
+        """The place in the inbox a page ended at: when its last item was matched, and its ID."""
+        if before is None:
+            return None
+        try:
+            at, item = str(before).split("~")
+            at = datetime.fromisoformat(at)
+            if at.tzinfo is None or not valid(item, "inb"):
+                raise ValueError
+        except ValueError:
+            raise AccountError("invalid_input", 400, "That page of the inbox is not available.") from None
+        return at, item
+
+    def inbox(
+        self, person_id, organisation_id, origin, *, watch_id=None, unread=False, limit=50, before=None
+    ) -> dict:
+        """A page of the inbox, newest first; ``next`` is what to send as ``before`` for the one after."""
         with self.engine.connect() as conn:
             self.accounts._membership(conn, person_id, organisation_id)
             if watch_id:
                 self._watch(conn, person_id, organisation_id, watch_id)
             feed = Feed(conn, None, origin, keyed=self.accounts.keyed(organisation_id, conn))
-            items, shown = [], {}
+            items, shown, stopped, last = [], {}, [], None
             for row, event in self._told(
-                conn, person_id, organisation_id, origin, watch_id=watch_id, unread=unread
+                conn,
+                person_id,
+                organisation_id,
+                origin,
+                watch_id=watch_id,
+                unread=unread,
+                start=self._page(before),
+                stopped=stopped,
             ):
                 # A change that several monitors matched is one item, under the one that matched it
                 # last, naming the others (`also`); it is read once every copy of it is.
@@ -909,7 +1056,9 @@ class Watches:
                     first["read"] = first["read"] and row["read_at"] is not None
                     continue
                 if len(items) == limit:
+                    stopped[:] = [last]
                     break
+                last = (row["matched_at"], row["item_id"])
                 items.append(
                     {
                         "id": row["item_id"],
@@ -928,7 +1077,14 @@ class Watches:
                 )
                 shown[key] = items[-1]
             # Shown with the inbox whether or not any email is sent: what its matches may be taken to mean.
-            return {"items": items, "coverage": cards.coverage(len(items), feed.coverage())}
+            return {
+                "items": items,
+                "next": f"{stopped[0][0].isoformat()}~{stopped[0][1]}" if stopped else None,
+                "coverage": cards.coverage(
+                    len(items), feed.coverage(), self._places(conn, person_id, organisation_id, watch_id)
+                ),
+                "delivery": self._delivery(conn, person_id, organisation_id),
+            }
 
     def mark_read(self, person_id, organisation_id, item_ids=None) -> None:
         with self.engine.begin() as conn:
@@ -977,6 +1133,7 @@ class Watches:
                 "daily_minute": 420,
                 "weekly_day": 1,
                 "email_on": True,
+                "status_email": False,
                 "bounced_at": None,
             }
         )
@@ -985,13 +1142,16 @@ class Watches:
             "daily_time": f"{row['daily_minute'] // 60:02d}:{row['daily_minute'] % 60:02d}",
             "weekly_day": row["weekly_day"],
             "email_on": row["email_on"],
+            "status_email": row["status_email"],
             "bounced": row["bounced_at"] is not None,
         }
 
     def set_preferences(self, person_id: str, data: dict) -> dict:
         current = self.preferences(person_id)
         merged = current | {
-            k: v for k, v in data.items() if k in ("timezone", "daily_time", "weekly_day", "email_on")
+            k: v
+            for k, v in data.items()
+            if k in ("timezone", "daily_time", "weekly_day", "email_on", "status_email")
         }
         try:
             ZoneInfo(str(merged["timezone"]))
@@ -1003,15 +1163,15 @@ class Watches:
         day = merged["weekly_day"]
         if not isinstance(day, int) or isinstance(day, bool) or not 1 <= day <= 7:
             raise AccountError("invalid_input", 400, "Choose a day of the week.")
-        if not isinstance(merged["email_on"], bool):
+        if not isinstance(merged["email_on"], bool) or not isinstance(merged["status_email"], bool):
             raise AccountError("invalid_input", 400, "Email is on or off.")
         with self.engine.begin() as conn:
             conn.execute(
                 text(
                     f"INSERT INTO {self._t(conn, 'notification_pref')} (person_id, timezone, daily_minute, weekly_day,"
-                    " email_on) VALUES (:p, :tz, :m, :d, :on) ON CONFLICT (person_id) DO UPDATE SET timezone ="
+                    " email_on, status_email) VALUES (:p, :tz, :m, :d, :on, :status) ON CONFLICT (person_id) DO UPDATE SET timezone ="
                     " EXCLUDED.timezone, daily_minute = EXCLUDED.daily_minute, weekly_day = EXCLUDED.weekly_day,"
-                    " email_on = EXCLUDED.email_on, bounced_at = CASE WHEN EXCLUDED.email_on THEN NULL ELSE"
+                    " email_on = EXCLUDED.email_on, status_email = EXCLUDED.status_email, bounced_at = CASE WHEN EXCLUDED.email_on THEN NULL ELSE"
                     f" {self._t(conn, 'notification_pref')}.bounced_at END, updated_at = statement_timestamp()"
                 ),
                 {
@@ -1020,6 +1180,7 @@ class Watches:
                     "m": int(clock[1]) * 60 + int(clock[2]),
                     "d": day,
                     "on": merged["email_on"],
+                    "status": merged["status_email"],
                 },
             )
         return self.preferences(person_id)

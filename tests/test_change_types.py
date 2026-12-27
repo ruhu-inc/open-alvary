@@ -21,7 +21,7 @@ def listed(path: str) -> list[str]:
     return [t for t in re.findall(r'\[\s*"([^"]*)",\s*"[^"]+"\s*\]', block.group(1)) if t]
 
 
-@pytest.mark.parametrize("path", ["web/src/changes.tsx", "web/src/console/watches.tsx"])
+@pytest.mark.parametrize("path", ["web/src/changes.tsx", "web/src/console/kinds.ts"])
 def test_each_page_offers_every_type_the_feed_publishes(path):
     assert sorted(listed(path)) == sorted(feed.SUPPORTED)
 

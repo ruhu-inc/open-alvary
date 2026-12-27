@@ -86,7 +86,7 @@ def test_a_monitor_matches_fewer_words_than_a_search_and_says_so(world):
     ):
         found = watches.convert(owner, organisation, {"q": words, "jurisdiction": "ng"}, BASE)
         assert bool(found["events"]) == matched, words
-        assert found["coverage"]["wording"] == (cards.POSITIVE if matched else cards.EMPTY)
+        assert found["coverage"]["wording"] == (cards.POSITIVE if matched else cards.UNCHECKED)
         assert found["matching"] == SEARCH_MATCHING
     # Accents: one spelling however it was typed.
     typed = unicodedata.normalize("NFD", "Liberté d'accès")

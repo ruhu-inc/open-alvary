@@ -198,7 +198,10 @@ PLACES = {
 
 
 def test_coverage_wording_differs_for_an_empty_and_a_non_empty_list():
-    assert cards.coverage(0, PLACES)["wording"] == EMPTY
+    assert cards.coverage(0, PLACES, ["gh"])["wording"] == EMPTY
+    # A country never checked, or not covered at all: an empty list there is not a checked one.
+    assert cards.coverage(0, PLACES)["wording"] == cards.UNCHECKED
+    assert cards.coverage(0, PLACES, ["gh", "ke"])["wording"] == cards.UNCHECKED
     assert cards.coverage(1, PLACES)["wording"] == cards.coverage(40, PLACES)["wording"] == POSITIVE
     assert EMPTY != POSITIVE and "No matching records were observed" in EMPTY
     for wording in (EMPTY, POSITIVE):
@@ -216,4 +219,8 @@ def test_coverage_says_what_is_known_of_each_country_looked_at():
     # Only the countries a monitor looks at, and one that holds nothing public is said not to be covered.
     one = cards.coverage(3, PLACES, ["rw", "ke"])
     assert [s["id"] for s in one["status"]] == ["rw"] and one["not_covered"] == ["ke"]
-    assert cards.coverage(0, {"jurisdictions": []}) == {"wording": EMPTY, "status": [], "not_covered": []}
+    assert cards.coverage(0, {"jurisdictions": []}) == {
+        "wording": cards.UNCHECKED,
+        "status": [],
+        "not_covered": [],
+    }

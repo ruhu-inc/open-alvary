@@ -18,6 +18,11 @@ EMPTY = (
     "No matching records were observed in the sources listed for this period."
     " Some sources may be delayed, missing, or unreviewed."
 )
+# Where no check of the sources is recorded, an empty list may not be read as a checked one.
+UNCHECKED = (
+    "No matching records were observed. When these sources were last checked is not recorded, so an empty"
+    " list does not mean that nothing changed."
+)
 POSITIVE = (
     "Showing observed matches from the listed sources. Some sources may be delayed, missing, or unreviewed."
 )
@@ -220,7 +225,11 @@ def coverage(matches: int, feed_coverage: dict, jurisdictions: list[str] | None 
         )
     missing = sorted(wanted - {s["id"] for s in status})
     return {
-        "wording": POSITIVE if matches else EMPTY,
+        "wording": POSITIVE
+        if matches
+        else EMPTY
+        if status and not missing and all(s["last_checked_at"] is not None for s in status)
+        else UNCHECKED,
         "status": status,
         # A country chosen that holds no public record: nothing can be observed there.
         "not_covered": missing,

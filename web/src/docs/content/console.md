@@ -176,9 +176,13 @@ A monitor tells you about changes after it starts. To check your choices first, 
 
 ![Preview recent changes listing a corrected catalogue record](/guide/monitor-preview.webp)
 
-Matches arrive in the **Inbox**, newest first, with the kind of change, the date and the monitor that matched. Each links to the record; a record withdrawn because its rights record changed is shown by its ID only, with no link. **Mark all read** clears the count; **Your monitors** lists your monitors to edit or delete. The page also shows how many monitors your plan allows.
+Matches arrive in the **Inbox**, newest first, with the kind of change, the date and the monitor that matched. Each links to the record; a record withdrawn because its rights record changed is shown by its ID only, with no link. Under each match is why it matched, such as its country or your keyword. Dates are in UTC, and also in the time zone of your email settings where that differs. **Monitor** and **Unread only** narrow the list, **Show older matches** goes further back (matches are kept for 400 days), and **Mark all read** clears the count. **Your monitors** lists your monitors to edit, pause or delete. The page also shows how many monitors your plan allows.
+
+An empty inbox says why it is empty: nothing matched, your monitors are paused, or matching is running late. It also says when an email to you could not be sent.
 
 ![The Monitor inbox with one new match: a corrected record](/guide/monitor-inbox.webp)
+
+**Pause** stops a monitor. When you **Resume** it, choose whether it continues from now or is also matched with what it missed, the last 7 days at most.
 
 You can also start from any record on this website:
 
@@ -188,13 +192,15 @@ You can also start from any record on this website:
 
 Choose when digests arrive in **Email digests**: choose your name at the bottom left, then **Settings**, then **Preferences**.
 
-- {1} Turn digest emails on or off. Matches always stay in your inbox.
+- {1} Turn digest emails on or off. Matches always stay in your inbox. You can also ask for a short email when nothing matched, so that silence is never mistaken for a missed email.
 - {2} Your time zone, the time of day, and the day for weekly digests.
 - {3} **Save**.
 
 ![Preferences in Settings: the theme, and email digests with send digest emails, time zone, time, weekly day and Save](/guide/monitor-digest.webp)
 
 Every digest email has a link to stop it, without signing in.
+
+An email is extra: your inbox is the full record of your matches. If we can't tell whether an email reached you, we don't send it again, so that you never get it twice. The inbox says so, and holds everything that email covered.
 
 ## Webhooks {#webhooks}
 

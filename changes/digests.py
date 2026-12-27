@@ -36,15 +36,10 @@ from accounts.ids import new_id
 from accounts.store import Accounts
 from changes import series
 from changes.feed import Feed, _Visibility, keyword_stands
+from changes.limits import HORIZON, LEASE_SECONDS, MAX_ATTEMPTS, PER_EMAIL
 from changes.watches import Watches, current_match
 
 log = logging.getLogger("open_alvary.changes.digests")
-PER_EMAIL = 50  # D19 proposal
-LEASE_SECONDS = 300  # longer than one run of the worker's job
-MAX_ATTEMPTS = 3
-# How long the same email may be sent again under its key: well inside the 24 hours the provider keeps
-# an idempotency key. Past it, a window that may have been sent is never sent again.
-HORIZON = timedelta(hours=12)
 MONITORING = "('active', 'ownerless')"
 
 
@@ -151,20 +146,23 @@ def prepare(accounts: Accounts, watches: Watches, conn, base: str, row) -> Prepa
                 event
             )
             event_ids.append([str(found["event_id"]), found["event_revision"]])
-    if not event_ids:
+    prefs = watches.preferences(person_id)
+    if not event_ids and not prefs["status_email"]:
         return Prepared("empty")
     person = conn.execute(
         text(f"SELECT email FROM {accounts._t(conn, 'person')} WHERE id = :p AND state = 'active'"),
         {"p": person_id},
     ).first()
-    prefs = watches.preferences(person_id)
     if person is None or not prefs["email_on"] or prefs["bounced"]:
         return Prepared("suppressed", event_ids=event_ids)
     return Prepared("send", person.email, list(groups.values()), event_ids)
 
 
 def render(prepared: Prepared, cadence: str, base: str, tokens: dict[str, str]) -> mail.Message:
-    """The email, with the unsubscribe links ``tokens`` gives: one per monitor shown, and "" for all."""
+    """The email, with the unsubscribe links ``tokens`` gives: one per monitor shown, and "" for all.
+    With nothing matched it is the status email its reader asked for (SUB-05)."""
+    if not prepared.total:
+        return mail.nothing_matched(prepared.to, cadence, base, f"{base}/console/unsubscribe/{tokens['']}")
     shown, room = [], PER_EMAIL
     for watch_id, name, events in prepared.groups:
         some = events[:room]

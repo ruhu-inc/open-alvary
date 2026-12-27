@@ -300,6 +300,20 @@ def digest(
     )
 
 
+def nothing_matched(to: str, cadence: str, base: str, stop_all: str) -> Message:
+    """The status email a person asked for: their monitors were compared, and nothing matched."""
+    span = "week" if cadence == "weekly" else "day"
+    return Message(
+        to,
+        f"Open Alvary: no changes matched your monitors this {span}",
+        f"Your monitors ran, and no recorded change matched them this {span}. Some sources may be delayed, "
+        "missing, or unreviewed, so this does not mean that no law changed.\n\n"
+        f"See your monitors, or stop these messages under Email settings: {base}/console/monitor\n\n"
+        f"Stop all monitor emails: {stop_all}\n\n" + SIGN_OFF,
+        (("List-Unsubscribe", f"<{stop_all}>"), ("List-Unsubscribe-Post", "List-Unsubscribe=One-Click")),
+    )
+
+
 def watches_paused(to: str, organisation: str, count: int, base: str) -> Message:
     noun = "monitor was" if count == 1 else "monitors were"
     return Message(

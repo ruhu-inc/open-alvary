@@ -240,6 +240,7 @@ SERVICE = Login(
             "inbox_item": READ,
             "inbox_read": "SELECT, INSERT, DELETE",
             "invitation": WRITE,
+            "matcher_checkpoint": READ,  # how far matching has come: "late" is told apart from "no matches"
             "membership": FULL,
             "notification_pref": FULL,
             "organisation": WRITE,

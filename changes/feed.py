@@ -29,6 +29,7 @@ from sqlalchemy import select, text
 from sqlalchemy.engine import Connection
 
 from changes import series
+from changes.limits import CAP, CURSOR_SECONDS, FEED_DAYS, FEED_ENTRIES, SCAN_BUDGET
 from changes.record import (
     DISCLOSED_REASONS,
     WITH_RIGHTS_REVISION,
@@ -91,10 +92,6 @@ DIMENSIONS = {
 }
 UNSUPPORTED = ("topic",)
 DOCUMENT_CLASSES = frozenset(get_args(Source.model_fields["document_type"].annotation))
-CAP = 50  # values per filter dimension (D19)
-SCAN_BUDGET = 2000  # positions one request may scan (D19)
-CURSOR_SECONDS = 15 * 60
-FEED_ENTRIES, FEED_DAYS = 50, 90  # Atom/RSS window (D19)
 ID = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$")
 LOWEST = uuid.UUID(int=0)
 HIGHEST = uuid.UUID(int=2**128 - 1)

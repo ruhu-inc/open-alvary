@@ -29,7 +29,7 @@ description: Answers to common questions, and how to reach us.
 
 **How do I know when a law changes?** Follow the [change feed](/docs/changes), or create a monitor in the console to be emailed or to receive [webhooks](/docs/webhooks). Changes cover what Open Alvary holds, not every change in a country's law.
 
-**Why didn't my monitor tell me about an older change?** A monitor tells you about changes after it starts. Use **Preview recent changes** to see what it would have matched.
+**Why didn't my monitor tell me about an older change?** A monitor tells you about changes after it starts. Use **Preview recent changes** to see what it would have matched. A monitor you paused can catch up on the last 7 days when you resume it.
 
 **My webhook endpoint isn't verified.** It must answer the challenge with `2xx` and the body `{"challenge": "<the challenge>"}` within 10 seconds, at an HTTPS address on port 443 that is reachable from the internet. Then choose **Verify** in the console. See [Webhooks](/docs/webhooks).
 

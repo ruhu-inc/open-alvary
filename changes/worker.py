@@ -25,10 +25,11 @@ from changes.digests import Digests
 from changes.digests import last_send as last_send
 from changes.digests import local_instant as local_instant
 from changes.feed import Feed, _Visibility
+from changes.limits import BATCH, PER_RUN
 from changes.watches import plan_limits, stored_filters
 
 log = logging.getLogger("open_alvary.changes.worker")
-BATCH, PER_RUN = 500, 10_000  # D19 proposals
+LAST_ID = "ffffffff-ffff-ffff-ffff-ffffffffffff"  # after every change of its revision
 
 
 class EpochChanged(RuntimeError):
@@ -77,7 +78,8 @@ def match(accounts: Accounts, now: datetime | None = None) -> int:
             dict(w)
             for w in conn.execute(
                 text(
-                    f"SELECT w.id, w.filters, w.start_revision, w.matcher_revision FROM {accounts._t(conn, 'watch')} w"
+                    f"SELECT w.id, w.filters, w.start_revision, w.matcher_revision, w.replay_from,"
+                    f" w.replay_through FROM {accounts._t(conn, 'watch')} w"
                     f" JOIN {accounts._t(conn, 'organisation')} o ON o.id = w.organisation_id"
                     f" WHERE w.state = 'active' AND o.state IN {MONITORING}"
                     " AND (w.visibility = 'organisation' OR EXISTS (SELECT 1 FROM"
@@ -114,7 +116,56 @@ def match(accounts: Accounts, now: datetime | None = None) -> int:
         endpoints = webhooks.attached(conn, accounts)  # C3: matches also go to these
         consents = webhooks.reference_consents(conn, accounts)  # and references, only under these
         visible, scanned, reached_end = _Visibility(conn), 0, False
-        while scanned < PER_RUN:
+
+        def tell(event: dict, watches: list[dict]) -> int:
+            """Match one change against these monitors: an inbox item, and a delivery, for each it matches."""
+            count = 0
+            shown = feed.project(event, visible) if watches else None
+            if shown is None:
+                return 0
+            event["series_routes"] = visible.series_of(event)["any"]
+            held = paused(event["publication_revision"])
+            for watch in watches:
+                parsed = watch["parsed"]
+                if event["publication_revision"] <= watch["start_revision"]:
+                    continue
+                # A notice that goes to everyone goes to a monitor of a series too, pause or not:
+                # its reader may hold a copy of what was withdrawn (W08).
+                if held and parsed.collection and not series.notice(event):
+                    continue
+                # The keyword is asked of the change as it is served, never of what it hides (W06).
+                reasons = parsed.matches(event, shown)
+                if reasons is None:
+                    continue
+                # What the match rested on, kept with it and asked again before it is told (W07).
+                kept = {"matched": reasons, "matcher_revision": watch["matcher_revision"]}
+                if "collection" in reasons:
+                    kept["collection"] = sorted(
+                        set(parsed.series_real or parsed.collection) & set(event["series_routes"])
+                    )
+                if "q" in reasons:
+                    kept["q"] = parsed.q
+                if watch["id"] in endpoints and event["event_type"] not in webhooks.OPT_IN:
+                    kept["attachments"] = endpoints[watch["id"]]
+                webhooks.enqueue(conn, accounts, watch["id"], event, endpoints, consents)
+                count += conn.execute(
+                    text(
+                        f"INSERT INTO {accounts._t(conn, 'inbox_item')} (id, watch_id, event_id,"
+                        " event_revision, match_reasons) VALUES (:id, :w, :e, :v, CAST(:r AS jsonb))"
+                        " ON CONFLICT (watch_id, event_id, event_revision) DO NOTHING"
+                    ),
+                    {
+                        "id": new_id("inb"),
+                        "w": watch["id"],
+                        "e": event["event_id"],
+                        "v": event["event_revision"],
+                        "r": json.dumps(kept),
+                    },
+                ).rowcount
+            return count
+
+        def scan(low: tuple, high: int):
+            """The changes after ``low`` up to revision ``high``, a batch in the log's order."""
             rows = (
                 conn.execute(
                     text(
@@ -122,60 +173,24 @@ def match(accounts: Accounts, now: datetime | None = None) -> int:
                         " > (:r, :e, :v) AND publication_revision <= :h"
                         " ORDER BY publication_revision, event_id, event_revision LIMIT :n"
                     ),
-                    {"r": position[0], "e": position[1], "v": position[2], "h": high, "n": BATCH},
+                    {"r": low[0], "e": low[1], "v": low[2], "h": high, "n": BATCH},
                 )
                 .mappings()
                 .all()
             )
             visible.prepare_series(rows)  # each change's routes, once for the batch
+            return rows
+
+        while scanned < PER_RUN:
+            rows = scan(position, high)
             for row in rows:
-                event = dict(row)
-                shown = feed.project(event, visible) if watches else None
-                if shown is not None:
-                    event["series_routes"] = visible.series_of(event)["any"]
-                    held = paused(event["publication_revision"])
-                    for watch in watches:
-                        parsed = watch["parsed"]
-                        if event["publication_revision"] <= watch["start_revision"]:
-                            continue
-                        # A notice that goes to everyone goes to a monitor of a series too, pause or not:
-                        # its reader may hold a copy of what was withdrawn (W08).
-                        if held and parsed.collection and not series.notice(event):
-                            continue
-                        # The keyword is asked of the change as it is served, never of what it hides (W06).
-                        reasons = parsed.matches(event, shown)
-                        if reasons is None:
-                            continue
-                        # What the match rested on, kept with it and asked again before it is told (W07).
-                        kept = {"matched": reasons, "matcher_revision": watch["matcher_revision"]}
-                        if "collection" in reasons:
-                            kept["collection"] = sorted(
-                                set(parsed.series_real or parsed.collection) & set(event["series_routes"])
-                            )
-                        if "q" in reasons:
-                            kept["q"] = parsed.q
-                        if watch["id"] in endpoints and event["event_type"] not in webhooks.OPT_IN:
-                            kept["attachments"] = endpoints[watch["id"]]
-                        webhooks.enqueue(conn, accounts, watch["id"], event, endpoints, consents)
-                        matched += conn.execute(
-                            text(
-                                f"INSERT INTO {accounts._t(conn, 'inbox_item')} (id, watch_id, event_id,"
-                                " event_revision, match_reasons) VALUES (:id, :w, :e, :v, CAST(:r AS jsonb))"
-                                " ON CONFLICT (watch_id, event_id, event_revision) DO NOTHING"
-                            ),
-                            {
-                                "id": new_id("inb"),
-                                "w": watch["id"],
-                                "e": event["event_id"],
-                                "v": event["event_revision"],
-                                "r": json.dumps(kept),
-                            },
-                        ).rowcount
+                matched += tell(dict(row), watches)
                 position = (row["publication_revision"], row["event_id"], row["event_revision"])
             scanned += len(rows)
             if len(rows) < BATCH:
                 reached_end = True
                 break
+        matched += catch_up(conn, accounts, watches, scan, tell, PER_RUN - scanned)
         # An idle pass completes too. One that stopped at its limit leaves work behind and does not; nor
         # does a pass that began before another already recorded move the mark back.
         conn.execute(
@@ -186,6 +201,42 @@ def match(accounts: Accounts, now: datetime | None = None) -> int:
             ),
             {"r": position[0], "e": position[1], "v": position[2], "done": reached_end, "began": began},
         )
+    return matched
+
+
+def catch_up(conn, accounts: Accounts, watches: list[dict], scan, tell, room: int) -> int:
+    """Match resumed monitors against what passed while they were paused (SUB-03), in what is left of the
+    run: new changes come first. Whole publications at a time, so a monitor's place is a revision; one
+    not finished goes on from there at the next run."""
+    matched = 0
+    for watch in sorted((w for w in watches if w["replay_from"] is not None), key=lambda w: w["replay_from"]):
+        place, done, at = (watch["replay_from"], LAST_ID, 2147483647), watch["replay_from"], None
+        finished = False
+        # A publication is never left half gone over, however large, or its monitor would not move on.
+        while room > 0 or done == watch["replay_from"]:
+            rows = scan(place, watch["replay_through"])
+            for row in rows:
+                if at is not None and row["publication_revision"] != at:
+                    done = at
+                at = row["publication_revision"]
+                matched += tell(dict(row), [watch])
+                place = (row["publication_revision"], row["event_id"], row["event_revision"])
+            room -= len(rows)
+            if len(rows) < BATCH:
+                finished = True
+                break
+        conn.execute(
+            text(
+                f"UPDATE {accounts._t(conn, 'watch')} SET replay_from = :r, replay_through = :t WHERE id = :w"
+            ),
+            {
+                "w": watch["id"],
+                "r": None if finished else done,
+                "t": None if finished else watch["replay_through"],
+            },
+        )
+        if room <= 0:
+            break
     return matched
 
 

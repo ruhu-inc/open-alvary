@@ -2,12 +2,13 @@
 // and, if chosen, in a daily or weekly email. Also the digest settings and the unsubscribe page.
 import React, { useEffect, useRef, useState } from "react";
 import { SERIES_KINDS } from "../site";
-import { Bell, Check, ListPlus, Pause, Pencil, Play, Plus, Trash2 } from "lucide-react";
+import { Bell, ListPlus, Pause, Pencil, Play, Plus, Trash2 } from "lucide-react";
 import { ApiError, api, go } from "./api";
 import { Dialog, External, Loading, Mark, Pill, Problem, useAsync, when } from "./ui";
 import { Heading, type PageProps } from "./pages";
 import { setUnsaved } from "./route";
-import { type Card, ChangeCard } from "../change-card";
+import { type ChangeEvent, type Coverage, Inbox } from "./inbox";
+import { CLOSED, LABEL, REFERENCE, TYPES } from "./kinds";
 
 type Filters = {
   jurisdiction: string[];
@@ -32,6 +33,9 @@ type Watch = {
   email: "off" | "daily" | "weekly";
   unread: number;
   activated_at: string;
+  paused_at?: string | null;
+  // Resumed, and still being compared with what was recorded while it was paused.
+  catching_up?: boolean;
   // What its owner should know about it: an authority with no public records now, a webhook paused.
   notices: string[];
   missed_changes?: string;
@@ -39,23 +43,7 @@ type Watch = {
   collections?: Series[];
 };
 type Limits = { watches: number; digest: "off" | "weekly" | "daily"; shared: boolean; used: number };
-type ChangeEvent = {
-  event_id: string;
-  event_type: string;
-  committed_at: string;
-  jurisdiction: { id: string; name: string } | null;
-  // A record no longer public, named by its IDs only, has no title or link.
-  work: { id: string; title: string | null; url: string | null } | null;
-  summary: string;
-  card?: Card;
-};
-// What a list of matches may be taken to mean, and what is known of each country it looks at.
-type Coverage = {
-  wording: string;
-  status: { id: string; name: string; state: "checked" | "incomplete" | "unavailable"; wording: string }[];
-  not_covered: string[];
-};
-type Authority = { id: string; name: string; public_works?: number };
+type Authority = { id: string; name: string; public_works?: number; last_change_at?: string | null };
 type Series = { id: string; name: string; kind: string };
 type Preview = {
   events: ChangeEvent[];
@@ -76,15 +64,6 @@ type FromSearch = Preview & {
   starts: string;
 };
 type Prefill = { work?: string; title?: string; authority?: Authority; issuer?: string; search?: FromSearch };
-type InboxItem = {
-  id: string;
-  watch: { id: string; name: string };
-  // The other monitors that matched the same change: it is shown once.
-  also?: { id: string; name: string }[];
-  matched_at: string;
-  read: boolean;
-  event: ChangeEvent;
-};
 // Several monitors made together. A pack is a list to choose from: each member becomes an ordinary monitor.
 type PackMember = {
   name: string;
@@ -106,29 +85,6 @@ type PackPreview = {
   notice: string;
 };
 type Country = { id: string; name: string; works: number };
-
-const TYPES: [string, string][] = [
-  ["catalogue_added", "Added"],
-  ["metadata_corrected", "Corrected"],
-  ["text_version_published", "Text published"],
-  ["legal_effect_recorded", "Legal effect"],
-  ["withdrawal", "Withdrawn"],
-  ["coverage_changed", "Coverage"],
-  ["membership_recorded", "Membership"],
-  ["suspension_recorded", "Suspension"],
-  ["treatment_recorded", "Treatment"],
-  ["rights_changed", "Rights"],
-];
-// A kind no change is made of now: offered to no new monitor, and shown on one that already has it.
-const CLOSED = "treatment_recorded";
-// Told only to a monitor that asks for it, and set apart from the other kinds: one record cites another.
-const REFERENCE = "reference_recorded";
-const LABEL: Record<string, string> = {
-  ...Object.fromEntries(TYPES),
-  [REFERENCE]: "Reference",
-  source_publication_observed: "Publication observed",
-  proposal_recorded: "Proposal",
-};
 
 function hasOtherFilters(filters: Partial<Filters>) {
   return Boolean(
@@ -197,14 +153,15 @@ function useCountries() {
 export function WatchesPage({ org }: PageProps) {
   const [tab, setTab] = useState<"inbox" | "watches">("inbox");
   const watches = useAsync(
-    () => api<{ watches: Watch[]; limits: Limits; default_kinds?: string[] }>(`/organisations/${org.id}/watches`),
+    () => api<{ watches: Watch[]; unread?: number; limits: Limits; default_kinds?: string[] }>(`/organisations/${org.id}/watches`),
     [org.id],
   );
-  const inbox = useAsync(() => api<{ items: InboxItem[]; coverage: Coverage }>(`/organisations/${org.id}/inbox`), [org.id]);
+  const [version, setVersion] = useState(0);
   const countries = useCountries();
   const [editing, setEditing] = useState<Watch | "new" | null>(null);
   const [prefill, setPrefill] = useState<Prefill | null>(null);
   const [deleting, setDeleting] = useState<Watch | null>(null);
+  const [resuming, setResuming] = useState<Watch | null>(null);
   const [packing, setPacking] = useState(false);
   const [made, setMade] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
@@ -246,18 +203,32 @@ export function WatchesPage({ org }: PageProps) {
   if (watches.error) return <Problem error={watches.error} />;
   const { watches: list, limits } = watches.data!;
   const everyKind = watches.data!.default_kinds ?? [];
-  const items = inbox.data?.items ?? [];
-  const unread = items.filter((i) => !i.read).length;
+  const unread = watches.data!.unread ?? 0;
   const full = limits.used >= limits.watches;
   async function act(work: () => Promise<unknown>) {
     setError(null);
     try {
       await work();
       watches.reload();
-      inbox.reload();
+      setVersion((v) => v + 1);
     } catch (e) {
       setError(e);
     }
+  }
+  const setState = (w: Watch, state: Watch["state"], catchUp = false) =>
+    act(() =>
+      api(`/organisations/${org.id}/watches/${w.id}`, {
+        method: "PATCH",
+        body: { state, revision: w.revision, ...(catchUp ? { catch_up: true } : {}) },
+      }),
+    );
+  // The tabs pattern: one stop for the Tab key, the arrow keys between them.
+  function turn(event: React.KeyboardEvent) {
+    const to = { ArrowLeft: "inbox", ArrowRight: "watches", Home: "inbox", End: "watches" }[event.key] as typeof tab | undefined;
+    if (!to) return;
+    event.preventDefault();
+    setTab(to);
+    document.getElementById(`tab-${to}`)?.focus();
   }
   return (
     <>
@@ -289,69 +260,38 @@ export function WatchesPage({ org }: PageProps) {
           {made}
         </p>
       ) : null}
-      <div className="tabs" role="tablist">
-        <button role="tab" type="button" aria-selected={tab === "inbox"} onClick={() => setTab("inbox")}>
-          Inbox {unread ? <Pill tone="good">{unread} new</Pill> : null}
-        </button>
-        <button role="tab" type="button" aria-selected={tab === "watches"} onClick={() => setTab("watches")}>
-          Your monitors <span className="fine">({list.length})</span>
-        </button>
+      <div className="tabs" role="tablist" aria-label="Inbox and monitors" onKeyDown={turn}>
+        {(["inbox", "watches"] as const).map((id) => (
+          <button
+            key={id}
+            id={`tab-${id}`}
+            role="tab"
+            type="button"
+            aria-selected={tab === id}
+            aria-controls={tab === id ? "monitor-panel" : undefined}
+            tabIndex={tab === id ? 0 : -1}
+            onClick={() => setTab(id)}
+          >
+            {id === "inbox" ? (
+              <>Inbox {unread ? <Pill tone="good">{unread} new</Pill> : null}</>
+            ) : (
+              <>
+                Your monitors <span className="fine">({list.length})</span>
+              </>
+            )}
+          </button>
+        ))}
       </div>
+      <div id="monitor-panel" role="tabpanel" aria-labelledby={`tab-${tab}`}>
       {tab === "inbox" ? (
-        items.length ? (
-          <div className="card">
-            <div className="card-head">
-              <div>
-                <h2>Latest matches</h2>
-                <CoverageNote coverage={inbox.data?.coverage} />
-              </div>
-              {unread ? (
-                <button className="link" type="button" onClick={() => act(() => api(`/organisations/${org.id}/inbox/read`, { method: "POST", body: {} }))}>
-                  <Check size={14} aria-hidden="true" /> Mark all read
-                </button>
-              ) : null}
-            </div>
-            <ol className="inbox">
-              {items.map((item) => (
-                <li key={item.id} className={item.read ? "" : "unread"}>
-                  <div className="inbox-meta">
-                    <Pill>{LABEL[item.event.event_type] ?? item.event.event_type}</Pill>
-                    <span>Recorded by Open Alvary {when(item.event.committed_at)}</span>
-                    <span>
-                      · {item.watch.name}
-                      {item.also?.length ? ", " + item.also.map((w) => w.name).join(", ") : ""}
-                    </span>
-                  </div>
-                  {item.event.work?.url ? (
-                    <External href={item.event.work.url} className="inbox-title">
-                      {item.event.work.title}
-                    </External>
-                  ) : item.event.work ? (
-                    <span className="inbox-title">{item.event.work.id}</span>
-                  ) : null}
-                  <p>{item.event.summary}</p>
-                  <ChangeCard card={item.event.card} summary={item.event.summary} />
-                </li>
-              ))}
-            </ol>
-          </div>
-        ) : (
-          <div className="empty">
-            <Bell size={28} strokeWidth={1.5} aria-hidden="true" />
-            <h2>{list.length ? "No matches yet" : "Nothing monitored yet"}</h2>
-            <p className="lede">
-              {list.length
-                ? "A monitor tells you about changes after it starts. New matches will appear here."
-                : "Create a monitor to hear when laws in a country, or a record you follow, change."}
-            </p>
-            {list.length ? <CoverageNote coverage={inbox.data?.coverage} /> : null}
-            {!list.length ? (
-              <button className="btn" type="button" onClick={() => setEditing("new")}>
-                <Plus size={16} aria-hidden="true" /> New monitor
-              </button>
-            ) : null}
-          </div>
-        )
+        <Inbox
+          org={org.id}
+          monitors={list}
+          version={version}
+          onRead={() => (watches.reload(), setVersion((v) => v + 1))}
+          onNew={() => (setPrefill(null), setEditing("new"))}
+          onMonitors={() => setTab("watches")}
+        />
       ) : list.length ? (
         <div className="table-wrap keys-table monitors-table">
           <table>
@@ -371,8 +311,9 @@ export function WatchesPage({ org }: PageProps) {
                   <td className="key-name">
                     {w.name} {w.visibility === "organisation" ? <Pill>Shared</Pill> : null}
                     <small>
-                      {describe(w.filters, countries, everyKind)} · started {when(w.activated_at)}
+                      {describe(w.filters, countries, everyKind)} · {w.state === "paused" && w.paused_at ? `paused since ${when(w.paused_at)}` : `started ${when(w.activated_at)}`}
                     </small>
+                    {w.catching_up ? <small>Catching up on what was recorded during its pause.</small> : null}
                     {w.missed_changes && (
                       <a className="text-link" href={w.missed_changes}>See changes in these series during the pause</a>
                     )}
@@ -393,14 +334,8 @@ export function WatchesPage({ org }: PageProps) {
                         <button
                           className="link"
                           type="button"
-                          onClick={() =>
-                            act(() =>
-                              api(`/organisations/${org.id}/watches/${w.id}`, {
-                                method: "PATCH",
-                                body: { state: w.state === "active" ? "paused" : "active", revision: w.revision },
-                              }),
-                            )
-                          }
+                          aria-label={`${w.state === "active" ? "Pause" : "Resume"} ${w.name}`}
+                          onClick={() => (w.state === "active" ? setState(w, "paused") : setResuming(w))}
                         >
                           {w.state === "active" ? <Pause size={14} aria-hidden="true" /> : <Play size={14} aria-hidden="true" />}
                           {w.state === "active" ? " Pause" : " Resume"}
@@ -427,6 +362,18 @@ export function WatchesPage({ org }: PageProps) {
           </button>
         </div>
       )}
+      </div>
+      {resuming ? (
+        <ResumeDialog
+          watch={resuming}
+          onClose={() => setResuming(null)}
+          onResume={(catchUp) => {
+            const watch = resuming;
+            setResuming(null);
+            setState(watch, "active", catchUp);
+          }}
+        />
+      ) : null}
       {editing ? (
         <WatchDialog
           everyKind={everyKind}
@@ -667,51 +614,81 @@ function PackDialog({
   );
 }
 
-// What a list of matches may be taken to mean. The wording differs for an empty and a non-empty list;
-// what is known of each country's sources opens beneath it.
-function CoverageNote({ coverage }: { coverage?: Coverage | null }) {
-  if (!coverage) return null;
+// Resuming goes on from now. What was missed is offered, never sent unasked: it can be a lot at once.
+function ResumeDialog({ watch, onClose, onResume }: { watch: Watch; onClose: () => void; onResume: (catchUp: boolean) => void }) {
+  const [catchUp, setCatchUp] = useState(false);
+  const long = Boolean(watch.paused_at) && Date.now() - new Date(watch.paused_at!).getTime() > 7 * 86400 * 1000;
   return (
-    <div className="coverage-note">
-      <p className="fine">{coverage.wording}</p>
-      {coverage.status.length || coverage.not_covered.length ? (
-        <details>
-          <summary>What is known about each country's sources</summary>
-          <ul>
-            {coverage.status.map((s) => (
-              <li key={s.id}>
-                <b>{s.name}</b> {s.wording}
-              </li>
-            ))}
-            {coverage.not_covered.map((id) => (
-              <li key={id}>
-                <b>{id.toUpperCase()}</b> No public records are held for this country.
-              </li>
-            ))}
-          </ul>
-        </details>
-      ) : null}
-    </div>
+    <Dialog title={`Resume “${watch.name}”?`} onClose={onClose}>
+      <form
+        className="form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          onResume(catchUp);
+        }}
+      >
+        <fieldset className="field plain">
+          <legend>{watch.paused_at ? `Paused since ${when(watch.paused_at)}` : "This monitor is paused"}</legend>
+          <label className={"choice" + (catchUp ? "" : " on")}>
+            <input type="radio" name="resume-from" checked={!catchUp} onChange={() => setCatchUp(false)} />
+            <span>
+              Continue from now
+              <small>Changes recorded during the pause are not matched.</small>
+            </span>
+          </label>
+          <label className={"choice" + (catchUp ? " on" : "")}>
+            <input type="radio" name="resume-from" checked={catchUp} onChange={() => setCatchUp(true)} />
+            <span>
+              Also match what it missed
+              <small>
+                {long ? "The last 7 days only: anything earlier is not matched." : "Everything recorded during the pause."} Matches go to the
+                inbox, and to any email or webhook this monitor uses.
+              </small>
+            </span>
+          </label>
+        </fieldset>
+        <div className="dialog-actions">
+          <button className="btn secondary" type="button" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="btn" type="submit">
+            Resume monitor
+          </button>
+        </div>
+      </form>
+    </Dialog>
   );
 }
 
 function EmailChoice({ org, watch, limits, onChange }: { org: string; watch: Watch; limits: Limits; onChange: () => void }) {
+  const [error, setError] = useState<unknown>(null);
+  const [saving, setSaving] = useState(false);
+  async function choose(email: string) {
+    setError(null);
+    setSaving(true);
+    try {
+      await api(`/organisations/${org}/watches/${watch.id}/email`, { method: "POST", body: { email } });
+      onChange();
+    } catch (e) {
+      setError(e); // the list still shows what is saved
+    } finally {
+      setSaving(false);
+    }
+  }
   return (
-    <label className="inline-select">
-      <span className="sr-only">Email for {watch.name}</span>
-      <select
-        value={watch.email}
-        onChange={(e) =>
-          api(`/organisations/${org}/watches/${watch.id}/email`, { method: "POST", body: { email: e.target.value } }).then(onChange)
-        }
-      >
-        <option value="off">No email</option>
-        <option value="weekly">Weekly</option>
-        <option value="daily" disabled={limits.digest !== "daily"}>
-          Daily
-        </option>
-      </select>
-    </label>
+    <>
+      <label className="inline-select">
+        <span className="sr-only">Email for {watch.name}</span>
+        <select value={watch.email} aria-busy={saving} onChange={(e) => !saving && choose(e.target.value)}>
+          <option value="off">No email</option>
+          <option value="weekly">Weekly</option>
+          <option value="daily" disabled={limits.digest !== "daily"}>
+            Daily
+          </option>
+        </select>
+      </label>
+      <Problem error={error} onDismiss={() => setError(null)} />
+    </>
   );
 }
 
@@ -1124,6 +1101,16 @@ function WatchDialog({
                   {preview.events.length ? "" : "Last 90 days: "}
                   {preview.coverage.wording}
                 </p>
+                {preview.issuers.length ? (
+                  <ul className="preview-list">
+                    {preview.issuers.map((a) => (
+                      <li key={a.id}>
+                        <b>{a.name}</b> · {plural(a.public_works ?? 0, "public record", "public records")} ·{" "}
+                        {a.last_change_at ? `last change recorded ${when(a.last_change_at)}` : "no change recorded yet"}
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
                 {preview.issuer_notice && issuers.length ? <p className="fine">{preview.issuer_notice}</p> : null}
                 {preview.references_notice ? <p className="fine">{preview.references_notice}</p> : null}
               </>
@@ -1157,7 +1144,7 @@ function WatchDialog({
 }
 
 // ---------- the person's digest settings (in Settings, under Preferences) ----------
-type Prefs = { timezone: string; daily_time: string; weekly_day: number; email_on: boolean; bounced: boolean };
+type Prefs = { timezone: string; daily_time: string; weekly_day: number; email_on: boolean; status_email?: boolean; bounced: boolean };
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
 function timeZones(): string[] {
@@ -1198,6 +1185,18 @@ export function DigestSettings() {
         <span>
           Send digest emails
           <small>Matches always stay in your inbox in the console.</small>
+        </span>
+      </label>
+      <label className={"choice" + (form.email_on ? "" : " disabled")}>
+        <input
+          type="checkbox"
+          checked={form.status_email ?? false}
+          disabled={!form.email_on}
+          onChange={(e) => setForm({ ...form, status_email: e.target.checked })}
+        />
+        <span>
+          Also email me when nothing matched
+          <small>A short note on the same schedule, so that silence is never mistaken for a missed email.</small>
         </span>
       </label>
       <div className="grid3">
