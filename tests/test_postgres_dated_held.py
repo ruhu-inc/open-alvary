@@ -135,9 +135,15 @@ def test_a_withdrawal_in_the_workbench_is_the_reviews_next_revision_and_takes_it
     activate(store.engine, ids, by="Test Approver")
     assert client(stored(store.engine)).get(URL + "/text?as_of=2025-06-30&language=en").status_code == 200
     body["reviews"].append(body["reviews"][0] | {"revision": 2, "review_state": "withdrawn"})
-    # A mapping withdrawn in the workbench keeps its place: the catalogue's mappings are never edited.
+    # A mapping withdrawn in the workbench keeps its place: the catalogue's mappings are never edited. No
+    # approved review is left standing on one: the export is refused until it is withdrawn too.
     body["mappings"].append(body["mappings"][0] | {"revision": 2, "review_state": "withdrawn"})
+    mapped = next(r for r in body["reviews"] if r.get("mapping") == MAPPING)
+    with pytest.raises(Refused, match="which was withdrawn: withdraw it too"):
+        dated_held.stage_held(store.engine, body)
+    assert len(rows(store)) == 7
+    body["reviews"].append(mapped | {"revision": 2, "review_state": "withdrawn"})
     report = dated_held.stage_held(store.engine, body)
-    assert (report["reviews_added"], report["mappings_added"], report["unchanged"]) == (1, 0, 8)
+    assert (report["reviews_added"], report["mappings_added"], report["unchanged"]) == (2, 0, 8)
     assert activate(store.engine, [rid(1)], by="Test Approver")["deactivated"] == 1
     assert client(stored(store.engine)).get(URL + "/text?as_of=2025-06-30&language=en").status_code == 404

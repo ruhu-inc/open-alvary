@@ -15,6 +15,7 @@ from test_workbench_citations import world as world  # noqa: F401
 
 from api import courts
 from operations.precedent import PrecedentFile
+from workbench import precedent
 
 ADVOCATE = "Advocate of the High Court of Xland"
 URL = f"/api/documents/{CITING}"
@@ -73,6 +74,22 @@ def approved(world):
         == 200
     )
     return pid, reviewer, approver
+
+
+def test_a_proposition_under_a_dissenting_heading_is_not_recorded_as_the_majoritys(world, books, monkeypatch):
+    """EDT-06, KW-S4-01: the opinion a proposition names is the one the text heads its paragraph with."""
+    books(register())
+    reviewer = signed_in(world, "reviewer@example.org")
+    read = precedent.paragraphs
+    monkeypatch.setattr(
+        precedent,
+        "paragraphs",
+        lambda text: {k: v | {"opinion": "DISSENTING JUDGMENT OF ROE, JSC"} for k, v in read(text).items()},
+    )
+    refused = propose(reviewer)
+    assert refused.status_code == 422
+    assert "heads this paragraph's opinion as a dissent" in refused.json()["message"]
+    assert propose(reviewer, opinion="dissent", role="other").status_code == 200
 
 
 def test_a_proposition_is_a_paragraphs_own_words_proposed_by_one_account_and_approved_by_another(

@@ -250,6 +250,27 @@ def test_a_mapping_joins_one_provision_across_two_editions_and_a_review_names_it
     listed = reviewer.get(URL).json()
     assert listed["mappings"][0]["status"] == "approved"
     assert listed["reviews"][0]["review"]["mapping"] == mapping_id
+    # A withdrawn mapping never leaves a review standing on it: the review is withdrawn first, and one
+    # still waiting is not approved on a mapping that has gone (Q04.4: a changed dependency is not used).
+    review_id = joined.json()["dated_review_id"]
+    waiting = propose(reviewer, previous=old, mapping=mapping_id).json()["dated_review_id"]
+    assert decide(
+        approver, "reviews", "dated_review_id", review_id, "approved", 1, approver_role=ROLE
+    ).is_success
+
+    def withdraw():
+        return decide(
+            approver, "mappings", "mapping_id", mapping_id, "withdrawn", 2, comment="Wrong section."
+        )
+
+    held = withdraw()
+    assert held.status_code == 409 and "withdraw them first (section 1 from" in held.json()["message"]
+    assert decide(
+        approver, "reviews", "dated_review_id", review_id, "withdrawn", 2, comment="Wrong section."
+    ).is_success
+    assert withdraw().status_code == 200
+    late = decide(approver, "reviews", "dated_review_id", waiting, "approved", 1, approver_role=ROLE)
+    assert late.status_code == 409 and "no longer approved" in late.json()["message"]
 
 
 def test_a_coverage_statement_is_bound_to_the_reviewed_changes_held_and_rests_on_a_public_record(

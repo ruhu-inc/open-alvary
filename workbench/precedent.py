@@ -29,6 +29,7 @@ from operations.precedent import ASSESSMENT_ID, PROPOSITION_ID, AssessmentIn, Pr
 from workbench import auth, content, publication
 from workbench.citations import AGENT_WRITE_REFUSED, paragraphs
 from workbench.editorial import head_of, histories, problems
+from workbench.findings import said_otherwise
 from workbench.store import Conflict
 
 # Each status, the status it follows, and the role that may record it.
@@ -220,6 +221,12 @@ def install(app: FastAPI, store, library, review) -> None:
             raise HTTPException(422, f"No paragraph {held['locator']} in this text")
         if words_of(str(held["quote"])) not in paragraph["words"]:
             raise HTTPException(422, "The passage is not this paragraph's words as the text now stands")
+        if named := said_otherwise(paragraph.get("opinion") or "", str(held.get("opinion") or "")):
+            raise HTTPException(
+                422,
+                f"The text heads this paragraph's opinion as a {named}: record the proposition as from that "
+                "opinion, or correct the judgment's structure first",
+            )
         revision = save(
             "proposition", item_id, body | {"expected_revision": 0}, who, act_id, work, held, "proposed"
         )

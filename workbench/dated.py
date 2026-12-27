@@ -490,17 +490,8 @@ def install(app: FastAPI, store, library, review, siblings=None) -> None:
                                      "effective": absent["effective"]}  # fmt: skip
         if ("previous" in held) != ("mapping" in held):
             raise HTTPException(422, "An earlier provision is named with the approved mapping that joins it")
-        if "mapping" in held:
-            mapped = approved(store.component_mapping_revisions(work), "mapping_id").get(held["mapping"])
-            joins = mapped and all(
-                mapped["mapping"][side][k] == held[pin][k]
-                for side, pin in (("from_pin", "previous"), ("to_pin", "selected"))
-                for k in ("document", "locator", "content_hash", "span_hash", "published")
-            )
-            if not joins:
-                raise HTTPException(
-                    422, "mapping: no approved mapping joins those two provisions as they stand"
-                )
+        if "mapping" in held and not joined(work, held):
+            raise HTTPException(422, "mapping: no approved mapping joins those two provisions as they stand")
         if held.get("supersedes"):
             if not re.fullmatch(REVIEW_ID, str(held["supersedes"])) or not head_of(
                 store.dated_review_revisions(work), "dated_review_id", held["supersedes"]
@@ -584,6 +575,15 @@ def install(app: FastAPI, store, library, review, siblings=None) -> None:
                         work, "coverage", held, "proposed")  # fmt: skip
         return {"coverage_id": coverage_id, "revision": revision, "inventory": held["inventory"]}
 
+    def joined(work: str, held: dict) -> bool:
+        """Whether the mapping a review names is approved now and joins its two provisions."""
+        mapped = approved(store.component_mapping_revisions(work), "mapping_id").get(held["mapping"])
+        return bool(mapped) and all(
+            mapped["mapping"][side][k] == held[pin][k]
+            for side, pin in (("from_pin", "previous"), ("to_pin", "selected"))
+            for k in ("document", "locator", "content_hash", "span_hash", "published")
+        )
+
     def decide(request: Request, act_id: str, body: dict, kind: str):
         rows_of, saver, key, noun, pattern = {
             "reviews": (store.dated_review_revisions, store.save_dated_review, "dated_review_id", "review", REVIEW_ID),
@@ -611,6 +611,20 @@ def install(app: FastAPI, store, library, review, siblings=None) -> None:
             )
         if status != "approved" and not str(body.get("comment") or "").strip():
             raise HTTPException(422, "Say why")
+        if kind == "mappings" and status == "withdrawn":
+            # The catalogue keeps every mapping it was given; what goes out of use is a review. So a
+            # mapping is withdrawn after the reviews that rest on it, and never leaves one standing.
+            rest = [
+                head["review"]
+                for head in approved(store.dated_review_revisions(work), "dated_review_id").values()
+                if head["review"].get("mapping") == item
+            ]
+            if rest:
+                first = f"{rest[0]['component']} from {rest[0]['starts_on']}"
+                more = f" and {len(rest) - 1} more" if len(rest) > 1 else ""
+                raise HTTPException(
+                    409, f"Approved reviews rest on this mapping: withdraw them first ({first}{more})"
+                )
         if status == "approved":
             role_said = " ".join(str(body.get("approver_role") or "").split())
             if not role_said or len(role_said) > 300:
@@ -629,6 +643,10 @@ def install(app: FastAPI, store, library, review, siblings=None) -> None:
                     )
             if differs := one_day(held, item):
                 raise HTTPException(409, differs)
+            if kind == "reviews" and "mapping" in held and not joined(work, held):
+                raise HTTPException(
+                    409, "The mapping this review names is no longer approved: propose the review again"
+                )
             try:
                 if kind == "reviews":
                     check_review(item, held, names)

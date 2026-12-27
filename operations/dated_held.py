@@ -10,7 +10,8 @@ only after ``activate``, which checks every dependency again.
 
 A review keeps its ID; each approved or withdrawn step is one revision. A mapping, once approved, keeps
 its place among its provision's mappings whether or not it was later withdrawn in the workbench: the
-catalogue's mappings are never edited, and a withdrawn one is only no longer offered to new reviews.
+catalogue's mappings are never edited. The workbench withdraws a mapping only after the reviews that rest
+on it, and an export where an approved review still names a withdrawn one is refused whole.
 """
 
 import argparse
@@ -89,6 +90,14 @@ def complete(service, held: dict) -> tuple[DatedReviewFile, tuple[AttestationIn,
                 "reviewed_by": m["reviewed_by"], "approved_by": m["approved_by"],
             }
         )  # fmt: skip
+    gone = {m["id"] for m in held.get("mappings", ()) if m["review_state"] == "withdrawn"}
+    last = {}
+    for r in held.get("reviews", ()):
+        if r["revision"] >= last.get(r["id"], r)["revision"]:
+            last[r["id"]] = r
+    for r in last.values():
+        if r["review_state"] == "approved" and r.get("mapping") in gone:
+            raise Refused(f"{r['id']} rests on mapping {r['mapping']}, which was withdrawn: withdraw it too")
     reviews = []
     for r in held.get("reviews", ()):
         if r.get("mapping") and r["mapping"] not in numbers:

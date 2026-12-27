@@ -219,7 +219,18 @@ def create_service(
             return JSONResponse(status_code=503, content={"status": "unavailable"})
         return JSONResponse({"status": "ok"}, headers={"Cache-Control": "no-store"})
 
-    service.mount("/site/v1", create_site_app(catalogue, release_root, site_admission, traffic, reports))
+    # The approved dated reviews in use (M9b). Read only while the public date control is on (QD05).
+    dated_reviews = None
+    if catalogue.engine.dialect.name == "postgresql":
+        from operations.dated_reviews import stored
+
+        dated_reviews = stored(catalogue.engine)
+    service.mount(
+        "/site/v1",
+        create_site_app(
+            catalogue, release_root, site_admission, traffic, reports, dated_reviews=dated_reviews
+        ),
+    )
     service.mount("/downloads", create_downloads_app(catalogue, release_root, site_admission, traffic))
     accounts_on = store.engine.dialect.name == "postgresql" and os.getenv("ALVARY_ACCOUNTS") == "1"
     domain = os.getenv("PUBLIC_DOMAIN")
