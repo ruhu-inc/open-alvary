@@ -524,7 +524,20 @@ def create_v1_app(
         service: LegacyCatalogue = Depends(catalogue),
     ) -> LegalChangePage:
         check_source(request, service, source_id)
-        return service.legal_changes(source_id, locator=locator, limit=limit, cursor=cursor)
+        asked = dict(locator=locator, limit=limit, cursor=cursor)
+        page = service.legal_changes(source_id, **asked)
+        said = settled(page.model_dump(mode="json"))
+
+        def recheck() -> bool:
+            """Immediately before the first byte (GRF-11): each change, and each record it names, is as it
+            was read, or nothing of this answer is sent."""
+            try:
+                with session() as fresh:
+                    return settled(fresh.legal_changes(source_id, **asked).model_dump(mode="json")) == said
+            except (SourceUnavailable, InvalidSearch, FeedError):
+                return False
+
+        return checked(request, page.model_dump_json().encode(), recheck, None)
 
     @app.get("/sources/{source_id}/expressions")
     def expressions(

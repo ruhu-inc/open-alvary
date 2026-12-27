@@ -363,8 +363,57 @@ def test_site_counts_the_omitted_change_beyond_the_first_page(store, tmp_path):
     assert page["total"] == 101 and len(page["items"]) == 100
     assert all(c["texts"][0]["in_this_text"] == "yes" for c in page["items"])
     assert page["version_summaries"] == [
-        {"version_id": version.id, "language": "en", "content_hash": version.content_hash, "not_in_text": 1}
-    ]
+        {
+            "version_id": version.id, "language": "en", "content_hash": version.content_hash,
+            "included": 100, "omitted": 0, "partial": 0, "unchecked": 1,
+        }
+    ]  # fmt: skip
+
+
+def test_a_hundred_corrected_changes_cannot_hide_the_current_ones(store, tmp_path):
+    """AR25 (Q04-T25): what a later review corrected is left out before the reader's hundred are chosen,
+    counted or cut; the history keeps every one, and says which change corrects it."""
+    from api.catalogue import LegacyCatalogue
+    from api.repositories import LegacyRepository
+    from api.site import create_site_app
+
+    _, version, _ = publish_act(store, UNITS)
+    no, yes = {version.id: "no"}, {version.id: "yes"}
+    wrong = [change("substituted", date_from="2030-01-01", in_texts=no) for _ in range(100)]
+    right = [change("substituted", date_from="2023-10-02", in_texts=yes) for _ in wrong]
+    for (_, corrected), (old, _) in zip(right, wrong, strict=True):
+        corrected["event"]["supersedes"] = old
+    record(store, *wrong, *right, change("repealed", date_from="2023-10-01", in_texts=no))
+    page = TestClient(create_site_app(store, tmp_path)).get(f"/sources/{WORK}/legal-changes").json()
+    assert page["total"] == 101 and len(page["items"]) == 100
+    assert all(c["effective_from"] == "2023-10-02" and not c["superseded_by"] for c in page["items"])
+    counts = page["version_summaries"][0]
+    assert [counts[k] for k in ("included", "omitted", "partial", "unchecked")] == [100, 1, 0, 0]
+    with store.engine.connect() as connection:
+        history = LegacyCatalogue(LegacyRepository(connection)).legal_changes(WORK, limit=100)
+    assert history.total == 201 and all(c.superseded_by for c in history.items)
+
+
+def test_a_change_withdrawn_while_the_answer_is_sent_sends_none_of_it(store, tmp_path, monkeypatch):
+    """GRF-11: the site reads the list again just before its first byte."""
+    from api.catalogue import LegacyCatalogue
+    from api.site import create_site_app
+
+    _, version, _ = publish_act(store, UNITS)
+    record(store, change("repealed", date_from="2023-10-01"), change("substituted", date_from="2023-11-01"))
+    site = TestClient(create_site_app(store, tmp_path))
+    path = f"/sources/{WORK}/legal-changes"
+    assert site.get(path).status_code == 200
+    read, calls = LegacyCatalogue.legal_changes, []
+
+    def changing(self, *args, **asked):
+        calls.append(1)
+        page = read(self, *args, **asked)
+        return page if len(calls) == 1 else page.model_copy(update={"items": page.items[:1], "total": 1})
+
+    monkeypatch.setattr(LegacyCatalogue, "legal_changes", changing)
+    refused = site.get(path)
+    assert refused.status_code == 503 and len(calls) == 2 and "items" not in refused.json()
 
 
 def test_an_answer_kept_only_by_hash_is_not_checked_and_an_answer_never_crosses_editions(store, tmp_path):

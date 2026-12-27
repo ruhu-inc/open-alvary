@@ -134,12 +134,14 @@ test("the first hundred included events cannot hide a missing change on the next
   const items = Array.from({ length: 100 }, (_, i) => ({
     event_id: "e" + i, effect: "inserted", affected: "art. 2", precision: "unknown", texts
   }));
-  const json = { total: 101, items, version_summaries: [{ ...key, not_in_text: 1 }] };
+  const json = { total: 101, items, version_summaries: [{ ...key, included: 100, omitted: 1, partial: 0, unchecked: 0 }] };
   await changed(page, "**" + path, body => ({ ...body, changes_summary: { total: 101, not_in_text: 0 } }));
   await page.route("**" + path + "/legal-changes*", route => route.fulfill({ json }));
   await page.goto("/sources/rw-law-000-2099");
   await expect(page.locator(".law-changes-more")).toContainText("1 more");
+  await expect(page.locator(".law-changes-more")).toContainText("one of them is a change this text does not include");
   await expect(page.locator(".changes-banner")).toContainText("1 later change");
+  await expect(page.locator(".changes-banner")).toContainText("(1 not included)");
 });
 
 test("an incomplete change list cannot confirm the edition or show a misleading total", async ({ page }) => {

@@ -73,7 +73,7 @@ def test_site_summary_counts_the_unattributed_change_for_each_twin(store, tmp_pa
     a, b, _ = twins(store)
     record(store, change("substituted", in_texts={a.content_hash: "yes"}))
     page = TestClient(create_site_app(store, tmp_path)).get(f"/sources/{WORK}/legal-changes").json()
-    assert {s["version_id"]: s["not_in_text"] for s in page["version_summaries"]} == {a.id: 1, b.id: 1}
+    assert {s["version_id"]: s["unchecked"] for s in page["version_summaries"]} == {a.id: 1, b.id: 1}
 
 
 def test_retrieval_qualifies_a_passage_in_each_twin(store, tmp_path):

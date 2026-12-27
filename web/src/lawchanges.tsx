@@ -36,8 +36,10 @@ export type LegalChangePage = {
   source_id: string;
   total: number;
   items: LegalChange[];
-  version_summaries?: (EditionKey & { not_in_text: number })[];
+  // Every current change counted once by what an edition includes, those past the first hundred too.
+  version_summaries?: (EditionKey & Counts)[];
 };
+type Counts = Record<"included" | "omitted" | "partial" | "unchecked", number>;
 
 const EFFECT: Record<LegalChange["effect"], string> = {
   substituted: "Substituted",
@@ -80,6 +82,23 @@ function answer(c: LegalChange, version?: Edition): ChangeInText["in_this_text"]
 
 const live = (page?: LegalChangePage) => (page?.items ?? []).filter((c) => !c.superseded_by);
 
+/** "2 not included, 1 included in part and 3 not checked", or "" when there are none. */
+function gaps(counts: Counts) {
+  const parts = [
+    counts.omitted ? `${counts.omitted} not included` : "",
+    counts.partial ? `${counts.partial} included in part` : "",
+    counts.unchecked ? `${counts.unchecked} not checked` : "",
+  ].filter(Boolean);
+  return parts.length > 1 ? parts.slice(0, -1).join(", ") + " and " + parts[parts.length - 1] : (parts[0] ?? "");
+}
+
+function counted(items: LegalChange[], version: Edition): Counts {
+  const counts: Counts = { included: 0, omitted: 0, partial: 0, unchecked: 0 };
+  const name = { yes: "included", no: "omitted", partly: "partial", unknown: "unchecked" } as const;
+  for (const c of items) counts[name[answer(c, version)]] += 1;
+  return counts;
+}
+
 /** Above the text: how many later changes it does not include, or may not. */
 export function ChangesBanner({
   source,
@@ -93,23 +112,24 @@ export function ChangesBanner({
   const summary = source.changes_summary;
   if (!summary) return null;
   const items = live(changes);
-  const visible = items.filter((c) => answer(c, version) !== "yes").length;
   const complete = changes && changes.items.length === changes.total;
-  const count = selected(changes?.version_summaries ?? [], version)?.not_in_text;
-  if (!complete && count === undefined) {
+  // The server's count covers every current change; the list alone does only when it is whole.
+  const counts =
+    selected(changes?.version_summaries ?? [], version) ?? (complete ? counted(items, version) : undefined);
+  if (!counts) {
     return (
       <p className="changes-banner" role="note">
         <strong>As published.</strong> We cannot confirm whether this edition includes all recorded changes.
       </p>
     );
   }
-  const missing = Math.max(visible, count ?? 0);
+  const missing = counts.omitted + counts.partial + counts.unchecked;
   if (!missing) return null;
   return (
     <p className="changes-banner" role="note">
       <strong>As published.</strong> {missing} later change{missing === 1 ? "" : "s"} to this law{" "}
-      {missing === 1 ? "is" : "are"} not shown in this text, or may not be. The parts concerned may not read as
-      the law now does: see <a href="#law-changes">Changes to this law</a>.
+      {missing === 1 ? "is" : "are"} not shown in this text, or may not be ({gaps(counts)}). The parts concerned
+      may not read as the law now does: see <a href="#law-changes">Changes to this law</a>.
     </p>
   );
 }
@@ -124,6 +144,14 @@ export function LawChanges({ changes, version }: { changes: LegalChangePage; ver
     return q ? items.filter((c) => [c.affected, ...(c.inserted ?? [])].join(" ").toLowerCase().includes(q)) : items;
   }, [items, filter]);
   const visible = all ? shown : shown.slice(0, SHOWN);
+  // A warning's cause may lie past the first hundred (AR06): say so beside the list, and where it is.
+  const unlisted = changes.total - changes.items.length;
+  const counts = version && selected(changes.version_summaries ?? [], version);
+  const listed = version && counted(items, version);
+  const hidden =
+    counts && listed
+      ? counts.omitted + counts.partial + counts.unchecked - listed.omitted - listed.partial - listed.unchecked
+      : 0;
   const groups: [string, LegalChange[]][] = [];
   for (const c of visible) {
     const by = c.amending_citation || "Law not named";
@@ -199,9 +227,13 @@ export function LawChanges({ changes, version }: { changes: LegalChangePage; ver
           Show all {shown.length}
         </button>
       ) : null}
-      {changes.total > changes.items.length ? (
+      {unlisted > 0 ? (
         <p className="law-changes-more">
-          {changes.total - changes.items.length} more are listed by the API (Get a record's changes).
+          This page lists the newest {changes.items.length}. {unlisted} more {unlisted === 1 ? "is" : "are"} recorded
+          {hidden > 0
+            ? `, and ${hidden === 1 ? "one of them is a change" : `${hidden} of them are changes`} this text does not include or may not`
+            : ""}
+          . The API lists every one: <a href="/docs/api/get-legal-changes">Get a record's changes</a>.
         </p>
       ) : null}
     </section>

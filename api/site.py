@@ -820,23 +820,9 @@ def create_site_app(
         payload = json.dumps(answer, ensure_ascii=False, separators=(",", ":")).encode()
         return CheckedResponse(payload, recheck, refusal=refusal)
 
-    @app.get("/sources/{source_id}/case-law")
-    def case_law(source_id: str, request: Request):
-        """A judgment's page, "What it decided" and "How judgments treat one another": its reviewed
-        propositions (EDT-06), and the reviewed citations between it and other public judgments that
-        have findings (EDT-07), the first hundred citations read. A reviewer's own words are in neither."""
-        _only(request)
-
-        def read(service) -> dict:
-            decided = service.propositions(source_id)
-            found = service.findings(source_id, limit=100, audience="site")
-            return {
-                "source_id": decided.source_id,
-                "propositions": [item.model_dump(mode="json") for item in decided.items],
-                "findings": [item.model_dump(mode="json") for item in found.items],
-                "more_findings": found.next_cursor is not None,
-            }
-
+    def settled_answer(request: Request, read) -> CheckedResponse:
+        """What ``read`` finds, sent only if a fresh reading just before the first byte finds the same
+        (GRF-11)."""
         with catalogue() as service:
             answer = read(service)
         said, asked_as = settled(answer), request.state.request_id
@@ -855,30 +841,54 @@ def create_site_app(
         payload = json.dumps(answer, ensure_ascii=False, separators=(",", ":")).encode()
         return CheckedResponse(payload, recheck, refusal=refusal)
 
+    @app.get("/sources/{source_id}/case-law")
+    def case_law(source_id: str, request: Request):
+        """A judgment's page, "What it decided" and "How judgments treat one another": its reviewed
+        propositions (EDT-06), and the reviewed citations between it and other public judgments that
+        have findings (EDT-07), the first hundred citations read. A reviewer's own words are in neither."""
+        _only(request)
+
+        def read(service) -> dict:
+            decided = service.propositions(source_id)
+            found = service.findings(source_id, limit=100, audience="site")
+            return {
+                "source_id": decided.source_id,
+                "propositions": [item.model_dump(mode="json") for item in decided.items],
+                "findings": [item.model_dump(mode="json") for item in found.items],
+                "more_findings": found.next_cursor is not None,
+            }
+
+        return settled_answer(request, read)
+
     @app.get("/sources/{source_id}/legal-changes")
     def legal_changes(source_id: str, request: Request):
         """The record page's "Changes to this law": what later laws did to its words (Phase 2B), the
-        first hundred, newest first."""
+        first hundred reviewed changes as they now stand, newest first. A corrected answer is left out
+        before the hundred are chosen (AR25). ``version_summaries`` counts every current change by what
+        each edition includes, those outside the hundred too (Q04.2, bounded summary)."""
         _only(request)
-        with catalogue() as service:
-            page = service.legal_changes(source_id, limit=100)
+
+        def read(service) -> dict:
+            page = service.legal_changes(source_id, limit=100, current=True)
             payload = page.model_dump(mode="json", exclude={"next_cursor"})
-            # Each event lists the same public editions. Count across *all*
-            # active events, even those outside the first page.
-            payload["version_summaries"] = [
-                {
-                    "version_id": edition.version_id,
-                    "language": edition.language,
-                    "content_hash": edition.content_hash,
-                    "not_in_text": service.changes_not_in(page.source_id, edition.version_id),
-                }
-                for edition in (page.items[0].texts if page.items else ())
-            ]
+            payload["version_summaries"] = []
+            for edition in page.items[0].texts if page.items else ():
+                counts = service.changes_in(page.source_id, edition.version_id)
+                payload["version_summaries"].append(
+                    {
+                        "version_id": edition.version_id,
+                        "language": edition.language,
+                        "content_hash": edition.content_hash,
+                        **counts,
+                    }
+                )
             if COVERAGE_STATEMENTS:
                 from operations.coverage import coverage
 
                 payload["coverage"] = coverage(service, page.source_id)
             return payload
+
+        return settled_answer(request, read)
 
     # The series records were published in (M11b-02; api.series). One answer for a series that is
     # unknown, not yet checked, a duplicate, or has no public record; and for every series while the

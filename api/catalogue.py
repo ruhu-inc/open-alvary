@@ -620,10 +620,13 @@ class LegacyCatalogue:
         return self._changes
 
     def legal_changes(self, source_id: str, *, locator: str | None = None, limit: int = 50,
-                      cursor: str | None = None) -> LegalChangePage:  # fmt: skip
+                      cursor: str | None = None, current: bool = False) -> LegalChangePage:  # fmt: skip
         """Every reviewed change by a later law to a record's words, newest first, a page at a time; with
         ``locator``, those that reach that part (as a read of it is qualified). Each says whether each
-        published text of the record includes it (legal-status plan, Phase 2B)."""
+        published text of the record includes it (legal-status plan, Phase 2B).
+
+        ``current`` leaves out what a later review corrected, before anything is sorted, counted or cut
+        (AR25): a reader's page is never filled by corrected answers. The history keeps them all."""
         from retrieval.qualifications import Qualifier, reaches, shared_labeller
 
         source, rights = self._require(source_id)
@@ -632,6 +635,8 @@ class LegacyCatalogue:
         label = shared_labeller([self._ordered_nodes(v) for v in versions], source.document_type)
         later = {c.supersedes: c.event_id for c in changes if c.supersedes}
         found = [c for c in changes if locator is None or reaches(c, locator)]
+        if current:
+            found = [c for c in found if c.event_id not in later]
         found.sort(key=lambda c: (c.date_from or date.max, c.event_id), reverse=True)
         if not 1 <= limit <= 100:
             raise InvalidSearch("Invalid page size")
@@ -714,14 +719,23 @@ class LegacyCatalogue:
             "dates_differ": differ,
         }
 
-    def changes_not_in(self, source_id: str, version_id: str) -> int:
-        """How many reviewed later changes (not corrected since) a text (a version) is not recorded as
-        including. An answer is for one version, never for its hash (S1 Q04.2)."""
+    def changes_in(self, source_id: str, version_id: str) -> dict[str, int]:
+        """The reviewed later changes (not corrected since), counted once each by what a text (a version)
+        is recorded as including: ``included``, ``omitted``, ``partial`` or ``unchecked``. An answer is
+        for one version, never for its hash (S1 Q04.2)."""
         changes = self._changes_reader().of(source_id)
         later = {c.supersedes for c in changes if c.supersedes}
-        return sum(
-            1 for c in changes if c.event_id not in later and (c.in_texts or {}).get(version_id) != "yes"
-        )
+        names = {"yes": "included", "no": "omitted", "partly": "partial"}
+        counts = {"included": 0, "omitted": 0, "partial": 0, "unchecked": 0}
+        for c in changes:
+            if c.event_id not in later:
+                counts[names.get((c.in_texts or {}).get(version_id), "unchecked")] += 1
+        return counts
+
+    def changes_not_in(self, source_id: str, version_id: str) -> int:
+        """How many of those a text is not recorded as including: an unchecked one counts."""
+        counts = self.changes_in(source_id, version_id)
+        return sum(counts.values()) - counts["included"]
 
     def _changes_summary(self, source, rights):
         """What later laws did to the record's words, before any part is read (Phase 2B)."""

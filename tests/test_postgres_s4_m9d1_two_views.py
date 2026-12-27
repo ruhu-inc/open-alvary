@@ -133,8 +133,13 @@ def test_a_correction_moves_both_views_once_however_often_it_is_replayed(store, 
         assert report["links_to_recheck"] == []
     site = TestClient(create_site_app(store, tmp_path))
     changes = site.get(f"/sources/{WORK}/legal-changes").json()
-    assert changes["total"] == 2  # the corrected change is kept, marked superseded, never doubled
-    assert sorted(bool(c["superseded_by"]) for c in changes["items"]) == [False, True]
+    assert changes["total"] == 1 and not changes["items"][0]["superseded_by"]  # as it now stands (AR25)
+    # The history keeps the corrected change, marked superseded, never doubled.
+    from api.v1 import create_v1_app
+
+    api = TestClient(create_v1_app(store, tmp_path, lambda: [])).get(f"/sources/{WORK}/legal-changes").json()
+    assert api["total"] == 2
+    assert sorted(bool(c.get("superseded_by")) for c in api["items"]) == [False, True]
 
 
 def test_when_every_change_behind_a_link_goes_the_link_stays_and_is_listed_for_another_look(store, tmp_path):

@@ -1056,6 +1056,23 @@ def _fewer_changes(payload: dict) -> dict:
     return payload
 
 
+def _last_look(catalogue_factory, read, answer: dict) -> None:
+    """A last look, in a fresh transaction, before the answer is handed over (GRF-11): a link or change
+    withdrawn, a record gone from public view or a list that moved since it was read, and nothing of the
+    answer is given. Asked again, the caller gets the list as it now is."""
+    try:
+        with catalogue_factory() as fresh:
+            same = settled(read(fresh).model_dump(mode="json"))
+    except (LookupError, InvalidSearch, FeedError):
+        same = None
+    if same != settled(answer):
+        raise FeedError(
+            503,
+            "temporarily_unavailable",
+            "The list changed while this answer was being prepared. Call the tool again.",
+        )
+
+
 def _listed_changes(changes, allowed_source_ids: frozenset[str] | None) -> None:
     """On a plan with a record list, a later change by a law off the list keeps its warning and its
     sentence (the reader must still be told the words may not be current) but names no record off the
@@ -1334,20 +1351,7 @@ def create_router(
                     service.relationships(source_id, **asked).model_dump(mode="json"),
                     "links (a smaller limit)",
                 )
-                # A last look, in a fresh transaction, before the answer is handed over (GRF-11): a link
-                # withdrawn, a record gone from public view or a list that moved since it was read, and
-                # nothing of the answer is given. Asked again, the caller gets the list as it now is.
-                try:
-                    with catalogue_factory() as fresh:
-                        same = settled(fresh.relationships(source_id, **asked).model_dump(mode="json"))
-                except (LookupError, InvalidSearch, FeedError):
-                    same = None
-                if same != settled(answer):
-                    raise FeedError(
-                        503,
-                        "temporarily_unavailable",
-                        "The list changed while this answer was being prepared. Call the tool again.",
-                    )
+                _last_look(catalogue_factory, lambda s: s.relationships(source_id, **asked), answer)
                 return answer
             if name == "get_legal_changes" and {"source_id"} <= set(arguments) <= {
                 "source_id",
@@ -1368,9 +1372,9 @@ def create_router(
                 if allowed_source_ids is not None and source_id not in allowed_source_ids:
                     raise LookupError("Source not available")
                 plan.admit(service.source(source_id).jurisdiction_id)
-                payload = service.legal_changes(
-                    source_id, locator=locator, limit=limit, cursor=cursor
-                ).model_dump(mode="json")
+                asked = dict(locator=locator, limit=limit, cursor=cursor)
+                payload = service.legal_changes(source_id, **asked).model_dump(mode="json")
+                _last_look(catalogue_factory, lambda s: s.legal_changes(source_id, **asked), payload)
                 _listed_changes(payload.get("items"), allowed_source_ids)
                 return _bounded(payload, "changes (a smaller limit)")
             if name == "list_expressions" and set(arguments) == {"source_id"}:
