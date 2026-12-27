@@ -120,7 +120,10 @@ export function fromDoc(doc) {
 const whitespace = /[\p{White_Space}\u001c-\u001f]/u;
 const wordBefore = node => Boolean(node?.text && !whitespace.test(node.text.slice(-1)));
 const wordAfter = node => Boolean(node?.text && !whitespace.test(node.text[0]));
-const singleMarker = words => Boolean(words && words.length <= 12 && !whitespace.test(words));
+// Mirror ingestion.layout_parser.MARKER. A short word replacing a
+// number could belong to the body, so leave it for manual review.
+const printedMarker = /^(?:\p{Nd}{1,3}[A-Z]?\.|\([a-z]{1,2}\)|\([ivxl]{1,6}\)|\(\p{Nd}{1,3}[A-Z]?\)|\p{Nd}{1,3}[A-Z]?\.[—–-]+\(\p{Nd}{1,3}[A-Z]?\))$/u;
+const singleMarker = words => Boolean(words && words.length <= 12 && printedMarker.test(words));
 const tokens = value => [...String(value || "").matchAll(/[^\p{White_Space}\u001c-\u001f]+/gu)]
   .map(m => ({ word: m[0], start: m.index, end: m.index + m[0].length }));
 
@@ -247,6 +250,14 @@ export function initialDecorations(doc, flags, machineUnits, units, visible = ()
     for (const number of Object.values(conflict.checks || {}))
       for (const { word } of tokens(number)) disputed.add(word.normalize("NFKC"));
   }
+  // A gap can repeat a marker that the readers already restored. Other
+  // readers can also propose competing numbers that restoration missed.
+  const restored = new Set(map.filter(t => t.field === "marker" && machineUnits[t.u].marker_source)
+    .map(t => t.word.normalize("NFKC")));
+  const carriesNumber = (words, chip = false) => tokens(words).some(({ word }) => {
+    const key = word.normalize("NFKC");
+    return disputed.has(key) || (!chip && (restored.has(key) || (disputed.size && printedMarker.test(key))));
+  });
   // The same dropped number may be in an insertion, the previous paragraph's
   // last replacement, or this item's first replacement. Only the number chip
   // can supply it. Keep both sides protected even after resolving the conflict.
@@ -271,7 +282,12 @@ export function initialDecorations(doc, flags, machineUnits, units, visible = ()
       continue;
     }
     const [from, to] = flag.tokens;
-    if (disputed.size) spec.disputed = disputed;
+    // All choices at one missing-number gap are competing insertions,
+    // even if only two readers supplied a structured marker proposal.
+    if (disputed.size || restored.size) {
+      if (flag.kind === "missing_from_primary" && Object.values(flag.checks || {}).some(words => carriesNumber(words))) continue;
+      spec.carriesNumber = carriesNumber;
+    }
     if (numberAt.has(positions[from]) || numberAt.has(positions[to])) continue;
     if (from === to && flag.kind !== "missing_from_primary") continue;
     const anchor = from < map.length ? map[from] : map[map.length - 1];
@@ -282,6 +298,8 @@ export function initialDecorations(doc, flags, machineUnits, units, visible = ()
       // A number is a separate node. Never use it as the replacement range
       // for a gap or for a disagreement that includes the following words.
       const at = unitStart(doc, anchor.u) + 2;
+      // A moved marker is still printed. Removing it would lose the number.
+      if (flag.kind === "moved") continue;
       const chip = doc.nodeAt(at);
       if (chip?.type !== N.marker || to !== from + 1 || chip.attrs.value !== flag.primary) continue;
       decorations.push(Decoration.node(at, at + 1, { class: `flag ${flag.severity}`, "data-flag": flag.id },
@@ -395,7 +413,7 @@ function applicable(state, range, words, reader) {
   if (!range || range.spec.partial) return false;
   const { spec, from, to } = range;
   if (spec.blocked && (reader == null || spec.blocked.has(reader))) return false;
-  if (spec.disputed && tokens(words).some(t => spec.disputed.has(t.word.normalize("NFKC")))) return false;
+  if (spec.carriesNumber?.(words, spec.marker)) return false;
   if (spec.parent) {
     // A widget stays at its mapped position even if somebody has filled the gap.
     const pos = state.doc.resolve(from);

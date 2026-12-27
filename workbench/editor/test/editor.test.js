@@ -1107,14 +1107,73 @@ test("do not offer half a reader's replacement when another reader splits the di
 });
 
 test("a real intervening word separates a reader's choices, a dot leader does not", () => {
-  const chip = { ...registerFlag, id: "chip", primary: "1.", tokens: [0, 1], checks: { azure: "199" } };
+  const chip = { ...registerFlag, id: "chip", primary: "1.", tokens: [0, 1], checks: { azure: "199." } };
   const body = { ...registerFlag, tokens: [2, 3], checks: { azure: "", mineru: "199" } };
   for (const word of ["Section", "…", "‥", "︙", "．．", "＿"]) {
     const units = [{ kind: "paragraph", marker: "1.", text: word + " 198 requests." }];
     const page = flaggedPage([body, chip], units);
     assert.equal(Boolean(readingTransaction(page.state, "ref", "", "azure")), word === "Section");
-    assert.equal(Boolean(readingTransaction(page.state, "chip", "199", "azure")), word === "Section");
+    assert.equal(Boolean(readingTransaction(page.state, "chip", "199.", "azure")), word === "Section");
     assert.ok(readingTransaction(page.state, "ref", "199", "mineru"));
+  }
+});
+
+test("a replacement for a structured number must itself be a printed number", () => {
+  const units = [{ kind: "paragraph", marker: "1.", text: "198 requests." }];
+  for (const words of ["See", "Article", "199", "2. See", "1. (ii)", "…", "(longword)", "a)"]) {
+    const flag = { ...registerFlag, primary: "1.", tokens: [0, 1], checks: { azure: words } };
+    const page = flaggedPage([flag], units);
+    assert.ok(readingTransaction(page.state, "ref", words, "azure") === null, words);
+    assert.deepEqual(fromDoc(page.state.doc), units);
+  }
+  for (const words of ["2.", "12A.", "(ii)", "(a)", "(12B)", "2.—(1)", "٣."]) {
+    const flag = { ...registerFlag, primary: "1.", tokens: [0, 1], checks: { azure: words } };
+    const page = flaggedPage([flag], units);
+    page.accept("ref", words, "azure");
+    assert.deepEqual(fromDoc(page.state.doc), [{ ...units[0], marker: words }]);
+  }
+});
+
+test("a third reader cannot insert a competing number missed by marker restoration", () => {
+  // The third check reads '3. … Margin 198 requests.'. The layout parser
+  // misses its number while the text comparison discards the filler.
+  for (const [previous, at] of [
+    [{ kind: "heading", text: "Margin" }, 0],
+    [{ kind: "paragraph", text: "Section ends here.", notes: ["Margin"] }, 3],
+  ]) {
+    const units = [previous, { kind: "list_item", text: "198 requests." }];
+    const conflict = { ...registerFlag, id: "chip", kind: "marker_conflict", tokens: [0, 0],
+      primary: units[1].text, checks: { azure: "1.", mineru: "2." } };
+    for (const ocr of ["3.", "３.", "3", "3. Margin"]) {
+      const gap = { ...conflict, id: "gap", kind: "missing_from_primary", tokens: [at, at],
+        primary: "", checks: { ...conflict.checks, ocr } };
+      const page = flaggedPage([gap, conflict], units);
+      assert.ok(readingTransaction(page.state, "gap", ocr, "ocr") === null);
+      page.accept("chip", "2.", "mineru");
+      assert.ok(readingTransaction(page.state, "gap", ocr, "ocr") === null);
+      assert.deepEqual(fromDoc(page.state.doc), [previous, { ...units[1], marker: "2." }]);
+      const hidden = flaggedPage([gap, conflict], units, f => f === gap);
+      assert.ok(readingTransaction(hidden.state, "gap", ocr, "ocr") === null);
+    }
+  }
+});
+
+test("a gap or replacement cannot duplicate a number the readers already restored", () => {
+  // Both checks read "On 1. Margin 198 requests." The layout parser has
+  // restored the marker, but the text comparison reports the move as well.
+  for (const replace of [false, true]) {
+    const units = [{ kind: "heading", text: replace ? "Old Margin" : "Margin" },
+      { kind: "list_item", text: "198 requests.", marker: "1.", marker_source: ["azure", "mineru"] }];
+    const reading = { ...registerFlag, kind: replace ? "differs" : "missing_from_primary",
+      tokens: [0, replace ? 1 : 0], primary: replace ? "Old" : "", checks: { azure: "On 1.", mineru: "On 1." } };
+    const moved = { ...registerFlag, id: "move", kind: "moved", severity: "low", tokens: replace ? [2, 3] : [1, 2],
+      primary: "1.", checks: { azure: "", mineru: "" } };
+    for (const visible of [() => true, f => f === reading]) {
+      const page = flaggedPage([reading, moved], units, visible);
+      assert.ok(readingTransaction(page.state, "ref", "On 1.", "azure") === null);
+      assert.ok(readingTransaction(page.state, "move", "", "azure") === null);
+      assert.deepEqual(fromDoc(page.state.doc), units);
+    }
   }
 });
 

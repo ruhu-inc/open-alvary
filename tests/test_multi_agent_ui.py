@@ -851,6 +851,84 @@ def test_a_persons_unlabelled_claim_is_their_own_whatever_the_tab_label():
 
 
 @pytest.mark.skipif(NODE is None, reason="node not installed")
+def test_renewed_page_save_replays_the_original_words_and_decisions_together():
+    result = _run_node(
+        _harness_preamble()
+        + """
+(async () => {
+  sandbox.app.me = { email: "reviewer@example.org", roles: ["reviewer"] };
+  sandbox.location.hash = "#/doc/example/page/1";
+  sandbox.setTimeout = fn => fn();
+  const view = {
+    actId: "example", pageNumber: 1, address: sandbox.location.hash,
+    page: { flags: [{ id: "ref", severity: "high" }] },
+    units: [{ kind: "paragraph", text: "Section 198" }], resolutions: {}, expected: 7, comment: "",
+    detail: { pages: [{ page: 1 }], readiness: {} },
+  };
+  let resume, waiting;
+  const paused = new Promise(resolve => { waiting = resolve; });
+  sandbox.proxyRenewed = () => new Promise(resolve => { resume = resolve; waiting(); });
+  fetchHandler = async () => fetchCalls.length === 1
+    ? { status: 401, json: async () => { throw Error("Proxy sign-in"); } }
+    : { ok: true, status: 200, json: async () => ({ revision: 8 }) };
+  const save = sandbox.saveBar(view).findButtons().find(b => b.textContent === "Save as checked");
+  const pending = save.listeners.click[0]();
+  await paused;
+  // Redo the hand correction and the decision while the original save is paused.
+  view.units = [{ kind: "paragraph", text: "Section 199" }];
+  sandbox.changed(view);
+  view.resolutions.ref = { decision: "edited", reader: "", note: "" };
+  sandbox.changed(view, { immediate: true });
+  sandbox.app.csrf = "renewed";
+  resume();
+  await pending;
+  console.log(JSON.stringify({
+    sent: fetchCalls.map(c => JSON.parse(c.options.body)),
+    csrf: fetchCalls[1].options.headers["X-CSRF-Token"],
+    draft: JSON.parse(sandbox.localStorage.getItem("oa-draft:example:1")),
+    dirty: sandbox.app.dirty,
+  }));
+})();
+"""
+    )
+    first, second = result["sent"]
+    assert first["units"][0]["text"] == "Section 198" and first["resolutions"] == {}
+    assert second == first
+    assert result["csrf"] == "renewed"
+    assert result["draft"]["units"][0]["text"] == "Section 199"
+    assert result["draft"]["resolutions"]["ref"]["decision"] == "edited"
+    assert result["draft"]["base"] == 8 and result["dirty"]
+
+
+@pytest.mark.skipif(NODE is None, reason="node not installed")
+def test_flag_shortcut_keeps_its_reader_when_an_earlier_reading_is_blocked():
+    result = _run_node(
+        _harness_preamble()
+        + """
+const applied = [];
+const flag = { id: "chip", kind: "differs", severity: "high", primary: "1.",
+  checks: { azure: "199", mineru: "2.", ocr: "3." } };
+const view = { resolutions: {}, surface: {
+  highlighted: () => true,
+  applicable: (id, words, reader) => reader !== "azure",
+  applyReading: (id, words, reader) => { applied.push([words, reader]); return true; },
+} };
+const card = sandbox.flagCard(view, flag, false);
+const buttons = card.findButtons();
+for (const button of buttons) button.click = () => button.listeners.click[0]();
+sandbox.document.querySelector = () => ({ querySelectorAll: () => buttons });
+sandbox.actOnFlag("Digit1");
+const afterFirst = applied.length;
+sandbox.actOnFlag("Digit2");
+sandbox.actOnFlag("Digit3");
+console.log(JSON.stringify({ afterFirst, applied }));
+"""
+    )
+    assert result["afterFirst"] == 0
+    assert result["applied"] == [["2.", "mineru"], ["3.", "ocr"]]
+
+
+@pytest.mark.skipif(NODE is None, reason="node not installed")
 def test_no_audit_task_offered_and_audit_save_says_so():
     result = _run_node(
         _harness_preamble()

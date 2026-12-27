@@ -328,10 +328,16 @@ function startClaimHeartbeat(workId, onRenew, onLost) {
 }
 
 async function api(path, { method = "GET", body } = {}) {
+  // Freeze a save's words and decisions together. During proxy sign-in
+  // Undo and Redo can change the live draft before the request resumes.
+  return sendWorkbenchRequest(path, method, JSON.stringify(body));
+}
+
+async function sendWorkbenchRequest(path, method, payload) {
   const options = { method, credentials: "same-origin", headers: { ...BACKGROUND } };
-  if (body !== undefined) {
+  if (payload !== undefined) {
     options.headers["Content-Type"] = "application/json";
-    options.body = JSON.stringify(body);
+    options.body = payload;
   }
   if (method !== "GET") options.headers["X-CSRF-Token"] = app.csrf;
   const claimToken = claimsOn() ? claimTokenForPath(path) : null;
@@ -350,7 +356,7 @@ async function api(path, { method = "GET", body } = {}) {
   if (response.status === 401 && (data === null || typeof data !== "object")) {
     // The proxy's session ended and the request never reached the workbench: send it again once renewed.
     await proxyRenewed();
-    return api(path, { method, body });
+    return sendWorkbenchRequest(path, method, payload);
   }
   if(response.status===401)clearStructureDrafts();
   const deniedStructure=response.status===403 && /^\/api\/documents\/([^/]+)\/structure(?:\/preview)?$/.exec(path);
@@ -4787,7 +4793,9 @@ function actOnFlag(code) {
     KeyD: () => pick((t) => t === "Dismiss"),
     KeyE: () => pick((t) => t === "I corrected it"),
   }[code];
-  const button = choice ? choice() : buttons.filter((b) => /^(Use |Number |Remove words)/.test(b.textContent))[Number(code.slice(-1)) - 1];
+  // Unavailable readings still occupy their row. Do not shift a shortcut
+  // onto the next reader when the current reader has no safe replacement.
+  const button = choice ? choice() : buttons.find(b => b.getAttribute("data-reading-key") === code);
   if (button) { button.click(); if (app.view) setTimeout(() => gotoFlag(app.view, 0), 50); }
 }
 
@@ -5104,7 +5112,7 @@ function editTab(view, pausedState) {
         el("p", { text: "Tables: Tab / Shift+Tab move between cells (Tab in the last cell adds a row). Drag across cells, or Shift+arrow keys, to select several; then Table ▾ › Merge cells, or type to replace their words. The Table menu also adds and deletes rows and columns, splits merged cells, marks header rows, and marks cells illegible or unsupported when they cannot be transcribed. To write before a table that begins the page or after one that ends it, put the cursor in the table: Table ▾ › Insert paragraph above, or below." }),
         el("p", { text: "Paste: text from Word, a web page or a PDF becomes paragraphs, headings, list items and tables; bold, italic, underline, superscript and subscript are kept, fonts and colours are not." }),
         el("p", { text: "Margin notes: click into a note, then Note ↑ / Note ↓ (Alt+Shift+↑ / ↓) moves it to the paragraph it belongs beside." }),
-        el("p", { text: `Flags: ${FLAG_KEYS}N next, ${FLAG_KEYS}P previous; then ${FLAG_KEYS}1 / ${FLAG_KEYS}2 use that reading, ${FLAG_KEYS}K keep as read, ${FLAG_KEYS}E I corrected it, ${FLAG_KEYS}D dismiss. ${FLAG_KEYS}L keeps all punctuation-only differences.` }),
+        el("p", { text: `Flags: ${FLAG_KEYS}N next, ${FLAG_KEYS}P previous; then ${FLAG_KEYS}1 / ${FLAG_KEYS}2 / ${FLAG_KEYS}3 use the first, second or third check reading when available, ${FLAG_KEYS}K keep as read, ${FLAG_KEYS}E I corrected it, ${FLAG_KEYS}D dismiss. ${FLAG_KEYS}L keeps all punctuation-only differences.` }),
         el("p", { text: "Ctrl/Cmd+F find and replace on this page (Ctrl/Cmd+G next match). Escape or Alt+F10 goes to the toolbar; there the arrow keys move along it and Escape returns to the text. Ctrl/Cmd+S save as checked; Ctrl/Cmd+Enter save as checked and go to the next page. Ctrl/Cmd + scroll zooms the page image." }))),
     // Far from the save buttons: it discards this page's corrections (after asking; nothing is saved).
     canEdit ? el("button", { type: "button", class: "small restore", title: "Puts back the machine reading of this page only, as it was before anyone edited it. Unsaved edits and flag decisions on this page are cleared. Nothing changes until you save, and earlier revisions stay in History.", text: "Reset page to machine reading…", on: { click: () => restoreMachineReading(view) } }) : null,
@@ -5162,12 +5170,12 @@ function flagCard(view, flag, inList) {
   };
   const reads = el("div", { class: "reads" }, el("span", { class: "muted", text: flag.compare ? "This version" : "Main reading" }),
     el("q", { text: flag.primary || (flag.missing ? `no article ${flag.missing} found` : "—") }), el("span"));
-  for (const [reader, text] of Object.entries(flag.checks)) {
+  for (const [index, [reader, text]] of Object.entries(flag.checks).entries()) {
     // Another language's text is shown for comparison only, never offered as a replacement.
     const usable = !flag.compare && !resolution && highlighted && view.surface.applicable(flag.id, text, reader);
     const label = flag.kind === "marker_conflict" ? `Number ${text}` : text ? `Use ${reader}` : "Remove words";
     reads.append(el("span", { class: "muted", text: reader }), el("q", { text: text || "—" }),
-      usable ? el("button", { class: "small", text: label, on: { click: () => {
+      usable ? el("button", { class: "small", text: label, "data-reading-key": `Digit${index + 1}`, on: { click: () => {
         if (!view.surface.applyReading(flag.id, text, reader)) toast("The flagged words have changed. Check the page before resolving this flag.");
         close();
       } } }) : el("span"));
