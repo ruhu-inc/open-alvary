@@ -1347,6 +1347,102 @@ test("a number supplied by hand after opening the card protects a heading until 
   assert.ok(commands.undo(state, tr => assert.ok(readingTransaction(state.apply(tr), "ref", "3", "ocr"))));
 });
 
+test("damaged letter and Roman markers cannot become heading or note text", () => {
+  for (const [previous, at] of [
+    [{ kind: "heading", text: "Old Margin" }, 0],
+    [{ kind: "paragraph", text: "Here.", notes: ["Old Margin"] }, 1],
+  ]) {
+    const units = [previous, { kind: "list_item", text: "198 requests." }];
+    for (const [azure, mineru, ocr] of [
+      ["(a)", "(b)", "c)"], ["(i)", "(ii)", "iii)"], ["(a)", "(b)", "(c"], ["(i)", "(ii)", "iii"], ["(a)", "(b)", "c"],
+      ["(i)", "(ii)", "ⅲ）"], ["(a)", "(b)", "New c )"], ["(a)", "(b)", "c)\uFEFF"],
+    ]) {
+      const conflict = { ...registerFlag, id: "chip", kind: "marker_conflict", tokens: [0, 0],
+        primary: units[1].text, checks: { azure, mineru } };
+      const change = { ...registerFlag, tokens: [at, at + 1], primary: "Old", checks: { azure: "", mineru: "", ocr } };
+      const page = flaggedPage([conflict, change], units);
+      assert.ok(readingTransaction(page.state, "ref", ocr, "ocr") === null, ocr);
+      page.accept("chip", mineru, "mineru");
+      assert.ok(readingTransaction(page.state, "ref", ocr, "ocr") === null, ocr);
+      assert.deepEqual(fromDoc(page.state.doc), [previous, { ...units[1], marker: mineru }]);
+    }
+  }
+});
+
+test("changing an amount's paragraph to a heading invalidates the numeric shortcut until undo", () => {
+  const units = [{ kind: "paragraph", text: "10 Margin" }, { kind: "list_item", text: "198 requests." }];
+  const chip = { ...registerFlag, id: "chip", kind: "marker_conflict", tokens: [0, 0],
+    primary: units[1].text, checks: { azure: "1.", mineru: "2." } };
+  const amount = { ...registerFlag, tokens: [0, 1], primary: "10", checks: { azure: "", mineru: "", ocr: "3" } };
+  const page = flaggedPage([chip, amount], units);
+  page.accept("chip", "2.", "mineru");
+  const available = () => Boolean(readingTransaction(page.state, "ref", "3", "ocr"));
+  assert.ok(available());
+  page.command(commands.kind("heading"));
+  assert.equal(fromDoc(page.state.doc)[0].kind, "heading");
+  assert.equal(available(), false);
+  page.command(commands.undo);
+  assert.ok(available());
+  page.command(commands.redo);
+  assert.equal(available(), false);
+});
+
+test("a plain printed number is reserved even without a moved flag and after manual typing", () => {
+  const first = { kind: "list_item", text: "198 requests.", marker: "1." };
+  const second = { kind: "list_item", text: "199 requests." };
+  const change = { ...registerFlag, tokens: [1, 2], primary: "1.", checks: { azure: "", mineru: "2." } };
+  const missing = { ...registerFlag, id: "other", kind: "only_in_primary", tokens: [4, 5],
+    primary: "2.", severity: "medium", checks: { mineru: "", ocr: "" } };
+  const units = [{ kind: "heading", text: "Margin" }, first, second];
+  const printed = [...units.slice(0, 2), { ...second, text: "2. 199 requests." }];
+  for (const flags of [[change, missing], [change]]) {
+    const page = flaggedPage(flags, printed);
+    assert.ok(readingTransaction(page.state, "ref", "2.", "mineru") === null);
+  }
+  const page = flaggedPage([change], units);
+  const available = () => Boolean(readingTransaction(page.state, "ref", "2.", "mineru"));
+  assert.ok(available());
+  page.type(inWords(page.state.doc, 2), "2. ");
+  assert.deepEqual(fromDoc(page.state.doc), printed);
+  assert.equal(available(), false);
+  page.command(commands.undo);
+  assert.ok(available());
+  page.command(commands.redo);
+  assert.equal(available(), false);
+});
+
+test("a compound marker has one identity across dash runs and separate printed words", () => {
+  const first = { kind: "list_item", marker: "1.", text: "198 requests." };
+  for (const marker of ["2.—(1)", "2. (1)", "２. (１)", "2.--(1)"]) {
+    for (const second of [
+      { kind: "list_item", marker, text: "199 requests." },
+      { kind: "list_item", text: marker + " 199 requests." },
+    ]) {
+      for (const mineru of ["2.—(1)", "2.--(1)", "٢.–(١)"]) {
+        const change = { ...registerFlag, tokens: [0, 1], primary: "1.", checks: { azure: "2.—(2)", mineru } };
+        const page = flaggedPage([change], [first, second]);
+        assert.ok(readingTransaction(page.state, "ref", mineru, "mineru") === null, marker + " " + mineru);
+        assert.ok(readingTransaction(page.state, "ref", "2.—(2)", "azure"));
+      }
+    }
+  }
+});
+
+test("the target itself does not block a spelling correction but another owner still does", () => {
+  for (const [marker, azure] of [["2.", "٢."], ["2.—(1)", "2.-(1)"], ["2.—(1)", "2.--(1)"]]) {
+    const first = { kind: "list_item", marker, text: "198 requests." };
+    const change = { ...registerFlag, tokens: [0, 1], primary: marker, checks: { azure } };
+    const page = flaggedPage([change], [first]);
+    assert.ok(readingTransaction(page.state, "ref", azure, "azure"));
+    page.accept("ref", azure, "azure");
+    assert.deepEqual(fromDoc(page.state.doc), [{ ...first, marker: azure }]);
+    page.command(commands.undo);
+    assert.deepEqual(fromDoc(page.state.doc), [first]);
+    const repeated = flaggedPage([change], [first, { ...first, text: "199 requests." }]);
+    assert.ok(readingTransaction(repeated.state, "ref", azure, "azure") === null);
+  }
+});
+
 test("restored numbers do not block independent corrections to wording or amounts", () => {
   const units = [{ kind: "heading", text: "Old Margin" },
     { kind: "list_item", text: "198 requests.", marker: "1.", marker_source: ["azure"] }];

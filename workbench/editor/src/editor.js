@@ -234,24 +234,44 @@ function splitReadings(flags, positions) {
 // Compare printed numbers without changing their stored spelling. Decimal
 // digits in Unicode occur in consecutive sets of ten, including adjacent sets.
 function markerKey(value) {
-  return value.normalize("NFKC").replace(/\p{Cf}/gu, "").replace(/[–—]/g, "-").replace(/\p{Nd}/gu, digit => {
+  return value.normalize("NFKC").replace(/\p{Cf}/gu, "").replace(/\p{Nd}/gu, digit => {
     const code = digit.codePointAt(0);
     let start = code;
     while (/\p{Nd}/u.test(String.fromCodePoint(start - 1))) start--;
     return String((code - start) % 10);
-  });
+  }).replace(/(\d[A-Z]?\.)[\p{White_Space}\u001c-\u001f—–-]+(?=\(\d)/gu, "$1-"); // 2. (1), 2.—(1), 2.--(1)
 }
 
-function hasNumber(doc, key = null) {
-  let found = false;
-  doc.forEach(unit => {
-    if (found || unit.type !== N.unit) return;
-    unit.firstChild.forEach(child => {
-      if (child.type !== N.marker) return;
-      if (key === null || tokens(child.attrs.value).some(t => markerKey(t.word) === key)) found = true;
+// A number can be a chip or printed words, even without a movement flag.
+// Count occurrences so a change of spelling can retain the current number
+// without borrowing the same number from a different item.
+function numberInventory(units) {
+  const counts = new Map();
+  for (const unit of units) {
+    if (unit.kind === "table") continue;
+    const fields = [unit.marker, unit.text, ...(unit.notes || [])];
+    fields.forEach((field, index) => {
+      if (!field) return;
+      for (const { word } of tokens(markerKey(field))) {
+        if (index === 0 || printedMarker.test(word)) counts.set(word, (counts.get(word) || 0) + 1);
+      }
     });
-  });
-  return found;
+  }
+  return counts;
+}
+
+function liveAmount(doc, from, spec, words) {
+  if (!spec.amount || !/^\p{Nd}+$/u.test(words)) return false;
+  const pos = doc.resolve(from);
+  return pos.parent.type === N.body && pos.node(-1).attrs.kind !== "heading";
+}
+
+function possibleNumber(words) {
+  // Ingestion treats c) and iii) as number-like even with a lost opening
+  // parenthesis. OCR may also split the brackets or lose the closing one.
+  const reading = words.normalize("NFKC").replace(/\p{Cf}/gu, "");
+  return /\p{N}/u.test(words) || /\p{N}/u.test(reading) ||
+    /^(?:[a-z]|[ivxl]{1,6})$|\(\s*[a-z]|(?:^|\s)(?:[a-z]{1,2}|[ivxl]{1,6})\s*[).]/iu.test(reading);
 }
 
 function gapSpec(doc, at, spec) {
@@ -270,20 +290,13 @@ export function initialDecorations(doc, flags, machineUnits, units, visible = ()
   // the dedicated chip action, wherever the check reading put it.
   const disputed = new Set();
   for (const conflict of conflicts) {
-    for (const number of Object.values(conflict.checks || {}))
+    for (const number of Object.values(conflict.checks || {})) {
+      if (!number) continue;
+      disputed.add(markerKey(number));
       for (const { word } of tokens(number)) disputed.add(markerKey(word));
-  }
-  // A reader can move a number to a different item. Reserve every original
-  // chip, even when the comparison of its old position is hidden or resolved.
-  const occupied = new Set(map.filter(t => t.field === "marker").map(t => markerKey(t.word)));
-  // A moved marker may still be plain text on the other item.
-  for (const flag of flags) {
-    if (flag.compare || flag.kind !== "moved") continue;
-    for (const { word } of tokens(flag.primary)) {
-      const key = markerKey(word);
-      if (printedMarker.test(key)) occupied.add(key);
     }
   }
+  const occupied = numberInventory(machineUnits);
   const displaced = ({ word }) => {
     const key = markerKey(word);
     return disputed.has(key) || occupied.has(key) || printedMarker.test(key);
@@ -462,13 +475,11 @@ function applicable(state, range, words, reader) {
     // edit since this flag was drawn, may already have supplied the number.
     if (!singleMarker(words)) return false;
     const key = markerKey(words);
-    if (spec.disputed?.has(key) || spec.occupied.has(key) || hasNumber(state.doc, key)) return false;
-  } else if (words && !(spec.amount && /^\p{Nd}+$/u.test(words))) {
-    const reading = words.normalize("NFKC").replace(/\p{Cf}/gu, "");
-    // OCR can split off the punctuation, insert invisible characters or
-    // leave only a digit. Keep the reading visible for manual comparison.
-    const numbered = /\p{N}|\(\s*(?:[a-z]{1,2}|[ivxl]{1,6})\s*\)/iu.test(reading);
-    if (numbered && (spec.checkNumbers || hasNumber(state.doc))) return false;
+    const own = spec.marker && markerKey(spec.primary) === key ? 1 : 0;
+    const taken = counts => (counts.get(key) || 0) > own;
+    if (spec.disputed?.has(key) || taken(spec.occupied) || taken(numberInventory(fromDoc(state.doc)))) return false;
+  } else if (words && !liveAmount(state.doc, from, spec, words) && possibleNumber(words)) {
+    if (spec.checkNumbers || numberInventory(fromDoc(state.doc)).size) return false;
   }
   if (spec.parent) {
     // A widget stays at its mapped position even if somebody has filled the gap.
