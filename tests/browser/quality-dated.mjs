@@ -65,6 +65,19 @@ for(const engine of [chromium,firefox,webkit]){
       await expect(notice).toContainText(day);
       if(warning)await expect(notice).toContainText(warning);
       await historySettled(page);
+      // A Contents jump used to keep the old notice in memory while dropping
+      // the date from the URL. A reload could silently open a later edition.
+      const section=page.getByRole("navigation",{name:"Contents"}).getByRole("link").first();
+      const target=new URL(await section.getAttribute("href"),origin);
+      expect(target.searchParams.get("on")).toBe(day);
+      expect(target.searchParams.get("lang")).toBe(lang);
+      await activate(section);
+      await expect(page).toHaveURL(target.href);
+      await page.reload();
+      await expect(notice).toContainText(day);
+      if(warning)await expect(notice).toContainText(warning);
+      await expect(page.locator(".pub-text")).toContainText(words);
+      await historySettled(page);
       const panel=page.locator(".provision-tools");
       await activate(panel.locator("summary"));
       await panel.locator("select").selectOption({value:review.anchor});
@@ -118,6 +131,11 @@ for(const engine of [chromium,firefox,webkit]){
       await verifyLink();
       await page.reload();
       await verifyLink();
+      const fromPin=new URL(await section.getAttribute("href"),origin);
+      expect(fromPin.searchParams.has("pin")).toBe(false);
+      expect(fromPin.searchParams.get("version")).toBe(review.version);
+      expect(fromPin.searchParams.get("on")).toBe(day);
+      expect(fromPin.searchParams.get("lang")).toBe(lang);
     }
     // Reopen an original from an independent storage context after renumbering.
     const second=await browser.newPage({viewport:{width:390,height:844}});

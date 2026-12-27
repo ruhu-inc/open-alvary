@@ -7,7 +7,7 @@ import { Fragment, Slice } from "prosemirror-model";
 import { EditorState, TextSelection, NodeSelection } from "prosemirror-state";
 import { baseKeymap } from "prosemirror-commands";
 import { CellSelection, TableMap, handlePaste as tablePaste } from "prosemirror-tables";
-import { schema, toDoc, fromDoc, commands, keyCommands, plugins, pasteUnits, pastedWords, unitNode, unitsFromText, tableLayout, initialDecorations } from "../src/editor.js";
+import { schema, toDoc, fromDoc, commands, keyCommands, plugins, pasteUnits, pastedWords, unitNode, unitsFromText, tableLayout, initialDecorations, flagPlugin, readingTransaction, resolutionTransaction, readingChanges } from "../src/editor.js";
 import { formatted } from "../src/schema.js";
 import { cellStateAt } from "../src/tables.js";
 import { findKey } from "../src/find.js";
@@ -929,6 +929,177 @@ test("a copied numbered unit pasted inside another unit keeps its number, as wor
   const [unit] = fromDoc(state.doc);
   assert.equal(unit.marker, "1.");
   assert.match(unit.text, /2\. A fee is paid/); // the second number is kept, as words
+});
+
+const registerText = "1. Accounts prepared under section 198 of this Act.";
+const registerFlag = {
+  id: "ref", severity: "high", kind: "differs", primary: "198", tokens: [4, 5],
+  checks: { mineru: "199", azure: "199" },
+};
+
+test("a legacy flag one word early highlights 198, not section", () => {
+  const units = [{ kind: "paragraph", text: registerText, notes: ["Accounts"] }];
+  const { doc } = stateOf(units);
+  const [hit] = initialDecorations(doc, [registerFlag], units, units).find();
+  assert.equal(doc.textBetween(hit.from, hit.to), "198");
+});
+
+test("a stale flag cannot guess between repeated words, jump to a note or replace an unrelated word", () => {
+  for (const text of ["1. See also 198 section 198", "1. See also the section", "1. See 198 in section 9 today"]) {
+    const units = [{ kind: "paragraph", text, notes: ["198"] }];
+    assert.equal(initialDecorations(stateOf(units).doc, [registerFlag], units, units).find().length, 0);
+  }
+});
+
+function flaggedPage(flags, units = [{ kind: "paragraph", text: registerText, notes: ["Accounts"] }]) {
+  const plugin = flagPlugin(flags, units, units);
+  let state = EditorState.create({ doc: toDoc(units), plugins: plugins([plugin]) });
+  const dispatch = tr => {
+    state = state.apply(tr);
+    return readingChanges(tr);
+  };
+  return {
+    get state() { return state; },
+    words: () => fromDoc(state.doc)[0].text,
+    highlights: () => plugin.getState(state).find().map(d => state.doc.textBetween(d.from, d.to)),
+    accept: (id, words, reader) => dispatch(readingTransaction(state, id, words, reader)),
+    resolve: (ids, resolution) => dispatch(resolutionTransaction(state, ids, resolution)),
+    command(command) {
+      let decisions;
+      assert.ok(command(state, tr => { decisions = dispatch(tr); }));
+      return decisions;
+    },
+    type: (pos, text, to) => dispatch(state.tr.insertText(text, pos, to)),
+  };
+}
+
+test("accept, undo and redo keep the highlighted words and the review decision together", () => {
+  for (const [reader, positions] of [["mineru", [4, 5]], ["azure", [5, 6]]]) {
+    const page = flaggedPage([{ ...registerFlag, tokens: positions }]);
+    const resolved = [{ id: "ref", resolution: { decision: "use_check", reader, note: "" } }];
+    assert.deepEqual(page.accept("ref", "199", reader), resolved);
+    assert.equal(page.words(), registerText.replace("198", "199"));
+    assert.deepEqual(page.highlights(), []);
+    assert.deepEqual(page.command(commands.undo), [{ id: "ref", resolution: null }]);
+    assert.equal(page.words(), registerText);
+    assert.deepEqual(page.highlights(), ["198"]);
+    assert.deepEqual(page.command(commands.redo), resolved);
+    assert.equal(page.words(), registerText.replace("198", "199"));
+    assert.deepEqual(page.highlights(), []);
+  }
+});
+
+test("a reading is independent of nearby typing and other flag decisions", () => {
+  const other = { ...registerFlag, id: "verb", tokens: [2, 3], primary: "prepared" };
+  const page = flaggedPage([registerFlag, other]);
+  page.accept("verb", "reported", "azure");
+  page.accept("ref", "199", "mineru");
+  const after = inWords(page.state.doc, 0, page.words().indexOf("199") + 3);
+  page.type(after, "a");
+  assert.deepEqual(page.command(commands.undo), []);
+  assert.deepEqual(page.highlights(), []);
+  assert.deepEqual(page.command(commands.undo), [{ id: "ref", resolution: null }]);
+  assert.deepEqual(page.highlights(), ["198"]);
+  assert.deepEqual(page.command(commands.undo), [{ id: "verb", resolution: null }]);
+  assert.deepEqual(page.highlights(), ["prepared", "198"]);
+  assert.equal(page.words(), registerText);
+});
+
+test("undo reopens a manual correction before it can restore the disputed text", () => {
+  const page = flaggedPage([registerFlag]);
+  const start = inWords(page.state.doc, 0, registerText.indexOf("198"));
+  const resolution = { decision: "edited", reader: "", note: "" };
+  page.type(start, "199", start + 3);
+  assert.deepEqual(page.resolve(["ref"], resolution), [{ id: "ref", resolution }]);
+  assert.deepEqual(page.highlights(), []);
+  assert.deepEqual(page.command(commands.undo), [{ id: "ref", resolution: null }]);
+  assert.deepEqual(page.highlights(), ["199"]);
+  assert.deepEqual(page.command(commands.undo), []);
+  assert.equal(page.words(), registerText);
+  assert.deepEqual(page.highlights(), ["198"]);
+  assert.deepEqual(page.command(commands.redo), []);
+  assert.deepEqual(page.command(commands.redo), [{ id: "ref", resolution }]);
+  assert.equal(page.words(), registerText.replace("198", "199"));
+  assert.deepEqual(page.highlights(), []);
+});
+
+test("keeping or dismissing after Undo cannot redo an abandoned suggestion", () => {
+  for (const decision of ["keep", "dismissed"]) {
+    const page = flaggedPage([registerFlag]);
+    page.accept("ref", "199", "mineru");
+    page.command(commands.undo);
+    const resolution = { decision, reader: "", note: "" };
+    page.resolve(["ref"], resolution);
+    assert.equal(commands.redo(page.state), false);
+    assert.equal(page.words(), registerText);
+    assert.deepEqual(page.command(commands.undo), [{ id: "ref", resolution: null }]);
+    assert.deepEqual(page.highlights(), ["198"]);
+    assert.deepEqual(page.command(commands.redo), [{ id: "ref", resolution }]);
+  }
+});
+
+test("manual decisions work without highlights and a batch undoes in one step", () => {
+  const page = flaggedPage([registerFlag]);
+  const resolution = { decision: "keep", reader: "", note: "punctuation only" };
+  const batch = ["ref", "hidden"];
+  const changes = batch.map(id => ({ id, resolution }));
+  assert.deepEqual(page.resolve(batch, resolution), changes);
+  assert.deepEqual(page.highlights(), []);
+  assert.deepEqual(page.command(commands.undo), [
+    { id: "hidden", resolution: null }, { id: "ref", resolution: null },
+  ]);
+  assert.deepEqual(page.highlights(), ["198"]);
+  assert.deepEqual(page.command(commands.redo), changes);
+  assert.deepEqual(page.highlights(), []);
+});
+
+test("one-click replacement rechecks a mapped highlight after the user edits its words", () => {
+  const page = flaggedPage([registerFlag]);
+  page.type(inWords(page.state.doc, 0, registerText.indexOf("198") + 1), "0");
+  assert.deepEqual(page.highlights(), ["1098"]);
+  assert.ok(readingTransaction(page.state, "ref", "199", "mineru") === null);
+});
+
+test("a disagreement spanning a number chip and text cannot replace just the chip", () => {
+  const units = [{ kind: "paragraph", marker: "1.", text: "198 requests." }];
+  for (const [tokens, primary] of [[[0, 2], "1. 198"], [[0, 1], "198"], [[0, 0], "198"]]) {
+    const page = flaggedPage([{ ...registerFlag, tokens, primary }], units);
+    assert.ok(readingTransaction(page.state, "ref", "199", "mineru") === null);
+    assert.deepEqual(fromDoc(page.state.doc), units);
+  }
+});
+
+test("a number-only disagreement updates the chip, preserves the words and undoes cleanly", () => {
+  const units = [{ kind: "paragraph", marker: "1.", marker_source: ["azure"], text: "198 requests." }];
+  const page = flaggedPage([{ ...registerFlag, tokens: [0, 1], primary: "1." }], units);
+  assert.ok(readingTransaction(page.state, "ref", "2. 199", "azure") === null);
+  page.accept("ref", "2.", "azure");
+  assert.deepEqual(fromDoc(page.state.doc), [{ kind: "paragraph", marker: "2.", text: "198 requests." }]);
+  page.command(commands.undo);
+  assert.deepEqual(fromDoc(page.state.doc), units);
+  assert.equal(page.highlights().length, 1);
+  page.command(commands.redo);
+  assert.equal(fromDoc(page.state.doc)[0].marker, "2.");
+});
+
+test("a mapped highlight must still cover whole words at both edges", () => {
+  for (const offset of [0, 3]) {
+    const page = flaggedPage([registerFlag]);
+    page.type(inWords(page.state.doc, 0, registerText.indexOf("198") + offset), "0");
+    assert.deepEqual(page.highlights(), ["198"]);
+    assert.ok(readingTransaction(page.state, "ref", "199", "azure") === null);
+    assert.ok(readingTransaction(page.state, "ref", "", "azure") === null);
+    page.command(commands.undo);
+    page.accept("ref", "199", "azure");
+    assert.equal(page.words(), registerText.replace("198", "199"));
+  }
+});
+
+test("a separate word beside a highlight does not block a valid replacement", () => {
+  const page = flaggedPage([registerFlag]);
+  page.type(inWords(page.state.doc, 0, registerText.indexOf("198")), "number ");
+  page.accept("ref", "199", "azure");
+  assert.equal(page.words(), registerText.replace("198", "number 199"));
 });
 
 test("a flag past a final margin note's last word stays inside the document", () => {

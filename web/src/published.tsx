@@ -888,11 +888,11 @@ export function TextContents({ reading }: { reading: Reading }) {
   const entries = reading.laid?.contents ?? [];
   if (!entries.length) return null;
   const shown = !narrow || open;
-  // A link to a different provision must not inherit a conflicting pin,
-  // even when opened in a new tab or copied from the context menu.
+  // A pin belongs to one provision. The verified day belongs to the whole
+  // reading, including Contents links copied or opened in another tab.
   const base = new URL(location.href);
   base.searchParams.delete("pin");
-  base.searchParams.delete("on");
+  if (!reading.datedNotice) base.searchParams.delete("on");
   const address = base.pathname + base.search;
   return (
     <nav className="info-panel doc-contents pub-contents" aria-label="Contents">

@@ -4531,18 +4531,30 @@ function renderPage(view) {
   const tabs = el("div", { class: "tabs" });
   const body = el("div");
   const tabNames = [["edit", "Review and edit"], ["changes", "Changes"], ["machine", "Machine reading"], ["checks", "Check readings"], ["history", `History (${page.history.length})`]];
+  // Inspecting Changes must not discard Undo or Redo. Only resume history
+  // within this page. Restoring a draft or resetting the reading starts fresh.
+  let pausedState;
   const show = (name) => {
-    if (view.tab === "edit" && name !== "edit") currentUnits(view);
-    if (view.surface && name !== "edit") { view.surface.destroy(); view.surface = null; }
+    if (view.surface) {
+      if (name !== "edit") {
+        currentUnits(view);
+        pausedState = view.surface.view.state;
+      }
+      view.surface.destroy();
+      view.surface = null;
+    }
     view.tab = name;
-    tabs.replaceChildren(...tabNames.map(([key, label]) => el("button", { class: key === name ? "on" : "", text: label, on: { click: () => show(key) } })));
-    if (name === "edit") body.replaceChildren(...editTab(view));
+    tabs.replaceChildren(...tabNames.map(([key, label]) => el("button", { class: key === name ? "on" : "", text: label, on: { click: () => { if (key !== name) show(key); } } })));
+    if (name === "edit") {
+      body.replaceChildren(...editTab(view, pausedState));
+      pausedState = undefined;
+    }
     if (name === "changes") body.replaceChildren(changesView(view));
     if (name === "machine") { const box = el("div", { class: "card layout" }); box.innerHTML = page.machine_html; body.replaceChildren(box); }
     if (name === "checks") body.replaceChildren(...Object.entries(page.checks).map(([reader, text]) => el("div", {}, el("h4", { text: reader }), el("pre", { class: "check", text }))));
     if (name === "history") body.replaceChildren(page.history.length ? el("ul", {}, page.history.map((h) => el("li", { text: `Revision ${h.revision} · ${h.status} · ${h.author} · ${h.created_at.slice(0, 16).replace("T", " ")}${h.comment ? ` — ${h.comment}` : ""}` }))) : el("p", { class: "muted", text: "Not reviewed yet." }));
   };
-  view.showTab = show;
+  view.showTab = (name) => { pausedState = undefined; show(name); };
   view.joinSlot = el("div");
   right.append(pagebar, view.joinSlot, tabs, body);
   refreshJoin(view);
@@ -4781,8 +4793,7 @@ function actOnFlag(code) {
 
 function resolveLow(view) {
   const low = view.page.flags.filter((f) => f.severity === "low" && !view.resolutions[f.id]);
-  for (const flag of low) { view.resolutions[flag.id] = { decision: "keep", reader: "", note: "punctuation only" }; if (view.surface) view.surface.resolve(flag.id); }
-  if (low.length) { changed(view, { immediate: true }); refreshFlags(view); }
+  if (low.length) view.surface.resolve(low.map(f => f.id), { decision: "keep", reader: "", note: "punctuation only" });
   toast(low.length ? `Kept ${low.length} punctuation-only differences as read` : "No punctuation-only flags open");
 }
 
@@ -4987,17 +4998,27 @@ function alignIcon(side) {
   return svg;
 }
 
-function editTab(view) {
+function editTab(view, pausedState) {
   const canEdit = app.me.roles.includes("reviewer");
   // The version's language, so the browser checks spelling and hyphenates in Kinyarwanda or French.
   const mount = el("div", { class: `surface layout ${remember("restored") === "1" ? "show-restored" : ""}`, lang: view.detail.act.language || undefined });
   const surface = window.ReviewEditor.createEditor(mount, {
+    pausedState,
     units: view.units,
     machineUnits: view.machineUnits,
     flags: view.page.flags.filter((f) => !view.resolutions[f.id] && (view.showLow || f.severity !== "low")),
     editable: canEdit,
     label: `Text of page ${view.pageNumber}`,
-    onChange: () => changed(view),
+    onChange: (readings, highlightsChanged) => {
+      // Apply, Undo and Redo must update the same decisions used by the
+      // high-flag warning, the draft and the next save.
+      for (const { id, resolution } of readings) {
+        if (resolution === null) delete view.resolutions[id];
+        else view.resolutions[id] = resolution;
+      }
+      if (readings.length || highlightsChanged) refreshFlags(view);
+      changed(view, { immediate: Boolean(readings.length) });
+    },
     onFlagClick: (id, rect) => openFlag(view, id, rect),
     onUnitFocus: (index) => { const units = view.surface ? view.surface.units() : view.units; showRegion(view, units[index] ? regionFor(view, units[index]) : null); },
     onSelect: () => setTimeout(() => { showLine(view); updateToolbar(view); }, 0),
@@ -5134,20 +5155,21 @@ function flagCard(view, flag, inList) {
   const resolution = view.resolutions[flag.id];
   const highlighted = view.surface && view.surface.highlighted(flag.id);
   const close = () => { document.querySelectorAll(".popover").forEach((p) => p.remove()); };
-  const resolve = (decision, reader = "") => {
-    view.resolutions[flag.id] = { decision, reader, note: "" };
-    if (view.surface && decision !== "use_check") view.surface.resolve(flag.id);
-    changed(view, { immediate: true }); close(); refreshFlags(view);
+  const resolve = (decision) => {
+    if (view.surface && !view.resolutions[flag.id]) view.surface.resolve([flag.id], { decision, reader: "", note: "" });
+    close();
   };
   const reads = el("div", { class: "reads" }, el("span", { class: "muted", text: flag.compare ? "This version" : "Main reading" }),
     el("q", { text: flag.primary || (flag.missing ? `no article ${flag.missing} found` : "—") }), el("span"));
   for (const [reader, text] of Object.entries(flag.checks)) {
     // Another language's text is shown for comparison only, never offered as a replacement.
-    const usable = !flag.compare && !resolution && highlighted && view.surface.applicable(flag.id)
-      && !(flag.kind === "missing_from_primary" && !text) && !(flag.kind === "marker_conflict" && !/^\S{1,12}$/.test(text || ""));
+    const usable = !flag.compare && !resolution && highlighted && view.surface.applicable(flag.id, text);
     const label = flag.kind === "marker_conflict" ? `Number ${text}` : text ? `Use ${reader}` : "Remove words";
     reads.append(el("span", { class: "muted", text: reader }), el("q", { text: text || "—" }),
-      usable ? el("button", { class: "small", text: label, on: { click: () => { if (view.surface.applyReading(flag.id, text)) resolve("use_check", reader); } } }) : el("span"));
+      usable ? el("button", { class: "small", text: label, on: { click: () => {
+        if (!view.surface.applyReading(flag.id, text, reader)) toast("The flagged words have changed. Check the page before resolving this flag.");
+        close();
+      } } }) : el("span"));
   }
   const actions = resolution
     ? el("div", { class: "actions" }, pill("ok", DECISION_LABEL[resolution.decision] + (resolution.reader ? ` (${resolution.reader})` : "")),

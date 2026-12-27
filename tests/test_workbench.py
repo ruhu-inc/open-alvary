@@ -19,7 +19,7 @@ FLAG = {
     "kind": "differs",
     "primary": "198",
     "checks": {"mineru": "199", "azure": "199"},
-    "tokens": [4, 5],
+    "tokens": [5, 6],  # "1." is the first token, so "198" is the sixth.
     "readers_disagreeing": ["azure", "mineru"],
 }
 

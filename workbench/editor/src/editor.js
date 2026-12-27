@@ -11,7 +11,8 @@ import { EditorState, Plugin, PluginKey, Selection, TextSelection } from "prosem
 import { EditorView, Decoration, DecorationSet } from "prosemirror-view";
 import { keymap } from "prosemirror-keymap";
 import { baseKeymap, chainCommands } from "prosemirror-commands";
-import { history, undo, redo } from "prosemirror-history";
+import { history, undo, redo, closeHistory } from "prosemirror-history";
+import { Step, StepResult } from "prosemirror-transform";
 import { tableEditing, isInTable, CellSelection } from "prosemirror-tables";
 import { schema, derivedDepth, unitLead, rankOf, isRank, ALIGNMENTS, KINDS, formatted, wordsAndMarks } from "./schema.js";
 import * as tables from "./tables.js";
@@ -113,7 +114,16 @@ export function fromDoc(doc) {
 
 // --- flags as decorations ----------------------------------------------------------------------------
 
-const tokens = (value) => [...String(value || "").matchAll(/\S+/g)].map((m) => ({ start: m.index, end: m.index + m[0].length }));
+const tokens = (value) => [...String(value || "").matchAll(/\S+/g)].map((m) => ({ word: m[0], start: m.index, end: m.index + m[0].length }));
+
+function matchesPrimary(doc, from, to, primary) {
+  // Insertions at the edges of an inline decoration stay outside it. A match
+  // must still cover whole tokens, even across text nodes with different marks.
+  const start = doc.resolve(from), end = doc.resolve(to);
+  return start.sameParent(end) &&
+    !/\S$/.test(start.nodeBefore?.text || "") && !/^\S/.test(end.nodeAfter?.text || "") &&
+    doc.textBetween(from, to).replace(/\s+/g, " ") === primary;
+}
 
 function sameUnit(a, b) {
   if (!a || !b || a.kind !== b.kind) return false;
@@ -187,14 +197,19 @@ export function initialDecorations(doc, flags, machineUnits, units) {
       continue;
     }
     const [from, to] = flag.tokens;
+    if (from === to && flag.kind !== "missing_from_primary") continue;
     const anchor = from < map.length ? map[from] : map[map.length - 1];
     if (!anchor || anchor.field.startsWith("cell") || anchor.field === "caption") continue;
+    if (from !== to && (!map[from] || to <= from || to > map.length)) continue;
     if (!sameUnit(machineUnits[anchor.u], units[anchor.u])) continue; // edited since: listed, not highlighted
     if (anchor.field === "marker") {
-      // A flag on a restored number: highlight the number chip itself.
+      // A number is a separate node. Never use it as the replacement range
+      // for a gap or for a disagreement that includes the following words.
       const at = unitStart(doc, anchor.u) + 2;
       const chip = doc.nodeAt(at);
-      if (chip && chip.type === N.marker) decorations.push(Decoration.node(at, at + 1, { class: `flag ${flag.severity}`, "data-flag": flag.id }, spec));
+      if (chip?.type !== N.marker || to !== from + 1 || chip.attrs.value !== flag.primary) continue;
+      decorations.push(Decoration.node(at, at + 1, { class: `flag ${flag.severity}`, "data-flag": flag.id },
+        { ...spec, marker: true, primary: flag.primary }));
       continue;
     }
     const start = fieldStart(doc, anchor.u, anchor.field);
@@ -209,34 +224,78 @@ export function initialDecorations(doc, flags, machineUnits, units) {
     // A flag that runs into the next unit is highlighted where it starts; the pop-up shows it all.
     let last = from;
     while (last + 1 < to && map[last + 1] && map[last + 1].u === anchor.u && map[last + 1].field === anchor.field) last++;
-    decorations.push(Decoration.inline(start + map[from].start, start + map[last].end, { class: `flag ${flag.severity}`, "data-flag": flag.id }, { ...spec, partial: last + 1 < to }));
+    let left = start + map[from].start, right = start + map[last].end;
+    spec.partial = last + 1 < to;
+    if (!spec.partial && ["differs", "only_in_primary", "moved"].includes(flag.kind)) {
+      spec.primary = flag.primary;
+      if (!matchesPrimary(doc, left, right, flag.primary)) {
+        // Some older flags count the printed paragraph number differently. Only
+        // recover a single adjacent, unambiguous word in the very same field.
+        if (to !== from + 1) continue;
+        const matches = map.filter(t => t.u === anchor.u && t.field === anchor.field && t.word === flag.primary);
+        if (matches.length !== 1 || (matches[0] !== map[from - 1] && matches[0] !== map[to])) continue;
+        left = start + matches[0].start;
+        right = start + matches[0].end;
+        if (!matchesPrimary(doc, left, right, flag.primary)) continue;
+      }
+    }
+    decorations.push(Decoration.inline(left, right, { class: `flag ${flag.severity}`, "data-flag": flag.id }, spec));
   }
   return DecorationSet.create(doc, decorations);
 }
 
 const flagKey = new PluginKey("flags");
 
-function flagPlugin(flags, machineUnits, units, onFlagClick) {
+// ProseMirror history inverts steps, not transaction metadata. A manual
+// decision is its own undo event, including when editing removed the highlight.
+// For a suggested reading, record the decision before the replacement so Undo
+// restores the words first. Only the resulting decisions go into drafts.
+class ReadingDecision extends Step {
+  constructor(id, range, resolution, reopen = false) {
+    super();
+    this.id = id;
+    this.range = range;
+    this.resolution = resolution;
+    this.reopen = reopen;
+  }
+  apply(doc) { return StepResult.ok(doc); }
+  invert() { return new ReadingDecision(this.id, this.range, this.resolution, !this.reopen); }
+  map(mapping) {
+    return new ReadingDecision(this.id, this.range?.map(mapping, 0, 0), this.resolution, this.reopen);
+  }
+}
+
+export function readingChanges(tr) {
+  return tr.steps.filter(step => step instanceof ReadingDecision).map(step => ({
+    id: step.id, resolution: step.reopen ? null : step.resolution,
+  }));
+}
+
+export function flagPlugin(flags, machineUnits, units, onFlagClick) {
   return new Plugin({
     key: flagKey,
     state: {
-      init: (_, state) => ({ set: initialDecorations(state.doc, flags, machineUnits, units), resolved: new Set() }),
+      init: (_, state) => initialDecorations(state.doc, flags, machineUnits, units),
       apply(tr, value) {
-        const meta = tr.getMeta(flagKey);
-        let set = value.set.map(tr.mapping, tr.doc);
-        let resolved = value.resolved;
-        if (meta && meta.resolved) {
-          resolved = new Set([...resolved, meta.resolved]);
-          set = set.remove(set.find(undefined, undefined, (spec) => spec.flag === meta.resolved));
-        }
-        if (meta && meta.reopened) {
-          resolved = new Set([...resolved].filter((id) => id !== meta.reopened));
-        }
-        return { set, resolved };
+        let set = value.map(tr.mapping, tr.doc);
+        tr.steps.forEach((step, i) => {
+          if (!(step instanceof ReadingDecision)) return;
+          set = set.remove(set.find(undefined, undefined, spec => spec.flag === step.id));
+          if (step.reopen && step.range) {
+            const range = step.range.map(tr.mapping.slice(i + 1), 0, 0);
+            if (range) set = set.add(tr.doc, [range]);
+          }
+        });
+        return set;
       },
     },
+    appendTransaction(transactions, _, state) {
+      // Keep subsequent typing out of the reading's undo event.
+      if (transactions.some(tr => tr.steps.some(step => step instanceof ReadingDecision)))
+        return closeHistory(state.tr);
+    },
     props: {
-      decorations: (state) => flagKey.getState(state).set,
+      decorations: (state) => flagKey.getState(state),
       handleClickOn(view, pos, node, nodePos, event) {
         const target = event.target.closest("[data-flag]");
         if (target) { onFlagClick(target.dataset.flag, target.getBoundingClientRect()); return false; }
@@ -244,6 +303,48 @@ function flagPlugin(flags, machineUnits, units, onFlagClick) {
       },
     },
   });
+}
+
+function flagRange(state, id) {
+  return flagKey.getState(state).find(undefined, undefined, spec => spec.flag === id)[0];
+}
+
+export function resolutionTransaction(state, ids, resolution) {
+  const tr = closeHistory(state.tr);
+  for (const id of ids) tr.step(new ReadingDecision(id, flagRange(state, id), resolution));
+  return tr;
+}
+
+function applicable(state, range, words) {
+  if (!range || range.spec.partial) return false;
+  const { spec, from, to } = range;
+  if (spec.kind === "marker_conflict") return /^\S{1,12}$/.test(words || "");
+  if (spec.marker) {
+    const chip = state.doc.nodeAt(from);
+    return chip?.type === N.marker && chip.attrs.value === spec.primary &&
+      (words === "" || /^\S{1,12}$/.test(words || ""));
+  }
+  if (spec.kind === "missing_from_primary") return from === to && Boolean(words);
+  return Boolean(spec.primary && matchesPrimary(state.doc, from, to, spec.primary));
+}
+
+export function readingTransaction(state, id, words, reader) {
+  const range = flagRange(state, id);
+  // The text may have changed since the flag was drawn or the card opened.
+  if (!applicable(state, range, words)) return null;
+  const tr = resolutionTransaction(state, [id], { decision: "use_check", reader, note: "" });
+  if (range.spec.kind === "marker_conflict") {
+    const bodyStart = state.doc.resolve(range.from).start();
+    const first = state.doc.nodeAt(bodyStart);
+    const chip = N.marker.create({ value: words, source: null });
+    if (first && first.type === N.marker) tr.replaceWith(bodyStart, bodyStart + 1, chip);
+    else tr.insert(bodyStart, chip);
+  } else if (range.spec.marker && words) {
+    tr.replaceWith(range.from, range.to, N.marker.create({ value: words, source: null }));
+  } else if (range.from === range.to) tr.insertText(`${words} `, range.from);
+  else if (words) tr.insertText(words, range.from, range.to);
+  else tr.delete(range.from, range.to);
+  return tr;
 }
 
 // --- structure commands ---------------------------------------------------------------------------
@@ -911,7 +1012,7 @@ export function plugins(extra = []) {
 
 // --- the editor ------------------------------------------------------------------------------------
 
-export function createEditor(mount, { units, machineUnits, flags, onChange, onFlagClick, onUnitFocus, onSelect, onMarkerEdit, onFind, onEscape, onNotice, label = "Page text", editable = true }) {
+export function createEditor(mount, { units, machineUnits, flags, pausedState, onChange, onFlagClick, onUnitFocus, onSelect, onMarkerEdit, onFind, onEscape, onNotice, label = "Page text", editable = true }) {
   // Keys that reach beyond the page: Ctrl/Cmd+F opens the find bar, Escape (and Alt+F10, as in a
   // word processor) moves to the toolbar, so the keyboard is never trapped in the text.
   const outside = keymap({
@@ -921,15 +1022,20 @@ export function createEditor(mount, { units, machineUnits, flags, onChange, onFl
   });
   let lastUnit = -1;
   const notes = [];
-  const state = EditorState.create({ doc: toDoc(units, notes), plugins: plugins([outside, flagPlugin(flags, machineUnits, units, onFlagClick)]) });
+  const state = pausedState || EditorState.create({ doc: toDoc(units, notes), plugins: plugins([outside, flagPlugin(flags, machineUnits, units, onFlagClick)]) });
   const view = new EditorView(mount, {
     state,
     editable: () => editable,
     attributes: { role: "textbox", "aria-multiline": "true", "aria-label": label },
     dispatchTransaction(tr) {
-      const next = view.state.apply(tr);
+      const previous = view.state;
+      const next = previous.apply(tr);
       view.updateState(next);
-      if (tr.docChanged) onChange && onChange();
+      if (tr.docChanged && onChange) {
+        // If typing removed a highlight, offer its flag in the bar instead.
+        const count = state => flagKey.getState(state).find().length;
+        onChange(readingChanges(tr), count(previous) !== count(next));
+      }
       const index = next.selection.$from.depth ? next.selection.$from.index(0) : -1;
       if (index !== lastUnit) { lastUnit = index; onUnitFocus && onUnitFocus(index); }
       // Formatting turned on at the cursor changes only the stored marks: the toolbar shows it too.
@@ -953,46 +1059,26 @@ export function createEditor(mount, { units, machineUnits, flags, onChange, onFl
   });
   if (notes.length && onNotice) onNotice(notes.join("; "));
 
-  function flagRange(id) {
-    const found = flagKey.getState(view.state).set.find(undefined, undefined, (spec) => spec.flag === id);
-    return found.length ? found[0] : null;
-  }
-
   return {
     view,
     units: () => fromDoc(view.state.doc),
     run(command, { focus = true } = {}) { const done = command(view.state, view.dispatch); if (focus) view.focus(); return done; },
     // Replace the flagged words with a check reading's words (or remove / insert them).
-    applyReading(id, words) {
-      const range = flagRange(id);
-      if (!range) return false;
-      const tr = view.state.tr;
-      if (range.spec.kind === "marker_conflict") {
-        // Set the chosen number as the unit's number chip.
-        const $at = view.state.doc.resolve(range.from);
-        const bodyStart = $at.start($at.depth);
-        const first = view.state.doc.nodeAt(bodyStart);
-        const chip = N.marker.create({ value: words, source: null });
-        if (first && first.type === N.marker) tr.replaceWith(bodyStart, bodyStart + 1, chip);
-        else tr.insert(bodyStart, chip);
-      } else if (range.spec.partial) {
-        return false; // spans units: correct by hand
-      } else if (range.from === range.to) tr.insertText(`${words} `, range.from);
-      else if (words) tr.insertText(words, range.from, range.to);
-      else tr.delete(range.from, range.to);
-      tr.setMeta(flagKey, { resolved: id });
+    applyReading(id, words, reader) {
+      const tr = readingTransaction(view.state, id, words, reader);
+      if (!tr) return false;
       view.dispatch(tr);
       return true;
     },
-    resolve(id) { view.dispatch(view.state.tr.setMeta(flagKey, { resolved: id })); },
+    resolve(ids, resolution) { view.dispatch(resolutionTransaction(view.state, ids, resolution)); },
     reveal(id) {
-      const range = flagRange(id);
+      const range = flagRange(view.state, id);
       if (!range) return false;
       view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, range.from)).scrollIntoView());
       view.focus();
       return true;
     },
-    highlighted: (id) => Boolean(flagRange(id)),
+    highlighted: (id) => Boolean(flagRange(view.state, id)),
     inNote: () => view.state.selection.$from.parent.type === N.note,
     // What the toolbar shows: which buttons apply where the cursor is, and which are on.
     status() {
@@ -1038,15 +1124,14 @@ export function createEditor(mount, { units, machineUnits, flags, onChange, onFl
     },
     // Open flags in document order, with the DOM element that shows each one.
     openFlags() {
-      return flagKey.getState(view.state).set.find().sort((a, b) => a.from - b.from).map((d) => ({ id: d.spec.flag, from: d.from }));
+      return flagKey.getState(view.state).find().sort((a, b) => a.from - b.from).map((d) => ({ id: d.spec.flag, from: d.from }));
     },
     flagElement(id) {
       return view.dom.querySelector(`[data-flag="${CSS.escape(id)}"]`);
     },
     // Whether a check reading can be applied to this flag with one click.
-    applicable(id) {
-      const range = flagRange(id);
-      return Boolean(range && !range.spec.partial);
+    applicable(id, words) {
+      return applicable(view.state, flagRange(view.state, id), words);
     },
     focusUnit(index) {
       if (index < 0 || index >= view.state.doc.childCount) return;
