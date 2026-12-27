@@ -3248,6 +3248,50 @@ a.record-card:hover {
   text-decoration-color: #d6c3ad;
   text-underline-offset: 3px;
 }
+.caselaw a:not(.button) {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.caselaw h2:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.caselaw-weight,
+.caselaw-rest {
+  margin-top: 12px;
+  font-size: 14.5px;
+}
+.caselaw-weight > summary,
+.caselaw-rest > summary {
+  cursor: pointer;
+  padding: 4px 0;
+}
+.caselaw-weight p,
+.caselaw-rest p {
+  margin: 8px 0;
+}
+.caselaw-rest ul {
+  margin: 0;
+  padding-left: 20px;
+}
+.caselaw-ask {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 24rem);
+  gap: 8px 12px;
+  align-items: center;
+  margin: 8px 0;
+}
+.caselaw-ask select {
+  min-width: 0;
+  min-height: 36px;
+  font: inherit;
+}
+@media (max-width: 600px) {
+  .caselaw-ask {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+}
 .caselaw-list ul {
   margin: 0;
   padding-left: 20px;

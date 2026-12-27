@@ -14,7 +14,8 @@ recorded as a holding; where the jurisdiction's reviewed rule is that precedent 
 assessment is told as binding. When a review something rests on is withdrawn or the entry changes, the
 conclusion that rested on it becomes unassessed, and comes back only by a fresh decision.
 
-One account proposes and another approves; a revision is written once. No public surface reads this yet.
+One account proposes and another approves; a revision is written once. The API
+and a judgment's page read it (api.catalogue).
 """
 
 import argparse

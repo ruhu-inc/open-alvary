@@ -8,7 +8,7 @@
 // the counts the site keeps. A cursor is no research pin and is dropped when the record or filter changes.
 import { useEffect, useRef, useState } from "react";
 import { ExternalLink } from "lucide-react";
-import { KINDS, day, paragraph, reach, type Related } from "./history";
+import { KINDS, Where, day, reach, type Related } from "./history";
 import { Link } from "./site";
 
 type Which = "links" | "enables";
@@ -50,8 +50,6 @@ export const NOT_ASSESSED =
   "Only links a reviewer has checked against the official text are listed. A link that is not listed has not been assessed: its absence says nothing about whether a law is in force or a judgment is still followed.";
 
 function LinkItem({ item, which }: { item: Related; which: Which }) {
-  // A link with no passage is between the two records as wholes: it says nothing of one section.
-  const where = paragraph(item).replace(/^ · /, "") || "whole record";
   return (
     <li>
       {which === "links" ? (
@@ -59,7 +57,8 @@ function LinkItem({ item, which }: { item: Related; which: Which }) {
       ) : null}
       <Link to={record(item.source_id)}>{item.title}</Link>
       <span className="timeline-detail">
-        {where}
+        {/* A link with no passage is between the two records as wholes: it says nothing of one section. */}
+        {item.citing_pinpoint ? <Where item={item} /> : "whole record"}
         {item.effects ? (
           <>
             {" · "}
@@ -73,6 +72,7 @@ function LinkItem({ item, which }: { item: Related; which: Which }) {
           </>
         ) : null}
         {item.effective_date ? ` · from ${day(item.effective_date)}` : ""}
+        {item.review?.reviewed_at ? ` · checked ${day(item.review.reviewed_at.slice(0, 10))}` : ""}
         {" · "}
         <a href={item.evidence_url} target="_blank" rel="noreferrer">
           official text <ExternalLink size={12} aria-hidden="true" />

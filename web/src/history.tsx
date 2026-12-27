@@ -1,10 +1,11 @@
 // A record's place in the law, beside the record: whether it is current and, when it has been
 // repealed or replaced, the law in force in its place now; the records it repeals, amends, commences,
 // gives effect to or is made under; those that repealed, amended, commenced or gave effect to it; what
-// it cites and is cited by, a judgment's by paragraph; how judgments treated it or it treats them, where
-// a qualified reviewer recorded it; and the instruments made under it. Only links between public
+// it cites and is cited by, a judgment's by paragraph; and the instruments made under it. How judgments
+// treat one another is told passage by passage, in its own section (caselaw.tsx). Only links between public
 // records that a reviewer has checked against the official text (GET /site/v1/sources/{id}/relationships).
 import { ArrowRight, ExternalLink } from "lucide-react";
+import { anchorForLocator } from "./published-text";
 import { LEGAL_STATUS, Link, statusLabel } from "./site";
 
 export type Related = {
@@ -17,10 +18,13 @@ export type Related = {
   effective_date?: string | null;
   evidence_url: string;
   verified: boolean;
-  // A judgment's reviewed citation: the citing paragraph and the part it cites.
+  // A judgment's reviewed citation: the citing paragraph and the part it cites, and its review.
   assertion_id?: string;
+  citing_locator?: string;
   citing_pinpoint?: string;
+  cited_locator?: string;
   cited_pinpoint?: string;
+  review?: { reviewed_at?: string };
   // The reviewed changes to a law's words that this link restates (GRF-11): how many, whether one reaches
   // the whole law, the parts they reach, and whether two give different dates. Absent: the link is
   // between the records as wholes and says nothing of any provision.
@@ -90,11 +94,33 @@ export function reach(item: Related) {
   return `${n} to ${to}${e.dates_differ ? ", with differing dates recorded" : ""}`;
 }
 
-// Where a judgment's citation is: its paragraph and the part it cites.
-export function paragraph(item: Related) {
-  if (!item.citing_pinpoint) return "";
-  const on = item.cited_pinpoint ? `, on ${item.cited_pinpoint}` : "";
-  return ` · paragraph ${item.citing_pinpoint}${on}`;
+/** A passage as a link to it: on this page, or on the other record's (`of`). Plain words where the part
+ * has no address. */
+export function Passage({ of, locator, said }: { of?: string; locator?: string | null; said: string }) {
+  if (!locator) return <>{said}</>;
+  const at = "#" + anchorForLocator(locator);
+  return of ? <Link to={record(of) + at}>{said}</Link> : <a href={at}>{said}</a>;
+}
+
+// Where a judgment's citation is: its paragraph and the part it cites, each a link to the words.
+export function Where({ item }: { item: Related }) {
+  if (!item.citing_pinpoint) return null;
+  const here = item.kind === "cites";
+  return (
+    <>
+      <Passage
+        of={here ? undefined : item.source_id}
+        locator={item.citing_locator}
+        said={`paragraph ${item.citing_pinpoint}`}
+      />
+      {item.cited_pinpoint ? (
+        <>
+          , on{" "}
+          <Passage of={here ? item.source_id : undefined} locator={item.cited_locator} said={item.cited_pinpoint} />
+        </>
+      ) : null}
+    </>
+  );
 }
 
 function Item({ item }: { item: Related }) {
@@ -102,7 +128,8 @@ function Item({ item }: { item: Related }) {
     <li>
       <Link to={record(item.source_id)}>{item.title}</Link>
       <span className="history-meta">
-        {paragraph(item)}
+        {item.citing_pinpoint ? " · " : ""}
+        <Where item={item} />
         {item.effective_date ? ` · from ${day(item.effective_date)}` : ""}
         {item.kind !== "repealed_by" && item.kind !== "superseded_by"
           ? ` · ${LEGAL_STATUS[item.legal_status] ?? item.legal_status}`

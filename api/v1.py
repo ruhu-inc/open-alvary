@@ -448,15 +448,6 @@ def create_v1_app(
 
         return checked(request, page.model_dump_json().encode(), recheck, None)
 
-    def register_of(jurisdiction: str):
-        """A jurisdiction's court register, or None where none is written or it does not load: the court
-        relation is then unknown, never guessed."""
-        try:
-            register = courts.load(jurisdiction)
-        except ValueError:
-            return None
-        return register if register.courts else None
-
     @app.get("/propositions/{proposition_id}")
     def proposition_authority(
         request: Request,
@@ -475,14 +466,14 @@ def create_v1_app(
         asked = dict(
             on=datetime.now(UTC).date(), forum=forum, forum_jurisdiction=forum_jurisdiction, matter=matter
         )
-        page = service.proposition(proposition_id, register_of, **asked)
+        page = service.proposition(proposition_id, courts.known, **asked)
         said = page.model_dump(mode="json")
 
         def recheck() -> bool:
             try:
                 with session() as fresh:
                     return (
-                        fresh.proposition(proposition_id, register_of, **asked).model_dump(mode="json")
+                        fresh.proposition(proposition_id, courts.known, **asked).model_dump(mode="json")
                         == said
                     )
             except (SourceUnavailable, InvalidSearch, FeedError):

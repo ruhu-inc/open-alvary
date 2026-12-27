@@ -3,7 +3,7 @@
 Served at /site/v1 on the website's origin, and the public release files at /downloads. Anonymous by
 design: a request carrying credentials is refused, so the path cannot become an API by accident.
 Catalogue search and browse return pages of 20, pages 1–25 per query. A record can continue its
-relationships in pages of 20 with a site cursor. Its case-law view checks the first 100 citations.
+relationships in pages of 20 with a site cursor. Its case-law view pages its citations the same way.
 A series list requires a jurisdiction and returns up to 500 public series. A series detail names
 the publication and its public relations. These routes take no page size or export option. The
 site change feed has its own continuation rules. Every response is ``no-store``, so a withdrawal
@@ -24,7 +24,7 @@ import threading
 import time
 from collections.abc import Callable, Iterable, Sequence
 from contextlib import contextmanager
-from datetime import date
+from datetime import UTC, date, datetime
 from html import escape
 from pathlib import Path
 from typing import Any
@@ -38,6 +38,7 @@ from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 
+from api import courts
 from api.admission import AdmissionConfig, AdmissionMiddleware, AdmissionStore
 from api.catalogue import (
     FACETS,
@@ -61,6 +62,7 @@ from api.traffic import Traffic, automated
 from changes.feed import FeedError
 from changes.routes import create_router as create_changes_router
 from changes.series import serving as series_served
+from operations.precedent import PROPOSITION_ID
 from rights import structure_holds
 from rights.bytes import ByteLedger, Scope
 from rights.database import PolicyNamespace
@@ -797,34 +799,16 @@ def create_site_app(
                 "enables_next_cursor": enabled.next_cursor,
             }
 
+        return settled_answer(request, read)
+
+    def settled_answer(request: Request, read) -> CheckedResponse:
+        """What ``read`` finds, sent only if a fresh reading just before the first byte finds the same
+        (GRF-11)."""
         try:
             with catalogue() as service:
                 answer = read(service)
         except FeedError as refused:
             raise SiteProblem(refused.status, refused.code, refused.detail) from None
-        said, asked_as = settled(answer), request.state.request_id
-
-        def recheck() -> bool:
-            """Immediately before the first byte (GRF-11): everything in the answer, the changes behind
-            each link among it, is as it was read. Otherwise nothing of it is sent."""
-            try:
-                with catalogue() as fresh:
-                    return settled(read(fresh)) == said
-            except (SourceUnavailable, InvalidSearch, FeedError):
-                return False
-
-        def refusal(status: int, detail: str):
-            changed = "The list changed while this answer was being sent. Request it again."
-            return problem(503, "temporarily_unavailable", changed, asked_as)
-
-        payload = json.dumps(answer, ensure_ascii=False, separators=(",", ":")).encode()
-        return CheckedResponse(payload, recheck, refusal=refusal)
-
-    def settled_answer(request: Request, read) -> CheckedResponse:
-        """What ``read`` finds, sent only if a fresh reading just before the first byte finds the same
-        (GRF-11)."""
-        with catalogue() as service:
-            answer = read(service)
         said, asked_as = settled(answer), request.state.request_id
 
         def recheck() -> bool:
@@ -844,18 +828,80 @@ def create_site_app(
     @app.get("/sources/{source_id}/case-law")
     def case_law(source_id: str, request: Request):
         """A judgment's page, "What it decided" and "How judgments treat one another": its reviewed
-        propositions (EDT-06), and the reviewed citations between it and other public judgments that
-        have findings (EDT-07), the first hundred citations read. A reviewer's own words are in neither."""
-        _only(request)
+        propositions (EDT-06), and its reviewed citations with other public judgments, a page at a time,
+        each with its findings (EDT-07) or none: then it is not assessed. ``courts`` and ``matters`` name
+        those a finding is limited to; ``forums`` are the courts a reader may ask about. A reviewer's own
+        words are in none of it. A list that changed since the page before answers 409 ``stale_cursor``."""
+        _only(request, "cursor")
+        cursor = request.query_params.get("cursor")
+        if cursor is not None and not 1 <= len(cursor) <= 200:
+            raise SiteProblem(400, "invalid_input", "Invalid cursor")
+        today = datetime.now(UTC).date()
 
         def read(service) -> dict:
-            decided = service.propositions(source_id)
-            found = service.findings(source_id, limit=100, audience="site")
+            asked = dict(limit=PAGE_SIZE, audience="site", every=True)
+            found = service.findings(source_id, cursor=cursor, **asked)
+            # A judgment may cite many laws before it cites a judgment: a few pages of them are passed over.
+            for _ in range(4):
+                if found.items or not found.next_cursor:
+                    break
+                found = service.findings(source_id, cursor=found.next_cursor, **asked)
+            items = [item.model_dump(mode="json") for item in found.items]
+            limited = [f for i in items for f in (*i["treatments"], *i["procedure"], *i["unresolved"])]
+            answer = {
+                "source_id": found.source_id,
+                "findings": items,
+                "next_cursor": found.next_cursor,
+                "courts": {f["forum"]: courts.court_name(f["forum"]) for f in limited if f["forum"]},
+                "matters": {
+                    f["matter"]: courts.matter_name(f["forum_jurisdiction"], f["matter"])
+                    for f in limited
+                    if f["matter"] and f["forum_jurisdiction"]
+                },
+            }
+            if cursor is None:
+                decided = service.propositions(source_id)
+                answer["propositions"] = [item.model_dump(mode="json") for item in decided.items]
+                answer["forums"] = []
+                if any(item.state == "reviewed" for item in decided.items):
+                    place = service.source(source_id).jurisdiction_id
+                    answer["forums"] = [
+                        forum | {"jurisdiction_name": _place_name(service, forum["jurisdiction"])}
+                        for forum in courts.forums(place, today)
+                    ]
+            return answer
+
+        return settled_answer(request, read)
+
+    @app.get("/propositions/{proposition_id}")
+    def proposition(proposition_id: str, request: Request):
+        """What weight one reviewed passage has in the court a reader asks about, today: how the deciding
+        court bears on that court, and whether this passage itself was assessed there. Two answers,
+        neither inferred from the other (EDT-06)."""
+        _only(request, "forum", "forum_jurisdiction", "matter")
+        asked = {
+            name: request.query_params.get(name) or None for name in ("forum", "forum_jurisdiction", "matter")
+        }
+        if (
+            not re.fullmatch(PROPOSITION_ID, proposition_id)
+            or not (asked["forum"] and asked["forum_jurisdiction"])
+            or any(value and len(value) > 100 for value in asked.values())
+            or not re.fullmatch(r"[a-z]{2}(?:-[a-z0-9]{1,12})?", asked["forum_jurisdiction"])
+        ):
+            raise SiteProblem(400, "invalid_input", "Name a passage, a court and its jurisdiction")
+        today = datetime.now(UTC).date()
+
+        def read(service) -> dict:
+            view = service.proposition(proposition_id, courts.known, on=today, **asked)
+            relation = view.court_relation
             return {
-                "source_id": decided.source_id,
-                "propositions": [item.model_dump(mode="json") for item in decided.items],
-                "findings": [item.model_dump(mode="json") for item in found.items],
-                "more_findings": found.next_cursor is not None,
+                "proposition_id": proposition_id,
+                "state": view.decided.state,
+                "deciding_court": courts.court_name(relation.deciding_court),
+                "forum": courts.court_name(asked["forum"]),
+                "relation": relation.state,
+                "applies": view.applies_here.state,
+                "on": relation.on.isoformat(),
             }
 
         return settled_answer(request, read)

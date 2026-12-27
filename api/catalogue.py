@@ -867,9 +867,10 @@ class LegacyCatalogue:
             named=pair[0] if pair else None,
         )
 
-    def findings(self, source_id, *, limit=EDGES_PER_PAGE, cursor=None, audience=""):
+    def findings(self, source_id, *, limit=EDGES_PER_PAGE, cursor=None, audience="", every=False):
         """A page of a judgment's reviewed citations with other public judgments, each with the scoped
-        findings on it (operations.treatments): treatments, procedure and what is unresolved, apart."""
+        findings on it (operations.treatments): treatments, procedure and what is unresolved, apart. A
+        citation of another judgment with nothing recorded on it is listed only with ``every``."""
         from operations import treatments
 
         page = self.relationships(
@@ -887,8 +888,16 @@ class LegacyCatalogue:
             for edge in page.items
             if edge.assertion_id
         ]
-        # A citation with nothing recorded on it is not listed: its absence says only that.
-        items = [i for i in items if i["treatments"] or i["procedure"] or i["unresolved"]]
+        # One with nothing recorded is left out: its absence says only that.
+        seen = self._public({source_id, *(i["source_id"] for i in items)}) if every else {}
+        judgments = {id_ for id_, (source, _) in seen.items() if source.document_type == "judgment"}
+        if source_id not in judgments:
+            judgments = set()  # judgments are assessed as they treat one another, not as they cite a law
+        items = [
+            i
+            for i in items
+            if i["treatments"] or i["procedure"] or i["unresolved"] or i["source_id"] in judgments
+        ]
         return SourceFindings.model_validate(
             {"source_id": page.source_id, "items": items, "next_cursor": page.next_cursor}
         )

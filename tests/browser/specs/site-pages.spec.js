@@ -227,3 +227,68 @@ test("a series lists the records published in it, a page at a time, and counts n
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
   if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT, fullPage: true });
 });
+
+test("a judgment's page links each finding to its words, dates it, and says what is not assessed @smoke", async ({ page, browserName }) => {
+  const OTHER = "rw-law-000-2099";
+  const finding = { opinion: "majority", issue: "the first issue", citing_locator: "para_3", cited_locator: "para_4",
+    forum: "ng-ca", matter: null, assessed_on: "2026-06-01" };
+  const citation = (n, more = {}) => ({ citation_id: "c" + n, kind: "cited_by", source_id: OTHER, title: "Made-up v. State " + n,
+    citation: "Made-up v. State", treatments: [], procedure: [], unresolved: [], ...more });
+  const forums = [{ jurisdiction: "ng", jurisdiction_name: "Nigeria", matters: [{ id: "tax", name: "Tax" }],
+    courts: [{ id: "ng-ca", name: "Court of Appeal" }, { id: "ng-hc", name: "High Court" }] }];
+  const first = {
+    source_id: LAW, next_cursor: "more", courts: { "ng-ca": "Court of Appeal" }, matters: {}, forums,
+    propositions: [{ proposition_id: "prp_1", state: "reviewed", locator: "para_4", pinpoint: "[4]", quote: "The first issue is resolved.",
+      opinion: "majority", role: "holding", issue: "the first issue" }],
+    findings: [citation(1, { treatments: [{ ...finding, id: "t1", treatment: "follows" }] }), citation(2)],
+  };
+  await changed(page, "**/site/v1/sources/" + LAW, (body) => ({ ...body, document_type: "judgment" }));
+  let answer = "first";
+  await page.route("**/case-law*", (route) => {
+    const cursor = new URL(route.request().url()).searchParams.get("cursor");
+    if (!cursor) return route.fulfill({ json: first });
+    if (answer === "stale") return route.fulfill({ status: 409, json: { code: "stale_cursor" } });
+    if (answer === "broken") return route.fulfill({ status: 503, json: {} });
+    return route.fulfill({ json: { source_id: LAW, next_cursor: null, courts: {}, matters: {},
+      findings: [citation(3, { unresolved: [{ ...finding, id: "u1", state: "contested", forum: null }] })] } });
+  });
+  const asked = [];
+  await page.route("**/site/v1/propositions/**", (route) => {
+    asked.push(new URL(route.request().url()).search);
+    return route.fulfill({ json: { proposition_id: "prp_1", state: "reviewed", deciding_court: "Supreme Court", forum: "High Court",
+      relation: "binding", applies: "unassessed", on: "2026-12-28" } });
+  });
+  await page.goto("/sources/" + LAW);
+
+  const treated = page.locator('section[aria-labelledby="caselaw-treated"]');
+  await expect(treated.getByRole("link", { name: "paragraph [3]" })).toHaveAttribute("href", `/sources/${OTHER}#para-3`);
+  await expect(treated.getByRole("link", { name: "paragraph [4]" })).toHaveAttribute("href", "#para-4");
+  await expect(treated).toContainText("Limited to Court of Appeal. Assessed 1 Jun 2026.");
+  await expect(treated).not.toContainText("ng-ca");
+  await expect(treated.locator("summary")).toHaveText("Not assessed: 1 citation so far");
+
+  // The weight a passage has in a court: asked for one court, as two answers.
+  await page.getByText("What weight does it have in a court?").click();
+  await page.getByLabel("Court", { exact: true }).selectOption({ label: "High Court" });
+  await expect(page.getByText("Decisions of Supreme Court bind High Court.")).toBeVisible();
+  await expect(page.getByText("Not assessed: what weight this passage itself has there")).toBeVisible();
+  expect(asked).toEqual(["?forum=ng-hc&forum_jurisdiction=ng"]);
+  expect(new URL(page.url()).search).toBe("");
+
+  // The rest of the list: a failure can be tried again, a changed list starts again, the end takes the focus.
+  answer = "broken";
+  await page.getByRole("button", { name: "Show more citations" }).click();
+  await expect(treated.getByRole("status")).toHaveText("The rest of the list could not be loaded.");
+  answer = "stale";
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(treated.getByRole("status")).toContainText("shown again from the start");
+  answer = "next";
+  await page.getByRole("button", { name: "Show more citations" }).click();
+  await expect(treated).toContainText("reviewers disagree, so no conclusion is given");
+  await expect(treated.getByRole("heading")).toBeFocused();
+  await expect(page.getByRole("button", { name: "Show more citations" })).toHaveCount(0);
+  expect(await named(page, browserName === "firefox" ? ["heading-order"] : ["heading-order", "label", "select-name", "link-in-text-block"])).toEqual([]);
+  await page.setViewportSize({ width: 375, height: 800 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  if (process.env.SHOT) await treated.scrollIntoViewIfNeeded().then(() => page.screenshot({ path: process.env.SHOT, fullPage: true }));
+});

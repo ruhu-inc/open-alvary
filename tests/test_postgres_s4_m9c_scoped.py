@@ -379,7 +379,8 @@ def test_the_judgments_page_reads_what_it_decided_and_how_it_is_treated(cases, t
     cited = site.get(f"/sources/{CITED}/case-law")
     assert cited.status_code == 200, cited.text
     page = cited.json()
-    assert page["source_id"] == CITED and page["more_findings"] is False
+    assert page["source_id"] == CITED and page["next_cursor"] is None
+    assert page["forums"] == []  # no register is reviewed: no question whose only answer is unknown
     # In paragraph order.
     assert [(p["proposition_id"], p["state"], p.get("role")) for p in page["propositions"]] == [
         (Q, "reviewed", "holding"), (P, "reviewed", "holding")]  # fmt: skip
@@ -403,10 +404,65 @@ def test_the_judgments_page_reads_what_it_decided_and_how_it_is_treated(cases, t
             w for w in ("statement", "reasons", "proposed_by", "approved_by", "qualification") if w in answer
         ]
     assert site.get("/sources/no-such-record/case-law").status_code == 404
-    assert site.get(f"/sources/{CITED}/case-law", params={"limit": 5}).status_code == 400  # no parameters
+    for wrong in ({"limit": 5}, {"cursor": ""}, {"cursor": "x" * 201}, {"cursor": "nonsense"}):
+        assert site.get(f"/sources/{CITED}/case-law", params=wrong).status_code == 400, wrong
     # A law's page has neither.
     law = site.get(f"/sources/{ACT}/case-law").json()
     assert law["propositions"] == [] and law["findings"] == []
+
+
+def test_the_judgments_page_names_the_court_and_lists_a_citation_nobody_assessed(
+    cases, tmp_path, monkeypatch
+):
+    """A finding limited to one court names it as the register does; a citation with no finding is listed
+    as not assessed; and a reader may ask what weight a passage has, once a reviewed register answers."""
+    from fastapi.testclient import TestClient
+    from test_courts import register
+
+    from api import courts
+    from api.site import create_site_app
+
+    site = TestClient(create_site_app(cases, tmp_path))
+    bare = site.get(f"/sources/{CITED}/case-law").json()
+    [pair] = bare["findings"]
+    assert pair["source_id"] == CITING and not (pair["treatments"] or pair["procedure"] or pair["unresolved"])
+    put(cases, finding(FOLLOWS_P, forum="ng-ca", forum_jurisdiction="ng"),
+        finding(RIVAL, forum="ng-made-up", forum_jurisdiction="ng", issue="another issue"))  # fmt: skip
+    named = site.get(f"/sources/{CITED}/case-law").json()
+    assert named["courts"] == {"ng-ca": courts.court_name("ng-ca"), "ng-made-up": None}
+    assert named["courts"]["ng-ca"]
+
+    # Reviewed test data, in place of the real register, which nobody has reviewed yet.
+    data = json.loads(
+        json.dumps(register(review=False)).replace('"apex"', '"ng-sc"').replace('"high"', '"ng-hc"')
+    )
+    data["jurisdiction"] = "ng"
+    for court in data["courts"]:
+        court["level"] = {"ng-sc": "apex", "ng-hc": "superior"}.get(court["level"], court["level"])
+    from test_courts import reviewed
+
+    book = courts.CourtRegister.model_validate(reviewed(data))
+    monkeypatch.setattr(
+        courts,
+        "load",
+        lambda code, root=None: book if code == "ng" else courts.CourtRegister(jurisdiction=code),
+    )
+    [forum] = site.get(f"/sources/{CITED}/case-law").json()["forums"]
+    assert forum["jurisdiction"] == "ng" and {"id": "ng-hc", "name": "High Court"} in forum["courts"]
+    assert "final" not in {c["id"] for c in forum["courts"]}  # abolished in 1963
+    asked = {"forum": "ng-hc", "forum_jurisdiction": "ng"}
+    answer = site.get(f"/propositions/{P}", params=asked).json()
+    assert (answer["state"], answer["relation"], answer["applies"]) == ("reviewed", "binding", "unassessed")
+    assert not [w for w in ("statement", "reasons", "contrary") if w in json.dumps(answer)]
+    for wrong in (
+        {},
+        {"forum": "ng-hc"},
+        asked | {"forum_jurisdiction": "../ng"},
+        asked | {"on": "2020-01-01"},
+    ):
+        assert site.get(f"/propositions/{P}", params=wrong).status_code == 400, wrong
+    assert site.get("/propositions/prp_nothing", params=asked).status_code == 400
+    assert site.get(f"/propositions/{UNHELD}", params=asked).status_code == 404
 
 
 @pytest.mark.parametrize("work", [CITING, CITED])

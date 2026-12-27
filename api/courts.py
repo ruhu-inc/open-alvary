@@ -30,6 +30,7 @@ import hashlib
 import json
 from collections.abc import Callable
 from datetime import date, timedelta
+from functools import cache
 from pathlib import Path
 from typing import Annotated, ClassVar, Literal
 
@@ -365,6 +366,15 @@ def load(jurisdiction: str, root: Path | None = None) -> CourtRegister:
     return register
 
 
+def known(jurisdiction: str) -> CourtRegister | None:
+    """A jurisdiction's register; None where none is written or it is not a place code."""
+    try:
+        register = load(jurisdiction)
+    except ValueError:
+        return None
+    return register if register.courts else None
+
+
 def written(root: Path | None = None) -> list[CourtRegister]:
     """Every register written, by jurisdiction."""
     return [load(path.stem, root) for path in sorted((root or COURTS).glob("*.json"))]
@@ -450,6 +460,48 @@ def relation(
     found = scoped or [r for r in found if r.matter is None]
     found = [r for r in found if not case(r)] or found
     return answered(register, found[0], on) if len(found) == 1 else "unknown"
+
+
+@cache
+def _named(root: Path) -> dict[str, dict[str, str]]:
+    registers = written(root)
+    return {
+        "court": {c.id: c.name for r in registers for c in r.courts},
+        "matter": {f"{r.jurisdiction}/{m.id}": m.name for r in registers for m in r.matters},
+    }
+
+
+def court_name(court_id: str) -> str | None:
+    """A court's name, whichever register lists it: its ID is the catalogue's authority ID."""
+    return _named(COURTS)["court"].get(court_id)
+
+
+def matter_name(jurisdiction: str, matter_id: str) -> str | None:
+    return _named(COURTS)["matter"].get(f"{jurisdiction}/{matter_id}")
+
+
+def forums(decided_in: str, on: date) -> list[dict]:
+    """The courts a reader may ask about for a decision made in ``decided_in``: its own country's and, for
+    a regional body's court, those of each member state it reaches. None at all until a register that
+    answers has a relation that answers, so nobody is offered a question whose only answer is unknown."""
+    own = known(country(decided_in))
+    if own is None or not any(r.applies(on) and answered(own, r, on) != "unknown" for r in own.relations):
+        return []
+    asked = [own]
+    if own.members:
+        states = sorted({m.state for m in own.members})
+        reached = (
+            known(state) for state in states if any(own.reaches(state, court.id, on) for court in own.courts)
+        )
+        asked = [register for register in reached if register is not None]
+    return [
+        {
+            "jurisdiction": register.jurisdiction,
+            "courts": [{"id": c.id, "name": c.name} for c in register.courts if c.applies(on)],
+            "matters": [{"id": m.id, "name": m.name} for m in own.matters],
+        }
+        for register in asked
+    ]
 
 
 def bearings(register: CourtRegister, court_id: str, on: date) -> tuple[Relation, ...]:
