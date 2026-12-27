@@ -921,7 +921,7 @@ function NameYourTeam({ org, refresh }: { org: Organisation; refresh: () => void
     setError(null);
     try {
       const current = await api<{ revision: number }>(`/organisations/${org.id}`);
-      await api(`/organisations/${org.id}`, { method: "PATCH", body: { revision: current.revision, name: to } });
+      await api(`/organisations/${org.id}`, { method: "PATCH", revision: current.revision, body: { name: to } });
       refresh();
     } catch (e) {
       setError(e);
@@ -2968,8 +2968,8 @@ export function Settings({ org, refresh }: PageProps) {
     try {
       await api(`/organisations/${org.id}`, {
         method: "PATCH",
+        revision: o.revision,
         body: {
-          revision: o.revision,
           name: form.get("name"),
           kind: form.get("kind"),
           country: (form.get("country") as string) || null,

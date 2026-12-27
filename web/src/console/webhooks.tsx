@@ -449,7 +449,7 @@ function AllowReferences({
     setSaving(true);
     setError(null);
     try {
-      await api(`/organisations/${org}/webhooks/${endpoint.id}`, { method: "PATCH", body: { reference_watch_ids: chosen } });
+      await api(`/organisations/${org}/webhooks/${endpoint.id}`, { method: "PATCH", revision: endpoint.revision, body: { reference_watch_ids: chosen } });
       onSaved(chosen.length);
     } catch (e) {
       setError(e);

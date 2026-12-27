@@ -572,6 +572,15 @@ def create_console_app(
             raise AccountError("invalid_input", 400, "Send a JSON object.")
         return sent
 
+    def expected(request: Request) -> int:
+        """The revision a change was made from (If-Match: "3"), so that one made meanwhile is never lost."""
+        given = re.fullmatch(r'"([1-9][0-9]{0,8})"', request.headers.get("if-match", ""))
+        if not given:
+            raise AccountError(
+                "precondition_required", 428, "Send the revision you are changing in If-Match."
+            )
+        return int(given[1])
+
     # ---------- you ----------
     @app.get("/api/v1/me")
     def me(request: Request):
@@ -762,10 +771,9 @@ def create_console_app(
     def update_organisation(request: Request, organisation_id: str, sent: object = Depends(json_sent)):
         session = guard(request, write=True)
         data = body(sent)
-        revision = data.pop("revision", None)
-        if not isinstance(revision, int):
-            raise AccountError("precondition_required", 428, "Send the revision you are changing.")
-        accounts.update_organisation(session["person_id"], organisation_id, revision, data, context(request))
+        accounts.update_organisation(
+            session["person_id"], organisation_id, expected(request), data, context(request)
+        )
         return Response(status_code=204)
 
     @app.delete("/api/v1/organisations/{organisation_id}")
@@ -887,25 +895,19 @@ def create_console_app(
         )
         return JSONResponse({"id": made}, status_code=201)
 
-    def revision_of(data: dict) -> int:
-        revision = data.get("revision")
-        if not isinstance(revision, int) or isinstance(revision, bool):
-            raise AccountError("precondition_required", 428, "Send the revision you are changing.")
-        return revision
-
     @app.patch("/api/v1/organisations/{organisation_id}/projects/{project_id}")
     def rename_project(
         request: Request, organisation_id: str, project_id: str, sent: object = Depends(json_sent)
     ):
         session = guard(request, write=True)
         data = body(sent)
-        if set(data) - {"name", "revision"} or "name" not in data:
+        if set(data) != {"name"}:
             raise AccountError("invalid_input", 400, "Only a project's name can change here.")
         accounts.rename_project(
             session["person_id"],
             organisation_id,
             project_id,
-            revision_of(data),
+            expected(request),
             data["name"],
             context(request),
         )
@@ -917,16 +919,14 @@ def create_console_app(
     ):
         session = guard(request, write=True)
         data = body(sent)
-        if set(data) - {"restrictions", "revision"} or "restrictions" not in data:
-            raise AccountError(
-                "invalid_input", 400, "Send the project's restrictions as restrictions, with its revision."
-            )
+        if set(data) != {"restrictions"}:
+            raise AccountError("invalid_input", 400, "Send the project's restrictions as restrictions.")
         return {
             "restrictions": accounts.set_project_restrictions(
                 session["person_id"],
                 organisation_id,
                 project_id,
-                revision_of(data),
+                expected(request),
                 data["restrictions"],
                 context(request),
             )
@@ -938,14 +938,14 @@ def create_console_app(
     ):
         session = guard(request, write=True)
         data = body(sent)
-        if set(data) - {"caps", "revision"} or "caps" not in data:
-            raise AccountError("invalid_input", 400, "Send the project's limits as caps, with its revision.")
+        if set(data) != {"caps"}:
+            raise AccountError("invalid_input", 400, "Send the project's limits as caps.")
         return {
             "limits": accounts.set_project_limits(
                 session["person_id"],
                 organisation_id,
                 project_id,
-                revision_of(data),
+                expected(request),
                 data["caps"],
                 context(request),
             )
@@ -956,9 +956,9 @@ def create_console_app(
         request: Request, organisation_id: str, project_id: str, sent: object = Depends(json_sent)
     ):
         session = guard(request, write=True)
-        data = body(sent)
+        body(sent)
         return accounts.archive_project(
-            session["person_id"], organisation_id, project_id, revision_of(data), context(request)
+            session["person_id"], organisation_id, project_id, expected(request), context(request)
         )
 
     # ---------- project members (projects plan, phase 5) ----------
@@ -1387,6 +1387,7 @@ def create_console_app(
     ):
         session = guard(request, write=True)
         data = body(sent)
+        data["revision"] = expected(request)
         return watches.update(session["person_id"], organisation_id, watch_id, data, context(request))
 
     @app.post(watch_path + "/{watch_id}/email")
@@ -1482,7 +1483,7 @@ def create_console_app(
         def checked():
             session = guard(request, write=True)
             data = body(sent)
-            return session["person_id"], data
+            return session["person_id"], data | {"revision": expected(request)}
 
         person, data = await to_thread.run_sync(checked)
         return await to_endpoint(hooks.update, person, organisation_id, endpoint_id, data, context(request))

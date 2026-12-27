@@ -394,7 +394,8 @@ export function ProjectsPage({
           onSave={async (name) => {
             await api(`/organisations/${org.id}/projects/${renaming.id}`, {
               method: "PATCH",
-              body: { name, revision: renaming.revision },
+              revision: renaming.revision,
+              body: { name },
             });
             setRenaming(null);
             reload();
@@ -492,7 +493,8 @@ function ArchiveDialog({
     try {
       await api(`/organisations/${org.id}/projects/${project.id}/archive`, {
         method: "POST",
-        body: { revision: project.revision },
+        revision: project.revision,
+        body: {},
       });
       onDone();
     } catch (e) {
@@ -745,7 +747,8 @@ function LimitsDialog({
     try {
       await api(`/organisations/${org.id}/projects/${project.id}/limits`, {
         method: "PUT",
-        body: { caps, revision: project.revision },
+        revision: project.revision,
+        body: { caps },
       });
       onSaved();
     } catch (e) {
@@ -892,7 +895,8 @@ function RestrictionsDialog({
     try {
       await api(`/organisations/${org.id}/projects/${project.id}/restrictions`, {
         method: "PUT",
-        body: { restrictions, revision: project.revision },
+        revision: project.revision,
+        body: { restrictions },
       });
       onSaved();
     } catch (e) {

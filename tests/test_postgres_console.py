@@ -1089,7 +1089,9 @@ def sensitive(browser, organisation, headers, identity, member, endpoint):
             f"{org}/invitations", headers=headers, json={"email": "a@example.org", "role": "admin"}
         ),
         "repoint a webhook": lambda: browser.patch(
-            f"{org}/webhooks/{endpoint}", headers=headers, json={"url": "https://other.example.org/in"}
+            f"{org}/webhooks/{endpoint}",
+            headers=headers | {"If-Match": '"1"'},
+            json={"url": "https://other.example.org/in"},
         ),
     }
 
@@ -1168,14 +1170,22 @@ def test_changes_that_are_not_sensitive_stay_free_of_a_step_up(console, monkeypa
     assert invited.status_code == 201
     same_url = browser.patch(
         f"{org}/webhooks/{endpoint}",
-        headers=headers,
+        headers=headers | {"If-Match": '"1"'},
         json={"url": "https://hooks.example.org/in", "description": "Ours"},
     )
     assert same_url.status_code == 200 and same_url.json()["description"] == "Ours"
     # A webhook can be repointed on the same old session (no step-up since 2026-12-09).
     monkeypatch.setattr(Webhooks, "verify", lambda self, p, o, e: {"endpoint": {"id": e}})
+    # Changed meanwhile, or with no word of which revision it was made from: refused, and nothing is lost.
+    for sent, code in (({}, 428), ({"If-Match": "1"}, 428), ({"If-Match": '"1"'}, 409)):
+        lost = browser.patch(
+            f"{org}/webhooks/{endpoint}", headers=headers | sent, json={"description": "Mine"}
+        )
+        assert lost.status_code == code, lost.text
     moved = browser.patch(
-        f"{org}/webhooks/{endpoint}", headers=headers, json={"url": "https://other.example.org/in"}
+        f"{org}/webhooks/{endpoint}",
+        headers=headers | {"If-Match": f'"{same_url.json()["revision"]}"'},
+        json={"url": "https://other.example.org/in"},
     )
     assert moved.status_code == 200
 
@@ -1460,8 +1470,8 @@ def test_an_organisation_name_that_looks_like_a_link_stays_out_of_mail_to_others
     revision = browser.get(f"/api/v1/organisations/{organisation}").json()["revision"]
     renamed = browser.patch(
         f"/api/v1/organisations/{organisation}",
-        headers=headers,
-        json={"revision": revision, "name": "Claim your refund at refund-now.example today"},
+        headers=headers | {"If-Match": f'"{revision}"'},
+        json={"name": "Claim your refund at refund-now.example today"},
     )
     assert renamed.status_code == 204
     named = browser.patch("/api/v1/me", headers=headers, json={"display_name": "See www.x.example"})
@@ -1528,7 +1538,7 @@ def test_projects_through_the_console_and_archiving_asks_no_step_up(console):
     assert browser.patch(f"{base}/{project}", json={"name": "Live"}, headers=headers).status_code == 428
     assert (
         browser.patch(
-            f"{base}/{project}", json={"name": "Live", "revision": revision}, headers=headers
+            f"{base}/{project}", json={"name": "Live"}, headers=headers | {"If-Match": f'"{revision}"'}
         ).status_code
         == 204
     )
@@ -1557,7 +1567,9 @@ def test_projects_through_the_console_and_archiving_asks_no_step_up(console):
                 " - interval '1 hour', second_factor_at = NULL"
             )
         )
-    done = browser.post(f"{base}/{project}/archive", json={"revision": revision + 1}, headers=headers)
+    done = browser.post(
+        f"{base}/{project}/archive", json={}, headers=headers | {"If-Match": f'"{revision + 1}"'}
+    )
     assert done.status_code == 200 and done.json() == {"keys": 1, "apps": 0}
     assert browser.get(base).json()["projects"][1]["state"] == "archived"
     events = [

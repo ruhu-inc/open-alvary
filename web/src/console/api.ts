@@ -19,7 +19,7 @@ export function setCsrf(token: string) {
 
 export async function api<T = unknown>(
   path: string,
-  options: { method?: string; body?: unknown } = {},
+  options: { method?: string; body?: unknown; revision?: number } = {},
 ): Promise<T> {
   const method = options.method ?? "GET";
   let response: Response;
@@ -31,6 +31,8 @@ export async function api<T = unknown>(
         Accept: "application/json",
         ...(options.body !== undefined ? { "Content-Type": "application/json" } : {}),
         ...(method !== "GET" ? { "X-CSRF-Token": csrf } : {}),
+        // The revision this change was made from: one made meanwhile by someone else is not overwritten.
+        ...(options.revision !== undefined ? { "If-Match": `"${options.revision}"` } : {}),
       },
       body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
     });

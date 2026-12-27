@@ -219,7 +219,8 @@ export function WatchesPage({ org }: PageProps) {
     act(() =>
       api(`/organisations/${org.id}/watches/${w.id}`, {
         method: "PATCH",
-        body: { state, revision: w.revision, ...(catchUp ? { catch_up: true } : {}) },
+        revision: w.revision,
+        body: { state, ...(catchUp ? { catch_up: true } : {}) },
       }),
     );
   // The tabs pattern: one stop for the Tab key, the arrow keys between them.
@@ -820,7 +821,7 @@ function WatchDialog({
     try {
       const body = { name, filters, email, visibility: shared ? "organisation" : "private" };
       if (watch) {
-        await api(`/organisations/${org}/watches/${watch.id}`, { method: "PATCH", body: { ...body, revision: watch.revision } });
+        await api(`/organisations/${org}/watches/${watch.id}`, { method: "PATCH", revision: watch.revision, body });
       } else {
         await api(`/organisations/${org}/watches`, { method: "POST", body });
       }

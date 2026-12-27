@@ -297,11 +297,11 @@ test("resuming offers what was missed, and goes on from now unless it is asked f
   await expect(dialog.getByRole("radio", { name: /Continue from now/ })).toBeChecked();
   await expect(dialog).toContainText("The last 7 days only");
   await dialog.getByRole("button", { name: "Resume monitor" }).click();
-  await expect.poll(() => sent.at(-1)).toEqual({ state: "active", revision: 1 });
+  await expect.poll(() => sent.at(-1)).toEqual({ state: "active" });
   await resume.click();
   await dialog.getByRole("radio", { name: /Also match what it missed/ }).check();
   await dialog.getByRole("button", { name: "Resume monitor" }).click();
-  await expect.poll(() => sent.at(-1)).toEqual({ state: "active", revision: 1, catch_up: true });
+  await expect.poll(() => sent.at(-1)).toEqual({ state: "active", catch_up: true });
 });
 
 test("an email choice that is not saved says so and shows what is saved", async ({ page }) => {

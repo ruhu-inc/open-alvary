@@ -162,6 +162,55 @@ def test_a_new_epoch_tells_clients_to_reconcile(feed, cleared, monkeypatch):
     assert reset.status_code == 409 and reset.json()["code"] == "feed_reset"
 
 
+def test_a_mirror_recovers_what_its_filter_missed_and_what_happened_before_a_reset(
+    feed, cleared, monkeypatch
+):
+    """M11-T9, as the guide says to do it: a copy followed by a keyword misses the withdrawal of a text whose
+    record was renamed; the withdrawals read on their own have it; and after a reset, the steps for a reset
+    leave the copy holding what is public and nothing else."""
+    store, client = feed
+    store.save(cleared)
+    work = cleared.sources[0].id
+
+    def record(corpus):
+        return next(s for s in corpus.sources if s.id == work)
+
+    word = record(cleared).title.split()[0]
+    edit(store, lambda c: setattr(record(c), "title", word + " as first published"))
+    ask = lambda **params: client.get("/changes", params=params).json()  # noqa: E731
+    by_word, all_withdrawn = ask(q=word, start="now"), ask(type="withdrawal", start="now")
+
+    def renamed(corpus):
+        for field in ("title", "summary", "citation"):
+            setattr(record(corpus), field, "Renamed")
+
+    edit(store, renamed)
+    held = {work: "test-version"}
+    edit(
+        store,
+        lambda c: setattr(next(r for r in c.rights if r.source_id == work), "approved_content_hashes", []),
+    )
+    missed = ask(q=word, resume_token=by_word["resume_token"])["events"]
+    assert not [e for e in missed if e["event_type"] == "withdrawal"]
+    [told] = ask(type="withdrawal", resume_token=all_withdrawn["resume_token"])["events"]
+    assert held.pop(told["work"]["id"]) == told["version"]["id"]
+
+    # The service is restored: the copy also holds a record that is no longer public, and its token is dead.
+    last = ask()["resume_token"]
+    held = {s.id: "old" for s in cleared.sources}
+    gone = cleared.sources[1].id
+    edit(store, lambda c: setattr(next(r for r in c.rights if r.source_id == gone), "metadata_public", False))
+    monkeypatch.setattr(admin, "engine_for", lambda: store.engine)
+    assert admin.main(["new-epoch", "--reason", "Restore drill"]) == 0
+    assert ask(resume_token=last)["code"] == "feed_reset"
+    fresh = ask(start="now")["resume_token"]  # taken before the copy is loaded again
+    held = {s["id"]: "new" for s in client.get("/sources", params={"limit": 100}).json()["items"]}
+    assert gone not in held and work in held
+    edit(store, lambda c: setattr(record(c), "summary", "Changed while the copy was loading."))
+    [late] = ask(resume_token=fresh)["events"]
+    assert late["work"]["id"] == work
+
+
 def test_filters_single_events_feeds_and_mcp(feed, cleared):
     store, client = feed
     store.save(cleared)
