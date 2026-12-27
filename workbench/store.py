@@ -280,6 +280,7 @@ approval = Table(
     Column("reading_choice", JSON),
     Column("serialization_profile", String(60)),
     Column("structure_rules", String(60)),
+    Column("source_manifest", String(64)),  # what became of every source region: source_manifest.digest
     Column("rights_basis", Text, nullable=False),
     Column("materials", JSON, nullable=False),
     Column("note", Text, nullable=False, default=""),
@@ -288,6 +289,18 @@ approval = Table(
     Column("author", String(320), nullable=False),
     Column("created_at", Moment(), nullable=False),
     UniqueConstraint("act_id", "revision"),
+)
+
+# The build each approval signed (S7.2, workbench.source_regions): its inputs, and where every region of the
+# original went. Named by its own digest, so one build is kept once however often it is approved. Private.
+source_manifest = Table(
+    "source_manifest",
+    metadata,
+    Column("digest", String(64), primary_key=True),
+    Column("act_id", String(140), nullable=False),
+    Column("manifest", JSON, nullable=False),
+    Column("created_at", Moment(), nullable=False),
+    Index("ix_source_manifest_act", "act_id"),
 )
 
 # Legal events read from a work's text (CPR-02, workbench.editorial): a proposal, each edit and the
@@ -1119,6 +1132,7 @@ def _upgrade(engine: Engine) -> None:
             "reading_choice": "JSON",
             "serialization_profile": "VARCHAR(60)",
             "structure_rules": "VARCHAR(60)",
+            "source_manifest": "VARCHAR(64)",
             "routing": "JSON",
         },
         "session": {
@@ -2509,6 +2523,7 @@ class Store:
         compare=None,
         signing_session=None,
         work_key=None,
+        manifest=None,
         **values,
     ) -> int:
         with self.engine.begin() as db:
@@ -2546,6 +2561,16 @@ class Store:
             )
             if current != expected:
                 raise Conflict(f"approval is at revision {current}, not {expected}")
+            if manifest is not None:
+                values["source_manifest"] = manifest["digest"]
+                if not db.scalar(
+                    select(source_manifest.c.digest).where(source_manifest.c.digest == manifest["digest"])
+                ):
+                    db.execute(
+                        insert(source_manifest).values(
+                            digest=manifest["digest"], act_id=act_id, manifest=manifest, created_at=now()
+                        )
+                    )
             db.execute(
                 insert(approval).values(
                     act_id=act_id, revision=expected + 1, author=author, created_at=now(), **values

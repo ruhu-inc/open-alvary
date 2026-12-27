@@ -2405,6 +2405,18 @@ def test_the_document_shows_its_text_and_structure_and_the_approval_binds_them(w
     assert record["text_sha256"] == published["text_sha256"] == check["text_sha256"]
     assert record["structure_sha256"] == published["structure_sha256"]
     assert (record["serialization_profile"], record["structure_rules"]) == (check["profile"], check["rules"])
+    # What became of every region of the original is kept with the decision, once however often it is made.
+    from sqlalchemy import select
+
+    from workbench.store import source_manifest
+
+    store, source = world[0], approver.get(f"/api/documents/{ACT}/source").json()
+    row = store.approvals(ACT)[0]
+    assert row["source_manifest"] == source["digest"] and source["pages"] == 2
+    with store.engine.connect() as db:
+        (kept,) = db.execute(select(source_manifest)).mappings().all()
+    assert kept["digest"] == source["digest"] and kept["act_id"] == ACT
+    assert kept["manifest"]["text_sha256"] == row["text_sha256"]
 
 
 def test_a_refused_page_break_join_blocks_approval(world):

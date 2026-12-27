@@ -1183,6 +1183,7 @@ async function actView(actId) {
     editorialSummary(actId),
     act.type === "judgment" || act.type === "ruling" ? citationsSummary(actId) : null,
     textCheckCard(actId, data.text_check),
+    act.text_held ? null : sourceCard(actId),
     // From structure.js. The document still opens if that script did not load.
     act.text_held || typeof boundaryCard !== "function" ? null : boundaryCard(actId, data),
     findReplaceCard(actId),
@@ -1364,6 +1365,39 @@ function approvalChecklist(actId, data, current, head) {
   return el("ol", { class: "checklist", "aria-label": "Steps to approval" }, steps);
 }
 
+// What became of the original's words: read when it is opened, since it follows every region of every page.
+function sourceCard(actId) {
+  const id = encodeURIComponent(actId), body = el("div", { "aria-live": "polite" });
+  const page = (n) => el("a", { href: `#/doc/${id}/page/${n}`, text: n });
+  const pages = (numbers) => [numbers.length === 1 ? "page " : "pages ",
+    ...numbers.slice(0, 20).flatMap((n, i) => [i ? ", " : "", page(n)]), numbers.length > 20 ? ` and ${numbers.length - 20} more` : ""];
+  const load = async () => {
+    body.replaceChildren(el("p", { class: "muted", text: "Following every part of the original…" }));
+    const answer = await api(`/api/documents/${id}/source`);
+    if (!card.isConnected) return;
+    if (!answer.ok) {
+      return body.replaceChildren(el("p", { class: "notice warn", role: "alert" }, message(answer), " ",
+        el("button", { class: "small", text: "Try again", on: { click: load } })));
+    }
+    const d = answer.data, c = d.counts, faults = d.checks.filter((check) => check.page);
+    const list = (title, items) => items.length ? [el("h4", { text: title }), el("ul", {}, items)] : [];
+    body.replaceChildren(...[
+      el("p", { text: `${plural(d.pages, "page", "pages")} read. ${plural(c.in_text + c.changed, "part is", "parts are")} in the text`
+        + `${c.changed ? `, ${c.changed} of them changed in review` : ""}. ${c.left_out ? `${plural(c.left_out, "part was", "parts were")} left out in review.` : "Nothing was left out in review."}` }),
+      ...list("To check on the page", faults.map((check) => el("li", {}, "Page ", page(check.page), ": ", check.message + "."))),
+      ...list("Left out in review", d.left_out.map((row) => el("li", {}, "Page ", page(row.page), ": ", el("q", { dir: "auto", text: row.words })))),
+      ...list("Left out as headers, footers and page numbers", d.furniture.slice(0, 20).map((row) => el("li", {}, el("q", { dir: "auto", text: row.words }), ", ", pages(row.pages)))),
+      d.furniture.length > 20 ? el("p", { class: "muted small", text: `And ${d.furniture.length - 20} more.` }) : null,
+      d.other_pages.length ? el("p", { class: "muted", text: `${plural(d.other_pages.length, "page", "pages")} between the first and last (${d.other_pages.slice(0, 20).join(", ")}${d.other_pages.length > 20 ? "…" : ""}) ${d.other_pages.length === 1 ? "is" : "are"} not in this text: the issue prints another language or another document there.` }) : null,
+    ].filter(Boolean));
+  };
+  let asked = false;
+  const card = el("details", { class: "card source-card" },
+    el("summary", {}, el("h3", { text: "What is and is not in the text" })), body);
+  card.addEventListener("toggle", () => { if (card.open && !asked) { asked = true; load(); } });
+  return card;
+}
+
 // What publishing will write: the parts, sections and schedules found in the text as it now stands, and
 // what to fix (errors block approval) or look at (warnings) first, each with its page.
 const ISSUES = { // most consequential first
@@ -1378,6 +1412,9 @@ const ISSUES = { // most consequential first
   repeated_locator: "Numbers that repeat",
   section_order: "Sections out of order",
   doubled_word: "Words doubled in editing",
+  words_not_reconciled: "The text does not have exactly the reviewed words",
+  page_repeated: "Pages with the same words as another",
+  page_without_words: "Pages where no words were read",
   covered_cell_text: "Words in a merged cell's covered position",
   no_provisions: "No provisions found",
   outside_section: "Numbered outside any section",

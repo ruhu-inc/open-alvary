@@ -10,7 +10,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass
 
-from workbench import content, serialize, structure, structure_inventory
+from workbench import content, serialize, source_regions, structure, structure_inventory
 
 # Because nobody proofreads, a word doubled while editing would publish unnoticed (TXP-06).
 DOUBLED = re.compile(r"\b(\w{3,})\s+\1\b", re.I)
@@ -91,6 +91,7 @@ def build(document: dict, final: list[dict], reading: dict | None = None) -> Tex
     issues = serialized.issues + derived.issues + structure_inventory.destinations(serialized, derived.root)
     if reading is not None:
         issues += doubled_words(pages, reading)
+        issues += source_regions.issues(final, serialized)
     return Text(serialized, derived, issues)
 
 

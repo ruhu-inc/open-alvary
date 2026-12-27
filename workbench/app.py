@@ -57,6 +57,7 @@ from workbench import (
     queue,
     record_view,
     serialize,
+    source_regions,
 )
 from workbench import audit as audit_mod
 from workbench import languages as language_versions
@@ -1619,6 +1620,20 @@ def create_app(
             "reading_choice": selection,
         }
 
+    def source_of(act: dict, now: dict) -> dict:
+        """What became of every region of the original in the text as it now stands."""
+        typed = publication.as_confirmed(act, store, record=now["record"])
+        return source_regions.manifest(
+            typed, now["reading"], now["final"], now["text"], library.provenance(act["id"])
+        )
+
+    @app.get("/api/documents/{act_id}/source")
+    def source_summary(request: Request, act_id: str):
+        auth.current(request, store)
+        act = act_or_404(act_id)
+        now = state(act, text=True)
+        return source_regions.summary(act, source_of(act, now), now["text"].issues)
+
     def receipt(act: dict, revision: int) -> dict:
         """The record of one decision: the snapshot it signed, which nothing later changes. The snapshot's
         ID is made from what was signed, so the same decision always has the same one."""
@@ -1630,6 +1645,7 @@ def create_app(
             ),
             "revision": revision,
             "decision": row["decision"],
+            "source": row["source_manifest"],
             "at": _aware(row["created_at"]).isoformat(),
         }
 
@@ -1714,6 +1730,9 @@ def create_app(
                 structure_revision=(now.get("structure_edit") or {}).get("revision"),
                 serialization_profile=now["text"].profile_id,
                 structure_rules=now["text"].rules_id,
+                manifest=source_of(act, now)
+                if body["decision"] == "approved" and not act.get("text_held")
+                else None,
                 **signed,
             )
         except Conflict as error:

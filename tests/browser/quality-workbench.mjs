@@ -28,6 +28,13 @@ try{
   const click=name=>activate(page.getByRole("button",{name,exact:true}));
   await page.getByRole("textbox",{name:"Agent label"}).fill("structure-test");
   await click("Claim this work");
+  // What became of the original's words, for whoever opens it.
+  await expect(page.getByRole("link",{name:"Open the structure review screen"})).toBeVisible();
+  const source=page.locator("details.source-card");
+  await activate(source.locator("summary"));
+  await expect(source).toContainText(/2 pages read\. \d+ parts are in the text/);
+  if(process.env.SHOT_SOURCE)await source.screenshot({path:process.env.SHOT_SOURCE});
+  await activate(source.locator("summary"));
   // The screen itself is checked in quality-structure-review.mjs; here it is one step of the whole way.
   const openScreen=()=>activate(page.getByRole("link",{name:"Open the structure review screen"}));
   await openScreen();

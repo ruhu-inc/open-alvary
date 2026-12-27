@@ -742,3 +742,7 @@ a.link-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 
 .outcome { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .25rem 1rem; margin: .5rem 0 .8rem; }
 .outcome dt { color: var(--muted); }
 .outcome dd { margin: 0; overflow-wrap: anywhere; }
+.source-card > summary { cursor: pointer; }
+.source-card > summary h3 { display: inline; margin: 0; }
+.source-card h4 { margin: .9rem 0 .2rem; }
+.source-card ul { margin: 0; }
