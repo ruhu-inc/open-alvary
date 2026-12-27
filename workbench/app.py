@@ -45,6 +45,7 @@ from workbench import (
     citations,
     claims,
     content,
+    dated,
     details,
     editorial,
     findings,
@@ -2968,6 +2969,7 @@ def create_app(
     warning_looks.install(app, store, library, review, siblings=sibling_act_ids, evict=_evict_work)
     citations.install(app, store, library, review)
     findings.install(app, store, library, review)
+    dated.install(app, store, library, review)
     precedent.install(app, store, library, review)
     privileged.install(app, store, relying)
     access_section.install(app, store, access, relying)

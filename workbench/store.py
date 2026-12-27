@@ -402,6 +402,58 @@ finding_revision = Table(
     UniqueConstraint("finding_id", "revision"),
 )
 
+# Dated reviews, the correspondence of a provision from one edition to the next, and coverage statements
+# (M9b, Q04.3 and Q04.4; workbench.dated). A reviewer proposes; another account, an approver, approves
+# or rejects; an approved one is withdrawn, never edited. Each step is a revision. Nothing here is public:
+# the approved ones are exported for ``operations.dated_reviews`` and ``operations.coverage`` to stage.
+dated_review_revision = Table(
+    "dated_review_revision",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("dated_review_id", String(60), nullable=False),  # dtr_<uuid4>: its id when staged
+    Column("work", String(160), nullable=False),  # the work whose provision it answers for
+    Column("act_id", String(140), nullable=False),  # the document (language version) it was saved on
+    Column("revision", Integer, nullable=False),
+    Column("review", JSON, nullable=False),
+    Column("status", String(20), nullable=False),  # proposed | approved | rejected | withdrawn
+    Column("comment", Text, nullable=False, default=""),
+    Column("author", String(320), nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    UniqueConstraint("dated_review_id", "revision"),
+)
+
+component_mapping_revision = Table(
+    "component_mapping_revision",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("mapping_id", String(60), nullable=False),  # cmp_<uuid4>: its id when staged
+    Column("work", String(160), nullable=False),  # the work both editions are of
+    Column("act_id", String(140), nullable=False),  # the document (language version) it was saved on
+    Column("revision", Integer, nullable=False),
+    Column("mapping", JSON, nullable=False),
+    Column("status", String(20), nullable=False),  # proposed | approved | rejected | withdrawn
+    Column("comment", Text, nullable=False, default=""),
+    Column("author", String(320), nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    UniqueConstraint("mapping_id", "revision"),
+)
+
+coverage_revision = Table(
+    "coverage_revision",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("coverage_id", String(60), nullable=False),  # cov_<uuid4>: its id when staged
+    Column("work", String(160), nullable=False),  # the work whose changes were checked
+    Column("act_id", String(140), nullable=False),  # the document (language version) it was saved on
+    Column("revision", Integer, nullable=False),
+    Column("coverage", JSON, nullable=False),
+    Column("status", String(20), nullable=False),  # proposed | approved | rejected | withdrawn
+    Column("comment", Text, nullable=False, default=""),
+    Column("author", String(320), nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    UniqueConstraint("coverage_id", "revision"),
+)
+
 # What a judgment decided and where it has authority (EDT-06, workbench.precedent). A proposition is one
 # passage of one opinion on one issue; an assessment is whether an approved proposition carries
 # authority in one court, on one matter, from one day. One account proposes and another approves; each
@@ -2284,6 +2336,32 @@ class Store:
     def save_finding(self, finding_id: str, expected: int, author: str, **values) -> int:
         return self._save_revision(
             finding_revision, "finding_id", finding_id, expected, author, "finding_saved", **values
+        )
+
+    def dated_review_revisions(self, work: str | None = None) -> list[dict]:
+        return self._revisions(dated_review_revision, work)
+
+    def save_dated_review(self, review_id: str, expected: int, author: str, **values) -> int:
+        return self._save_revision(
+            dated_review_revision, "dated_review_id", review_id, expected, author, "dated_review_saved",
+            **values,
+        )  # fmt: skip
+
+    def component_mapping_revisions(self, work: str | None = None) -> list[dict]:
+        return self._revisions(component_mapping_revision, work)
+
+    def save_component_mapping(self, mapping_id: str, expected: int, author: str, **values) -> int:
+        return self._save_revision(
+            component_mapping_revision, "mapping_id", mapping_id, expected, author,
+            "component_mapping_saved", **values,
+        )  # fmt: skip
+
+    def coverage_revisions(self, work: str | None = None) -> list[dict]:
+        return self._revisions(coverage_revision, work)
+
+    def save_coverage(self, coverage_id: str, expected: int, author: str, **values) -> int:
+        return self._save_revision(
+            coverage_revision, "coverage_id", coverage_id, expected, author, "coverage_saved", **values
         )
 
     def save_citation(self, citation_id: str, expected: int, author: str, **values) -> int:

@@ -1,0 +1,283 @@
+"""Dated reviews, mappings and coverage statements in the workbench (M9b; Q04.3, Q04.4): a reviewer
+proposes on provisions of approved, public editions, named by what the workbench holds; another account,
+an approver stating their role, approves or rejects; an approved item is withdrawn, never edited; two
+approved answers for one day are refused; an agent records none; and what exports is every approved and
+withdrawn step."""
+
+import json
+
+from sqlalchemy import insert
+from test_workbench import ACT, MATERIALS, confirm_details, flag_id, reading, signed_in
+from test_workbench import world as world  # noqa: F401
+
+from workbench.store import now, publication_status
+
+LATER = ACT + "-2025"
+URL = f"/api/documents/{ACT}/dated"
+ROLE = "Editor, legislation; called to the bar of the made-up jurisdiction"
+
+
+def units(words):
+    return [{"kind": "paragraph", "text": words}]
+
+
+def edition(world, tmp_path, monkeypatch, doc, first, public=True):
+    """One document of the work read, checked, approved and (unless told not) public."""
+    store, library = world
+    if doc != ACT:
+        second = library.listed(ACT) | {"id": doc, "work": ACT}
+        library._index[doc] = second
+        library._documents.append(second)
+        library._places[doc] = library._places[ACT]
+        (tmp_path / f"{doc}.reading.json").write_text(json.dumps(reading()))
+        known = library.provenance
+        monkeypatch.setattr(
+            library,
+            "provenance",
+            lambda d: {"sha256": "8" * 64, "url": "https://example.org/" + d, "retrieved_at": "2026-01-01T00:00:00Z"}
+            if d == doc
+            else known(d),
+        )  # fmt: skip
+    editor = signed_in(world, "reviewer@example.org")
+    pages = f"/api/documents/{doc}/pages"
+    body = {"expected_revision": 0, "status": "checked"}
+    one = editor.post(f"{pages}/1", json=body | {"units": units(first),
+                      "resolutions": {flag_id(): {"decision": "use_check", "reader": "mineru"}}})  # fmt: skip
+    assert one.is_success, one.text
+    assert editor.post(
+        f"{pages}/2", json=body | {"units": units("2. Citation."), "resolutions": {}}
+    ).is_success
+    if doc == ACT:
+        assert confirm_details(editor).is_success
+    signer = signed_in(world, "approver@example.org")
+    page = signer.get(f"/api/documents/{doc}").json()
+    text = page["text_check"] or {}
+    seen = {k: page.get(k) or text.get(k) for k in ("content_sha256", "details_sha256", "text_sha256")}
+    approved = signer.post(
+        f"/api/documents/{doc}/approval",
+        json={"expected_revision": 0, "decision": "approved", "rights_basis": "s.3(b)",
+              "materials": MATERIALS, "shown": seen},
+    )  # fmt: skip
+    assert approved.is_success, approved.text
+    if public:
+        with store.engine.begin() as db:
+            db.execute(insert(publication_status).values(
+                document_id=doc, work=ACT, jurisdiction="ng", details="public", text="public", reason="",
+                run_id=1, updated_at=now()))  # fmt: skip
+    return editor, signer
+
+
+def two_editions(world, tmp_path, monkeypatch):
+    edition(world, tmp_path, monkeypatch, ACT, "1. Accounts prepared under section 199 of this Act.")
+    return edition(world, tmp_path, monkeypatch, LATER, "1. Accounts prepared under section 200 of this Act.")
+
+
+def first_provision(browser, doc):
+    answer = browser.get(f"/api/documents/{doc}/dated/provisions")
+    assert answer.status_code == 200, answer.text
+    return answer.json()["provisions"][0]["locator"]
+
+
+def stated(browser, doc=LATER, **values):
+    return {
+        "component": "section 1", "reference": "Made-up Accounts Act, s. 1", "starts_on": "2025-03-01",
+        "end_state": "open", "reviewed_through": "2026-06-30", "authority": "authoritative",
+        "programme": "made-up-acts-2026", "review_due": "2099-12-31", "kind": "consolidation",
+        "result": "reviewed", "reviewer_role": "Reviewer, legislation",
+        "selected": {"document": doc, "locator": first_provision(browser, doc)}, **values,
+    }  # fmt: skip
+
+
+def propose(browser, **values):
+    return browser.post(f"{URL}/reviews/proposals", json={"review": stated(browser, **values)})
+
+
+def decide(browser, kind, key, item, status, expected, **values):
+    return browser.post(
+        f"{URL}/{kind}", json={key: item, "status": status, "expected_revision": expected, **values}
+    )
+
+
+def test_a_review_rests_only_on_an_approved_public_edition_named_by_what_the_workbench_holds(
+    world, tmp_path, monkeypatch
+):
+    reviewer, _ = edition(
+        world, tmp_path, monkeypatch, ACT, "1. Accounts prepared under section 199.", public=False
+    )
+    refused = reviewer.get(f"{URL}/provisions")
+    assert refused.status_code == 422 and "not public" in refused.json()["message"]
+    store, _ = world
+    with store.engine.begin() as db:
+        db.execute(insert(publication_status).values(
+            document_id=ACT, work=ACT, jurisdiction="ng", details="public", text="public", reason="",
+            run_id=1, updated_at=now()))  # fmt: skip
+    offered = reviewer.get(f"{URL}/provisions").json()
+    assert offered["work"] == ACT and len(offered["content_hash"]) == 64
+    one = offered["provisions"][0]
+    assert "section 199" in one["words"] and len(one["span_hash"]) == 64
+    for values, why in (
+        ({"selected": {"document": ACT, "locator": "no_such"}}, "no provision no_such"),
+        ({"selected": {"document": ACT, "locator": one["locator"], "version": "v"}}, "name the document"),
+        ({"result": "settled"}, "result"),
+        ({"reviewed_through": "2024-01-01"}, "on or after the start"),
+        ({"ends_on": "2025-06-01"}, "only when, the end is known"),
+    ):
+        answer = propose(reviewer, **({"doc": ACT} | values))
+        assert answer.status_code == 422 and why in answer.json()["message"], answer.text
+    extra = reviewer.post(
+        f"{URL}/reviews/proposals", json={"review": stated(reviewer, ACT) | {"approved_by": "x"}}
+    )
+    assert extra.status_code == 422 and "states only" in extra.json()["message"]
+    # A look before saving records nothing.
+    looked = reviewer.post(
+        f"{URL}/reviews/proposals", json={"review": stated(reviewer, ACT), "preview": True}
+    )
+    assert looked.status_code == 200 and looked.json()["reach"][1]["day"] == "2025-03-01"
+    assert reviewer.get(URL).json()["reviews"] == []
+    made = propose(reviewer, doc=ACT)
+    assert made.status_code == 200 and made.json()["revision"] == 1
+    [held] = reviewer.get(URL).json()["reviews"]
+    pin = held["review"]["selected"]
+    assert held["status"] == "proposed" and pin["content_hash"] == offered["content_hash"]
+    assert pin["span_hash"] == one["span_hash"] and set(pin) >= {"document", "work", "language", "locator"}
+    # Its reach: no answer the day before, the edition's words from its first day to the day reviewed to.
+    assert [r["day"] for r in held["reach"]] == ["2025-02-28", "2025-03-01", "2026-06-30", "2026-07-01"]
+    assert "before it starts" in held["reach"][0]["answer"] and "only up to" in held["reach"][3]["answer"]
+
+
+def test_another_account_approves_stating_a_role_and_nobody_approves_their_own(world, tmp_path, monkeypatch):
+    reviewer, approver = two_editions(world, tmp_path, monkeypatch)
+    review_id = propose(reviewer).json()["dated_review_id"]
+    args = ("reviews", "dated_review_id", review_id)
+    assert decide(reviewer, *args, "approved", 1, approver_role=ROLE).status_code == 403
+    own = propose(approver).json()["dated_review_id"]
+    refused = decide(approver, "reviews", "dated_review_id", own, "approved", 1, approver_role=ROLE)
+    assert refused.status_code == 409 and "not the one that proposed it" in refused.json()["message"]
+    assert decide(approver, *args, "approved", 1).status_code == 422
+    assert decide(approver, *args, "rejected", 1).status_code == 422  # why is said
+    assert (
+        decide(approver, *args, "approved", 0, approver_role=ROLE).status_code == 409
+    )  # someone saved since
+    assert decide(approver, *args, "withdrawn", 1, comment="x").status_code == 409  # not yet approved
+    done = decide(approver, *args, "approved", 1, approver_role=ROLE)
+    assert done.status_code == 200 and done.json()["revision"] == 2
+    [held] = [r for r in approver.get(URL).json()["reviews"] if r["dated_review_id"] == review_id]
+    assert held["status"] == "approved" and held["review"]["approval"]["approver_role"] == ROLE
+    assert [h["status"] for h in held["history"]] == ["approved", "proposed"]
+    # An approved review is not approved again or rejected: it is withdrawn, with the reason.
+    assert decide(approver, *args, "rejected", 2, comment="no").status_code == 409
+    assert decide(approver, *args, "withdrawn", 2).status_code == 422
+    assert decide(approver, *args, "withdrawn", 2, comment="The edition was misread.").status_code == 200
+
+
+def test_two_approved_answers_for_one_day_are_refused_unless_one_replaces_the_other(
+    world, tmp_path, monkeypatch
+):
+    reviewer, approver = two_editions(world, tmp_path, monkeypatch)
+    first = propose(reviewer).json()["dated_review_id"]
+    assert decide(approver, "reviews", "dated_review_id", first, "approved", 1, approver_role=ROLE).is_success
+    again = propose(reviewer, starts_on="2026-01-01")
+    assert again.status_code == 200 and first in again.json()["conflict"]
+    second = again.json()["dated_review_id"]
+    refused = decide(approver, "reviews", "dated_review_id", second, "approved", 1, approver_role=ROLE)
+    assert refused.status_code == 409 and "Two answers for one day" in refused.json()["message"]
+    # Days that do not meet are two reviews; so is one that names the review it replaces.
+    apart = propose(reviewer, doc=ACT, starts_on="2020-01-01", ends_on="2025-03-01", end_state="known",
+                    kind="original").json()  # fmt: skip
+    assert apart["conflict"] is None
+    assert decide(approver, "reviews", "dated_review_id", apart["dated_review_id"], "approved", 1,
+                  approver_role=ROLE).is_success  # fmt: skip
+    replacing = propose(reviewer, starts_on="2025-06-01", supersedes=first).json()
+    assert replacing["conflict"] is None
+    assert decide(approver, "reviews", "dated_review_id", replacing["dated_review_id"], "approved", 1,
+                  approver_role=ROLE).is_success  # fmt: skip
+    assert propose(reviewer, supersedes="dtr_00000000-0000-4000-8000-000000000009").status_code == 422
+
+
+def test_an_edition_changed_since_the_proposal_is_not_approved_on(world, tmp_path, monkeypatch):
+    reviewer, approver = two_editions(world, tmp_path, monkeypatch)
+    review_id = propose(reviewer).json()["dated_review_id"]
+    changed = reviewer.post(f"/api/documents/{LATER}/pages/1", json={
+        "expected_revision": 1, "status": "checked", "units": units("1. Accounts prepared otherwise."),
+        "resolutions": {flag_id(): {"decision": "use_check", "reader": "mineru"}}})  # fmt: skip
+    assert changed.is_success, changed.text
+    refused = decide(approver, "reviews", "dated_review_id", review_id, "approved", 1, approver_role=ROLE)
+    assert refused.status_code == 422 and "changed since it was approved" in refused.json()["message"]
+
+
+def test_a_mapping_joins_one_provision_across_two_editions_and_a_review_names_it(
+    world, tmp_path, monkeypatch
+):
+    reviewer, approver = two_editions(world, tmp_path, monkeypatch)
+    old, new = ({"document": d, "locator": first_provision(reviewer, d)} for d in (ACT, LATER))
+    url = f"{URL}/mappings/proposals"
+    same = reviewer.post(url, json={"mapping": {"component": "section 1", "from_pin": old, "to_pin": old}})
+    assert same.status_code == 422 and "one text" in same.json()["message"]
+    made = reviewer.post(url, json={"mapping": {"component": "section 1", "from_pin": old, "to_pin": new}})
+    assert made.status_code == 200, made.text
+    mapping_id = made.json()["mapping_id"]
+    # A proposed mapping joins nothing yet; an earlier provision is named only with its mapping.
+    early = propose(reviewer, previous=old, mapping=mapping_id)
+    assert early.status_code == 422 and "no approved mapping" in early.json()["message"]
+    assert propose(reviewer, previous=old).status_code == 422
+    assert (
+        decide(reviewer, "mappings", "mapping_id", mapping_id, "approved", 1, approver_role=ROLE).status_code
+        == 403
+    )
+    assert decide(
+        approver, "mappings", "mapping_id", mapping_id, "approved", 1, approver_role=ROLE
+    ).is_success
+    joined = propose(reviewer, previous=old, mapping=mapping_id)
+    assert joined.status_code == 200, joined.text
+    listed = reviewer.get(URL).json()
+    assert listed["mappings"][0]["status"] == "approved"
+    assert listed["reviews"][0]["review"]["mapping"] == mapping_id
+
+
+def test_a_coverage_statement_is_bound_to_the_reviewed_changes_held_and_rests_on_a_public_record(
+    world, tmp_path, monkeypatch
+):
+    reviewer, approver = two_editions(world, tmp_path, monkeypatch)
+    said = {"programme": "made-up-acts-2026", "cutoff": "2026-06-30", "review_due": "2099-12-31",
+            "evidence": {"document": LATER}}  # fmt: skip
+    url = f"{URL}/coverage/proposals"
+    for values, why in (
+        ({"evidence": {"document": "no-such"}}, "No such document"),
+        ({"review_due": "2026-01-01"}, "due on or after"),
+        ({"inventory": ["evt_x"]}, "states only"),
+    ):
+        answer = reviewer.post(url, json={"coverage": said | values})
+        assert answer.status_code in (404, 422) and why in answer.json()["message"], answer.text
+    made = reviewer.post(url, json={"coverage": said})
+    assert made.status_code == 200 and made.json()["inventory"] == []
+    coverage_id = made.json()["coverage_id"]
+    args = ("coverage", "coverage_id", coverage_id)
+    assert decide(approver, *args, "approved", 1, approver_role=ROLE).is_success
+    [held] = approver.get(URL).json()["coverage"]
+    assert held["status"] == "approved" and not held["stale"] and not held["overdue"]
+    assert held["coverage"]["evidence"] == {"document": LATER, "work": ACT}
+
+
+def test_an_agent_account_records_none_and_the_export_is_every_approved_and_withdrawn_step(
+    world, tmp_path, monkeypatch
+):
+    reviewer, approver = two_editions(world, tmp_path, monkeypatch)
+    store, _ = world
+    store.add_operator("agent@example.org", "Agent", {"reviewer"}, agent=True)
+    agent = signed_in(world, "agent@example.org")
+    assert propose(agent).status_code == 403
+    review_id = propose(reviewer).json()["dated_review_id"]
+    args = ("reviews", "dated_review_id", review_id)
+    assert decide(agent, *args, "approved", 1, approver_role=ROLE).status_code == 403
+    assert reviewer.get("/api/dated/export").status_code == 403
+    assert approver.get("/api/dated/export").json() == {"mappings": [], "reviews": [], "coverage": []}
+    assert decide(approver, *args, "approved", 1, approver_role=ROLE).is_success
+    assert decide(approver, *args, "withdrawn", 2, comment="Entered for the wrong edition.").is_success
+    out = approver.get("/api/dated/export").json()["reviews"]
+    assert [(r["id"], r["revision"], r["review_state"]) for r in out] == [
+        (review_id, 1, "approved"), (review_id, 2, "withdrawn"),
+    ]  # fmt: skip
+    assert (
+        out[0]["reviewed_by"] == "Rev" and out[0]["approved_by"] == "App" and out[0]["approver_role"] == ROLE
+    )
+    assert "proposed_by" not in out[0] and out[0]["selected"]["document"] == LATER
