@@ -1806,13 +1806,24 @@ function approvalPanel(actId, data, current) {
     let pendingDecision;
     const refused = el("p", { class: "notice warn", role: "alert", hidden: true });
     const refuse = (text) => { refused.textContent = text; refused.hidden = false; };
+    // Revoking asks for its reason in place, kept with the decision, beside what it takes down.
+    const why = el("textarea", { rows: 2, maxlength: 2000 });
+    const whyMissing = el("p", { class: "field-error", role: "alert" });
+    const openRevoke = el("button", { text: "Revoke approval", "aria-expanded": "false", on: { click: () => { revoking.hidden = false; openRevoke.setAttribute("aria-expanded", "true"); why.focus(); } } });
+    const closeRevoke = () => { revoking.hidden = true; openRevoke.setAttribute("aria-expanded", "false"); openRevoke.focus(); };
+    const revoking = el("div", { class: "notice warn", role: "group", "aria-label": "Revoke approval", hidden: true, on: { keydown: (event) => { if (event.key === "Escape") closeRevoke(); } } },
+      el("p", { text: "What is public of this document comes down at the next run. Another approval puts it back." }),
+      field("Reason for revoking", why), whyMissing,
+      el("p", {},
+        el("button", { class: "danger", text: "Revoke it", on: { click: () => { if (!why.value.trim()) { whyMissing.textContent = "Say why the approval is revoked."; return why.focus(); } whyMissing.textContent = ""; send("revoked"); } } }), " ",
+        el("button", { text: "Keep the approval", on: { click: closeRevoke } })));
     const send = async (decision) => {
       refused.hidden = true;
       const materials = Object.fromEntries(boxes.map(({ key, box }) => [key, box.checked]));
       // What this page showed: the server approves only if the document is still exactly that.
       const shown = { content_sha256: data.content_sha256, details_sha256: data.details_sha256, text_sha256: data.text_check && data.text_check.text_sha256, structure_sha256: data.text_check?.structure_sha256, structure_revision: data.structure_revision };
       const path = `/api/documents/${encodeURIComponent(actId)}/approval`;
-      const body = { expected_revision: expected, decision, rights_basis: basis.value, materials, note: note.value, ...(decision === "approved" ? { shown, comparison:data.comparison,
+      const body = { expected_revision: expected, decision, rights_basis: basis.value, materials, note: decision === "revoked" ? why.value.trim() : note.value, ...(decision === "approved" ? { shown, comparison:data.comparison,
         ...(competes ? {open_reading:prefer.checked,revision_of:parent.value || null,
           ...(replacements.some(p=>p.checked)?{merged_from:replacements.filter(p=>p.checked).map(p=>p.value)}:{}),
           independent_reading:independent.checked,reading_reason:reason.value} : {}) } : {}) };
@@ -1824,7 +1835,10 @@ function approvalPanel(actId, data, current) {
       }
       const result=await api(path,{method:"POST",body:{...body,command:pendingDecision.command}});
       if (!result.ok) return refuse(message(result));
-      let said = decision === "approved" ? "Approved and recorded." : "Approval revoked and recorded.";
+      const next = result.data.current?.publication?.next;
+      let said = (decision === "approved" ? "Approved and recorded." : "Approval revoked and recorded.")
+        + ` Receipt ${result.data.receipt.snapshot.slice(0, 12)}, approval ${result.data.revision}.`
+        + (next ? ` Next: ${next.words} (${next.role}).` : "");
       if (result.data.replayed) {
         const current=result.data.current;
         said = ("Previously recorded at revision "+result.data.revision+". "+(current ?
@@ -1854,7 +1868,8 @@ function approvalPanel(actId, data, current) {
         el("button", { class: "primary", text: "Approve this document", disabled: !ready.ready || Boolean(data.structure_tasks || edit?.stale || choice?.unavailable), on: { click: () => send("approved") } }), " ",
         // Offered while an approval stands, current or not: a document changed after its approval stays
         // public as approved, and revoking is how it is taken down.
-        current || (data.approvals[0] && data.approvals[0].decision === "approved") ? el("button", { text: "Revoke approval", on: { click: () => confirm(current ? "Revoke the approval of this document?" : "Revoke the approval of this document? What is public of it comes down at the next run.") && send("revoked") } }) : null),
+        current || (data.approvals[0] && data.approvals[0].decision === "approved") ? openRevoke : null),
+      revoking,
     );
   } else {
     panel.append(el("p", { class: "muted", text: "Approval needs the approver role." }));

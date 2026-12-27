@@ -312,6 +312,18 @@ def shown(browser) -> dict:
     return {k: page.get(k) or text.get(k) for k in ("content_sha256", "details_sha256", "text_sha256")}
 
 
+def signed(browser, act, body):
+    """A decision as the page sends it: checked first, then recorded with the command that check gives.
+    The answer is the refusal, where the check refuses it."""
+    url = f"/api/documents/{act}"
+    if body.get("decision") == "revoked":
+        body = {"note": "Withdrawn in a test", **body}
+    elif "comparison" not in body:
+        body = {**body, "comparison": browser.get(url).json()["comparison"]}
+    checked = browser.post(url + "/approval/preview", json=body)
+    return browser.post(url + "/approval", json=body | checked.json()) if checked.is_success else checked
+
+
 def approve(browser, expected=0, **overrides):
     body = {
         "expected_revision": expected,
@@ -321,7 +333,7 @@ def approve(browser, expected=0, **overrides):
         "shown": shown(browser),
         **overrides,
     }
-    return browser.post(f"/api/documents/{ACT}/approval", json=body)
+    return signed(browser, ACT, body)
 
 
 def confirm_details(browser, expected=0, **changes):
@@ -347,7 +359,7 @@ def test_approval_waits_for_every_page_and_high_flag_and_binds_the_content(world
     assert confirm_details(approver).json() == {"revision": 1}
     assert approve(approver, materials={**MATERIALS, "dates": False}).status_code == 422
     assert approve(approver, rights_basis=" ").status_code == 422
-    assert approve(approver).json() == {"revision": 1}
+    assert approve(approver).json()["revision"] == 1
     exported = approver.get(f"/api/documents/{ACT}/export").json()
     assert exported["approved"] and exported["pages"][0]["units"][0]["text"].endswith(
         "section 199 of this Act."
@@ -382,9 +394,13 @@ def test_an_approval_covers_what_the_approver_was_shown_not_what_is_stored_when_
     assert "changed after you opened it" in refused.json()["message"]
     assert approve(approver, shown={}).status_code == 409
     assert approver.get(f"/api/documents/{ACT}").json()["approvals"] == []
-    assert approve(approver).json() == {"revision": 1}  # looked at again: what is shown now
+    assert approve(approver).json()["revision"] == 1  # looked at again: what is shown now
     revoked = {"expected_revision": 1, "decision": "revoked", "rights_basis": "", "materials": {}}
-    assert approver.post(f"/api/documents/{ACT}/approval", json=revoked).json() == {"revision": 2}
+    unexplained = signed(approver, ACT, revoked | {"note": " "})
+    assert unexplained.status_code == 422 and "why" in unexplained.json()["message"]
+    assert signed(approver, ACT, revoked).json()["revision"] == 2
+    [last, _] = approver.get(f"/api/documents/{ACT}").json()["approvals"]
+    assert last["note"] == "Withdrawn in a test"
 
 
 def test_confirmed_details_that_do_not_make_a_record_hold_approval_and_say_why(world, monkeypatch):
@@ -407,7 +423,7 @@ def test_confirmed_details_that_do_not_make_a_record_hold_approval_and_say_why(w
     details = refused.json()["readiness"]["details"]
     assert details["confirmed"] and "no version in this document's language" in details["record_problem"]
     monkeypatch.setattr(record_view, "to_record", builds)
-    assert approve(approver).json() == {"revision": 1}
+    assert approve(approver).json()["revision"] == 1
 
 
 def test_approval_covers_the_details_and_changing_them_voids_it(world):
@@ -415,7 +431,7 @@ def test_approval_covers_the_details_and_changing_them_voids_it(world):
     save(approver, resolutions={flag_id(): {"decision": "use_check", "reader": "mineru"}})
     save(approver, page=2, units=[{"kind": "paragraph", "text": "2. Citation."}])
     confirm_details(approver)
-    assert approve(approver).json() == {"revision": 1}
+    assert approve(approver).json()["revision"] == 1
     detail = approver.get(f"/api/documents/{ACT}").json()
     assert detail["approved"] and detail["approvals"][0]["details_sha256"] == detail["details_sha256"]
     xml = approver.get(f"/api/documents/{ACT}/akn").text
@@ -2373,7 +2389,7 @@ def test_the_document_shows_its_text_and_structure_and_the_approval_binds_them(w
     sections = [n for n in published["nodes"] if n["kind"] == "section"]
     assert [(n["locator"], n["heading"]) for n in sections] == [("sec_1", "Accounts"), ("sec_2", "")]
     confirm_details(approver)
-    assert approve(approver).json() == {"revision": 1}
+    assert approve(approver).json()["revision"] == 1
     record = approver.get(f"/api/documents/{ACT}").json()["approvals"][0]
     assert record["text_sha256"] == published["text_sha256"] == check["text_sha256"]
     assert record["structure_sha256"] == published["structure_sha256"]
@@ -2391,7 +2407,7 @@ def test_a_refused_page_break_join_blocks_approval(world):
     errors = approver.get(f"/api/documents/{ACT}").json()["text_check"]["errors"]
     assert [(e["code"], e["page"]) for e in errors] == [("join", 2)]
     save(approver, page=2, expected=1, units=[{"kind": "paragraph", "text": "2. Citation."}])
-    assert approve(approver).json() == {"revision": 1}
+    assert approve(approver).json()["revision"] == 1
 
 
 FINES = {
@@ -2450,7 +2466,7 @@ def test_a_marked_cell_in_an_operative_table_blocks_approval_until_it_is_filled(
     assert (
         approver.get(f"/api/documents/{ACT}").json()["text_check"]["profile"] == "oa-text-1/workbench-units-1"
     )
-    assert approve(approver).json() == {"revision": 1}
+    assert approve(approver).json()["revision"] == 1
 
 
 def test_a_page_says_how_the_page_before_it_ends(world):
@@ -2635,11 +2651,8 @@ def test_a_judgment_with_names_withheld_is_approved_on_the_wording_it_will_be_pu
     }
     body = {"expected_revision": 0, "decision": "approved", "rights_basis": "s.3(b)", "shown": hashes}
     unconfirmed = {k: v for k, v in checks.items() if k != "withheld_wording"}
-    assert (
-        browser.post(f"/api/documents/{act}/approval", json=body | {"materials": unconfirmed}).status_code
-        == 422
-    )
-    approved = browser.post(f"/api/documents/{act}/approval", json=body | {"materials": checks})
+    assert signed(browser, act, body | {"materials": unconfirmed}).status_code == 422
+    approved = signed(browser, act, body | {"materials": checks})
     assert approved.status_code == 200, approved.text
     [head] = browser.get(f"/api/documents/{act}").json()["approvals"]
     assert head["materials"]["withheld_wording"] == shown["hash"]
@@ -2815,7 +2828,7 @@ def test_approved_document_without_official_link_is_blocked_everywhere(world, mo
     save(approver, resolutions={flag_id(): {"decision": "use_check", "reader": "mineru"}})
     save(approver, page=2, units=[{"kind": "paragraph", "text": "2. Citation."}])
     confirm_details(approver)
-    assert approve(approver).json() == {"revision": 1}
+    assert approve(approver).json()["revision"] == 1
     document = approver.get(f"/api/documents/{ACT}").json()
     assert document["approved"] and document["publication_url_missing"]
     assert document["publication_problem"] in document["publication"]["words"]

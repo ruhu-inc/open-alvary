@@ -4,6 +4,7 @@ import json
 
 import pytest
 from fastapi.testclient import TestClient
+from test_workbench import signed
 
 from schema.jurisdictions import registry
 from workbench import content, record_view, review
@@ -146,9 +147,10 @@ def _approve_doc(browser: TestClient, act_id: str):
         "details_sha256": detail["details_sha256"],
         "text_sha256": detail["text_check"]["text_sha256"],
     }
-    return browser.post(
-        f"/api/documents/{act_id}/approval",
-        json={
+    return signed(
+        browser,
+        act_id,
+        {
             "expected_revision": len(detail["approvals"]),
             "decision": "approved",
             "rights_basis": "Official publication in the public domain",

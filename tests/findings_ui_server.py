@@ -1,6 +1,7 @@
 """Only a disposable developer exercise: a judgment with two confirmed citations, to try the findings
 and "What it decided" screens by hand (court register: the invented xx). Sign in at /auth/dev as reviewer@, approver@ or advocate@example.org."""
 
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -38,4 +39,8 @@ if __name__ == "__main__":
         (books / "xx.json").write_text(json.dumps(register()))
         patch.setattr(courts, "COURTS", books)
         store, library = fixture
-        uvicorn.run(create_app(store, library, None, dev_login=True), host="127.0.0.1", port=49793)
+        uvicorn.run(
+            create_app(store, library, None, dev_login=True),
+            host="127.0.0.1",
+            port=int(os.environ.get("UI_PORT", "49793")),
+        )

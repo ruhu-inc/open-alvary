@@ -1503,21 +1503,157 @@ def create_app(
             ]
         )
 
+    # What a refused signature calls each thing that changed since the page was opened (E6).
+    SHOWN = {
+        "content_sha256": "the pages",
+        "text_sha256": "the text",
+        "structure_sha256": "the structure",
+        "structure_revision": "the structure correction",
+        "details_sha256": "the Details",
+        "approval_revision": "the approval",
+        "comparison": "the other readings or the review tasks",
+    }
+
+    def changed_since(act_id: str, now: dict, body: dict) -> list[str]:
+        """The names of what the approver was shown that is no longer so. An approval covers what the
+        approver was shown, not whatever is stored when the button is pressed."""
+        shown = body.get("shown") if isinstance(body.get("shown"), dict) else {}
+        current = {
+            "content_sha256": now["content_sha256"],
+            "details_sha256": now["details_sha256"],
+            "text_sha256": now["text"].text_sha256,
+        }
+        edit = now.get("structure_edit")
+        if edit:
+            current["structure_revision"] = edit["revision"]
+        if edit or "structure_sha256" in shown:
+            current["structure_sha256"] = now["text"].structure_sha256
+        changed = [key for key, value in current.items() if shown.get(key) != value]
+        if body.get("expected_revision") != ((now.get("head") or {}).get("revision") or 0):
+            changed.append("approval_revision")
+        if not changed and body.get("comparison") != signing_context(act_id, now):
+            changed.append("comparison")
+        return sorted(changed)
+
+    def refuse_changed(changed: list[str]):
+        named = ", ".join(SHOWN[key] for key in SHOWN if key in changed) or "the document"
+        raise HTTPException(
+            409,
+            {
+                "message": f"This document changed after you opened it: {named}. Reload the page and look at "
+                "it again before you decide.",
+                "changed": changed,
+            },
+        )
+
+    def signature(who: dict, act: dict, now: dict, body: dict) -> dict:
+        """What an approval would record, after every check it must pass, made both before the comparison
+        is given its command and again when the command is used."""
+        act_id = act["id"]
+        basis = str(body.get("rights_basis", "")).strip()[:2000]
+        note = str(body.get("note", "")).strip()[:2000]
+        if body["decision"] == "revoked":
+            if not note:
+                raise HTTPException(422, "Say why the approval is revoked.")
+            if body.get("expected_revision") != ((now.get("head") or {}).get("revision") or 0):
+                refuse_changed(["approval_revision"])
+            return {"rights_basis": basis, "materials": {}, "note": note, "routing": None}
+        materials = body.get("materials") or {}
+        wording = withheld_wording(act, now)
+        required = content.materials_for(act, withheld=wording is not None)
+        ready = now["readiness"]
+        if not ready["ready"]:
+            only_status_pending = (
+                ready.get("status_pending")
+                and not ready.get("unchecked_pages")
+                and not ready.get("open_high_flags")
+                and not ready.get("stale_pages")
+                and not ready.get("unresolved_flag_pages")
+                and not ready.get("missing_checks")
+                and (ready.get("details") or {}).get("confirmed")
+                and not (ready.get("text") or {}).get("errors")
+            )
+            message = ready["status_pending_message"] if only_status_pending else "Not ready for approval"
+            # Blind, as everywhere else: an approver may review pages too (one person may do both),
+            # so the refusal names what is left to do, never which pages are the audit sample.
+            raise HTTPException(409, {"message": message, "readiness": blind(ready)})
+        if structure_followups.outstanding(store, act_id):
+            raise HTTPException(409, "Resolve the outstanding structure review tasks before approval.")
+        if (saved_comparison(act_id, now) or {}).get("stale"):
+            raise HTTPException(409, "Review the saved structure again before approval.")
+        if wording is not None and wording["names_left"]:
+            raise HTTPException(
+                409,
+                "Names are withheld, but the title, citation, summary or another name would still give "
+                "one: edit the details first.",
+            )
+        if set(materials) != set(required) or not all(materials.values()):
+            raise HTTPException(422, "Confirm every verification check")
+        if not basis:
+            raise HTTPException(422, "State the rights basis")
+        if (now.get("structure_edit") or {}).get("author") == who["email"]:
+            raise HTTPException(403, "A different approver must check this structure correction.")
+        # A choice between readings that no longer stands is refused as itself, before what it changed.
+        selection = choice_for_signature(act_id, now, body)
+        if changed := changed_since(act_id, now, body):
+            refuse_changed(changed)
+        return {
+            "rights_basis": basis,
+            # For a record with names withheld, what was confirmed is the wording itself (its hash):
+            # publishing refuses the record if what it would show is not exactly that.
+            "materials": {k: bool(v) for k, v in materials.items() if k in required}
+            | ({"withheld_wording": wording["hash"]} if wording is not None else {}),
+            "note": note,
+            "routing": ready.get("routing"),
+            "reading_choice": selection,
+        }
+
+    def receipt(act: dict, revision: int) -> dict:
+        """The record of one decision: the snapshot it signed, which nothing later changes. The snapshot's
+        ID is made from what was signed, so the same decision always has the same one."""
+        row = next(row for row in store.approvals(act["id"]) if row["revision"] == revision)
+        signed = ("content_sha256", "details_sha256", "text_sha256", "structure_sha256", "structure_revision")
+        return {
+            "snapshot": structure_edits.digest(
+                ["approval", act["id"], revision, row["decision"], row["author"], *(row[k] for k in signed)]
+            ),
+            "revision": revision,
+            "decision": row["decision"],
+            "at": _aware(row["created_at"]).isoformat(),
+        }
+
+    def standing_after(act: dict) -> dict | None:
+        """Where the document stands now, for a receipt; None ("current state unconfirmed") if that
+        cannot be read: the receipt itself is still true."""
+        try:
+            live = state(act, text=True)
+            head = live["head"]
+            where = publishing_section.standing(
+                act,
+                live,
+                store.publication_statuses().get(act["id"]),
+                publishing_section.decisions(act.get("jurisdiction") or ""),
+                main_approved=main_approved(act),
+                ready=bool(live["readiness"].get("ready")),
+            )
+            return {
+                "revision": head["revision"],
+                "decision": head["decision"],
+                "approved": live["approved"],
+                "publication": {"state": where["state"], "next": where["outcome"]["next"]},
+            }
+        except Exception:
+            return None
+
     @app.post("/api/documents/{act_id}/approval/preview")
     def prepare_approval(request: Request, act_id: str, body: dict = JSON_BODY):
+        """Checks a decision and gives the command that records it: once, for this person, this document
+        and exactly this decision, within a day."""
         who = auth.current(request, store, write=True, role="approver")
         act = act_or_404(act_id)
         if body.get("decision") not in ("approved", "revoked") or "command" in body:
             raise HTTPException(422, "Choose a decision.")
-        if body["decision"] == "approved":
-            now = state(act, text=True)
-            if structure_followups.outstanding(store, act_id):
-                raise HTTPException(409, "Resolve the outstanding structure review tasks before approval.")
-            if (saved_comparison(act_id, now) or {}).get("stale"):
-                raise HTTPException(409, "Review the saved structure again before approval.")
-            choice_for_signature(act_id, now, body)
-            if body.get("comparison") != signing_context(act_id, now):
-                raise HTTPException(409, "The comparison changed. Reload the document.")
+        signature(who, act, state(act, text=True), body)
         return {
             "command": store.prepare_signature(
                 act_id, who["email"], structure_edits.digest(["signature", body])
@@ -1528,109 +1664,38 @@ def create_app(
     def approve(request: Request, act_id: str, body: dict = JSON_BODY):
         who = auth.current(request, store, write=True, role="approver")
         act = act_or_404(act_id)
+        if body.get("decision") not in ("approved", "revoked"):
+            raise HTTPException(422, "Choose a decision.")
         key = body.pop("command", None)
+        if not isinstance(key, str) or len(key) != 48:
+            raise HTTPException(409, "Check the decision first: it is recorded with the command that gives.")
         payload = structure_edits.digest(["signature", body])
-        if key is not None:
-            if not isinstance(key, str) or len(key) != 48:
-                raise HTTPException(409, "Unknown command.")
-            try:
-                prior = store.signature_receipt(act_id, who["email"], key, payload)
-            except Conflict as exc:
-                raise HTTPException(409, str(exc)) from exc
-            if prior:
-                current = None
-                try:
-                    latest = state(act, text=True)
-                    current = {
-                        "revision": latest["head"]["revision"],
-                        "decision": latest["head"]["decision"],
-                        "approved": latest["approved"],
-                    }
-                except Exception:
-                    # The immutable receipt is still useful if the live comparison fails.
-                    current = None
-                return {"revision": prior, "replayed": True, "current": current}
-        now = state(act, text=True)
-        decision = body.get("decision")
-        if decision not in {"approved", "revoked"}:
-            raise HTTPException(422, "decision must be approved or revoked")
-        materials = body.get("materials") or {}
-        basis = str(body.get("rights_basis", "")).strip()[:2000]
-        wording = withheld_wording(act, now)
-        required = content.materials_for(act, withheld=wording is not None)
-        selection = None
-        if decision == "approved":
-            selection = choice_for_signature(act_id, now, body)
-            if selection and (not key or body.get("comparison") != signing_context(act_id, now)):
-                raise HTTPException(409, "Compare the available readings before signing.")
-            ready = now["readiness"]
-            if not ready["ready"]:
-                only_status_pending = (
-                    ready.get("status_pending")
-                    and not ready.get("unchecked_pages")
-                    and not ready.get("open_high_flags")
-                    and not ready.get("stale_pages")
-                    and not ready.get("unresolved_flag_pages")
-                    and not ready.get("missing_checks")
-                    and (ready.get("details") or {}).get("confirmed")
-                    and not (ready.get("text") or {}).get("errors")
-                )
-                message = ready["status_pending_message"] if only_status_pending else "Not ready for approval"
-                # Blind, as everywhere else: an approver may review pages too (one person may do both),
-                # so the refusal names what is left to do, never which pages are the audit sample.
-                raise HTTPException(409, {"message": message, "readiness": blind(ready)})
-            if wording is not None and wording["names_left"]:
-                raise HTTPException(
-                    409,
-                    "Names are withheld, but the title, citation, summary or another name would still give "
-                    "one: edit the details first.",
-                )
-            if set(materials) != set(required) or not all(materials.values()):
-                raise HTTPException(422, "Confirm every verification check")
-            if not basis:
-                raise HTTPException(422, "State the rights basis")
-            # An approval covers what the approver was shown, not whatever is stored when the button is
-            # pressed: the page sends the hashes it displayed, and a change since then is refused. A save
-            # landing after this comparison leaves the approval out of date, as any later save does.
-            shown = body.get("shown") if isinstance(body.get("shown"), dict) else {}
-            current = {
-                "content_sha256": now["content_sha256"],
-                "details_sha256": now["details_sha256"],
-                "text_sha256": now["text"].text_sha256,
+        try:
+            prior = store.signature_receipt(act_id, who["email"], key, payload)
+        except Conflict as exc:
+            raise HTTPException(409, str(exc)) from exc
+        if prior:
+            return {
+                "revision": prior,
+                "replayed": True,
+                "receipt": receipt(act, prior),
+                "current": standing_after(act),
             }
-            edit = now.get("structure_edit")
-            if edit:
-                if edit["author"] == who["email"]:
-                    raise HTTPException(403, "A different approver must check this structure correction.")
-                if not key:
-                    raise HTTPException(409, "Compare the structure revision before signing.")
-                current["structure_revision"] = edit["revision"]
-            if edit or "structure_sha256" in shown:
-                current["structure_sha256"] = now["text"].structure_sha256
-            if any(shown.get(key) != value for key, value in current.items()):
-                raise HTTPException(
-                    409,
-                    {
-                        "message": "This document changed after you opened it. Look at it again before "
-                        "approving: reload the page to see the current text and details.",
-                        "changed": sorted(key for key, value in current.items() if shown.get(key) != value),
-                    },
-                )
-        note = str(body.get("note", ""))[:2000]
+        now = state(act, text=True)
+        signed = signature(who, act, now, body)
         try:
             revision = store.record_approval(
                 act_id,
-                int(body.get("expected_revision", -1)),
+                body["expected_revision"],
                 who["email"],
                 command_id=key,
                 command_digest=payload,
                 signing_session=who,
                 work_key=details_key(act),
-                reading_choice=selection,
                 compare=(lambda: signing_context(act_id, state(act, text=True)) == body.get("comparison"))
-                if decision == "approved"
+                if body["decision"] == "approved"
                 else None,
-                decision=decision,
+                decision=body["decision"],
                 content_sha256=now["content_sha256"],
                 details_sha256=now["details_sha256"],
                 text_sha256=now["text"].text_sha256,
@@ -1638,22 +1703,17 @@ def create_app(
                 structure_revision=(now.get("structure_edit") or {}).get("revision"),
                 serialization_profile=now["text"].profile_id,
                 structure_rules=now["text"].rules_id,
-                rights_basis=basis,
-                # For a record with names withheld, what was confirmed is the wording itself (its hash):
-                # publishing refuses the record if what it would show is not exactly that.
-                materials={k: bool(v) for k, v in materials.items() if k in required}
-                | (
-                    {"withheld_wording": wording["hash"]}
-                    if wording is not None and decision == "approved"
-                    else {}
-                ),
-                note=note,
-                routing=now["readiness"].get("routing") if decision == "approved" else None,
+                **signed,
             )
         except Conflict as error:
+            # Something was saved between the check above and the lock: say what, as that check does.
+            if body["decision"] == "approved" and (
+                changed := changed_since(act_id, state(act, text=True), body)
+            ):
+                refuse_changed(changed)
             raise HTTPException(409, str(error)) from error
         _invalidate_work_cache()
-        return {"revision": revision}
+        return {"revision": revision, "receipt": receipt(act, revision), "current": standing_after(act)}
 
     @app.get("/api/documents/{act_id}/export")
     def export(request: Request, act_id: str):

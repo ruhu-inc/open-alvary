@@ -1,5 +1,6 @@
 """Local only. Serve synthetic reviewed editions through the real site API."""
 
+import os
 import sys
 from contextlib import contextmanager
 from pathlib import Path
@@ -37,4 +38,4 @@ def catalogue(folder):
 if __name__ == "__main__":
     with TemporaryDirectory() as folder, pytest.MonkeyPatch.context() as patch, catalogue(folder) as store:
         create, _ = editions.__wrapped__(store, Path(folder), patch)
-        uvicorn.run(serve_site(create().app), host="127.0.0.1", port=49792)
+        uvicorn.run(serve_site(create().app), host="127.0.0.1", port=int(os.environ.get("UI_PORT", "49792")))

@@ -312,7 +312,7 @@ def test_under_the_decision_a_flagged_page_is_done_when_every_flag_is_resolved_u
     for number in plan["required_pages"]:
         save(approver, page=number, units=content.units_from(found["pages"][number - 1]))
     confirm_details(approver)
-    assert approve(approver).json() == {"revision": 1}  # page 2 was never marked checked
+    assert approve(approver).json()["revision"] == 1  # page 2 was never marked checked
 
 
 def test_a_flagged_page_reviewed_against_another_reading_is_not_done(flagged_world):
@@ -377,7 +377,7 @@ def test_audit_pages_are_shown_to_a_reviewer_exactly_like_full_pages(flagged_wor
     for number in plan["required_pages"]:
         save(approver, page=number, units=content.units_from(found["pages"][number - 1]))
     confirm_details(approver)
-    assert approve(approver).json() == {"revision": 1}
+    assert approve(approver).json()["revision"] == 1
     assert store.approvals(ACT)[0]["routing"]["audit_sample"] == sampled  # the record keeps the plan
     detail, _ = shown(reviewer)
     assert detail["approved"] and detail["approvals"][0]["decision"] == "approved"
@@ -401,7 +401,7 @@ def test_under_the_decision_only_routed_and_sampled_pages_wait_and_the_approval_
         units = content.units_from(found["pages"][number - 1])
         assert save(approver, page=number, units=units).status_code == 200
     confirm_details(approver)
-    assert approve(approver).json() == {"revision": 1}
+    assert approve(approver).json()["revision"] == 1
     [head] = store.approvals(ACT)
     assert head["routing"]["required_pages"] == required and head["routing"]["decision"] == POLICY["decision"]
 

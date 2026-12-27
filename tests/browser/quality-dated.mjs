@@ -1,6 +1,6 @@
 // Only tests/dated_ui_server.py. No API responses are intercepted or replaced.
 import { chromium, firefox, webkit, expect } from "@playwright/test";
-const origin="http://127.0.0.1:49792";
+const origin="http://127.0.0.1:"+(process.env.UI_PORT || "49792");
 const work="/sources/ng-example-act-2023";
 // Keep native pointer coverage by default. Run --keyboard separately to
 // exercise activation without relying on a desktop pointer.

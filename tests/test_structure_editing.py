@@ -92,7 +92,9 @@ def test_save_and_reapprove(world, monkeypatch):
         "structure_revision": 1,
         "structure_sha256": view["proposed"]["structure_sha256"],
     }
-    assert approve(signer, expected=1, shown=hashes).status_code == 409
+    bare = {"decision": "approved", "expected_revision": 1, "shown": hashes}
+    refused = signer.post(f"/api/documents/{ACT}/approval", json=bare)  # no command: nothing was checked
+    assert refused.status_code == 409 and "Check the decision first" in refused.json()["message"]
     assert sign_correction(signer, 1, hashes).is_success
     assert signer.get(f"/api/documents/{ACT}").json()["approved"]
     assert editor.get(PATH).json()["current"] == view["proposed"]
@@ -141,13 +143,16 @@ def test_signature_replay_cannot_undo_revocation(world, monkeypatch):
             rights_basis="s.3(b)",
         )
     )
-    assert browser.post(url, json=sign).json() == {"revision": 2}
-    revoke = prepare(dict(decision="revoked", expected_revision=2))
-    assert browser.post(url, json=revoke).json() == {"revision": 3}
-    replay = browser.post(url, json=sign)
-    assert replay.json() == dict(
-        revision=2, replayed=True, current=dict(revision=3, decision="revoked", approved=False)
-    ), replay.text
+    first = browser.post(url, json=sign).json()
+    assert first["revision"] == 2 and first["receipt"]["decision"] == "approved"
+    revoke = prepare(dict(decision="revoked", expected_revision=2, note="Wrong scan"))
+    assert browser.post(url, json=revoke).json()["revision"] == 3
+    # E6-T2: the receipt is of the signature at 2, and the revocation at 3 is said beside it.
+    replay = browser.post(url, json=sign).json()
+    assert replay["replayed"] and replay["revision"] == 2 and replay["receipt"] == first["receipt"]
+    now = replay["current"]
+    assert (now["revision"], now["decision"], now["approved"]) == (3, "revoked", False)
+    assert browser.post(url, json=revoke | {"command": None}).status_code == 409
     assert browser.post(url, json=sign | {"note": "changed"}).status_code == 409
     assert browser.post(url, json=revoke).json()["replayed"]
     assert len(world[0].approvals(ACT)) == 3

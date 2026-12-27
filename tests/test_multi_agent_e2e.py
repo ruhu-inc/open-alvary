@@ -9,6 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import update
 from test_passkeys import ORIGIN, SoftKey
+from test_workbench import signed
 
 from workbench import claims, content
 from workbench.app import create_app
@@ -234,9 +235,10 @@ def _approve_doc(owner: TestClient, act_id: str):
     doc = owner.get(f"/api/documents/{act_id}").json()
     canonical = owner.get(f"/api/documents/{act_id}/canonical").json()
     materials = {k: True for k in doc["materials"]}
-    return owner.post(
-        f"/api/documents/{act_id}/approval",
-        json={
+    return signed(
+        owner,
+        act_id,
+        {
             "decision": "approved",
             "expected_revision": len(doc["approvals"]),
             "materials": materials,

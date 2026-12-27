@@ -1,5 +1,6 @@
 """A private browser fixture. The database tests separately exercise real activation."""
 
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -11,6 +12,8 @@ from test_workbench import ACT, world
 
 from operations.publish import PublicationLog, approval_identity
 from workbench.app import create_app
+
+PORT = int(os.environ.get("UI_PORT") or 49791)
 
 if __name__ == "__main__":
     with TemporaryDirectory() as tmp, pytest.MonkeyPatch.context() as patch:
@@ -51,4 +54,4 @@ if __name__ == "__main__":
             assert forms.save(
                 editor, page=2, expected=n, units=[{"kind": "paragraph", "text": f"2. Revision {n}."}]
             ).is_success
-        uvicorn.run(create_app(store, library, None, dev_login=True), host="127.0.0.1", port=49791)
+        uvicorn.run(create_app(store, library, None, dev_login=True), host="127.0.0.1", port=PORT)

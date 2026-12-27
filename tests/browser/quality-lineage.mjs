@@ -1,6 +1,6 @@
 // Run with a fresh tests/lineage_ui_server.py and no external services.
 import { chromium, expect, firefox, webkit } from "@playwright/test";
-const origin = "http://127.0.0.1:49791";
+const origin = "http://127.0.0.1:" + (process.env.UI_PORT || "49791");
 const engine = process.env.WORKBENCH_BROWSER || "chromium";
 const browser = await ({ chromium, firefox, webkit })[engine].launch();
 try {
@@ -23,7 +23,7 @@ try {
   const rejected = page.waitForResponse(r => r.url().endsWith("/approval/preview"));
   await submit.press("Enter");
   expect((await rejected).status()).toBe(422);
-  await expect(page.locator("#toast")).toContainText("at least two");
+  await expect(form.getByRole("alert")).toContainText("at least two");
   await group.getByLabel(/Replace version-2/).press("Space");
   const accepted = page.waitForResponse(r => r.url().endsWith("/approval"));
   await submit.press("Enter");

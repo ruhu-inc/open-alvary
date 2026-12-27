@@ -107,9 +107,7 @@ def test_stale_sibling_preview_and_ordinary_signature(world, tmp_path, monkeypat
     assert not signer.get(path + ACT).json()["approved"]
     sources[other] = ""
     assert signer.get(path + ACT).json()["reading_choice"]["unavailable"]
-    assert signer.post(
-        path + ACT + "/approval", json={"decision": "revoked", "expected_revision": 3}
-    ).is_success
+    assert forms.signed(signer, ACT, {"decision": "revoked", "expected_revision": 3}).is_success
 
 
 def test_damaged_order_refuses_activation_after_applying_a_revocation(store, tmp_path, both_decisions):

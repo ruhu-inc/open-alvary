@@ -209,7 +209,7 @@ def test_the_workbench_shows_a_document_with_no_rules_and_cannot_approve_it(worl
     ]
     assert approver.get(f"/api/documents/{WORKBENCH_ACT}/canonical").json()["rules"] is None
     monkeypatch.undo()  # with its rules, the same pages approve
-    assert approve(approver).json() == {"revision": 1}
+    assert approve(approver).json()["revision"] == 1
 
 
 @pytest.mark.parametrize(
@@ -242,7 +242,7 @@ def test_publishing_refuses_a_document_approved_before_its_kind_had_to_have_rule
     }
     (tmp_path / f"{WORKBENCH_ACT}.provenance.json").write_text(json.dumps(provenance))
     approver = ready_to_approve(world)
-    assert approve(approver).json() == {"revision": 1}
+    assert approve(approver).json()["revision"] == 1
     assert [
         t.document_id for t in publish.texts_from_workbench(review, library, review_store, "ng").approved
     ] == [WORKBENCH_ACT]

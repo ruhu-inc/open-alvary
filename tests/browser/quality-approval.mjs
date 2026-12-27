@@ -37,8 +37,23 @@ try{
   await page.screenshot({path:process.env.SHOT || "test-results/approval.png",fullPage:true});
 
   page.on("dialog",dialog=>dialog.accept());
-  await card.getByRole("button",{name:"Revoke approval"}).click();
-  await expect(card.getByRole("status")).toHaveText("Approval revoked and recorded.");
+  // Revoking asks why, in place: the focus goes to the reason, Escape goes back, and none is refused.
+  const revoke=card.getByRole("button",{name:"Revoke approval",exact:true});
+  const reason=card.getByRole("textbox",{name:"Reason for revoking"});
+  await revoke.click();
+  await expect(reason).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(reason).toBeHidden();
+  await expect(revoke).toBeFocused();
+  await page.keyboard.press("Enter");
+  await card.getByRole("button",{name:"Revoke it"}).click();
+  await expect(card.getByText("Say why the approval is revoked.")).toBeVisible();
+  await expect(reason).toBeFocused();
+  if(process.env.SHOT_REVOKE)await page.screenshot({path:process.env.SHOT_REVOKE});
+  await reason.fill("The wrong scan was approved");
+  await card.getByRole("button",{name:"Revoke it"}).click();
+  await expect(card.getByRole("status")).toContainText("Approval revoked and recorded. Receipt ");
+  await expect(card).toContainText("The wrong scan was approved");
   await expect(card).toContainText("Ready for approval");
   await page.waitForTimeout(4000);
   await expect(card.getByRole("status")).toBeVisible();

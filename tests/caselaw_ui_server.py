@@ -3,6 +3,7 @@ PostgreSQL database, with two judgments, reviewed propositions and four findings
 judgment's page by hand. Needs TEST_DATABASE_URL and a built site: ``python tests/caselaw_ui_server.py
 DIST`` (the folder ``vite build --outDir DIST`` wrote)."""
 
+import os
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -39,5 +40,5 @@ if __name__ == "__main__":
         uvicorn.run(
             create_service(store=store, releases=Path(tmp), frontend=Path(sys.argv[1])),
             host="127.0.0.1",
-            port=49794,
+            port=int(os.environ.get("UI_PORT", "49794")),
         )

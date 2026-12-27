@@ -7,7 +7,7 @@ withdrawn step."""
 import json
 
 from sqlalchemy import insert
-from test_workbench import ACT, MATERIALS, confirm_details, flag_id, reading, signed_in
+from test_workbench import ACT, MATERIALS, confirm_details, flag_id, reading, signed, signed_in
 from test_workbench import world as world  # noqa: F401
 
 from workbench.store import now, publication_status
@@ -53,9 +53,10 @@ def edition(world, tmp_path, monkeypatch, doc, first, public=True):
     page = signer.get(f"/api/documents/{doc}").json()
     text = page["text_check"] or {}
     seen = {k: page.get(k) or text.get(k) for k in ("content_sha256", "details_sha256", "text_sha256")}
-    approved = signer.post(
-        f"/api/documents/{doc}/approval",
-        json={"expected_revision": 0, "decision": "approved", "rights_basis": "s.3(b)",
+    approved = signed(
+        signer,
+        doc,
+        {"expected_revision": 0, "decision": "approved", "rights_basis": "s.3(b)",
               "materials": MATERIALS, "shown": seen},
     )  # fmt: skip
     assert approved.is_success, approved.text
