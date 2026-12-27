@@ -4229,3 +4229,6 @@ header nav a {
   gap: 20px;
   max-width: 720px;
 }
+.series-records {
+  margin-top: 40px;
+}

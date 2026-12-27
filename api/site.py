@@ -961,6 +961,29 @@ def create_site_app(
                 raise SiteProblem(404, "unavailable", NO_SERIES) from None
         return _as_read(request, read, answer)
 
+    @app.get("/series/{series_id}/records")
+    def series_records(series_id: str, request: Request):
+        """The records its page lists, a page at a time. Whether there are more, and never how many."""
+        _only(request, "page")
+        page = _page(request.query_params.get("page"))
+        if len(series_id) > 120 or not series_served():
+            raise SiteProblem(404, "unavailable", NO_SERIES)
+
+        def read(service) -> dict:
+            items, more = service.series_records(series_id, PAGE_SIZE, (page - 1) * PAGE_SIZE)
+            return {
+                "page": page,
+                "more": more and page < MAX_PAGES,
+                "items": [item.model_dump(mode="json") for item in items],
+            }
+
+        with catalogue() as service:
+            try:
+                answer = read(service)
+            except SeriesUnavailable:
+                raise SiteProblem(404, "unavailable", NO_SERIES) from None
+        return _as_read(request, read, answer)
+
     @app.get("/rights/{source_id}")
     def rights(source_id: str, request: Request):
         _only(request)

@@ -3,6 +3,8 @@ api.series, the routes in api.v1 and api.site, and what the change feed still te
 
 The series, records and publications here are made up."""
 
+import json
+
 import pytest
 from test_postgres import pg_engine as pg_engine
 from test_postgres_changes import mcp_call
@@ -188,6 +190,43 @@ def test_a_series_is_public_only_while_checked_shown_and_holding_a_public_record
         "items": []
     }
     assert client.get(f"/api/v1/series/{GAZETTE}").status_code == 401  # the keyed surface needs a key
+
+
+def test_a_series_page_lists_its_public_records_and_never_counts_them(served, monkeypatch):
+    """M11-34: by the latest printed date, a page at a time; a held or withdrawn record is left out at once."""
+    store, client, _, works = served
+    dated = lambda day: {"number": "1", "date": day}  # noqa: E731
+    what = export(
+        appearance(1, works[0], facts=dated("2030-01-02")),
+        appearance(2, works[1], COPY, facts=dated("2031")),  # recorded under the duplicate
+        appearance(3, works[2], facts={"number": "4"}),
+        appearance(4, works[2], facts=dated("2029-05-06")),  # twice in the series, listed once
+        appearance(5, works[3], OLD, facts=dated("2032")),
+        series=register(),
+    )
+    run(store, what)
+
+    def listed(series=GAZETTE, **params):
+        return client.get(f"/site/v1/series/{series}/records", params=params)
+
+    answer = listed().json()
+    assert set(answer) == {"page", "more", "items"} and answer["more"] is False
+    assert [i["id"] for i in answer["items"]] == [works[1], works[0], works[2]]
+    assert all("publications" not in item for item in answer["items"])
+    assert [i["id"] for i in listed(OLD).json()["items"]] == [works[3]]
+    monkeypatch.setattr("api.site.PAGE_SIZE", 2)
+    assert [listed().json()["more"], listed(page=2).json()["more"]] == [True, False]
+    assert [i["id"] for i in listed(page=2).json()["items"]] == [works[2]]
+    assert listed(page=26).status_code == 400 and listed(limit=100).status_code == 400
+    edit(store, public(works[1], False))
+    run(store, what, held={works[0]: "names_withheld"})
+    assert [i["id"] for i in listed().json()["items"]] == [works[2]]
+    # A series that is not public, unknown or a duplicate is told no differently from any other.
+    refused = {i: listed(i) for i in (COPY, EMPTY, PROPOSED, "ng-nothing-like-it")}
+    assert {a.status_code for a in refused.values()} == {404}
+    assert len({json.dumps(problem(a)) for a in refused.values()}) == 1
+    monkeypatch.setenv("CHANGES_COLLECTION_FILTER", "off")
+    assert listed().status_code == 404
 
 
 def test_series_that_are_not_public_take_no_place_in_the_list(served, monkeypatch):

@@ -32,8 +32,8 @@ const changed = (page, path, change) =>
     await route.fulfill({ response, json: change(body) });
   });
 /** Faults axe finds in the page's headings and in names that differ from the words shown. */
-const named = async (page) =>
-  (await new AxeBuilder({ page }).withRules(["label-content-name-mismatch", "heading-order"]).analyze()).violations.map(
+const named = async (page, rules = ["label-content-name-mismatch", "heading-order"]) =>
+  (await new AxeBuilder({ page }).withRules(rules).analyze()).violations.map(
     (violation) => violation.id,
   );
 
@@ -197,4 +197,33 @@ test("the changes page says what is known of its sources, and an empty list clai
   await expect(page.locator(".empty")).toContainText("This does not mean that no law changed.");
   await page.getByLabel("Country").selectOption("gh");
   await expect(page.locator(".empty")).toContainText("observed in the sources listed for this period");
+});
+
+test("a series lists the records published in it, a page at a time, and counts nothing", async ({ page, browserName }) => {
+  const series = {
+    id: "ng-made-up-gazette", name: "Made-up Official Gazette", kind: "gazette", jurisdiction_id: "ng",
+    jurisdiction_name: "Nigeria", lifecycle: "active", languages: ["en"], relations: [],
+    names: [{ language: "en", name: "Made-up Official Gazette", role: "current" }],
+  };
+  await page.route("**/site/v1/series/ng-made-up-gazette", (route) => route.fulfill({ json: series }));
+  const { items } = await (await page.request.get(SITE + "/site/v1/sources")).json();
+  const answers = { 1: { page: 1, more: true, items: items.slice(0, 2) }, 2: { page: 2, more: false, items: items.slice(2, 3) } };
+  await page.route("**/site/v1/series/ng-made-up-gazette/records*", (route) =>
+    route.fulfill({ json: answers[new URL(route.request().url()).searchParams.get("page") || 1] }));
+  await page.goto("/series/ng-made-up-gazette");
+  const list = page.getByRole("region", { name: "Records published in Made-up Official Gazette" });
+  await expect(list.getByRole("link", { name: items[0].title }).first()).toHaveAttribute("href", "/sources/" + items[0].id);
+  await expect(list.locator(".source-row")).toHaveCount(2);
+  await expect(page.getByRole("button", { name: "Previous" })).toBeDisabled();
+  await page.getByRole("button", { name: "Next" }).click();
+  await expect(list.locator(".source-row")).toHaveCount(1);
+  await expect(list).toBeFocused();
+  await expect(page.getByRole("button", { name: "Next" })).toBeDisabled();
+  await expect(page.locator(".series-records")).toContainText("Page 2");
+  await expect(page.locator(".series-records")).not.toContainText(/ of \d|\d+ (records|results)/);
+  // axe's name rule crashes Playwright's Firefox on this page (the page itself does not): the other two run it.
+  expect(await named(page, browserName === "firefox" ? ["heading-order"] : undefined)).toEqual([]);
+  await page.setViewportSize({ width: 375, height: 800 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT, fullPage: true });
 });

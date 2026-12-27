@@ -1112,7 +1112,46 @@ function SeriesPage({ id }: { id: string }) {
           </Link>
         </div>
       </div>
+      <SeriesRecords id={s.id} name={s.name} />
     </div>
+  );
+}
+// The records published in a series, a page at a time: whether there are more, never how many.
+function SeriesRecords({ id, name }: { id: string; name: string }) {
+  const [page, setPage] = useState(1);
+  const { data, error } = useData<{ page: number; more: boolean; items: Source[] }>(
+    "/series/" + encodeURIComponent(id) + "/records" + (page > 1 ? "?page=" + page : ""),
+  );
+  const list = useRef<HTMLDivElement>(null);
+  const move = (next: number) => {
+    setPage(next);
+    list.current?.focus();
+  };
+  return (
+    <section className="series-records" aria-labelledby="series-records-title">
+      <h2 id="series-records-title">Records published in it</h2>
+      <p>The latest issue first. Each record’s page gives the issue and the pages.</p>
+      <div ref={list} tabIndex={-1} role="region" aria-label={"Records published in " + name} className="source-list">
+        {data ? (
+          data.items.map((source, i) => <SourceRow key={source.id} source={source} number={(page - 1) * PAGE_SIZE + i + 1} />)
+        ) : (
+          <Feedback error={error} />
+        )}
+      </div>
+      {page > 1 || data?.more ? (
+        <nav className="catalogue-pagination" aria-label="Pages of records">
+          <p>Page {page}</p>
+          <div>
+            <button disabled={page === 1} onClick={() => move(page - 1)}>
+              Previous
+            </button>
+            <button disabled={!data?.more} onClick={() => move(page + 1)}>
+              Next
+            </button>
+          </div>
+        </nav>
+      ) : null}
+    </section>
   );
 }
 // What a reader should know of one jurisdiction's sources. Never how many there are, or of which kinds: the

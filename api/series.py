@@ -160,6 +160,27 @@ class Series:
             self._public[series_id] = found
         return self._public[series_id]
 
+    def records(self, series_id: str, limit: int, offset: int) -> tuple[list[str], bool]:
+        """One page of the public records that appear in a series or in a duplicate of it, the latest
+        printed date first, and whether there are more: never how many (owner, D13)."""
+        if self.t is None:
+            return [], False
+        t = self.t
+        works = self.conn.scalars(
+            text(
+                f"SELECT p.work_id FROM {t['source_publication']} p"
+                f" JOIN {t['source_series']} d ON d.series_id = p.series_id"
+                " JOIN sources ON sources.id = p.work_id AND sources.gate_identity"
+                " JOIN rights ON rights.source_id = p.work_id AND rights.gate_public"
+                f" WHERE coalesce(d.duplicate_of, d.series_id) = :s AND {SHOWN_SCOPE}"
+                f" AND NOT EXISTS (SELECT 1 FROM {t['series_hold']} h WHERE h.work_id IN (p.work_id, p.origin_work_id))"
+                " GROUP BY p.work_id ORDER BY max(p.facts->>'date') DESC NULLS LAST, p.work_id"
+                " LIMIT :n OFFSET :o"
+            ),
+            {"s": series_id, "n": limit + 1, "o": offset},
+        ).all()
+        return list(works[:limit]), len(works) > limit
+
     def _record_public(self, work_id: str) -> bool:
         pair = self.repository.source(work_id)
         return pair is not None and decide(pair[1], now=self.now).metadata
