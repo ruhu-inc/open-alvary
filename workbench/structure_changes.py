@@ -3,6 +3,7 @@
 import re
 from collections import Counter
 
+from workbench import structure_inventory
 from workbench.serialize import SEPARATOR, Issue
 from workbench.structure import JUDGMENT, Node, slug
 
@@ -280,6 +281,7 @@ def refresh(text):
         ):
             raise ValueError("Relink the contradicted contents entry before saving.")
     issues.extend(unmatched)
+    issues.extend(structure_inventory.destinations(text.serialized, text.structure.root))
     if (
         text.rules_id in GUARDED
         and len(unmatched) >= UNMATCHED_AT_LEAST
@@ -338,7 +340,7 @@ def refresh(text):
                     )
                 )
             previous = number, child.label
-    replaced = {"contents_unmatched", "contents_mostly_unmatched", "section_order"}
+    replaced = {"contents_unmatched", "contents_mostly_unmatched", "contents_wrong", "section_order"}
     replaced.add("repeated_provision")
 
     def keep(issue):

@@ -1681,9 +1681,10 @@ def test_the_public_preview_of_a_language_version_lists_the_others(tmp_path, mon
         ("fr", "rw-law-009-2026-fr"),
     ]
     languages = reviewer.get("/api/documents/rw-law-009-2026-fr/languages").json()
-    assert languages["languages"] == ["en", "fr"] and languages["differences"] == []
+    assert languages["languages"] == ["en", "fr"], languages
+    assert languages["missing"] == {"en": [], "fr": []} and languages["unread"] == []
     row = languages["rows"][0]
-    assert row["article"] == "1" and row["versions"]["fr"]["marker"] == "Article premier :"
+    assert row["complete"] and row["versions"]["fr"]["marker"].startswith("Article premier")
 
 
 def test_review_time_is_measured_per_page_leaving_breaks_out():

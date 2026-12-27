@@ -363,8 +363,10 @@ ul.plain li:first-child { border-top: 0; }
 /* A law's language versions side by side. */
 .languages table { width: 100%; border-collapse: collapse; margin: 12px 0; }
 .languages th, .languages td { border-bottom: 1px solid var(--line, #ddd); padding: 8px; vertical-align: top; text-align: left; }
-.languages .side-by-side td { width: 32%; font-size: 14px; }
-.languages .side-by-side td.num { width: 4%; color: var(--muted, #666); }
+.languages .side-by-side { table-layout: fixed; }
+.languages .side-by-side td { font-size: 14px; overflow-wrap: anywhere; }
+.languages .side-by-side th.num { width: 7rem; font-weight: 400; color: var(--muted, #666); }
+.languages .side-by-side.only-differences tbody tr:not(.differs) { display: none; }
 .languages .side-by-side td p { margin: 4px 0 0; color: var(--muted, #555); }
 .languages .side-by-side tr.differs td { background: rgba(200, 60, 40, 0.06); }
 .languages .side-by-side td.absent { color: #a33; font-style: italic; }

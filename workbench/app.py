@@ -59,6 +59,7 @@ from workbench import (
     serialize,
 )
 from workbench import audit as audit_mod
+from workbench import languages as language_versions
 from workbench import looks as warning_looks
 from workbench import operators as operators_section
 from workbench import publishing as publishing_section
@@ -2002,7 +2003,7 @@ def create_app(
 
     @app.get("/api/documents/{act_id}/languages")
     def document_languages(request: Request, act_id: str):
-        """The law's language versions side by side, article by article, as reviewed so far."""
+        """The law's language versions side by side, provision by provision, as reviewed so far."""
         auth.current(request, store)
         act = act_or_404(act_id)
         ids = {
@@ -2013,18 +2014,15 @@ def create_app(
         for language, other in ids.items():
             if not library.has(other):
                 continue
-            final = content.final_pages(library.reading(other), store.latest_pages(other))
-            versions[language] = content.articles_of(final, language)
             document = library.act(other)
+            versions[language] = language_versions.provisions(state(document, text=True)["text"])
             instrument[language] = {"id": other, "title": document["title"], "pages": document.get("pages")}
-        rows = content.side_by_side(versions)
         return {
             "work": act.get("work") or act_id,
             "languages": list(versions),
             "instrument": instrument,
             "issue": act.get("issue"),
-            "rows": rows,
-            "differences": [row["article"] for row in rows if not row["complete"]],
+            **language_versions.compare(versions),
         }
 
     LATER_KINDS = frozenset({"amended_by", "repealed_by", "superseded_by", "commenced_by"})

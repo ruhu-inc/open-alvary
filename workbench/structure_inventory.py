@@ -3,7 +3,7 @@
 import re
 from bisect import bisect_right
 
-from workbench.serialize import clean, unit_words
+from workbench.serialize import Issue, clean, unit_words
 
 TOKEN = re.compile(
     r"(?<!\S)[“‘«\"']?(?P<label>\d{1,8}[A-Z]{0,2}\.|\(\w{1,8}\)|[a-zA-Z][.)]|"
@@ -107,3 +107,47 @@ def compare(markers, text):
             status = "possible quotation"
         result.append(marker | {"byte": at, "owner": owner.locator if owner else None, "status": status})
     return result
+
+
+NUMBER = re.compile(r"\d[\w.]*\w|\d")
+NOT_THE_TEXT_ITSELF = ("quotation", "contents", "contents_entry", "notice", "opinion")
+
+
+def _first_printed(number, words):
+    """Where `words` first print `number` as a number of its own ("5" is not in "15", "5A" or "5.1")."""
+    return re.search(rf"(?<![\w.]){re.escape(number)}(?!\w|\.\d)", words, re.IGNORECASE)
+
+
+def destinations(serialized, root):
+    """Printed contents entries whose stored destination is wrong (S3.1): it is quoted words or another
+    list, or it does not print the entry's own number. The entry is compared with the words the
+    destination covers, never with what the structure reader says of it, so a changed or misread
+    destination is caught even where every menu and lookup still answers. An entry with no
+    destination is another matter (contents_unmatched), and one with no figure is not judged."""
+    raw = serialized.text.encode()
+    nodes = {node.locator: node for node in root.walk()}
+    found = []
+    for entry in nodes.values():
+        target = nodes.get(entry.target) if entry.kind == "contents_entry" and entry.target else None
+        if target is None:
+            continue
+        around = target
+        while around and around.kind not in NOT_THE_TEXT_ITSELF:
+            around = around.parent
+        number = NUMBER.search(entry.label or "")
+        why = None
+        if around:
+            why = "quoted words" if around.kind == "quotation" else "not a provision of this text"
+        elif number and target.label and NUMBER.search(target.label):
+            words = raw[target.start : target.end].decode()
+            at = _first_printed(number[0], words)
+            own = NUMBER.search(target.label)[0]
+            if own.casefold() != number[0].casefold() or not at:
+                why = f"where “{number[0]}” is not the printed number"
+        if why:
+            leaf = serialized.leaves[entry.leaves[0]] if entry.leaves else None
+            message = f"The contents list opens “{entry.label}” at {target.label or target.locator}, {why}"
+            found.append(
+                Issue("error", "contents_wrong", leaf and leaf.page, leaf.unit if leaf else None, message)
+            )
+    return found

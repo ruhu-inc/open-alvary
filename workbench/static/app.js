@@ -1166,6 +1166,7 @@ async function actView(actId) {
         el("span", { text: `${act.text_held.note}. Its pages need no review, and its text will not be published.` })) : null,
       standingPanel(data.standing),
       approvalChecklist(actId, data, current, head),
+      act.versions && !act.text_held ? languageNotice(actId) : null,
       publicationLine(data.publication),
       outcomeFacts(actId, data.publication.outcome),
       el("p", {},
@@ -1373,6 +1374,7 @@ const ISSUES = { // most consequential first
   note_without_words: "Margin notes beside no words",
   two_numbers: "Two numbers in a row",
   contents_unmatched: "Contents entries with no provision",
+  contents_wrong: "Contents entries opening the wrong place",
   repeated_locator: "Numbers that repeat",
   section_order: "Sections out of order",
   doubled_word: "Words doubled in editing",
@@ -1645,27 +1647,56 @@ async function languagesView(actId) {
         el("td", { lang: language }, el("a", { href: `#/doc/${encodeURIComponent(v.id)}`, text: v.title })),
         el("td", { text: v.pages ? `${v.pages[0]}–${v.pages[1]}` : "" }));
     })));
+  const name = (language) => LANGUAGE_NAMES[language] || language;
+  const read = data.languages.filter((language) => !data.unread.includes(language));
+  const differs = data.rows.filter((row) => !row.complete).length;
+  const only = el("input", { type: "checkbox", id: "only-differences" });
   const table = el("table", { class: "side-by-side" },
-    el("thead", {}, el("tr", {}, el("th", { text: "Article" }), data.languages.map((language) => el("th", { lang: language, text: LANGUAGE_NAMES[language] || language })))),
-    el("tbody", {}, data.rows.map((row) => el("tr", { class: row.complete ? "" : "differs", id: `article-${row.article}` },
-      el("td", { class: "num", text: row.article }),
-      data.languages.map((language) => {
-        const article = row.versions[language];
-        if (!article) return el("td", { class: "absent", text: "No such article found in this version" });
-        return el("td", { lang: language },
-          el("a", { href: versionLink(language, article.page), class: "art-head", title: `Edit page ${article.page}` },
-            el("strong", { text: `${article.marker} ${article.title}`.trim() })),
-          el("p", { text: article.text }));
+    el("thead", {}, el("tr", {}, el("th", { scope: "col", text: "Provision" }), read.map((language) => el("th", { scope: "col", lang: language, text: name(language) })))),
+    el("tbody", {}, data.rows.map((row) => el("tr", { class: row.complete ? "" : "differs" },
+      el("th", { scope: "row", class: "num", text: row.number }),
+      read.map((language) => {
+        const own = row.versions[language];
+        if (!own) return el("td", { class: "absent", text: "Not found in this version" });
+        return el("td", { lang: language, dir: "auto" },
+          el("a", { href: versionLink(language, own.page), class: "art-head", title: `Edit page ${own.page}` },
+            el("strong", { text: `${own.marker} ${own.title}`.trim() })),
+          el("p", { text: own.text }));
       })))));
-  const summary = data.differences.length
-    ? `${data.rows.length} articles. Not in every version: ${data.differences.join(", ")}. Open the version that lacks one and correct it, or record that it is printed so.`
-    : `${data.rows.length} articles, the same in every version.`;
+  only.addEventListener("change", () => table.classList.toggle("only-differences", only.checked));
   main(el("div", { class: "card languages" },
-    el("h2", { text: "The language versions, article by article" }),
-    el("p", { class: "muted", text: "Each version is reviewed on its own pages; this view sets them side by side as they now read, so a missing, extra or misnumbered article shows at once." }),
+    el("h2", { text: "The language versions, provision by provision" }),
+    el("p", { class: "muted", text: "Each version is reviewed on its own pages. They are set side by side here as they now read, so a missing, extra or misnumbered provision shows. Nothing is copied from one version to another." }),
     instrument,
-    el("p", {}, data.differences.length ? pill("high", summary) : pill("ok", summary)),
-    table));
+    data.unread.length ? el("p", { class: "notice warn", text: `Not read into numbered provisions, so not compared: ${data.unread.map(name).join(", ")}.` }) : null,
+    read.length > 1 ? languageGaps(data, name) : null,
+    read.length > 1 && differs ? el("p", {}, el("label", { for: "only-differences" }, only, " Show only the provisions that differ")) : null,
+    read.length ? table : null));
+}
+
+// What each version lacks that another has: the first thing to check, before reading the table.
+function languageGaps(data, name) {
+  const gaps = Object.entries(data.missing).filter(([, missing]) => missing.length);
+  if (!gaps.length) return el("p", {}, pill("ok", `${plural(data.rows.length, "provision", "provisions")}, the same numbers in every version.`));
+  const listed = (numbers) => numbers.slice(0, 12).join(", ") + (numbers.length > 12 ? ` and ${numbers.length - 12} more` : "");
+  return el("div", { class: "notice warn" },
+    el("ul", {}, gaps.map(([language, missing]) => el("li", { text: `${name(language)} has no ${listed(missing)}` }))),
+    el("p", { text: "Check the printed page: correct the version if a provision was missed or misnumbered. If it is printed this way, leave it." }));
+}
+
+// The same finding on the document's own page, so it is met before approval and not only on request.
+function languageNotice(actId) {
+  const place = el("div", { "aria-live": "polite" }), id = encodeURIComponent(actId), address = location.hash;
+  api(`/api/documents/${id}/languages`).then((answer) => {
+    if (location.hash !== address || !answer.ok) return;
+    const { data } = answer, own = data.languages.find((language) => data.instrument[language].id === actId);
+    const missing = data.missing[own] || [];
+    if (!missing.length || data.languages.length - data.unread.length < 2) return;
+    place.append(el("p", { class: "notice warn" },
+      `Another language version has ${plural(missing.length, "provision", "provisions")} not found in this one: ${missing.slice(0, 12).join(", ")}${missing.length > 12 ? "…" : ""}. `,
+      el("a", { href: `#/doc/${id}/languages`, text: "Compare the language versions" })));
+  });
+  return place;
 }
 
 async function readView(actId) {

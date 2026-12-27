@@ -12,6 +12,7 @@ const CHECKS = [
   ["quality-structure-review", "tests/structure_ui_server"],
   ["quality-structure-review-size", "tests/structure_ui_server"],
   ["quality-workbench", "tests/structure_ui_server"],
+  ["quality-languages", "tests/languages_ui_server"],
   ["quality-lineage", "tests/lineage_ui_server"],
   ["quality-approval", "tests/dated_workbench_ui_server"],
   ["quality-since-approval", "tests/dated_workbench_ui_server"],

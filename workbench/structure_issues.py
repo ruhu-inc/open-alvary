@@ -28,6 +28,7 @@ IDENTITY = ("page", "unit", "role", "detail", "line", "offset", "label")
 STRUCTURAL = {
     "contents_mostly_unmatched": ("relink_entry", "remove_link"),
     "contents_unmatched": ("relink_entry", "remove_link"),
+    "contents_wrong": ("relink_entry", "remove_link"),
     "contents_unclosed": ("mark_range",),
     "number_from_contents": ("relink_entry", "remove_link"),
     "repeated_provision": ("merge_previous", "mark_range"),

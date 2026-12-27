@@ -4,7 +4,7 @@ from test_structure_editing import PATH, ready
 from test_structure_followups import preview
 from test_workbench import world as world  # noqa: F401
 
-from workbench import publication, structure_issues
+from workbench import publication, structure, structure_issues
 from workbench import structure_inventory as inventory
 
 FINAL = [
@@ -137,3 +137,41 @@ def test_the_routes_list_issues_and_a_correction_or_a_reason_takes_one_off(world
     after = editor.get(PATH).json()
     assert issue["id"] not in {i["id"] for i in after["issues"]}
     assert len(after["issues"]) == len(before["issues"]) - 1
+
+
+def test_a_stored_contents_destination_is_checked_against_the_printed_words():
+    """S3.1, S3-T1: only the stored destination is changed; every menu and lookup still answers."""
+    lines = ["ARRANGEMENT OF SECTIONS", "1. Short title", "2. Amendment", "3. Commencement"]
+    final = [
+        {
+            "page": 1,
+            "units": [{"kind": "heading", "text": lines[0]}]
+            + [{"kind": "paragraph", "text": line} for line in lines[1:]]
+            + [
+                {"kind": "paragraph", "text": "ENACTED by the National Assembly—"},
+                {"kind": "paragraph", "text": "1. This Act is the Example Act."},
+                {"kind": "paragraph", "text": "2. Insert the following section:\n“3. A new fee.”"},
+                {"kind": "paragraph", "text": "3. This Act commences on 1 July."},
+            ],
+        }
+    ]
+    text = publication.build({"jurisdiction": "ng", "type": "act"}, final)
+    root = text.structure.root
+    entries = [n for n in root.walk() if n.kind == "contents_entry"]
+    assert [e.target for e in entries] == ["sec_1", "sec_2", "sec_3"]
+    assert inventory.destinations(text.serialized, root) == []
+
+    entries[2].target = "sec_2"  # another provision, though it does print “3.” inside its quotation
+    (wrong,) = inventory.destinations(text.serialized, root)
+    assert (wrong.level, wrong.code, wrong.page, wrong.unit) == ("error", "contents_wrong", 1, 3), wrong
+    assert wrong.message == ("The contents list opens “3.” at 2., where “3” is not the printed number")
+    quoted = structure.Node(
+        "quotation", "sec_2__quote", parent=next(n for n in root.walk() if n.locator == "sec_2")
+    )
+    quoted.start, quoted.end = text.serialized.text.encode().index("“3.".encode()), 10_000
+    quoted.parent.children.append(quoted)
+    entries[2].target = quoted.locator
+    (wrong,) = inventory.destinations(text.serialized, root)
+    assert wrong.message.endswith("quoted words")
+    entries[2].target = "sec_99"  # no such provision: reported as unmatched, not as wrong
+    assert inventory.destinations(text.serialized, root) == []
