@@ -9,8 +9,9 @@
 // which the server confirms agrees with the corpus before it sends them.
 //
 // The words are cut where the text itself breaks them (a blank line between two blocks, as
-// oa-text-1 writes them), never where a node starts, because a node may open inside a block
-// ("23. (1) …" holds section 23 and its subsection 1). Each block is then a heading, a paragraph
+// oa-text-1 writes them), and where an article or a section opens inside a block, as one does that a
+// reviewer found in a paragraph the reading ran together: it needs a place of its own for a link to
+// open. No other node cuts a block ("23. (1) …" holds section 23 and its subsection 1). Each block is then a heading, a paragraph
 // or a table, from the nodes that open in it. The pieces, joined in order, are the text: every
 // character once.
 
@@ -170,22 +171,16 @@ export function nodesFor(
 type Block = { text: string; start: number; end: number };
 
 // The text cut at its blank lines. Blocks and gaps alternate; joined, they are the text.
-function cut(text: string): {
-  parts: ({ gap: string } | Block)[];
-  blocks: Block[];
-} {
+function cut(text: string): ({ gap: string } | Block)[] {
   const parts: ({ gap: string } | Block)[] = [];
-  const blocks: Block[] = [];
   const breaks = /\n{2,}|^\n+|\n+$/g;
   let at = 0;
   let byte = 0;
   const block = (words: string) => {
     if (!words) return;
     const length = byteLength(words);
-    const made = { text: words, start: byte, end: byte + length };
+    parts.push({ text: words, start: byte, end: byte + length });
     byte += length;
-    parts.push(made);
-    blocks.push(made);
   };
   for (const found of text.matchAll(breaks)) {
     block(text.slice(at, found.index));
@@ -194,7 +189,31 @@ function cut(text: string): {
     at = found.index + found[0].length;
   }
   block(text.slice(at));
-  return { parts, blocks };
+  return parts;
+}
+
+// A block cut again where an article or a section opens inside it. The line feeds before one are a gap.
+function cutAt(block: Block, starts: number[]): ({ gap: string } | Block)[] {
+  const bytes = encoder.encode(block.text);
+  const words = new TextDecoder();
+  const out: ({ gap: string } | Block)[] = [];
+  let from = 0;
+  for (const to of [...starts.map((at) => at - block.start), bytes.length]) {
+    let end = to;
+    if (to < bytes.length) while (end > from && bytes[end - 1] === 0x0a) end--;
+    // An opening quotation mark or a bracket stays with the words it opens.
+    if (to < bytes.length && !/[\p{L}\p{N}]/u.test(words.decode(bytes.subarray(from, end))))
+      continue;
+    if (end > from)
+      out.push({
+        text: words.decode(bytes.subarray(from, end)),
+        start: block.start + from,
+        end: block.start + end,
+      });
+    if (end < to) out.push({ gap: "\n".repeat(to - end) });
+    from = to;
+  }
+  return out;
 }
 
 // Whether a block is the node's heading as printed: its number and heading on one line ("Article 2:
@@ -270,7 +289,7 @@ function headingLimit(kind: string): number {
 
 // The text's pieces in reading order and its contents. `nodes` are one version's (nodesFor).
 export function layoutText(text: string, nodes: TextNode[]): Laid {
-  const { parts, blocks } = cut(text);
+  const whole = cut(text);
   // Read in the order sent. For each node, from the nodes that hold it (those before it whose span
   // contains its own): whether it is in the printed table of contents, and its heading's level.
   const ordered = nodes;
@@ -303,6 +322,27 @@ export function layoutText(text: string, nodes: TextNode[]): Laid {
   const printed = (node: TextNode) => inContents.get(node) ?? false;
   const listed = (node: TextNode) =>
     (PROVISIONS.has(node.kind) || PARTS.has(node.kind)) && !printed(node);
+
+  // A table is one block whatever opens in it: its lines are its rows.
+  const tables = ordered.filter((node) => node.kind === "table");
+  const cuts = ordered.filter(
+    (node) => PROVISIONS.has(node.kind) && !printed(node),
+  );
+  let cutting = 0;
+  const parts = whole.flatMap((part) => {
+    if ("gap" in part) return [part];
+    const inside: number[] = [];
+    for (; cutting < cuts.length; cutting++) {
+      const at = cuts[cutting].start_byte;
+      if (at >= part.end) break;
+      if (at > part.start && at !== inside[inside.length - 1]) inside.push(at);
+    }
+    const table =
+      isGrid(part.text) ||
+      tables.some((t) => t.start_byte < part.end && t.end_byte > part.start);
+    return inside.length && !table ? cutAt(part, inside) : [part];
+  });
+  const blocks = parts.filter((part): part is Block => !("gap" in part));
 
   // The nodes that open in each block, in document order, and whether at its first byte.
   const opening = new Map<Block, { node: TextNode; exact: boolean }[]>();

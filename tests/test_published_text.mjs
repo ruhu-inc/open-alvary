@@ -326,6 +326,41 @@ describe("the text laid out from its structure", () => {
   });
 });
 
+describe("a section found inside a paragraph the reading ran together", () => {
+  const block = "2. Fées are payable.\n“3. A permit lasts.”\n3. This Act commences. 4. It ends.";
+  const at = (words) => block.indexOf(words);
+  const { text, nodes, version } = fixture(
+    ["1. Accounts.", block, "Words after."],
+    [
+      ["section", "sec_1", 0, 0, { label: "1." }],
+      ["section", "sec_2", 1, 1, { label: "2.", until: Buffer.byteLength(block.slice(0, at("\n3. This"))) }],
+      ["section", "sec_3", 1, 1, { label: "3.", skip: at("3. This"), until: Buffer.byteLength(block.slice(0, at("4. It"))) }],
+      ["section", "sec_4", 1, 2, { label: "4.", skip: at("4. It") }],
+    ],
+  );
+  const laid = layoutText(text, nodesFor(version, nodes));
+  it("has its own block and address, whether it opens a line or not", () => {
+    const words = laid.pieces.filter((p) => p.type === "paragraph").map((p) => [p.id, p.text]);
+    assert.deepEqual(words, [
+      ["section-1", "1. Accounts."],
+      ["section-2", "2. Fées are payable.\n“3. A permit lasts.”"],
+      ["section-3", "3. This Act commences. "],
+      ["section-4", "4. It ends."],
+      [null, "Words after."],
+    ]);
+    assert.deepEqual(laid.contents.map((entry) => entry.id), ["section-1", "section-2", "section-3", "section-4"]);
+  });
+  it("keeps every character once, in order", () => {
+    assert.equal(laid.pieces.map((p) => p.text).join(""), text);
+  });
+  it("leaves an opening mark with the words it opens, and a table whole", () => {
+    const quoted = fixture(["“5. Fees."], [["section", "sec_5", 0, 0, { label: "5.", skip: 1 }]]);
+    const table = fixture(["1.\tA\n2.\tB"], [["section", "sec_2", 0, 0, { label: "2.", skip: 5 }]]);
+    for (const one of [quoted, table])
+      assert.equal(layoutText(one.text, one.nodes).pieces.filter((p) => p.type !== "gap").length, 1);
+  });
+});
+
 describe("tables and long printed contents, as real Rwandan laws have them", () => {
   it("reads a block of tabbed rows as a table though no node says so", () => {
     // rw-law-1 gives a table no node of its own: it is a block of the article that holds it.

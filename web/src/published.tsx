@@ -58,7 +58,7 @@ export type ListedText = {
   document_id?: string | null;
 };
 type Missed = ("version" | "language")[];
-type ReaderAnswer = {
+export type ReaderAnswer = {
   quote_provisions?: boolean;
   dated_passages?: boolean;
   dated_readings?: boolean;
@@ -87,6 +87,49 @@ export type Reading = {
   stated: string[]; // what the record states about its languages; empty where it states nothing
   choose: (text: ListedText) => void;
 };
+
+// An answer's text, with its nodes and its layout; null where it holds no text.
+function laidOut(answer: ReaderAnswer) {
+  if (!answer.text) return null;
+  const version = {
+    ...answer.text,
+    canonical_text: answer.canonical_text ?? "",
+  };
+  const nodes = nodesFor(version, answer.nodes);
+  return {
+    version,
+    nodes,
+    laid: nodes.length ? layoutText(version.canonical_text, nodes) : null,
+  };
+}
+
+function statedBy(answer: ReaderAnswer) {
+  return languageStatement(
+    answer.language_rule,
+    answer.editions,
+    answer.texts.map((listed) => listed.language),
+    languageName,
+  );
+}
+
+// One answer read on its own, as the review workbench previews a text that is not published: laid out
+// as a published one is, with no other text to switch to and nothing to quote or pin.
+export function previewReading(answer: ReaderAnswer): Reading | null {
+  const out = laidOut(answer);
+  return (
+    out && {
+      version: out.version,
+      laid: out.laid,
+      provisions: [],
+      texts: answer.texts,
+      pending: null,
+      failed: false,
+      line: null,
+      stated: statedBy(answer),
+      choose: () => {},
+    }
+  );
+}
 
 // Why there is no text to read. "none": the record has no public text. "gone": the record is not
 // public (any more). "outdated": the data path speaks a newer contract than this page.
@@ -394,21 +437,9 @@ export function useReading(source: string): {
   const mine: Held =
     held.source === source ? held : { source, state: "loading" };
   const answer = mine.answer;
-  const text = useMemo(
-    () =>
-      answer?.text
-        ? { ...answer.text, canonical_text: answer.canonical_text ?? "" }
-        : null,
-    [answer],
-  );
-  const nodes = useMemo(
-    () => (text ? nodesFor(text, answer?.nodes) : []),
-    [text, answer],
-  );
-  const laid = useMemo(() => {
-    if (!text) return null;
-    return nodes.length ? layoutText(text.canonical_text, nodes) : null;
-  }, [text, nodes]);
+  const out = useMemo(() => (answer ? laidOut(answer) : null), [answer]);
+  const text = out?.version ?? null;
+  const laid = out?.laid ?? null;
   // Only carry a Contents destination shared by both texts. The previous text's
   // pin and date have already been cleared, even when the translation was cached.
   useLayoutEffect(() => {
@@ -426,19 +457,14 @@ export function useReading(source: string): {
             datedNotice: answer.dated_context
               ? [...dateLines(answer.dated_context), ...answer.dated_context.warnings].join(" · ")
               : undefined,
-            provisions: answer.quote_provisions === false ? [] : provisions(nodes),
+            provisions: answer.quote_provisions === false ? [] : provisions(out!.nodes),
             texts: answer.texts,
             version: text,
             laid,
             pending: mine.pending ?? null,
             failed: Boolean(mine.failed),
             line: mine.line ?? null,
-            stated: languageStatement(
-              answer.language_rule,
-              answer.editions,
-              answer.texts.map((listed) => listed.language),
-              languageName,
-            ),
+            stated: statedBy(answer),
             choose: (next) => {
               if (next.id === text.id && !mine.failed) return;
               // The line belonged to the link that was opened: it goes with the first choice.
