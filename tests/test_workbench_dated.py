@@ -368,10 +368,10 @@ def test_an_edition_has_one_publication_day_in_everything_approved(world, tmp_pa
 def test_the_queue_is_told_of_approved_reviews_and_statements_overdue_or_due_soon(
     world, tmp_path, monkeypatch
 ):
-    from datetime import date, timedelta
+    from datetime import UTC, datetime, timedelta
 
     reviewer, approver = two_editions(world, tmp_path, monkeypatch)
-    today = date.today()
+    today = datetime.now(UTC).date()  # the day the workbench goes by, not this computer's
     soon, far = ((today + timedelta(days=n)).isoformat() for n in (10, 400))
     ids = [propose(reviewer, review_due=day, component=name, starts_on=start, ends_on=end, end_state="known")
            .json()["dated_review_id"]
