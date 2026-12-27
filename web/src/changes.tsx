@@ -21,7 +21,7 @@ export type ChangeEvent = {
 };
 type Coverage = {
   feed_started_at: string | null;
-  jurisdictions: { id: string; name: string; works: number; last_change_at: string | null }[];
+  jurisdictions: { id: string; name: string; works: number; last_change_at: string | null; last_checked_at?: string | null; known_gaps?: string[] | null }[];
   notice: string;
 };
 
@@ -38,7 +38,11 @@ const TYPES: [string, string][] = [
   ["treatment_recorded", "Treatment"],
   ["rights_changed", "Rights"],
 ];
-export const LABEL: Record<string, string> = Object.fromEntries(TYPES.filter(([t]) => t));
+export const LABEL: Record<string, string> = {
+  ...Object.fromEntries(TYPES.filter(([t]) => t)),
+  // Told only to those who ask for it, so not a choice here; a link that asks for it still names it.
+  reference_recorded: "Reference",
+};
 
 // The website's own data path, as other pages read it.
 export function useSite<T>(path: string) {
@@ -103,6 +107,31 @@ export function ChangeList({ events, showWork = true }: { events: ChangeEvent[];
   );
 }
 
+// What is known of how current each country's sources are. What is not recorded is said, not left out.
+function SourceChecks({ countries }: { countries: Coverage["jurisdictions"] }) {
+  if (!countries.length) return null;
+  const checked = countries.filter((c) => c.last_checked_at);
+  const gaps = countries.filter((c) => c.known_gaps?.length);
+  const missing = countries.length - checked.length;
+  return (
+    <ul className="source-checks">
+      {missing ? (
+        <li>
+          {missing === countries.length
+            ? "When these sources were last checked is not recorded, so some may be delayed."
+            : `When the sources were last checked is not recorded for ${countries.filter((c) => !c.last_checked_at).map((c) => c.name).join(", ")}.`}
+        </li>
+      ) : null}
+      {checked.length ? <li>Last checked: {checked.map((c) => `${c.name} (${day(c.last_checked_at)})`).join(", ")}.</li> : null}
+      {gaps.map((c) => (
+        <li key={c.id}>
+          Known gaps for {c.name}: {c.known_gaps!.join("; ")}.
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export function ChangesPage({ route }: { route: string }) {
   const initial = new URLSearchParams(route.split("?")[1] ?? "");
   if (initial.has("collection") && initial.has("cursor")) return <PausedChanges params={initial} />;
@@ -149,6 +178,7 @@ function RecentChanges({ initial }: { initial: URLSearchParams }) {
   }, [filters]);
   const feed = useMemo(() => location.origin + "/api/changes/feed.atom" + query(filters), [filters]);
   const countries = coverage.data?.jurisdictions ?? [];
+  const looked = filters.jurisdiction ? countries.filter((c) => c.id === filters.jurisdiction) : countries;
   // What a copied feed link gives away to whoever is handed it.
   const holds = [
     filters.jurisdiction && (countries.find((c) => c.id === filters.jurisdiction)?.name ?? filters.jurisdiction),
@@ -163,6 +193,7 @@ function RecentChanges({ initial }: { initial: URLSearchParams }) {
       </PageTitle>
       <div className="change-coverage info-panel">
         <History size={18} aria-hidden="true" />
+        <div>
         <p>
           {coverage.data?.feed_started_at
             ? `Changes are recorded from ${day(coverage.data.feed_started_at)}. Earlier records are in the releases.`
@@ -175,6 +206,8 @@ function RecentChanges({ initial }: { initial: URLSearchParams }) {
               "."
             : ""}
         </p>
+        <SourceChecks countries={looked} />
+        </div>
       </div>
       <form
         className="change-filters"
@@ -242,6 +275,11 @@ function RecentChanges({ initial }: { initial: URLSearchParams }) {
           <div className="empty">
             <History size={36} aria-hidden="true" />
             <h2 className="empty-title">{filters.jurisdiction || filters.type || filters.q ? "No changes match." : "No changes yet."}</h2>
+            <p>
+              {looked.length && looked.every((c) => c.last_checked_at)
+                ? "No matching records were observed in the sources listed for this period. Some sources may be delayed, missing, or unreviewed."
+                : "No matching records were observed. This does not mean that no law changed."}
+            </p>
             <p>This page shows the last 90 days. The API replays everything still kept.</p>
           </div>
         )

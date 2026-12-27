@@ -170,3 +170,31 @@ test("a keyword stays out of the address, and the copied feed link says what it 
   expect(new URL(page.url()).search).toBe("?jurisdiction=ng");
   expect(await named(page)).toEqual([]);
 });
+
+test("the changes page says what is known of its sources, and an empty list claims no more", async ({ page }) => {
+  const place = (id, name, more = {}) => ({ id, name, works: 2, last_checked_at: null, known_gaps: null, ...more });
+  const reference = {
+    event_id: "e", event_type: "reference_recorded", committed_at: "2026-12-01T00:00:00Z", jurisdiction: null,
+    work: null, version: null, summary: "A reference was recorded.", sources: [],
+  };
+  let events = [reference];
+  await page.route("**/site/v1/changes/recent*", (route) => route.fulfill({ json: { events } }));
+  await page.route("**/site/v1/change-coverage", (route) => route.fulfill({ json: {
+    feed_started_at: "2026-10-01T00:00:00Z",
+    jurisdictions: [
+      place("ng", "Nigeria"),
+      place("gh", "Ghana", { last_checked_at: "2026-12-20T00:00:00Z", known_gaps: ["Gazette no. 12 is missing"] }),
+    ],
+  } }));
+  await page.goto("/changes?type=reference_recorded");
+  const checks = page.locator(".source-checks");
+  await expect(checks).toContainText("not recorded for Nigeria");
+  await expect(checks).toContainText("Last checked: Ghana (20 Dec 2026)");
+  await expect(checks).toContainText("Known gaps for Ghana: Gazette no. 12 is missing.");
+  await expect(page.locator(".change-row .badge")).toHaveText("Reference"); // never its raw name
+  events = [];
+  await page.getByLabel("Country").selectOption("ng");
+  await expect(page.locator(".empty")).toContainText("This does not mean that no law changed.");
+  await page.getByLabel("Country").selectOption("gh");
+  await expect(page.locator(".empty")).toContainText("observed in the sources listed for this period");
+});
