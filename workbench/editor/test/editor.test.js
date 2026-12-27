@@ -1109,10 +1109,11 @@ test("do not offer half a reader's replacement when another reader splits the di
 test("a real intervening word separates a reader's choices, a dot leader does not", () => {
   const chip = { ...registerFlag, id: "chip", primary: "1.", tokens: [0, 1], checks: { azure: "199" } };
   const body = { ...registerFlag, tokens: [2, 3], checks: { azure: "", mineru: "199" } };
-  for (const word of ["Section", "…"]) {
+  for (const word of ["Section", "…", "‥", "︙", "．．", "＿"]) {
     const units = [{ kind: "paragraph", marker: "1.", text: word + " 198 requests." }];
     const page = flaggedPage([body, chip], units);
     assert.equal(Boolean(readingTransaction(page.state, "ref", "", "azure")), word === "Section");
+    assert.equal(Boolean(readingTransaction(page.state, "chip", "199", "azure")), word === "Section");
     assert.ok(readingTransaction(page.state, "ref", "199", "mineru"));
   }
 });
@@ -1137,6 +1138,35 @@ test("a conflicting number and a missing word at the same position cannot insert
   const mixed = flaggedPage([conflict, body], units);
   assert.ok(readingTransaction(mixed.state, "ref", "2. 199", "mineru") === null);
   assert.ok(readingTransaction(mixed.state, "chip", "2.", "mineru"));
+});
+
+test("a check cannot put the next list item's number in the preceding paragraph", () => {
+  // Both checks read "Section ends hen." and then supply different list numbers.
+  const units = [{ kind: "paragraph", text: "Section ends here." }, { kind: "list_item", text: "198 requests." }];
+  const conflict = { ...registerFlag, kind: "marker_conflict", id: "chip", tokens: [0, 0],
+    primary: units[1].text, checks: { azure: "1.", mineru: "2." } };
+  const previous = { ...registerFlag, tokens: [2, 3], primary: "here.", checks: { azure: "hen. 1.", mineru: "hen. 2." } };
+  const distant = { ...registerFlag, id: "first", tokens: [0, 1], primary: "Section", checks: { azure: "Item" } };
+  const page = flaggedPage([previous, distant, conflict], units);
+  assert.ok(readingTransaction(page.state, "ref", "hen. 1.", "azure") === null);
+  page.accept("chip", "2.", "mineru");
+  assert.ok(readingTransaction(page.state, "ref", "hen. 1.", "azure") === null);
+  assert.ok(readingTransaction(page.state, "first", "Item", "azure"));
+  assert.deepEqual(fromDoc(page.state.doc), [units[0], { ...units[1], marker: "2." }]);
+  const hidden = flaggedPage([previous, conflict], units, f => f !== conflict);
+  assert.ok(readingTransaction(hidden.state, "ref", "hen. 2.", "mineru") === null);
+});
+
+test("dot leaders on either side of a unit boundary cannot hide a number conflict", () => {
+  const units = [{ kind: "paragraph", text: "Ends here. ‥" }, { kind: "list_item", text: "… 198 requests." }];
+  const conflict = { ...registerFlag, kind: "marker_conflict", id: "chip", tokens: [0, 0],
+    primary: units[1].text, checks: { azure: "1.", mineru: "2." } };
+  const gap = { ...conflict, id: "gap", kind: "missing_from_primary", tokens: [4, 4], primary: "" };
+  const previous = { ...registerFlag, tokens: [1, 2], primary: "here.", checks: { azure: "hen. 1." } };
+  const page = flaggedPage([conflict, gap, previous], units);
+  assert.ok(readingTransaction(page.state, "gap", "1.", "azure") === null);
+  assert.ok(readingTransaction(page.state, "ref", "hen. 1.", "azure") === null);
+  assert.ok(readingTransaction(page.state, "chip", "1.", "azure"));
 });
 
 test("a number chip dropped inside the selected words cannot be replaced or deleted as text", () => {

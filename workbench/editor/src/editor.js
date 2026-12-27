@@ -186,18 +186,29 @@ function caret(flag, title, symbol) {
   };
 }
 
+// ingestion.compare.key folds compatibility characters before ignoring filler.
+// Positions on either side of a dot leader are one comparison boundary even
+// though the original token and its spelling must stay in the editor.
+function comparisonPositions(map) {
+  const positions = [0];
+  for (const { word } of map) {
+    const filler = /^[.…_·•]+$/.test(word.normalize("NFKC"));
+    positions.push(positions[positions.length - 1] + (filler ? 0 : 1));
+  }
+  return positions;
+}
+
 // The comparison splits a span when the set of disagreeing readers changes.
 // A reader spanning that split has its replacement on the first flag and an
 // empty string on the next. Neither is a standalone choice. Check the whole
 // page, including resolved and hidden flags, before drawing the visible ones.
-function splitReadings(flags, map) {
+function splitReadings(flags, positions) {
   const blocked = new Map(), previous = new Map();
   const spans = flags.filter(f => !f.compare && f.kind !== "marker_conflict" && f.tokens[0] < f.tokens[1]);
   for (const flag of spans.sort((a, b) => a.tokens[0] - b.tokens[0])) {
     for (const reader of Object.keys(flag.checks || {})) {
       const last = previous.get(reader);
-      // Like ingestion.compare, skip dot leaders and other filler.
-      if (last && map.slice(last.tokens[1], flag.tokens[0]).every(t => /^[.…_·•]+$/.test(t.word))) {
+      if (last && positions[last.tokens[1]] >= positions[flag.tokens[0]]) {
         for (const part of [last, flag]) {
           if (!blocked.has(part)) blocked.set(part, new Set());
           blocked.get(part).add(reader);
@@ -216,8 +227,17 @@ function gapSpec(doc, at, spec) {
 
 export function initialDecorations(doc, flags, machineUnits, units, visible = () => true) {
   const map = tokenMap(machineUnits);
-  const blocked = splitReadings(flags, map);
+  const positions = comparisonPositions(map);
+  const blocked = splitReadings(flags, positions);
   const conflicts = flags.filter(f => f.kind === "marker_conflict");
+  // The same dropped number may be in an insertion, the previous paragraph's
+  // last replacement, or this item's first replacement. Only the number chip
+  // can supply it. Keep both sides protected even after resolving the conflict.
+  const numberAt = new Set();
+  if (conflicts.length) map.forEach(({ u }, index) => {
+    if (map[index - 1]?.u !== u && conflicts.some(f => machineUnits[u].text?.startsWith(f.primary)))
+      numberAt.add(positions[index]);
+  });
   const decorations = [];
   for (const flag of flags) {
     if (!visible(flag)) continue;
@@ -234,6 +254,7 @@ export function initialDecorations(doc, flags, machineUnits, units, visible = ()
       continue;
     }
     const [from, to] = flag.tokens;
+    if (numberAt.has(positions[from]) || numberAt.has(positions[to])) continue;
     if (from === to && flag.kind !== "missing_from_primary") continue;
     const anchor = from < map.length ? map[from] : map[map.length - 1];
     if (!anchor || anchor.field.startsWith("cell") || anchor.field === "caption") continue;
@@ -251,10 +272,6 @@ export function initialDecorations(doc, flags, machineUnits, units, visible = ()
     }
     const start = fieldStart(doc, anchor.u, anchor.field);
     if (start === null) continue;
-    // A dropped number can be reported twice, as a marker conflict and as
-    // missing words. Only the number action can insert it as a structured chip.
-    if (anchor.field === "text" && map[from] && map[from - 1]?.u !== anchor.u &&
-        conflicts.some(f => units[anchor.u].text.startsWith(f.primary))) continue;
     if (from === to || flag.kind === "missing_from_primary") {
       // Past the last word: at the end of that word's own field (a margin note's, say), never past the
       // document (findings 2026-11-16, item 26).
