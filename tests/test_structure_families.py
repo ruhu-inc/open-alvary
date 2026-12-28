@@ -949,3 +949,74 @@ def test_the_families_read_one_another_differently():
     # South Africa's headings above sections are cross-headings for Nigeria's rules.
     _, za_by_ng = build(ZA_POPIA, rules=structure.NG_FEDERAL_ACT)
     assert by_locator(za_by_ng)["sec_8"].heading == ""
+
+
+# --- Nigeria: several quoted provisions introduced without "the following" ---------------------------
+
+NG_AMENDING = [
+    head("ZORBEL LEVY (AMENDMENT) ACT, 2031"),
+    para("An Act to amend the Zorbel Levy Act, 2029; and for related matters."),
+    para("ENACTED by the National Assembly of the Federal Republic of Nigeria—"),
+]
+
+
+def test_several_new_paragraphs_an_amending_act_quotes_are_not_its_own():
+    # The Cybercrimes (Amendment) Act, 2024, s. 10: "by substituting for paragraphs (d) - (h) new paragraphs
+    # "(d)"-"(j)" —". Its quoted (e) to (j) were published as paragraphs of the amending Act.
+    pages = [[
+        *NG_AMENDING,
+        para('1. Section 4 of the Principal Act is amended by substituting for paragraphs (a) - (b) new paragraphs "(a)"-"(c)" —'),
+        para('"(a) count the zorbels;'),
+        para("(b) keep a register of quibbles; and"),
+        para('(c) report to the Board."'),
+        para("2. This Act may be cited as the Zorbel Levy (Amendment) Act, 2031."),
+    ]]  # fmt: skip
+    text, result = build(pages, rules=structure.NG_FEDERAL_ACT_2)
+    nodes = by_locator(result)
+    assert quoted(result) == ["sec_1__quot_1"]
+    assert own(result) == ["sec_1", "sec_2"]
+    assert not [n.locator for n in result.nodes if n.kind == "paragraph"]
+    assert span(text, nodes["sec_1__quot_1"]).rstrip().endswith('report to the Board."')
+    spans_nest(text, result)
+
+
+def test_the_amending_sections_next_clause_ends_what_the_one_before_quotes():
+    # Section 11 of the same Act: a quotation closed by "; and" ran on over the Act's own clause (b), whose
+    # quoted subsections print no mark at all.
+    pages = [[
+        *NG_AMENDING,
+        para("1. Section 5 of the Principal Act is amended —"),
+        para('(a) in subsection (1) by substituting for paragraph (a) a new paragraph "(a)" —'),
+        para('"(a) a levy on each zorbel"; and'),
+        para('(b) by substituting for subsection (6), new subsections "(6)" — "(7)" —'),
+        para("(6) The Board shall keep the accounts."),
+        para("(7) The accounts shall be audited."),
+        para("2. This Act may be cited as the Zorbel Levy (Amendment) Act, 2031."),
+    ]]  # fmt: skip
+    text, result = build(pages, rules=structure.NG_FEDERAL_ACT_2)
+    nodes = by_locator(result)
+    assert quoted(result) == ["sec_1__para_a__quot_1", "sec_1__para_b__quot_1"]
+    assert "(b) by substituting" not in span(text, nodes["sec_1__para_a__quot_1"])
+    assert "(7) The accounts" in span(text, nodes["sec_1__para_b__quot_1"])
+    assert own(result) == ["sec_1", "sec_2"]
+
+
+def test_a_margin_note_read_onto_the_closing_line_does_not_keep_the_quotation_open():
+    # The Constitution (First Alteration) Act, 2010: "… to a later date." Citation." before a section whose
+    # number does not follow.
+    pages = [[
+        *NG_AMENDING,
+        para('1. Section 5 is altered by inserting new subsections "(5)"-"(6)"—'),
+        para('"(5) A petition shall be filed within 21 days.'),
+        para('(6) The Board may give its reasons at a later date." Citation.'),
+        para("9. This Act may be cited as the Zorbel Levy (Amendment) Act, 2031."),
+    ]]  # fmt: skip
+    text, result = build(pages, rules=structure.NG_FEDERAL_ACT_2)
+    assert quoted(result) == ["sec_1__quot_1"]
+    assert "may be cited" not in span(text, by_locator(result)["sec_1__quot_1"])
+
+
+def test_ng_federal_act_1_reads_as_its_approvals_do_until_the_owner_decides():
+    assert structure.NG_FEDERAL_ACT_2 not in structure.RULES.values()
+    assert structure.DRAFTING[structure.NG_FEDERAL_ACT].amends is structure.AMENDS_WITH
+    assert structure.DRAFTING[structure.NG_FEDERAL_ACT].clause is None

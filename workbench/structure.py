@@ -8,6 +8,9 @@ structure rules for the document's jurisdiction and type (RULES):
                      definitions, schedules and the Clerk's certificates after them; a section's
                      number printed without its period where it comes next ("148—(1)", "2 The …");
                      the Constitution's "We the People …" opening its preamble
+  ng-federal-act-2   ng-federal-act-1 with the several provisions an amending section quotes ("new paragraphs
+                     "(d)"-"(j)" —") held as its quotation, ended by its next clause; no document is read
+                     by it yet (see NG_FEDERAL_ACT_2)
   eac-act-1          Acts of the East African Community: Nigeria's rules, with the Community's
                      long title ("An Act of the Community to …"), the Act's title on its cover,
                      lettered parts in schedules ("PART A—PROHIBITED GOODS") and a schedule's line
@@ -185,6 +188,10 @@ from workbench.serialize import Issue, Leaf, Serialized, clean, place
 from workbench.store import canonical_json
 
 NG_FEDERAL_ACT = "ng-federal-act-1"
+# Nigeria's Acts with several quoted provisions told from the amending Act's own (2026-12-28). No (jurisdiction,
+# type) in RULES names it yet: ng-federal-act-1 reads every Nigerian Act as it did, and its approvals stand, until
+# the owner decides the cutover (G1).
+NG_FEDERAL_ACT_2 = "ng-federal-act-2"
 EAC_ACT = "eac-act-1"
 KE_ACT = "ke-act-1"
 ZA_ACT = "za-act-1"
@@ -379,6 +386,24 @@ AMENDS_WITH = re.compile(
     r"|\ba\s+new\b[^.:;—–]{0,80}?)\s*[.:;]?\s*[-—–]*\s*$",
     re.I | re.S,
 )
+# The National Assembly's words now: "by substituting for paragraphs (d) - (h) new paragraphs "(d)"-"(j)" —", "…
+# new subsections "(6)" — "(8)" —", with no "the following" and no "a" before several.
+NG_AMENDS = re.compile(
+    AMENDS_WITH.pattern
+    + r"|\b(?:substitut|insert|replac|add)\w*\b.{0,240}?\bnew\s+(?:sub-?)?(?:sections|paragraphs|items|definitions|schedules)"
+    r"\b[^.:;]{0,80}?\s*[.:;]?\s*[-—–]*\s*$",
+    re.I | re.S,
+)
+# The amending section's own next clause: "(b) by substituting for …", "(c) in subsection (4), by inserting …".
+NG_CLAUSE = re.compile(
+    r"^\(\w{1,4}\)\s*(?:in\s+[^;:]{1,80}?,?\s+)?by\s+(?:substitut|insert|delet|replac|add|renumber)ing\b",
+    re.I,
+)
+# A quotation's last line, where the amending section goes on to its next clause ("… to this Act"; and") or the
+# next section's margin note was read onto its end ("… to a later date." Citation.").
+NG_QUOTED_ENDS = re.compile(
+    r"(?:[»\"”]\s*[.;,]?\s*(?:(?:and|or)\s*)?|[.;]\s*[\"”]\s+(?:Short\s+title|Citation|Interpretation|Commencement)\b[^\"“”.;:]{0,40}\.?\s*)$"
+)
 OPENING_MARKS = ('"', "“", "‘", "'", "«")
 # A closing single mark at a line's end, a double one or a full stop after it: "1963.'", "operation.'"", "Act';".
 SINGLE_QUOTATION_ENDS = re.compile(r"['’][\"”]?\s*[.;,]?\s*$")
@@ -448,6 +473,10 @@ class Drafting:
     quotations: bool = False
     # What those words are, where a family's amendments are worded otherwise than Nigeria's and Uganda's.
     amends: re.Pattern = AMENDS_WITH
+    # The amending provision's own next clause, which ends a quotation whose closing mark was not printed.
+    clause: re.Pattern | None = None
+    # A quotation's last line.
+    quoted_ends: re.Pattern = re.compile(r"[»\"”]\s*[.;,]?\s*$")
     # A quotation that opened with a single mark ends at a line closing with one ("… the Rent Act, 1963.'",
     # "… operation.'""), as Ghana's Acts quote: otherwise it would run on to the next section that follows
     # (gh-act-220-1963-rev's section 7).
@@ -590,6 +619,8 @@ DEFINES = (  # what follows the term
 )
 DEFINITIONS = re.compile(r"^(?:‘‘|''|[“\"‘'])([^”\"’']{1,120})(?:’’|''|[”\"’'])" + DEFINES)
 NG = Drafting(quotations=True, preamble=NG_PREAMBLE, bare_numbers=True)
+# ng-federal-act-2: ng-federal-act-1 with what the National Assembly's newer amending Acts quote held as quotations.
+NG_2 = replace(NG, amends=NG_AMENDS, clause=NG_CLAUSE, quoted_ends=NG_QUOTED_ENDS)
 EAC = Drafting(
     preamble=re.compile(
         r"^(?:a\s+bill\b|an?\s+act\s+(?:of\s+the\s+community\s+)?(?:to|for)\b|(?:be\s+it\s+)?enacted\b)", re.I
@@ -1170,6 +1201,7 @@ DRAFTING = {
     **{rules: GUIDANCE_DRAFTING for rules in GUIDANCE},
     ZA_INSTRUMENT: ZA_INSTRUMENT_DRAFTING,
     NG_FEDERAL_ACT: NG,
+    NG_FEDERAL_ACT_2: NG_2,
     EAC_ACT: EAC,
     KE_ACT: KE,
     ZA_ACT: ZA_ACT_DRAFTING,
@@ -1371,7 +1403,16 @@ UNMATCHED_AT_LEAST, UNMATCHED_SHARE = 3, 0.10
 PROVISION_KINDS = ("section", "article")
 # The rules it was calibrated on. Ghana's readings (1,275, unreviewed) would have 604 blocked: its Acts' "Section
 # 1—Application" headings are not read yet, and its decrees and guidance number again in ways not yet studied.
-GUARDED = (NG_FEDERAL_ACT, NG_COLONIAL, RW_LAW, UG_ACT, UG_INSTRUMENT, *GUIDANCE, TZ_INSTRUMENT)
+GUARDED = (
+    NG_FEDERAL_ACT,
+    NG_FEDERAL_ACT_2,
+    NG_COLONIAL,
+    RW_LAW,
+    UG_ACT,
+    UG_INSTRUMENT,
+    *GUIDANCE,
+    TZ_INSTRUMENT,
+)
 
 
 def guard(builder: "Builder") -> None:
@@ -1897,6 +1938,9 @@ class ActBuilder(Builder):
                 None  # "(b) by inserting … the following— “(viii) …": the last one's closing mark was lost
             )
             return False
+        if self.quotation is not None and self.drafting.clause and self.drafting.clause.match(text):
+            self.quotation = None
+            return False
         if self.quotation is not None and found is None and self.heads_own_section(index, text):
             self.quotation = (
                 None  # the closing mark was not printed, and this line heads the Act's next section
@@ -1927,7 +1971,7 @@ class ActBuilder(Builder):
         if number is not None:
             self.quoted_last = number
         paired = self.quotation_marks % 2 == (0 if self.quotation_marked else 1)
-        if QUOTATION_ENDS.search(text) and paired:
+        if self.drafting.quoted_ends.search(text) and paired:
             self.quotation = None
         elif self.drafting.single_marks and self.quotation_single and SINGLE_QUOTATION_ENDS.search(text):
             self.quotation = None
