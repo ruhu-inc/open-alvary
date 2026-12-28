@@ -604,11 +604,24 @@ def name_words(names: list[str]) -> set[str]:
     return {w for w in words if len(w) >= 2 and not w.isdigit()} - PARTICLES - NOT_A_NAME
 
 
+def withholds(record) -> bool:
+    """Whether a reviewer withheld anything of a record, by any of the three marks the form has: the choice for
+    the whole case, "Withheld" on one party, or "Withheld" as the reason a detail is not given. One rule for
+    the details, the title, the text, the status note and what is already public: a record that withholds by
+    any of them withholds in all of them (C01, KF-LK-03)."""
+    profile = getattr(record, "profile", None)
+    return (
+        getattr(profile, "anonymisation", "none") != "none"
+        or any(getattr(party, "anonymised", False) for party in getattr(profile, "parties", ()))
+        or any(absent.reason == "withheld" for absent in record.absent.values())
+    )
+
+
 def withheld_names(record) -> list[str]:
     """The party names a reviewer withheld: those marked Withheld, or every party when all names are."""
     profile = getattr(record, "profile", None)
     level = getattr(profile, "anonymisation", "none")
-    if level == "none":
+    if level != "full" and not any(getattr(p, "anonymised", False) for p in getattr(profile, "parties", ())):
         return []
     return [
         p.name
@@ -694,8 +707,8 @@ def published_wording(work: str, record) -> dict:
 
 def wording_hash(work: str, record) -> str | None:
     """The hash of published_wording, which an approval of a record with names withheld records; None for
-    a record that withholds no name."""
-    if not withheld_names(record):
+    a record that withholds nothing."""
+    if not withholds(record):
         return None
     shown = published_wording(work, record)
     words = [shown["title"], shown["citation"], shown["summary"] or "", *shown["aliases"]]
@@ -742,7 +755,7 @@ def catalogue_entries(item: Approved, decision: dict) -> dict:
             f"{item.work}: names are withheld in this case, but its title, citations, summary or official link "
             "would still name a withheld party: edit them"
         )
-    if withheld and wording_hash(item.work, record) not in item.confirmed:
+    if withholds(record) and wording_hash(item.work, record) not in item.confirmed:
         raise Refused(
             f"{item.work}: names are withheld in this case: approve it again, confirming its title, citation "
             "and summary as they will be published"
@@ -759,7 +772,7 @@ def catalogue_entries(item: Approved, decision: dict) -> dict:
         url_kind="document",
         citation=citation,
         language="en" if "en" in languages else languages[0],
-        **published_status(record, item.status, withheld),
+        **published_status(record, item.status, withholds(record)),
         catalogue_note=f"Official texts: {names}. " + decision["legal_note"],
         summary=summary,
         year=record.identity.year,
@@ -901,11 +914,7 @@ def record_details(record) -> RecordDetails | None:
     it is withheld, however the reviewer marked it: a case number, a judge or a date may each tell whose
     case it is, and the approver confirms no such wording (published_wording)."""
     profile, identity = record.profile, record.identity
-    if (
-        getattr(profile, "anonymisation", "none") != "none"
-        or any(getattr(party, "anonymised", False) for party in getattr(profile, "parties", ()))
-        or any(absent.reason == "withheld" for absent in record.absent.values())
-    ):
+    if withholds(record):
         return None
 
     def person(given):
@@ -1219,7 +1228,8 @@ def publish_records(
             by_id["authorities"][entry["authority"].id] = entry["authority"]
         for alias in entry["citations"]:
             _put(corpus, "citations", alias)
-        _mask_old_aliases(corpus, item.work, withheld_names(item.record), {c.id for c in entry["citations"]})
+        hidden = withheld_names(item.record) + formerly_named(by_id["sources"].get(item.work), item.record)
+        _mask_old_aliases(corpus, item.work, hidden, {c.id for c in entry["citations"]})
         if existing is not None and _owned_beyond_records(existing):
             # A later text decision or an operator's hold owns this rights record and the note on what
             # text there is, with or without a text public now; the records step never narrows either.
@@ -1703,10 +1713,12 @@ def accepted_history(approvals: list[dict]) -> set[str]:
 
 
 def names_withheld(now: dict) -> bool:
-    """Whether a document's details, approved or not, withhold names in a sensitive case (owner,
+    """Whether a document's details, approved or not, withhold anything (withholds, read from the form; owner,
     2026-10-27); read from what was saved, since an approval lapses the moment they are changed."""
-    values = (now.get("view") or {}).get("values") or {}
-    return (values.get("profile.anonymisation") or "none") != "none"
+    from workbench.record_view import withheld_in
+
+    view = now.get("view") or {}
+    return withheld_in(view.get("values") or {}, view.get("absent") or {})
 
 
 NAMES_WITHHELD = (
@@ -3163,7 +3175,12 @@ def settle_edits(texts: Texts, previous: dict[str, dict], waiting: set[str], app
             elif proof and bound.role == "main" and not bound.why and (bound.current or bound.waits):
                 # An unrelated new document has no standing until it actually publishes.
                 kept_records.add(work)
-            if unsafe and (bound.waits or (old.get("details") == "public" and not bound.mask)):
+            # Published with nothing withheld, and approved since with something withheld: what is public is
+            # the old wording, whoever it names. It comes down, and returns as approved at a later run.
+            unmasked = bool(proof) and bound.current and bound.mask and not proof.get("mask")
+            if (unsafe and (bound.waits or (old.get("details") == "public" and not bound.mask))) or (
+                unmasked and old.get("details") == "public"
+            ):
                 texts.confidential.add(work)
                 texts.withheld.add(work)
                 waiting.add(work)
@@ -3208,13 +3225,16 @@ def still_naming(corpus: Corpus, approved: list[Approved], told=lambda works: {}
     confidence, and that is what stops the log telling anything announced before (changes.feed)."""
     sources = {s.id: s for s in corpus.sources}
     public = {r.source_id for r in corpus.rights if r.metadata_public}
-    unnamed = {
-        item.work: names
-        for item in approved
-        if (names := withheld_names(item.record)) and item.work in public and item.work in sources
-    }
+    found, unnamed = set(), {}
+    for item in approved:
+        if item.work not in public or item.work not in sources or not withholds(item.record):
+            continue
+        # A record that withholds is published without details: one that shows them was published before.
+        if sources[item.work].details is not None:
+            found.add(item.work)
+        if names := withheld_names(item.record) + formerly_named(sources[item.work], item.record):
+            unnamed[item.work] = names
     logged = told(set(unnamed))
-    found = set()
     for work, names in unnamed.items():
         source = sources[work]
         cited = [c.value for c in corpus.citations if c.source_id == work]
@@ -3233,6 +3253,15 @@ def still_naming(corpus: Corpus, approved: list[Approved], told=lambda works: {}
         ):
             found.add(work)
     return found
+
+
+def formerly_named(source, record) -> list[str]:
+    """The parties a public record's details name that the reviewed record, which withholds something, no
+    longer does: their names were taken out or replaced, which is how they were withheld."""
+    if source is None or source.details is None or not withholds(record):
+        return []
+    still = {p.name for p in getattr(record.profile, "parties", ())}
+    return [p.name for p in source.details.case_parties if p.name not in still and p.name != NAME_WITHHELD]
 
 
 def told_by(store):
@@ -3802,7 +3831,7 @@ def _bounded_scope(readings, previous, store, last, inventory, told, inputs=None
         for item in probe.approved:
             if item.work not in inventory.flagged:
                 continue
-            would = published_status(item.record, item.status, bool(withheld_names(item.record)))
+            would = published_status(item.record, item.status, withholds(item.record))
             shown = inventory.statuses.get(item.work) or {}
             if any(_as_stored(f, would.get(f)) != _plain(shown.get(f)) for f in STATUS_FIELDS):
                 also.append((item.work, "its published legal status is not the one it has now"))

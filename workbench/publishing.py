@@ -494,10 +494,12 @@ def install(app: FastAPI, store, library, state, relying) -> None:
                                     key: ((now.get("view") or {}).get("values") or {}).get(key)
                                     for key in (
                                         "profile.anonymisation",
+                                        "profile.parties",
                                         "publication.url",
                                         "publication.name",
                                     )
                                 },
+                                "absent": (now.get("view") or {}).get("absent"),
                             },
                         }
                         entry = (act_id, slim_act, slim_now)

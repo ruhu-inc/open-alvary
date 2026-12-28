@@ -915,12 +915,13 @@ def test_names_withheld_in_a_sensitive_case_are_never_published(tmp_path, monkey
     assert all("bello" not in c.value.lower() for c in published["citations"])
     with pytest.raises(publish.Refused, match="would still name a withheld party"):
         entry({"text.summary.text": "Bello was dismissed while on leave."})
-    assert (
-        publish.withheld_names(
-            review.built(act, {**view, "values": {**values, "profile.anonymisation": "none"}})
-        )
-        == []
-    )
+    # One party marked is enough, whatever the choice for the whole case says (C01); no mark withholds nothing.
+    open_case = {**values, "profile.anonymisation": "none"}
+    built = review.built(act, {**view, "values": open_case})
+    assert publish.withheld_names(built) == ["Amina Bello"] and publish.withholds(built)
+    parties = [{**p, "anonymised": "no"} for p in values["profile.parties"]]
+    built = review.built(act, {**view, "values": {**open_case, "profile.parties": parties}})
+    assert publish.withheld_names(built) == [] and not publish.withholds(built)
 
 
 def test_a_court_of_appeal_judgment_on_the_portal_gives_its_case_number_date_and_bench():

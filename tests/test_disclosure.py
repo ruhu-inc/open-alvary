@@ -95,6 +95,60 @@ def test_no_ai_tool_sends_a_record_that_left_public_view(cleared, store, tmp_pat
         assert cleared.sources[0].title not in answer.text and "Test only" not in answer.text
 
 
+def renamed(store, corpus, title):
+    """The first record is published again, as public as before, without the words it had."""
+
+    def change():
+        fresh = corpus.model_copy(deep=True)
+        fresh.sources[0] = fresh.sources[0].model_copy(update={"title": title, "details": None})
+        store.save(fresh)
+
+    return change
+
+
+@pytest.mark.parametrize("path", [("rest", p) for p in REST] + [("site", p) for p in SITE], ids=str)
+def test_words_taken_out_of_a_record_that_stays_public_are_in_no_answer(
+    cleared, store, tmp_path, monkeypatch, path
+):
+    """C02, KF-LK-01: the record is public before and after under one ID, and what it says is not the same."""
+    store.save(cleared)
+    kind, route = path
+    source = cleared.sources[0]
+    route = route.format(
+        id=source.id, title=source.title.split()[0], citation=quote(source.citation or source.title)
+    )
+    if kind == "rest":
+        client = TestClient(create_v1_app(store, tmp_path, lambda: []))
+    else:
+        client, route = TestClient(create_service(store, tmp_path)), "/site/v1" + route
+    before = client.get(route)
+    assert before.status_code == 200, before.text
+    told = source.title in before.text
+    done = race(monkeypatch, renamed(store, cleared, "A record named again"))
+    answer = client.get(route)
+    assert done
+    assert source.title not in answer.text or not told
+    if told:
+        assert answer.status_code == 503 and "etag" not in answer.headers
+    after = client.get(route)
+    assert after.status_code == 200 and source.title not in after.text
+
+
+@pytest.mark.parametrize("name", [n for n in SQLITE_NAMES if n not in ("get_coverage", "check_claim")])
+def test_no_ai_tool_sends_words_taken_out_of_a_record(cleared, store, tmp_path, monkeypatch, name):
+    store.save(cleared)
+    client = TestClient(create_app(store, tmp_path))
+    call = {"name": name, "arguments": _valid_arguments(cleared)[name]}
+    title = cleared.sources[0].title
+    before = rpc(client, "tools/call", call).json()["result"]
+    assert before["isError"] is False
+    race(monkeypatch, renamed(store, cleared, "A record named again"))
+    result = rpc(client, "tools/call", call).json()["result"]
+    if title in str(before):
+        assert result["isError"] is True and title not in str(result)
+        assert result["structuredContent"] == {"code": "temporarily_unavailable"}
+
+
 def test_a_check_that_cannot_be_made_is_never_a_yes(monkeypatch):
     def failing():
         raise RuntimeError("store unavailable")
@@ -127,3 +181,23 @@ def test_what_is_named_is_found_at_any_depth():
         "id": "not-a-record",
     }
     assert disclosure.named(answer) == ({"a", "b", "c"}, {"v1"})
+
+
+def test_a_change_corrected_while_the_answer_is_made_is_not_sent(cleared, store, tmp_path, monkeypatch):
+    """KF-LK-02: the last read of a record's legal changes is compared with the first."""
+    store.save(cleared)
+    client = TestClient(create_v1_app(store, tmp_path, lambda: []))
+    route = f"/sources/{cleared.sources[0].id}/legal-changes"
+    assert client.get(route).status_code == 200
+    from api.catalogue import LegacyCatalogue
+
+    real, calls = LegacyCatalogue.legal_changes, []
+
+    def corrected(self, *args, **asked):
+        page = real(self, *args, **asked)
+        calls.append(page)
+        return page if len(calls) == 1 else page.model_copy(update={"total": page.total + 1})
+
+    monkeypatch.setattr(LegacyCatalogue, "legal_changes", corrected)
+    answer = client.get(route)
+    assert len(calls) == 2 and answer.status_code == 503 and "total" not in answer.json()

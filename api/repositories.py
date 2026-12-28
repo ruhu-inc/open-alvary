@@ -7,6 +7,8 @@ canonical bodies; the shared policy runs on gate fields before an individual bod
 import hashlib
 import json
 from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 from sqlalchemy import (
     JSON,
@@ -194,6 +196,22 @@ class ResultTooLarge(ValueError):
     pass
 
 
+# The records one answer is being made from, each as it was first read (noting_reads). None outside an answer.
+_READ: ContextVar[dict | None] = ContextVar("records_read", default=None)
+
+
+@contextmanager
+def noting_reads():
+    """Note every record read while an answer is made, so the final check can ask whether each it names is
+    still the same (api.disclosure.as_read). The dictionary is shared with the threads the answer uses."""
+    noted: dict = {}
+    token = _READ.set(noted)
+    try:
+        yield noted
+    finally:
+        _READ.reset(token)
+
+
 class LegacyRepository:
     def __init__(self, connection: Connection):
         self.connection = connection
@@ -273,6 +291,9 @@ class LegacyRepository:
         rights = RightsViewRecord.model_validate(row.rights)
         if rights.source_id != source.id:
             raise PublicUnavailable("Policy/source identity mismatch")
+        noted = _READ.get()
+        if noted is not None:
+            noted.setdefault(source.id, (source, rights))
         return source, rights
 
     def source(self, source_id: str):

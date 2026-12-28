@@ -1300,7 +1300,10 @@ class Collection:
             "approvals": found.get("approvals") or [{"decision": "approved", "text_sha256": sha} for sha in approvals],
             "approved": found["approved"] and found["decision"] == "approved",
             "text": found["built"] if text else None,
-            "view": {"values": {"profile.anonymisation": found["anonymisation"]}},
+            "view": {
+                "values": {"profile.anonymisation": found["anonymisation"]} | found.get("values", {}),
+                "absent": found.get("absent", {}),
+            },
             # A component's own details, as the workbench gives them: what makes its text an annex's.
             **({"component": {"values": {"component_role": found["role"], "component_key": act["id"]}}}
                if found.get("role") else {}),
@@ -2309,6 +2312,80 @@ def test_details_naming_someone_withheld_come_down_then_the_record_returns_witho
     collection.run(store)
     assert public_records(store) == ["rw-case"]
     assert "Bello" not in json.dumps([s.model_dump(mode="json") for s in store.load().sources])
+
+
+def marked_withheld(how):
+    """The judgment a reviewer withholds a party of, by each way the form has, and what the form then says."""
+    record = named_judgment(title=NEUTRAL)
+    first, second = record.profile.parties
+    profile, absent, form = {}, {}, {}
+    if how == "one party":
+        profile = {"parties": (first.model_copy(update={"anonymised": True}), second)}
+        form = {"values": {"profile.parties": [{"name": first.name, "anonymised": "yes"}]}}
+    elif how == "parties taken out":
+        profile, absent = {"parties": ()}, {"profile.parties": Absent(reason="withheld")}
+        form = {"absent": {"profile.parties": {"reason": "withheld"}}}
+    else:  # the whole case, the name replaced
+        hidden = first.model_copy(update={"anonymised": True, "name": publish.NAME_WITHHELD})
+        profile = {"parties": (hidden, second), "anonymisation": "partial", "anonymisation_reason": "child"}
+        form = {"anonymisation": "partial"}
+    changed = {"profile": record.profile.model_copy(update=profile), "absent": absent}
+    return {"record": record.model_copy(update=changed)} | form
+
+
+@pytest.mark.parametrize("decided", [True, False], ids=["decided", "no decision"])
+@pytest.mark.parametrize("approved", [True, False], ids=["approved", "waiting"])
+@pytest.mark.parametrize("how", ["one party", "parties taken out", "name replaced"])
+def test_a_name_withheld_in_any_way_leaves_the_public_details(
+    both_decisions, store, tmp_path, how, approved, decided
+):
+    """C01, KF-LK-03: the details drop out for any of three marks, and what was public comes down for the same
+    three: approved or waiting, and whether or not anything may replace it."""
+    from rights.policy import public_corpus
+
+    collection = Collection(tmp_path)
+    collection.add("rw-case", "rw-case", record=named_judgment(title=NEUTRAL))
+    collection.run(store)
+    assert "Bello" in json.dumps(public_corpus(store.load()).model_dump(mode="json"))
+    collection.docs["rw-case"].update(marked_withheld(how), approved=approved)
+    if not decided:
+        (both_decisions / "rw-catalogue.json").unlink()
+    collection.run(store)
+    assert public_records(store) == [] and public_texts(store) == []
+    collection.run(store)
+    assert "Bello" not in json.dumps(public_corpus(store.load()).model_dump(mode="json"))
+    assert public_records(store) == (["rw-case"] if approved and decided else [])
+    if approved and decided:  # back without the name, and not taken down again
+        assert collection.run(store)["take_downs"]["rw"]["taken_down"] == 0
+
+
+def test_one_party_withheld_is_masked_in_the_title_and_its_text_is_not_published(case_named, store):
+    """KF-LK-03: "Withheld" on one party, with the choice for the whole case left at none."""
+    record = named_judgment()
+    first, second = record.profile.parties
+    parties = (first.model_copy(update={"anonymised": True}), second)
+    record = record.model_copy(update={"profile": record.profile.model_copy(update={"parties": parties})})
+    form = {"profile.parties": [{"name": first.name, "anonymised": "yes"}]}
+    case_named.docs["rw-case"].update(record=record, values=form)
+    case_named.run(store)
+    assert public_records(store) == []
+    case_named.run(store)
+    assert public_records(store) == ["rw-case"] and "Bello" not in title_of(store)
+    assert public_texts(store) == []
+
+
+def test_the_form_and_the_record_withhold_by_one_rule():
+    from workbench.record_view import withheld_in
+
+    assert not publish.withholds(named_judgment()) and not withheld_in({}, {})
+    assert publish.withholds(named_judgment(True)) and withheld_in({"profile.anonymisation": "full"}, {})
+    for how in ("one party", "parties taken out", "name replaced"):
+        found = marked_withheld(how)
+        values = {"profile.anonymisation": found.get("anonymisation")} | found.get("values", {})
+        assert publish.withholds(found["record"]) and withheld_in(values, found.get("absent", {})), how
+        assert publish.wording_hash("rw-case", found["record"]), how  # so its approver confirms the wording
+    unknown = {"profile.parties": {"reason": "unknown"}}
+    assert not withheld_in({"profile.parties": [{"name": "A", "anonymised": "no"}]}, unknown)
 
 
 def test_an_alias_naming_someone_withheld_goes_with_the_title(both_decisions, store, tmp_path):

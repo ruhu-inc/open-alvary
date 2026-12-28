@@ -749,6 +749,21 @@ def _dated(value):
     return R.Dated(value=value) if value else None
 
 
+def withheld_in(values: dict, absent: dict) -> bool:
+    """Whether saved details withhold anything: names in the whole case, one party's name, or a detail left
+    out as "Withheld". The rule operations.publish.withholds applies to a built record, asked of the form."""
+    reasons = [a.get("reason") if isinstance(a, dict) else a for a in absent.values()]
+    return (
+        (values.get("profile.anonymisation") or "none") != "none"
+        or any(
+            _yes(party.get("anonymised"))
+            for party in values.get("profile.parties") or []
+            if isinstance(party, dict)
+        )
+        or "withheld" in reasons
+    )
+
+
 def _yes(value) -> bool:
     return value in (True, "yes")
 

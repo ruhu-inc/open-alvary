@@ -4,7 +4,7 @@ import json
 from contextlib import contextmanager
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
 from api.catalogue import LegacyCatalogue
@@ -918,3 +918,29 @@ def test_mcp_deadline_never_extends_shorter_budget_and_preserves_id_zero(store, 
     assert payload["error"]["data"]["code"] == "temporarily_unavailable"
     assert resp.headers["cache-control"] == "no-store"
     assert queries["count"] == 0
+
+
+def test_a_plan_of_named_records_is_refused_every_other_record_by_every_tool(cleared, store):
+    """KF-LK-04: get_source, get_relationships and list_expressions answered for a record off the list."""
+    store.save(cleared)
+    source = cleared.sources[0].id
+    for listed, refused in (({source}, False), ({"another-record"}, True)):
+        app = FastAPI()
+
+        @app.middleware("http")
+        async def attach(request: Request, call_next, listed=listed):
+            request.state.access = {"tier": {"id": "law-check", "allowance": {"source_ids": sorted(listed)}}}
+            return await call_next(request)
+
+        @contextmanager
+        def session():
+            with store.engine.begin() as connection:
+                yield LegacyCatalogue(LegacyRepository(connection))
+
+        app.include_router(create_router(session, (PublicUnavailable,)))
+        client = TestClient(app)
+        for name in ("get_source", "get_relationships", "list_expressions"):
+            call = {"name": name, "arguments": {"source_id": source}}
+            result = rpc(client, "tools/call", call).json()["result"]
+            assert result["isError"] is refused, (name, result)
+            assert (cleared.sources[0].title in str(result)) is (name == "get_source" and not refused)

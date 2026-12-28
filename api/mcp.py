@@ -28,7 +28,7 @@ from api.credentials import audience
 from api.mcp_schemas import OUTPUT_SCHEMAS
 from api.openapi_docs import CHANGED_PART, CURRENTNESS_BASIS
 from api.reach import EVERYWHERE, OutsidePlan, OutsidePlanLimited, Reach, format_jurisdictions
-from api.repositories import EDGE_ORDER, ResultTooLarge
+from api.repositories import EDGE_ORDER, ResultTooLarge, noting_reads
 from api.search import normalize_citation
 from api.search import words as search_words
 from changes.feed import Feed, FeedError, Filters, Withdrawals
@@ -1183,15 +1183,18 @@ def create_router(
         organisation's data a day is charged for, not the words it never receives."""
         try:
             terms = keyed, allowed_source_ids, anchor_text_bytes, caller
-            with catalogue_factory() as service:
+            with catalogue_factory() as service, noting_reads() as noted:
                 payload = read_tool(service, tool_meta, name, arguments, plan, *terms)
+                read = dict(noted)
                 seen = None if name in READ_AGAIN else disclosure.standing(service, payload)
 
             def holds() -> bool:
                 """Everything of this answer is as it was read, asked in a fresh transaction (AR24)."""
                 with catalogue_factory() as fresh:
                     if seen is not None:
-                        return disclosure.standing(fresh, payload) == seen
+                        return disclosure.standing(fresh, payload) == seen and disclosure.as_read(
+                            fresh, read, disclosure.named(payload)[0]
+                        )
                     try:
                         # The plan was asked, and its allowance used, when the answer was read.
                         again = read_tool(fresh, {}, name, arguments, EVERYWHERE, *terms)
@@ -1284,6 +1287,8 @@ def create_router(
         if name == "get_source" and set(arguments) == {"source_id"}:
             if not isinstance(arguments["source_id"], str) or not 1 <= len(arguments["source_id"]) <= 160:
                 return None
+            if allowed_source_ids is not None and arguments["source_id"] not in allowed_source_ids:
+                raise LookupError("Source not available")
             view = service.source(arguments["source_id"])
             plan.admit(view.jurisdiction_id)
             return view.model_dump(mode="json")
@@ -1307,6 +1312,8 @@ def create_router(
                 return None
             if cursor is not None and (not isinstance(cursor, str) or len(cursor) > 200):
                 return None
+            if allowed_source_ids is not None and source_id not in allowed_source_ids:
+                raise LookupError("Source not available")
             plan.admit(service.source(source_id).jurisdiction_id)
             # Each citation carries its paragraph's words: a page larger than a tool answer is refused,
             # never shortened (BUD-01).
@@ -1349,6 +1356,8 @@ def create_router(
             source_id = arguments["source_id"]
             if not isinstance(source_id, str) or not 1 <= len(source_id) <= 160:
                 return None
+            if allowed_source_ids is not None and source_id not in allowed_source_ids:
+                raise LookupError("Source not available")
             plan.admit(service.source(source_id).jurisdiction_id)
             return _bounded(service.expressions(source_id).model_dump(mode="json"))
         if name == "get_anchor" and set(arguments) in ({"anchor_id"}, {"anchor_id", "as_of"}):

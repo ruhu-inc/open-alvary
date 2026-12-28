@@ -14,7 +14,7 @@ credential and the structural authority are checked again outside this, against 
 
 import json
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from time import monotonic
 
@@ -125,14 +125,53 @@ def standing(catalogue, answer) -> dict[str, str | bool | None]:
     return {r: r in public for r in records} | {v: catalogue.readable(v) for v in texts}
 
 
-def named_are_public(session: Callable, answer) -> Callable[[], bool]:
-    """``holds`` for a plain list, record or search answer, which names only public records and texts."""
+def as_read(catalogue, read: dict, records) -> bool:
+    """Whether each record an answer names is stored exactly as it was when the answer read it
+    (api.repositories.noting_reads). Being public is not enough: a record published again without a name, or
+    without its details, is public under the same ID, and the answer in hand still has the old words (C02)."""
+    ids = sorted(set(records) & set(read))
+    if not ids:
+        return True
+    now = catalogue.repository.visible(ids)
+    return all(now.get(i) == read[i] for i in ids)
+
+
+def named_are_public(session: Callable, answer, read: dict | None = None) -> Callable[[], bool]:
+    """``holds`` for a plain list, record or search answer: every record and text it names is public, and
+    every record it was made from is as it was read."""
+
+    records, texts = named(answer)
+    known = records & set(read or {})
 
     def holds() -> bool:
         with session() as fresh:
-            return all(state not in (False, None) for state in standing(fresh, answer).values())
+            # A record stored as it was read is public still: only the others are asked about.
+            return (
+                as_read(fresh, read or {}, known)
+                and (records - known) <= set(fresh._public(records - known) if records - known else ())
+                and all(fresh.readable(v) not in (False, None) for v in texts)
+            )
 
     return holds
+
+
+def also_as_read(session: Callable, asked: Disclosure, payload: bytes, read: dict) -> Disclosure:
+    """A route's own check, and that every record its answer names is as it was read. An answer that is
+    plain words names none: every record it was read from counts."""
+    try:
+        records = named(json.loads(payload))[0] & set(read)
+    except ValueError:
+        records = set(read)
+    if not records:
+        return asked
+
+    def holds() -> bool:
+        if asked.holds() is not True:
+            return False
+        with session() as fresh:
+            return as_read(fresh, read, records)
+
+    return replace(asked, holds=holds)
 
 
 def checked_route(session: Callable, refusal: Callable):
@@ -142,15 +181,24 @@ def checked_route(session: Callable, refusal: Callable):
     from fastapi.routing import APIRoute
 
     from api.emission import CheckedResponse
+    from api.repositories import noting_reads
 
     class Route(APIRoute):
         def get_route_handler(self):
             handler = super().get_route_handler()
 
             async def checked(request):
-                response = await handler(request)
+                with noting_reads() as read:
+                    response = await handler(request)
+                read = dict(read)  # as it stands now: the final check's own reads are not part of it
+                if isinstance(response, CheckedResponse):
+                    if read:
+                        response.disclosure = also_as_read(
+                            session, response.disclosure, response.payload, read
+                        )
+                    return response
                 if (
-                    isinstance(response, (CheckedResponse, FileResponse))
+                    isinstance(response, FileResponse)
                     or response.status_code != 200
                     or not response.headers.get("content-type", "").startswith("application/json")
                 ):
@@ -159,7 +207,7 @@ def checked_route(session: Callable, refusal: Callable):
                 records, texts = named(answer)
                 if not records and not texts:
                     return response
-                asked = of(request, named_are_public(session, answer), *sorted(records | texts))
+                asked = of(request, named_are_public(session, answer, read), *sorted(records | texts))
                 final = CheckedResponse(response.body, asked, refusal=refusal(request))
                 for name, value in response.raw_headers:
                     if name not in (b"content-length", b"content-type"):
