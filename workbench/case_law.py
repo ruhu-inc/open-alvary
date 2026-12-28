@@ -87,7 +87,7 @@ def again(store, passages, work: str | None = None) -> dict[str, dict]:
     def add(kind: str, item: str, head: dict, why: str | None) -> None:
         if why:
             out[item] = {"kind": kind, "work": head["work"], "document": head["act_id"], "why": why,
-                         "since": head["created_at"]}  # fmt: skip
+                         "since": head["created_at"], "revision": head["revision"]}  # fmt: skip
 
     for item, head in decided.items():
         if item in approved and work in (None, head["work"]):

@@ -2979,6 +2979,7 @@ async function queueView() {
     app.me.roles.includes("reviewer") && claimsOn() ? claimNextPanel() : null,
     // From dated.js. The queue still loads if that script did not.
     typeof datedDueNotice === "function" ? datedDueNotice() : null,
+    typeof lapsedNotice === "function" ? lapsedNotice() : null,
     el("div", { class: "card" },
       el("div", { class: "doc-tools" }, el("h3", { text: "Work queue" }), kind),
       notice,
@@ -5638,7 +5639,7 @@ async function route() {
   const { parts } = parseHash(location.hash);
   if (!location.hash.includes("/page/") || !document.querySelector(".review")) main(el("div", { class: "loading" }, el("span", { class: "spinner" }), "Loading…"));
   for (const link of document.querySelectorAll("#who .nav-link")) {
-    const section = ["access", "operators", "agents", "reports", "traffic", "queue", "publishing", "series", "identity"].includes(parts[0]) ? `#/${parts[0]}` : "#/";
+    const section = ["access", "operators", "agents", "reports", "traffic", "queue", "publishing", "series", "identity"].includes(parts[0]) ? `#/${parts[0]}` : parts[0] === "lapsed" ? "#/queue" : "#/";
     link.classList.toggle("on", link.hash === section);
   }
   try {
@@ -5652,6 +5653,7 @@ async function route() {
     if (parts[0] === "doc" && parts[2] === "citations") return await citationsView(parts[1]);
     if (parts[0] === "doc" && parts[2] === "publications") return await publicationsView(parts[1]);
     if (parts[0] === "series") return await seriesView(parts.slice(1));
+    if (parts[0] === "lapsed") return await lapsedView();
     if (parts[0] === "identity") return await identityView(parts.slice(1));
     if (parts[0] === "doc" && parts[2] === "findings") return await findingsView(parts[1]);
     if (parts[0] === "doc" && parts[2] === "dated") return await datedView(parts[1]);

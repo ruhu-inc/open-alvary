@@ -52,6 +52,7 @@ from workbench import (
     findings,
     identity,
     inventory,
+    lapsed,
     outcome,
     precedent,
     privileged,
@@ -3113,6 +3114,7 @@ def create_app(
     legal_status.install(app, store, library, review, leads=status_leads)
     series_register.install(app, store, library, review)
     identity.install(app, store, library)
+    lapsed.install(app, store, library, passages)
     warning_looks.install(app, store, library, review, siblings=sibling_act_ids, evict=_evict_work)
     citations.install(app, store, library, review)
     findings.install(app, store, library, review, passages)

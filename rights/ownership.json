@@ -1826,6 +1826,7 @@
     "workbench.identity",
     "workbench.impact",
     "workbench.inventory",
+    "workbench.lapsed",
     "workbench.operators",
     "workbench.precedent",
     "workbench.privileged",
@@ -1908,6 +1909,20 @@
    "logins": {},
    "importers": [
     "workbench.admin",
+    "workbench.app",
+    "workbench.lapsed"
+   ]
+  },
+  {
+   "fact": "Who looks again at a conclusion that no longer stands",
+   "writer": "workbench.lapsed",
+   "tables": [
+    "review.lapsed_followup"
+   ],
+   "also": {},
+   "views": [],
+   "logins": {},
+   "importers": [
     "workbench.app"
    ]
   },
@@ -2018,6 +2033,7 @@
     "workbench.identity",
     "workbench.impact",
     "workbench.inventory",
+    "workbench.lapsed",
     "workbench.operators",
     "workbench.precedent",
     "workbench.privileged",

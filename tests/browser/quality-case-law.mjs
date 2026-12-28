@@ -2,6 +2,7 @@
 // Legal reviews in the work queue (EDT-07): what is proposed waits there and leads to its page; what a
 // change overtook says why, in the queue and on the item; the counts open on request and state no share.
 import { chromium, firefox, webkit, expect } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
 import { readFileSync } from "node:fs";
 const origin="http://127.0.0.1:"+(process.env.UI_PORT || "49793");
 const engine=process.env.WORKBENCH_BROWSER || "chromium";
@@ -9,7 +10,7 @@ const browser=await ({chromium,firefox,webkit})[engine].launch();
 const source=readFileSync(new URL("../test_citations.py",import.meta.url),"utf8");
 const JUDGMENT=source.match(/^CITING = "([^"]+)"/m)[1];
 try{
-  const page=await browser.newPage();
+  const page=await (await browser.newContext()).newPage();
   page.setDefaultTimeout(6500);
   await page.route("**/*",route=>route.request().url().startsWith(origin+"/")?route.continue():route.abort());
   const problems=[];
@@ -63,6 +64,28 @@ try{
     expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth),"overflow at "+width).toBeLessThanOrEqual(1);
     if(process.env.SHOT)await page.screenshot({path:process.env.SHOT.replace(".png","-"+width+".png"),fullPage:true});
   }
+  // The list of what no longer stands: given to a person with a day, and an attempt kept.
+  const sound=async()=>expect((await new AxeBuilder({page}).withTags(["wcag2a","wcag2aa"]).analyze()).violations.map(v=>v.id+": "+v.nodes[0].html)).toEqual([]);
+  await expect(page.getByText("1 no longer stands as approved.")).toBeVisible();
+  await page.getByRole("link",{name:"Open the list"}).click();
+  await expect(page.getByRole("heading",{name:"To look at again"})).toBeVisible();
+  await expect(page.getByText("Not given to anyone")).toBeVisible();
+  await page.getByRole("button",{name:"Give to a reviewer…"}).click();
+  await page.getByLabel("Due").fill("2099-01-31");
+  await sound();
+  await page.getByRole("button",{name:"Save",exact:true}).click();
+  await expect(page.getByText(/due 2099-01-31/)).toBeVisible();
+  await page.getByRole("button",{name:"Note an attempt…"}).click();
+  await page.getByLabel(/What was tried/).fill("The register's source is not online.");
+  await page.getByRole("button",{name:"Save the note"}).click();
+  await expect(page.getByText("The register's source is not online.")).toBeVisible();
+  if(process.env.SHOTS)await page.screenshot({path:process.env.SHOTS+"/lapsed.png",fullPage:true});
+  await page.setViewportSize({width:375,height:812});
+  expect(await page.evaluate(()=>[...document.querySelectorAll("main *")].filter(e=>e.getBoundingClientRect().right>376).map(e=>e.tagName+"."+e.className))).toEqual([]);
+  await sound();
+  if(process.env.SHOTS)await page.screenshot({path:process.env.SHOTS+"/lapsed-phone.png",fullPage:true});
+  await page.setViewportSize({width:1280,height:720});
+  await page.goto(origin+"/#/queue");
   await row.getByRole("link",{name:/to look at again/}).click();
   await expect(page.getByText("To look at again: The proposition it rests on is no longer approved.")).toBeVisible();
   expect(problems).toEqual([]);

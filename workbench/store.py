@@ -691,6 +691,30 @@ identity_decision = Table(
     ),
     CheckConstraint(_in("decision", SERIES_DECISIONS), name="identity_decision_kind"),
 )
+# What is done about a conclusion that no longer stands as it was approved (GRF-11, workbench.lapsed): who
+# looks at it again and by when, each attempt, and for a link the decision that it still holds. The list
+# itself is worked out afresh each time from what is held, so nothing is missed and nothing is kept twice.
+LAPSED_ACTIONS = ("assigned", "tried", "settled")
+lapsed_followup = Table(
+    "lapsed_followup",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("dependency", String(64), nullable=False),  # the item, its revision and what moved under it
+    Column("sequence", Integer, nullable=False),
+    Column("action", String(10), nullable=False),
+    Column("reviewer", String(320)),
+    Column("due", String(10)),
+    Column("note", Text, nullable=False, default=""),
+    Column("what", JSON, nullable=False),  # the item as it was listed, for when it no longer is
+    Column("author", String(320), nullable=False),
+    Column("created_at", Moment(), nullable=False),
+    UniqueConstraint("dependency", "sequence"),
+    CheckConstraint(_in("action", LAPSED_ACTIONS), name="lapsed_followup_action"),
+    CheckConstraint(
+        "(action = 'assigned') = (reviewer IS NOT NULL AND due IS NOT NULL)", name="lapsed_followup_assigned"
+    ),
+    CheckConstraint("action = 'assigned' OR note <> ''", name="lapsed_followup_says_what"),
+)
 # One appearance of a record in a series. A tied appearance takes its printed facts from the record's
 # own Details publication (or gazette profile) and copies none, so the two cannot disagree; an extra one,
 # a republication, carries its own. origin_work never changes: after a merge the appearance is shown on
