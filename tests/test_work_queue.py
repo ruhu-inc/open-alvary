@@ -32,7 +32,9 @@ def test_pages_with_high_flags_come_first_and_each_task_says_how_long_it_has_wai
     [left] = tasks(reviewer)["tasks"]
     assert (left["kind"], left["priority"], left["pages"]) == ("flags", "high", [1])
     save(reviewer, page=1, expected=1, resolutions={flag_id(): {"decision": "use_check", "reader": "mineru"}})
-    assert tasks(reviewer) == {"total": 0, "offset": 0, "limit": 100, "counts": dict.fromkeys(
+    said = tasks(reviewer)
+    assert said["inventory"].pop("checked_at")
+    assert said == {"total": 0, "offset": 0, "limit": 100, "counts": dict.fromkeys(
         queue.KINDS, 0), "tasks": [],
         "inventory": {"generation": 1, "state": "current", "duplicates": []}}  # fmt: skip
 

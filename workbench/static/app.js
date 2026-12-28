@@ -2948,11 +2948,12 @@ async function queueView() {
     // The collections' list of documents could not be checked at this start (workbench.inventory): what
     // is shown is the last checked list, never an empty queue taken for no work.
     const updating = data.inventory && data.inventory.state === "updating";
+    const checked = data.inventory ? stamp(data.inventory.checked_at) : "";
     notice.replaceChildren(...(updating
       ? [el("p", { role: "status", class: "pill warn", text: data.total
-        ? "The list of documents is updating: this is the last checked list."
+        ? `The list of documents is updating: this is the last checked list${checked ? `, in use since ${checked}` : ""}.`
         : "The list of documents is updating. Work will appear here once it is checked." })]
-      : []));
+      : checked ? [el("p", { class: "muted", text: `List of documents checked ${checked}.` })] : []));
     for (const option of kind.options) option.textContent = `${TASK_KINDS.find(([v]) => v === option.value)[1]}${option.value ? ` (${c[option.value] || 0})` : ""}`;
     rows.replaceChildren(...(data.tasks.length ? data.tasks.map((t) => {
       const claimPill = t.claim && claimsOn()

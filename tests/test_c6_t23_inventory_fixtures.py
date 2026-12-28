@@ -10,13 +10,14 @@ reading and a duplicated ID neither delete documents nor pass as current. Then A
 import builtins
 import json
 import pathlib
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 from workbench import content, queue
 from workbench.app import create_app
-from workbench.store import Store, connect
+from workbench.store import Store, connect, inventory_head
 
 REVIEWER = "reviewer@example.org"
 READING = {
@@ -188,9 +189,9 @@ def test_a_restart_with_nothing_changed_writes_no_generation(tmp_path, monkeypat
     instance(tmp_path, store)
     assert generations(store) == [(1, "verified")]
     for _ in range(3):
-        assert instance(tmp_path, store).get("/api/queue").json()["inventory"] == {
-            "generation": 1, "state": "current", "duplicates": []
-        }  # fmt: skip
+        said = instance(tmp_path, store).get("/api/queue").json()["inventory"]
+        assert said.pop("checked_at")
+        assert said == {"generation": 1, "state": "current", "duplicates": []}
     assert generations(store) == [(1, "verified")]
 
 
@@ -202,11 +203,9 @@ def test_a_refused_manifest_put_right_is_current_at_the_next_start(tmp_path, mon
     collection(place, entries, "rw-test")
     client = instance(tmp_path, store)
     assert everything(client) == before
-    assert client.get("/api/queue").json()["inventory"] == {
-        "generation": 1,
-        "state": "current",
-        "duplicates": [],
-    }
+    said = client.get("/api/queue").json()["inventory"]
+    assert said.pop("checked_at")
+    assert said == {"generation": 1, "state": "current", "duplicates": []}
 
 
 def test_a_few_documents_leaving_is_a_new_generation_with_their_tombstones(tmp_path, monkeypatch):
@@ -269,6 +268,8 @@ def test_a_changed_work_mapping_is_a_new_generation(tmp_path, monkeypatch):
     moved = [dict(e, work="rw-work-999") if e["id"] == entries[-1]["id"] else e for e in entries]
     collection(place, moved, "rw-test")
     body = instance(tmp_path, store).get("/api/queue").json()
+    checked = datetime.fromisoformat(body["inventory"].pop("checked_at"))
+    assert timedelta(0) <= datetime.now(UTC) - checked < timedelta(minutes=5)  # found right at this start
     assert body["inventory"] == {"generation": 2, "state": "current", "duplicates": []}
 
 
@@ -276,7 +277,12 @@ def test_a_first_start_on_a_corrupt_manifest_says_it_is_updating(tmp_path, monke
     store, place, _entries = world(tmp_path, monkeypatch)
     (place / "manifest.json").write_text("{not json")
     body = instance(tmp_path, store).get("/api/queue").json()
-    assert body["inventory"] == {"generation": None, "state": "updating", "duplicates": []}
+    assert body["inventory"] == {
+        "generation": None,
+        "state": "updating",
+        "duplicates": [],
+        "checked_at": None,
+    }
     assert body["total"] == 0  # nothing verified to serve yet, and it says so
 
 
@@ -520,7 +526,11 @@ def test_a_refused_start_reports_the_duplicates_it_serves(tmp_path, monkeypatch)
     ]
     collection(other, [entries[-1], entries[-2]], "rw-second")
     (place / "manifest.json").write_text("{not json")
+    with store.engine.connect() as conn:
+        exposed = conn.scalar(select(inventory_head.c.exposed_at))
     body = instance(tmp_path, store).get("/api/queue").json()["inventory"]
+    # Not checked now: when the list still served was made the one in use.
+    assert datetime.fromisoformat(body.pop("checked_at")) == exposed
     assert body == {"generation": 1, "state": "updating", "duplicates": [entries[-1]["id"]]}
 
 

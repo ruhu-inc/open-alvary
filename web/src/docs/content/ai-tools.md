@@ -23,7 +23,7 @@ You need an Open Alvary account with active access (the free Starter plan is eno
 
 ![Connect an app, Claude tab: the steps and the MCP address with a Copy button](/guide/connect-claude.webp)
 
-For agent workflows in Claude Code, Codex and Antigravity, the public plugin and skills repository at [github.com/ruhu-inc/open-alvary-skills](https://github.com/ruhu-inc/open-alvary-skills) bundles the MCP configuration and guided legal-research skills.
+For agent workflows, the public plugin and skills repository at [github.com/ruhu-inc/open-alvary-skills](https://github.com/ruhu-inc/open-alvary-skills) bundles the MCP configuration and guided legal-research skills.
 
 ## Approve the tool
 

@@ -362,6 +362,7 @@ def test_a_run_reads_each_state_once_plainly_and_the_texts_command_holds_no_more
     collection.add("rw-other-en", "rw-other", words="Another law.", raw="5" * 64)
     collection.run(store)
     collection.asked.clear()
+    monkeypatch.setattr(publish, "CONTROL_WORKS", 0)  # the control reads its own few works once more (C4)
     collection.run(store)
     plain = [doc for doc, with_text in collection.asked if not with_text]
     assert sorted(plain) == sorted(collection.docs)  # once each, not twice

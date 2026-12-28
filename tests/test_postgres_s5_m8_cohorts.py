@@ -8,6 +8,8 @@ language is reversed is denied in that language and in its neighbour that stays,
 stays open.
 """
 
+import json
+
 import pytest
 from pydantic import ValidationError
 from test_dated_reading import URL, A
@@ -294,3 +296,30 @@ def test_a_comparison_refuses_revived_access_and_changed_identifiers():
     # A refusal is its status: another body is the same refusal, another status is not.
     assert compare_destinations(same, {"a": ok, "b": gone | {"body": "9"}})["same"] == 2
     assert why({"a": ok, "b": gone | {"status": 404}}) == ["lost"]
+
+
+def test_an_operator_records_switches_and_reverses_one_cohort_from_the_command_line(
+    store, world, tmp_path, monkeypatch, capsys
+):
+    _, pin = world
+    monkeypatch.setattr("api.store.engine_for", lambda *a, **k: store.engine)
+    file = tmp_path / "cohort.json"
+    file.write_text(json.dumps({"cohorts": [cohort(EN, pin["en"])]}))
+
+    def run(*argv):
+        code = cohorts.main(list(argv))
+        said = capsys.readouterr()
+        return code, json.loads(said.out) if code == 0 else said.err
+
+    assert run("show", EN) == (1, f"Refused: {EN} is not recorded\n")
+    assert run("stage", str(file)) == (0, {"added": 1, "unchanged": 0})
+    code, shown = run("show", EN)
+    assert code == 0 and shown["pointer"] is None and not is_open(store, pin["en"])
+    act = (EN, "--release", "r1", "--by", "Release Lead", "--generation")
+    code, moved = run("switch", *act, "0", "--revision", "1")
+    assert code == 0 and moved["generation"] == 1 and is_open(store, pin["en"])
+    code, why = run("reverse", *act, "0")  # a pointer the operator did not look at
+    assert code == 1 and "at generation 1, not 0" in why and is_open(store, pin["en"])
+    code, _ = run("reverse", *act, "1")
+    assert code == 0 and not is_open(store, pin["en"])
+    assert [e["action"] for e in run("show", EN)[1]["log"]] == ["switch", "reverse"]

@@ -12,6 +12,7 @@ from test_publish import decisions as decisions  # noqa: F401
 
 from api import store as store_module
 from api.store import Store
+from operations import publish
 
 WORKS = 12
 
@@ -70,9 +71,10 @@ def test_a_routine_run_materialises_no_unrelated_work(both_decisions, store, tmp
     collection.run(store)
     collection.approve("rw-doc-3", "The Fund shall lend money.")
     seen = materialised(monkeypatch)
-    collection.run(store)
+    summary = collection.run(store)
     unrelated = {work for work in seen if work.startswith("rw-law-") and work != "rw-law-3"}
-    assert unrelated == set()
+    # Only the few picked at random as a control (C4), however large the catalogue.
+    assert unrelated == set(summary["control"]["works"]) and len(unrelated) == publish.CONTROL_WORKS
     assert "rw-law-3" in seen  # the changed work was read: the run was not empty
 
 

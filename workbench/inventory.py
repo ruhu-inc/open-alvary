@@ -49,10 +49,15 @@ class Status:
     state: str  # current | updating
     duplicates: list[str] = field(default_factory=list)
     reasons: list[str] = field(default_factory=list)
+    # When the list served was last found right (C1): at this start when current, and when it was made the
+    # list in use while a newer one could not be checked.
+    checked_at: datetime | None = None
 
     def shown(self) -> dict:
         """As the queue says it: never the reasons, which name files and errors (they are logged)."""
-        return {"generation": self.generation, "state": self.state, "duplicates": self.duplicates}
+        checked = self.checked_at.isoformat() if self.checked_at else None
+        return {"generation": self.generation, "state": self.state, "duplicates": self.duplicates,
+                "checked_at": checked}  # fmt: skip
 
 
 def _sha(data) -> str:
@@ -78,12 +83,14 @@ class Head:
     rows: dict[str, dict] = field(default_factory=dict)
     sources: dict[str, dict] = field(default_factory=dict)
     duplicates: list[str] = field(default_factory=list)
+    exposed_at: datetime | None = None
 
 
 def _head(conn) -> Head:
-    generation = conn.scalar(select(inventory_head.c.generation))
-    if generation is None:
+    held = conn.execute(select(inventory_head.c.generation, inventory_head.c.exposed_at)).first()
+    if held is None:
         return Head()
+    generation = held.generation
     row = conn.execute(
         select(
             inventory_generation.c.digest, inventory_generation.c.sources, inventory_generation.c.duplicates
@@ -95,7 +102,7 @@ def _head(conn) -> Head:
         )
     ).all()
     return Head(generation, row.digest, {r.document_id: dict(r._mapping) for r in rows}, row.sources or {},
-                list(row.duplicates or []))  # fmt: skip
+                list(row.duplicates or []), held.exposed_at)  # fmt: skip
 
 
 def served(store: Store) -> Head:
@@ -242,7 +249,7 @@ def refresh(store: Store, library, *, allow_removals: int = 0) -> Status:
             return _updating(store, [why])
         exposed = _expose(store, generation, head, entries)
         if exposed:
-            return Status(generation, "current", duplicates)
+            return Status(generation, "current", duplicates, checked_at=datetime.now(UTC))
         if exposed is False:
             return _updating(store, [f"generation {generation} was not written whole"])
     except IntegrityError:  # two first heads at once: the other one won
@@ -296,13 +303,13 @@ def _updating(store: Store, reasons: list[str]) -> Status:
     for reason in reasons:
         log.warning("inventory: %s", reason)
     head = served(store)
-    return Status(head.generation, "updating", head.duplicates, reasons)
+    return Status(head.generation, "updating", head.duplicates, reasons, head.exposed_at)
 
 
 def _settled(store: Store, head: Head, digest: str, duplicates: list[str]) -> Status:
     """Nothing changed: current if the head is still the one read, else as another copy left it."""
     if served(store).generation == head.generation:
-        return Status(head.generation, "current", duplicates)
+        return Status(head.generation, "current", duplicates, checked_at=datetime.now(UTC))
     return _overtaken(store, digest)
 
 
@@ -312,10 +319,10 @@ def _overtaken(store: Store, digest: str) -> Status:
     the next start or rebuild reads the manifests again."""
     head = served(store)
     if head.generation is not None and head.digest == digest:
-        return Status(head.generation, "current", head.duplicates)
+        return Status(head.generation, "current", head.duplicates, checked_at=datetime.now(UTC))
     why = "another instance exposed a different generation meanwhile"
     log.warning("inventory: %s", why)
-    return Status(head.generation, "updating", head.duplicates, [why])
+    return Status(head.generation, "updating", head.duplicates, [why], head.exposed_at)
 
 
 class Served:

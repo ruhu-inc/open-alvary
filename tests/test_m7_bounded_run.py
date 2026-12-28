@@ -186,3 +186,40 @@ def test_a_routine_runs_save_is_bounded_to_the_works_its_plan_named():
 
     publish._Scoped(Real(), ["rw-law-2", "rw-law-1"]).save("corpus", lift_privacy_block=False)
     assert seen["bounded"] is True and set(seen["works"]) == {"rw-law-1", "rw-law-2"}
+
+
+def test_a_routine_run_reads_a_few_unplanned_works_and_expects_no_change(both_decisions, store, tmp_path):  # noqa: F811
+    collection = catalogue(tmp_path)
+    assert "control" not in collection.run(store)  # it read everything
+    summary = collection.run(store)
+    assert summary["scope"] == {"bounded": True, "works": 0}
+    assert len(summary["control"]["works"]) == publish.CONTROL_WORKS and summary["control"]["changed"] == []
+    collection.approve("rw-doc-2", "The Fund shall lend money.")
+    summary = collection.run(store)
+    assert "rw-law-2" not in summary["control"]["works"] and summary["scope"]["works"] == 1
+    assert summary["control"]["changed"] == []
+
+
+def test_a_work_the_plan_missed_is_found_by_the_control_and_everything_is_read_next(
+    both_decisions, store, tmp_path, monkeypatch
+):  # noqa: F811
+    from operations import affected
+
+    collection = catalogue(tmp_path)
+    collection.run(store)
+    real = affected.plan
+
+    def forgetful(*args, **kwargs):
+        found = real(*args, **kwargs)
+        found.works.discard("rw-law-2")
+        return found
+
+    monkeypatch.setattr(affected, "plan", forgetful)
+    monkeypatch.setattr(publish, "CONTROL_WORKS", 6)
+    collection.approve("rw-doc-2", "The Fund shall lend money.")
+    summary = collection.run(store)
+    assert summary["scope"] == {"bounded": True, "works": 0}
+    assert summary["control"]["changed"] == ["rw-law-2"]  # and this run put it right
+    after = collection.run(store)
+    assert after["scope"]["bounded"] is False and "its control found a work" in after["scope"]["why"]
+    assert collection.run(store)["scope"]["bounded"] is True

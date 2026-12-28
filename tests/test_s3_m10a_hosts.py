@@ -15,11 +15,12 @@ from pathlib import Path
 import pytest
 
 from api.credentials import SCOPE
-from api.mcp import SUPPORTED_PROTOCOL_VERSIONS
+from api.mcp import SUPPORTED_PROTOCOL_VERSIONS, TOOLS
 
 ROOT = Path(__file__).resolve().parents[1]
 REGISTRY = ROOT / "web" / "src" / "ai-hosts.ts"
 VERIFIED = ("claude", "code", "codex", "antigravity")
+OFFERED = [f"{t['name']}({', '.join(t['inputSchema'].get('required', []))})" for t in TOOLS]
 HARNESS = """
 import { AI_HOSTS, CURRENT_CONTRACT, claimProblem, verifiedHosts, hostListText, lapsesOn } from %s;
 const cases = JSON.parse(process.argv[2]);
@@ -92,9 +93,10 @@ def test_each_verified_host_has_its_own_whole_record(registry):
     for name in VERIFIED:
         proof = hosts[name]["verification"]
         assert set(proof) == {
-            "verifiedAt", "expiresAt", "testedBuild", "owner", "authMode", "clientSurface", "scope", "evidence",
+            "verifiedAt", "expiresAt", "testedBuild", "versions", "owner", "backup", "authMode", "clientSurface",
+            "scope", "evidence",
         }, name  # fmt: skip
-        assert set(proof["testedBuild"]) == {"host", "protocols", "server"} and all(
+        assert set(proof["testedBuild"]) == {"host", "protocols", "server", "tools"} and all(
             proof["testedBuild"].values()
         )
         verified, expires = _instant(proof["verifiedAt"]), _instant(proof["expiresAt"])
@@ -119,6 +121,7 @@ def test_the_registry_describes_the_server_as_it_is(registry):
     # every host not checked again against it stops being listed.
     assert registry["contract"]["protocols"] == ", ".join(SUPPORTED_PROTOCOL_VERSIONS)
     assert registry["contract"]["scope"] == SCOPE == "corpus:read"
+    assert registry["contract"]["tools"] == OFFERED
 
 
 # --- the rule, at chosen instants --------------------------------------------------------------------
@@ -184,6 +187,10 @@ def test_the_pages_read_the_list_when_they_are_shown_not_when_the_site_is_built(
     [
         ({"verification": None}, "no_record"),
         ({"verification": {"owner": ""}}, "incomplete_record"),
+        ({"verification": {"backup": ""}}, "incomplete_record"),
+        ({"verification": {"versions": ""}}, "incomplete_record"),
+        ({"verification": {"testedBuild": {"tools": []}}}, "incomplete_record"),
+        ({"verification": {"testedBuild": {"tools": ["get_source(source_id, day)"]}}}, "tools_changed"),
         ({"verification": {"evidence": "  "}}, "incomplete_record"),
         ({"verification": {"testedBuild": {"host": ""}}}, "incomplete_record"),
         ({"verification": {"testedBuild": {"server": ""}}}, "incomplete_record"),
@@ -220,8 +227,15 @@ def test_a_change_of_protocol_or_permission_on_the_server_ends_every_label_until
     host, tmp_path
 ):
     now = "2026-12-24T12:00:00Z"
-    newer = {"protocols": "2027-03-01, 2026-07-28", "scope": "corpus:read"}
-    wider = {"protocols": ", ".join(SUPPORTED_PROTOCOL_VERSIONS), "scope": "corpus:read corpus:export"}
+    newer = {"protocols": "2027-03-01, 2026-07-28", "scope": "corpus:read", "tools": OFFERED}
+    wider = {
+        "protocols": ", ".join(SUPPORTED_PROTOCOL_VERSIONS),
+        "scope": "corpus:read corpus:export",
+        "tools": OFFERED,
+    }
+    today = {"protocols": ", ".join(SUPPORTED_PROTOCOL_VERSIONS), "scope": "corpus:read"}
+    fewer = today | {"tools": OFFERED[1:]}
+    more = today | {"tools": [*OFFERED, "get_more()"]}
     again = {
         "verification": {
             "verifiedAt": "2026-12-24T09:00:00Z",
@@ -242,10 +256,12 @@ def test_a_change_of_protocol_or_permission_on_the_server_ends_every_label_until
                 "over": again,
             },  # past the old date
             {"id": host, "now": "2027-03-24T09:00:00Z", "contract": newer, "over": again},  # and its own end
+            {"id": host, "now": now, "contract": fewer},  # a tool it used is gone
+            {"id": host, "now": now, "contract": more},  # one was added: nothing it used changed
         ],
         tmp_path,
     )["out"]
-    assert out == ["build_changed", "permission_changed", None, None, "expired"]
+    assert out == ["build_changed", "permission_changed", None, None, "expired", "tools_changed", None]
 
 
 def test_hosts_that_were_never_checked_stay_unlisted_whatever_the_date(tmp_path):

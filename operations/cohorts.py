@@ -17,8 +17,10 @@ as approved; a reversal never is, since it only takes away.
 No public surface reads a cohort yet.
 """
 
+import argparse
 import hashlib
 import json
+import sys
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -384,3 +386,50 @@ def compare_destinations(before: dict[str, dict], after: dict[str, dict], *, exp
             blocking.append({"probe": name, "why": "lost" if new["status"] >= REFUSED else "changed"})
     blocking += [{"probe": name, "why": "not compared"} for name in sorted(set(after) - set(before))]
     return {"passes": not blocking, "blocking": blocking, "changed": changed, "same": same}
+
+
+def main(argv=None) -> int:
+    """``python -m operations.cohorts``: record a cohort's definition, look at it, switch it and take the
+    switch back. Each switch and reversal names the generation ``show`` gave, so nothing moves unseen."""
+    parser = argparse.ArgumentParser(description=main.__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    staging = commands.add_parser("stage", help="record the definitions in a file; puts nothing in use")
+    staging.add_argument("file")
+    commands.add_parser("show", help="one cohort's revisions, pointer and log").add_argument("cohort")
+    for name, about in (("switch", "put one revision in use"), ("reverse", "take back the last switch")):
+        move = commands.add_parser(name, help=about)
+        move.add_argument("cohort")
+        if name == "switch":
+            move.add_argument("--revision", type=int, required=True)
+        move.add_argument(
+            "--release", required=True, help="the release this belongs to; done once per release"
+        )
+        move.add_argument("--generation", type=int, required=True, help="the pointer's generation, from show")
+        move.add_argument("--by", required=True, help="who acts")
+    args = parser.parse_args(argv)
+    from api.store import engine_for
+
+    try:
+        engine = engine_for()
+        if args.command == "stage":
+            with open(args.file, encoding="utf-8") as handle:
+                report = stage(engine, CohortFile.model_validate_json(handle.read()))
+        elif args.command == "show":
+            report = evidence(engine, args.cohort)
+            if not report["revisions"]:
+                raise Refused(f"{args.cohort} is not recorded")
+        elif args.command == "switch":
+            report = switch(engine, args.cohort, revision=args.revision, release=args.release,
+                            expected_generation=args.generation, by=args.by)  # fmt: skip
+        else:
+            report = reverse(engine, args.cohort, release=args.release, expected_generation=args.generation,
+                             by=args.by)  # fmt: skip
+    except Refused as error:
+        print(f"Refused: {error}", file=sys.stderr)
+        return 1
+    print(json.dumps(report, indent=2, ensure_ascii=False, default=str))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

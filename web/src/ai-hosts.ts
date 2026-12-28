@@ -15,7 +15,28 @@ export type AiHostInstallStep = {
 export const CURRENT_CONTRACT = {
   protocols: "2026-07-28, 2025-06-18",
   scope: "corpus:read",
+  // Every tool offered, with what a call must give. A host tried with a tool that is gone, or that now
+  // asks for more, has to be tried again; a tool added since takes nothing away from it.
+  tools: [
+    "check_claim()",
+    "check_currentness(items)",
+    "get_anchor(anchor_id)",
+    "get_change(event_id)",
+    "get_coverage()",
+    "get_legal_changes(source_id)",
+    "get_relationships(source_id)",
+    "get_source(source_id)",
+    "list_changes()",
+    "list_expressions(source_id)",
+    "resolve_citation(citation)",
+    "retrieve_evidence(query)",
+    "search_catalogue(query)",
+    "search_text(query)",
+  ],
 } as const;
+
+// The tools offered when the four carried-over hosts were listed (commits cf8ce2c0 and 9eff1e16).
+const TOOLS_WHEN_LISTED = CURRENT_CONTRACT.tools.filter((tool) => !tool.startsWith("get_legal_changes("));
 
 // The proof behind one "verified" label (HOST-T3, expiry contract). Times are UTC, written with a Z.
 export type HostVerification = {
@@ -25,8 +46,11 @@ export type HostVerification = {
     host: string; // the host's own version, or "not recorded"
     protocols: string; // CURRENT_CONTRACT.protocols at the time
     server: string; // the Open Alvary commit the host was tried against
+    tools: readonly string[]; // as CURRENT_CONTRACT.tools: the tools the host could call then
   };
+  versions: string; // the host versions the claim is made for, or "not recorded"
   owner: string; // who keeps this claim true
+  backup: string; // who does when the owner cannot, or "not named"
   authMode: AiHost["authMethod"];
   clientSurface: "web" | "desktop" | "cli" | "ide";
   scope: string;
@@ -82,8 +106,10 @@ export const AI_HOSTS: readonly AiHost[] = [
     verification: {
       verifiedAt: "2026-11-26T18:06:34Z",
       expiresAt: CARRIED_OVER_UNTIL,
-      testedBuild: { host: "not recorded", protocols: CURRENT_CONTRACT.protocols, server: "cf8ce2c0" },
+      testedBuild: { host: "not recorded", protocols: CURRENT_CONTRACT.protocols, server: "cf8ce2c0", tools: TOOLS_WHEN_LISTED },
+      versions: "not recorded",
       owner: "Ruhu, Inc.",
+      backup: "not named",
       authMode: "oauth_cimd",
       clientSurface: "web",
       scope: CURRENT_CONTRACT.scope,
@@ -109,8 +135,10 @@ export const AI_HOSTS: readonly AiHost[] = [
     verification: {
       verifiedAt: "2026-11-26T18:06:34Z",
       expiresAt: CARRIED_OVER_UNTIL,
-      testedBuild: { host: "not recorded", protocols: CURRENT_CONTRACT.protocols, server: "cf8ce2c0" },
+      testedBuild: { host: "not recorded", protocols: CURRENT_CONTRACT.protocols, server: "cf8ce2c0", tools: TOOLS_WHEN_LISTED },
+      versions: "not recorded",
       owner: "Ruhu, Inc.",
+      backup: "not named",
       authMode: "oauth_cimd",
       clientSurface: "cli",
       scope: CURRENT_CONTRACT.scope,
@@ -139,8 +167,10 @@ export const AI_HOSTS: readonly AiHost[] = [
     verification: {
       verifiedAt: "2026-11-26T18:06:34Z",
       expiresAt: CARRIED_OVER_UNTIL,
-      testedBuild: { host: "not recorded", protocols: CURRENT_CONTRACT.protocols, server: "cf8ce2c0" },
+      testedBuild: { host: "not recorded", protocols: CURRENT_CONTRACT.protocols, server: "cf8ce2c0", tools: TOOLS_WHEN_LISTED },
+      versions: "not recorded",
       owner: "Ruhu, Inc.",
+      backup: "not named",
       authMode: "oauth_cimd",
       clientSurface: "cli",
       scope: CURRENT_CONTRACT.scope,
@@ -171,8 +201,10 @@ export const AI_HOSTS: readonly AiHost[] = [
     verification: {
       verifiedAt: "2026-11-28T00:41:03Z",
       expiresAt: CARRIED_OVER_UNTIL,
-      testedBuild: { host: "not recorded", protocols: CURRENT_CONTRACT.protocols, server: "9eff1e16" },
+      testedBuild: { host: "not recorded", protocols: CURRENT_CONTRACT.protocols, server: "9eff1e16", tools: TOOLS_WHEN_LISTED },
+      versions: "not recorded",
       owner: "Ruhu, Inc.",
+      backup: "not named",
       authMode: "oauth_cimd",
       clientSurface: "ide",
       scope: CURRENT_CONTRACT.scope,
@@ -278,14 +310,14 @@ const realInstant = (value: string) => {
 export function claimProblem(
   host: AiHost,
   now: Date = new Date(),
-  contract: { protocols: string; scope: string } = CURRENT_CONTRACT,
+  contract: { protocols: string; scope: string; tools: readonly string[] } = CURRENT_CONTRACT,
 ): string | null {
   if (host.status !== "verified") return "not_claimed";
   const proof = host.verification;
   if (!proof) return "no_record";
   const build = proof.testedBuild;
-  const texts = [proof.owner, proof.evidence, proof.scope, proof.clientSurface, proof.authMode];
-  if (!build || [build.host, build.protocols, build.server, ...texts].some((value) => !value || !value.trim()))
+  const texts = [proof.owner, proof.backup, proof.versions, proof.evidence, proof.scope, proof.clientSurface, proof.authMode];
+  if (!build?.tools?.length || [build.host, build.protocols, build.server, ...texts].some((value) => !value || !value.trim()))
     return "incomplete_record";
   if (!realInstant(proof.verifiedAt) || !realInstant(proof.expiresAt)) return "invalid_date";
   const verified = Date.parse(proof.verifiedAt);
@@ -298,6 +330,7 @@ export function claimProblem(
   if (proof.authMode !== host.authMethod) return "sign_in_changed";
   if (proof.scope !== contract.scope) return "permission_changed";
   if (build.protocols !== contract.protocols) return "build_changed";
+  if (build.tools.some((tool) => !contract.tools.includes(tool))) return "tools_changed";
   return null;
 }
 

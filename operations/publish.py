@@ -61,6 +61,7 @@ import hashlib
 import json
 import logging
 import os
+import random
 import re
 import time
 import unicodedata
@@ -3478,6 +3479,10 @@ RULE_PACKAGES = (
 # A bounded run is a full one again when none has reconciled the whole catalogue for this long: whatever
 # changed outside the log and the inventory's view (a direct edit of a catalogue row) is put right weekly.
 FULL_EVERY = timedelta(days=7)
+# A bounded run also reads a few works its plan leaves out, picked at random (C4): publishing them again
+# must change nothing. One that changes was missed by the plan, so the next run reconciles everything.
+CONTROL_WORKS = 3
+CONTROL_LINKED = 25  # a pick brings in the works linked to it; one linked to more is not picked
 
 
 def rule_files() -> list[str]:
@@ -3547,6 +3552,33 @@ def _carry_too_large(
         country["texts_too_large"] = _reasons({**carried, **(country.get("texts_too_large") or {})}, most=cap)
 
 
+def _controls(candidates, linked) -> frozenset[str]:
+    """CONTROL_WORKS works at random among ``candidates``, each with the works linked to it: read together,
+    as the plan reads linked works, so that a link never looks cut."""
+    picked: set[str] = set()
+    ids = sorted(candidates)
+    for work in random.sample(ids, min(len(ids), 4 * CONTROL_WORKS)):
+        together = {work} | linked({work})
+        if len(together) <= CONTROL_LINKED and together <= candidates:
+            picked |= together
+            if len(picked) >= CONTROL_WORKS:
+                break
+    return frozenset(picked)
+
+
+def _as_catalogued(corpus, works) -> dict[str, list]:
+    """Each work's record, rights, texts, parts, citations and amendments as the catalogue holds them, to
+    compare before and after one run."""
+    found: dict[str, list] = {work: [] for work in works}
+    owners = {"sources": ("id",), "amendments": ("source_id", "target_source_id")}
+    for kind in ("sources", "rights", "versions", "structure", "citations", "amendments"):
+        for row in getattr(corpus, kind):
+            for name in owners.get(kind, ("source_id",)):
+                if (work := getattr(row, name)) in found:
+                    found[work].append((kind, row.id, row.model_dump_json()))
+    return {work: sorted(rows) for work, rows in found.items()}
+
+
 def _bounded_scope(readings, previous, store, last, inventory, told, inputs=None):
     """The works a routine run reads and writes, and each country's reading as account_for's log part
     leaves it (for the country-wide checks), or None and why the whole catalogue must be reconciled.
@@ -3562,6 +3594,8 @@ def _bounded_scope(readings, previous, store, last, inventory, told, inputs=None
     if full_at is None:
         return None, f"no full reconciliation in the last {FULL_EVERY.days} days"
     if inputs is None or last_inputs != inputs:
+        if last_inputs is None:
+            return None, "the last run's inputs are unknown, or its control found a work its plan missed"
         return None, "the decisions or the rules changed since the last run"
     if unreconciled(previous):
         return None, "documents published before evidence was kept"
@@ -3583,6 +3617,7 @@ def _bounded_scope(readings, previous, store, last, inventory, told, inputs=None
                 inbound.setdefault(newer, set()).add(item.work)
                 inbound.setdefault(older, set()).add(item.work)
     works = set()
+    links = []
     for probe in probes:
         country = probe.jurisdiction
         also = []
@@ -3668,7 +3703,12 @@ def _bounded_scope(readings, previous, store, last, inventory, told, inputs=None
         if found.full:
             return None, found.reasons.get("*", "the plan is unsure")
         works |= found.works
-    return (frozenset(works), probes), None
+        links.append(linked)
+    control = _controls(
+        {w for w in inventory.records if inventory.places.get(w) in {p.jurisdiction for p in probes}} - works,
+        lambda one: set().union(*(find(one) for find in links)),
+    )
+    return (frozenset(works), probes, control), None
 
 
 def _plain(value):
@@ -3807,10 +3847,13 @@ def _run_once(
                 for reading in readings
             }
         else:
-            works, checked = scope
-            summary["scope"] = {"bounded": True, "works": len(works)}
+            planned_works, checked, control = scope
+            works = planned_works | control
+            scope = (works, checked)
+            summary["scope"] = {"bounded": True, "works": len(planned_works)}
             run_store = _Scoped(target_store, works)
             corpus = run_store.load()
+            before_control = _as_catalogued(corpus, control)
             narrowed = {d: row for d, row in previous.items() if row.get("work") in works}
             readings, planned = [], {}
             for probe in checked:
@@ -4084,6 +4127,20 @@ def _run_once(
                 review_store, run_store, [*readings, *checked] if scope else readings, dry_run=dry_run,
                 statuses={**previous, **_by_document(rows)}, versions=versions,
             )  # fmt: skip
+        if scope is not None:
+            now_held = _as_catalogued(run_store.load(), control)
+            standing = {
+                row["work"]
+                for row in rows
+                if row["work"] in control
+                and any(
+                    row[k] != (previous.get(row["document_id"]) or {}).get(k) for k in ("details", "text")
+                )
+            }
+            missed = sorted({w for w in control if now_held[w] != before_control[w]} | standing)
+            summary["control"] = {"works": sorted(control), "changed": missed}
+            if missed:  # with no inputs recorded, the next run is a full one
+                summary["inputs"] = None
         if not dry_run:
             log.record(number, rows, previous)
             log.appearances(number, series_step.outcomes)
