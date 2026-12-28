@@ -923,11 +923,9 @@ def test_authority_changes_before_caller_commit_roll_back_entire_approval(ready,
         result = SyntheticApproval(conn, f.ns).apply(cmd)
         assert result.status == "applied", result
         if change == "expiry":
-            remaining = (
-                deadline - __import__("datetime").datetime.now(__import__("datetime").UTC)
-            ).total_seconds()
-            if remaining > 0:
-                sleep(remaining + 0.05)
+            # The commit is judged by the database's clock, so that is the clock waited for.
+            while (now := conn.scalar(text("SELECT clock_timestamp()"))) <= deadline:
+                sleep((deadline - now).total_seconds() + 0.01)
         else:
             edit = snapshot_command(
                 f, run, revision=1, parent_hash=canonical.snapshot_hash, snapshot_id=snap.snapshot_id

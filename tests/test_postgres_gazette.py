@@ -776,7 +776,7 @@ def test_correspondence_payloads_are_charged_to_issue_allocation_without_item_by
 
 
 def test_commit_time_item_expiry_rolls_back_mapping_receipt_and_audit(gazette):
-    from datetime import UTC, datetime, timedelta
+    from datetime import timedelta
     from time import sleep
 
     from sqlalchemy.exc import DBAPIError
@@ -809,9 +809,9 @@ def test_commit_time_item_expiry_rolls_back_mapping_receipt_and_audit(gazette):
     with g.maintainer.engine.connect() as conn:
         tx = conn.begin()
         assert SyntheticGazette(conn, f.ns).apply(cmd).status == "applied"
-        remaining = (deadline - datetime.now(UTC)).total_seconds()
-        if remaining > 0:
-            sleep(remaining + 0.05)
+        # The commit is judged by the database's clock, so that is the clock waited for.
+        while (now := conn.scalar(text("SELECT clock_timestamp()"))) <= deadline:
+            sleep((deadline - now).total_seconds() + 0.01)
         with pytest.raises(DBAPIError) as failure:
             tx.commit()
         assert failure.value.orig.sqlstate == "42501"
