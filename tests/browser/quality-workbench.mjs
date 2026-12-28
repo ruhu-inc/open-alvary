@@ -39,9 +39,6 @@ try{
   const openScreen=()=>activate(page.getByRole("link",{name:"Open the structure review screen"}));
   await openScreen();
   const issue=page.locator(".sr-issue-title");
-  await expect(issue).toContainText("inside quotation marks");
-  await click("Next issue");
-  await click("Next issue");
   await expect(issue).toContainText("The printed number “3.” on page 2");
   await click("Start section here");
   await expect(page.locator(".sr-outcome")).toContainText("Section 3 added");
@@ -126,8 +123,6 @@ try{
   // Signing out leaves no correction behind in the tab.
   // The margin note moved the text, so the saved correction no longer fits: said, with the way out.
   await expect(page.locator(".sr-outcome")).toContainText("The saved correction no longer fits the text.");
-  await click("Next issue");
-  await click("Next issue");
   await click("Start section here");
   await expect(page.locator(".sr-outcome")).toContainText("The saved correction no longer fits the text.");
   await click("Start again from the machine's structure");

@@ -20,7 +20,9 @@ function structureNodeName(node) {
   if (!node) return "nothing";
   if (node.kind === "document") return "The whole text";
   const kind = node.kind === "contents_entry" ? "Contents entry" : node.kind[0].toUpperCase() + node.kind.slice(1).replaceAll("_", " ");
-  const label = (node.label || "").trim().replace(/\.$/, "");
+  const label = (node.label || "").trim().replace(/[.:]+$/, "");
+  // The page prints the word itself: "Article 8", "Art. 8", "Ingingo ya 8", "SCHEDULE".
+  if (/^\p{L}{2,}[.\s]/u.test(label) || label.toLowerCase() === node.kind) return [label, node.heading].filter(Boolean).join(" ");
   return [kind, label, node.heading].filter(Boolean).join(" ");
 }
 
@@ -100,7 +102,11 @@ async function structureView(actId, focusIssue = false) {
   // ── What is being proposed ──────────────────────────────────────────────────────────────────────
   const savedOps = JSON.stringify(r.data.operations);
   let operations = r.data.operations, past = [], future = [];
-  let shown = current.nodes, issues = r.data.issues, look = null, lookError = "", generation = 0, lastSave = null;
+  // Several numbers with one cause are one issue until the reviewer asks to see each.
+  const each = new Set();
+  let asked = [];   // the list as the server grouped it
+  const spread = (list) => (asked = list).flatMap((i) => (i.members.some((m) => each.has(m.id)) ? i.members : [i]));
+  let shown = current.nodes, issues = spread(r.data.issues), look = null, lookError = "", generation = 0, lastSave = null;
   let sel = { start: null, end: null, locator: null }, activeLine = 0, page = 0, busy = false;
   const query = parseHash().query;
   let issueId = query.get("issue"), panel = ["original", "words", "tree"].includes(query.get("panel")) ? query.get("panel") : "words";
@@ -451,12 +457,20 @@ async function structureView(actId, focusIssue = false) {
   const issueTitle = el("h3", { class: "sr-issue-title", tabindex: "-1" });
   const issueBody = el("div", { class: "sr-choices" });
   const issueForm = el("div");
-  const level = el("select", { id: "sr-level" }, STRUCTURE_LEVELS.map((k) => el("option", { value: k, text: k })));
-  const issueBar = el("section", { class: "sr-issue card", "aria-label": "Issue" }, issueTitle, issueBody, issueForm);
+  const aside = el("p", { class: "muted small sr-aside" });
+  const issueBar = el("section", { class: "sr-issue card", "aria-label": "Issue" }, issueTitle, issueBody, issueForm, aside);
+  const drawAside = () => {
+    const sorts = Object.entries(r.data.set_aside), total = sorts.reduce((sum, [, n]) => sum + n, 0);
+    aside.hidden = !total;
+    aside.textContent = "Not asked about: " + sorts.map(([sort, n]) => sort + " (" + n + ")").join(", ") + ".";
+  };
   // The issue on screen. One answered by the correction in hand stays on screen, as answered, until the
   // reviewer moves on: the words and the structure still show what they just changed.
-  let issueAt = 0, issueWords = "";
-  const issueNow = () => issues.find((i) => i.id === issueId) || (issueId ? null : issues[0] || null);
+  let issueAt = 0, issueWords = "", issueParts = [];
+  // A question asked before may now be asked with others, or without some of them: it is still open.
+  const partsOf = (issue) => [issue.id, ...issue.members.map((m) => m.id)];
+  const issueNow = () => issues.find((i) => i.id === issueId)
+    || (issueId ? issues.find((i) => partsOf(i).some((part) => issueParts.includes(part))) || null : issues[0] || null);
   const startOp = (byte, kind, exception) => {
     if (kind === "section" && !exception) return { start_section: byte };
     const op = { start_character: words(0, byte).length };
@@ -491,7 +505,7 @@ async function structureView(actId, focusIssue = false) {
       return;
     }
     issueId = issue?.id || null;
-    if (issue) { issueAt = at; issueWords = issue.sentence; }
+    if (issue) { issueAt = at; issueWords = issue.sentence; issueParts = partsOf(issue); }
     issueCount.textContent = issues.length ? "Issue " + (at + 1) + " of " + issues.length : "No open issues";
     if (!issue) {
       issueTitle.textContent = changed() ? "No issue would be left open by this correction." : "No open issues in this text's structure.";
@@ -504,13 +518,28 @@ async function structureView(actId, focusIssue = false) {
     const choices = [];
     for (const choice of issue.choices) {
       if (choice === "start_here") {
-        choices.push(el("span", { class: "sr-pair" },
-          button("Start " + level.value + " here", () => change([...operations, startOp(issue.start_byte, level.value, false)]), { "data-choice": "start_here" }),
-          el("label", { for: "sr-level", text: "as" }), level));
+        // Only the levels the rules would accept here: one is a button, two are a button and a choice.
+        const start = (kind) => change([...operations, startOp(issue.start_byte, kind, false)]);
+        const level = el("select", { id: "sr-level", on: { change: () => { go.textContent = "Start " + level.value + " here"; } } },
+          issue.starts.map((k) => el("option", { value: k, text: k })));
+        const go = button("Start " + issue.starts[0] + " here", () => start(level.value), { "data-choice": choice });
+        choices.push(issue.starts.length > 1 ? el("span", { class: "sr-pair" }, go, el("label", { for: "sr-level", text: "as" }), level) : go);
+      } else if (choice === "edit_page") {
+        choices.push(el("a", { class: "link-button", href: `#/doc/${id}/page/${issue.page}`, text: "Edit page " + issue.page, "data-choice": choice }));
+      } else if (choice === "as_printed") {
+        choices.push(button("The page prints it so", () => asPrinted(issue), { "data-choice": choice }));
+      } else if (choice === "show_each") {
+        choices.push(button("Show each of the " + issue.members.length, () => {
+          for (const member of issue.members) each.add(member.id);
+          issues = spread(asked);
+          issueId = issue.members[0].id;
+          drawIssue(true);
+          issueTitle.focus();
+        }, { "data-choice": choice }));
       } else if (choice === "mark_quotation") {
         choices.push(button("Mark as quoted words", () => change([...operations, { scope: "quotation", first: issue.node, last: issue.node }]), { "data-choice": choice }));
       } else if (choice === "keep_inside") {
-        choices.push(button(issue.node ? "Keep it as a provision" : "Keep inside " + (owner ? structureNodeName({ ...owner, heading: "" }) : "this passage"),
+        choices.push(button(issue.node ? "Keep it as a provision" : issue.kind === "marker_without_place" ? "Leave it as it is" : "Keep inside " + (owner ? structureNodeName({ ...owner, heading: "" }) : "this passage"),
           () => taskForm(issue, "keep_marker", "Why it stays as it is", "Record the reason"), { "data-choice": choice }));
       } else if (choice === "refer") {
         choices.push(button("Needs another review", () => taskForm(issue, "check_marker", "What the second reviewer should check", "Refer it"), { "data-choice": choice }));
@@ -523,6 +552,14 @@ async function structureView(actId, focusIssue = false) {
         choices.push(button(text, () => openMore(form), { "data-choice": choice }));
       }
     }
+    const group = asked.find((i) => i.members.some((m) => m.id === issue.id));
+    if (group) choices.push(button("Show the " + group.members.length + " together", () => {
+      for (const member of group.members) each.delete(member.id);
+      issues = spread(asked);
+      issueId = group.id;
+      drawIssue(true);
+      issueTitle.focus();
+    }, { "data-choice": "show_together" }));
     choices.push(el("span", { class: "sr-pair sr-nav" },
       button("Previous issue", () => goIssue(-1), { disabled: at <= 0 }),
       button("Next issue", () => goIssue(1), { disabled: at >= issues.length - 1 })));
@@ -530,13 +567,23 @@ async function structureView(actId, focusIssue = false) {
     // The first choice is the likeliest answer to this kind of issue: it is the one made prominent.
     issueBody.querySelector("[data-choice]")?.classList.add("primary");
     if (show) {
+      // A number in a table has no place of its own in the words: its table is shown.
+      const unit = issue.start_byte === null && r.data.units.find((u) => u.page === issue.page && u.unit === issue.unit);
       if (issue.start_byte !== null) selectRange(issue.start_byte, issue.end_byte ?? issue.start_byte, "issue");
+      else if (unit) selectRange(unit.start, unit.end, "issue");
       else { paint(null); if (issue.page) showPage(issue.page); }
       if (issue.page) showPage(issue.page);
     }
     syncAddress();
   }
-  level.addEventListener("change", () => drawIssue(false));
+  // The page prints what the text says: the warning is marked as looked at, as on the document's page.
+  const asPrinted = (issue) => withBusy(async () => {
+    const answer = await api(path + "/warnings", { method: "POST", body: { key: issue.warning, looked: true } });
+    if (!answer.ok) { toast(message(answer)); return; }
+    toast("Recorded: the page prints it so.");
+    await refresh();
+    issueTitle.focus();
+  }, toast);
   // A recorded decision about one marker: why it stays, a referral, or the close of one. Saved at once,
   // apart from any boundary correction, as the server requires.
   // Answers with what stopped it, or nothing once it is recorded and the screen has caught up.
@@ -557,7 +604,7 @@ async function structureView(actId, focusIssue = false) {
     const error = el("p", { id: "sr-task-error", class: "field-error", role: "alert" });
     const record = button(action, async () => {
       if (!reason.value.trim()) { error.textContent = "Write the reason first."; reason.focus(); return; }
-      const followup = kind === "resolve" ? { kind, revision: issue.task } : { kind, index: issue.marker };
+      const followup = kind === "resolve" ? { kind, revision: issue.task } : { kind, indexes: issue.markers };
       await withBusy(async () => {
         error.textContent = await recordTask(followup, reason.value);
         if (!error.textContent) issueTitle.focus();
@@ -617,7 +664,7 @@ async function structureView(actId, focusIssue = false) {
     const ticket = ++generation;
     tellReader();
     look = null; lookError = "";
-    if (!changed() && !r.data.stale) { shown = current.nodes; issues = r.data.issues; redraw(); return; }
+    if (!changed() && !r.data.stale) { shown = current.nodes; issues = spread(r.data.issues); redraw(); return; }
     drawOutcome();
     const body = { base: r.data.base, operations, reason: reason.value.trim() ? reason.value : "" };
     let answer;
@@ -629,12 +676,12 @@ async function structureView(actId, focusIssue = false) {
       const why = message(answer).replace(/^Change \d+\.\s*/, "");
       lookError = refused ? (changed() ? why : "The saved correction no longer fits the text. " + why)
         : message(answer) + (answer.status === 409 ? " Your correction is kept. Reload this screen to try it on the text as it now stands." : "");
-      shown = current.nodes; issues = r.data.issues;
+      shown = current.nodes; issues = spread(r.data.issues);
       redraw();
       return refused ? false : null;
     }
     look = { body, ...answer.data };
-    shown = look.proposed.nodes; issues = look.issues;
+    shown = look.proposed.nodes; issues = spread(look.issues);
     redraw();
     return look;
   }
@@ -711,8 +758,9 @@ async function structureView(actId, focusIssue = false) {
     }
     r = next;
     remember();
-    if (changed() || r.data.stale) await lookNow(); else { issues = r.data.issues; redraw(); }
+    if (changed() || r.data.stale) await lookNow(); else { issues = spread(r.data.issues); redraw(); }
     drawTasks();
+    drawAside();
   }
   const readerPreview = el("a", { class: "link-button", target: "_blank", rel: "noopener", text: "Open reader preview ↗",
     title: "The text as the public site would show it, with the correction in hand." });
@@ -845,7 +893,7 @@ async function structureView(actId, focusIssue = false) {
     const row = (t) => {
       const mine = t.author.toLowerCase() === app.me.email.toLowerCase();
       const item = el("li", {}, pill(t.open ? "medium" : "low", t.open ? "Open" : "Recorded"), " ",
-        el("strong", { text: TASK[t.kind] || t.kind }), ", ", taskPages(t), t.marker ? el("span", { dir: "auto", text: " · " + t.marker.snippet }) : null,
+        el("strong", { text: TASK[t.kind] || t.kind }), ", ", taskPages(t), t.markers.length ? el("span", { dir: "auto", text: " · " + t.markers[0].snippet + (t.markers.length > 1 ? ` and ${t.markers.length - 1} more` : "") }) : null,
         el("br"), el("span", { dir: "auto", text: t.reason }), " ", el("span", { class: "muted small", text: "By " + operatorName(t.author) + "." }),
         t.source_stale ? el("span", { class: "muted small", text: " The pages changed since: check them as they now stand." }) : null);
       if (!t.open) return item;
@@ -933,11 +981,15 @@ async function structureView(actId, focusIssue = false) {
   drawTabs();
   redraw();
   drawTasks();
+  drawAside();
   if (r.data.stale) lookNow();
   const wanted = query.get("at");
+  // An address may name one of several shown together.
+  const among = issues.find((i) => i.members.some((m) => m.id === issueId));
+  if (among) { each.add(issueId); issues = spread(asked); }
   if (issueId && !issues.some((i) => i.id === issueId)) issueId = null;   // an address from before a save
   // Come from a page: its first issue, or the page itself where it has none.
-  const from = Number(query.get("page")), here = from && issues.find((i) => i.page === from);
+  const from = Number(query.get("page")), here = from && issues.find((i) => i.page === from || i.members.some((m) => m.page === from));
   if (here) issueId = here.id;
   drawIssue(true);
   if (wanted && byLocator().has(wanted)) selectNode(wanted, "address");

@@ -20,6 +20,7 @@ from workbench import (
     structure_followups,
     structure_inventory,
     structure_issues,
+    structure_words,
 )
 from workbench.serialize import Issue
 from workbench.store import (
@@ -773,6 +774,10 @@ def register(app, store, state, act_or_404, still_approved, provenance):
                     "claim": claim_id,
                 }
             )
+
+            def looked():  # the warnings a person marked as looked at, here or on the document's page
+                return {k for k, m in store.warning_looks(act_id, db).items() if m["looked"]}
+
             if action == "read":
                 followups = structure_followups.history(db, act_id, source_key, text.structure_sha256)
                 markers = structure_inventory.compare(now["printed_markers"], text)
@@ -784,7 +789,8 @@ def register(app, store, state, act_or_404, still_approved, provenance):
                     "operations": saved.get("operations", []),
                     "current": publication.canonical(text),
                     "markers": markers,
-                    "issues": structure_issues.listed(text, markers, followups),
+                    "issues": structure_issues.listed(text, markers, followups, looked()),
+                    "set_aside": structure_issues.set_aside(text, markers),
                     "source": publication.canonical(base),
                     "units": [
                         {
@@ -883,10 +889,11 @@ def register(app, store, state, act_or_404, still_approved, provenance):
                         result,
                         markers,
                         structure_followups.history(db, act_id, source_key, result.structure_sha256),
+                        looked(),
                     ),
                     **change,
                     "approval_revision": (now.get("head") or {}).get("revision"),
-                    "warnings": [issue.message for issue in result.warnings],
+                    "warnings": structure_words.messages(result),
                     "source_sha256": base.serialized.content_hash,
                     "boundaries": [
                         _boundary_evidence(base, _offset(base, op)) | {"kind": op.get("kind", "section")}

@@ -49,6 +49,15 @@ def test_a_warning_is_marked_in_a_persons_name_and_shown_again_when_asked(world)
     assert doubled(reviewer)[0]["looked"] is None
 
 
+def test_a_warning_is_said_without_the_addresses_in_its_message(world):
+    reviewer = signed_in(world, "reviewer@example.org")
+    lines = ["1. This Act is the Example Act.", "2. The Board shall—", "(a) meet;", "(a) report."]
+    save(reviewer, units=[{"kind": "paragraph", "text": line} for line in lines])
+    [warning] = [w for w in document(reviewer)["text_check"]["warnings"] if w["code"] == "repeated_locator"]
+    assert "__para_a" in warning["message"]  # its key is still made from the rules' own message
+    assert warning["words"] == "section 2(a) occurs more than once. Is the number misread?"
+
+
 def test_a_mark_changes_neither_the_text_nor_what_holds_approval_back(world):
     reviewer = signed_in(world, "reviewer@example.org")
     save(reviewer, units=DOUBLED)

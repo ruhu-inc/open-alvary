@@ -10,6 +10,8 @@ from workbench import structure_inventory
 from workbench.store import structure_command, structure_tasks
 from workbench.store import structure_followup as log
 
+MOST = 1000  # printed markers one reason may answer
+
 
 def version(db, act_id):
     return db.scalar(select(func.max(log.c.revision)).where(log.c.act_id == act_id)) or 0
@@ -44,7 +46,7 @@ def history(db, act_id, source_key, structure_key):
                 "reason": row["reason"],
                 "author": row["author"],
                 "pages": ev["pages"],
-                "marker": ev.get("marker"),
+                "markers": ev.get("markers") or [],
                 "resolves": row["resolves"],
                 "open": row["kind"] not in ("resolve", "keep_marker") and row["revision"] not in closed,
                 "stale": ev["source"] != source_key or ev["structure"] != structure_key,
@@ -69,12 +71,21 @@ def proposal(action, now, db, act_id, author):
         ):
             raise HTTPException(422, "Choose a consecutive range of existing pages.")
         return {"pages": [a, b]}
-    if kind in ("keep_marker", "check_marker") and set(action) == {"kind", "index"}:
-        index = action["index"]
-        if type(index) is not int or not 0 <= index < len(now["printed_markers"]):
-            raise HTTPException(422, "Choose one printed marker.")
-        marker = structure_inventory.compare([now["printed_markers"][index]], now["text"])[0]
-        return {"pages": [marker["page"]] * 2, "marker": marker}
+    if kind in ("keep_marker", "check_marker") and set(action) == {"kind", "indexes"}:
+        indexes, printed = action["indexes"], now["printed_markers"]
+        if (
+            not isinstance(indexes, list)
+            or not 0 < len(indexes) <= MOST
+            or any(type(i) is not int or not 0 <= i < len(printed) for i in indexes)
+            or len(set(indexes)) != len(indexes)
+        ):
+            raise HTTPException(422, f"Choose from 1 to {MOST} printed markers.")
+        # One reason may answer several; a referral asks a second reviewer about one.
+        if kind == "check_marker" and len(indexes) > 1:
+            raise HTTPException(422, "Refer one printed marker at a time.")
+        found = structure_inventory.compare([printed[i] for i in sorted(indexes)], now["text"])
+        pages = [marker["page"] for marker in found]
+        return {"pages": [min(pages), max(pages)], "markers": found}
     if kind == "resolve" and set(action) == {"kind", "revision"} and type(action["revision"]) is int:
         prior = next((r for r in structure_tasks(db, act_id) if r["revision"] == action["revision"]), None)
         if not prior:

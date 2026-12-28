@@ -198,6 +198,7 @@ def test_the_workbench_shows_a_document_with_no_rules_and_cannot_approve_it(worl
     assert refused.status_code == 409 and refused.json()["readiness"]["text"]["errors"] == 1
     check = approver.get(f"/api/documents/{WORKBENCH_ACT}").json()["text_check"]
     assert check["rules"] is None and check["counts"] == {}
+    assert [e.pop("words") for e in check["errors"]] == [e["message"] for e in check["errors"]]
     assert check["errors"] == [
         {
             "level": "error",

@@ -23,7 +23,7 @@ function long() {
         const byte = own[2][0] + words.indexOf("7.");
         issues.push({ id: "big" + n, kind: "number_inside_provision", state: "open", page, unit: n - 1, start_byte: byte, end_byte: byte + 2,
           sentence: `The printed number “7.” on page ${page} is inside subsection 2, not at the start of a provision.`,
-          owner: `sec_${n}__subsec_2`, marker: issues.length, label: "7.", node: null, task: null, referred_by: null, blocks_approval: false,
+          owner: `sec_${n}__subsec_2`, markers: [issues.length], label: "7.", node: null, warning: null, starts: ["section"], members: [], task: null, referred_by: null, blocks_approval: false,
           choices: ["start_here", "keep_inside", "refer"] });
       }
     }
@@ -37,7 +37,7 @@ function long() {
   const text = lines.join("\n");
   nodes[0].end_byte = text.length;
   const current = { profile: "p", rules: "r", text_sha256: "t", structure_sha256: "big", text, nodes };
-  return { base: "b", draft_scope: "s", followups: [], revision: 0, operations: [], current, markers: [], issues, source: current, units, stale: false };
+  return { base: "b", draft_scope: "s", followups: [], revision: 0, operations: [], current, markers: [], issues, set_aside: {}, source: current, units, stale: false };
 }
 
 const browser = await ({ chromium, firefox, webkit })[engine].launch();
@@ -126,6 +126,13 @@ try {
   expect(opened).toBeLessThan(300);
   // No list of every provision is built: the page stays a few controls, however long the Act.
   expect(await page.locator(".sr-more option").count()).toBeLessThan(20);
+  // A number in a table has no place of its own in the words: its table is shown, not the last place.
+  payload.issues.push({ ...payload.issues[0], id: "table", kind: "marker_without_place", page: 2, unit: 1500, start_byte: null, end_byte: null, starts: [],
+    sentence: "“7.” on page 2 is in a table or across a page break.", choices: ["edit_page", "keep_inside"] });
+  await page.goto(origin + "/#/doc/" + ACT + "/structure?issue=table");
+  await page.reload();
+  await expect(page.locator(".sr-issue-title")).toContainText("is in a table");
+  await expect(words.locator(".sr-line.is-selected").first()).toContainText("1501. A made-up section");
   expect(problems).toEqual([]);
   console.log("ok: structure review screen at size (" + engine + ")");
 } finally {

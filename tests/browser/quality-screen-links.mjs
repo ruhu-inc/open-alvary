@@ -27,15 +27,15 @@ try {
 
   // The number of issues is said, and asked for once however many pages are turned.
   await page.goto(at("/page/2"));
-  await expect(across).toHaveText("Structure: 3 issues →");
+  await expect(across).toHaveText("Structure: 2 issues →");
   await button("← Previous").click();
   await expect(page).toHaveURL(/\/page\/1$/);
-  await expect(across).toHaveText("Structure: 3 issues →");
+  await expect(across).toHaveText("Structure: 2 issues →");
   expect(asked).toBe(1);
 
   // A page with no issue of its own opens there as that page, and leads back to it.
   await across.click();
-  const count = page.locator(".sr-meta"), edit = page.getByRole("link", { name: /^Edit page/ });
+  const count = page.locator(".sr-meta"), edit = page.locator(".sr-panel, .sr").getByRole("link", { name: /^Edit page/ }).first();
   await expect(count).toContainText("Page 1 of 2");
   await expect(edit).toHaveText("Edit page 1");
   await edit.click();
@@ -45,13 +45,11 @@ try {
   await expect(page).toHaveURL(/\/page\/2$/);
   await across.click();
   await expect(count).toContainText("Page 2 of 2");
-  await expect(count).toContainText("Issue 1 of 3");
+  await expect(count).toContainText("Issue 1 of 2");
 
   // An unsaved correction is asked about, and kept as a draft when the reviewer goes on.
   let answer = false, warned = 0;
   page.on("dialog", (dialog) => { if (dialog.type() !== "confirm") return dialog.accept(); warned++; return answer ? dialog.accept() : dialog.dismiss(); });
-  await button("Next issue").click();
-  await button("Next issue").click();
   await button("Start section here").click();
   await expect(page.locator(".sr-outcome")).toContainText("Section 3 added");
   await edit.click();
@@ -69,7 +67,7 @@ try {
   await expect(count).toContainText("Structure revision 1");
   // What was corrected is counted when the reviewer comes back.
   await edit.click();
-  await expect(across).toHaveText("Structure: 2 issues →");
+  await expect(across).toHaveText("Structure: 1 issue →");
 
   // Words changed and not saved are asked about too.
   warned = 0; answer = false;

@@ -5,6 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import pytest
+import test_structure_editing
 import test_workbench as forms
 import uvicorn
 from test_reading_choice import sibling
@@ -18,6 +19,11 @@ if __name__ == "__main__":
     with TemporaryDirectory() as tmp, pytest.MonkeyPatch.context() as patch:
         fixture = world.__wrapped__(Path(tmp), patch)
         store, library = fixture
+        # Four items under section 3: one question, with each of them behind it.
+        body = (
+            test_structure_editing.BODY + "\nA. for a shop;\nB. for a stall;\nC. for a van;\nD. for a boat."
+        )
+        patch.setattr(test_structure_editing, "BODY", body)
         ready(fixture, patch)
         other, _ = sibling(fixture, Path(tmp), patch)
         with patch.context() as setup:

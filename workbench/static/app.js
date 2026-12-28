@@ -1359,7 +1359,7 @@ function approvalChecklist(actId, data, current, head) {
       text.errors.length ? toText("See them") : toLookAt ? toText(`${toLookAt} to look at`) : lookedAt ? `${plural(lookedAt, "warning", "warnings")} looked at` : null) : null,
     detailsStep(),
     statusStep(),
-    data.publication_problem && !current ? step(false, "No official link: it can be approved, but publishing will skip it", el("a", { href: `#/doc/${encodeURIComponent(actId)}/details`, text: "Details" }), "warn") : null,
+    data.publication_problem && !current ? step(false, "The official link or its publication name is missing: it can be approved, but publishing will skip it", el("a", { href: `#/doc/${encodeURIComponent(actId)}/details`, text: "Details" }), "warn") : null,
     current ? step(true, "Approved", null)
       : head && head.decision === "approved" ? step(false, "Approval out of date: the text or details changed after it was approved. What is public stays as approved until you approve again", toApproval, "warn")
       : step(false, ready.ready ? "Ready for approval" : "Approval", ready.ready ? toApproval : el("span", { text: "after the steps above" }), ready.ready ? "ready" : ""),
@@ -1504,7 +1504,7 @@ function textCheckCard(actId, text) {
   const mark = (issue, looked) => (canMark && issue.key
     ? el("button", { class: "small", type: "button", text: looked ? "Mark as looked at" : "Show again",
       title: looked ? "The page prints it as the text has it: take this warning off the list" : "Put this warning back on the list",
-      "aria-label": `${looked ? "Mark as looked at" : "Show again"}: ${issue.page ? `page ${issue.page}, ` : ""}${issue.message}`,
+      "aria-label": `${looked ? "Mark as looked at" : "Show again"}: ${issue.page ? `page ${issue.page}, ` : ""}${issue.words}`,
       on: { click: async (event) => {
         const button = event.currentTarget, address = location.hash;
         button.disabled = true;
@@ -1534,7 +1534,7 @@ function textCheckCard(actId, text) {
     return el("ul", { class: "issues" }, ordered.map(([code, list]) => el("li", { class: tone },
       el("details", { open: tone === "high" || undefined, "data-group": code },
         el("summary", { text: `${ISSUES[code] || code} (${list.length})` }),
-        el("ul", {}, list.slice(0, 25).map((issue) => el("li", {}, page(issue.page), page(issue.page) ? " · " : "", issue.message, tone === "warn" ? " " : null, tone === "warn" ? mark(issue, true) : null))),
+        el("ul", {}, list.slice(0, 25).map((issue) => el("li", {}, page(issue.page), page(issue.page) ? " · " : "", issue.words, tone === "warn" ? " " : null, tone === "warn" ? mark(issue, true) : null))),
         list.length > 25 ? el("p", { class: "muted", text: `and ${list.length - 25} more` }) : null))));
   };
   return el("div", { class: "card", id: "text-check" },
@@ -1547,7 +1547,7 @@ function textCheckCard(actId, text) {
         getClaimForDoc(actId) ? el("a", { class: "link-button", href: `#/doc/${encodeURIComponent(actId)}/structure`, text: "Send it to preparation" }) : el("span", { class: "muted small", text: "Claim this work to send it to preparation." })) : null) : null,
     toLookAt.length ? el("div", {}, el("h4", { text: "To look at" }), grouped(toLookAt, "warn")) : el("p", {}, pill("ok", lookedAt.length ? "Nothing left to look at" : "Nothing to look at")),
     lookedAt.length ? el("details", { class: "looked", "data-group": "looked" }, el("summary", { text: `Looked at (${lookedAt.length})` }),
-      el("ul", { class: "issues" }, lookedAt.map((issue) => el("li", {}, page(issue.page), page(issue.page) ? " · " : "", issue.message,
+      el("ul", { class: "issues" }, lookedAt.map((issue) => el("li", {}, page(issue.page), page(issue.page) ? " · " : "", issue.words,
         el("span", { class: "muted small", text: ` · ${issue.looked.by}, ${ago(issue.looked.at)} ` }), mark(issue, false))))) : null,
     el("p", {}, el("a", { href: `/api/documents/${encodeURIComponent(actId)}/canonical`, target: "_blank", rel: "noopener", text: "The text and structure as they would be published (JSON)" })));
 }

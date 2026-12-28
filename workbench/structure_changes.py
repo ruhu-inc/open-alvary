@@ -2,6 +2,8 @@
 
 import re
 from collections import Counter
+from copy import deepcopy
+from typing import NamedTuple
 
 from workbench import structure_inventory
 from workbench.serialize import SEPARATOR, Issue
@@ -416,13 +418,20 @@ def _next_number(previous, label):
     )
 
 
-def start_provision(text, at, kind="section", exception=False, *, legacy=False):
-    """Partition direct ownership at the evidence without reserialising any unit.
+class Opening(NamedTuple):
+    """Where a new provision would start, once every rule about that place has been met."""
 
-    Split all open descendants of the old provision. Later complete branches
-    travel with the new provision, retaining their own spans, pages and order.
-    The separator between two units remains outside the two sibling spans.
-    """
+    index: int
+    leaf: object
+    label: str
+    locator: str
+    parent: Node
+    previous: Node | None
+    branch: list
+    limit: int
+
+
+def _opening(text, at, kind, exception=False, *, legacy=False):
     if not isinstance(kind, str) or kind not in LEVELS or type(exception) is not bool:
         raise ValueError("Choose a supported provision level.")
     raw = text.serialized.text.encode()
@@ -477,6 +486,40 @@ def start_provision(text, at, kind="section", exception=False, *, legacy=False):
     locator = address if level == 0 else parent.locator + "__" + address
     if any(n.locator == locator for n in nodes):
         raise ValueError("That provision already exists in this scope.")
+    if at != leaf.start and previous is None and parent.opens_at is not None:
+        raise ValueError("This parent already has an inline opener.")
+    return Opening(index, leaf, label, locator, parent, previous, branch, limit)
+
+
+def starts(text, at, kinds=tuple(LEVELS)):
+    """The levels at which a provision can start here: what start_provision itself would accept, so a
+    screen never offers a correction that is then refused."""
+    found = []
+    for kind in kinds:
+        try:
+            _opening(text, at, kind)
+            trial = deepcopy(text)
+            start_provision(trial, at, kind)
+            partition(trial)
+            refresh(trial)
+        except ValueError:
+            continue
+        found.append(kind)
+    return found
+
+
+def start_provision(text, at, kind="section", exception=False, *, legacy=False):
+    """Partition direct ownership at the evidence without reserialising any unit.
+
+    Split all open descendants of the old provision. Later complete branches
+    travel with the new provision, retaining their own spans, pages and order.
+    The separator between two units remains outside the two sibling spans.
+    """
+    index, leaf, label, locator, parent, previous, branch, limit = _opening(
+        text, at, kind, exception, legacy=legacy
+    )
+    leaves = text.serialized.leaves
+    level = LEVELS[kind]
     end_leaf = next(u for u in reversed(leaves) if u.start < limit)
     new = Node(
         kind,
@@ -490,8 +533,6 @@ def start_provision(text, at, kind="section", exception=False, *, legacy=False):
         page_end=end_leaf.last_page,
     )
     if at != leaf.start and previous is None:
-        if parent.opens_at is not None:
-            raise ValueError("This parent already has an inline opener.")
         parent.opens_at = leaf.start + parent.trim.get(index, 0)
     transferred = []
     held = {}

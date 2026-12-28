@@ -11,6 +11,7 @@ import os
 import re
 import secrets
 import sys
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import (
@@ -2351,10 +2352,11 @@ class Store:
                          "legal_status": values["legal_status"]})  # fmt: skip
         return expected + 1
 
-    def warning_looks(self, act_id: str) -> dict[str, dict]:
-        """The latest mark on each of the document's warnings, by the warning's key."""
+    def warning_looks(self, act_id: str, db=None) -> dict[str, dict]:
+        """The latest mark on each of the document's warnings, by the warning's key; read in the caller's
+        transaction where one is given."""
         t = warning_look
-        with self.engine.connect() as db:
+        with nullcontext(db) if db is not None else self.engine.connect() as db:
             rows = db.execute(select(t).where(t.c.act_id == act_id).order_by(t.c.id))
             return {row.key: {**row._mapping, "created_at": _aware(row.created_at)} for row in rows}
 

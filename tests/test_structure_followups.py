@@ -115,9 +115,9 @@ def test_preparation_cannot_change_approval_or_tree_but_blocks_new_signature(wor
 def test_marker_decision_never_waives_a_task_or_prevents_revocation(world, monkeypatch):
     editor, signer = ready(world, monkeypatch)
     for kind in ("check_marker", "keep_marker"):
-        receipt = preview(editor, {"kind": kind, "index": 0}, "Check this printed list.")
+        receipt = preview(editor, {"kind": kind, "indexes": [0]}, "Check this printed list.")
         assert editor.post(PATH, json=receipt).json()["open_tasks"] == 1
-    assert editor.get(PATH).json()["followups"][0]["marker"] == editor.get(PATH).json()["markers"][0]
+    assert editor.get(PATH).json()["followups"][0]["markers"] == editor.get(PATH).json()["markers"][:1]
     monkeypatch.delenv("ALVARY_STRUCTURE_EDIT_DOCUMENTS")
     assert approve(signer, 1).status_code == 409
     assert approve(signer, 1, decision="revoked").is_success
@@ -129,8 +129,11 @@ def test_marker_decision_never_waives_a_task_or_prevents_revocation(world, monke
         REQUEST | {"first": False},
         REQUEST | {"last": 100000000000},
         REQUEST | {"last": 0},
-        {"kind": "check_marker", "index": -1},
-        {"kind": "keep_marker", "index": True},
+        {"kind": "check_marker", "indexes": [-1]},
+        {"kind": "check_marker", "indexes": [0, 1]},
+        {"kind": "keep_marker", "indexes": []},
+        {"kind": "keep_marker", "indexes": [0, 0]},
+        {"kind": "keep_marker", "indexes": [True]},
         {"kind": "resolve", "revision": 0},
         None,
     ],

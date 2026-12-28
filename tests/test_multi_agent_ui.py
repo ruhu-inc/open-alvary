@@ -1053,17 +1053,19 @@ const readiness = {
   ready: true, routed: false, pages: 3, unchecked_pages: [], unresolved_flag_pages: [], open_high_flags: [],
   stale_pages: [], missing_checks: [], details: { confirmed: true, status: "confirmed" }, text: { errors: 0 },
 };
-const warning = (key, looked) => ({ level: "warning", code: "two_numbers", page: 3, unit: 1, message: `Reg. ${key}`, key, looked });
+const warning = (key, looked) => ({ level: "warning", code: "two_numbers", page: 3, unit: 1, message: `reg_${key}`, words: `Reg. ${key}`, key, looked });
 const seen = { by: "Ada", at: new Date().toISOString() };
 const text = (...warnings) => ({ rules: "gh-li-1", counts: { section: 2 }, bytes: 10, errors: [], warnings });
 const of = (ready, text_check) => sandbox.approvalChecklist("gh-1", {
   readiness: { ...readiness, ready }, approvals: [], act: { type: "law" }, text_check }, false, null);
+const unlinked = sandbox.approvalChecklist("gh-1", { readiness, approvals: [], act: { type: "law" },
+  text_check: text(), publication_problem: "The Official copy online link is missing." }, false, null);
 const last = (list) => { const li = list.children[list.children.length - 1]; return [li.className, li.allText()]; };
 const card = (t) => sandbox.textCheckCard("gh-1", t);
 const buttons = (t) => card(t).findButtons().map((b) => b.textContent);
 console.log(JSON.stringify({
   ready: last(of(true, text())), waiting: last(of(false, text())),
-  some: of(true, text(warning("1", seen), warning("2", null))).allText(),
+  unlinked: unlinked.allText(), some: of(true, text(warning("1", seen), warning("2", null))).allText(),
   all: of(true, text(warning("1", seen))).allText(),
   cardSome: card(text(warning("1", seen), warning("2", null))).allText(),
   cardAll: card(text(warning("1", seen))).allText(),
@@ -1075,6 +1077,9 @@ console.log(JSON.stringify({
     assert result["ready"][0] == "ready" and "✓" in result["ready"][1]
     assert "Ready for approval" in result["ready"][1]
     assert result["waiting"][0] == "todo" and "✓" not in result["waiting"][1]
+    # What publishing would skip is said among the steps, before the approval.
+    assert "publishing will skip it" in result["unlinked"] and "publishing" not in result["ready"][1]
+    assert "Reg. 1" in result["cardAll"] and "reg_1" not in result["cardAll"]
     assert "1 to look at" in result["some"]
     assert "to look at" not in result["all"] and "1 warning looked at" in result["all"]
     assert "Looked at (1)" in result["cardSome"] and "Nothing left" not in result["cardSome"]

@@ -39,15 +39,14 @@ try {
 
   // Three panels, one issue at a time, in reading order.
   for (const name of ["Original page", "Reviewed words", "Structure"]) await expect(page.getByRole("region", { name, exact: true })).toBeVisible();
-  await expect(meta).toContainText("Issue 1 of 3");
-  await expect(title).toContainText("inside quotation marks in section 2");
-  // Starting a provision inside quoted words is not offered; the likeliest answer is the prominent one.
-  await expect(page.locator('[data-choice="start_here"]')).toHaveCount(0);
-  await expect(page.locator(".sr-choices .primary")).toHaveText("Keep inside Section 2");
+  await expect(meta).toContainText("Issue 1 of 2");
+  await expect(title).toContainText("The printed number “3.” on page 2 is inside section 2");
+  // The numbers inside the quoted words are not asked about, and the screen says so.
+  await expect(page.locator(".sr-aside")).toHaveText("Not asked about: quoted words (2).");
   // The issue's words are marked in the reviewed words, and its provision in the structure.
-  await expect(words.locator("mark")).toHaveText(/3\. A permit lasts one year\./);
+  await expect(words.locator(".sr-line.is-selected")).toContainText(/3\. This Act commences on 1 July\./);
   await expect(tree.getByRole("treeitem", { selected: true })).toContainText("Section 2");
-  await expect(page.getByText("Find line 2 of unit 1 on page 2. No position on the page image is recorded for this page.")).toBeVisible();
+  await expect(page.getByText("Find line 4 of unit 1 on page 2. No position on the page image is recorded for this page.")).toBeVisible();
 
   // E5.1: the words are the same bytes before and after a boundary correction.
   // Read as the page reads it: the request carries the claim.
@@ -56,19 +55,22 @@ try {
   const text = before.current.text, hash = before.current.text_sha256;
   const issue = before.issues.find((i) => i.kind === "number_inside_provision");
   const unit = before.units.find((u) => u.start <= issue.start_byte && issue.start_byte < u.end);
-  // Byte 101 of the unit, which is 134 bytes with the line break that closes it.
-  expect([issue.start_byte - unit.start, unit.end - unit.start + 1]).toEqual([101, 134]);
+  expect(issue.start_byte - unit.start).toBe(101);
 
   await act(button("Next issue"));
-  await act(button("Next issue"));
-  await expect(title).toContainText("The printed number “3.” on page 2 is inside section 2");
+  await expect(title).toContainText("4 printed numbers, “A.” to “D.”, are inside section 2 on page 2.");
   await expect(title).toBeFocused();
+  await act(button("Previous issue"));
+  await expect(title).toBeFocused();
+  // Only what the rules would accept is offered, with one level here and so nothing to choose.
+  await expect(page.locator(".sr-choices .primary")).toHaveText("Start section here");
+  await expect(page.locator("#sr-level")).toHaveCount(0);
   await act(button("Start section here"));
   await expect(outcome).toContainText("Section 3 added");
   await expect(outcome).toContainText("Section 2 ends earlier");
   await expect(outcome).toContainText("0 words changed");
   await expect(title).toContainText("Answered by the correction in hand");
-  await expect(meta).toContainText("2 issues left");
+  await expect(meta).toContainText("1 issue left");
   await expect(tree.getByRole("treeitem", { name: /Section 3/ })).toContainText("new");
   await expect(tree.getByRole("treeitem", { selected: true })).toContainText("Section 3");
   await expect(words.locator(".sr-start.is-new")).toHaveText("Section 3");
@@ -152,25 +154,27 @@ try {
   await expect(page.getByText(/Already saved as revision 1\./)).toBeVisible();
   await expect(meta).toContainText("Structure revision 1");
   await expect(title).toBeFocused();
-  await expect(meta).toContainText("Issue 1 of 2");
+  await expect(meta).toContainText("Issue 1 of 1");
   const after = await read();
   expect(after.current.text).toBe(text);
   expect(after.current.text_sha256).toBe(hash);
   expect(after.current.nodes.some((n) => n.kind === "section" && n.start_byte === issue.start_byte)).toBe(true);
 
-  // Why a marker stays: a reason, recorded at once, and the issue leaves the list.
-  await act(button("Keep inside Section 2"));
-  await act(button("Record the reason"));
-  await expect(page.locator("#sr-task-error")).toHaveText("Write the reason first.");
-  await page.locator("#sr-task-reason").fill("Quoted text of the amendment, inside quotation marks.");
-  await act(button("Record the reason"));
-  await expect(title).toContainText("Settled:");
-  await expect(meta).toContainText("1 issue left");
+  // Four numbers with one cause are one issue until each is asked for; one of them can be referred by itself.
+  await expect(title).toContainText("4 printed numbers, “A.” to “D.”, are inside section 3 on page 2.");
+  await act(button("Show each of the 4"));
+  await expect(meta).toContainText("Issue 1 of 4");
+  await expect(title).toContainText("“A.” on page 2 is inside section 3");
   await expect(title).toBeFocused();
-  await act(button("Next issue"));
-  await expect(title).toContainText("“5.” on page 2 is inside quotation marks");
+  await act(button("Show the 4 together"));
+  await expect(meta).toContainText("Issue 1 of 1");
+  await expect(title).toBeFocused();
+  await act(button("Show each of the 4"));
+  await expect(page.getByRole("link", { name: "Edit page 2", exact: true }).first()).toHaveAttribute("href", `#/doc/${ACT}/page/2`);
   await act(button("Needs another review"));
-  await page.locator("#sr-task-reason").fill("Check 5 against the principal Act.");
+  await act(button("Refer it"));
+  await expect(page.locator("#sr-task-error")).toHaveText("Write the reason first.");
+  await page.locator("#sr-task-reason").fill("Check A against the principal Act.");
   await act(button("Refer it"));
   await expect(page.getByText(/Waiting for a second reviewer/)).toBeVisible();
   // The one who referred it cannot close it.
@@ -290,12 +294,21 @@ try {
   if (await label.count()) await label.fill("structure-second");
   await act(button("Claim this work"));
   await page.getByRole("link", { name: "Open the structure review screen" }).click();
-  await expect(title).toContainText("“5.” on page 2");
+  await expect(title).toContainText("“A.” on page 2");
   await act(button("Close the referral after checking"));
-  await page.locator("#sr-task-reason").fill("Checked against the principal Act: quoted words.");
+  await page.locator("#sr-task-reason").fill("Checked against the principal Act: items of a list.");
   await act(button("Close the referral"));
-  await expect(title).toContainText("“5.” on page 2 is inside quotation marks");
-  await expect(page.locator('[data-choice="keep_inside"]')).toBeVisible();
+
+  // One reason answers the four together, and they leave the list.
+  await expect(title).toContainText("4 printed numbers, “A.” to “D.”");
+  await act(button("Keep inside Section 3"));
+  await act(button("Record the reason"));
+  await expect(page.locator("#sr-task-error")).toHaveText("Write the reason first.");
+  await page.locator("#sr-task-reason").fill("Items of a list, not provisions.");
+  await act(button("Record the reason"));
+  await expect(title).toContainText("Settled:");
+  await expect(title).toBeFocused();
+  await expect(meta).toContainText("0 issues left");
 
   expect(problems).toEqual([]);
   console.log("ok: structure review screen (" + engine + (keyboard ? ", keyboard" : "") + ")");

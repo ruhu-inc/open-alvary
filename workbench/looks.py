@@ -17,7 +17,7 @@ from collections import Counter
 from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from workbench import auth, claims, publication
+from workbench import auth, claims, publication, structure_words
 
 JSON_BODY = Body(...)
 
@@ -44,8 +44,11 @@ def keys(text: publication.Text) -> list[str]:
 
 def summary(text: publication.Text, store, act_id: str) -> dict:
     """The text's check as the document page shows it: each warning with its key and, where someone looked
-    at it, who and when."""
+    at it, who and when. ``words`` is the message as a person reads it, without the addresses in it."""
     out = publication.summary(text)
+    nodes = {n.locator: n for n in text.structure.nodes} if text.structure else {}
+    for issue in (*out["errors"], *out["warnings"]):
+        issue["words"] = structure_words.spoken(issue["message"], nodes)
     if not out["warnings"]:
         return out
     marks = store.warning_looks(act_id)
