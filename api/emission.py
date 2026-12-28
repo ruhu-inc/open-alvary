@@ -1,11 +1,11 @@
 """Final policy check immediately before emission, with optional BUD byte charging.
 
 A response is fully buffered (bounded) before it is sent. Immediately before the first byte is
-handed to transport, ``recheck`` runs in its own fresh database transaction; if the looked-up
-content is no longer permitted, nothing is sent. Bytes already handed to transport cannot be
+handed to transport the shared final check (api.disclosure) runs in its own fresh database transaction;
+if the content is no longer permitted, nothing is sent. Bytes already handed to transport cannot be
 recalled: a withdrawal that commits after this check takes effect on the next request.
 
-When byte limits are configured, the order is: reserve (charged) → recheck → begin emission
+When byte limits are configured, the order is: reserve (charged) → final check → begin emission
 (durable) → send → settle with the payload length as receipt. A denied recheck releases the
 unsent reservation; a failed send stays charged until reconciliation.
 """
@@ -17,13 +17,14 @@ from uuid import uuid4
 from anyio import to_thread
 from starlette.responses import FileResponse, Response
 
+from api.disclosure import Disclosure, Verdict, decide
 from rights.bytes import ByteLedger, LedgerConflict, LedgerUnavailable, Scope
 
 MAX_SINGLE_RESPONSE_BYTES = 10 * 1024 * 1024
 
 
 class Withdrawn(RuntimeError):
-    """The recheck found the content no longer permitted."""
+    """The final check found the content no longer permitted."""
 
 
 class CheckedResponse(Response):
@@ -32,7 +33,7 @@ class CheckedResponse(Response):
     def __init__(
         self,
         payload: bytes,
-        recheck: Callable[[], bool],
+        disclosure: Disclosure,
         *,
         ledger: ByteLedger | None = None,
         scopes: list[Scope] | None = None,
@@ -46,7 +47,7 @@ class CheckedResponse(Response):
             raise ValueError("Response exceeds the bounded single-response profile")
         super().__init__(content=payload, media_type=self.media_type)
         self.payload = payload
-        self.recheck = recheck
+        self.disclosure = disclosure
         self.ledger = ledger
         self.scopes = scopes or []
         self.lease_seconds = lease_seconds
@@ -104,17 +105,14 @@ class CheckedResponse(Response):
                 )
                 return await send({"type": "http.response.body", "body": body})
             reservation = result.reservation_id
-        try:
-            permitted = await to_thread.run_sync(self.recheck)
-        except Exception:
-            permitted = None
-        if not permitted:
+        verdict = await to_thread.run_sync(decide, self.disclosure)
+        if verdict is not Verdict.ALLOWED:
             if reservation is not None:
                 try:
                     await to_thread.run_sync(self.ledger.release, reservation)
                 except (LedgerUnavailable, LedgerConflict):
                     pass  # unsent reservation expires and is released by reconciliation
-            if permitted is None:
+            if verdict is Verdict.UNAVAILABLE:
                 return await self._refuse(scope, receive, send, 503, "Catalogue authority unavailable")
             return await self._refuse(scope, receive, send, 409, "Publication changed; retry the request")
         if reservation is not None:
@@ -153,23 +151,20 @@ class CheckedFileResponse(FileResponse):
     def __init__(
         self,
         path,
-        recheck: Callable[[], bool],
+        disclosure: Disclosure,
         refusal: Callable[[int, str], Response] | None = None,
         **kwargs,
     ):
         super().__init__(path, **kwargs)
-        self.recheck = recheck
+        self.disclosure = disclosure
         self.refusal = refusal  # the interface's own refusal shape (REST v1: a problem document)
 
     async def __call__(self, scope, receive, send):
-        try:
-            permitted = await to_thread.run_sync(self.recheck)
-        except Exception:
-            permitted = None
-        if not permitted:
+        verdict = await to_thread.run_sync(decide, self.disclosure)
+        if verdict is not Verdict.ALLOWED:
             status, detail = (
                 (503, "Catalogue authority unavailable")
-                if permitted is None
+                if verdict is Verdict.UNAVAILABLE
                 else (
                     410,
                     "Release withdrawn or invalid; consult the latest release",

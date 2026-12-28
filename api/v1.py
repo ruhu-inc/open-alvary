@@ -35,7 +35,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from api import courts, text_index
+from api import courts, disclosure, text_index
 from api.admission import AdmissionUnavailable
 from api.catalogue import (
     MAX_CITATION,
@@ -269,8 +269,13 @@ def create_v1_app(
     @contextmanager
     def session():
         with store.engine.begin() as connection:
-            check_legacy_authority(connection, write=False)
-            yield LegacyCatalogue(LegacyRepository(connection))
+            yield LegacyCatalogue(LegacyRepository(disclosure.snapshot(connection)))
+
+    def changed(request: Request):
+        said = "The record changed while this answer was being sent. Request it again."
+        return lambda status, detail: problem("temporarily_unavailable", request_id(request), detail=said)
+
+    app.router.route_class = disclosure.checked_route(session, changed)
 
     def catalogue():
         with session() as service:
@@ -579,15 +584,14 @@ def create_v1_app(
     def checked(request: Request, payload: bytes, recheck, tag: str | None, kind=CheckedResponse) -> Response:
         """``tag`` None: an answer that is no cache validator (a page of a list, with its cursor)."""
         if tag is not None and unchanged(request, tag):
-            if not recheck():
+            verdict = disclosure.decide(disclosure.of(request, recheck))
+            if verdict is disclosure.Verdict.UNAVAILABLE:
+                raise PublicUnavailable("The final check could not be made")
+            if verdict is not disclosure.Verdict.ALLOWED:
                 raise SourceUnavailable("No longer public")
             return Response(status_code=304, headers={"ETag": tag})
 
-        def refusal(status: int, detail: str):
-            changed = "The record changed while this answer was being sent. Request it again."
-            return problem("temporarily_unavailable", request_id(request), detail=changed)
-
-        response = kind(payload, recheck, refusal=refusal)
+        response = kind(payload, disclosure.of(request, recheck), refusal=changed(request))
         if tag is not None:
             response.headers["ETag"] = tag
         return response
@@ -933,7 +937,7 @@ def create_v1_app(
         def refusal(status: int, detail: str):
             return problem("withdrawn" if status == 410 else "temporarily_unavailable", request_id(request))
 
-        return CheckedFileResponse(path, recheck, refusal, filename=filename)
+        return CheckedFileResponse(path, disclosure.of(request, recheck), refusal, filename=filename)
 
     def openapi():
         if app.openapi_schema is None:

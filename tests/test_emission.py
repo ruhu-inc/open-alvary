@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from api.catalogue import LegacyCatalogue
+from api.disclosure import Disclosure
 from api.emission import CheckedResponse
 from api.main import create_app
 from exports.release import write_release
@@ -104,6 +105,10 @@ class FakeLedger:
             raise LedgerConflict("x")
 
 
+def answer_of(payload, holds, **more):
+    return CheckedResponse(payload, Disclosure("GET /t", (), holds), **more)
+
+
 def app_for(response):
     from fastapi import FastAPI
 
@@ -118,7 +123,7 @@ SCOPES = [Scope("ip:a", 10 * 1024 * 1024, 60)]
 def test_charged_emission_reserves_rechecks_begins_sends_and_settles():
     ledger = FakeLedger()
     order = []
-    response = CheckedResponse(
+    response = answer_of(
         b'{"text":"x"}',
         lambda: order.append("recheck") or True,
         ledger=ledger,
@@ -133,16 +138,14 @@ def test_charged_emission_reserves_rechecks_begins_sends_and_settles():
 
 def test_denied_recheck_releases_the_unsent_reservation():
     ledger = FakeLedger()
-    response = CheckedResponse(
-        b"{}", lambda: False, ledger=ledger, scopes=SCOPES, lease_seconds=60, charged=True
-    )
+    response = answer_of(b"{}", lambda: False, ledger=ledger, scopes=SCOPES, lease_seconds=60, charged=True)
     assert app_for(response).get("/t").status_code == 409
     assert [c[0] for c in ledger.calls] == ["reserve", "release"]
 
 
 def test_identity_byte_exhaustion_is_429_without_body():
     ledger = FakeLedger(reserve=False)
-    response = CheckedResponse(
+    response = answer_of(
         b'{"text":"x"}', lambda: True, ledger=ledger, scopes=SCOPES, lease_seconds=60, charged=True
     )
     result = app_for(response).get("/t")
@@ -150,14 +153,14 @@ def test_identity_byte_exhaustion_is_429_without_body():
 
 
 def test_missing_byte_limits_block_charged_text():
-    response = CheckedResponse(b'{"text":"x"}', lambda: True, charged=True)
+    response = answer_of(b'{"text":"x"}', lambda: True, charged=True)
     result = app_for(response).get("/t")
     assert result.status_code == 503 and "text" not in result.text
 
 
 def test_lost_delivery_lease_sends_nothing():
     ledger = FakeLedger(emit=False)
-    response = CheckedResponse(
+    response = answer_of(
         b'{"text":"x"}', lambda: True, ledger=ledger, scopes=SCOPES, lease_seconds=60, charged=True
     )
     assert app_for(response).get("/t").status_code == 503
@@ -166,13 +169,13 @@ def test_lost_delivery_lease_sends_nothing():
 
 def test_oversized_buffer_is_refused_at_construction():
     with pytest.raises(ValueError):
-        CheckedResponse(b"x" * (10 * 1024 * 1024 + 1), lambda: True)
+        answer_of(b"x" * (10 * 1024 * 1024 + 1), lambda: True)
 
 
 def test_the_hook_runs_once_the_answer_is_allowed_out_and_never_for_a_refusal():
     def answer(ledger, recheck, **more):
         calls = []
-        response = CheckedResponse(
+        response = answer_of(
             b'{"text":"x"}',
             lambda: calls.append("recheck") or recheck,
             ledger=ledger,
@@ -200,7 +203,7 @@ def test_a_hook_that_fails_does_not_cost_the_reader_the_answer():
     def broken():
         raise RuntimeError("the count could not be written")
 
-    response = CheckedResponse(b'{"text":"x"}', lambda: True, on_emit=broken)
+    response = answer_of(b'{"text":"x"}', lambda: True, on_emit=broken)
     assert app_for(response).get("/t").json() == {"text": "x"}
 
 
@@ -212,7 +215,7 @@ def test_an_interface_gives_the_byte_budgets_refusal_its_own_shape():
             {"code": "rate_limited", "was": detail}, status, {"Retry-After": str(retry_after)}
         )
 
-    response = CheckedResponse(
+    response = answer_of(
         b'{"text":"x"}',
         lambda: True,
         ledger=FakeLedger(reserve=False),

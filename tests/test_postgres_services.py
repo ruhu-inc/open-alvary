@@ -35,8 +35,10 @@ def test_pg_legacy_page_is_bounded_and_never_loads_whole_corpus(pg_engine, monke
         result = TestClient(create_app(store)).get("/sources?limit=2&offset=1")
         assert result.status_code == 200
         assert result.json()["total"] == 5 and len(result.json()["items"]) == 2
-        assert len(statements) == 5  # authority lookup/check, the gates' columns, count, bounded joined page
-        assert "LIMIT" in statements[-1] and "OFFSET" in statements[-1]
+        # One snapshot, authority lookup/check, the gates' columns, count, bounded joined page; then the last
+        # check's own snapshot, authority lookup/check, the gates' columns and the page's records (AR24).
+        assert len(statements) == 11
+        assert "LIMIT" in statements[5] and "OFFSET" in statements[5]
         assert not any("versions" in statement or "staging" in statement for statement in statements)
     finally:
         event.remove(pg_engine, "before_cursor_execute", capture)

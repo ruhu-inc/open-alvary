@@ -125,8 +125,13 @@ def test_the_router_never_allows_more_than_ten_seconds(store, cleared):
 
 # --- The last disclosure check --------------------------------------------------------------------
 
-# The policy is read when the call is admitted (1), after the work (2) and after the answer is encoded (3).
-POINTS = [pytest.param(2, id="during-the-work"), pytest.param(3, id="between-encoding-and-send")]
+# The policy is read when the call is admitted (1), after the work (2), and by the
+# shared final check after the answer is encoded: before it looks again (3) and after (4).
+POINTS = [
+    pytest.param(2, id="during-the-work"),
+    pytest.param(3, id="between-encoding-and-send"),
+    pytest.param(4, id="during-the-final-check"),
+]
 
 
 @pytest.mark.parametrize("caller", PROFILES)
@@ -135,10 +140,10 @@ POINTS = [pytest.param(2, id="during-the-work"), pytest.param(3, id="between-enc
 def test_a_policy_change_before_the_first_byte_withholds_the_answer(
     store, cleared, monkeypatch, caller, changes_at, name
 ):
-    if name == "check_claim" and changes_at == 3:
+    if name == "check_claim" and changes_at >= 3:
         # With no signing key in this fixture check_claim answers with a tool error, raised before the
-        # check after the work: it has two reads, and the second is the one after encoding (covered above).
-        changes_at = 2
+        # check after the work: it has no read after the work.
+        changes_at -= 1
     store.save(cleared)
     reads = {"count": 0}
 
@@ -147,6 +152,7 @@ def test_a_policy_change_before_the_first_byte_withholds_the_answer(
         return Restrictions(closed=True) if reads["count"] >= changes_at else Restrictions()
 
     monkeypatch.setattr("api.mcp.restrictions", policy)
+    monkeypatch.setattr("api.disclosure.restrictions", policy)
     client, _ = _app(store)
     reply = caller(client, "tools/call", {"name": name, "arguments": _valid_arguments(cleared)[name]})
     _is_the_bounded_timeout(reply)
@@ -162,13 +168,14 @@ def test_a_policy_change_after_the_answer_left_reaches_the_next_call_not_this_on
 
     def policy():
         reads["count"] += 1
-        return Restrictions(closed=True) if reads["count"] == 5 else Restrictions()
+        return Restrictions(closed=True) if reads["count"] == 6 else Restrictions()
 
     monkeypatch.setattr("api.mcp.restrictions", policy)
+    monkeypatch.setattr("api.disclosure.restrictions", policy)
     client, _ = _app(store)
     first = caller(client, "tools/call", {"name": "get_coverage", "arguments": {}})
-    assert first.status_code == 200 and first.json()["result"]["isError"] is False and reads["count"] == 3
-    # The fourth read admits the second call; the fifth, after its work, finds the policy changed.
+    assert first.status_code == 200 and first.json()["result"]["isError"] is False and reads["count"] == 4
+    # The fifth read admits the second call; the sixth, after its work, finds the policy changed.
     _is_the_bounded_timeout(caller(client, "tools/call", {"name": "get_coverage", "arguments": {}}))
 
 
@@ -309,7 +316,9 @@ def test_the_deadline_is_checked_again_after_encoding(store, cleared, caller, mo
         elapsed[0] = 15
         return reply
 
-    monkeypatch.setattr(mcp, "time", SimpleNamespace(monotonic=lambda: time.monotonic() + elapsed[0]))
+    clock = time.monotonic
+    monkeypatch.setattr(mcp, "time", SimpleNamespace(monotonic=lambda: clock() + elapsed[0]))
+    monkeypatch.setattr("api.disclosure.monotonic", lambda: clock() + elapsed[0])
     monkeypatch.setattr(mcp, "JSONResponse", encode)
     client, _ = _app(store)
     _is_the_bounded_timeout(caller(client, "tools/call", {"name": "get_coverage", "arguments": {}}))

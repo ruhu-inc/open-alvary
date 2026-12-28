@@ -265,6 +265,7 @@ def test_last_tool_check_after_encoding(store, tmp_path, monkeypatch, policy, pr
     client = TestClient(create_app(store, tmp_path))
     now = time.monotonic()
     monkeypatch.setattr(mcp, "time", SimpleNamespace(monotonic=lambda: now))
+    monkeypatch.setattr("api.disclosure.monotonic", lambda: now)
     original = mcp._result
 
     def race(*args):

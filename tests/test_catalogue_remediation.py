@@ -98,7 +98,8 @@ def test_confirmed_metadata_query_does_not_decode_the_whole_catalogue(
 
     monkeypatch.setattr(LegacyRepository, "_pair", staticmethod(pair))
     page = TestClient(create_app(store, tmp_path)).get("/search?q=cataloguebatch&limit=25&offset=100").json()
-    assert page["total"] == 1000 and len(decoded) == 25
+    # The page's own 25 records, and the same 25 looked at once more before they are sent (AR24).
+    assert page["total"] == 1000 and len(decoded) == 50 and sorted(decoded[:25]) == sorted(decoded[25:])
 
 
 def test_two_same_day_releases_and_legacy_links_keep_bytes_and_current_withdrawal(catalogue, store, tmp_path):

@@ -14,6 +14,7 @@ from pydantic import ValidationError
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
+from api import disclosure
 from api.admission import AdmissionConfig, AdmissionMiddleware, AdmissionStore, published_policy
 from api.catalogue import MAX_CITATION, MAX_OFFSET, InvalidSearch, LegacyCatalogue, SourceUnavailable
 from api.catalogue import normalize_citation as normalize_citation
@@ -106,8 +107,7 @@ def create_app(
     @contextmanager
     def catalogue_session():
         with app.state.store.engine.begin() as connection:
-            check_legacy_authority(connection, write=False)
-            yield LegacyCatalogue(LegacyRepository(connection))
+            yield LegacyCatalogue(LegacyRepository(disclosure.snapshot(connection)))
 
     app.include_router(
         create_mcp_router(catalogue_session, (SQLAlchemyError, ValidationError, PublicUnavailable))
@@ -139,11 +139,12 @@ def create_app(
     def project():
         return project_info()
 
+    app.router.route_class = disclosure.checked_route(catalogue_session, lambda request: None)
+
     def catalogue():
         # The HTTP dependency owns transaction lifetime; repositories/services never commit.
         with app.state.store.engine.begin() as connection:
-            check_legacy_authority(connection, write=False)
-            yield LegacyCatalogue(LegacyRepository(connection))
+            yield LegacyCatalogue(LegacyRepository(disclosure.snapshot(connection)))
 
     @app.exception_handler(SourceUnavailable)
     async def source_missing(request, exception):
@@ -212,7 +213,7 @@ def create_app(
         )
         return CheckedResponse(
             page.model_dump_json().encode(),
-            recheck,
+            disclosure.of(request, recheck),
             ledger=app.state.ledger,
             scopes=scopes,
             lease_seconds=limits.emission_lease_seconds if limits is not None else None,
@@ -249,7 +250,7 @@ def create_app(
         return LegacyReleases(app.state.store, release_root).listing()
 
     @app.get("/releases/{release_id}/{jurisdiction}/{mode}/{filename}")
-    def release_file(release_id: str, jurisdiction: str, mode: str, filename: str):
+    def release_file(request: Request, release_id: str, jurisdiction: str, mode: str, filename: str):
         if downloads_path is not None:
             return RedirectResponse(f"{downloads_path}/{release_id}/{jurisdiction}/{mode}/{filename}", 308)
         try:
@@ -268,7 +269,7 @@ def create_app(
                 return False
             return True
 
-        return CheckedFileResponse(path, recheck, filename=filename)
+        return CheckedFileResponse(path, disclosure.of(request, recheck), filename=filename)
 
     return app
 

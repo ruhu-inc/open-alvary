@@ -22,7 +22,7 @@ from fastapi import APIRouter, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response
 
-from api import text_index
+from api import disclosure, text_index
 from api.catalogue import NO_WORDS, InvalidSearch, settled, within_plan
 from api.credentials import audience
 from api.mcp_schemas import OUTPUT_SCHEMAS
@@ -44,6 +44,19 @@ SUPPORTED_PROTOCOL_VERSIONS = ["2026-07-28", "2025-06-18"]
 ACCEPTED_HEADER_VERSIONS = frozenset({"2026-07-28", "2025-06-18", "2025-03-26"})
 # Tool answers stay inside the MCP payload budget (BUD-01: 64 KiB), never shortened.
 MAX_TOOL_BYTES = 60 * 1024
+# Worked out a second time just before they are sent, and sent only if nothing of them changed. The other
+# tools rank, sign or count, so for those every record and text they name is looked at again instead.
+READ_AGAIN = frozenset(
+    {
+        "get_source",
+        "get_relationships",
+        "get_legal_changes",
+        "list_expressions",
+        "get_anchor",
+        "resolve_citation",
+        "get_change",
+    }
+)
 # MCP-03: the complete serialized response, envelope and escapes included. The payload limit above is
 # checked on the decoded answer; this one on the bytes that would leave. They are separate limits.
 MAX_ENVELOPE_BYTES = 64 * 1024
@@ -1065,23 +1078,6 @@ def _fewer_changes(payload: dict) -> dict:
     return payload
 
 
-def _last_look(catalogue_factory, read, answer: dict) -> None:
-    """A last look, in a fresh transaction, before the answer is handed over (GRF-11): a link or change
-    withdrawn, a record gone from public view or a list that moved since it was read, and nothing of the
-    answer is given. Asked again, the caller gets the list as it now is."""
-    try:
-        with catalogue_factory() as fresh:
-            same = settled(read(fresh).model_dump(mode="json"))
-    except (LookupError, InvalidSearch, FeedError):
-        same = None
-    if same != settled(answer):
-        raise FeedError(
-            503,
-            "temporarily_unavailable",
-            "The list changed while this answer was being prepared. Call the tool again.",
-        )
-
-
 def _listed_changes(changes, allowed_source_ids: frozenset[str] | None) -> None:
     """On a plan with a record list, a later change by a law off the list keeps its warning and its
     sentence (the reader must still be told the words may not be current) but names no record off the
@@ -1186,9 +1182,25 @@ def create_router(
         get_anchor refuses a larger part before any of it is written, so the refusal is what the
         organisation's data a day is charged for, not the words it never receives."""
         try:
-            return read_tool(
-                tool_meta, name, arguments, plan, keyed, allowed_source_ids, anchor_text_bytes, caller
-            )
+            terms = keyed, allowed_source_ids, anchor_text_bytes, caller
+            with catalogue_factory() as service:
+                payload = read_tool(service, tool_meta, name, arguments, plan, *terms)
+                seen = None if name in READ_AGAIN else disclosure.standing(service, payload)
+
+            def holds() -> bool:
+                """Everything of this answer is as it was read, asked in a fresh transaction (AR24)."""
+                with catalogue_factory() as fresh:
+                    if seen is not None:
+                        return disclosure.standing(fresh, payload) == seen
+                    try:
+                        # The plan was asked, and its allowance used, when the answer was read.
+                        again = read_tool(fresh, {}, name, arguments, EVERYWHERE, *terms)
+                    except (LookupError, InvalidSearch, FeedError):
+                        return False
+                    return again is not None and settled(again) == settled(payload)
+
+            tool_meta["holds"] = holds
+            return payload
         except LookupError:
             if isinstance(arguments, dict):
                 with catalogue_factory() as service:
@@ -1207,6 +1219,7 @@ def create_router(
             raise
 
     def read_tool(
+        service,
         tool_meta,
         name,
         arguments,
@@ -1218,387 +1231,382 @@ def create_router(
     ):
         if not isinstance(arguments, dict):
             return None
-        with catalogue_factory() as service:
 
-            def applicable(jurisdiction, as_of, source_id):
-                """An applicable-law scope (api.applicable); its records are read under the plan as REST's."""
-                scope = service.applicable_scope(jurisdiction, as_of or None, named=source_id)
-                plan.admit(*sorted(scope.jurisdictions))
-                return scope
+        def applicable(jurisdiction, as_of, source_id):
+            """An applicable-law scope (api.applicable); its records are read under the plan as REST's."""
+            scope = service.applicable_scope(jurisdiction, as_of or None, named=source_id)
+            plan.admit(*sorted(scope.jurisdictions))
+            return scope
 
-            if name == "search_catalogue" and set(arguments) <= {"query", "limit", "jurisdiction"}:
-                query, limit = arguments.get("query"), arguments.get("limit", 10)
-                jurisdiction = arguments.get("jurisdiction")
-                unnamed_search = jurisdiction is None
-                if not isinstance(query, str) or not 1 <= len(query) <= 500:
+        if name == "search_catalogue" and set(arguments) <= {"query", "limit", "jurisdiction"}:
+            query, limit = arguments.get("query"), arguments.get("limit", 10)
+            jurisdiction = arguments.get("jurisdiction")
+            unnamed_search = jurisdiction is None
+            if not isinstance(query, str) or not 1 <= len(query) <= 500:
+                return None
+            if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 25:
+                return None
+            if jurisdiction is not None:
+                if not isinstance(jurisdiction, str) or not 2 <= len(jurisdiction) <= 40:
                     return None
-                if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 25:
+                jurisdiction = jurisdiction.lower()
+                plan.admit(jurisdiction)
+            else:
+                jurisdiction = plan.within(j.id for j in service.jurisdictions())
+            if allowed_source_ids is not None:
+                if not normalize_citation(query):
                     return None
-                if jurisdiction is not None:
-                    if not isinstance(jurisdiction, str) or not 2 <= len(jurisdiction) <= 40:
-                        return None
-                    jurisdiction = jurisdiction.lower()
-                    plan.admit(jurisdiction)
-                else:
-                    jurisdiction = plan.within(j.id for j in service.jurisdictions())
-                if allowed_source_ids is not None:
-                    if not normalize_citation(query):
-                        return None
-                    if not search_words(query):
-                        return SearchPage(total=0, items=(), notices=(NO_WORDS,)).model_dump(mode="json")
-                    if not allowed_source_ids:
-                        return SearchPage(total=0, items=(), notices=()).model_dump(mode="json")
-                    by_text, notices = service._by_text(query, jurisdiction)
-                    by_text = by_text & allowed_source_ids
-                    total, pairs = service.repository.search_page(
-                        query,
-                        by_text,
-                        jurisdiction=jurisdiction,
-                        limit=limit,
-                        offset=0,
-                        access_where=service.repository._sources.c.id.in_(sorted(allowed_source_ids)),
-                    )
-                    return SearchPage(total=total, items=service._views(pairs), notices=notices).model_dump(
-                        mode="json"
-                    )
-                payload = service.search(query, jurisdiction=jurisdiction, limit=limit, offset=0).model_dump(
+                if not search_words(query):
+                    return SearchPage(total=0, items=(), notices=(NO_WORDS,)).model_dump(mode="json")
+                if not allowed_source_ids:
+                    return SearchPage(total=0, items=(), notices=()).model_dump(mode="json")
+                by_text, notices = service._by_text(query, jurisdiction)
+                by_text = by_text & allowed_source_ids
+                total, pairs = service.repository.search_page(
+                    query,
+                    by_text,
+                    jurisdiction=jurisdiction,
+                    limit=limit,
+                    offset=0,
+                    access_where=service.repository._sources.c.id.in_(sorted(allowed_source_ids)),
+                )
+                return SearchPage(total=total, items=service._views(pairs), notices=notices).model_dump(
                     mode="json"
                 )
-                if unnamed_search:
-                    notice = _scoped_search_notice(plan, allowed_source_ids)
-                    if notice is not None:
-                        payload["notices"] = [*(payload.get("notices") or ()), notice]
-                return payload
-            if name == "get_source" and set(arguments) == {"source_id"}:
-                if not isinstance(arguments["source_id"], str) or not 1 <= len(arguments["source_id"]) <= 160:
-                    return None
-                view = service.source(arguments["source_id"])
-                plan.admit(view.jurisdiction_id)
-                return view.model_dump(mode="json")
-            if name == "get_relationships" and {"source_id"} <= set(arguments) <= {
-                "source_id",
-                "relation_type",
-                "locator",
-                "limit",
-                "cursor",
-            }:
-                source_id, kind = arguments["source_id"], arguments.get("relation_type")
-                limit, cursor = arguments.get("limit", 25), arguments.get("cursor")
-                locator = arguments.get("locator")
-                if not isinstance(source_id, str) or not 1 <= len(source_id) <= 160:
-                    return None
-                if kind is not None and kind not in EDGE_ORDER:
-                    return None
-                if locator is not None and (not isinstance(locator, str) or not 1 <= len(locator) <= 300):
-                    return None
-                if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 100:
-                    return None
-                if cursor is not None and (not isinstance(cursor, str) or len(cursor) > 200):
-                    return None
-                plan.admit(service.source(source_id).jurisdiction_id)
-                # Each citation carries its paragraph's words: a page larger than a tool answer is refused,
-                # never shortened (BUD-01).
-                asked = dict(
-                    kinds=[kind] if kind else None,
-                    limit=limit,
-                    cursor=cursor,
-                    locator=locator,
-                    audience=caller,
+            payload = service.search(query, jurisdiction=jurisdiction, limit=limit, offset=0).model_dump(
+                mode="json"
+            )
+            if unnamed_search:
+                notice = _scoped_search_notice(plan, allowed_source_ids)
+                if notice is not None:
+                    payload["notices"] = [*(payload.get("notices") or ()), notice]
+            return payload
+        if name == "get_source" and set(arguments) == {"source_id"}:
+            if not isinstance(arguments["source_id"], str) or not 1 <= len(arguments["source_id"]) <= 160:
+                return None
+            view = service.source(arguments["source_id"])
+            plan.admit(view.jurisdiction_id)
+            return view.model_dump(mode="json")
+        if name == "get_relationships" and {"source_id"} <= set(arguments) <= {
+            "source_id",
+            "relation_type",
+            "locator",
+            "limit",
+            "cursor",
+        }:
+            source_id, kind = arguments["source_id"], arguments.get("relation_type")
+            limit, cursor = arguments.get("limit", 25), arguments.get("cursor")
+            locator = arguments.get("locator")
+            if not isinstance(source_id, str) or not 1 <= len(source_id) <= 160:
+                return None
+            if kind is not None and kind not in EDGE_ORDER:
+                return None
+            if locator is not None and (not isinstance(locator, str) or not 1 <= len(locator) <= 300):
+                return None
+            if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 100:
+                return None
+            if cursor is not None and (not isinstance(cursor, str) or len(cursor) > 200):
+                return None
+            plan.admit(service.source(source_id).jurisdiction_id)
+            # Each citation carries its paragraph's words: a page larger than a tool answer is refused,
+            # never shortened (BUD-01).
+            asked = dict(
+                kinds=[kind] if kind else None,
+                limit=limit,
+                cursor=cursor,
+                locator=locator,
+                audience=caller,
+            )
+            answer = _bounded(
+                service.relationships(source_id, **asked).model_dump(mode="json"),
+                "links (a smaller limit)",
+            )
+            return answer
+        if name == "get_legal_changes" and {"source_id"} <= set(arguments) <= {
+            "source_id",
+            "locator",
+            "limit",
+            "cursor",
+        }:
+            source_id, locator = arguments["source_id"], arguments.get("locator")
+            limit, cursor = arguments.get("limit", 50), arguments.get("cursor")
+            if not isinstance(source_id, str) or not 1 <= len(source_id) <= 160:
+                return None
+            if locator is not None and (not isinstance(locator, str) or not 1 <= len(locator) <= 300):
+                return None
+            if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 100:
+                return None
+            if cursor is not None and (not isinstance(cursor, str) or len(cursor) > 200):
+                return None
+            if allowed_source_ids is not None and source_id not in allowed_source_ids:
+                raise LookupError("Source not available")
+            plan.admit(service.source(source_id).jurisdiction_id)
+            asked = dict(locator=locator, limit=limit, cursor=cursor)
+            payload = service.legal_changes(source_id, **asked).model_dump(mode="json")
+            _listed_changes(payload.get("items"), allowed_source_ids)
+            return _bounded(payload, "changes (a smaller limit)")
+        if name == "list_expressions" and set(arguments) == {"source_id"}:
+            source_id = arguments["source_id"]
+            if not isinstance(source_id, str) or not 1 <= len(source_id) <= 160:
+                return None
+            plan.admit(service.source(source_id).jurisdiction_id)
+            return _bounded(service.expressions(source_id).model_dump(mode="json"))
+        if name == "get_anchor" and set(arguments) in ({"anchor_id"}, {"anchor_id", "as_of"}):
+            as_of = _date(arguments.get("as_of"))
+            if as_of is False or ("as_of" in arguments and as_of is None):
+                return None
+            anchor_id = arguments["anchor_id"]
+            if not isinstance(anchor_id, str) or not 1 <= len(anchor_id) <= 160:
+                return None
+            view = service.anchor(anchor_id, as_of=as_of) if as_of else service.anchor(anchor_id)
+            if allowed_source_ids is not None and view.source_id not in allowed_source_ids:
+                raise LookupError("Source not available")
+            plan.admit(service.source(view.source_id).jurisdiction_id)
+            if anchor_text_bytes is not None and len(view.text.encode()) > anchor_text_bytes:
+                raise TooLarge(
+                    f"result_too_large: this part holds more than {anchor_text_bytes:,} bytes of words; "
+                    "name a smaller part."
                 )
-                answer = _bounded(
-                    service.relationships(source_id, **asked).model_dump(mode="json"),
-                    "links (a smaller limit)",
+            payload = view.model_dump(mode="json")
+            _listed_changes(payload.get("unapplied_changes"), allowed_source_ids)
+            if len(json.dumps(payload, ensure_ascii=False).encode()) > MAX_TOOL_BYTES:
+                raise TooLarge(
+                    "result_too_large: this part is larger than one answer may be; read bytes "
+                    f"{view.start_byte} to {view.end_byte} of /api/v1/versions/{view.version_id}/text"
                 )
-                _last_look(catalogue_factory, lambda s: s.relationships(source_id, **asked), answer)
-                return answer
-            if name == "get_legal_changes" and {"source_id"} <= set(arguments) <= {
-                "source_id",
-                "locator",
-                "limit",
-                "cursor",
-            }:
-                source_id, locator = arguments["source_id"], arguments.get("locator")
-                limit, cursor = arguments.get("limit", 50), arguments.get("cursor")
-                if not isinstance(source_id, str) or not 1 <= len(source_id) <= 160:
+            return payload
+        if name == "search_text" and {"query"} <= set(arguments) <= {
+            "query",
+            "jurisdiction",
+            "language",
+            "as_of",
+            "limit",
+            "cursor",
+            "scope",
+        }:
+            query, limit, cursor = arguments["query"], arguments.get("limit", 5), arguments.get("cursor")
+            as_of, language = _date(arguments.get("as_of")), _language(arguments.get("language"))
+            jurisdiction = arguments.get("jurisdiction")
+            unnamed_search = jurisdiction is None
+            if (
+                not isinstance(query, str)
+                or not 1 <= len(query) <= 2000
+                or as_of is False
+                or language is False
+            ):
+                return None
+            if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 10:
+                return None
+            if cursor is not None and (not isinstance(cursor, str) or len(cursor) > 200):
+                return None
+            if arguments.get("scope", "applicable") != "applicable":
+                return None
+            if jurisdiction is not None:
+                if not isinstance(jurisdiction, str) or not 2 <= len(jurisdiction) <= 40:
                     return None
-                if locator is not None and (not isinstance(locator, str) or not 1 <= len(locator) <= 300):
-                    return None
-                if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 100:
-                    return None
-                if cursor is not None and (not isinstance(cursor, str) or len(cursor) > 200):
-                    return None
-                if allowed_source_ids is not None and source_id not in allowed_source_ids:
-                    raise LookupError("Source not available")
-                plan.admit(service.source(source_id).jurisdiction_id)
-                asked = dict(locator=locator, limit=limit, cursor=cursor)
-                payload = service.legal_changes(source_id, **asked).model_dump(mode="json")
-                _last_look(catalogue_factory, lambda s: s.legal_changes(source_id, **asked), payload)
-                _listed_changes(payload.get("items"), allowed_source_ids)
-                return _bounded(payload, "changes (a smaller limit)")
-            if name == "list_expressions" and set(arguments) == {"source_id"}:
-                source_id = arguments["source_id"]
-                if not isinstance(source_id, str) or not 1 <= len(source_id) <= 160:
-                    return None
-                plan.admit(service.source(source_id).jurisdiction_id)
-                return _bounded(service.expressions(source_id).model_dump(mode="json"))
-            if name == "get_anchor" and set(arguments) in ({"anchor_id"}, {"anchor_id", "as_of"}):
-                as_of = _date(arguments.get("as_of"))
-                if as_of is False or ("as_of" in arguments and as_of is None):
-                    return None
-                anchor_id = arguments["anchor_id"]
-                if not isinstance(anchor_id, str) or not 1 <= len(anchor_id) <= 160:
-                    return None
-                view = service.anchor(anchor_id, as_of=as_of) if as_of else service.anchor(anchor_id)
-                if allowed_source_ids is not None and view.source_id not in allowed_source_ids:
-                    raise LookupError("Source not available")
-                plan.admit(service.source(view.source_id).jurisdiction_id)
-                if anchor_text_bytes is not None and len(view.text.encode()) > anchor_text_bytes:
-                    raise TooLarge(
-                        f"result_too_large: this part holds more than {anchor_text_bytes:,} bytes of words; "
-                        "name a smaller part."
-                    )
-                payload = view.model_dump(mode="json")
-                _listed_changes(payload.get("unapplied_changes"), allowed_source_ids)
-                if len(json.dumps(payload, ensure_ascii=False).encode()) > MAX_TOOL_BYTES:
-                    raise TooLarge(
-                        "result_too_large: this part is larger than one answer may be; read bytes "
-                        f"{view.start_byte} to {view.end_byte} of /api/v1/versions/{view.version_id}/text"
-                    )
-                return payload
-            if name == "search_text" and {"query"} <= set(arguments) <= {
-                "query",
-                "jurisdiction",
-                "language",
-                "as_of",
-                "limit",
-                "cursor",
-                "scope",
-            }:
-                query, limit, cursor = arguments["query"], arguments.get("limit", 5), arguments.get("cursor")
-                as_of, language = _date(arguments.get("as_of")), _language(arguments.get("language"))
-                jurisdiction = arguments.get("jurisdiction")
-                unnamed_search = jurisdiction is None
+                plan.admit(jurisdiction.lower())
+                jurisdictions = (jurisdiction.lower(),)
+            elif "scope" in arguments:
+                return None
+            else:
+                scope = plan.within(j.id for j in service.jurisdictions())
+                jurisdictions = None if scope is None else tuple(sorted(scope))
+            widened = applicable(jurisdictions[0], as_of, None) if "scope" in arguments else None
+            filters = text_index.Filters(jurisdictions=jurisdictions, language=language, as_of=as_of)
+            page = service.search_text(
+                query, filters, limit=limit, cursor=cursor, scope=widened, interface="mcp"
+            )
+            payload = page.model_dump(mode="json")
+            if unnamed_search:
+                notice = _scoped_search_notice(plan, allowed_source_ids)
+                if notice is not None:
+                    payload["notices"] = [*(payload.get("notices") or ()), notice]
+            return _bounded(payload)
+        if name == "resolve_citation" and {"citation"} <= set(arguments) <= {
+            "citation",
+            "as_of",
+            "language",
+        }:
+            citation = arguments["citation"]
+            as_of, language = _date(arguments.get("as_of")), _language(arguments.get("language"))
+            if (
+                not isinstance(citation, str)
+                or not 1 <= len(citation) <= 600
+                or as_of is False
+                or language is False
+            ):
+                return None
+            view = service.citations(citation, as_of=as_of, language=language)
+            if allowed_source_ids is not None:
+                view = within_plan(view, allowed_source_ids)
+            plan.admit(*(m.jurisdiction_id for m in view.matches))
+            return _bounded(view.model_dump(mode="json"))
+        if name == "retrieve_evidence" and {"query"} <= set(arguments) <= {
+            "query",
+            "jurisdictions",
+            "language",
+            "as_of",
+            "source_id",
+            "max_units",
+            "max_evidence_bytes",
+            "scope",
+        }:
+            query = arguments["query"]
+            as_of, language = _date(arguments.get("as_of")), _language(arguments.get("language"))
+            units, budget = arguments.get("max_units", 8), arguments.get("max_evidence_bytes", 24_576)
+            named = arguments.get("jurisdictions")
+            if (
+                not isinstance(query, str)
+                or not 1 <= len(query) <= 2000
+                or as_of is False
+                or language is False
+            ):
+                return None
+            if not isinstance(units, int) or isinstance(units, bool) or not 1 <= units <= 15:
+                return None
+            if not isinstance(budget, int) or isinstance(budget, bool) or not 4096 <= budget <= 40_960:
+                return None
+            if named is not None:
                 if (
-                    not isinstance(query, str)
-                    or not 1 <= len(query) <= 2000
-                    or as_of is False
-                    or language is False
+                    not isinstance(named, list)
+                    or not 1 <= len(named) <= 10
+                    or any(not isinstance(j, str) or not 2 <= len(j) <= 40 for j in named)
                 ):
                     return None
-                if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 10:
-                    return None
-                if cursor is not None and (not isinstance(cursor, str) or len(cursor) > 200):
-                    return None
-                if arguments.get("scope", "applicable") != "applicable":
-                    return None
-                if jurisdiction is not None:
-                    if not isinstance(jurisdiction, str) or not 2 <= len(jurisdiction) <= 40:
-                        return None
+                for jurisdiction in named:
                     plan.admit(jurisdiction.lower())
-                    jurisdictions = (jurisdiction.lower(),)
-                elif "scope" in arguments:
-                    return None
-                else:
-                    scope = plan.within(j.id for j in service.jurisdictions())
-                    jurisdictions = None if scope is None else tuple(sorted(scope))
-                widened = applicable(jurisdictions[0], as_of, None) if "scope" in arguments else None
-                filters = text_index.Filters(jurisdictions=jurisdictions, language=language, as_of=as_of)
-                page = service.search_text(
-                    query, filters, limit=limit, cursor=cursor, scope=widened, interface="mcp"
+                jurisdictions = tuple(sorted({j.lower() for j in named}))
+            else:
+                scope = plan.within(j.id for j in service.jurisdictions())
+                jurisdictions = None if scope is None else tuple(sorted(scope))
+            source_id = arguments.get("source_id")
+            if source_id is not None and (not isinstance(source_id, str) or not 1 <= len(source_id) <= 160):
+                return None
+            if "scope" in arguments and (
+                arguments["scope"] != "applicable" or named is None or len(jurisdictions) != 1
+            ):
+                return None
+            widened = applicable(jurisdictions[0], as_of, source_id) if "scope" in arguments else None
+            if allowed_source_ids is not None:
+                effective_allowed = (
+                    {source_id} & allowed_source_ids if source_id is not None else set(allowed_source_ids)
                 )
-                payload = page.model_dump(mode="json")
-                if unnamed_search:
-                    notice = _scoped_search_notice(plan, allowed_source_ids)
-                    if notice is not None:
-                        payload["notices"] = [*(payload.get("notices") or ()), notice]
-                return _bounded(payload)
-            if name == "resolve_citation" and {"citation"} <= set(arguments) <= {
-                "citation",
-                "as_of",
-                "language",
-            }:
-                citation = arguments["citation"]
-                as_of, language = _date(arguments.get("as_of")), _language(arguments.get("language"))
-                if (
-                    not isinstance(citation, str)
-                    or not 1 <= len(citation) <= 600
-                    or as_of is False
-                    or language is False
-                ):
-                    return None
-                view = service.citations(citation, as_of=as_of, language=language)
-                if allowed_source_ids is not None:
-                    view = within_plan(view, allowed_source_ids)
-                plan.admit(*(m.jurisdiction_id for m in view.matches))
-                return _bounded(view.model_dump(mode="json"))
-            if name == "retrieve_evidence" and {"query"} <= set(arguments) <= {
-                "query",
-                "jurisdictions",
-                "language",
-                "as_of",
-                "source_id",
-                "max_units",
-                "max_evidence_bytes",
-                "scope",
-            }:
-                query = arguments["query"]
-                as_of, language = _date(arguments.get("as_of")), _language(arguments.get("language"))
-                units, budget = arguments.get("max_units", 8), arguments.get("max_evidence_bytes", 24_576)
-                named = arguments.get("jurisdictions")
-                if (
-                    not isinstance(query, str)
-                    or not 1 <= len(query) <= 2000
-                    or as_of is False
-                    or language is False
-                ):
-                    return None
-                if not isinstance(units, int) or isinstance(units, bool) or not 1 <= units <= 15:
-                    return None
-                if not isinstance(budget, int) or isinstance(budget, bool) or not 4096 <= budget <= 40_960:
-                    return None
-                if named is not None:
-                    if (
-                        not isinstance(named, list)
-                        or not 1 <= len(named) <= 10
-                        or any(not isinstance(j, str) or not 2 <= len(j) <= 40 for j in named)
-                    ):
-                        return None
-                    for jurisdiction in named:
-                        plan.admit(jurisdiction.lower())
-                    jurisdictions = tuple(sorted({j.lower() for j in named}))
-                else:
-                    scope = plan.within(j.id for j in service.jurisdictions())
-                    jurisdictions = None if scope is None else tuple(sorted(scope))
-                source_id = arguments.get("source_id")
-                if source_id is not None and (
-                    not isinstance(source_id, str) or not 1 <= len(source_id) <= 160
-                ):
-                    return None
-                if "scope" in arguments and (
-                    arguments["scope"] != "applicable" or named is None or len(jurisdictions) != 1
-                ):
-                    return None
-                widened = applicable(jurisdictions[0], as_of, source_id) if "scope" in arguments else None
-                if allowed_source_ids is not None:
-                    effective_allowed = (
-                        {source_id} & allowed_source_ids if source_id is not None else set(allowed_source_ids)
-                    )
-                    if effective_allowed:
-                        public_allowed = service._public(effective_allowed)
-                        if widened is not None:
-                            allowed_j = set(widened.jurisdictions)
-                            allowed_w = set(widened.admitted)
-                            effective_allowed = {
-                                sid
-                                for sid, (src, _) in public_allowed.items()
-                                if src.jurisdiction_id in allowed_j or sid in allowed_w
-                            }
-                        elif jurisdictions is not None:
-                            allowed_j = set(jurisdictions)
-                            effective_allowed = {
-                                sid
-                                for sid, (src, _) in public_allowed.items()
-                                if src.jurisdiction_id in allowed_j
-                            }
-                        else:
-                            effective_allowed = set(public_allowed)
-                    filters = text_index.Filters(
-                        jurisdictions=(),
-                        admitted=tuple(sorted(effective_allowed)),
-                        language=language,
-                        as_of=as_of,
-                        source_id=source_id if source_id in effective_allowed else None,
-                    )
+                if effective_allowed:
+                    public_allowed = service._public(effective_allowed)
                     if widened is not None:
-                        widened = dataclasses.replace(
-                            widened,
-                            within=None,
-                            admitted=tuple(sorted(effective_allowed)),
-                            statement=_listed_statement(
-                                widened.statement, len(effective_allowed & set(widened.admitted))
-                            ),
-                        )
-                else:
-                    filters = text_index.Filters(
-                        jurisdictions=jurisdictions, language=language, as_of=as_of, source_id=source_id
-                    )
-                pack = Retriever(service).retrieve(
-                    EvidenceRequest(
-                        query=query,
-                        filters=filters,
-                        max_units=units,
-                        max_evidence_bytes=budget,
-                        scope=widened,
-                    )
+                        allowed_j = set(widened.jurisdictions)
+                        allowed_w = set(widened.admitted)
+                        effective_allowed = {
+                            sid
+                            for sid, (src, _) in public_allowed.items()
+                            if src.jurisdiction_id in allowed_j or sid in allowed_w
+                        }
+                    elif jurisdictions is not None:
+                        allowed_j = set(jurisdictions)
+                        effective_allowed = {
+                            sid
+                            for sid, (src, _) in public_allowed.items()
+                            if src.jurisdiction_id in allowed_j
+                        }
+                    else:
+                        effective_allowed = set(public_allowed)
+                filters = text_index.Filters(
+                    jurisdictions=(),
+                    admitted=tuple(sorted(effective_allowed)),
+                    language=language,
+                    as_of=as_of,
+                    source_id=source_id if source_id in effective_allowed else None,
                 )
-                payload = pack.model_dump(mode="json")
-                if allowed_source_ids is not None:
-                    payload = _listed_pack(payload, allowed_source_ids)
-                elif named is None:
-                    notice = _scoped_search_notice(plan, allowed_source_ids)
-                    if notice is not None and isinstance(payload.get("coverage"), dict):
-                        payload["coverage"]["notices"] = [*(payload["coverage"].get("notices") or ()), notice]
-                return _bounded(_fewer_changes(payload))
-            if name == "check_claim" and set(arguments) <= {
-                "citation",
-                "anchor_id",
-                "quote",
-                "as_of",
-                "jurisdiction",
-                "language",
-                "reading",
-            }:
-                from api.receipts import load_signer_from_env
-                from retrieval.verify import VerifyToolError, verify_claim
-
-                debited = False
-
-                def admit_once(code: str) -> None:
-                    nonlocal debited
-                    if not plan.covers(code) and not debited:
-                        plan.admit(code)
-                        debited = True
-
-                active_signer = signer() if signer is not None else load_signer_from_env()
-                try:
-                    result = verify_claim(
-                        service,
-                        arguments,
-                        signer=active_signer,
-                        tool_meta=tool_meta,
-                        allowed_source_ids=allowed_source_ids,
-                        check_jurisdiction=admit_once,
+                if widened is not None:
+                    widened = dataclasses.replace(
+                        widened,
+                        within=None,
+                        admitted=tuple(sorted(effective_allowed)),
+                        statement=_listed_statement(
+                            widened.statement, len(effective_allowed & set(widened.admitted))
+                        ),
                     )
-                except VerifyToolError as error:
-                    msg = (
-                        error.message
-                        if error.message.startswith(f"{error.code}:")
-                        else f"{error.code}: {error.message}"
-                    )
-                    raise _VerifyError(error.code, msg, error.extra) from None
-                return _bounded(result)
-            if name == "check_currentness" and set(arguments) == {"items"}:
-                try:
-                    request = CheckRequest.model_validate(arguments)
-                except ValueError:
-                    return None
-                connection = service.repository.connection
-                told = Withdrawals(connection) if connection.dialect.name == "postgresql" else None
-                checker = Checker(
+            else:
+                filters = text_index.Filters(
+                    jurisdictions=jurisdictions, language=language, as_of=as_of, source_id=source_id
+                )
+            pack = Retriever(service).retrieve(
+                EvidenceRequest(
+                    query=query,
+                    filters=filters,
+                    max_units=units,
+                    max_evidence_bytes=budget,
+                    scope=widened,
+                )
+            )
+            payload = pack.model_dump(mode="json")
+            if allowed_source_ids is not None:
+                payload = _listed_pack(payload, allowed_source_ids)
+            elif named is None:
+                notice = _scoped_search_notice(plan, allowed_source_ids)
+                if notice is not None and isinstance(payload.get("coverage"), dict):
+                    payload["coverage"]["notices"] = [*(payload["coverage"].get("notices") or ()), notice]
+            return _bounded(_fewer_changes(payload))
+        if name == "check_claim" and set(arguments) <= {
+            "citation",
+            "anchor_id",
+            "quote",
+            "as_of",
+            "jurisdiction",
+            "language",
+            "reading",
+        }:
+            from api.receipts import load_signer_from_env
+            from retrieval.verify import VerifyToolError, verify_claim
+
+            debited = False
+
+            def admit_once(code: str) -> None:
+                nonlocal debited
+                if not plan.covers(code) and not debited:
+                    plan.admit(code)
+                    debited = True
+
+            active_signer = signer() if signer is not None else load_signer_from_env()
+            try:
+                result = verify_claim(
                     service,
-                    withdrawn=told.item if told and keyed else None,
-                    merged=told.merged_item if told else None,
+                    arguments,
+                    signer=active_signer,
+                    tool_meta=tool_meta,
+                    allowed_source_ids=allowed_source_ids,
+                    check_jurisdiction=admit_once,
                 )
-                page = checker.check(request.items)
-                plan.admit(*sorted(checker.jurisdictions))
-                payload = page.model_dump(mode="json")
-                for result in payload.get("results") or ():
-                    _listed_changes(result.get("unapplied_changes"), allowed_source_ids)
-                return _bounded(payload)
-            if name in ("list_changes", "get_change"):
-                return changes_tool(service.repository.connection, name, arguments, keyed)
-            if name == "get_coverage" and not arguments:
-                return service.coverage().model_dump(mode="json")
+            except VerifyToolError as error:
+                msg = (
+                    error.message
+                    if error.message.startswith(f"{error.code}:")
+                    else f"{error.code}: {error.message}"
+                )
+                raise _VerifyError(error.code, msg, error.extra) from None
+            return _bounded(result)
+        if name == "check_currentness" and set(arguments) == {"items"}:
+            try:
+                request = CheckRequest.model_validate(arguments)
+            except ValueError:
+                return None
+            connection = service.repository.connection
+            told = Withdrawals(connection) if connection.dialect.name == "postgresql" else None
+            checker = Checker(
+                service,
+                withdrawn=told.item if told and keyed else None,
+                merged=told.merged_item if told else None,
+            )
+            page = checker.check(request.items)
+            plan.admit(*sorted(checker.jurisdictions))
+            payload = page.model_dump(mode="json")
+            for result in payload.get("results") or ():
+                _listed_changes(result.get("unapplied_changes"), allowed_source_ids)
+            return _bounded(payload)
+        if name in ("list_changes", "get_change"):
+            return changes_tool(service.repository.connection, name, arguments, keyed)
+        if name == "get_coverage" and not arguments:
+            return service.coverage().model_dump(mode="json")
         return None
 
     def guarded_tool(policy, deadline, tool_meta, name, *args):
@@ -1648,9 +1656,31 @@ def create_router(
                 "result_too_large", message, include_result_type=state.get("mcp_2026", False)
             )
             response = JSONResponse(_result(result.get("id"), refused))
-        if time.monotonic() >= state["tool_deadline"] or state["tool_lineage"] != restrictions():
+        name, holds = state.get("mcp_holds") or ("", lambda: True)  # a refusal names no record
+        verdict = await run_in_threadpool(
+            disclosure.decide,
+            disclosure.Disclosure(
+                operation=f"tool {name}",
+                resource=(),
+                holds=holds,
+                audience=audience(request),
+                deadline=state["tool_deadline"],
+                lineage=state["tool_lineage"],
+            ),
+        )
+        if verdict is disclosure.Verdict.ALLOWED:
+            return response
+        if verdict is not disclosure.Verdict.CHANGED:
             return unavailable(state)
-        return response
+        state["refusal"] = "temporarily_unavailable"
+        message = (
+            "temporarily_unavailable: the record changed while this answer was being prepared."
+            " Call the tool again."
+        )
+        refused = _tool_error(
+            "temporarily_unavailable", message, include_result_type=state.get("mcp_2026", False)
+        )
+        return JSONResponse(_result(result.get("id"), refused))
 
     async def handle(request: Request):
         request_id = request.state.request_id
@@ -1985,6 +2015,7 @@ def create_router(
                     ),
                     timeout=remaining,
                 )
+                request.state.mcp_holds = params["name"], tool_meta.pop("holds")
             except (TimeoutError, *unavailable):
                 return JSONResponse(
                     status_code=503,

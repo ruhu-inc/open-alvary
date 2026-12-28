@@ -38,7 +38,7 @@ from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 
-from api import courts, reader
+from api import courts, disclosure, reader
 from api.admission import AdmissionConfig, AdmissionMiddleware, AdmissionStore
 from api.catalogue import (
     FACETS,
@@ -303,8 +303,14 @@ def create_site_app(
     @contextmanager
     def catalogue():
         with store.engine.begin() as connection:
-            check_legacy_authority(connection, write=False)
-            yield LegacyCatalogue(LegacyRepository(connection))
+            yield LegacyCatalogue(LegacyRepository(disclosure.snapshot(connection)))
+
+    def changed(request: Request):
+        said = "The record changed while this answer was being sent. Request it again."
+        asked = request.state.request_id
+        return lambda status, detail: problem(503, "temporarily_unavailable", said, asked)
+
+    app.router.route_class = disclosure.checked_route(catalogue, changed)
 
     @contextmanager
     def change_session():
@@ -457,7 +463,7 @@ def create_site_app(
         )
         return CheckedResponse(
             payload,
-            recheck,
+            disclosure.of(request, recheck),
             ledger=ledger,
             scopes=scopes,
             lease_seconds=limits.emission_lease_seconds if limits is not None else None,
@@ -691,7 +697,7 @@ def create_site_app(
             return problem(503, "temporarily_unavailable", changed, asked_as)
 
         payload = json.dumps(answer, ensure_ascii=False, separators=(",", ":")).encode()
-        return CheckedResponse(payload, recheck, refusal=refusal)
+        return CheckedResponse(payload, disclosure.of(request, recheck), refusal=refusal)
 
     @app.post("/sources/{source_id}/cited")
     def cited(source_id: str, request: Request):
@@ -853,7 +859,7 @@ def create_site_app(
             return problem(503, "temporarily_unavailable", changed, asked_as)
 
         payload = json.dumps(answer, ensure_ascii=False, separators=(",", ":")).encode()
-        return CheckedResponse(payload, recheck, refusal=refusal)
+        return CheckedResponse(payload, disclosure.of(request, recheck), refusal=refusal)
 
     @app.get("/sources/{source_id}/case-law")
     def case_law(source_id: str, request: Request):
@@ -1024,7 +1030,7 @@ def create_site_app(
             return problem(503, "temporarily_unavailable", changed, asked_as)
 
         payload = json.dumps(answer, ensure_ascii=False, separators=(",", ":")).encode()
-        return CheckedResponse(payload, recheck, refusal=refusal)
+        return CheckedResponse(payload, disclosure.of(request, recheck), refusal=refusal)
 
     @app.get("/series/{series_id}")
     def one_series(series_id: str, request: Request):
@@ -1205,6 +1211,6 @@ def create_downloads_app(
 
         if traffic is not None:
             traffic.downloaded(request.scope, jurisdiction, mode)
-        return CheckedFileResponse(path, recheck, filename=filename)
+        return CheckedFileResponse(path, disclosure.of(request, recheck), filename=filename)
 
     return app
