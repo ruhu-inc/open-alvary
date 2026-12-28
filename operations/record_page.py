@@ -2,21 +2,21 @@
 before it is saved.
 
 The page reads one text from ``GET /site/v1/sources/{id}/text`` (api.site). That route refuses an answer
-over ``api.site.MAX_TEXT_BYTES``, and the catalogue under it refuses a text with more than
+over ``api.reader.MAX_TEXT_BYTES``, and the catalogue under it refuses a text with more than
 ``MAX_STRUCTURE_ROWS`` nodes; the page then says the text is too large and links the official copy.
 Loading a text in parts is not designed yet (PRD-05). Such a text is published all the same (owner,
 2026-11-25): the keyed API serves its words within its own bound. Publishing says which texts these are,
 on the run and on each one's document (operations.publish).
 
 Nothing here is estimated. A text is chosen by api.reader.reader_text, its answer is built by
-api.reader.answer and encoded by api.site.text_payload, as api.catalogue.LegacyCatalogue.reading and the
+api.reader.answer and encoded by api.reader.text_payload, as api.catalogue.LegacyCatalogue.reading and the
 route do, and both bounds are read where the site reads them: a size here is the size the site would send.
 """
 
 from dataclasses import dataclass
 from itertools import product
 
-from api import catalogue, reader, site
+from api import catalogue, reader
 from rights.policy import decide
 from schema.models import Corpus
 
@@ -48,7 +48,7 @@ class Unshown:
                 f"its structure has {self.nodes:,} nodes; one answer holds at most "
                 f"{catalogue.MAX_STRUCTURE_ROWS:,}"
             )
-        return f"its answer is up to {self.size:,} bytes; the page reads at most {site.MAX_TEXT_BYTES:,}"
+        return f"its answer is up to {self.size:,} bytes; the page reads at most {reader.MAX_TEXT_BYTES:,}"
 
 
 def largest_answer(text, texts, nodes, record) -> int:
@@ -64,7 +64,9 @@ def largest_answer(text, texts, nodes, record) -> int:
             outcomes.add((matched, tuple(missed)))
     languages = reader.stated(record)
     return max(
-        len(site.text_payload(reader.answer(text, nodes, texts, matched, list(missed), languages=languages)))
+        len(
+            reader.text_payload(reader.answer(text, nodes, texts, matched, list(missed), languages=languages))
+        )
         for matched, missed in outcomes
     )
 
@@ -91,6 +93,6 @@ def unshown(corpus: Corpus, jurisdiction: str) -> list[Unshown]:
                 found.append(Unshown(work, text.language, text.id, text.content_hash, count, None))
                 continue
             size = largest_answer(text, texts, nodes[text.id], places[work])
-            if size > site.MAX_TEXT_BYTES:
+            if size > reader.MAX_TEXT_BYTES:
                 found.append(Unshown(work, text.language, text.id, text.content_hash, count, size))
     return sorted(found, key=lambda u: (u.work, u.language, u.version))

@@ -7,7 +7,7 @@ or indexed."""
 
 from datetime import UTC, datetime
 
-from api import catalogue, reader, site
+from api import catalogue, reader
 from operations.publish import structure_rows
 from schema.models import SourceVersion
 
@@ -43,6 +43,6 @@ def shown(act: dict, provenance: dict, view: dict, built) -> dict:
     )
     nodes = structure_rows(act["id"], version.id, built)
     answer = reader.answer(version, nodes, [version], None, None)
-    if len(nodes) > catalogue.MAX_STRUCTURE_ROWS or len(site.text_payload(answer)) > site.MAX_TEXT_BYTES:
+    if len(nodes) > catalogue.MAX_STRUCTURE_ROWS or len(reader.text_payload(answer)) > reader.MAX_TEXT_BYTES:
         return out | {"state": "too-large"}
     return out | {"state": "ready", "answer": answer}

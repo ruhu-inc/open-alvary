@@ -14,6 +14,7 @@ from collections.abc import Sequence
 from datetime import UTC, date, datetime
 
 SCHEMA = "reader-1"
+MAX_TEXT_BYTES = 2 * 1024 * 1024  # one answer of the record page's text (PRD-05)
 INDENTS = frozenset({"subsection", "paragraph", "subparagraph"})
 UNSENT = frozenset({"definition", "quotation"})  # the page lays their words out as the text around them
 JUDGMENT = frozenset({"opinion", "order"})
@@ -236,3 +237,9 @@ def answer(version, nodes: Sequence, texts: Sequence, matched, missed, notice=No
         "notice": None,
         **(languages or NOTHING_STATED),
     }
+
+
+def text_payload(answer: dict) -> bytes:
+    """A ``reader-1`` answer as the text route sends it: the bytes MAX_TEXT_BYTES bounds. Publishing
+    measures a text with this too (operations.record_page), so what it reports is what the site sends."""
+    return json.dumps(answer, ensure_ascii=False, separators=(",", ":")).encode()

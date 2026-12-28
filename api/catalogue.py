@@ -2079,3 +2079,56 @@ class LegacyCatalogue:
             jurisdictions=dict(scopes),
             notice="Catalogue coverage only; not a claim of complete or current law.",
         )
+
+
+def within_plan(view: CitationView, allowed_source_ids: frozenset[str]) -> CitationView:
+    """A resolved citation without the sources a caller's plan does not cover: what is left is resolved,
+    ambiguous or unresolved on its own, and nothing of the rest is named."""
+    kept_matches = tuple(m for m in view.matches if m.id in allowed_source_ids)
+    provision = view.provision
+    if provision is not None:
+        kept_candidates = tuple(c for c in provision.candidates if c.source_id in allowed_source_ids)
+        nearest = (
+            provision.nearest
+            if provision.nearest is not None and provision.nearest.source_id in allowed_source_ids
+            else None
+        )
+        if not kept_matches:
+            provision = None
+        elif len(kept_candidates) == 1:
+            provision = provision.model_copy(
+                update={
+                    "status": "resolved",
+                    "reason": None,
+                    "candidates": kept_candidates,
+                    "nearest": None,
+                }
+            )
+        elif len(kept_candidates) > 1:
+            reason = (
+                "several_works"
+                if len({c.source_id for c in kept_candidates}) > 1
+                else "several_texts"
+                if len({c.version_id for c in kept_candidates}) > 1
+                else "repeated_number"
+            )
+            provision = provision.model_copy(
+                update={
+                    "status": "ambiguous",
+                    "reason": reason,
+                    "candidates": kept_candidates,
+                    "nearest": None,
+                }
+            )
+        else:
+            reason = provision.reason if provision.status == "unresolved" else "not_found"
+            provision = provision.model_copy(
+                update={
+                    "status": "unresolved",
+                    "reason": reason,
+                    "candidates": (),
+                    "nearest": nearest,
+                }
+            )
+    status = "resolved" if len(kept_matches) == 1 else "ambiguous" if kept_matches else "unresolved"
+    return view.model_copy(update={"status": status, "matches": kept_matches, "provision": provision})

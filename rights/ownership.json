@@ -1,0 +1,2110 @@
+{
+ "_": "Who writes what (D4-06). rights/ownership.py compares this with the code, the imports, the login plans and a migrated database. Change it only with the code it describes, in a commit a second person reads.",
+ "revision": 1,
+ "transports": [
+  "api.admin",
+  "api.console",
+  "api.main",
+  "api.mcp",
+  "api.service",
+  "api.site",
+  "api.v1",
+  "workbench.app"
+ ],
+ "composition": {
+  "api.vercel": "starts the public service",
+  "api.service": "puts the interfaces together"
+ },
+ "routines": {
+  "base.identity_check_legacy_authority(boolean)": {
+   "does": "says which catalogue holds authority",
+   "writes": []
+  },
+  "policy.accounts_permitted()": {
+   "does": "says whether accounts are in service",
+   "writes": []
+  },
+  "policy.accounts_access(text)": {
+   "does": "says whether an organisation has access; runs as its caller",
+   "writes": []
+  },
+  "policy.organisation_seat_limit(text)": {
+   "does": "an organisation's seats; runs as its caller",
+   "writes": []
+  },
+  "policy.public_usage_totals()": {
+   "does": "totals for the last 30 days, small ones withheld",
+   "writes": []
+  },
+  "accounts.traffic_months(date, integer, integer)": {
+   "does": "makes and drops the months' tables",
+   "writes": []
+  },
+  "policy.admit(jsonb)": {
+   "does": "admits a request",
+   "writes": [
+    "admission_bucket",
+    "admission_lease"
+   ]
+  },
+  "policy.release_admission(uuid)": {
+   "does": "ends its lease",
+   "writes": [
+    "admission_lease"
+   ]
+  },
+  "policy.reserve_bytes(jsonb)": {
+   "does": "reserves an answer's bytes",
+   "writes": [
+    "byte_bucket",
+    "byte_reservation",
+    "byte_reservation_scope"
+   ]
+  },
+  "policy.begin_emission(uuid)": {
+   "does": "marks the first byte sent",
+   "writes": [
+    "byte_reservation"
+   ]
+  },
+  "policy.settle_bytes(uuid, bigint, text)": {
+   "does": "settles what was sent",
+   "writes": [
+    "byte_reservation"
+   ]
+  },
+  "policy.release_bytes(uuid)": {
+   "does": "gives back what was not",
+   "writes": [
+    "byte_reservation"
+   ]
+  },
+  "policy.check_admin_key(jsonb)": {
+   "does": "checks an admin key and marks it used",
+   "writes": [
+    "admin_key"
+   ]
+  },
+  "policy.check_credential(jsonb)": {
+   "does": "checks a credential and marks it used",
+   "writes": [
+    "api_key",
+    "client_grant"
+   ]
+  },
+  "policy.record_usage(jsonb)": {
+   "does": "counts a keyed request",
+   "writes": [
+    "usage_day"
+   ]
+  },
+  "policy.record_traffic(jsonb)": {
+   "does": "counts a page",
+   "writes": [
+    "traffic_day",
+    "traffic_record_day",
+    "traffic_record_month",
+    "traffic_visitors"
+   ]
+  },
+  "policy.traffic_salt(bytea)": {
+   "does": "the day's salt",
+   "writes": [
+    "traffic_visitors"
+   ]
+  },
+  "policy.record_report(jsonb)": {
+   "does": "records a reader's report",
+   "writes": [
+    "reader_report"
+   ]
+  },
+  "policy.site_ticket_key(bytea)": {
+   "does": "the key of report tickets",
+   "writes": [
+    "site_ticket_key"
+   ]
+  },
+  "changes.purge_change_log(integer)": {
+   "does": "removes changes past their retention",
+   "writes": [
+    "change_event",
+    "feed_state"
+   ]
+  },
+  "policy.allocate_publication_revision()": {
+   "does": "takes the next publication revision",
+   "writes": [
+    "publication_revision"
+   ]
+  }
+ },
+ "facts": [
+  {
+   "fact": "The public catalogue: records, texts, parts, rights and links",
+   "writer": "api.store",
+   "tables": [
+    "base.jurisdictions",
+    "base.authorities",
+    "base.sources",
+    "base.rights",
+    "base.versions",
+    "base.structure",
+    "base.citations",
+    "base.amendments",
+    "base.translations",
+    "base.languages"
+   ],
+   "also": {
+    "exports.integrity": "rebuilds an empty catalogue from an export",
+    "api.identity": "reads and fills identity columns beside the records it was given",
+    "changes.admin": "an operator's hold or restriction on one record",
+    "operations.memberships": "adds a jurisdiction a reviewed membership names"
+   },
+   "views": [
+    "search index",
+    "record page",
+    "sitemaps"
+   ],
+   "logins": {
+    "publish": {
+     "jurisdictions": [
+      "INSERT",
+      "UPDATE"
+     ],
+     "authorities": [
+      "INSERT",
+      "UPDATE"
+     ],
+     "sources": [
+      "INSERT",
+      "UPDATE"
+     ],
+     "rights": [
+      "INSERT",
+      "UPDATE"
+     ],
+     "versions": [
+      "INSERT",
+      "UPDATE"
+     ],
+     "structure": [
+      "INSERT",
+      "UPDATE"
+     ],
+     "citations": [
+      "INSERT",
+      "UPDATE"
+     ],
+     "amendments": [
+      "INSERT",
+      "UPDATE"
+     ],
+     "translations": [
+      "INSERT",
+      "UPDATE"
+     ],
+     "languages": [
+      "INSERT",
+      "UPDATE"
+     ]
+    }
+   },
+   "importers": [
+    "accounts.access_admin",
+    "accounts.billing",
+    "accounts.operator",
+    "accounts.privacy",
+    "accounts.seals",
+    "api.identity",
+    "api.main",
+    "api.release_adapter",
+    "api.repositories",
+    "api.service",
+    "api.site",
+    "api.text_index",
+    "api.traffic",
+    "api.v1",
+    "api.vercel",
+    "changes.admin",
+    "changes.feed",
+    "changes.record",
+    "changes.worker",
+    "exports.release",
+    "exports.verify",
+    "operations.activation",
+    "operations.activation_admin",
+    "operations.activation_postgres",
+    "operations.citations",
+    "operations.cohorts",
+    "operations.coverage",
+    "operations.dated_held",
+    "operations.dated_reviews",
+    "operations.events",
+    "operations.journal_check",
+    "operations.legal_changes",
+    "operations.memberships",
+    "operations.precedent",
+    "operations.publish",
+    "operations.series",
+    "operations.treatments",
+    "retrieval.indexer",
+    "retrieval.projector",
+    "retrieval.qualifications",
+    "retrieval.worker",
+    "rights.logins",
+    "rights.recovery"
+   ]
+  },
+  {
+   "fact": "Languages of a jurisdiction in an export",
+   "writer": "exports.integrity",
+   "tables": [
+    "base.jurisdiction_languages"
+   ],
+   "also": {},
+   "views": [],
+   "logins": {},
+   "importers": [
+    "exports.verify"
+   ]
+  },
+  {
+   "fact": "Works, expressions and manifestations by identity",
+   "writer": "api.identity",
+   "tables": [
+    "base.identity_works",
+    "base.identity_expressions",
+    "base.identity_manifestations",
+    "base.identity_collections",
+    "base.identity_observations",
+    "base.identity_work_manifestations",
+    "base.identity_legacy_snapshots",
+    "base.identity_legacy_sources",
+    "base.identity_legacy_versions",
+    "base.identity_migration_state"
+   ],
+   "also": {},
+   "views": [],
+   "logins": {},
+   "importers": []
+  },
+  {
+   "fact": "Merged work identities",
+   "writer": "api.store",
+   "tables": [
+    "corpus.merged_identity"
+   ],
+   "also": {},
+   "views": [
+    "redirects of old IDs"
+   ],
+   "logins": {
+    "publish": {
+     "merged_identity": [
+      "INSERT"
+     ]
+    }
+   },
+   "importers": [
+    "accounts.access_admin",
+    "accounts.billing",
+    "accounts.operator",
+    "accounts.privacy",
+    "accounts.seals",
+    "api.identity",
+    "api.main",
+    "api.release_adapter",
+    "api.repositories",
+    "api.service",
+    "api.site",
+    "api.text_index",
+    "api.traffic",
+    "api.v1",
+    "api.vercel",
+    "changes.admin",
+    "changes.feed",
+    "changes.record",
+    "changes.worker",
+    "exports.release",
+    "exports.verify",
+    "operations.activation",
+    "operations.activation_admin",
+    "operations.activation_postgres",
+    "operations.citations",
+    "operations.cohorts",
+    "operations.coverage",
+    "operations.dated_held",
+    "operations.dated_reviews",
+    "operations.events",
+    "operations.journal_check",
+    "operations.legal_changes",
+    "operations.memberships",
+    "operations.precedent",
+    "operations.publish",
+    "operations.series",
+    "operations.treatments",
+    "retrieval.indexer",
+    "retrieval.projector",
+    "retrieval.qualifications",
+    "retrieval.worker",
+    "rights.logins",
+    "rights.recovery"
+   ]
+  },
+  {
+   "fact": "Records held back before they were public",
+   "writer": "changes.admin",
+   "tables": [
+    "corpus.privacy_hold"
+   ],
+   "also": {},
+   "views": [],
+   "logins": {},
+   "importers": []
+  },
+  {
+   "fact": "Reviewed legal events and currentness",
+   "writer": "operations.events",
+   "tables": [
+    "corpus.legal_event",
+    "corpus.currentness_profile"
+   ],
+   "also": {},
+   "views": [
+    "legal status"
+   ],
+   "logins": {
+    "publish": {
+     "legal_event": [
+      "INSERT",
+      "UPDATE"
+     ],
+     "currentness_profile": [
+      "INSERT",
+      "UPDATE"
+     ]
+    }
+   },
+   "importers": [
+    "operations.legal_changes",
+    "workbench.editorial"
+   ]
+  },
+  {
+   "fact": "What later laws did to a law's words",
+   "writer": "operations.legal_changes",
+   "tables": [
+    "corpus.legal_change"
+   ],
+   "also": {},
+   "views": [
+    "Changes to this law",
+    "warnings on a provision"
+   ],
+   "logins": {
+    "publish": {
+     "legal_change": [
+      "INSERT",
+      "UPDATE",
+      "DELETE"
+     ]
+    }
+   },
+   "importers": [
+    "operations.publish"
+   ]
+  },
+  {
+   "fact": "Reviewed citations between records",
+   "writer": "operations.citations",
+   "tables": [
+    "corpus.citation"
+   ],
+   "also": {},
+   "views": [
+    "cites and cited by"
+   ],
+   "logins": {
+    "publish": {
+     "citation": [
+      "INSERT",
+      "UPDATE"
+     ]
+    }
+   },
+   "importers": [
+    "operations.precedent",
+    "operations.treatments",
+    "workbench.case_law",
+    "workbench.citations",
+    "workbench.findings",
+    "workbench.precedent"
+   ]
+  },
+  {
+   "fact": "How one opinion treats a proposition",
+   "writer": "operations.treatments",
+   "tables": [
+    "corpus.treatment_assertion"
+   ],
+   "also": {},
+   "views": [
+    "treatment findings",
+    "the judgment page"
+   ],
+   "logins": {
+    "publish": {
+     "treatment_assertion": [
+      "INSERT"
+     ]
+    }
+   },
+   "importers": [
+    "api.catalogue",
+    "workbench.findings"
+   ]
+  },
+  {
+   "fact": "The former one-treatment links, closed",
+   "writer": "operations.treatments",
+   "tables": [
+    "corpus.judicial_treatment"
+   ],
+   "also": {},
+   "views": [],
+   "logins": {},
+   "importers": [
+    "api.catalogue",
+    "workbench.findings"
+   ]
+  },
+  {
+   "fact": "What a judgment decided and its weight in a forum",
+   "writer": "operations.precedent",
+   "tables": [
+    "corpus.proposition",
+    "corpus.forum_assessment"
+   ],
+   "also": {},
+   "views": [
+    "the judgment page"
+   ],
+   "logins": {
+    "publish": {
+     "proposition": [
+      "INSERT"
+     ],
+     "forum_assessment": [
+      "INSERT"
+     ]
+    }
+   },
+   "importers": [
+    "api.catalogue",
+    "api.site",
+    "operations.treatments",
+    "workbench.precedent"
+   ]
+  },
+  {
+   "fact": "Which edition holds a provision's words over an interval",
+   "writer": "operations.dated_reviews",
+   "tables": [
+    "corpus.component_mapping",
+    "corpus.dated_review",
+    "corpus.dated_review_active"
+   ],
+   "also": {},
+   "views": [
+    "wording by date",
+    "the comparison of two dates"
+   ],
+   "logins": {
+    "publish": {
+     "component_mapping": [
+      "INSERT"
+     ],
+     "dated_review": [
+      "INSERT"
+     ],
+     "dated_review_active": [
+      "INSERT",
+      "UPDATE",
+      "DELETE"
+     ]
+    }
+   },
+   "importers": [
+    "api.service",
+    "operations.cohorts",
+    "operations.coverage",
+    "operations.dated_held",
+    "operations.precedent",
+    "operations.treatments",
+    "workbench.dated"
+   ]
+  },
+  {
+   "fact": "Whether a record's later changes were checked",
+   "writer": "operations.coverage",
+   "tables": [
+    "corpus.coverage_attestation"
+   ],
+   "also": {},
+   "views": [
+    "the coverage line"
+   ],
+   "logins": {
+    "publish": {
+     "coverage_attestation": [
+      "INSERT"
+     ]
+    }
+   },
+   "importers": [
+    "api.site",
+    "operations.dated_held",
+    "workbench.dated"
+   ]
+  },
+  {
+   "fact": "Treaty memberships and suspensions",
+   "writer": "operations.memberships",
+   "tables": [
+    "corpus.membership",
+    "corpus.membership_suspension"
+   ],
+   "also": {},
+   "views": [],
+   "logins": {},
+   "importers": []
+  },
+  {
+   "fact": "Which editions a capability is open for",
+   "writer": "operations.cohorts",
+   "tables": [
+    "corpus.cohort",
+    "corpus.cohort_selection",
+    "corpus.cohort_switch_log"
+   ],
+   "also": {},
+   "views": [],
+   "logins": {
+    "publish": {
+     "cohort": [
+      "INSERT"
+     ],
+     "cohort_selection": [
+      "INSERT",
+      "UPDATE"
+     ],
+     "cohort_switch_log": [
+      "INSERT"
+     ]
+    }
+   },
+   "importers": [
+    "api.site"
+   ]
+  },
+  {
+   "fact": "The series a record was published in",
+   "writer": "operations.series",
+   "tables": [
+    "corpus.source_series",
+    "corpus.source_series_name",
+    "corpus.source_series_relation",
+    "corpus.source_publication"
+   ],
+   "also": {
+    "changes.admin": "an operator's restriction of a record withdraws its publications"
+   },
+   "views": [
+    "series pages"
+   ],
+   "logins": {
+    "publish": {
+     "source_series": [
+      "INSERT",
+      "UPDATE"
+     ],
+     "source_series_name": [
+      "INSERT",
+      "UPDATE",
+      "DELETE"
+     ],
+     "source_series_relation": [
+      "INSERT",
+      "UPDATE",
+      "DELETE"
+     ],
+     "source_publication": [
+      "INSERT",
+      "UPDATE",
+      "DELETE"
+     ]
+    }
+   },
+   "importers": [
+    "changes.admin",
+    "operations.publish"
+   ]
+  },
+  {
+   "fact": "Series held or denied in the change log",
+   "writer": "operations.series",
+   "tables": [
+    "changes.series_hold",
+    "changes.series_denial"
+   ],
+   "also": {},
+   "views": [],
+   "logins": {
+    "publish": {
+     "series_hold": [
+      "INSERT",
+      "UPDATE",
+      "DELETE"
+     ],
+     "series_denial": [
+      "INSERT"
+     ]
+    }
+   },
+   "importers": [
+    "changes.admin",
+    "operations.publish"
+   ]
+  },
+  {
+   "fact": "The change log and the state it was worked out from",
+   "writer": "changes.record",
+   "tables": [
+    "changes.change_event",
+    "changes.coverage_state",
+    "changes.event_state",
+    "changes.feed_state",
+    "changes.link_state",
+    "changes.membership_state",
+    "changes.published_state",
+    "changes.reference_state",
+    "changes.rights_revision",
+    "changes.suspension_state",
+    "changes.treatment_state"
+   ],
+   "also": {
+    "changes.admin": "an operator's restriction, and the epoch it starts",
+    "rights.recovery": "starts a new epoch after a restore"
+   },
+   "views": [
+    "the change feed",
+    "monitors",
+    "webhooks"
+   ],
+   "logins": {
+    "jobs": {
+     "change_event": [
+      "INSERT"
+     ],
+     "coverage_state": [
+      "INSERT",
+      "UPDATE"
+     ],
+     "event_state": [
+      "INSERT",
+      "UPDATE"
+     ],
+     "feed_state": [
+      "UPDATE"
+     ],
+     "link_state": [
+      "INSERT",
+      "UPDATE"
+     ],
+     "membership_state": [
+      "INSERT",
+      "UPDATE",
+      "DELETE"
+     ],
+     "published_state": [
+      "INSERT",
+      "UPDATE"
+     ],
+     "reference_state": [
+      "INSERT",
+      "UPDATE"
+     ],
+     "rights_revision": [
+      "INSERT"
+     ],
+     "suspension_state": [
+      "INSERT",
+      "UPDATE",
+      "DELETE"
+     ],
+     "treatment_state": [
+      "INSERT",
+      "UPDATE"
+     ]
+    },
+    "publish": {
+     "change_event": [
+      "INSERT"
+     ],
+     "coverage_state": [
+      "INSERT",
+      "UPDATE"
+     ],
+     "event_state": [
+      "INSERT",
+      "UPDATE"
+     ],
+     "feed_state": [
+      "UPDATE"
+     ],
+     "link_state": [
+      "INSERT",
+      "UPDATE"
+     ],
+     "membership_state": [
+      "INSERT",
+      "UPDATE",
+      "DELETE"
+     ],
+     "published_state": [
+      "INSERT",
+      "UPDATE"
+     ],
+     "reference_state": [
+      "INSERT",
+      "UPDATE"
+     ],
+     "rights_revision": [
+      "INSERT"
+     ],
+     "suspension_state": [
+      "INSERT",
+      "UPDATE",
+      "DELETE"
+     ],
+     "treatment_state": [
+      "INSERT",
+      "UPDATE"
+     ]
+    }
+   },
+   "importers": [
+    "api.catalogue",
+    "api.series",
+    "api.store",
+    "api.text_index",
+    "changes.admin",
+    "changes.feed",
+    "changes.series",
+    "changes.watches",
+    "changes.worker",
+    "operations.activation",
+    "operations.citations",
+    "operations.cohorts",
+    "operations.coverage",
+    "operations.dated_reviews",
+    "operations.events",
+    "operations.legal_changes",
+    "operations.memberships",
+    "operations.precedent",
+    "operations.publish",
+    "operations.series",
+    "operations.treatments",
+    "retrieval.indexer",
+    "retrieval.legal_time",
+    "retrieval.projector",
+    "retrieval.qualifications"
+   ]
+  },
+  {
+   "fact": "Which series a change is told to",
+   "writer": "changes.series",
+   "tables": [
+    "changes.change_event_series",
+    "changes.change_event_series_support",
+    "changes.publication_state",
+    "changes.publication_state_occurrence",
+    "changes.series_window"
+   ],
+   "also": {},
+   "views": [],
+   "logins": {
+    "jobs": {
+     "change_event_series": [
+      "INSERT"
+     ],
+     "change_event_series_support": [
+      "INSERT"
+     ],
+     "publication_state": [
+      "INSERT",
+      "UPDATE"
+     ],
+     "publication_state_occurrence": [
+      "INSERT",
+      "UPDATE"
+     ],
+     "series_window": [
+      "INSERT",
+      "UPDATE"
+     ]
+    },
+    "publish": {
+     "change_event_series": [
+      "INSERT"
+     ],
+     "change_event_series_support": [
+      "INSERT"
+     ],
+     "publication_state": [
+      "INSERT",
+      "UPDATE"
+     ],
+     "publication_state_occurrence": [
+      "INSERT",
+      "UPDATE"
+     ],
+     "series_window": [
+      "INSERT",
+      "UPDATE"
+     ]
+    }
+   },
+   "importers": [
+    "api.site",
+    "api.v1",
+    "changes.digests",
+    "changes.feed",
+    "changes.record",
+    "changes.watches",
+    "changes.webhooks",
+    "changes.worker",
+    "operations.series"
+   ]
+  },
+  {
+   "fact": "The words index",
+   "writer": "api.text_index",
+   "tables": [
+    "changes.text_unit",
+    "changes.document_unit",
+    "changes.text_index_state"
+   ],
+   "also": {},
+   "views": [
+    "search"
+   ],
+   "logins": {
+    "jobs": {
+     "text_unit": [
+      "INSERT",
+      "UPDATE",
+      "DELETE"
+     ],
+     "document_unit": [
+      "INSERT",
+      "UPDATE",
+      "DELETE"
+     ],
+     "text_index_state": [
+      "UPDATE"
+     ]
+    },
+    "retrieval": {
+     "text_unit": [
+      "INSERT",
+      "UPDATE",
+      "DELETE"
+     ],
+     "document_unit": [
+      "INSERT",
+      "UPDATE",
+      "DELETE"
+     ],
+     "text_index_state": [
+      "UPDATE"
+     ]
+    },
+    "publish": {
+     "text_unit": [
+      "INSERT",
+      "UPDATE",
+      "DELETE"
+     ],
+     "document_unit": [
+      "INSERT",
+      "UPDATE",
+      "DELETE"
+     ],
+     "text_index_state": [
+      "UPDATE"
+     ]
+    }
+   },
+   "importers": [
+    "api.catalogue",
+    "api.mcp",
+    "api.v1",
+    "changes.record",
+    "changes.worker",
+    "retrieval.check",
+    "retrieval.indexer",
+    "retrieval.pack",
+    "retrieval.projector",
+    "retrieval.router",
+    "retrieval.vectors",
+    "retrieval.worker"
+   ]
+  },
+  {
+   "fact": "Index generations and their jobs",
+   "writer": "retrieval.indexer",
+   "tables": [
+    "changes.index_generation",
+    "changes.index_job"
+   ],
+   "also": {},
+   "views": [
+    "search by meaning"
+   ],
+   "logins": {
+    "jobs": {
+     "index_job": [
+      "INSERT"
+     ]
+    },
+    "retrieval": {
+     "index_generation": [
+      "INSERT",
+      "UPDATE"
+     ],
+     "index_job": [
+      "INSERT",
+      "UPDATE"
+     ]
+    },
+    "publish": {
+     "index_job": [
+      "INSERT"
+     ]
+    }
+   },
+   "importers": [
+    "api.text_index",
+    "retrieval.pack",
+    "retrieval.worker"
+   ]
+  },
+  {
+   "fact": "Vectors of one generation",
+   "writer": "retrieval.vectors",
+   "tables": [
+    "changes.vectors_*"
+   ],
+   "also": {},
+   "views": [],
+   "logins": {
+    "retrieval": {
+     "vectors_*": [
+      "INSERT",
+      "DELETE"
+     ]
+    }
+   },
+   "importers": [
+    "retrieval.indexer",
+    "retrieval.pack",
+    "retrieval.rerank"
+   ]
+  },
+  {
+   "fact": "What the search engine was sent",
+   "writer": "retrieval.projector",
+   "tables": [
+    "changes.engine_state"
+   ],
+   "also": {},
+   "views": [],
+   "logins": {
+    "retrieval": {
+     "engine_state": [
+      "INSERT",
+      "UPDATE"
+     ]
+    }
+   },
+   "importers": [
+    "retrieval.indexer",
+    "retrieval.worker"
+   ]
+  },
+  {
+   "fact": "The approved texts' private projection",
+   "writer": "rights.approval",
+   "tables": [
+    "corpus.approved_anchor",
+    "corpus.approved_cell",
+    "corpus.approved_table",
+    "corpus.approved_version",
+    "corpus.cell_node",
+    "corpus.document_order",
+    "corpus.eligible_metadata",
+    "corpus.footnote_reference",
+    "corpus.gazette_correspondence",
+    "corpus.gazette_correspondence_head",
+    "corpus.metadata_projection",
+    "corpus.node_alignment",
+    "corpus.representation_head",
+    "corpus.representation_revision",
+    "corpus.unavailable_mapping",
+    "corpus.version_head",
+    "corpus.version_node"
+   ],
+   "also": {
+    "rights.recovery": "withdraws projections made after the point restored to"
+   },
+   "views": [],
+   "logins": {},
+   "importers": [
+    "rights.cli"
+   ]
+  },
+  {
+   "fact": "Bindings of staged expressions",
+   "writer": "rights.approval",
+   "tables": [
+    "policy.synthetic_expression_binding"
+   ],
+   "also": {},
+   "views": [],
+   "logins": {},
+   "importers": [
+    "rights.cli"
+   ]
+  },
+  {
+   "fact": "Bindings of Gazette items",
+   "writer": "rights.gazette",
+   "tables": [
+    "staging.gazette_item_binding"
+   ],
+   "also": {},
+   "views": [],
+   "logins": {},
+   "importers": [
+    "rights.cli"
+   ]
+  },
+  {
+   "fact": "What a collection may stage",
+   "writer": "rights.acquisition",
+   "tables": [
+    "policy.synthetic_staging_limit"
+   ],
+   "also": {},
+   "views": [],
+   "logins": {},
+   "importers": [
+    "rights.approval",
+    "rights.assembly",
+    "rights.canonical",
+    "rights.commands",
+    "rights.gazette",
+    "rights.lifecycle"
+   ]
+  },
+  {
+   "fact": "Operators and what each may do",
+   "writer": "rights.operators",
+   "tables": [
+    "policy.actor",
+    "policy.assignment"
+   ],
+   "also": {},
+   "views": [],
+   "logins": {},
+   "importers": []
+  },
+  {
+   "fact": "Denials on their way to the journal",
+   "writer": "rights.journal_delivery",
+   "tables": [
+    "policy.denial_delivery"
+   ],
+   "also": {
+    "rights.recovery": "marks what the journal already holds after a restore"
+   },
+   "views": [],
+   "logins": {},
+   "importers": []
+  },
+  {
+   "fact": "The denial journal",
+   "writer": "operations.journal_postgres",
+   "tables": [
+    "journal.journal_event"
+   ],
+   "also": {},
+   "views": [],
+   "logins": {},
+   "importers": [
+    "rights.journal_delivery",
+    "rights.recovery",
+    "workbench.admin"
+   ]
+  },
+  {
+   "fact": "Holds on a text's structure",
+   "writer": "rights.structure_holds",
+   "tables": [
+    "structure.oa_structure_authority",
+    "structure.oa_structure_event"
+   ],
+   "also": {},
+   "views": [],
+   "logins": {},
+   "importers": [
+    "api.catalogue",
+    "api.repositories",
+    "api.site",
+    "api.structure_guard",
+    "exports.release",
+    "exports.verify",
+    "operations.journal_check",
+    "rights.policy",
+    "workbench.structure_edits"
+   ]
+  },
+  {
+   "fact": "Which database is in service, and recovery",
+   "writer": "rights.recovery",
+   "tables": [
+    "policy.account_instance",
+    "policy.account_revision",
+    "policy.instance_binding",
+    "policy.publication_revision",
+    "policy.recovery_floor",
+    "policy.recovery_record",
+    "policy.serving_epoch",
+    "policy.release_receipt",
+    "staging.staged_artifact"
+   ],
+   "also": {},
+   "views": [],
+   "logins": {},
+   "importers": [
+    "rights.journal_delivery"
+   ]
+  },
+  {
+   "fact": "People whose data stays held after a restore",
+   "writer": "rights.account_restore",
+   "tables": [
+    "policy.account_recovery_hold"
+   ],
+   "also": {},
+   "views": [],
+   "logins": {},
+   "importers": [
+    "rights.recovery"
+   ]
+  },
+  {
+   "fact": "Admission and byte allowances",
+   "writer": "rights.retention",
+   "tables": [
+    "policy.admission_bucket",
+    "policy.admission_lease",
+    "policy.byte_bucket",
+    "policy.byte_reservation",
+    "policy.byte_reservation_scope"
+   ],
+   "also": {},
+   "views": [],
+   "logins": {},
+   "importers": []
+  },
+  {
+   "fact": "Activations and the reading chosen",
+   "writer": "operations.activation_postgres",
+   "tables": [
+    "base.oa_activation_decision",
+    "base.oa_activation_commit",
+    "base.oa_activation_authority",
+    "base.oa_reading_choice"
+   ],
+   "also": {},
+   "views": [],
+   "logins": {},
+   "importers": [
+    "operations.activation_admin",
+    "operations.events",
+    "operations.journal_check",
+    "operations.legal_changes",
+    "operations.publish",
+    "rights.recovery"
+   ]
+  },
+  {
+   "fact": "Activations kept in a local file",
+   "writer": "operations.activation",
+   "tables": [
+    "file.activation_log"
+   ],
+   "also": {},
+   "views": [],
+   "logins": {},
+   "importers": [
+    "operations.activation_admin",
+    "operations.activation_postgres",
+    "operations.publish",
+    "rights.recovery"
+   ]
+  },
+  {
+   "fact": "People, organisations, projects and their credentials",
+   "writer": "accounts.store",
+   "tables": [
+    "accounts.access_request",
+    "accounts.actor",
+    "accounts.admin_key",
+    "accounts.api_key",
+    "accounts.audit_event",
+    "accounts.client_grant",
+    "accounts.consent_handoff",
+    "accounts.console_session",
+    "accounts.entitlement",
+    "accounts.entitlement_event",
+    "accounts.identity",
+    "accounts.invitation",
+    "accounts.membership",
+    "accounts.organisation",
+    "accounts.person",
+    "accounts.policy_acceptance",
+    "accounts.project",
+    "accounts.project_member",
+    "accounts.sign_in_flow",
+    "accounts.tier",
+    "accounts.verified_client"
+   ],
+   "also": {
+    "accounts.access_admin": "the operator's commands and the reviews of access behind them",
+    "accounts.billing": "paid access and the seat grace that Stripe's events change",
+    "accounts.privacy": "deletes what its retention period ends for, and what a closed account leaves",
+    "rights.account_restore": "ends sessions, keys and deliveries after a restore, so nothing revoked comes back"
+   },
+   "views": [
+    "the console"
+   ],
+   "logins": {
+    "service": {
+     "access_request": [
+      "INSERT",
+      "UPDATE"
+     ],
+     "actor": [
+      "INSERT",
+      "UPDATE",
+      "DELETE"
+     ],
+     "admin_key": [
+      "INSERT",
+      "UPDATE"
+     ],
+     "api_key": [
+      "INSERT",
+      "UPDATE"
+     ],
+     "audit_event": [
+      "INSERT"
+     ],
+     "client_grant": [
+      "INSERT",
+      "UPDATE"
+     ],
+     "consent_handoff": [
+      "INSERT",
+      "DELETE"
+     ],
+     "console_session": [
+      "INSERT",
+      "UPDATE"
+     ],
+     "entitlement": [
+      "INSERT",
+      "UPDATE"
+     ],
+     "entitlement_event": [
+      "INSERT"
+     ],
+     "identity": [
+      "INSERT",
+      "UPDATE",
+      "DELETE"
+     ],
+     "invitation": [
+      "INSERT",
+      "UPDATE"
+     ],
+     "membership": [
+      "INSERT",
+      "UPDATE",
+      "DELETE"
+     ],
+     "organisation": [
+      "INSERT",
+      "UPDATE"
+     ],
+     "person": [
+      "INSERT",
+      "UPDATE"
+     ],
+     "policy_acceptance": [
+      "INSERT"
+     ],
+     "project": [
+      "INSERT",
+      "UPDATE"
+     ],
+     "project_member": [
+      "INSERT",
+      "UPDATE",
+      "DELETE"
+     ],
+     "sign_in_flow": [
+      "INSERT",
+      "DELETE"
+     ]
+    },
+    "jobs": {
+     "api_key": [
+      "DELETE"
+     ],
+     "audit_event": [
+      "INSERT",
+      "DELETE"
+     ],
+     "client_grant": [
+      "DELETE"
+     ],
+     "console_session": [
+      "DELETE"
+     ],
+     "entitlement": [
+      "UPDATE"
+     ],
+     "entitlement_event": [
+      "INSERT"
+     ],
+     "invitation": [
+      "DELETE"
+     ],
+     "organisation": [
+      "UPDATE"
+     ],
+     "person": [
+      "DELETE"
+     ],
+     "sign_in_flow": [
+      "DELETE"
+     ]
+    }
+   },
+   "importers": [
+    "accounts.access_admin",
+    "accounts.billing",
+    "accounts.operator",
+    "accounts.privacy",
+    "accounts.seals",
+    "api.admin",
+    "api.console",
+    "api.service",
+    "changes.digests",
+    "changes.metrics",
+    "changes.watches",
+    "changes.webhooks",
+    "changes.worker",
+    "rights.account_restore",
+    "workbench.access"
+   ]
+  },
+  {
+   "fact": "Billing",
+   "writer": "accounts.billing",
+   "tables": [
+    "accounts.billing_customer",
+    "accounts.billing_subscription",
+    "accounts.stripe_webhook_event"
+   ],
+   "also": {
+    "accounts.store": "a closed organisation's customer",
+    "accounts.privacy": "deletes what its retention period ends for, and what a closed account leaves"
+   },
+   "views": [],
+   "logins": {
+    "service": {
+     "billing_customer": [
+      "INSERT",
+      "UPDATE"
+     ],
+     "billing_subscription": [
+      "INSERT",
+      "UPDATE"
+     ],
+     "stripe_webhook_event": [
+      "INSERT",
+      "UPDATE"
+     ]
+    },
+    "jobs": {
+     "billing_customer": [
+      "UPDATE"
+     ],
+     "billing_subscription": [
+      "INSERT",
+      "UPDATE"
+     ],
+     "stripe_webhook_event": [
+      "DELETE"
+     ]
+    }
+   },
+   "importers": [
+    "api.console"
+   ]
+  },
+  {
+   "fact": "The audit log's seals",
+   "writer": "accounts.seals",
+   "tables": [
+    "accounts.audit_seal"
+   ],
+   "also": {},
+   "views": [],
+   "logins": {
+    "jobs": {
+     "audit_seal": [
+      "INSERT"
+     ]
+    }
+   },
+   "importers": []
+  },
+  {
+   "fact": "Monitors and how people hear of them",
+   "writer": "changes.watches",
+   "tables": [
+    "accounts.watch",
+    "accounts.watch_member",
+    "accounts.inbox_read",
+    "accounts.notification_pref",
+    "accounts.webhook_endpoint_watch"
+   ],
+   "also": {
+    "changes.webhooks": "which monitors an endpoint takes",
+    "changes.worker": "how far each monitor was matched",
+    "accounts.privacy": "deletes what its retention period ends for, and what a closed account leaves",
+    "rights.account_restore": "ends sessions, keys and deliveries after a restore, so nothing revoked comes back"
+   },
+   "views": [],
+   "logins": {
+    "service": {
+     "watch": [
+      "INSERT",
+      "UPDATE",
+      "DELETE"
+     ],
+     "watch_member": [
+      "INSERT",
+      "UPDATE",
+      "DELETE"
+     ],
+     "inbox_read": [
+      "INSERT",
+      "DELETE"
+     ],
+     "notification_pref": [
+      "INSERT",
+      "UPDATE",
+      "DELETE"
+     ],
+     "webhook_endpoint_watch": [
+      "INSERT",
+      "UPDATE",
+      "DELETE"
+     ]
+    },
+    "jobs": {
+     "watch": [
+      "UPDATE"
+     ]
+    }
+   },
+   "importers": [
+    "api.console",
+    "changes.digests",
+    "changes.webhooks",
+    "changes.worker"
+   ]
+  },
+  {
+   "fact": "Matches and what is sent of them",
+   "writer": "changes.worker",
+   "tables": [
+    "accounts.inbox_item",
+    "accounts.matcher_checkpoint"
+   ],
+   "also": {},
+   "views": [],
+   "logins": {
+    "jobs": {
+     "inbox_item": [
+      "INSERT",
+      "DELETE"
+     ],
+     "matcher_checkpoint": [
+      "INSERT",
+      "UPDATE",
+      "DELETE"
+     ]
+    }
+   },
+   "importers": [
+    "accounts.billing",
+    "accounts.privacy",
+    "accounts.seals"
+   ]
+  },
+  {
+   "fact": "Digests",
+   "writer": "changes.digests",
+   "tables": [
+    "accounts.digest"
+   ],
+   "also": {
+    "changes.worker": "the matches a digest will hold"
+   },
+   "views": [],
+   "logins": {
+    "jobs": {
+     "digest": [
+      "INSERT",
+      "UPDATE",
+      "DELETE"
+     ]
+    }
+   },
+   "importers": [
+    "changes.worker"
+   ]
+  },
+  {
+   "fact": "Links that stop email",
+   "writer": "changes.worker",
+   "tables": [
+    "accounts.unsubscribe_token"
+   ],
+   "also": {
+    "changes.watches": "spends one",
+    "accounts.privacy": "deletes what its retention period ends for, and what a closed account leaves"
+   },
+   "views": [],
+   "logins": {
+    "service": {
+     "unsubscribe_token": [
+      "INSERT",
+      "DELETE"
+     ]
+    },
+    "jobs": {
+     "unsubscribe_token": [
+      "INSERT",
+      "DELETE"
+     ]
+    }
+   },
+   "importers": [
+    "accounts.billing",
+    "accounts.privacy",
+    "accounts.seals"
+   ]
+  },
+  {
+   "fact": "Webhook endpoints, keys and deliveries",
+   "writer": "changes.webhooks",
+   "tables": [
+    "accounts.webhook_delivery",
+    "accounts.webhook_endpoint",
+    "accounts.webhook_key"
+   ],
+   "also": {
+    "changes.worker": "queues deliveries",
+    "rights.account_restore": "ends sessions, keys and deliveries after a restore, so nothing revoked comes back"
+   },
+   "views": [],
+   "logins": {
+    "service": {
+     "webhook_delivery": [
+      "INSERT"
+     ],
+     "webhook_endpoint": [
+      "INSERT",
+      "UPDATE",
+      "DELETE"
+     ],
+     "webhook_key": [
+      "INSERT",
+      "UPDATE",
+      "DELETE"
+     ]
+    },
+    "jobs": {
+     "webhook_delivery": [
+      "INSERT",
+      "UPDATE",
+      "DELETE"
+     ],
+     "webhook_endpoint": [
+      "UPDATE"
+     ]
+    }
+   },
+   "importers": [
+    "api.console",
+    "changes.worker"
+   ]
+  },
+  {
+   "fact": "Traffic counts",
+   "writer": "api.traffic",
+   "tables": [
+    "accounts.traffic_day",
+    "accounts.traffic_top",
+    "accounts.traffic_visitors",
+    "accounts.traffic_record_day",
+    "accounts.traffic_record_month"
+   ],
+   "also": {},
+   "views": [],
+   "logins": {
+    "jobs": {
+     "traffic_day": [
+      "INSERT",
+      "UPDATE",
+      "DELETE"
+     ],
+     "traffic_top": [
+      "INSERT",
+      "DELETE"
+     ],
+     "traffic_visitors": [
+      "DELETE"
+     ]
+    }
+   },
+   "importers": [
+    "api.service",
+    "api.site"
+   ]
+  },
+  {
+   "fact": "Usage of each credential",
+   "writer": "accounts.privacy",
+   "tables": [
+    "accounts.usage_day"
+   ],
+   "also": {},
+   "views": [],
+   "logins": {
+    "jobs": {
+     "usage_day": [
+      "DELETE"
+     ]
+    }
+   },
+   "importers": [
+    "api.console",
+    "rights.account_restore"
+   ]
+  },
+  {
+   "fact": "Reader reports",
+   "writer": "workbench.reader_reports",
+   "tables": [
+    "accounts.reader_report"
+   ],
+   "also": {
+    "accounts.privacy": "deletes what its retention period ends for, and what a closed account leaves"
+   },
+   "views": [],
+   "logins": {
+    "jobs": {
+     "reader_report": [
+      "UPDATE",
+      "DELETE"
+     ]
+    }
+   },
+   "importers": [
+    "workbench.app"
+   ]
+  },
+  {
+   "fact": "The key of the record page's tickets",
+   "writer": null,
+   "tables": [
+    "accounts.site_ticket_key"
+   ],
+   "also": {},
+   "views": [],
+   "logins": {},
+   "importers": []
+  },
+  {
+   "fact": "Schema versions",
+   "writer": null,
+   "tables": [
+    "base.alembic_version",
+    "base.legacy_search_migration_state"
+   ],
+   "also": {},
+   "views": [],
+   "logins": {},
+   "importers": []
+  },
+  {
+   "fact": "What reviewers decided: pages, details, events, links, dated wording and case law",
+   "writer": "workbench.store",
+   "tables": [
+    "review.page_revision",
+    "review.detail_revision",
+    "review.component_detail_revision",
+    "review.work_status_revision",
+    "review.legal_event_revision",
+    "review.instruction_revision",
+    "review.inclusion_decision",
+    "review.citation_revision",
+    "review.proposition_revision",
+    "review.assessment_revision",
+    "review.finding_revision",
+    "review.component_mapping_revision",
+    "review.dated_review_revision",
+    "review.coverage_revision",
+    "review.approval",
+    "review.source_manifest",
+    "review.warning_look",
+    "review.review_audit"
+   ],
+   "also": {},
+   "views": [
+    "the work queue",
+    "what publishing reads"
+   ],
+   "logins": {},
+   "importers": [
+    "operations.migrate_components",
+    "operations.publish",
+    "workbench.access",
+    "workbench.admin",
+    "workbench.app",
+    "workbench.auth",
+    "workbench.citations",
+    "workbench.claims",
+    "workbench.consolidation",
+    "workbench.content",
+    "workbench.dated",
+    "workbench.editorial",
+    "workbench.findings",
+    "workbench.impact",
+    "workbench.inventory",
+    "workbench.operators",
+    "workbench.precedent",
+    "workbench.privileged",
+    "workbench.publishing",
+    "workbench.reader_reports",
+    "workbench.restrictions",
+    "workbench.routing",
+    "workbench.series",
+    "workbench.status",
+    "workbench.structure",
+    "workbench.structure_edits",
+    "workbench.structure_followups",
+    "workbench.timing",
+    "workbench.traffic"
+   ]
+  },
+  {
+   "fact": "Edits of a text's structure",
+   "writer": "workbench.structure_edits",
+   "tables": [
+    "review.structure_revision",
+    "review.structure_command",
+    "review.structure_hold_intent"
+   ],
+   "also": {
+    "workbench.store": "clears spent commands, and the revision an approval binds",
+    "workbench.structure_followups": "its own commands"
+   },
+   "views": [],
+   "logins": {},
+   "importers": [
+    "workbench.admin",
+    "workbench.app",
+    "workbench.review",
+    "workbench.since_approval"
+   ]
+  },
+  {
+   "fact": "Follow-ups of a structure edit",
+   "writer": "workbench.structure_followups",
+   "tables": [
+    "review.structure_followup"
+   ],
+   "also": {},
+   "views": [],
+   "logins": {},
+   "importers": [
+    "workbench.app",
+    "workbench.structure_edits"
+   ]
+  },
+  {
+   "fact": "The register of series and where records appeared",
+   "writer": "workbench.series",
+   "tables": [
+    "review.series_revision",
+    "review.series_name",
+    "review.series_relation",
+    "review.series_decision",
+    "review.occurrence_revision",
+    "review.occurrence_decision"
+   ],
+   "also": {},
+   "views": [],
+   "logins": {},
+   "importers": [
+    "operations.publish",
+    "workbench.app"
+   ]
+  },
+  {
+   "fact": "Which documents the collections list",
+   "writer": "workbench.inventory",
+   "tables": [
+    "review.inventory_generation",
+    "review.inventory_document",
+    "review.inventory_head"
+   ],
+   "also": {},
+   "views": [],
+   "logins": {},
+   "importers": [
+    "workbench.app",
+    "workbench.content"
+   ]
+  },
+  {
+   "fact": "Who holds which work",
+   "writer": "workbench.claims",
+   "tables": [
+    "review.work_claim",
+    "review.work_release",
+    "review.blocked_label"
+   ],
+   "also": {
+    "workbench.store": "releases a claim with the approval that ends it"
+   },
+   "views": [],
+   "logins": {},
+   "importers": [
+    "workbench.app",
+    "workbench.editorial",
+    "workbench.looks",
+    "workbench.status",
+    "workbench.structure_edits"
+   ]
+  },
+  {
+   "fact": "What the review database denies",
+   "writer": "workbench.restrictions",
+   "tables": [
+    "review.review_denial"
+   ],
+   "also": {},
+   "views": [],
+   "logins": {},
+   "importers": [
+    "workbench.admin",
+    "workbench.store"
+   ]
+  },
+  {
+   "fact": "Publishing runs and each document's standing",
+   "writer": "operations.publish",
+   "tables": [
+    "review.publication_run",
+    "review.publication_status",
+    "review.appearance_outcome"
+   ],
+   "also": {
+    "workbench.store": "asks for a run, and marks what a merge moved"
+   },
+   "views": [],
+   "logins": {},
+   "importers": [
+    "operations.affected",
+    "operations.courts",
+    "operations.memberships",
+    "workbench.app",
+    "workbench.publishing",
+    "workbench.reader_preview"
+   ]
+  },
+  {
+   "fact": "Reviewers, sessions and the workbench's own log",
+   "writer": "workbench.store",
+   "tables": [
+    "review.operator",
+    "review.operator_passkey",
+    "review.passkey_enrolment",
+    "review.session",
+    "review.auth_flow",
+    "review.audit_event",
+    "review.publication_fence"
+   ],
+   "also": {
+    "workbench.claims": "logs a claim"
+   },
+   "views": [],
+   "logins": {},
+   "importers": [
+    "operations.migrate_components",
+    "operations.publish",
+    "workbench.access",
+    "workbench.admin",
+    "workbench.app",
+    "workbench.auth",
+    "workbench.citations",
+    "workbench.claims",
+    "workbench.consolidation",
+    "workbench.content",
+    "workbench.dated",
+    "workbench.editorial",
+    "workbench.findings",
+    "workbench.impact",
+    "workbench.inventory",
+    "workbench.operators",
+    "workbench.precedent",
+    "workbench.privileged",
+    "workbench.publishing",
+    "workbench.reader_reports",
+    "workbench.restrictions",
+    "workbench.routing",
+    "workbench.series",
+    "workbench.status",
+    "workbench.structure",
+    "workbench.structure_edits",
+    "workbench.structure_followups",
+    "workbench.timing",
+    "workbench.traffic"
+   ]
+  }
+ ],
+ "unreadable": {
+  "api.store": {
+   "ledger": [
+    "merged_identity"
+   ]
+  },
+  "api.text_index": {
+   "state_table": [
+    "text_index_state"
+   ]
+  },
+  "operations.activation": {
+   "log": [
+    "activation_log"
+   ]
+  },
+  "operations.activation_postgres": {
+   "CHOICES": [
+    "oa_reading_choice"
+   ],
+   "LOCAL": [
+    "oa_activation_commit"
+   ],
+   "LOG": [
+    "oa_activation_decision"
+   ],
+   "PAIR": [
+    "oa_activation_authority"
+   ]
+  },
+  "operations.coverage": {
+   "table": [
+    "coverage_attestation"
+   ]
+  },
+  "operations.events": {
+   "t['event']": [
+    "legal_event"
+   ],
+   "t['profile']": [
+    "currentness_profile"
+   ]
+  },
+  "operations.precedent": {
+   "table": [
+    "proposition",
+    "forum_assessment"
+   ]
+  },
+  "retrieval.vectors": {
+   "self.table": [
+    "vectors_*"
+   ]
+  },
+  "workbench.claims": {
+   "audit": [
+    "audit_event"
+   ]
+  },
+  "workbench.reader_reports": {
+   "table(connection)": [
+    "reader_report"
+   ]
+  },
+  "rights.recovery": {
+   "t.account": [
+    "account_revision"
+   ],
+   "t.account_binding": [
+    "account_instance"
+   ],
+   "t.binding": [
+    "instance_binding"
+   ],
+   "t.delivery": [
+    "denial_delivery"
+   ],
+   "t.floor": [
+    "recovery_floor"
+   ],
+   "t.record": [
+    "recovery_record"
+   ],
+   "t.revision": [
+    "publication_revision"
+   ],
+   "t.staged": [
+    "staged_artifact"
+   ]
+  }
+ }
+}

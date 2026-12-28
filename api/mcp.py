@@ -23,7 +23,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response
 
 from api import text_index
-from api.catalogue import NO_WORDS, InvalidSearch, settled
+from api.catalogue import NO_WORDS, InvalidSearch, settled, within_plan
 from api.credentials import audience
 from api.mcp_schemas import OUTPUT_SCHEMAS
 from api.openapi_docs import CHANGED_PART, CURRENTNESS_BASIS
@@ -1113,57 +1113,6 @@ def _listed_pack(payload: dict, allowed_source_ids: frozenset[str]) -> dict:
     return payload
 
 
-def _filter_citation_view(view, allowed_source_ids: frozenset[str]):
-    kept_matches = tuple(m for m in view.matches if m.id in allowed_source_ids)
-    provision = view.provision
-    if provision is not None:
-        kept_candidates = tuple(c for c in provision.candidates if c.source_id in allowed_source_ids)
-        nearest = (
-            provision.nearest
-            if provision.nearest is not None and provision.nearest.source_id in allowed_source_ids
-            else None
-        )
-        if not kept_matches:
-            provision = None
-        elif len(kept_candidates) == 1:
-            provision = provision.model_copy(
-                update={
-                    "status": "resolved",
-                    "reason": None,
-                    "candidates": kept_candidates,
-                    "nearest": None,
-                }
-            )
-        elif len(kept_candidates) > 1:
-            reason = (
-                "several_works"
-                if len({c.source_id for c in kept_candidates}) > 1
-                else "several_texts"
-                if len({c.version_id for c in kept_candidates}) > 1
-                else "repeated_number"
-            )
-            provision = provision.model_copy(
-                update={
-                    "status": "ambiguous",
-                    "reason": reason,
-                    "candidates": kept_candidates,
-                    "nearest": None,
-                }
-            )
-        else:
-            reason = provision.reason if provision.status == "unresolved" else "not_found"
-            provision = provision.model_copy(
-                update={
-                    "status": "unresolved",
-                    "reason": reason,
-                    "candidates": (),
-                    "nearest": nearest,
-                }
-            )
-    status = "resolved" if len(kept_matches) == 1 else "ambiguous" if kept_matches else "unresolved"
-    return view.model_copy(update={"status": status, "matches": kept_matches, "provision": provision})
-
-
 def create_router(
     catalogue_factory: Callable,
     unavailable: tuple[type[Exception], ...],
@@ -1479,7 +1428,7 @@ def create_router(
                     return None
                 view = service.citations(citation, as_of=as_of, language=language)
                 if allowed_source_ids is not None:
-                    view = _filter_citation_view(view, allowed_source_ids)
+                    view = within_plan(view, allowed_source_ids)
                 plan.admit(*(m.jurisdiction_id for m in view.matches))
                 return _bounded(view.model_dump(mode="json"))
             if name == "retrieve_evidence" and {"query"} <= set(arguments) <= {

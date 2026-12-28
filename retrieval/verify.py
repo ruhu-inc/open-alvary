@@ -892,9 +892,9 @@ def verify_claim(
             if len(off_list) == len(res.matches):
                 _enforce_allowed_source(off_list[0], allowed_source_ids)
             if off_list:
-                from api.mcp import _filter_citation_view
+                from api.catalogue import within_plan
 
-                res = _filter_citation_view(res, frozenset(allowed_source_ids))
+                res = within_plan(res, frozenset(allowed_source_ids))
 
         if check_jurisdiction is not None:
             for match in res.matches:

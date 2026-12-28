@@ -3,7 +3,7 @@
 from test_structure_editing import ACT, PATH, ready
 from test_workbench import world as world  # noqa: F401
 
-from api import site
+from api import reader
 from workbench.store import structure_revision
 
 URL = f"/api/documents/{ACT}/reading"
@@ -42,7 +42,7 @@ def test_the_correction_in_hand_is_shown_and_nothing_is_saved(world, monkeypatch
 
 def test_a_text_the_public_page_refuses_is_refused_here_by_the_same_measure(world, monkeypatch):
     _, signer = ready(world, monkeypatch)
-    monkeypatch.setattr(site, "MAX_TEXT_BYTES", 10)
+    monkeypatch.setattr(reader, "MAX_TEXT_BYTES", 10)
     shown = signer.get(URL).json()
     assert shown["state"] == "too-large" and shown["answer"] is None and shown["official"]
 

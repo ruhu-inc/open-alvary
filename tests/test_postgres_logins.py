@@ -2,6 +2,7 @@
 service and jobs work on them, and they cannot do what they should not."""
 
 import base64
+import copy
 import json
 import re
 import secrets
@@ -43,7 +44,7 @@ from retrieval import indexer
 from retrieval import worker as retrieval_worker
 from retrieval.pack import Request, Retriever
 from retrieval.vectors import HashingEmbedder, Profile
-from rights import logins
+from rights import logins, ownership
 from rights.database import PolicyNamespace, provision_roles
 
 pytestmark = pytest.mark.postgres
@@ -1218,3 +1219,55 @@ def test_on_a_database_owned_by_an_ordinary_login_as_on_cloud_sql(capability_rol
             for role in (*logins.LOGINS, *roles.values(), owner_role):
                 conn.execute(text(f'DROP ROLE IF EXISTS "{role}"'))
         administrator.dispose()
+
+
+# D4-06: what each login can in fact do, by grant, through a role it is given and through a function that
+# runs as its owner, is what the ownership manifest says.
+
+
+def test_every_login_can_do_what_the_manifest_says_and_each_way_beyond_it_is_named(signed):
+    with signed.owner.connect() as conn:
+        table = signed.t(conn, "corpus", "treatment_assertion")
+
+        def beyond(*statements):
+            with conn.begin():
+                for statement in statements:
+                    conn.execute(text(statement))
+                found = ownership.effective(conn, signed.namespace)
+                conn.get_transaction().rollback()
+            return found
+
+        assert beyond() == []
+        insert = [f"{CATALOGUE}: can INSERT on corpus.treatment_assertion (How one opinion treats a proposition),"
+                  " beyond the manifest"]  # fmt: skip
+        assert beyond(f"GRANT INSERT ON {table} TO {CATALOGUE}") == insert
+        assert beyond(f"GRANT INSERT (body) ON {table} TO {CATALOGUE}") == insert
+        # Through a role it is given, and through everyone.
+        assert beyond(
+            "CREATE ROLE oa_ownership_test", f"GRANT INSERT ON {table} TO oa_ownership_test",
+            f"ALTER ROLE {CATALOGUE} INHERIT", f"GRANT oa_ownership_test TO {CATALOGUE} WITH INHERIT TRUE",
+        ) == insert  # fmt: skip
+        everyone = beyond(f"GRANT INSERT ON {table} TO PUBLIC")
+        assert insert[0] in everyone and len(everyone) == 4  # all but the publisher, which may
+        # Through a function that runs as its owner.
+        policy = signed.namespace.schema("policy")
+        body = f"INSERT INTO {table} SELECT * FROM {table} WHERE false"
+        named = beyond(
+            f'CREATE FUNCTION "{policy}".quiet() RETURNS void LANGUAGE sql SECURITY DEFINER AS $$ {body} $$',
+            f'REVOKE ALL ON FUNCTION "{policy}".quiet() FROM PUBLIC',
+            f'GRANT EXECUTE ON FUNCTION "{policy}".quiet() TO {CATALOGUE}',
+        )
+        assert named == [f"{CATALOGUE}: can call policy.quiet(), which runs as its owner and is not named"]
+        corpus = signed.namespace.schema("corpus")
+        assert beyond(f'CREATE TABLE "{corpus}".something_new (id int)') == [
+            "corpus.something_new: belongs to no fact"
+        ]
+        assert beyond() == []
+
+
+def test_a_stated_function_that_writes_more_than_it_says_is_named(signed, monkeypatch):
+    quieter = copy.deepcopy(ownership.manifest())
+    quieter["routines"]["policy.record_traffic(jsonb)"]["writes"] = []
+    with signed.owner.connect() as conn:
+        found = ownership.effective(conn, signed.namespace, quieter)
+    assert found and all(p.startswith("policy.record_traffic(jsonb): writes ") for p in found)

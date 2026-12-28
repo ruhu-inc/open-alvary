@@ -10,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import event
 
-from api import site
+from api import reader, site
 from scripts import record_page_local
 
 LAW = f"/site/v1/sources/{record_page_local.LAW_ID}"
@@ -134,12 +134,12 @@ def test_a_law_in_three_languages_is_bounded_one_text_at_a_time(tmp_path, monkey
     each = {language: client.get(f"{LAW}/text?language={language}") for language in ("en", "fr", "rw")}
     sizes = sorted(len(answer.content) for answer in each.values())
     # The bound sits between the largest text and all three together: each still opens.
-    monkeypatch.setattr(site, "MAX_TEXT_BYTES", sizes[-1])
+    monkeypatch.setattr(reader, "MAX_TEXT_BYTES", sizes[-1])
     for language, before in each.items():
         again = client.get(f"{LAW}/text?language={language}")
         assert again.status_code == 200 and again.content == before.content, language
     # One text larger than an answer may be is refused, with a code the page reads.
-    monkeypatch.setattr(site, "MAX_TEXT_BYTES", sizes[-1] - 1)
+    monkeypatch.setattr(reader, "MAX_TEXT_BYTES", sizes[-1] - 1)
     refused = [client.get(f"{LAW}/text?language={language}") for language in each]
     assert sorted(answer.status_code for answer in refused) == [200, 200, 413]
     large = next(answer for answer in refused if answer.status_code == 413)
@@ -196,7 +196,7 @@ def test_every_text_served_is_a_text_read_and_nothing_else_is(tmp_path, monkeypa
     closed = client.get("/sources?access=metadata").json()["items"][0]["id"]
     assert client.get(f"/sources/{closed}/text").json()["text"] is None
     assert client.get("/sources/no-such-record/text").status_code == 404
-    monkeypatch.setattr(site, "MAX_TEXT_BYTES", 10)
+    monkeypatch.setattr(reader, "MAX_TEXT_BYTES", 10)
     assert client.get(law + "/text").status_code == 413
     assert len(traffic.read) == 3
 

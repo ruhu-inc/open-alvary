@@ -7,6 +7,7 @@ from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
+from api import reader
 from operations import publish
 from schema.models import RegionalEffect, Source, StatedDate
 from schema.record import (
@@ -2819,7 +2820,7 @@ def test_a_text_too_large_for_the_record_page_is_published_and_named_by_the_dry_
     expected = publish.publish_texts(elsewhere, "ng", publish.Texts(approved=[approved_text()]), decision)
     assert expected["too_large_for_record_page"] == []  # under the bound nothing is named
     size = _largest_answers(elsewhere)[work]
-    assert 0 < size < site.MAX_TEXT_BYTES
+    assert 0 < size < reader.MAX_TEXT_BYTES
 
     def publishing(dry_run):
         return publish.publish_texts(
@@ -2839,12 +2840,12 @@ def test_a_text_too_large_for_the_record_page_is_published_and_named_by_the_dry_
     # The largest answer is the one to a link that names a text and a language the record does not have.
     stale = {"version": "ver-replaced", "language": "zz"}
     # Just under, an answer of exactly the bound: the dry run names nothing and reports what it did before.
-    monkeypatch.setattr(site, "MAX_TEXT_BYTES", size)
+    monkeypatch.setattr(reader, "MAX_TEXT_BYTES", size)
     dry = publishing(dry_run=True)
     assert dry["too_large_for_record_page"] == [] and store.load().versions == []
     assert {key: len(value) for key, value in dry.items()} == {key: len(v) for key, v in expected.items()}
     # Just over: the dry run names the text it would publish, and writes nothing.
-    monkeypatch.setattr(site, "MAX_TEXT_BYTES", size - 1)
+    monkeypatch.setattr(reader, "MAX_TEXT_BYTES", size - 1)
     dry = publishing(dry_run=True)
     assert dry["too_large_for_record_page"] == [named(dry["published"][0]["version"], size - 1)]
     assert store.load().versions == []
@@ -2861,7 +2862,7 @@ def test_a_text_too_large_for_the_record_page_is_published_and_named_by_the_dry_
         named(version.id, size - 1)
     ]
     # and no longer once the page can take it.
-    monkeypatch.setattr(site, "MAX_TEXT_BYTES", size)
+    monkeypatch.setattr(reader, "MAX_TEXT_BYTES", size)
     assert publishing(dry_run=True)["too_large_for_record_page"] == []
     assert client.get(f"/sources/{work}/text", params=stale).status_code == 200
 
@@ -2901,7 +2902,6 @@ def test_a_text_with_more_nodes_than_one_answer_holds_is_published_and_named(
 def test_a_run_names_each_public_text_too_large_for_the_record_page_and_says_so_on_its_document(
     both_decisions, store, tmp_path, monkeypatch
 ):
-    from api import site
     from operations import record_page
 
     collection = Collection(tmp_path)
@@ -2913,7 +2913,7 @@ def test_a_run_names_each_public_text_too_large_for_the_record_page_and_says_so_
     assert {status["reason"] for status in collection.statuses().values()} == {""}
     sizes = _largest_answers(store)
     assert sizes["rw-long"] > sizes["rw-short"]
-    monkeypatch.setattr(site, "MAX_TEXT_BYTES", sizes["rw-long"] - 1)
+    monkeypatch.setattr(reader, "MAX_TEXT_BYTES", sizes["rw-long"] - 1)
     monkeypatch.setattr(publish, "run_inputs", lambda *_: "f" * 64)  # a deploy: the run is full
     why = f"its answer is up to {sizes['rw-long']:,} bytes; the page reads at most {sizes['rw-long'] - 1:,}"
     before = snapshot(store)
@@ -2939,7 +2939,6 @@ def test_a_run_names_each_public_text_too_large_for_the_record_page_and_says_so_
 def test_an_earlier_files_text_too_large_as_well_is_named_apart_from_the_current_one(
     both_decisions, store, tmp_path, monkeypatch
 ):
-    from api import site
 
     collection = Collection(tmp_path)
     collection.add("rw-law", "rw-law", raw="1" * 64)
@@ -2949,7 +2948,7 @@ def test_an_earlier_files_text_too_large_as_well_is_named_apart_from_the_current
     collection.run(store)
     current = next(v for v in store.load().versions if v.id != earlier.id)
     assert public_texts(store) == [("rw-law", "en"), ("rw-law", "en")]  # the earlier file's text is history
-    monkeypatch.setattr(site, "MAX_TEXT_BYTES", 10)
+    monkeypatch.setattr(reader, "MAX_TEXT_BYTES", 10)
     rw = collection.run(store, dry_run=True)["countries"]["rw"]
     assert set(rw["texts_too_large"]) == {
         f"rw-law (en), text {earlier.id}",

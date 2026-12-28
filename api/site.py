@@ -38,7 +38,7 @@ from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 
-from api import courts
+from api import courts, reader
 from api.admission import AdmissionConfig, AdmissionMiddleware, AdmissionStore
 from api.catalogue import (
     FACETS,
@@ -75,7 +75,6 @@ MAX_SITEMAPS = 50_000
 SITEMAP_RETRY_SECONDS = 5
 SITEMAP_REST_PER_WALK_SECOND = 49  # so walks take at most 2% of an instance's time
 MAX_PAGES = 25
-MAX_TEXT_BYTES = 2 * 1024 * 1024  # one answer of the record page's text (PRD-05)
 MAX_REPORT_BYTES = 2048  # a reader report: up to 300 characters of words and a few names
 ACCESS = {"all", "open", "metadata"}
 # No public date selector before the dated-wording decision (QD05): the record page asks for the source
@@ -112,12 +111,6 @@ TITLES = {
     "report_refused": "The report was not taken",
     "stale_cursor": "The list changed: start it again",
 }
-
-
-def text_payload(answer: dict) -> bytes:
-    """A ``reader-1`` answer as the text route sends it: the bytes MAX_TEXT_BYTES bounds. Publishing
-    measures a text with this too (operations.record_page), so what it reports is what is sent here."""
-    return json.dumps(answer, ensure_ascii=False, separators=(",", ":")).encode()
 
 
 class SiteProblem(Exception):
@@ -421,7 +414,7 @@ def create_site_app(
     def _text(request: Request, source_id: str, payload: bytes, served: tuple[str, str] | None, verify=None):
         """A record's text as read, sent only if it is still public when sending starts (REL-01).
         ``served`` is the text's ID and hash, or None where the answer holds no text."""
-        if len(payload) > MAX_TEXT_BYTES:
+        if len(payload) > reader.MAX_TEXT_BYTES:
             raise SiteProblem(413, "result_too_large", "This source's text is too large for one page")
         asked = request.state.request_id
 
@@ -513,7 +506,7 @@ def create_site_app(
             return _text(
                 request,
                 source_id,
-                text_payload(answer),
+                reader.text_payload(answer),
                 (shown["id"], shown["content_hash"]),
                 verify=lambda fresh: resolve(fresh) == answer,
             )
@@ -532,7 +525,7 @@ def create_site_app(
                 answer["dated_readings"] = True
         if coverage_here:
             answer = answer | {"coverage_statements": True}
-        payload = text_payload(answer)
+        payload = reader.text_payload(answer)
         shown = answer["text"]
         served = (shown["id"], shown["content_hash"]) if shown else None
         return _text(
@@ -641,12 +634,12 @@ def create_site_app(
             payload["warnings"].extend(context["warnings"])
         payload["warnings"] = list(dict.fromkeys(payload["warnings"]))
         payload["context_hash"] = hashlib.sha256(
-            text_payload(payload) + view.model_dump_json().encode()
+            reader.text_payload(payload) + view.model_dump_json().encode()
         ).hexdigest()
         return _text(
             request,
             source_id,
-            text_payload(payload),
+            reader.text_payload(payload),
             (view.version_id, view.content_hash),
             verify=lambda fresh: resolve(fresh) == snapshot,
         )

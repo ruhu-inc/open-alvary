@@ -726,7 +726,7 @@ def test_a_text_too_large_for_the_record_page_is_named_with_the_bytes_the_site_s
     from test_publish import Collection
     from test_record_page_bound import _asks
 
-    from api import site
+    from api import reader, site
     from operations import record_page
 
     collection = Collection(tmp_path)
@@ -737,7 +737,7 @@ def test_a_text_too_large_for_the_record_page_is_named_with_the_bytes_the_site_s
     client = TestClient(site.create_site_app(store, tmp_path))
     texts = {v.id: v for v in store.load().versions if v.source_id == "rw-law"}
     with monkeypatch.context() as bound:
-        bound.setattr(site, "MAX_TEXT_BYTES", 0)
+        bound.setattr(reader, "MAX_TEXT_BYTES", 0)
         measured = {u.version: u.size for u in record_page.unshown(store.load(), "rw")}
     assert set(measured) == set(texts)
     for version, held in texts.items():
@@ -747,7 +747,7 @@ def test_a_text_too_large_for_the_record_page_is_named_with_the_bytes_the_site_s
         assert measured[version] == max(sent), held.language
     largest = max(measured, key=measured.get)
     assert texts[largest].language == "fr"
-    monkeypatch.setattr(site, "MAX_TEXT_BYTES", measured[largest] - 1)
+    monkeypatch.setattr(reader, "MAX_TEXT_BYTES", measured[largest] - 1)
     monkeypatch.setattr(publish, "run_inputs", lambda *_: "f" * 64)  # a deploy: the run is full
     why = f"its answer is up to {measured[largest]:,} bytes; the page reads at most {measured[largest] - 1:,}"
     for dry_run in (True, False):

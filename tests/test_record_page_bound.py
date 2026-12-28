@@ -3,7 +3,7 @@ own code, so a size reported by publishing is the size /site/v1/sources/{id}/tex
 
 from fastapi.testclient import TestClient
 
-from api import catalogue, site
+from api import catalogue, reader, site
 from operations import record_page
 from scripts import record_page_local
 
@@ -52,9 +52,9 @@ def test_a_text_is_named_from_the_first_byte_over_the_bound_and_the_site_refuses
     largest, size = max(measured.values(), key=lambda found: found[1])
     work = largest.source_id
     assert record_page.unshown(store.load(), "rw") == []
-    monkeypatch.setattr(site, "MAX_TEXT_BYTES", size)  # just under: at the bound, as the site allows
+    monkeypatch.setattr(reader, "MAX_TEXT_BYTES", size)  # just under: at the bound, as the site allows
     assert record_page.unshown(store.load(), "rw") == []
-    monkeypatch.setattr(site, "MAX_TEXT_BYTES", size - 1)  # just over
+    monkeypatch.setattr(reader, "MAX_TEXT_BYTES", size - 1)  # just over
     (found,) = record_page.unshown(store.load(), "rw")
     assert (found.work, found.language, found.version, found.size) == (
         work,
