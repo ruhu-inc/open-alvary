@@ -631,6 +631,66 @@ series_decision = Table(
     ),
     CheckConstraint(_in("decision", SERIES_DECISIONS), name="series_decision_kind"),
 )
+# Whether two entries are one thing (GRF-10): two records, or two courts of the registers. A finding is a
+# revision written once, with both entries' facts as its author saw them, and one decision on that exact
+# revision by another account. It changes no ID and nothing public: a record's merge is made later, when
+# its collection is prepared again from the findings in force (workbench.identity.merges).
+IDENTITY_FINDINGS = ("same", "distinct", "related_edition", "successor", "unresolved")
+identity_revision = Table(
+    "identity_revision",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("pair_id", String(64), nullable=False),  # made from the kind and both IDs, in order
+    Column("revision", Integer, nullable=False),
+    Column("kind", String(10), nullable=False),  # record | court
+    Column("one", String(160), nullable=False),  # the two IDs, the smaller first
+    Column("other", String(160), nullable=False),
+    Column("finding", String(20), nullable=False),
+    Column("first", String(160)),  # same: the ID that stays; successor: the earlier of the two
+    Column("method", String(40), nullable=False),  # what suggested the pair
+    Column("period_from", String(10)),  # when the two are said to be the same (a year, month or day)
+    Column("period_to", String(10)),
+    Column("evidence_url", String(2000)),
+    Column("reason", Text, nullable=False),
+    Column("conflicts", JSON, nullable=False),  # the facts that differed, which the reason answers
+    Column("facts", JSON, nullable=False),  # both entries as the author saw them
+    Column("facts_sha256", String(64), nullable=False),
+    Column("expected_head", Integer),
+    Column("author", String(320), nullable=False),
+    Column("created_at", Moment(), nullable=False),
+    UniqueConstraint("pair_id", "revision"),
+    CheckConstraint("kind IN ('record', 'court')", name="identity_revision_kind"),
+    CheckConstraint(_in("finding", IDENTITY_FINDINGS), name="identity_revision_finding"),
+    CheckConstraint("one < other", name="identity_revision_in_order"),
+    CheckConstraint(
+        "(finding IN ('same', 'successor')) = (first IS NOT NULL) AND (first IS NULL OR first IN (one, other))",
+        name="identity_revision_first",
+    ),
+    CheckConstraint(
+        "finding <> 'same' OR (evidence_url IS NOT NULL AND period_from IS NOT NULL)",
+        name="identity_revision_same_has_evidence",
+    ),
+    CheckConstraint(
+        "(revision = 1 AND expected_head IS NULL) OR (expected_head IS NOT NULL AND expected_head = revision - 1)",
+        name="identity_revision_follows_its_head",
+    ),
+)
+identity_decision = Table(
+    "identity_decision",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("pair_id", String(64), nullable=False),
+    Column("revision", Integer, nullable=False),
+    Column("decision", String(10), nullable=False),
+    Column("reason", Text, nullable=False, default=""),
+    Column("decided_by", String(320), nullable=False),
+    Column("decided_at", Moment(), nullable=False),
+    UniqueConstraint("pair_id", "revision"),
+    ForeignKeyConstraint(
+        ["pair_id", "revision"], ["identity_revision.pair_id", "identity_revision.revision"]
+    ),
+    CheckConstraint(_in("decision", SERIES_DECISIONS), name="identity_decision_kind"),
+)
 # One appearance of a record in a series. A tied appearance takes its printed facts from the record's
 # own Details publication (or gazette profile) and copies none, so the two cannot disagree; an extra one,
 # a republication, carries its own. origin_work never changes: after a merge the appearance is shown on

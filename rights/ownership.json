@@ -1823,6 +1823,7 @@
     "workbench.dated",
     "workbench.editorial",
     "workbench.findings",
+    "workbench.identity",
     "workbench.impact",
     "workbench.inventory",
     "workbench.operators",
@@ -1892,6 +1893,21 @@
    "logins": {},
    "importers": [
     "operations.publish",
+    "workbench.app"
+   ]
+  },
+  {
+   "fact": "Whether two records or two courts are one",
+   "writer": "workbench.identity",
+   "tables": [
+    "review.identity_revision",
+    "review.identity_decision"
+   ],
+   "also": {},
+   "views": [],
+   "logins": {},
+   "importers": [
+    "workbench.admin",
     "workbench.app"
    ]
   },
@@ -1999,6 +2015,7 @@
     "workbench.dated",
     "workbench.editorial",
     "workbench.findings",
+    "workbench.identity",
     "workbench.impact",
     "workbench.inventory",
     "workbench.operators",

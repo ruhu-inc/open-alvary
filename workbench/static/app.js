@@ -546,6 +546,7 @@ async function loadMe() {
     el("a", { class: "nav-link", href: "#/", text: "Documents" }),
     el("a", { class: "nav-link", href: "#/queue", text: "Work queue" }),
     el("a", { class: "nav-link", href: "#/series", text: "Series" }),
+    el("a", { class: "nav-link", href: "#/identity", text: "Duplicates" }),
     result.data.agents ? el("a", { class: "nav-link", href: "#/agents", text: "Agents" }) : "",
     result.data.access ? el("a", { class: "nav-link", href: "#/access", text: "Access" }) : "",
     result.data.operators ? el("a", { class: "nav-link", href: "#/operators", text: "Operators" }) : "",
@@ -5637,7 +5638,7 @@ async function route() {
   const { parts } = parseHash(location.hash);
   if (!location.hash.includes("/page/") || !document.querySelector(".review")) main(el("div", { class: "loading" }, el("span", { class: "spinner" }), "Loading…"));
   for (const link of document.querySelectorAll("#who .nav-link")) {
-    const section = ["access", "operators", "agents", "reports", "traffic", "queue", "publishing", "series"].includes(parts[0]) ? `#/${parts[0]}` : "#/";
+    const section = ["access", "operators", "agents", "reports", "traffic", "queue", "publishing", "series", "identity"].includes(parts[0]) ? `#/${parts[0]}` : "#/";
     link.classList.toggle("on", link.hash === section);
   }
   try {
@@ -5651,6 +5652,7 @@ async function route() {
     if (parts[0] === "doc" && parts[2] === "citations") return await citationsView(parts[1]);
     if (parts[0] === "doc" && parts[2] === "publications") return await publicationsView(parts[1]);
     if (parts[0] === "series") return await seriesView(parts.slice(1));
+    if (parts[0] === "identity") return await identityView(parts.slice(1));
     if (parts[0] === "doc" && parts[2] === "findings") return await findingsView(parts[1]);
     if (parts[0] === "doc" && parts[2] === "dated") return await datedView(parts[1]);
     if (parts[0] === "doc" && parts[2] === "structure") return await structureView(parts[1]);

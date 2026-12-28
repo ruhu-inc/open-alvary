@@ -31,6 +31,7 @@ from sqlalchemy.exc import IntegrityError
 from schema.jurisdictions import registry as places
 from workbench import auth
 from workbench import status as legal_status
+from workbench.entered import Refused, _day, _text, _url
 from workbench.store import (
     SERIES_KINDS,
     Conflict,
@@ -49,51 +50,12 @@ from workbench.store import _aware as aware
 SERIES_ID = re.compile(r"[a-z]{2}(-[a-z0-9]{1,40})+")
 LANGUAGE = re.compile(r"[a-z]{2,3}(-[a-z0-9]{2,8})*")
 PLACE = re.compile(r"[a-z]{2}(-[a-z0-9]{1,12})?")
-PARTIAL_DATE = re.compile(r"\d{4}(-\d{2}(-\d{2})?)?")
-URL = re.compile(r"https?://\S{3,1990}")
 RELATIONS = ("succeeded_by", "split_into", "merged_into")
 FACTS = ("name", "number", "second_number", "volume", "part", "issue", "date", "pages", "notice", "url")
 DETAILS = ("kind", "name", "number", "volume", "part", "issue", "date", "place", "pages", "notice", "url")
 ISSUE = ("number", "volume", "part", "issue", "date")  # what tells one issue of a series from another
 LOCK = 0x6F61736572696573  # "oaseries": one decision on the register at a time (cycles are checked whole)
 JSON_BODY = Body(...)
-
-
-class Refused(Exception):
-    """A rule of the register refuses this: the HTTP status and the words for the reviewer."""
-
-    def __init__(self, code: int, message: str):
-        super().__init__(message)
-        self.code = code
-
-
-def _text(value, limit: int, what: str, required: bool = False) -> str | None:
-    value = " ".join(str(value or "").split())
-    if not value:
-        if required:
-            raise Refused(422, f"{what} is needed")
-        return None
-    if len(value) > limit:
-        raise Refused(422, f"{what} is longer than {limit} characters")
-    return value
-
-
-def _day(value, what: str) -> str | None:
-    value = str(value or "").strip()
-    if not value:
-        return None
-    if not PARTIAL_DATE.fullmatch(value):
-        raise Refused(422, f"{what} is a year, a month (2019-04) or a day (2019-04-30)")
-    return value
-
-
-def _url(value, what: str) -> str | None:
-    value = str(value or "").strip()
-    if not value:
-        return None
-    if not URL.fullmatch(value):
-        raise Refused(422, f"{what} is an http:// or https:// address")
-    return value
 
 
 def slug(name: str) -> str:

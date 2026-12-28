@@ -47,6 +47,7 @@ from workbench.store import (
     dated_review_revision,
     detail_revision,
     finding_revision,
+    identity_revision,
     inclusion_decision,
     instruction_revision,
     legal_event_revision,
@@ -183,6 +184,8 @@ KEY_COLUMNS = {
     "publication_status": (publication_status, ("document_id", "work")),
     "warning_look": (warning_look, ("act_id",)),
     "work_status_revision": (work_status_revision, ("work", "act_id")),
+    # A court's ID is held here too, and is in no collection: the gate counts only what the current copy holds.
+    "identity_revision": (identity_revision, ("one", "other")),
 }
 # Tables that hold document keys only as a copy of the manifests, rebuilt from them at each start: a switch
 # changes them by design, and they guard their own removals (workbench.inventory, AR23). Never read here.

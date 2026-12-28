@@ -15,6 +15,7 @@ const CHECKS = [
   ["quality-languages", "tests/languages_ui_server"],
   ["quality-lineage", "tests/lineage_ui_server"],
   ["quality-series", "tests/series_ui_server"],
+  ["quality-identity", "tests/identity_ui_server"],
   ["quality-approval", "tests/dated_workbench_ui_server"],
   ["quality-since-approval", "tests/dated_workbench_ui_server"],
   ["quality-dated-workbench", "tests/dated_workbench_ui_server"],

@@ -50,6 +50,7 @@ from workbench import (
     details,
     editorial,
     findings,
+    identity,
     inventory,
     outcome,
     precedent,
@@ -3111,6 +3112,7 @@ def create_app(
 
     legal_status.install(app, store, library, review, leads=status_leads)
     series_register.install(app, store, library, review)
+    identity.install(app, store, library)
     warning_looks.install(app, store, library, review, siblings=sibling_act_ids, evict=_evict_work)
     citations.install(app, store, library, review)
     findings.install(app, store, library, review, passages)

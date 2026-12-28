@@ -117,6 +117,12 @@ def main(argv=None) -> int:
     unchanged.add_argument(
         "--apply", action="store_true", help="write them; without it, only list what would carry"
     )
+    merges = sub.add_parser(
+        "identity-merges",
+        help="the records of a place found to be the same, as the collection's preparation reads them "
+        "(merges.json); it changes nothing",
+    )
+    merges.add_argument("jurisdiction")
     statuses = sub.add_parser(
         "move-status",
         help="each work's researched legal status, copied from its confirmed Details into its status record",
@@ -304,6 +310,13 @@ def main(argv=None) -> int:
         found = impact.carry_unchanged(store, previous, library, apply=args.apply)
         counts = {kind: sum(map(len, pages.values())) for kind, pages in found.items()}
         print(json.dumps({"previous": args.previous, "applied": args.apply, "pages": counts, **found}))
+    elif args.action == "identity-merges":
+        import json
+
+        from workbench import content, identity
+
+        found = identity.merges(store, content.Library(), args.jurisdiction)
+        print(json.dumps(found, ensure_ascii=False, indent=1))
     elif args.action == "move-status":
         import json
 

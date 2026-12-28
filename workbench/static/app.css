@@ -617,6 +617,15 @@ table.publishing th, table.publishing td { text-align: left; padding: .35rem .5r
 .series-dialog { width: min(56rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); overflow: auto; border: 1px solid var(--line); border-radius: 10px; padding: 1.1rem; background: var(--panel); color: var(--ink); }
 .series-dialog::backdrop { background: rgb(0 0 0 / 45%); }
 .series-dialog h2 { margin-top: 0; }
+/* Two entries compared (identity.js). */
+.identity-list { list-style: none; padding: 0; margin: .4rem 0; }
+.identity-list > li { padding: .6rem 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.identity-facts { table-layout: fixed; }
+.identity-facts th, .identity-facts td { vertical-align: top; overflow-wrap: anywhere; }
+.identity-facts tbody th, .identity-facts thead td { width: 11rem; }
+.identity-facts .differs > * { background: color-mix(in srgb, var(--medium) 9%, transparent); }
+@media (max-width: 640px) { .identity-facts tbody th, .identity-facts thead td { width: 5.5rem; } .identity-facts th, .identity-facts td { padding-left: .3rem; padding-right: .3rem; } }
+fieldset.role-choices { border: 0; padding: 0; margin: 0 0 .7rem; }
 .series-form > .hint { margin: .2rem 0 .8rem; font-size: 13px; }
 
 
