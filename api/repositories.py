@@ -34,6 +34,7 @@ from api.search import FIELDS, fields_vector
 from api.store import RELATIONS, tables
 from rights import structure_holds
 from rights.database import PolicyNamespace
+from schema.families import FAMILIES
 from schema.models import Amendment, Source
 from schema.public import RightsViewRecord, TextDetails, VersionGate, VersionViewRecord
 
@@ -42,29 +43,12 @@ BATCH_SIZE = 100
 # compact rows in one request.
 BROWSE_BOUND = 25000
 # A stored link (newer → older) as each side sees it, and the order a reader asks about them in.
+# How a link reads from the document that states it and from the one it concerns (schema.families).
 EDGE_KINDS = {
-    ("in", "repeals"): "repealed_by",
-    ("in", "supersedes"): "superseded_by",
-    ("in", "amends"): "amended_by",
-    ("in", "commences"): "commenced_by",
-    ("out", "made_under"): "made_under",
-    ("out", "transposes"): "transposes",
-    ("out", "domesticates"): "domesticates",
-    ("out", "implements"): "implements",
-    ("out", "ratifies"): "ratifies",
-    ("out", "repeals"): "repeals",
-    ("out", "supersedes"): "supersedes",
-    ("out", "amends"): "amends",
-    ("out", "commences"): "commences",
-    ("in", "transposes"): "transposed_by",
-    ("in", "domesticates"): "domesticated_by",
-    ("in", "implements"): "implemented_by",
-    ("in", "ratifies"): "ratified_by",
-    ("out", "cross_reference"): "cross_reference",
-    ("in", "cross_reference"): "cross_reference",
-    ("out", "cites"): "cites",
-    ("in", "cites"): "cited_by",
-    ("in", "made_under"): "enables",
+    edge: seen
+    for family in FAMILIES.values()
+    if family.scope == "record"
+    for edge, seen in ((("out", family.id), family.id), (("in", family.id), family.inverse))
 }
 # What changed this law, what it rests on or gives effect to, what
 # it changed, what gives effect to it; what it refers to and is referred

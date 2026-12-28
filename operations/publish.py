@@ -85,6 +85,7 @@ from ingestion import settings
 from operations import record_page
 from rights.policy import PRIVACY_CLEARED, served_by_hash
 from rights.policy import decide as rights_decision
+from schema.families import FAMILIES, joins
 from schema.jurisdictions import catalogue_entry, registry
 from schema.models import (
     Amendment,
@@ -893,21 +894,9 @@ def aliases(work: str, citation: str, identity, withheld: list[str] | None = Non
 
 # A reviewed link, as the catalogue keeps it: from the asserting (newer) instrument to the one it
 # concerns (EDT-01), whichever of the two records states it.
-FORWARD = {
-    kind: kind
-    for kind in ("repeals", "amends", "supersedes", "made_under", "commences", "transposes", "domesticates",
-                 "implements", "ratifies", "cites")
-}  # fmt: skip
-BACKWARD = {
-    "repealed_by": "repeals",
-    "amended_by": "amends",
-    "superseded_by": "supersedes",
-    "enables": "made_under",
-    "commenced_by": "commences",
-    "transposed_by": "transposes",
-    "domesticated_by": "domesticates",
-    "implemented_by": "implements",
-}
+# What each family may join is schema.families.
+FORWARD = {f.id: f.id for f in FAMILIES.values() if f.scope == "record" and f.id != "cross_reference"}
+BACKWARD = {f.stated_as: f.id for f in FAMILIES.values() if f.stated_as}
 # Relations a record may state that the catalogue does not publish from it, and why: each is reported,
 # never dropped silently. Judicial treatment is recorded as scoped findings on a reviewed citation
 # instead, by two accounts (operations.treatments); appeal history is not published yet.
@@ -924,25 +913,36 @@ WITHHELD = {
         for kind in APPEAL
     },
 }
+NOT_JOINED = (
+    "{0} is not a relation of a document of class {1} to one of class {2}: correct the details, or the "
+    "document's type (schema.families)"
+)
 NOT_PUBLISHED = "not a relationship kind the catalogue publishes yet"
 
 
-def _stated_links(approved: list[Approved], known) -> dict[str, tuple[str, str, str]]:
-    """Each link the approvals' reviewed relations state, by ID: (newer, older, kind). Only between two works in
-    ``known`` (the catalogue's sources) when given, as catalogue_links publishes them."""
+def _stated_links(
+    approved: list[Approved], classes, refused: list | None = None
+) -> dict[str, tuple[str, str, str]]:
+    """Each link the approvals' reviewed relations state, by ID: (newer, older, kind). With ``classes`` (the
+    class of document of each of the catalogue's sources), only between two of them that the link's family
+    may join, as catalogue_links publishes them; what it may not join is added to ``refused``."""
     links: dict[str, tuple[str, str, str]] = {}
     for item in approved:
         for relation in item.record.relations:
             other = PUBLISHED_WORK_ALIASES.get(relation.target.work_uri, relation.target.work_uri)
             if not other or other == item.work:
                 continue
-            if known is not None and (other not in known or item.work not in known):
+            if classes is not None and (other not in classes or item.work not in classes):
                 continue
             if relation.kind in FORWARD:
                 newer, older, kind = item.work, other, FORWARD[relation.kind]
             elif relation.kind in BACKWARD:
                 newer, older, kind = other, item.work, BACKWARD[relation.kind]
             else:
+                continue
+            if classes is not None and not joins(kind, classes[newer], classes[older]):
+                if refused is not None:
+                    refused.append((item, relation, NOT_JOINED.format(kind, classes[newer], classes[older])))
                 continue
             links[f"link-{newer}-{kind}-{older}"] = (newer, older, kind)
     return links
@@ -953,7 +953,8 @@ def catalogue_links(approved: list[Approved], sources: dict[str, Source]) -> lis
     supersedes, commences, transposes, domesticates, implements, ratifies, cites or is made under, and
     the same links stated from the other end. Each is checked (a reviewer confirmed the details) and
     cites the asserting instrument's official link; a link to a work the catalogue does not hold is left
-    out, and so are the kinds withheld_relations reports."""
+    out, and so are the relations withheld_relations reports."""
+    classes = {work: source.document_type for work, source in sources.items()}
     links = [
         Amendment(
             id=link_id,
@@ -963,24 +964,29 @@ def catalogue_links(approved: list[Approved], sources: dict[str, Source]) -> lis
             evidence_url=sources[newer].canonical_url,
             verified=True,
         )
-        for link_id, (newer, older, kind) in _stated_links(approved, sources).items()
+        for link_id, (newer, older, kind) in _stated_links(approved, classes).items()
     ]
     return sorted(links, key=lambda link: link.id)
 
 
-def withheld_relations(approved: list[Approved]) -> list[dict]:
+def withheld_relations(approved: list[Approved], sources: dict[str, Source]) -> list[dict]:
     """The relations in approved works' reviewed details that the catalogue does not publish, each with
     the work, the other work (or its citation) and why."""
+    kept = [
+        (item, relation, WITHHELD.get(relation.kind, NOT_PUBLISHED))
+        for item in approved
+        for relation in item.record.relations
+        if relation.kind not in FORWARD and relation.kind not in BACKWARD
+    ]
+    _stated_links(approved, {work: source.document_type for work, source in sources.items()}, kept)
     return [
         {
             "work": item.work,
             "kind": relation.kind,
             "other": relation.target.work_uri or relation.target.citation,
-            "reason": WITHHELD.get(relation.kind, NOT_PUBLISHED),
+            "reason": reason,
         }
-        for item in approved
-        for relation in item.record.relations
-        if relation.kind not in FORWARD and relation.kind not in BACKWARD
+        for item, relation, reason in kept
     ]
 
 
@@ -1118,7 +1124,7 @@ def publish_records(
     corpus.amendments = kept + links
     report["links"] = len(links)
     report["links_withdrawn"] = withdrawn
-    report["withheld"] = withheld_relations(approved)
+    report["withheld"] = withheld_relations(approved, {s.id: s for s in corpus.sources})
     # A revoked record may be replaced in this very write. Withdraw it if the
     # replacement was skipped, without generating a false withdrawal on success.
     report["taken_down"] = _take_down_records(
@@ -3664,7 +3670,7 @@ def _bounded_scope(readings, previous, store, last, inventory, told, inputs=None
                 also.append((item.work, "its published legal status is not the one it has now"))
         # Links: one this country's approvals state between works the catalogue holds that is not stored and
         # checked, or one stored between two of its approved works that neither states any more.
-        stated = _stated_links(probe.approved, inventory.places)
+        stated = _stated_links(probe.approved, inventory.classes)
         for link_id, (newer, older, _kind) in stated.items():
             _s, _t, verified, evidence = inventory.links.get(link_id) or (None, None, False, None)
             if not verified:

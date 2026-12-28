@@ -174,6 +174,7 @@ class Inventory:
     """What Store.inventory reads: keys, rights records and public flags, no text (S2 M7 step 3)."""
 
     places: dict[str, str]  # work -> its jurisdiction
+    classes: dict[str, str]  # work -> its class of document (Source.document_type)
     flagged: set[str]  # works whose rights record says metadata_public
     records: set[str]  # works whose record is public (rights.policy.decide(record).metadata)
     cleared: set[str]  # works whose privacy review is cleared or redacted
@@ -337,15 +338,16 @@ class Store:
                 conn.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"))
             check_legacy_authority(conn, write=False)
             status_fields = STATUS_FIELDS
-            places, statuses, urls = {}, {}, {}
+            places, classes, statuses, urls = {}, {}, {}, {}
             for row in conn.execute(
                 select(
                     sources.c.id, sources.c.jurisdiction_id, src["canonical_url"].as_string(),
+                    src["document_type"].as_string(),
                     *(src[f].as_string() for f in status_fields),
                 )
             ):  # fmt: skip
-                places[row[0]], urls[row[0]] = row[1], row[2]
-                statuses[row[0]] = dict(zip(status_fields, row[3:], strict=True))
+                places[row[0]], urls[row[0]], classes[row[0]] = row[1], row[2], row[3]
+                statuses[row[0]] = dict(zip(status_fields, row[4:], strict=True))
             granted = list(conn.scalars(select(rights.c.payload)))
             records = {payload["source_id"]: RightsRecord.model_validate(payload) for payload in granted}
             stated = {
@@ -406,6 +408,7 @@ class Store:
         ]  # fmt: skip
         return Inventory(
             places=places,
+            classes=classes,
             flagged={work for work, r in records.items() if r.metadata_public},
             records={work for work, r in records.items() if decide(r).metadata},
             cleared={work for work, r in records.items() if r.privacy_status in ("cleared", "redacted")},

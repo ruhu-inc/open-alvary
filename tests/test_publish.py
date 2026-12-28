@@ -296,7 +296,9 @@ def test_reviewed_vocabulary_links_are_published_from_either_end_and_judicial_on
     ]
     # Judicial treatment comes from a judgment's reviewed citations, never from its details, and appeal
     # history waits for its own review; nothing a record says is dropped unreported.
-    withheld = {(w["work"], w["kind"], w["other"]): w["reason"] for w in publish.withheld_relations(approved)}
+    withheld = {
+        (w["work"], w["kind"], w["other"]): w["reason"] for w in publish.withheld_relations(approved, sources)
+    }
     assert set(withheld) == {
         ("order", "overrules", "dir"),
         ("order", "related", "treaty"),

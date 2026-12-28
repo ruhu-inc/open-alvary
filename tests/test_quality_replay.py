@@ -68,7 +68,12 @@ def test_twelve_changes_replay_exactly_once_through_worker_restart(tmp_path, pag
     assert len(after.receipts) - len(before.receipts) == 12
 
 
-def test_actual_publisher_matches_rebuild_in_reverse_order(store, both_decisions, tmp_path):
+@pytest.mark.parametrize("stopped", [None, "before-the-save", "after-the-save"])
+def test_actual_publisher_matches_rebuild_in_reverse_order(
+    store, both_decisions, tmp_path, monkeypatch, stopped
+):
+    """AT10 on the real publisher: twelve changes, its worker stopped on either side of the save and run
+    again, against a catalogue built afresh from the same decisions in reverse order."""
     from sqlalchemy import create_engine
     from test_publish import Collection, edit
 
@@ -106,6 +111,19 @@ def test_actual_publisher_matches_rebuild_in_reverse_order(store, both_decisions
     initial.docs[work[1]].update(decision="revoked", approved=False)
     for i in range(2, 12):
         initial.approve(work[i], words(i, True))
+    if stopped:
+        before, save = snapshot(store), Store.save
+
+        def stop(self, *args, **kwargs):
+            if stopped == "after-the-save":
+                save(self, *args, **kwargs)
+            raise ConnectionError("the worker was stopped")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(Store, "save", stop)
+            with pytest.raises(ConnectionError):
+                initial.run(store)
+        assert (snapshot(store) == before) == (stopped == "before-the-save")  # all of it, or none
     initial.run(store)
     versions = {v.id for v in store.load().versions}
     assert len(snapshot(store)) == 15 and untouched <= versions
