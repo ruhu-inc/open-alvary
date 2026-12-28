@@ -117,10 +117,12 @@ resource "google_cloud_run_v2_job" "publish" {
         image   = var.workbench_image
         command = ["python", "-m", "operations.publish", "run"]
 
+        # 4 GB: with 2 GB the runs of 22, 23 and 25 December 2026 ran out of memory, once about 1,760 texts were
+        # public. Memory use grows with that number, so watch it as more laws are published.
         resources {
           limits = {
             cpu    = "1"
-            memory = "2Gi"
+            memory = "4Gi"
           }
         }
 

@@ -130,6 +130,69 @@ def worklist(store, country: str, approval: dict, skip: dict[str, dict] | None =
 
 
 CHECKPOINT = 50  # pages read and saved together: a failure loses at most these
+NODE_PAGES = ("page", "page_end")  # a node's fields that name a page (layout_parser.convert_blocks)
+
+
+def _node_in_the_file(node, group: list[int]):
+    """A node read in a part of the file, its page fields renumbered from their place in the part
+    (1 to len(group)) to the file's own pages: group[k - 1] is the file's page read as page k."""
+    if not isinstance(node, dict):
+        return node
+    return {
+        **node,
+        **{
+            field: group[node[field] - 1]
+            for field in NODE_PAGES
+            if isinstance(node.get(field), int) and 1 <= node[field] <= len(group)
+        },
+    }
+
+
+def in_the_file(page: dict, number: int, group: list[int]) -> dict:
+    """A page read as part of `group` (the file's pages sent together), under its own number, its
+    nodes too: `layout_parser.page_text` and the OCR comparison keep only the nodes naming the page."""
+    kept = {**page, "page": number}
+    if isinstance(page.get("nodes"), list):
+        kept["nodes"] = [_node_in_the_file(node, group) for node in page["nodes"]]
+    return kept
+
+
+def renumber_nodes(reading: dict) -> tuple[dict, dict]:
+    """A stored reading corrected from its runs, with no new reading: before 2026-12-18 the reader
+    renumbered each page it read but left its nodes naming the page's place in the part it was sent
+    in (1 to 50), so from the file's 51st page read on (or from the first, if the file's listed pages
+    did not start at 1) each page's text came out empty and the OCR checked nothing there.
+
+    A page whose nodes all name its place in its run is renumbered; one whose nodes name its own
+    page already is left as it is; any other (nodes naming neither, or no run naming the page) is
+    left too and reported, not guessed. Returns the corrected copy and a count of what was done."""
+    where = {}  # the file's page: its place in the run that read it, and that run's pages
+    for run in reading.get("runs", []):
+        for place, number in enumerate(run["pages"], 1):
+            where[number] = (place, run["pages"])
+    report = {"pages": len(reading["pages"]), "corrected": 0, "right": 0, "unsure": [], "no_run": []}
+    pages = []
+    for page in reading["pages"]:
+        number = page["page"]
+        named = {node.get("page") for node in page.get("nodes") or [] if isinstance(node, dict)}
+        if number not in where:
+            if named <= {number}:
+                report["right"] += 1
+            else:
+                report["no_run"].append(number)
+            pages.append(page)
+            continue
+        place, group = where[number]
+        if named <= {number}:
+            report["right"] += 1
+            pages.append(page)
+        elif named == {place}:
+            report["corrected"] += 1
+            pages.append(in_the_file(page, number, group))
+        else:
+            report["unsure"].append(number)
+            pages.append(page)
+    return {**reading, "pages": pages}, report
 
 
 def read(
@@ -193,7 +256,10 @@ def read(
             if len(reading.pages) != len(group):
                 raise ValueError(f"{len(reading.pages)} pages read of {len(group)}")
             pages.update(
-                {number: {**page, "page": number} for number, page in zip(group, reading.pages, strict=True)}
+                {
+                    number: in_the_file(page, number, group)
+                    for number, page in zip(group, reading.pages, strict=True)
+                }
             )
             runs.append({"pages": group, "read_at": stamp(now())})
             raw = getattr(reading, "raw", {}) or {}
@@ -313,14 +379,17 @@ def run(kind: str, country: str, task: int, tasks: int, log=print) -> int:
 
 def main(argv=None) -> int:
     """python -m ingestion.cloud_read summary --country ng
-    python -m ingestion.cloud_read worklist --country ng --approved-by NAME --max-pages N --basis TEXT"""
+    python -m ingestion.cloud_read worklist --country ng --approved-by NAME --max-pages N --basis TEXT
+    python -m ingestion.cloud_read renumber-nodes --reading LOCAL.json --out CORRECTED.json"""
     import argparse
 
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("command", choices=["summary", "worklist"])
-    parser.add_argument("--country", required=True)
+    parser.add_argument("command", choices=["summary", "worklist", "renumber-nodes"])
+    parser.add_argument("--country")
+    parser.add_argument("--reading", type=Path, help="renumber-nodes: a stored reading's local copy")
+    parser.add_argument("--out", type=Path, help="renumber-nodes: where its corrected copy is written")
     parser.add_argument("--approved-by")
     parser.add_argument("--max-pages", type=int)
     parser.add_argument("--basis", help="where and when the budget was approved")
@@ -328,6 +397,15 @@ def main(argv=None) -> int:
         "--skip", type=Path, help="JSON: copies not to read, by sha256, each with the copy read"
     )
     args = parser.parse_args(argv)
+    if args.command == "renumber-nodes":  # offline: a local copy in, a corrected copy out, no store
+        if not (args.reading and args.out) or args.reading.resolve() == args.out.resolve():
+            parser.error("renumber-nodes needs --reading and a different --out")
+        fixed, report = renumber_nodes(json.loads(args.reading.read_text()))
+        args.out.write_text(json.dumps(fixed, ensure_ascii=False))
+        print(json.dumps({**report, "unsure": len(report["unsure"]), "no_run": len(report["no_run"])}))
+        return 0
+    if not args.country:
+        parser.error("--country is needed")
     registry.require(args.country, "survey" if args.command == "summary" else "read")
     store = corpus_store.open_store()
     if args.command == "summary":

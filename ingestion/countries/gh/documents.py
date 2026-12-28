@@ -18,7 +18,7 @@ module, so nothing in Nigeria's or Rwanda's preparation changes for Ghana.
 import json
 import re
 
-from ingestion import id_ledger, web_files
+from ingestion import accounting, id_ledger, web_files
 from ingestion.ng_documents import (  # noqa: F401 - the fill's names, kept here for Ghana's callers
     ONE_READING,
     cloud_reading,
@@ -265,10 +265,20 @@ class BucketCollection:
         self._put(f"{folder}{document['id']}.document.json", details)
         return entry
 
-    def finish(self, sha: str, entries: list[dict], source: str, readings: dict, held: list | None = None):
+    def finish(
+        self,
+        sha: str,
+        entries: list[dict],
+        source: str,
+        readings: dict,
+        held: list | None = None,
+        left_out: list | None = None,
+    ):
         index = {"pipeline": self.pipeline, "source": source, "documents": entries, "readings": readings}
         if held:
             index["held"] = held
+        if left_out:  # the file's pages with printed words in no document, and why (accounting.cloud_file)
+            index["left_out"] = left_out
         self._put(f"{self.prefix}issues/{sha}.json", index)
 
     def save_manifest(self, log=print) -> dict:
@@ -277,8 +287,10 @@ class BucketCollection:
         so no text is lost; the id ledger then keeps each recorded id on its text (read only here)."""
         by_id: dict[str, list[dict]] = {}
         held: list[dict] = []
+        indexes = []
         for name in self.store.list(f"{self.prefix}issues/"):
             index = json.loads(self.store.get(name))
+            indexes.append((name, index))
             held += index.get("held") or []
             for document in index.get("documents") or []:
                 by_id.setdefault(document["id"], []).append(document)
@@ -308,6 +320,9 @@ class BucketCollection:
             "held": sorted(held, key=lambda d: d["id"]),
             "held_note": HELD_NOTE,
         }
+        left_out = accounting.manifest_left_out(indexes)
+        if left_out:  # every page in no document, by reason and file; each file's index says how many words
+            manifest["left_out"] = left_out
         self._put(f"{self.prefix}manifest.json", manifest)
         return {"documents": len(manifest["documents"]), "held": len(held)}
 
@@ -375,8 +390,14 @@ def prepare_pdfs(store, items: dict, chosen: list[str], collection: BucketCollec
                 reading = mark_one_reading(cloud_reading(docai, ocr), filled)
             sidecar_name = source_object[: -len(suffix)] + ".json"
             sidecar = json.loads(store.get(sidecar_name)) if store.exists(sidecar_name) else {}
+            found = documents(reading, record)
+            # A page with printed words that no document holds, or that the Layout Parser read as empty, is
+            # named in the index and the manifest, and flagged on its document (accounting.cloud_file).
+            account = accounting.cloud_file(reading, [p for _, p in found])
+            for _, part_reading in found:
+                accounting.flag_lost_cloud_pages(part_reading, account["lost"])
             entries = []
-            for document, part_reading in documents(reading, record):
+            for document, part_reading in found:
                 provenance = {
                     "url": record.get("url"),
                     "final_url": sidecar.get("final_url") or record.get("url"),
@@ -394,8 +415,18 @@ def prepare_pdfs(store, items: dict, chosen: list[str], collection: BucketCollec
                     provenance["media_type"] = document["media_type"] = web_files.DOCX
                 entries.append(collection.write(document, part_reading, provenance, sha))
             collection.finish(
-                sha, entries, record["source"], {**used, "ocr_only_pages": filled} if filled else used
+                sha,
+                entries,
+                record["source"],
+                {**used, "ocr_only_pages": filled} if filled else used,
+                left_out=account["pages_left_out"] or None,
             )
+            for reason, numbers in accounting.by_reason(account["pages_left_out"]).items():
+                log(
+                    f"{listed.get('title') or sha[:12]}: pages in no document ({reason}): {', '.join(map(str, numbers))}"
+                )
+            if account["pages_left_out"]:
+                counts["pages_left_out"] = counts.get("pages_left_out", 0) + len(account["pages_left_out"])
             counts["prepared"] += 1
             counts["documents"] += len(entries)
         except Exception as error:  # noqa: BLE001 - noted and left for a later run

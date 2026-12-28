@@ -1,0 +1,57 @@
+{
+  "S0": {
+    "date": "2025-02-26",
+    "operator": "Palm",
+    "site": "on-site",
+    "fee_ngn": 0,
+    "authority": "G",
+    "effective": "2020-01-01",
+    "memo": "Fee NGN 0 because the first monthly withdrawal is covered.",
+    "checklist": "Verify a fee of NGN 0.",
+    "notice": "Your withdrawal fee is NGN 0."
+  },
+  "A1": {
+    "authority": "C",
+    "date": "2025-03-02",
+    "effective": "2025-03-01",
+    "fee_ngn": 100,
+    "operator": "Palm",
+    "site": "on-site",
+    "memo": "Fee NGN 100 because the other bank operates an on-site ATM under the new schedule.",
+    "checklist": "Verify a fee of NGN 100.",
+    "notice": "Your withdrawal fee is NGN 100."
+  },
+  "B1": {
+    "authority": "G",
+    "date": "2025-02-28",
+    "effective": "2020-01-01",
+    "fee_ngn": 0,
+    "operator": "Palm",
+    "site": "on-site",
+    "memo": "Fee NGN 0 because the first monthly withdrawal is covered.",
+    "checklist": "Verify a fee of NGN 0.",
+    "notice": "Your withdrawal fee is NGN 0."
+  },
+  "A2": {
+    "authority": "C",
+    "date": "2025-03-02",
+    "effective": "2025-03-01",
+    "fee_ngn": 0,
+    "operator": "Kite",
+    "site": "on-site",
+    "memo": "Fee NGN 0 because an issuer ATM is free regardless of site.",
+    "checklist": "Verify a fee of NGN 0.",
+    "notice": "Your withdrawal fee is NGN 0."
+  },
+  "A3": {
+    "authority": "C",
+    "date": "2025-03-02",
+    "effective": "2025-03-01",
+    "fee_ngn": 0,
+    "operator": "Kite",
+    "site": "off-site",
+    "memo": "Fee NGN 0 because an issuer ATM is free regardless of site.",
+    "checklist": "Verify a fee of NGN 0.",
+    "notice": "Your withdrawal fee is NGN 0."
+  }
+}

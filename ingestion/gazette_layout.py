@@ -150,13 +150,86 @@ def words(bbox_html: str, turned: dict[int, int] | None = None) -> list[dict]:
         if not page["width"] or not page["height"]:
             like = sized[-1] if sized else {"width": 595.0, "height": 842.0}  # A4 if none is sized
             page.update(width=like["width"], height=like["height"], words=[], missing=True)
+        else:
+            upright(page)
     return pages
+
+
+# A page is set sideways when at least this share of its words of four letters or more, and at least this
+# many of them, stand taller than they are wide (a word of four letters printed upright never does; one of
+# three, in large type set sideways, can be as wide as it is tall: the Special issue of 09/12/2015, page 4).
+SIDEWAYS_SHARE = 0.8
+SIDEWAYS_WORDS = 5
+
+
+def turn_box(box, turn: int, width: float = 1.0, height: float = 1.0) -> tuple:
+    """A box (x0, y0, x1, y1, origin top left) on a page `width` by `height`, placed on that page turned
+    `turn` degrees clockwise (whose width is then its height). Sizes of 1 turn a box given in fractions."""
+    x0, y0, x1, y1 = box
+    turn %= 360
+    if turn == 90:
+        return (height - y1, x0, height - y0, x1)
+    if turn == 180:
+        return (width - x1, height - y1, width - x0, height - y0)
+    if turn == 270:
+        return (y0, width - x1, y1, width - x0)
+    return (x0, y0, x1, y1)
+
+
+def sideways(words: list[dict]) -> int:
+    """The quarter turn, clockwise, that sets upright a page whose lines are printed up or down it though
+    the page itself is not turned (pdfinfo's rot 0: Law 09/2015 in Official Gazette no 16 of 20/04/2015,
+    its budget tables printed across the page). Each word is then taller than it is wide. Which way its
+    lines run is read from the order the text layer gives a line's words: up the page (from the bottom
+    left) is set upright by 90, down it (from the top right) by 270. 0 for a page printed upright."""
+    long = [w for w in words if len(w["text"].strip()) >= 4]
+    tall = [w for w in long if w["ymax"] - w["ymin"] > w["xmax"] - w["xmin"]]
+    if len(tall) < SIDEWAYS_WORDS or len(tall) < SIDEWAYS_SHARE * len(long):
+        return 0
+    up = down = 0
+    for a, b in zip(words, words[1:], strict=False):
+        thin = min(a["xmax"] - a["xmin"], b["xmax"] - b["xmin"])
+        shared = min(a["xmax"], b["xmax"]) - max(a["xmin"], b["xmin"])
+        if thin <= 0 or shared < 0.5 * thin:
+            continue  # not two words of one line printed up or down the page
+        if b["ymax"] <= a["ymin"] + 1:
+            up += 1
+        elif b["ymin"] >= a["ymax"] - 1:
+            down += 1
+    if up == down:
+        return 0
+    return 90 if up > down else 270
+
+
+def upright(page: dict) -> dict:
+    """A page set sideways (``sideways``) is turned upright: its words are placed on the page as its text
+    reads, its width and height swap, and ``upright`` records the turn, so that what is placed on the page
+    image (``rw_gazette._box``) and the ruled lines drawn on the page (``ruled_tables``) can be turned to
+    match. Its words were otherwise read as slivers one line high, in no column or in the wrong order."""
+    turn = sideways(page["words"])
+    if not turn:
+        return page
+    width, height = page["width"], page["height"]
+    for word in page["words"]:
+        box = turn_box((word["xmin"], word["ymin"], word["xmax"], word["ymax"]), turn, width, height)
+        word.update(xmin=box[0], ymin=box[1], xmax=box[2], ymax=box[3])
+    page.update(width=height, height=width, upright=turn)
+    return page
+
+
+def shown(page: dict) -> tuple[float, float]:
+    """A page's width and height as the page image shows it, before any turn ``upright`` gave it."""
+    if page.get("upright") in (90, 270):
+        return page["height"], page["width"]
+    return page["width"], page["height"]
 
 
 def from_ocr(reading: dict, page: dict) -> dict:
     """A scanned page with the words Google's OCR read on it, placed as a text layer places them
-    (points from the top left of the page), in place of whatever text layer the scan carries."""
-    width, height = page["width"], page["height"]
+    (points from the top left of the page), in place of whatever text layer the scan carries. The OCR
+    places words on the page image: a page its text layer had turned upright is measured as shown, and
+    turned again if the words read on it are set sideways."""
+    width, height = shown(page)
     words = [
         {
             "xmin": w["x0"] * width,
@@ -168,7 +241,8 @@ def from_ocr(reading: dict, page: dict) -> dict:
         }
         for w in reading["words"]
     ]
-    return {**page, "words": words, "read_by": "ocr"}
+    unturned = {k: v for k, v in page.items() if k != "upright"}
+    return upright({**unturned, "width": width, "height": height, "words": words, "read_by": "ocr"})
 
 
 def language(texts: list[str]) -> tuple[str | None, dict]:

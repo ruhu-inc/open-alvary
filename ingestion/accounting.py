@@ -16,14 +16,17 @@ The reasons a line can reach no document:
                               title lines span the page, an issue's front page): it is in no language's
                               text
   before_first_instrument     printed before the first instrument the reader recognised (an issue's
-                              masthead and contents, a cover page)
+                              masthead and contents, a cover page); for a file the Layout Parser read, before
+                              its first document, and so on for the two after
   between_instruments         between two recognised instruments, in no one's range
   after_last_instrument       after the last instrument's range
   language_without_version    a language printed in the file for which no version was made
   no_instrument_found         the file gave no instrument at all
   annex_without_instrument    Rwanda: an annex whose instrument was not found
   lost_in_layout              Rwanda: a page with printed words that came out of the layout with none in any
-                              column (lost_pages), so no later step could see it
+                              column (lost_pages), so no later step could see it; a file the Layout Parser
+                              read (cloud_file): a page in a document that the Layout Parser read as empty
+                              where the OCR found words
   not_in_any_document         Nigeria's PDFs: a page no instrument's pages include
   front_page                  the same, for page 1 (a Gazette's masthead and contents)
   dropped_within_page         words of a page that is in a document but did not reach it
@@ -430,6 +433,137 @@ def nicn_page(raw: bytes, judgment) -> dict:
         portal_words_outside_column=outside,
         **({"held": held} if held else {}),
     )
+
+
+# --- every file the Layout Parser read (ng_documents, countries.gh.documents, countries.one_file) -------
+
+
+def _furniture_words(page: dict) -> int:
+    return count(page.get("furniture") or []) + count(
+        [n for n in page.get("nodes") or [] if n.get("kind") == "furniture"]
+    )
+
+
+def _placed_text(page: dict) -> str:
+    """The words a page gives its document: its nodes' (tables' cells included), running headers apart, as
+    the workbench makes a page's units of them (workbench.content.read_units). Not the page's "text": that
+    keeps only the nodes naming the page as theirs, and a file read 50 pages at a time (cloud_read) names
+    the pages after its first 50 by their place in their group, so their "text" is empty."""
+    return " ".join(t for n in page.get("nodes") or [] if n.get("kind") != "furniture" for t in texts(n))
+
+
+def _printed(page: dict) -> tuple[int, str]:
+    """A page's printed words outside its running headers, and the first of them: the most any reading
+    of it saw (the Layout Parser's nodes, or the OCR's that checks it), so that a page the Layout Parser
+    read as empty still counts the words the OCR found on it. A page of figures and marks alone has none."""
+    own = _placed_text(page)
+    best, sample = (count(own), own) if PRINTED.search(own) else (0, "")
+    furniture = _furniture_words(page)
+    for text in (page.get("checks") or {}).values():
+        if isinstance(text, str) and PRINTED.search(text) and count(text) - furniture > best:
+            best, sample = count(text) - furniture, text
+    return best, " ".join(sample.split())[:SAMPLE_CHARS]
+
+
+def cloud_file(reading: dict, parts: list[dict], held: set[int] | frozenset = frozenset()) -> dict:
+    """The pages of one file the Layout Parser read that are in no document: `reading` the file's whole
+    reading (ng_documents.cloud_reading, pages the Layout Parser lacked filled from the OCR), `parts` the
+    readings of the documents written from it, `held` the pages set apart with a reason of their own (an
+    issue's front page, the rest of an issue its cuts leave, a volume's Bills). A page with printed words
+    is left out when no document holds it (before the first, between two, after the last) or when a
+    document holds it but none of its words: the Layout Parser read the page as empty where the OCR found
+    words (lost_in_layout). Before 2026-12-18 neither was reported for these files: the cover, contents and
+    last page of OHADA's 2016 special edition in English reached no document and no record.
+    Returns {"pages_left_out": [{"page", "reason", "words", "text"}], "lost": {page: words}}."""
+    in_document: dict[int, dict] = {}
+    for part in parts:
+        for page in part.get("pages") or []:
+            kept = in_document.get(page["page"])
+            if kept is None or count(_placed_text(page)) > count(_placed_text(kept)):
+                in_document[page["page"]] = page
+    placed = sorted(in_document)
+    left_out, lost = [], {}
+    for page in reading.get("pages") or []:
+        number = page["page"]
+        words, text = _printed(page)
+        if not words:
+            continue
+        if number in in_document:
+            if PRINTED.search(_placed_text(in_document[number])):
+                continue
+            reason = "lost_in_layout"
+            lost[number] = words
+        elif number in held:
+            continue
+        elif not placed:
+            reason = "no_instrument_found"
+        elif number < placed[0]:
+            reason = "before_first_instrument"
+        elif number > placed[-1]:
+            reason = "after_last_instrument"
+        else:
+            reason = "between_instruments"
+        left_out.append({"page": number, "reason": reason, "words": words, "text": text})
+    return {"pages_left_out": left_out, "lost": lost}
+
+
+def flag_lost_cloud_pages(part: dict, lost: dict[int, int]) -> None:
+    """Tells the reviewer of a document which of its pages the Layout Parser read as empty where the OCR
+    found words (cloud_file's `lost`): a high flag on the page, with the OCR's words, and the document's
+    counts redone. The flag's kind is Rwanda's (rw_gazette.flag_lost_pages)."""
+    changed = False
+    for page in part.get("pages") or []:
+        if page["page"] not in lost:
+            continue
+        page.setdefault("flags", []).append(
+            {
+                "severity": "high",
+                "kind": "page_lost",
+                "primary": f"Page {page['page']}: {lost[page['page']]} printed words are in no document",
+                "checks": dict(page.get("checks") or {}),
+                "tokens": [0, 0],
+                "readers_disagreeing": [],
+            }
+        )
+        changed = True
+    if changed and isinstance(part.get("summary"), dict):
+        counts = {"high": 0, "medium": 0, "low": 0}
+        for page in part["pages"]:
+            for flag in page.get("flags") or []:
+                counts[flag["severity"]] = counts.get(flag["severity"], 0) + 1
+        part["summary"]["flags"] = counts
+
+
+def held_pages(entries: list[dict] | None) -> set[int]:
+    """The pages a file's held entries (and a volume's runs left out) set apart, each with its reason:
+    "pages" as [first, last], or "pages_held" as the pages themselves."""
+    out: set[int] = set()
+    for entry in entries or []:
+        pages = entry.get("pages")
+        if isinstance(pages, list) and len(pages) == 2 and all(isinstance(p, int) for p in pages):
+            out.update(range(pages[0], pages[1] + 1))
+        out.update(p for p in entry.get("pages_held") or [] if isinstance(p, int))
+    return out
+
+
+def by_reason(pages_left_out: list[dict]) -> dict[str, list[int]]:
+    out: dict[str, list[int]] = {}
+    for page in pages_left_out:
+        out.setdefault(page["reason"], []).append(page["page"])
+    return out
+
+
+def manifest_left_out(indexes) -> dict[str, dict[str, list[int]]]:
+    """Every page in no document, by reason and file, from the files' indexes ((name, index) pairs): the
+    manifest's "left_out", as Rwanda's (rwanda.BucketCollection.save_manifest)."""
+    out: dict[str, dict[str, list[int]]] = {}
+    for name, index in indexes:
+        if not isinstance(index, dict):
+            continue
+        sha = name.rsplit("/", 1)[-1].removesuffix(".json")
+        for page in index.get("left_out") or []:
+            out.setdefault(page["reason"], {}).setdefault(sha, []).append(page["page"])
+    return out
 
 
 # --- across files --------------------------------------------------------------------------------------

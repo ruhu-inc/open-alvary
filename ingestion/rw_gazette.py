@@ -97,7 +97,25 @@ from schema.jurisdictions import registry
 # of 84 files, 11 of them scanned pages of law text (Articles 54-56 of the 1973 constitution). A page whose
 # words the layout still loses is recorded with its file and flagged on the document it belongs to
 # (accounting.lost_pages, flag_lost_pages). An annex keeps a language printed in it as a table alone (annexes).
-PIPELINE = "2026-12-17.1"
+# 2026-12-18.1: a page whose text is printed sideways on a page that is not turned (pdfinfo's rot 0) is turned
+# upright, either way, before its columns are measured (gazette_layout.upright); its ruling lines turn with it
+# (ruled_tables.rules) and its lines are placed on the page image turned back (_box). Each printed line had been
+# read as slivers one word wide, in no column or the wrong order: Law 09/2015 (Official Gazette no 16 of
+# 20/04/2015, pages 1-15) reached no document, and Law 46/2015 and a signatures page in the Special issue of
+# 09/12/2015 (pages 2-5, 35) came out as one annex.
+# 2026-12-18.2: lines of text a few of which end in a figure are text in part of a page too, not only when they
+# fill it (ruled_tables._a_table): page_table took every line from the first to the last of them, and its rows
+# held the words of two languages side by side (the 1963 territorial law, pages 5-10: the French document had
+# the Kinyarwanda in its cells, the Kinyarwanda document none of those pages). Such a "table" stays one where
+# its amounts line up, rules cross it both ways, or its lines are set in cells. And Document AI's words of a
+# table on a scanned page are matched with the table, not added again to the text beside it (correct_lines: a
+# 1982 convention's contents and index printed twice). Words only one reading has are no longer lost beside a
+# table, nor where the OCR was unsure of part of a run of words it read in another order (correct_lines).
+# 2026-12-27.1: an instrument's title at the foot of a page in another language, or in none (a Gazette's front page
+# with its contents in three languages), opens the instrument its next page goes on with (title_at_foot): the
+# Kinyarwanda of Law n° 30/2005 (Official Gazette no Special bis of 31.12.2005, pages 1-8), printed whole before the
+# English and the French, reached no document. A year alone on a title's last line is the title's.
+PIPELINE = "2026-12-27.1"
 LANGUAGES = ("rw", "en", "fr")
 
 # Running headers and page numbers: printed on every page, not part of any instrument.
@@ -897,6 +915,74 @@ def split_issue(pages: list[dict], tables: dict[int, list[dict]] | None = None) 
     return out
 
 
+# A title's last words that a year goes on from ("… IMARI YA LETA Y'UMWAKA WA" / "2006").
+YEAR_GOES_ON = re.compile(r"(?i)\b(?:umwaka\s+wa|(?:fiscal\s+|financial\s+)?year|ann[ée]e|exercice)\s*$")
+YEAR_ALONE = re.compile(r"^(?:19|20)\d{2}\s*[.;]?$")
+
+
+def _year_of_title(title: str, line: str) -> bool:
+    return bool(YEAR_ALONE.match(line.strip()) and YEAR_GOES_ON.search(title.strip()))
+
+
+def _title_begins(texts: list[str], language: str) -> bool:
+    """Whether the first of these lines opens an instrument in this language, alone or with the next two."""
+    joined = (" ".join(texts[: n + 1]).translate(_HEADING_APOSTROPHE) for n in range(min(3, len(texts))))
+    return any(OPENING[language].match(text) or CONSTITUTION[language].match(text) for text in joined)
+
+
+def title_at_foot(split: list[dict]) -> list[dict]:
+    """An instrument's title printed at the foot of a page of another language, or of none (a front page with
+    the contents in every language), while its text begins on the next page: the title and what follows it on
+    the page become a column of the instrument's own language. The languages of some issues are printed one after
+    the other, so nothing beside such a title tells its language, and before 2026-12-27 the instrument opened
+    nowhere: its whole text in that language was in no document.
+
+    Only where the next page is one column of that language, goes on with a body or contents and opens no
+    instrument itself, no other page prints that number as a title in that language, and nothing under the title
+    is a contents line or in another language. Anything less sure stays reported (accounting.rwanda_issue)."""
+    out = list(split)
+    for k, page in enumerate(split[:-1]):
+        after = split[k + 1]
+        if [len(p["columns"]) for p in (page, after)] != [1, 1]:
+            continue
+        column, language = page["columns"][0], after["columns"][0]["language"]
+        if language not in LANGUAGES or column["language"] == language or after["page"] != page["page"] + 1:
+            continue
+        lines = column["lines"]
+        texts = [line["text"].strip() for line in lines]
+        at = max((i for i in range(len(lines)) if _title_begins(texts[i:], language)), default=None)
+        if at is None or any(
+            line.get("table") or LEADERS_TO_PAGE.search(text) or line_language(text) not in (None, language)
+            for line, text in zip(lines[at:], texts[at:], strict=True)
+        ):
+            continue
+        following = [line["text"].strip() for line in after["columns"][0]["lines"]]
+        if any(_title_begins(following[i:], language) for i in range(min(5, len(following)))) or not any(
+            PREAMBLE.match(text) or BODY.match(text) or CONTENTS.match(text) for text in following
+        ):
+            continue
+        title = [{**line, "page": page["page"]} for line in lines[at:]]
+        opened = openings(title, language)
+        elsewhere = openings(streams(split)[language], language)
+        if len(opened) != 1 or any(numbers_agree(o["number"], opened[0]["number"]) for o in elsewhere):
+            continue
+        # A year alone on the title's last line was taken for the page's number.
+        foot, last = [], lines[-1]
+        for line in page["furniture"]:
+            under = 0 < line["y0"] - last["y0"] <= 2.5 * (last["y1"] - last["y0"])
+            if under and abs(line["x0"] - last["x0"]) <= 5 and _year_of_title(last["text"], line["text"]):
+                foot.append(line)
+        out[k] = {
+            **page,
+            "columns": [
+                {**column, "lines": lines[:at]},
+                {**column, "language": language, "lines": lines[at:] + foot},
+            ],
+            "furniture": [line for line in page["furniture"] if line not in foot],
+        }
+    return out
+
+
 def flag_lost_pages(nodes: list[dict], pages: list[int], lost: dict[int, int]) -> None:
     """Tells the reviewer of a document which of its pages' words the layout lost (accounting.lost_pages:
     each page, its printed words): a page within the document's `pages`, or following on its last one, is
@@ -1429,6 +1515,10 @@ def openings(lines: list[dict], language: str) -> list[dict]:
             if lines[j].get("page") != lines[j - 1].get("page") and RUNNING_HEAD.search(text):
                 j += 1
                 continue
+            if _year_of_title(heading[-1], text):
+                heading.append(text)
+                j += 1
+                continue
             letters = [c for c in text if c.isalpha()]
             if (
                 CONTENTS.match(text)
@@ -1910,7 +2000,14 @@ def structure(lines: list[dict], language: str, part: str = "heading") -> list[d
     for at, line in enumerate(lines):
         if line.get("table"):
             nodes.append(
-                {"kind": "table", "caption": "", **line["table"], "page": line["page"], "lines": [line]}
+                {
+                    "kind": "table",
+                    "caption": "",
+                    **line["table"],
+                    "page": line["page"],
+                    "lines": [line],
+                    "differences": list(line.get("differences", [])),
+                }
             )
             previous = line
             continue
@@ -2207,14 +2304,21 @@ def _tokens(text: str | None) -> int:
     return len((text or "").split())
 
 
-def _box(lines: list[dict], size: tuple[float, float]) -> list[float]:
-    width, height = size
-    return [
+def _box(lines: list[dict], size: tuple) -> list[float]:
+    """Where lines sit on the page image, in fractions of the page. A size may carry, third, the turn its
+    page was given to read sideways text (gazette_layout.upright): the box is turned back by as much,
+    onto the page as its image shows it."""
+    width, height = size[:2]
+    box = [
         round(min(line["x0"] for line in lines) / width, 4),
         round(min(line["y0"] for line in lines) / height, 4),
         round(max(line["x1"] for line in lines) / width, 4),
         round(max(line["y1"] for line in lines) / height, 4),
     ]
+    turn = size[2] if len(size) > 2 else 0
+    if turn:
+        box = [round(v, 4) for v in gazette_layout.turn_box(box, 360 - turn)]
+    return box
 
 
 # The same printed sign read as two characters ("nº", "n°"; the apostrophe of "n’amategeko" read as the
@@ -2247,6 +2351,17 @@ def _checked_words(text: str) -> list[str]:
     return words(ORDINAL.sub(r"\1°", NUMBER_SIGN.sub(r"\1°", text.translate(LOOK_ALIKE))))
 
 
+def _upright_words(words: list[dict], turn: int) -> list[dict]:
+    """The OCR's words (fractions of the page image) placed on the page turned upright by `turn`."""
+    if not turn:
+        return words
+    out = []
+    for w in words:
+        x0, y0, x1, y1 = gazette_layout.turn_box((w["x0"], w["y0"], w["x1"], w["y1"]), turn)
+        out.append({**w, "x0": x0, "y0": y0, "x1": x1, "y1": y1})
+    return out
+
+
 def check_text_layer(
     nodes: list[dict], ocr_pages: dict[int, dict], sizes: dict[int, tuple[float, float]]
 ) -> set[int]:
@@ -2271,11 +2386,12 @@ def check_text_layer(
             if page is None or line.get("table"):
                 continue
             checked.add(line["page"])
-            x0, y0, x1, y1 = _box([line], sizes[line["page"]])
+            size = sizes[line["page"]]
+            x0, y0, x1, y1 = _box([line], size[:2])  # on the page as it reads, turned upright
             pad = (y1 - y0) * 0.3
             found = [
                 w
-                for w in page["words"]
+                for w in _upright_words(page["words"], size[2] if len(size) > 2 else 0)
                 if x0 - 0.003 <= (w["x0"] + w["x1"]) / 2 <= x1 + 0.003
                 and y0 - pad <= (w["y0"] + w["y1"]) / 2 <= y1 + pad
             ]
@@ -3968,14 +4084,27 @@ def correct_lines(lines: list[dict], better: str) -> list[dict]:
     Which word is kept: on lines our OCR read, its words stand where it was sure of them, so the
     page reads as printed (the Gazette's own slips, its numbering); where it was unsure (broken or
     faint type), the second reading's words are taken. On lines of someone else's OCR layer, the
-    second reading's words are taken, the apostrophes and numbering as printed kept."""
+    second reading's words are taken, the apostrophes and numbering as printed kept.
+
+    A table's words take part in the alignment, but its cells are left as they are: the second reading
+    holds them too, and without them to match they were added to the nearest line of text, so the table
+    was printed twice (a convention's contents, its page numbers in a table and again in the text). Words
+    only the second reading has are never dropped for standing beside a table: before or after it they go
+    to the nearest line of text; inside it, or on a page with no line of text, they are noted on the table
+    for the reviewer to add, as is a cell the second reading reads otherwise."""
     import difflib
 
     owner, borrowed = [], []
     for k, line in enumerate(lines):
         if line.get("table"):
-            continue
-        for word in line["text"].split():
+            cells = [
+                cell["text"]
+                for row in line["table"]["header_rows"] + line["table"]["body_rows"]
+                for cell in row
+            ]
+        else:
+            cells = [line["text"]]
+        for word in " ".join(cells).split():
             owner.append(k)
             borrowed.append(word)
     good = better.split()
@@ -3991,18 +4120,44 @@ def correct_lines(lines: list[dict], better: str) -> list[dict]:
     def same_glyphs(a: str, b: str) -> bool:  # only the apostrophe or quotation marks differ
         return re.sub(r"[’‘`´']", "'", a) == re.sub(r"[’‘`´']", "'", b)
 
-    def sure(i: int) -> bool:  # a word our OCR read and was sure of
+    def sure(i: int) -> bool:  # a word our OCR read and was sure of, or a table's, whose cells stay as read
         line = lines[owner[i]]
+        if line.get("table"):
+            return True
         return "doubtful" in line and borrowed[i] not in line["doubtful"]
 
     def base(i: int) -> str:  # the name of the reading the lines come from
         return "OCR" if "doubtful" in lines[owner[i]] else "OCR layer"
 
+    text_lines = [k for k, line in enumerate(lines) if not line.get("table")]
+
+    def home_of(i1: int, i2: int) -> int:  # the line that takes the words only the second reading has there
+        own = next((owner[i] for i in range(i1, i2) if not lines[owner[i]].get("table")), None)
+        if own is not None:
+            return own
+        after = owner[i2] if i2 < len(owner) else None
+        before = owner[i1 - 1] if i1 else None
+        inside = i1 < i2 or (after is not None and after == before)
+        if after is None and before is None:
+            return 0
+        if inside and lines[owner[i1]].get("table"):
+            return owner[i1]
+        for k in (after, before):
+            if k is not None and not lines[k].get("table"):
+                return k
+        at = before if after is None else after
+        return min(text_lines, key=lambda k: abs(k - at), default=at)
+
     opcodes = matcher.get_opcodes()
     # Words the OCR has and the second reading puts elsewhere (columns taken in another order):
-    # where the OCR's sure words are kept, the second reading's copy of them is not added again.
+    # where the OCR's sure words are kept, the second reading's copy of them is not added again. They are
+    # kept only where every word of the run was sure (below): a sure word beside an unsure one goes with it,
+    # and the second reading's copy must then stay, or both are lost (half of an Arabic page, 2026-12-26).
     kept_elsewhere = {
-        _fold(borrowed[i]) for op, i1, i2, _, _ in opcodes if op == "delete" for i in range(i1, i2) if sure(i)
+        _fold(borrowed[i])
+        for op, i1, i2, _, _ in opcodes
+        if op == "delete" and all(sure(i) for i in range(i1, i2))
+        for i in range(i1, i2)
     }
     for op, i1, i2, j1, j2 in opcodes:
         if op == "equal":
@@ -4035,21 +4190,29 @@ def correct_lines(lines: list[dict], better: str) -> list[dict]:
             if letters(new) != letters(old):
                 notes[owner[i1]].append((old, new, "Layout Parser"))
         elif op in ("replace", "insert"):
-            home = owner[i1] if i1 < len(owner) else (owner[i1 - 1] if i1 else 0)
+            home = home_of(i1, i2)
             added = good[j1:j2]
             if (
                 op == "insert"
                 and added
-                and sum(_fold(w) in kept_elsewhere for w in added) >= 0.8 * len(added)
+                and sum(_fold(w) in kept_elsewhere for w in added) >= 0.5 * len(added)
             ):
-                continue  # the same words, which the OCR read in another place and keeps there
+                # The same words, which the OCR read in another place and keeps there; any it lacks is noted.
+                left = " ".join(w for w in added if _fold(w) not in kept_elsewhere)
+                if letters(left):
+                    notes[home].append(("", left, "Layout Parser"))
+                continue
             if op == "replace":
                 # Numbering only the OCR has (the Layout Parser leaves it out) stays with its line.
                 for i in range(i1, i2):
                     if MARKER_LIKE.match(borrowed[i]) and _fold(borrowed[i]) not in {_fold(w) for w in added}:
                         words[owner[i]].append(borrowed[i])
-            words[home].extend(added)
             new, old = " ".join(added), " ".join(borrowed[i1:i2])
+            if lines[home].get("table"):  # its cells stay as read: the other reading's words are noted
+                if letters(new) != letters(old):
+                    notes[home].append((old, new, "Layout Parser"))
+                continue
+            words[home].extend(added)
             if letters(new) != letters(old):
                 notes[home].append((new, old, base(i1) if i1 < len(owner) else "OCR"))
         else:  # words only the OCR has: kept where it was sure; else numbering kept, symbols not
@@ -4069,7 +4232,7 @@ def correct_lines(lines: list[dict], better: str) -> list[dict]:
     out = []
     for k, line in enumerate(lines):
         if line.get("table"):
-            out.append(line)
+            out.append({**line, "differences": notes[k]} if notes[k] else line)
             continue
         out.append({**line, "text": " ".join(words[k]), "read_by": "docai", "differences": notes[k]})
     return out

@@ -8,7 +8,7 @@ from io import BytesIO
 import pytest
 from pypdf import PdfReader, PdfWriter
 
-from ingestion import cloud_read
+from ingestion import cloud_read, layout_parser
 from ingestion.readers import Reading
 
 
@@ -201,3 +201,101 @@ def test_a_run_records_its_billed_pages_cost_and_approval(store, monkeypatch):
     report = json.loads(store.objects[name])
     assert (report["billed_pages"], report["budget_pages"], report["cost_usd"]) == (10, 2500, 0.1)
     assert report["approval"].startswith("Owner in chat") and name.endswith("-task1-of-1.json")
+
+
+class Nodes(Reader):
+    """A reader that numbers its nodes as the Layout Parser does: by their page in the part it is
+    sent, a table spanning that page and the next."""
+
+    def read(self, part):
+        count = len(PdfReader(str(part)).pages)
+        pages = [
+            {
+                "page": k,
+                "nodes": [
+                    {"kind": "paragraph", "text": f"words of {k}", "page": k},
+                    {
+                        "kind": "table",
+                        "caption": "",
+                        "header_rows": [],
+                        "body_rows": [],
+                        "page": k,
+                        "page_end": min(k + 1, count),
+                    },
+                ],
+            }
+            for k in range(1, count + 1)
+        ]
+        return Reading("docai", {}, pages, count, {})
+
+
+def test_every_node_names_the_page_of_the_file_it_was_read_on(store):
+    """A file is read 50 pages at a time; each part's pages are its own 1 to 50, and so are its nodes'.
+    Page 51 of the file is page 1 of the second part: a node left naming page 1 is lost to page 51's
+    text (`layout_parser.page_text` keeps only nodes naming the page) and the OCR checks nothing there."""
+    item = {**big_file(store), "pages": [*range(3, 60), 70, 72]}
+    cloud_read.read(store, "ng", "layout", [item], 1000, log=lambda m: None, reader=Nodes())
+    kept = json.loads(store.objects["readings/ng/docai/big.json"])
+    for page in kept["pages"]:
+        paragraph, table = page["nodes"]
+        assert paragraph["page"] == table["page"] == page["page"]
+        assert layout_parser.page_text(page["nodes"], page["page"]).startswith("words of")
+    by_number = {page["page"]: page for page in kept["pages"]}
+    assert by_number[52]["nodes"][1]["page_end"] == 52  # the last page of the first part (pages 3 to 52)
+    assert by_number[53]["nodes"][1]["page_end"] == 54  # the next page read, in the file's numbers
+    assert by_number[59]["nodes"][1]["page_end"] == 70  # parts are not always pages in a row
+    assert by_number[72]["nodes"][1]["page_end"] == 72  # the last page of its part
+
+
+def buggy(reading: dict) -> dict:
+    """A reading as the reader kept it before its nodes were renumbered: each node naming its page's
+    place in the part it was read in."""
+    place = {number: k for run in reading["runs"] for k, number in enumerate(run["pages"], 1)}
+    group = {number: run["pages"] for run in reading["runs"] for number in run["pages"]}
+    for page in reading["pages"]:
+        for node in page["nodes"]:
+            node["page"] = place[page["page"]]
+            if "page_end" in node:
+                node["page_end"] = group[page["page"]].index(node["page_end"]) + 1
+    return reading
+
+
+def test_a_stored_reading_is_corrected_from_its_runs_without_reading_again(store, tmp_path):
+    item = {**big_file(store), "pages": [*range(3, 60), 70, 72]}
+    cloud_read.read(store, "ng", "layout", [item], 1000, log=lambda m: None, reader=Nodes())
+    right = json.loads(store.objects["readings/ng/docai/big.json"])
+    wrong = buggy(json.loads(store.objects["readings/ng/docai/big.json"]))
+    assert wrong != right
+    fixed, report = cloud_read.renumber_nodes(wrong)
+    assert fixed == right
+    assert report == {"pages": 59, "corrected": 59, "right": 0, "unsure": [], "no_run": []}
+    again, report = cloud_read.renumber_nodes(fixed)  # a corrected reading is left as it is
+    assert again == right and (report["corrected"], report["right"]) == (0, 59)
+    # A page read where it stands in its part (page 1 of a part that starts at page 1) needs nothing.
+    first = {
+        "pages": [{"page": 1, "nodes": [{"kind": "paragraph", "text": "a", "page": 1}]}],
+        "runs": [{"pages": [1]}],
+    }
+    assert cloud_read.renumber_nodes(first)[1] == {
+        "pages": 1,
+        "corrected": 0,
+        "right": 1,
+        "unsure": [],
+        "no_run": [],
+    }
+    # A page no run names, or whose nodes name neither its place nor its page, is reported, not guessed.
+    odd = {
+        "pages": [
+            {"page": 5, "nodes": [{"kind": "paragraph", "text": "a", "page": 9}]},
+            {"page": 6, "nodes": [{"kind": "paragraph", "text": "b", "page": 1}]},
+        ],
+        "runs": [{"pages": [4, 5]}],
+    }
+    fixed, report = cloud_read.renumber_nodes(odd)
+    assert fixed == odd and report["unsure"] == [5] and report["no_run"] == [6]
+    # The command writes the corrected copy elsewhere and never touches the reading it read.
+    source, out = tmp_path / "in.json", tmp_path / "out.json"
+    source.write_text(json.dumps(wrong))
+    before = source.read_bytes()
+    assert cloud_read.main(["renumber-nodes", "--reading", str(source), "--out", str(out)]) == 0
+    assert json.loads(out.read_text()) == right and source.read_bytes() == before

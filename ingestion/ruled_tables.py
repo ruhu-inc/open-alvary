@@ -33,9 +33,11 @@ def _times(m: list[float], n: list[float]) -> list[float]:
     ]
 
 
-def rules(page) -> list[tuple[float, float, float, float]]:
+def rules(page, upright: int = 0) -> list[tuple[float, float, float, float]]:
     """Every ruling line drawn on a pypdf page, as (x0, y0, x1, y1) with the origin at top left.
-    The content stream is read directly (pypdf's text extraction skips pages without fonts)."""
+    The content stream is read directly (pypdf's text extraction skips pages without fonts). A page
+    whose text layer was turned to read its sideways text (gazette_layout.upright) has its lines turned
+    as far again."""
     height = float(page.mediabox.height)
     contents = page.get_contents()
     if contents is None:
@@ -81,7 +83,7 @@ def rules(page) -> list[tuple[float, float, float, float]]:
             pending.clear()
         elif operator == b"n":  # a clipping path, or one never painted
             pending.clear()
-    return [turned(rule, page.rotation, float(page.mediabox.width), height) for rule in found]
+    return [turned(rule, page.rotation + upright, float(page.mediabox.width), height) for rule in found]
 
 
 def turned(rule: tuple, rotation: int, width: float, height: float) -> tuple:
@@ -207,11 +209,14 @@ def table(frame: list[tuple], words: list[dict]) -> dict | None:
     }
 
 
-def page_tables(page, words: list[dict], width: float, language_columns: int = 1) -> list[dict]:
+def page_tables(
+    page, words: list[dict], width: float, language_columns: int = 1, drawn: list[tuple] | None = None
+) -> list[dict]:
     """The content tables on one page. On a page printed in language columns, a frame as wide as
-    the page is the frame of the columns themselves, not a table in the law."""
+    the page is the frame of the columns themselves, not a table in the law. `drawn` are the page's
+    rules, when they have been read already."""
     out = []
-    for frame in frames(rules(page)):
+    for frame in frames(rules(page) if drawn is None else drawn):
         found = table(frame, words)
         if not found:
             continue
@@ -236,13 +241,15 @@ def document_tables(pdf: Path, pages: list[dict], layouts: list[int]) -> dict[in
     reader = PdfReader(str(pdf))
     found: dict[int, list[dict]] = {}
     rest: dict[int, list[dict]] = {}
+    drawn: dict[int, list[tuple]] = {}
     for number, (page, words) in enumerate(zip(reader.pages, pages, strict=False), 1):
-        tables = page_tables(page, words["words"], words["width"], layouts[number - 1])
+        drawn[number] = rules(page, words.get("upright", 0))
+        tables = page_tables(page, words["words"], words["width"], layouts[number - 1], drawn[number])
         if layouts[number - 1] != 3 and tables:
             # A small ruled box over the heading of a table drawn without lines is that table's
             # heading ("Domestically financed / Externally financed"), not a table of its own.
             lined_up = aligned_tables.page_table(words["words"], words["width"])
-            if lined_up:
+            if lined_up and _a_table(lined_up, drawn[number], layouts[number - 1]):
                 top, bottom = lined_up["box"][1] - 80, lined_up["box"][3]
                 tables = [
                     t
@@ -259,7 +266,7 @@ def document_tables(pdf: Path, pages: list[dict], layouts: list[int]) -> dict[in
         width = pages[number - 1]["width"]
         heading = aligned_tables.signature(rest[number], width)
         table = aligned_tables.page_table(rest[number], width, columns.get(heading[0]) if heading else None)
-        if table:
+        if table and _a_table(table, drawn[number], layouts[number - 1]):
             found.setdefault(number, []).append(table)
     for number, tables in list(found.items()):
         if takes_whole_page(tables, pages[number - 1]):
@@ -267,6 +274,31 @@ def document_tables(pdf: Path, pages: list[dict], layouts: list[int]) -> dict[in
             if not found[number]:
                 del found[number]
     return found
+
+
+def _a_table(table: dict, drawn: list[tuple], columns: int) -> bool:
+    """Whether a table of lined-up amounts (aligned_tables.page_table) is one: its amounts stand in columns
+    (aligned_tables.lined_up), or it is drawn with rules both ways (a table whose frame was set aside as
+    the frame of the page's language columns, page_tables), or its lines are set in cells
+    (aligned_tables.set_in_cells). Otherwise it is lines of text a few of which end in a figure: page_table
+    takes every line from the first of them to the last, and their ends fill the amount columns (the 1963
+    territorial law: a commune's population at the end of each paragraph, French and Kinyarwanda side by
+    side, read as one table holding both languages). Before 2026-12-18 only such a table holding a whole
+    page was read as text (_is_text, which still decides there)."""
+    from ingestion import aligned_tables
+
+    if aligned_tables.lined_up(table):
+        return True
+    x0, y0, x1, y1 = table["box"]
+    crossing = [
+        r for r in drawn if r[0] <= x1 + 10 and r[2] >= x0 - 10 and r[1] <= y1 + 10 and r[3] >= y0 - 10
+    ]
+    across = sum(1 for r in crossing if r[3] - r[1] < 3)
+    down = sum(1 for r in crossing if r[2] - r[0] < 3)
+    if across and down and across + down >= 4:
+        return True
+    # Two columns of text at most: the columns measured on a page of a table are often the table's own.
+    return aligned_tables.set_in_cells(table, min(columns, 2)) >= 0.25
 
 
 def takes_whole_page(tables: list[dict], page: dict) -> bool:
@@ -280,8 +312,8 @@ def takes_whole_page(tables: list[dict], page: dict) -> bool:
 def _is_text(table: dict) -> bool:
     """Whether a "table" holding a whole page is the page's text: a frame drawn around it, all its words in
     one cell (the African Civil Aviation Commission's constitution, each page in a double border), or lines
-    of text of which a few end in a figure (aligned_tables.lined_up). Read as a table, the text's articles
-    and its two languages side by side would be lost in the cells."""
+    of text of which a few end in a figure (aligned_tables.lined_up; in part of a page, _a_table decides).
+    Read as a table, the text's articles and its two languages side by side would be lost in the cells."""
     from ingestion import aligned_tables
 
     if "amount_columns" in table:

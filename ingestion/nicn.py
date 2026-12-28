@@ -2328,6 +2328,7 @@ class BucketCollection:
         readings: dict | None = None,
         held: list | None = None,
         left: list | None = None,
+        left_out: list | None = None,
     ) -> None:
         index = {"pipeline": self.pipeline, "source": source, "documents": entries}
         if readings:
@@ -2338,6 +2339,8 @@ class BucketCollection:
             index["held"] = held
         if left:
             index["left"] = left  # a bound volume's pages in no instrument, and why (ingestion.ng_volumes)
+        if left_out:  # the file's pages with printed words in no document, and why (accounting.cloud_file)
+            index["left_out"] = left_out
         self._put(f"{self.prefix}issues/{sha}.json", index)
 
     def save_manifest(self) -> None:
@@ -2354,8 +2357,10 @@ class BucketCollection:
         shared: dict[str, list[dict]] = {}
         pool: list[dict] = []  # every candidate, before one is chosen per id (the id ledger's)
         skipped = 0
+        indexes = []
         for name in self.store.list(f"{self.prefix}issues/"):
             index = json.loads(self.store.get(name))
+            indexes.append((name, index))
             skipped += bool(index.get("skipped"))
             for entry in index.get("held", []):
                 partial[entry["id"]] = entry
@@ -2394,6 +2399,11 @@ class BucketCollection:
             "held_note": HELD_NOTE,
             "merges": merges,
         }
+        from ingestion import accounting
+
+        left_out = accounting.manifest_left_out(indexes)
+        if left_out:  # every page in no document, by reason and file; each file's index says how many words
+            manifest["left_out"] = left_out
         self._put(f"{self.prefix}manifest.json", manifest)
 
     def _listed_merges(self) -> list[dict]:

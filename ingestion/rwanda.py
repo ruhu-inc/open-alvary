@@ -1302,6 +1302,7 @@ def prepare_selection(
                 else page
                 for page in split
             ]
+        split = rw_gazette.title_at_foot(split)
         # A page one of whose columns kept our OCR's words ("docai_part") still shows one_reading.
         read_pages = {page["page"] for page in split if page.get("read_by") == "docai"}
         one_reading = (ocr_pages & scanned) - read_pages
@@ -1358,7 +1359,11 @@ def prepare_selection(
             issue = parse_gazette(headers.most_common(1)[0][0]) if headers else {"parsed": False}
         # The issue an RLRC extract reproduces, as it prints it, names a constitution (constitution_date).
         printed = None if record["source"] == "minijust-gazette" else printed_issue_date(split)
-        sizes = {page["page"]: (page["width"], page["height"]) for page in split}
+        # A page turned to read its sideways text (gazette_layout.upright) is placed on its image turned back.
+        sizes = {
+            page["page"]: (page["width"], page["height"], words[page["page"] - 1].get("upright", 0))
+            for page in split
+        }
         found = rw_gazette.instruments(streams)
         ends = LISTED_TEXT_ENDS.get(sha)
         if record["source"] == "rlrc-laws" and (ends or not found):
@@ -1721,7 +1726,9 @@ def prepare_selection(
             annex_languages=annex_languages,
         )
         if hasattr(collection, "account"):  # an audit (AuditCollection)
-            collection.account(sha, record, account)
+            # With the pages printed sideways that were turned upright to be read (gazette_layout.upright).
+            turned = [n for n, page in enumerate(words, 1) if page.get("upright")]
+            collection.account(sha, record, {**account, "pages_turned": turned})
         collection.finish_issue(
             sha,
             [d for d in documents.values() if d.get("url") == record["url"]],
@@ -2329,7 +2336,7 @@ def survey_file(pdf: Path) -> dict:
     words = gazette_layout.text_layer(pdf)
     layouts = [len(gazette_layout.columns(page)) for page in words]
     tables = ruled_tables.document_tables(pdf, words, layouts)
-    split = rw_gazette.split_issue(words, tables)
+    split = rw_gazette.title_at_foot(rw_gazette.split_issue(words, tables))
     scanned = ruled_tables.image_pages(pdf)
     roles = rw_gazette.annex_pages(split)
     found = rw_gazette.instruments(rw_gazette.streams(split, skip=set(roles)))

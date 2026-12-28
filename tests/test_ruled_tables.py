@@ -195,3 +195,112 @@ def test_lines_of_text_holding_a_whole_page_are_not_a_table_and_a_real_table_is(
     assert ruled_tables.document_tables(a_file(tmp_path, ""), [text], [1]) == {}
     budget = {"width": 612.0, "height": 800.0, "words": budget_page(ROWS)}
     assert len(ruled_tables.document_tables(a_file(tmp_path, ""), [budget], [1])[1]) == 1
+
+
+def test_lines_of_text_in_part_of_a_page_are_not_a_table_and_a_real_table_there_still_is(tmp_path):
+    from test_aligned_tables import ROWS, budget_page, lines_of_text
+
+    # Invented: a heading across the page, then two languages side by side, each paragraph ending in a
+    # figure (a commune's population). Taken as a table, each row held the words of both languages.
+    left = [
+        "First commune: the commune of the town and the",
+        "hill next to it, less the part that lies over the",
+        "river and the market of the old town. 4.120",
+        "Second commune: the commune of the hill alone",
+        "with the two villages on the road to the south",
+        "as far as the bridge over the small river. 3.108",
+        "Third commune: the commune of the lake and of",
+        "the hills on its shore, all as they were before",
+        "the last order given by the prefect of it. 3.777",
+        "Fourth commune: the two communes of the north",
+        "joined, and the hill of the mission with them",
+        "up to the road that goes along the border. 3.269",
+    ]
+    right = [
+        "Komini ya mbere: komini y'umujyi n'umusozi",
+        "uri hafi yayo, ukuyemo igice kiri hakurya",
+        "y'uruzi n'isoko ryo mu mujyi wa kera. 4.120",
+        "Komini ya kabiri: komini y'umusozi wonyine",
+        "hamwe n'imidugudu ibiri yo ku muhanda",
+        "ujya mu majyepfo kugeza ku kiraro. 3.108",
+        "Komini ya gatatu: komini y'ikiyaga n'imisozi",
+        "iri ku nkombe zacyo, byose uko byari biri",
+        "mbere y'iteka rya nyuma rya perefe. 3.777",
+        "Komini ya kane: komini ebyiri zo mu majyaruguru",
+        "zihujwe, hamwe n'umusozi wa misiyoni",
+        "kugeza ku muhanda ujya ku mupaka. 3.269",
+    ]
+    heading = lines_of_text("The communes of the prefecture are formed as follows from this day on")
+    words = [{**w, "ymin": w["ymin"] - 40, "ymax": w["ymax"] - 40} for w in heading]
+    words += lines_of_text(*left, left=40, right=290) + lines_of_text(*right, left=320, right=572)
+    from ingestion import aligned_tables
+
+    assert aligned_tables.page_table(words, 612) is not None  # its lines would be taken for a table
+    page = {"width": 612.0, "height": 800.0, "words": words}
+    assert ruled_tables.document_tables(a_file(tmp_path, ""), [page], [2]) == {}
+    # A budget table with a paragraph of text under it keeps its table.
+    note = lines_of_text("The amounts above are in Rwandan francs and are those voted by the Parliament")
+    budget = budget_page(ROWS) + [{**w, "ymin": w["ymin"] + 300, "ymax": w["ymax"] + 300} for w in note]
+    found = ruled_tables.document_tables(a_file(tmp_path, ""), [{**page, "words": budget}], [1])
+    assert len(found[1]) == 1 and not ruled_tables.takes_whole_page(found[1], {**page, "words": budget})
+
+
+def test_a_table_whose_cells_hold_words_stays_a_table_ruled_or_not(tmp_path):
+    from test_aligned_tables import lines_of_text
+
+    # Invented, set as a regulation's schedule: number, parameter, range, interval, accuracy. Few of its
+    # figures stand alone in a column, but each line runs in five cells.
+    cells = [
+        ("12", "Pitch attitude", "plus or minus 75 degrees", "1", "2 per cent of range"),
+        ("13", "Roll attitude", "plus or minus 180 degrees", "1", "2 per cent of range"),
+        ("14", "Pilot input", "full range", "0.25", "as installed"),
+        ("15", "Engine thrust", "full range", "1", "2 per cent of range"),
+        ("16", "Hydraulic pressure", "low or normal", "2", "as installed"),
+        ("17", "Outside air temperature", "sensor range", "2", "as installed"),
+    ]
+    starts = (40, 80, 200, 380, 450)
+    words = lines_of_text("The parameters to be recorded are those set out in the table below as follows")
+    for k, row in enumerate(cells):
+        for x, text in zip(starts, row, strict=True):
+            for token in text.split():
+                words.append(
+                    {
+                        "xmin": x,
+                        "xmax": x + 5 * len(token),
+                        "ymin": 200 + 14 * k,
+                        "ymax": 209 + 14 * k,
+                        "text": token,
+                    }
+                )
+                x += 5 * len(token) + 4
+    # Two lines end in a figure at the right ("… 2 per cent of range" does not): more than four would be
+    # taken for a table of amounts; give the last column figures on four lines.
+    for k in (0, 1, 3, 4):
+        words.append(
+            {"xmin": 560, "xmax": 575, "ymin": 200 + 14 * k, "ymax": 209 + 14 * k, "text": str(k + 1)}
+        )
+    from ingestion import aligned_tables
+
+    table = aligned_tables.page_table(words, 612)
+    assert table is not None and not aligned_tables.lined_up(table)
+    assert aligned_tables.set_in_cells(table, 1) >= 0.25
+    page = {"width": 612.0, "height": 800.0, "words": words}
+    assert 1 in ruled_tables.document_tables(a_file(tmp_path, ""), [page], [1])
+
+
+def test_lines_drawn_with_rules_both_ways_are_a_table_in_part_of_a_page(tmp_path):
+    # A table drawn with rules whose frame was set aside (page_tables, on a page measured in two columns):
+    # its lines, read as lines of amounts, do not line up, but the rules say it is a table.
+    from test_aligned_tables import LAW_TEXT, lines_of_text
+
+    words = lines_of_text(*LAW_TEXT) + lines_of_text(
+        "A last paragraph of the page, with no figure at its end"
+    )
+    words[-10:] = [{**w, "ymin": w["ymin"] + 300, "ymax": w["ymax"] + 300} for w in words[-10:]]
+    page = {"width": 612.0, "height": 800.0, "words": words}
+    assert ruled_tables.document_tables(a_file(tmp_path, ""), [page], [2]) == {}
+    # Rules across at 95, 160 and 222 pt from the top, down at 55 and 555 pt (PDF space counts from the bottom).
+    drawn = (
+        "55 705 500 0.5 re f 55 640 500 0.5 re f 55 578 500 0.5 re f 55 578 0.5 127 re f 555 578 0.5 127 re f"
+    )
+    assert 1 in ruled_tables.document_tables(a_file(tmp_path, drawn), [page], [2])
