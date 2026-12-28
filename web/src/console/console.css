@@ -808,7 +808,8 @@ tr.dim td {
   margin: 0;
   min-width: 0;
 }
-.field > label,
+/* A choice in a field is a box with its own padding and weight, not the field's heading. */
+.field > label:not(.choice),
 .field > span,
 .field > legend {
   font-size: 13.5px;
@@ -875,6 +876,7 @@ td select {
   cursor: pointer;
 }
 .choice input {
+  flex: none;
   margin-top: 4px;
   accent-color: var(--accent);
   width: 16px;
@@ -1147,7 +1149,7 @@ svg .chart-label {
   border-radius: 12px;
   background: var(--surface);
 }
-.empty svg {
+.empty > svg {
   color: var(--muted);
 }
 .empty h2 {
