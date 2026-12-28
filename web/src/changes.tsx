@@ -12,8 +12,10 @@ export type ChangeEvent = {
   committed_at: string;
   jurisdiction: { id: string; name: string } | null;
   work: { id: string; title: string; citation: string | null; url: string } | null;
-  version: { id: string } | null;
+  version: { id: string; language?: string } | null;
+  withdrawal?: { reason_code?: string } | null;
   changed_fields: string[];
+  publication_revision: number;
   change_reason: string | null;
   summary: string;
   sources: string[];

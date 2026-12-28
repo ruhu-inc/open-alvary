@@ -13,6 +13,9 @@ DIFF_WORDING = (
     " A missing comparison means no verified comparison is available."
 )
 DIFF_LIMITED = "The list of differences is limited. More differences may exist."
+NO_PROVISION_DIFFERS = (
+    "No numbered provision differs. The title, notes, quoted words or layout may: they are not compared."
+)
 NO_COMPARISON = "No verified comparison is available."
 EMPTY = (
     "No matching records were observed in the sources listed for this period."
@@ -104,7 +107,9 @@ def _text_published(event: dict) -> tuple[list, list]:
     ]
     lines = [line for line in lines if line]
     if not lines:
-        lines = [{"label": "Compared with the earlier text", "value": "No differences were observed."}]
+        # The comparison is of provisions only. A correction to a title, a note or quoted words is not in it, and
+        # the text was replaced for some reason: "no differences" would be false.
+        lines = [{"label": "Compared with the earlier text", "value": NO_PROVISION_DIFFERS}]
     return lines, [DIFF_WORDING] + [DIFF_LIMITED] * bool(diff.get("truncated"))
 
 

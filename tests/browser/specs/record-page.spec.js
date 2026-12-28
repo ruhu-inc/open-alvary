@@ -877,3 +877,30 @@ test("a report that is refused is not shown as a success", async ({page}) => {
   await expect(said).toHaveText("This report was not taken.",{timeout:9000});
   await expect(said).toHaveClass(/refused/);
 });
+
+// The feed names each step of a write. A reader of the record is told once what happened.
+test("the history says a text was corrected, not withdrawn, and rights that opened are no correction", async ({ page }) => {
+  const event = (event_type, publication_revision, more = {}) => ({
+    event_id: `${event_type}-${publication_revision}`, event_type, publication_revision, committed_at: "2099-01-02T03:04:05Z",
+    jurisdiction: null, work: null, version: null, changed_fields: [], change_reason: null, sources: [], summary: `Feed words for ${event_type}.`, ...more,
+  });
+  const en = { version: { id: "ver_1", language: "en" } }, correction = { withdrawal: { reason_code: "correction" } };
+  let events = [];
+  await page.route("**/site/v1/changes/recent?work=*", (route) => route.fulfill({ json: { events } }));
+  const history = page.locator(".record-timeline");
+  const read = async (next) => { events = next; await page.goto("/coverage"); await page.goto(LAW); await expect(history).toContainText("Since then"); };
+
+  await read([
+    event("withdrawal", 2, { ...en, ...correction }), event("text_version_published", 2, en), event("rights_changed", 1),
+    event("text_version_published", 1, en), event("metadata_corrected", 1, { changed_fields: ["catalogue_note", "rights_status"] }),
+  ]);
+  await expect(history.locator(".timeline-change")).toHaveText(["Text corrected", "Rights", "Text published"]);
+  await expect(history).toContainText("The corrected text replaces the earlier one.");
+  await expect(history).not.toContainText("Feed words for withdrawal");
+
+  // A text taken down with nothing in its place, one in another language, and a real correction are all told.
+  await read([event("withdrawal", 3, { ...en, ...correction }), event("metadata_corrected", 2, { changed_fields: ["title", "rights_status"] }), event("rights_changed", 2)]);
+  await expect(history.locator(".timeline-change")).toHaveText(["Withdrawn", "Corrected", "Rights"]);
+  await read([event("withdrawal", 4, { ...en, ...correction }), event("text_version_published", 4, { version: { id: "ver_2", language: "fr" } })]);
+  await expect(history.locator(".timeline-change")).toHaveText(["Withdrawn", "Text published"]);
+});

@@ -7,7 +7,15 @@ import re
 import pytest
 
 from changes import cards
-from changes.cards import DIFF_LIMITED, DIFF_WORDING, EMPTY, NO_COMPARISON, POSITIVE, card
+from changes.cards import (
+    DIFF_LIMITED,
+    DIFF_WORDING,
+    EMPTY,
+    NO_COMPARISON,
+    NO_PROVISION_DIFFERS,
+    POSITIVE,
+    card,
+)
 
 RECORDED = "2026-12-01T09:30:00Z"
 
@@ -64,7 +72,8 @@ def test_a_missing_comparison_is_only_unavailable():
             w in json.dumps(found).lower() for w in ("earlier", "parent", "prior", "hidden", "withheld")
         )
     same = card(published({"prior_version_id": "v1", "added": [], "removed": [], "changed": []}))
-    assert value(same, "Compared with the earlier text") == "No differences were observed."
+    assert value(same, "Compared with the earlier text") == NO_PROVISION_DIFFERS
+    assert "No numbered provision differs" in NO_PROVISION_DIFFERS and "not compared" in NO_PROVISION_DIFFERS
 
 
 def effect(**fields):

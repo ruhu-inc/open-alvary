@@ -368,6 +368,32 @@ function linkEntry(item: Related): Entry {
   };
 }
 
+// The record's own fields that only repeat its rights record.
+const RIGHTS_ONLY = new Set(["rights_status", "catalogue_note"]);
+
+// The feed names every step of a write, for those who keep copies. A reader of the record is told once what
+// happened. Rights opening with a first text also rewrites the record's own rights fields: the Rights entry
+// says so, and "Corrected" beside it reads as a mistake put right. A corrected text takes the earlier one
+// down in the same write: "Withdrawn" at the head of a record whose text is there reads as if it were gone.
+function told(events: ChangeEvent[]): (ChangeEvent & { corrected?: boolean })[] {
+  const beside = (e: ChangeEvent, match: (o: ChangeEvent) => boolean) =>
+    events.some((o) => o.publication_revision === e.publication_revision && match(o));
+  const published = (o: ChangeEvent) => o.event_type === "text_version_published";
+  const replaced = (o: ChangeEvent) =>
+    o.event_type === "withdrawal" && Boolean(o.version) && o.withdrawal?.reason_code === "correction";
+  return events
+    .filter(
+      (e) =>
+        !(
+          e.event_type === "metadata_corrected" &&
+          e.changed_fields.length &&
+          e.changed_fields.every((f) => RIGHTS_ONLY.has(f)) &&
+          beside(e, (o) => o.event_type === "rights_changed")
+        ) && !(replaced(e) && beside(e, (o) => published(o) && o.version?.language === e.version?.language)),
+    )
+    .map((e) => (published(e) && beside(e, (o) => replaced(o) && o.version?.language === e.version?.language) ? { ...e, corrected: true } : e));
+}
+
 // One timeline: the record's checked links to other records and its public changes, newest first.
 export function RecordTimeline({
   source: s,
@@ -379,7 +405,7 @@ export function RecordTimeline({
   const recent = useSite<{ events: ChangeEvent[] }>(
     "/changes/recent?work=" + encodeURIComponent(s.id),
   );
-  const events = recent.data?.events ?? [];
+  const events = told(recent.data?.events ?? []);
   const entries: Entry[] = [
     ...(history?.items ?? []).map(linkEntry),
     ...events.map((e) => ({
@@ -393,10 +419,12 @@ export function RecordTimeline({
       sortable: e.committed_at.slice(0, 10),
       what: (
         <span className="timeline-change">
-          {LABEL[e.event_type] ?? e.event_type}
+          {e.corrected ? "Text corrected" : (LABEL[e.event_type] ?? e.event_type)}
         </span>
       ),
-      detail: e.summary,
+      detail: e.corrected
+        ? "The text was checked against the official copy again and corrected. The corrected text replaces the earlier one."
+        : e.summary,
     })),
   ].sort((a, b) => (b.sortable || "0").localeCompare(a.sortable || "0"));
   // The record whose full list is open: its short list is not shown too. Another record starts afresh.
