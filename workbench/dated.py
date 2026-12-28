@@ -47,7 +47,9 @@ REVIEW_STATED = (
     "requires", "absent_change",
 )  # fmt: skip
 MAPPING_STATED = ("component", "from_pin", "to_pin")
-COVERAGE_STATED = ("programme", "cutoff", "review_due", "evidence")
+COVERAGE_STATED = (
+    "programme", "cutoff", "review_due", "evidence", "state", "language", "since", "exclusions",
+)  # fmt: skip
 # Stands in, while a review is checked here, for what only the catalogue knows of a provision.
 AT_STAGING = "(found when staged)"
 WORDS_SHOWN = 400
@@ -148,7 +150,8 @@ def check_coverage(coverage_id: str, held: dict, names: dict[str, str]) -> Attes
     return AttestationIn.model_validate(
         {
             "id": coverage_id, "revision": 1, "work": held["work"],
-            **{k: held.get(k) for k in ("programme", "cutoff", "review_due")},
+            **{k: held.get(k) for k in ("programme", "cutoff", "review_due", "language", "since")},
+            "state": held.get("state") or "complete", "exclusions": held.get("exclusions") or [],
             "inventory": held["inventory"], "evidence_work": held["evidence"]["work"],
             "reviewed_by": names.get(held["proposed_by"]) or held["proposed_by"],
             "approved_by": names.get(approval.get("approved_by")) or approval.get("approved_by") or AT_STAGING,

@@ -4,7 +4,8 @@ import { ChangesPage } from "./changes";
 import { CurrentLaw, type History } from "./history";
 import { RecordActions, RecordCards, RecordTimeline, TextStatus } from "./record";
 import { CaseLawSection, type CaseLaw } from "./caselaw";
-import { ChangesBanner, LawChanges, changeMarks, type LegalChangePage } from "./lawchanges";
+import { Comparison } from "./comparison";
+import { ChangesBanner, CoverageLine, LawChanges, changeMarks, type LegalChangePage } from "./lawchanges";
 import { RecordReport, ReportProvider, SelectionReport, TextReportHint } from "./report";
 import { createRoot } from "react-dom/client";
 import {
@@ -890,12 +891,14 @@ function Reader({ id }: { id: string }) {
     source.data?.document_type === "judgment" ? "/sources/" + encodeURIComponent(id) + "/case-law" : "",
   );
   // What later laws did to its words (Phase 2B): read only for a record that has any.
-  const changes = useData<LegalChangePage>(
-    source.data?.changes_summary ? "/sources/" + encodeURIComponent(id) + "/legal-changes" : "",
-  );
   // The text being read: one language at a time, fetched one at a time, laid out from its structure.
   const text = useReading(id);
   const reading = text.reading;
+  const changes = useData<LegalChangePage>(
+    source.data?.changes_summary || reading?.coverageStated
+      ? "/sources/" + encodeURIComponent(id) + "/legal-changes"
+      : "",
+  );
   // Until the record is shown, the tab does not keep the previous page's title.
   useEffect(() => {
     if (!source.data && source.status !== 404)
@@ -911,6 +914,7 @@ function Reader({ id }: { id: string }) {
   if (text.state === "dated-unavailable" && source.data)
     return <div className="page">
       <h1>The requested reading is unavailable for this date.</h1>
+      {text.question && <p>{text.question}</p>}
       <p>No substitute has been opened. You can still check the record and its available editions.</p>
       <a href={"/sources/" + encodeURIComponent(id)}>Open the record</a>
     </div>;
@@ -986,6 +990,8 @@ function Reader({ id }: { id: string }) {
                 <TextLanguageStatement reading={reading} />
                 {!reading.pending && !reading.failed && !reading.line &&
                   <Provision key={reading.version.id} jurisdiction={s.jurisdiction_id} source={id} version={reading.version} nodes={reading.provisions} dated={reading.datedPassages}/>}
+                {reading.comparable && reading.version.language &&
+                  <Comparison key={"compare-" + reading.version.id} source={id} language={reading.version.language} nodes={reading.provisions} />}
                 <ChangeMarks.Provider value={changeMarks(changes.data, reading.version)}>
                   <PublishedText reading={reading} />
                 </ChangeMarks.Provider>
@@ -999,6 +1005,11 @@ function Reader({ id }: { id: string }) {
             )}
             {changes.data?.items.length ? (
               <LawChanges changes={changes.data} version={reading?.version} />
+            ) : reading?.coverageStated && reading.version.language && changes.data?.coverage ? (
+              <section className="law-changes" id="law-changes" aria-labelledby="law-changes-h">
+                <h2 id="law-changes-h">Changes to this law</h2>
+                <CoverageLine coverage={changes.data.coverage[reading.version.language]} />
+              </section>
             ) : null}
             <CaseLawSection data={caseLaw.data} />
             <RecordTimeline source={s} history={history.data} />

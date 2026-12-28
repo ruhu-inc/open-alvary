@@ -728,23 +728,19 @@ class LegacyCatalogue:
             "dates_differ": differ,
         }
 
-    def changes_in(self, source_id: str, version_id: str) -> dict[str, int]:
+    def changes_in(self, source_id: str, version_id: str, listed=()) -> dict:
         """The reviewed later changes (not corrected since), counted once each by what a text (a version)
-        is recorded as including: ``included``, ``omitted``, ``partial`` or ``unchecked``. An answer is
-        for one version, never for its hash (S1 Q04.2)."""
-        changes = self._changes_reader().of(source_id)
-        later = {c.supersedes for c in changes if c.supersedes}
-        names = {"yes": "included", "no": "omitted", "partly": "partial"}
-        counts = {"included": 0, "omitted": 0, "partial": 0, "unchecked": 0}
-        for c in changes:
-            if c.event_id not in later:
-                counts[names.get((c.in_texts or {}).get(version_id), "unchecked")] += 1
-        return counts
+        is recorded as including: ``included``, ``omitted``, ``partial`` or ``unchecked``, with when the
+        missing ones take effect and which laws made those a page of ``listed`` ones leaves out. An
+        answer is for one version, never for its hash (S1 Q04.2)."""
+        from retrieval.qualifications import bounded
+
+        return bounded(self._changes_reader().of(source_id), version_id, self.now.date(), listed)
 
     def changes_not_in(self, source_id: str, version_id: str) -> int:
         """How many of those a text is not recorded as including: an unchecked one counts."""
         counts = self.changes_in(source_id, version_id)
-        return sum(counts.values()) - counts["included"]
+        return counts["omitted"] + counts["partial"] + counts["unchecked"]
 
     def _changes_summary(self, source, rights):
         """What later laws did to the record's words, before any part is read (Phase 2B)."""

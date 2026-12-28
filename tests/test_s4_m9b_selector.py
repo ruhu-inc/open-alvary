@@ -6,7 +6,7 @@ from dataclasses import replace
 from test_dated_reading import FRENCH, OCTOBER, ORIGINAL, URL
 from test_dated_reading import editions as editions  # noqa: F401
 
-from api.dated_reading import INCOMPLETE, OVERDUE
+from api.dated_reading import INCOMPLETE, OVERDUE, QUESTIONS
 
 
 def cell(c, day, language="en"):
@@ -17,6 +17,36 @@ def passage(c, day, pin):
     return c.get(
         URL + "/passage", params={"as_of": "2025-" + day, "version": pin.version, "anchor": pin.anchor}
     )
+
+
+def asked(answer):
+    """The unresolved question an answer names, in the words a reader is given."""
+    body = answer.json()
+    assert answer.status_code == 404 and body["code"] == "unavailable", answer.text
+    if question := body.get("reason_code"):
+        assert body["detail"] == QUESTIONS[question]
+    else:
+        assert body["detail"] == "Source not available"
+    return question
+
+
+def test_a_day_with_no_answer_names_the_open_question_and_never_hidden_evidence(store, editions):
+    """D4-4: overlap, a gap and a day to come are told apart; a missing source is only unavailable."""
+    client, reviews = editions
+    c = client()
+    assert asked(cell(c, "11-03")) == "future_day"  # the catalogue's day is 2 November
+    assert (
+        asked(cell(client(lambda: [r for r in reviews if r.reference != "changed"]), "08-01")) == "no_review"
+    )
+    assert asked(cell(c, "11-01", "sw")) == "no_review"
+    both = [*reviews, replace(reviews[0], reference="a second reading")]
+    assert asked(cell(client(lambda: both), "06-30")) == "overlap"
+    # The record leaves public view: nothing says it had reviews, or how many.
+    corpus = store.load()
+    next(r for r in corpus.rights if r.source_id == reviews[0].selected.work).metadata_public = False
+    store.save(corpus)
+    for provider in (lambda: both, lambda: [], lambda: reviews):
+        assert asked(cell(client(provider), "06-30")) is None
 
 
 def test_a_work_with_reviews_of_two_provisions_answers_for_the_one_asked(editions):
@@ -31,12 +61,13 @@ def test_a_work_with_reviews_of_two_provisions_answers_for_the_one_asked(edition
     assert answer.status_code == 200 and answer.json()["text"].strip() == ORIGINAL
     assert answer.json()["dated_context"]["anchor"] == pin.anchor
     # The whole text on a day has no single reviewed provision to speak for it: no dated reading.
-    assert cell(c, "06-30").status_code == 404
+    assert asked(cell(c, "06-30")) is None  # one of the two rests on a passage that is not held: not told
     # A provision with no review of its own is not answered by its neighbour's.
     assert passage(c, "06-30", replace(pin, anchor=other.anchor)).status_code == 404
     # Two components that both name the passage: not unique, so no answer.
     twice = [*mine, replace(reviews[0], component="fees")]
-    assert passage(client(lambda: twice), "06-30", pin).status_code == 404
+    assert asked(passage(client(lambda: twice), "06-30", pin)) == "overlap"
+    assert asked(cell(client(lambda: twice), "06-30")) == "several_provisions"
 
 
 def test_an_overdue_review_draws_no_dated_conclusion_and_says_its_check_is_overdue(editions):

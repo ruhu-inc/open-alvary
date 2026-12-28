@@ -366,7 +366,45 @@ def test_site_counts_the_omitted_change_beyond_the_first_page(store, tmp_path):
         {
             "version_id": version.id, "language": "en", "content_hash": version.content_hash,
             "included": 100, "omitted": 0, "partial": 0, "unchecked": 1,
+            "timing": {"in_effect": 1, "prospective": 0, "uncertain": 0},
+            "assessed_on": page["version_summaries"][0]["assessed_on"],
+            "unlisted": page["version_summaries"][0]["unlisted"],
         }
+    ]  # fmt: skip
+    assert date.fromisoformat(page["version_summaries"][0]["assessed_on"])
+    # AR06: the one that has no room is explained by the law that made it, never listed itself.
+    unlisted = page["version_summaries"][0]["unlisted"]
+    assert unlisted["total"] == 1 and [law["count"] for law in unlisted["laws"]] == [1]
+    assert not {"event_id", "affected"} & set(unlisted["laws"][0])
+
+
+def test_the_summary_tells_timing_apart_and_names_at_most_three_laws():
+    """Q04.2: each current change once; a corrected one never; a law not public is counted, not named."""
+    from retrieval.qualifications import Change, bounded
+
+    def one(n, law, day=date(2020, 1, 1), **more):
+        return Change(
+            f"e{n}",
+            "repealed",
+            "whole",
+            (),
+            day,
+            amending_citation=law,
+            evidence_url=f"https://x/{law}",
+            **more,
+        )
+
+    changes = [
+        one(1, "Act A"), one(2, "Act A", date(2999, 1, 1)), one(3, "Act B", conditions="when notified"),
+        one(4, "Act C"), one(5, "Act D"), one(6, None), one(7, "Act A", in_texts={"v": "yes"}),
+        one(8, "Act E", supersedes="e9"), one(9, "Act Z"),
+    ]  # fmt: skip
+    found = bounded(changes, "v", date(2026, 1, 1), listed={"e8"})
+    assert (found["included"], found["unchecked"]) == (1, 7) and found["assessed_on"] is None
+    assert found["timing"] == {"in_effect": 5, "prospective": 1, "uncertain": 1}
+    assert found["unlisted"]["total"] == 6
+    assert [(x["amending_citation"], x["count"]) for x in found["unlisted"]["laws"]] == [
+        ("Act A", 2), ("Act B", 1), ("Act C", 1),
     ]  # fmt: skip
 
 

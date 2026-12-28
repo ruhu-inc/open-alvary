@@ -27,7 +27,7 @@ included in the edition are separate questions.
 import calendar
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import UTC, date, datetime
 
 from sqlalchemy import func, select, text
 from sqlalchemy.engine import Connection
@@ -68,6 +68,7 @@ class Change:
     supersedes: str | None = None
     note: str | None = None
     date_to: date | None = None
+    reviewed_at: datetime | None = None
 
 
 def _holds(outer: str, inner: str) -> bool:
@@ -210,6 +211,44 @@ def summary(
     }
 
 
+ANSWERS = {"yes": "included", "no": "omitted", "partly": "partial"}
+CAUSES = 3  # laws named as making the changes a page has no room for
+
+
+def bounded(changes: list[Change], version_id: str, today: date, listed: Iterable[str] = ()) -> dict:
+    """What one text includes of every current change, each counted once whatever a page has room to list
+    (Q04.2, bounded summary; AR06). ``timing`` says when the ones it does not include, or may not, take
+    effect, apart: in effect, still to come, or not certain. ``assessed_on`` is the day the last of them
+    was reviewed. ``unlisted`` explains the ones a page of ``listed`` events leaves out: how many each
+    law made, the laws that made most first and at most CAUSES of them, with the official source where
+    the law is public. It never lists those changes one by one: a reader's page has one window only."""
+    superseded = {c.supersedes for c in changes if c.supersedes}
+    live = [c for c in changes if c.event_id not in superseded]
+    counts = {"included": 0, "omitted": 0, "partial": 0, "unchecked": 0}
+    timings = {"in_effect": 0, "prospective": 0, "uncertain": 0}
+    listed, laws = set(listed), {}
+    for change in live:
+        answer = ANSWERS.get((change.in_texts or {}).get(version_id), "unchecked")
+        counts[answer] += 1
+        if answer == "included":
+            continue
+        timings[timing(change, today)] += 1
+        if change.event_id not in listed:
+            law = laws.setdefault(change.amending_citation, {"count": 0, "evidence_url": None})
+            law["count"] += 1
+            law["evidence_url"] = law["evidence_url"] or change.evidence_url
+    seen = [c.reviewed_at for c in live if c.reviewed_at]
+    causes = sorted(laws.items(), key=lambda item: (item[0] is None, -item[1]["count"], item[0] or ""))
+    return counts | {
+        "timing": timings,
+        "assessed_on": max(seen).astimezone(UTC).date().isoformat() if seen else None,
+        "unlisted": {
+            "total": sum(law["count"] for _, law in causes),
+            "laws": [{"amending_citation": name, **law} for name, law in causes if name][:CAUSES],
+        },
+    }
+
+
 # --- reading the rows ----------------------------------------------------------------------------------
 
 
@@ -233,8 +272,6 @@ class Changes:
         public view since, and the next publishing run has not yet rewritten the row (AT11.2)."""
         if not works:
             return set()
-        from datetime import UTC, datetime
-
         from api.repositories import LegacyRepository
         from rights.policy import decide
 
@@ -254,7 +291,7 @@ class Changes:
                     text(
                         "SELECT event_id, effect, scope, locators, date_from, precision, conditions, inserted,"
                         " insert_after, amending_work, amending_citation, amending_provision, amending_locator,"
-                        f" in_texts, evidence_url, supersedes_event_id, note, date_to FROM {self.table}"
+                        f" in_texts, evidence_url, supersedes_event_id, note, date_to, reviewed_at FROM {self.table}"
                         " WHERE affected_work = :w ORDER BY event_id"
                     ),
                     {"w": work_id},
@@ -282,7 +319,7 @@ class Changes:
                        # them when that record is not public now. The change itself is still told.
                        *((None,) * 4 if r[9] in unnamed else r[9:13]),
                        {k: v for k, v in (r[13] or {}).items() if k not in ambiguous},
-                       None if r[9] in unnamed else r[14], r[15], r[16], r[17])
+                       None if r[9] in unnamed else r[14], r[15], r[16], r[17], r[18])
                 for r in rows
             ]  # fmt: skip
         return self._of[work_id]

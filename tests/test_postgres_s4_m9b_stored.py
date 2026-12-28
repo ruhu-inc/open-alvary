@@ -260,3 +260,61 @@ def test_an_end_recorded_as_not_known_draws_no_conclusion(store, editions):
     assert ORIGINAL in november["canonical_text"] and november["dated_context"]["warnings"] == [INCOMPLETE]
     with pytest.raises(ValidationError, match="only when, the end is known"):
         DatedReviewFile.model_validate({"reviews": [body["reviews"][0] | {"end_state": "open"}]})
+
+
+def change_rows(store, *changes):
+    """Reviewed changes to section 3 as rows, each with its answer for the October consolidation."""
+    from datetime import UTC, datetime
+
+    from test_v1_text import WORK
+
+    from operations import legal_changes
+
+    heads, answers = {}, {}
+    for n, (values, october, answer) in enumerate(changes, 1):
+        event = f"evt_00000000-0000-4000-8000-{n:012d}"
+        answers[event] = {october: answer}
+        heads[event] = {
+            "revision": 1, "status": "reviewed", "author": "a@example.org",
+            "created_at": datetime(2025, 11, 1, tzinfo=UTC),
+            "event": {
+                "type": "amended", "affected_work": WORK, "asserting_work": A, "scope": "explicit_nodes",
+                "locators": ["sec_8"], "date_from": "2025-07-01", "precision": "day",
+                "evidence": {"url": "https://www.nass.gov.ng/a.pdf", "locator": None, "quote": None},
+                "change": {"effect": "words_amended", "asserting_citation": "Permit (Amendment) Act 2025",
+                           "asserting_provision": f"s. {n}"},
+            } | values,
+        }  # fmt: skip
+    report = legal_changes.publish(store.engine, heads, {}, {}, set(), answers=answers)
+    assert not report["quarantined"] and report["changes"]["added"] == len(changes), report
+
+
+REPEAL = {"type": "repealed", "change": {"effect": "repealed", "asserting_provision": "s. 9",
+                                         "asserting_citation": "Permit (Amendment) Act 2025"}}  # fmt: skip
+
+
+@pytest.mark.parametrize("case", ["omitted schedule", "uncertain commencement", "equal-day conflict"])
+def test_the_named_cases_keep_the_words_and_draw_no_dated_conclusion(store, editions, case):
+    """Q04-T7: an amendment whose schedule the consolidation left out, one with no certain first day, and
+    two operations on one provision on one day. The edition's own words are still shown, exactly, as a
+    source only; nothing is composed, and which of two operations prevails is not guessed."""
+    client, reviews = editions
+    put(store, entries(reviews))
+    october = next(r for r in reviews if r.reference == "later").selected.version
+    link = URL + "/text?as_of=2025-11-01&language=en"
+    c = client(stored(store.engine))
+    before = c.get(link).json()
+    assert before["dated_context"]["warnings"] == []
+    change_rows(store, *{
+        "omitted schedule": [({"scope": "whole", "locators": []}, october, "partly")],
+        "uncertain commencement": [({"date_from": None, "precision": "unknown",
+                                     "conditions": "on a day the Minister appoints"}, october, "no")],
+        "equal-day conflict": [({}, october, "no"), (REPEAL, october, "no")],
+    }[case])  # fmt: skip
+    after = c.get(link).json()
+    assert after["canonical_text"] == before["canonical_text"] and OCTOBER in after["canonical_text"]
+    context = after["dated_context"]
+    assert context["source_only"] and context["warnings"] == [INCOMPLETE]
+    assert context["previous_anchor"] is None
+    # Before the change could reach it, the earlier wording is answered as it was.
+    assert c.get(URL + "/text?as_of=2025-06-30&language=en").json()["dated_context"]["warnings"] == []

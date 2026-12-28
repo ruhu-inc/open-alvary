@@ -144,6 +144,68 @@ test("the first hundred included events cannot hide a missing change on the next
   await expect(page.locator(".changes-banner")).toContainText("(1 not included)");
 });
 
+test("a missing change past the hundredth is explained beside the warning, with its law's official source", async ({ page }) => {
+  const path = "/site/v1/sources/rw-law-000-2099";
+  const { text } = await (await page.request.get(path + "/text")).json();
+  const key = { version_id: text.id, language: text.language, content_hash: text.content_hash };
+  const item = (i) => ({ event_id: "e" + i, effect: "inserted", affected: "art. 2", precision: "unknown", texts: [{ ...key, in_this_text: "yes" }] });
+  const summary = {
+    ...key, included: 100, omitted: 3, partial: 0, unchecked: 0, assessed_on: "2026-11-05",
+    timing: { in_effect: 2, prospective: 1, uncertain: 0 },
+    unlisted: { total: 3, laws: [
+      { amending_citation: "Example (Amendment) Act 2024", count: 2, evidence_url: "https://example.org/a.pdf" },
+      { amending_citation: "Finance Act 2025", count: 1, evidence_url: null },
+    ] },
+  };
+  await changed(page, "**" + path, body => ({ ...body, changes_summary: { total: 103, not_in_text: 3 } }));
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  await page.route("**" + path + "/legal-changes*", async (route) => {
+    await held;
+    await route.fulfill({ json: { total: 103, items: Array.from({ length: 100 }, (_, i) => item(i)), version_summaries: [summary] } });
+  });
+  await page.goto("/sources/rw-law-000-2099");
+  const banner = page.locator(".changes-banner");
+  // The place is already there when the counts arrive, so the change is announced.
+  await expect(page.locator("[role=status]").filter({ has: banner })).toContainText("cannot confirm");
+  release();
+  await expect(page.locator("[role=status]").filter({ has: banner })).toContainText("3 later changes to this law");
+  await expect(banner).toContainText("Of these: 2 in effect, 1 not yet in effect.");
+  await expect(banner).toContainText("3 of them are not in the list on this page, made by Example (Amendment) Act 2024 (2), Finance Act 2025 (1).");
+  await expect(banner.getByRole("link", { name: "Example (Amendment) Act 2024" })).toHaveAttribute("href", "https://example.org/a.pdf");
+  await expect(page.locator(".law-changes-intro")).toContainText("Last reviewed on 5 November 2026.");
+  if (process.env.SHOT) await banner.screenshot({ path: process.env.SHOT });
+});
+
+test("what was checked for changes is told in its scope, and only while the site states it", async ({ page }) => {
+  const path = "/site/v1/sources/rw-law-000-2099";
+  const { text } = await (await page.request.get(path + "/text")).json();
+  let coverage = { state: "complete", since: null, cutoff: "2026-05-01", exclusions: [], statement: "No recorded changes in the checked scope" };
+  let on = true, asked = 0;
+  await changed(page, "**" + path, body => ({ ...body, changes_summary: null }));
+  await changed(page, "**" + path + "/text*", body => ({ ...body, ...(on ? { coverage_statements: true } : {}) }));
+  await page.route("**" + path + "/legal-changes*", route => {
+    asked += 1;
+    return route.fulfill({ json: { total: 0, items: [], version_summaries: [], coverage: { [text.language]: coverage } } });
+  });
+  await page.goto("/sources/rw-law-000-2099");
+  const line = page.locator(".law-changes-coverage");
+  await expect(line).toHaveText("No recorded changes in the checked scope. Checked up to 1 May 2026.");
+  coverage = { state: "incomplete", since: "1990-01-01", cutoff: "2026-05-01", exclusions: ["Notices before 1990"], statement: null };
+  await page.reload();
+  await expect(line).toContainText("Change coverage is incomplete: later changes were checked only in part, from 1 January 1990 up to 1 May 2026.");
+  await expect(line.getByRole("listitem")).toHaveText("Notices before 1990");
+  coverage = { state: "unknown" };
+  await page.reload();
+  await expect(line).toHaveText("Whether every later change has been recorded has not been checked.");
+  on = false;
+  asked = 0;
+  await page.reload();
+  await expect(page.locator(".pub-text")).toBeVisible();
+  await expect(line).toHaveCount(0);
+  expect(asked).toBe(0);
+});
+
 test("an incomplete change list cannot confirm the edition or show a misleading total", async ({ page }) => {
   const path = "/site/v1/sources/rw-law-000-2099";
   const event = { event_id: "e1", effect: "repealed", affected: "art. 2", precision: "unknown", texts: [] };

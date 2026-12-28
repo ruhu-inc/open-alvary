@@ -68,6 +68,26 @@ try{
   await expect(page.getByText("You proposed this review. Another account approves or rejects it.")).toBeVisible();
   await expect(page.getByRole("button",{name:"Approve this review"})).toHaveCount(0);
 
+  // A review can rest on several instruments, and each picker says which it is.
+  await review.getByText("More: replacing a review").click();
+  await review.getByRole("button",{name:"Add another supporting provision"}).click();
+  await expect(review.getByLabel("Also rests on (2): the edition",{exact:true})).toBeFocused();
+
+  // A coverage statement with a known gap says what was left out, or is not proposed.
+  const cover=page.locator("form").filter({hasText:"Propose a coverage statement"});
+  await cover.getByLabel("What was checked").selectOption("incomplete");
+  await cover.getByLabel("Changes checked from").fill("1990-01-01");
+  await cover.getByLabel("Next review due").fill(soon);
+  await cover.getByLabel("It rests on").selectOption({index:1});
+  await cover.getByLabel("Programme").fill("made-up-acts-2026");
+  await cover.getByRole("button",{name:"Propose this statement"}).click();
+  await expect(cover.getByRole("alert").filter({hasText:"say what was left out"})).toBeVisible();
+  await expect(cover.getByLabel("Not checked, one on each line")).toBeFocused();
+  await cover.getByLabel("Not checked, one on each line").fill("Notices before 1990\nState laws");
+  await cover.getByRole("button",{name:"Propose this statement"}).click();
+  await expect(page.getByText("The changes to this work were checked in part from 1 Jan 1990")).toBeVisible();
+  await expect(page.getByRole("listitem").filter({hasText:"Notices before 1990"})).toBeVisible();
+
   // The approver: a role to approve, a reason to withdraw, and the day now stated once.
   await signIn("approver@example.org");
   await page.getByRole("button",{name:"Approve this review"}).click();

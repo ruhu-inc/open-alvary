@@ -10,6 +10,7 @@ from sqlalchemy import insert
 from test_workbench import ACT, MATERIALS, confirm_details, flag_id, reading, signed, signed_in
 from test_workbench import world as world  # noqa: F401
 
+from operations.dated_held import complete
 from workbench.store import now, publication_status
 
 LATER = ACT + "-2025"
@@ -296,6 +297,20 @@ def test_a_coverage_statement_is_bound_to_the_reviewed_changes_held_and_rests_on
     [held] = approver.get(URL).json()["coverage"]
     assert held["status"] == "approved" and not held["stale"] and not held["overdue"]
     assert held["coverage"]["evidence"] == {"document": LATER, "work": ACT}
+    # A known gap goes all the way to the file that is staged: it never turns into "complete" on the way.
+    gap = {
+        "state": "incomplete",
+        "since": "1990-01-01",
+        "language": "en",
+        "exclusions": ["Notices before 1990"],
+    }
+    refused = reviewer.post(url, json={"coverage": said | {"state": "incomplete"}})
+    assert refused.status_code == 422 and "says what was not checked" in refused.json()["message"]
+    second = reviewer.post(url, json={"coverage": said | gap}).json()["coverage_id"]
+    assert decide(approver, "coverage", "coverage_id", second, "approved", 1, approver_role=ROLE).is_success
+    whole, part = complete(None, approver.get("/api/dated/export").json())[1]
+    assert (whole.state, whole.exclusions) == ("complete", ())
+    assert part.model_dump(mode="json", include=set(gap)) == gap
 
 
 def test_an_agent_account_records_none_and_the_export_is_every_approved_and_withdrawn_step(

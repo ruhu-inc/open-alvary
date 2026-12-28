@@ -82,7 +82,7 @@ export function provisions(nodes: TextNode[]) {
 }
 
 // Keep the printed wording in any language. Only bare numbers need the kind supplied.
-function provisionLabel(node: TextNode) {
+export function provisionLabel(node: TextNode) {
   const label = node.label?.trim() || node.locator || "";
   return /^[\p{L}§]/u.test(label) ? label : `${node.kind} ${label}`;
 }

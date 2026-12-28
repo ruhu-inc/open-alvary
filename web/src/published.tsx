@@ -62,6 +62,7 @@ export type ReaderAnswer = {
   quote_provisions?: boolean;
   dated_passages?: boolean;
   dated_readings?: boolean;
+  coverage_statements?: boolean;
   dated_context?: DatedReview;
   schema: string;
   text: Omit<TextVersion, "canonical_text"> | null; // null: the record has no public text
@@ -76,6 +77,8 @@ export type ReaderAnswer = {
 
 export type Reading = {
   datedPassages?: boolean;
+  coverageStated?: boolean;
+  comparable?: boolean;
   datedNotice?: string;
   provisions: TextNode[];
   texts: ListedText[];
@@ -213,6 +216,8 @@ class Refused extends Error {
   constructor(
     readonly status: number,
     readonly code: string,
+    // What is unresolved about the day asked for, in the words the site gives (Q04.4).
+    readonly question: string | null = null,
   ) {
     super(code);
   }
@@ -237,6 +242,7 @@ type Held = {
   source: string;
   state: TextState;
   answer?: ReaderAnswer;
+  question?: string | null;
   line?: string | null;
   pending?: string;
   failed?: boolean;
@@ -264,6 +270,7 @@ async function freshReading(url: string, signal: AbortSignal) {
 export function useReading(source: string): {
   reading: Reading | null;
   state: TextState;
+  question: string | null;
   retry: () => void;
 } {
   // The text chosen with the switch (until then, whatever the address names), and each new try.
@@ -347,7 +354,9 @@ export function useReading(source: string): {
           if (!selected.ok) {
             if (selected.status === 429 || selected.status >= 500)
               throw new Refused(selected.status, "temporarily_unavailable");
-            throw new Refused(selected.status, "dated_unavailable");
+            const why = await selected.json().catch(() => ({}));
+            const told = why?.reason_code && why.code === "unavailable" && typeof why.detail === "string";
+            throw new Refused(selected.status, "dated_unavailable", told ? why.detail : null);
           }
           const checked = await selected.json() as ReaderAnswer;
           const review = checked.dated_context;
@@ -428,7 +437,7 @@ export function useReading(source: string): {
           before.answer?.text &&
           state !== "gone"
             ? { ...before, pending: undefined, failed: true }
-            : { source, state },
+            : { source, state, question: problem instanceof Refused ? problem.question : null },
         );
       });
     return () => controller.abort();
@@ -449,11 +458,14 @@ export function useReading(source: string): {
   }, [text, version, laid, want.anchor]);
   return {
     state: mine.state,
+    question: mine.question ?? null,
     retry: () => setWant({ source, version, attempt: attempt + 1 }),
     reading:
       answer && text && mine.state === "ready"
         ? {
             datedPassages: answer.dated_passages === true,
+            comparable: answer.dated_readings === true || answer.dated_context !== undefined,
+            coverageStated: answer.coverage_statements === true,
             datedNotice: answer.dated_context
               ? [...dateLines(answer.dated_context), ...answer.dated_context.warnings].join(" · ")
               : undefined,

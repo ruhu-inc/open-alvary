@@ -81,7 +81,7 @@ for(const engine of [chromium,firefox,webkit]){
       if(warning)await expect(notice).toContainText(warning);
       await expect(page.locator(".pub-text")).toContainText(words);
       await historySettled(page);
-      const panel=page.locator(".provision-tools");
+      const panel=page.locator(".provision-tools:not(.comparison)");
       await activate(panel.locator("summary"));
       await panel.locator("select").selectOption({value:review.anchor});
       await expect(panel.locator("input")).toHaveValue(day);
@@ -156,8 +156,49 @@ for(const engine of [chromium,firefox,webkit]){
     await page.goto(origin+work+"?lang=en&on=2025-12-01");
     await expect(page.getByRole("heading",{level:1})).toHaveText("The requested reading is unavailable for this date.");
     await expect(page.locator(".pub-text")).toHaveCount(0);
+    // The open question is named: the site's own words for a day that has not come (Q04.4).
+    await expect(page.getByText("The day asked for has not come yet.")).toBeVisible();
     await activate(page.getByRole("link",{name:"Open the record"}));
     await expect(page.locator(".pub-text")).toBeVisible();
+    await historySettled(page);
+    // Two days of one provision across a renumbering (Q04-T8).
+    await page.goto(origin+work+"?lang=en&on=2025-06-30");
+    await expect(page.locator(".pub-text")).toContainText("A permit lasts one year.");
+    const compare=page.locator(".comparison");
+    await activate(compare.locator("summary"));
+    await compare.getByLabel("Provision").selectOption({index:1});
+    await activate(compare.getByRole("button",{name:"Compare"}));
+    await expect(compare.getByRole("status")).toHaveText("Choose two different dates.");
+    const on=async(first,second)=>{
+      await compare.getByLabel("First date").fill(first);
+      await compare.getByLabel("Second date").fill(second);
+      await activate(compare.getByRole("button",{name:"Compare"}));
+    };
+    const side=day=>compare.getByRole("region",{name:"Wording on "+day});
+    await on("2025-06-30","2025-11-01");
+    await expect(compare.getByRole("status")).toContainText("A reviewer confirmed that these are the same provision. The words differ, and its number or place changed.");
+    await expect(side("2025-06-30")).toContainText("A permit lasts one year.");
+    await expect(side("2025-11-01")).toContainText("A permit lasts two years.");
+    await expect(side("2025-11-01")).toContainText("Printed consolidation dated 2025-10-01");
+    const opened=new URL(await side("2025-11-01").getByRole("link",{name:"Open this wording"}).getAttribute("href"));
+    expect(opened.searchParams.get("on")).toBe("2025-11-01");
+    if(engine===chromium){
+      await activate(compare.getByRole("button",{name:"Copy both with sources"}));
+      await expect(compare.getByRole("status")).toContainText("Both days copied");
+      const copied=await page.evaluate(()=>navigator.clipboard.readText());
+      for(const words of ["A permit lasts one year.","A permit lasts two years.","Requested day 2025-06-30","Requested day 2025-11-01"])expect(copied).toContain(words);
+    }
+    await page.setViewportSize({width:390,height:844});
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+    if(process.env.SHOT&&engine===chromium)await compare.screenshot({path:process.env.SHOT});
+    await page.setViewportSize({width:1280,height:720});
+    // A day with no wording of its own is a source beside the other, never a comparison.
+    await on("2025-06-30","2025-08-01");
+    await expect(compare.getByRole("status")).toHaveText("The two passages are shown as two sources. Their correspondence has not been verified.");
+    await expect(side("2025-08-01")).toContainText("No consolidated wording has been verified for 1 August 2025.");
+    await on("2025-06-30","2025-12-01");
+    await expect(compare.getByRole("status")).toContainText("This is not a comparison.");
+    await expect(side("2025-12-01")).toContainText("The day asked for has not come yet.");
     await historySettled(page);
     expect(outside).toEqual([]);
     expect(errors).toEqual([]);

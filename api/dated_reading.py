@@ -11,6 +11,24 @@ from typing import Literal
 
 from api.catalogue import SourceUnavailable
 
+# What is unresolved when a day has no reviewed wording, in words a reader is told.
+QUESTIONS = {
+    "future_day": "The day asked for has not come yet. Reviewed wording is given only up to today.",
+    "no_review": "No reviewed wording covers this day. It may be before the first day reviewed, after the last, or between two.",
+    "overlap": "More than one reviewed wording claims this day, and it is not settled which one applies.",
+    "several_provisions": "Several provisions have their own reviewed wording for this day. Ask for one of them.",
+    "provision": "This provision has no review of its wording by date.",
+}
+
+
+class Unresolved(SourceUnavailable):
+    """No answer for the day asked, for a reason that may be told: it names no source and no person."""
+
+    def __init__(self, question: str):
+        super().__init__(QUESTIONS[question])
+        self.question = question
+
+
 INCOMPLETE = "Coverage of amendments is incomplete. This quotation does not establish the wording in force on the requested date."
 
 
@@ -77,11 +95,14 @@ OVERDUE = "The last check of this wording is overdue."
 
 def choose(service, reviews, work, language, day, *, explicit=None, anchor=None):
     records = tuple(reviews())
+    service._require(work)  # a record that is not public is unavailable, whatever its reviews say
+    if day > service.now.date():
+        raise Unresolved("future_day")
     if anchor is not None:
         # One provision of a work that has reviews of several: only the reviews of the provision asked.
         parts = {r.component for r in records if any((p.work, p.anchor) == (work, anchor) for p in r.pins())}
         if len(parts) != 1:
-            raise SourceUnavailable("No unique reviewed wording")
+            raise Unresolved("overlap" if parts else "provision")
         records = tuple(r for r in records if r.component in parts or r.selected.work != work)
     choices = [
         r
@@ -91,8 +112,13 @@ def choose(service, reviews, work, language, day, *, explicit=None, anchor=None)
         and r.start <= day <= r.reviewed_through
         and (r.until is None or day < r.until)
     ]
-    if len(choices) != 1 or day > service.now.date():
-        raise SourceUnavailable("No unique reviewed wording")
+    if not choices:
+        raise Unresolved("no_review")
+    if len(choices) > 1:
+        for one in choices:
+            one.selected.verify(service, day)  # a hidden edition is never hinted at
+        parts = {one.component for one in choices}
+        raise Unresolved("several_provisions" if len(parts) == len(choices) else "overlap")
     review = choices[0]
     pin = review.selected
     if (
@@ -260,23 +286,27 @@ UNALIGNED = "The two passages are shown as two sources. Their correspondence has
 ONE_SIDE = "Only one of the two days has a reviewed source. This is not a comparison."
 
 
-def compare(service, reviews, work, language, days):
+def compare(service, reviews, work, language, days, anchor=None):
     """Two days of one provision, side by side (Q04-T8). Each side is chosen as a reading of that day is,
     alone, and keeps its own day, edition, warnings and bytes. The pair is called verified only when both
     sides are reviewed wording and either both are the same passage of the same edition or a reviewed
     mapping joins the earlier passage to the later one. Nothing is inferred from numbering and no words
     are composed: a difference is told as two exact passages. A side with no reviewed source is absent,
-    never replaced, and then there is no comparison at all."""
-    sides = []
+    never replaced, and then there is no comparison at all: ``questions`` says what is unresolved about
+    it, where that may be told. ``anchor`` names the provision, for a work with reviews of several."""
+    sides, questions, refusals = [], [], []
     for day in days:
         try:
-            context = choose(service, reviews, work, language, day)
+            context = choose(service, reviews, work, language, day, anchor=anchor)
             passage = service.anchor(context["anchor"], as_of=day)
             if passage.version_id != context["version"]:
                 raise SourceUnavailable("Dated source unavailable")
-        except SourceUnavailable:
+        except SourceUnavailable as refused:
             sides.append(None)
+            refusals.append(refused)
+            questions.append(str(refused) if isinstance(refused, Unresolved) else None)
             continue
+        questions.append(None)
         sides.append(
             {
                 "requested_day": day.isoformat(),
@@ -292,8 +322,9 @@ def compare(service, reviews, work, language, days):
             }
         )
     if all(side is None for side in sides):
-        raise SourceUnavailable("No reviewed wording on either day")
-    answer = {"language": language, "sides": sides, "verified": False, "relation": None, "notice": ONE_SIDE}
+        raise next((r for r in refusals if isinstance(r, Unresolved)), refusals[0])
+    answer = {"language": language, "sides": sides, "questions": questions, "verified": False,
+              "relation": None, "notice": ONE_SIDE}  # fmt: skip
     if None in sides:
         return answer
     first, second = sorted(sides, key=lambda side: side["requested_day"])

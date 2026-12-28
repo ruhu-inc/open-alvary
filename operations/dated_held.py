@@ -123,6 +123,7 @@ def complete(service, held: dict) -> tuple[DatedReviewFile, tuple[AttestationIn,
             {
                 **{k: c[k] for k in ("id", "revision", "review_state", "work", "programme", "cutoff",
                                      "review_due", "inventory", "reviewed_by", "approved_by", "approved_at")},
+                **{k: c[k] for k in ("state", "language", "since", "exclusions") if c.get(k)},
                 "evidence_work": c["evidence"]["work"],
                 "reviewed_at": c["proposed_at"],
             }

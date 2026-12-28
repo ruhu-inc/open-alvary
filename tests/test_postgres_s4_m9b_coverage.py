@@ -42,7 +42,9 @@ def page(store, editions, monkeypatch):
     monkeypatch.setattr("api.site.COVERAGE_STATEMENTS", True)
     real = cover.coverage
     monkeypatch.setattr(
-        cover, "coverage", lambda service, work, today=None: real(service, work, today=today or DAY)
+        cover,
+        "coverage",
+        lambda service, work, language=None, today=None: real(service, work, language, today=today or DAY),
     )
 
     def read(work=WORK):
@@ -53,11 +55,16 @@ def page(store, editions, monkeypatch):
     return read
 
 
-CHECKED = {"state": "checked", "scope": "whole", "cutoff": "2026-05-01", "statement": NONE_RECORDED}
+CHECKED = {"state": "complete", "scope": "whole", "language": None, "since": None, "exclusions": [],
+           "cutoff": "2026-05-01", "statement": NONE_RECORDED}  # fmt: skip
+
+
+def told(answer, language="en"):
+    return answer["coverage"][language]
 
 
 def test_no_rows_and_no_statement_is_unknown_and_off_by_default(store, editions, page, monkeypatch):
-    assert page().json()["coverage"] == {"state": "unknown"} and page().json()["total"] == 0
+    assert told(page().json()) == {"state": "unknown"} and page().json()["total"] == 0
     monkeypatch.setattr("api.site.COVERAGE_STATEMENTS", False)
     cover.stage(store.engine, [statement()])
     assert "coverage" not in page().json()  # the flag is off: no statement either way
@@ -66,10 +73,10 @@ def test_no_rows_and_no_statement_is_unknown_and_off_by_default(store, editions,
 def test_a_standing_statement_with_an_empty_inventory_permits_only_the_scoped_words(store, page):
     assert cover.stage(store.engine, [statement()]) == {"added": 1, "unchanged": 0}
     answer = page()
-    assert answer.json()["coverage"] == CHECKED
+    assert told(answer.json()) == CHECKED
     for hidden in ("Test Reviewer", "Test Approver", EVIDENCE, "ng-acts", COV):
         assert hidden not in answer.text
-    assert page(A).json()["coverage"] == {"state": "unknown"}  # another record: its own statement or none
+    assert told(page(A).json()) == {"state": "unknown"}  # another record: its own statement or none
     assert cover.stage(store.engine, [statement()]) == {"added": 0, "unchanged": 1}
 
 
@@ -77,23 +84,25 @@ def test_one_change_the_statement_does_not_list_removes_the_all_clear(store, edi
     cover.stage(store.engine, [statement()])
     recorded(store, editions[1])
     answer = page().json()
-    assert answer["total"] == 1 and answer["coverage"] == {"state": "unknown"}
+    assert answer["total"] == 1 and told(answer) == {"state": "unknown"}
     # A new revision that lists it: checked, and no "none recorded".
     cover.stage(store.engine, [statement(revision=2, inventory=[EVENT])])
-    assert page().json()["coverage"] == CHECKED | {"statement": None}
+    assert told(page().json()) == CHECKED | {"statement": None}
     cover.stage(store.engine, [statement(revision=3, inventory=[EVENT, EVENT.replace("a1", "b2")])])
-    assert page().json()["coverage"] == {"state": "unknown"}  # it lists one the catalogue does not hold
+    assert told(page().json()) == {"state": "unknown"}  # it lists one the catalogue does not hold
 
 
 @pytest.mark.parametrize("how", ["expired", "not yet", "evidence hidden", "withdrawn", "a second statement"])
 def test_a_statement_that_no_longer_stands_gives_unknown_and_names_nothing(store, page, monkeypatch, how):
     cover.stage(store.engine, [statement()])
-    assert page().json()["coverage"] == CHECKED
+    assert told(page().json()) == CHECKED
     if how in ("expired", "not yet"):
         day = date(2027, 1, 1) if how == "expired" else date(2026, 4, 30)
         real = cover.coverage.__closure__[0].cell_contents
         monkeypatch.setattr(
-            cover, "coverage", lambda service, work, today=None: real(service, work, today=day)
+            cover,
+            "coverage",
+            lambda service, work, language=None, today=None: real(service, work, language, today=day),
         )
     elif how == "evidence hidden":
         corpus = store.load()
@@ -104,7 +113,7 @@ def test_a_statement_that_no_longer_stands_gives_unknown_and_names_nothing(store
     else:
         cover.stage(store.engine, [statement(id=COV[:-1] + "2", cutoff="2026-05-15")])
     answer = page()
-    assert answer.json()["coverage"] == {"state": "unknown"}
+    assert told(answer.json()) == {"state": "unknown"}
     assert EVIDENCE not in answer.text and NONE_RECORDED not in answer.text
 
 
@@ -120,3 +129,29 @@ def test_a_statement_is_written_once_by_two_accounts(store):
         cover.stage(store.engine, [statement(cutoff="2026-05-02")])
     with pytest.raises(Refused, match="next revision is 2"):
         cover.stage(store.engine, [statement(revision=3)])
+
+
+def test_a_known_gap_a_language_and_a_period_go_with_the_statement(store, page):
+    """CL-10: complete is only of the scope named, and a known gap is never an all-clear."""
+    gap = ("Legal notices before 1990",)
+    cover.stage(store.engine, [statement(state="incomplete", exclusions=gap, since="1990-01-01")])
+    found = page().json()
+    assert told(found) == told(found, "fr") == CHECKED | {
+        "state": "incomplete", "since": "1990-01-01", "exclusions": list(gap), "statement": None,
+    }  # fmt: skip
+    # One language's statement reaches that language's readers only.
+    cover.stage(store.engine, [statement(revision=2, language="fr", exclusions=gap)])
+    found = page().json()
+    assert told(found) == {"state": "unknown"}
+    assert told(found, "fr") == CHECKED | {"language": "fr", "exclusions": list(gap)}
+    # One for every language beside it: two statements for one reader are a question, not an answer.
+    cover.stage(store.engine, [statement(id=COV[:-1] + "2")])
+    found = page().json()
+    assert told(found) == CHECKED and told(found, "fr") == {"state": "unknown"}
+
+
+def test_an_incomplete_statement_says_what_is_missing_and_the_period_is_in_order():
+    with pytest.raises(ValidationError, match="says what was not checked"):
+        statement(state="incomplete")
+    with pytest.raises(ValidationError, match="starts on or before"):
+        statement(since="2026-05-02")

@@ -218,7 +218,8 @@ async function datedView(actId) {
     const c = item.coverage, n = c.inventory.length;
     return el("div", { class: `card editor-card status-${item.status}` },
       head(item, [item.overdue ? pill("high", "Overdue for review") : null, item.stale ? pill("high", "Out of date") : null].filter(Boolean)),
-      el("p", { text: `The recorded changes to this work were checked up to ${datedDay(c.cutoff)}; next review due ${datedDay(c.review_due)}.` }),
+      el("p", { text: `The changes to this work were ${c.state === "incomplete" ? "checked in part" : "checked"}${c.since ? ` from ${datedDay(c.since)}` : ""} up to ${datedDay(c.cutoff)}${c.language ? `, for readers of the ${c.language} text only` : ""}; next review due ${datedDay(c.review_due)}.` }),
+      (c.exclusions || []).length ? el("div", {}, el("p", { text: "Not checked, as readers are told:" }), el("ul", {}, c.exclusions.map((text) => el("li", { text })))) : null,
       el("p", { class: "muted", text: `${n === 0 ? "No reviewed change was held when it was made" : `Bound to the ${plural(n, "reviewed change", "reviewed changes")} held when it was made`}. Rests on ${c.evidence.document}. Programme: ${c.programme}.` }),
       item.stale ? el("p", { class: "warn", text: "The reviewed changes held for this work are no longer the ones this statement lists, so it tells readers nothing. Propose a new statement." }) : null,
       el("p", { class: "muted", text: people(c) }),
@@ -244,7 +245,17 @@ async function datedView(actId) {
       approvedMappings.map((m) => el("option", { value: m.mapping_id, text: `${m.mapping.component}: ${pinText(m.mapping.from_pin)} → ${pinText(m.mapping.to_pin)}` })));
     const fallback = datedPicker(data.editions, { label: "Fallback" });
     const translation = datedPicker(data.editions, { label: "Translation" });
-    const requires = datedPicker(data.editions, { label: "Also rests on", other: true });
+    // Every instrument the review also rests on, one picker each, and always one empty to fill next.
+    const supports = [];
+    const supportsNode = el("div", { class: "dated-supports" });
+    const addSupport = () => {
+      const n = supports.length + 1, picker = datedPicker(data.editions, { label: n === 1 ? "Also rests on" : `Also rests on (${n})`, other: true });
+      supports.push(picker);
+      supportsNode.append(picker.node);
+      return picker;
+    };
+    addSupport();
+    const moreSupport = el("button", { type: "button", class: "small", text: "Add another supporting provision", on: { click: () => addSupport().focus() } });
     const amendment = datedPicker(data.editions, { label: "Change not included", other: true });
     const effective = datedDate("");
     const problem = el("p", { class: "warn", role: "alert", hidden: true });
@@ -253,7 +264,7 @@ async function datedView(actId) {
     const stated = () => {
       const pin = selected.value();
       if (!pin) return fail(`Rests on: ${selected.missing() || "choose the edition and the provision"}.`, selected) || null;
-      for (const [name, picker] of [["Fallback", fallback], ["Translation", translation], ["Also rests on", requires], ["Change not included", amendment]])
+      for (const [name, picker] of [["Fallback", fallback], ["Translation", translation], ...supports.map((picker, i) => [i ? `Also rests on (${i + 1})` : "Also rests on", picker]), ["Change not included", amendment]])
         if (picker.missing()) return fail(`${name}: ${picker.missing()}.`, picker) || null;
       if (endState.value === "known" && !ends.value) return fail("It ended on: give the day, or choose another ending.", ends) || null;
       if (Boolean(amendment.value()) !== Boolean(effective.value)) return fail("Change not included: give both the amending provision and the day it took effect.", effective) || null;
@@ -265,7 +276,7 @@ async function datedView(actId) {
         reviewer_role: role.value.trim(), selected: pin, supersedes: supersedes.value || null,
         mapping: joined ? joined.mapping_id : null,
         previous: joined ? { document: joined.mapping.from_pin.document, locator: joined.mapping.from_pin.locator, published: joined.mapping.from_pin.published } : null,
-        fallback: fallback.value(), translation: translation.value(), requires: requires.value() ? [requires.value()] : [],
+        fallback: fallback.value(), translation: translation.value(), requires: supports.map((picker) => picker.value()).filter(Boolean),
         absent_change: amendment.value() ? { amendment: amendment.value(), effective: effective.value } : null,
       };
     };
@@ -302,7 +313,7 @@ async function datedView(actId) {
       el("details", { class: "finding-more" }, el("summary", { text: "More: replacing a review, joining an earlier edition, supporting provisions" }),
         field("Replaces this approved review", supersedes, "The replaced review stops answering when this one is approved and staged."),
         field("Joined to the earlier edition by this mapping", mapping, "An approved mapping that ends at the provision chosen above."),
-        fallback.node, translation.node, requires.node, amendment.node,
+        fallback.node, translation.node, supportsNode, el("p", {}, moreSupport), amendment.node,
         field("That change took effect on", effective)),
       problem, outcome);
     const check = el("button", { type: "button", text: "Check what a reader would be told", on: { click: (e) => send(true, e.currentTarget) } });
@@ -343,6 +354,11 @@ async function datedView(actId) {
     const evidence = el("select", {}, el("option", { value: "", text: records.length ? "Choose a document" : "No public document of this work" }),
       records.map((e) => el("option", { value: e.document, text: datedEdition(data.editions, e) })));
     const other = datedText({ placeholder: "A document's ID" });
+    const state = choice([["complete", "Everything in its scope was checked"], ["incomplete", "Some of it was not checked"]], "complete");
+    const since = datedDate("");
+    const languages = [...new Set(data.editions.map((e) => e.language).filter(Boolean))];
+    const language = el("select", {}, el("option", { value: "", text: "Every language" }), languages.map((l) => el("option", { value: l, text: l })));
+    const exclusions = el("textarea", { rows: 3 });
     const problem = el("p", { class: "warn", role: "alert", hidden: true });
     const submit = el("button", { class: "primary", type: "submit", text: "Propose this statement" });
     const n = data.events.length;
@@ -351,8 +367,11 @@ async function datedView(actId) {
       problem.hidden = true;
       const document = other.value.trim() || evidence.value;
       if (!document) { problem.textContent = "It rests on: choose the document the check rests on."; problem.hidden = false; return evidence.focus(); }
+      const left = exclusions.value.split("\n").map((line) => line.trim()).filter(Boolean);
+      if (state.value === "incomplete" && !left.length) { problem.textContent = "Not checked: say what was left out."; problem.hidden = false; return exclusions.focus(); }
       submit.disabled = true;
-      const sent = await api(`${base}/coverage/proposals`, { method: "POST", body: { coverage: { programme: programme.value.trim(), cutoff: cutoff.value, review_due: due.value, evidence: { document } } } });
+      const sent = await api(`${base}/coverage/proposals`, { method: "POST", body: { coverage: { programme: programme.value.trim(), cutoff: cutoff.value, review_due: due.value, evidence: { document },
+        state: state.value, since: since.value || null, language: language.value || null, exclusions: left } } });
       submit.disabled = false;
       if (!sent.ok) { problem.textContent = message(sent); problem.hidden = false; return; }
       toast("Proposed: another account approves it");
@@ -361,7 +380,11 @@ async function datedView(actId) {
       el("h3", { text: "Propose a coverage statement" }),
       el("p", { class: "muted", text: "Says the changes later laws made to this work were all looked for, up to a day. It tells readers nothing more than that, and nothing at all once a change is added or its review day passes." }),
       el("p", { text: n === 0 ? "No reviewed change is held for this work: the statement will say none was found." : `The statement will be bound to the ${plural(n, "reviewed change", "reviewed changes")} now held for this work.` }),
+      field("What was checked", state, "Any gap you know of makes it a part check. Readers are then never told that no changes are recorded."),
+      field("Not checked, one on each line", exclusions, "Readers are shown these words. Name sources or years, never people."),
+      field("Changes checked from", since, "Leave empty if you looked from the day the law was made."),
       field("Changes checked up to", cutoff), field("Next review due", due),
+      field("For readers of", language),
       field("It rests on", evidence, "The public record the check rests on, such as the official index of amendments."),
       field("Or a document of another work", other),
       field("Programme", programme),

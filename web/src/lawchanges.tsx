@@ -37,7 +37,23 @@ export type LegalChangePage = {
   total: number;
   items: LegalChange[];
   // Every current change counted once by what an edition includes, those past the first hundred too.
-  version_summaries?: (EditionKey & Counts)[];
+  version_summaries?: (EditionKey & Counts & Bounded)[];
+  // By language, only while coverage statements are switched on (Q04-T5).
+  coverage?: Record<string, Coverage>;
+};
+type Bounded = {
+  // When the changes this text does not include, or may not, take effect.
+  timing?: Record<"in_effect" | "prospective" | "uncertain", number>;
+  assessed_on?: string | null;
+  // Those of them past the first hundred: how many, and the laws that made them (AR06).
+  unlisted?: { total: number; laws: { amending_citation: string; count: number; evidence_url: string | null }[] };
+};
+export type Coverage = {
+  state: "complete" | "incomplete" | "unknown";
+  since?: string | null;
+  cutoff?: string;
+  exclusions?: string[];
+  statement?: string | null;
 };
 type Counts = Record<"included" | "omitted" | "partial" | "unchecked", number>;
 
@@ -99,6 +115,64 @@ function counted(items: LegalChange[], version: Edition): Counts {
   return counts;
 }
 
+const day = (value: string) =>
+  new Date(value + "T00:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+
+/** When the missing changes take effect, where that is not simply "now". */
+function timed(timing: Bounded["timing"]) {
+  if (!timing) return "";
+  const parts = [
+    timing.in_effect && (timing.prospective || timing.uncertain) ? `${timing.in_effect} in effect` : "",
+    timing.prospective ? `${timing.prospective} not yet in effect` : "",
+    timing.uncertain ? `${timing.uncertain} with no certain date` : "",
+  ].filter(Boolean);
+  return parts.length ? ` Of these: ${parts.join(", ")}.` : "";
+}
+
+/** The missing changes a page has no room to list, by the laws that made them, with the official source. */
+function Unlisted({ found }: { found: Bounded["unlisted"] }) {
+  if (!found?.total) return null;
+  const named = found.laws.reduce((sum, law) => sum + law.count, 0);
+  return (
+    <>
+      {" "}
+      {found.total} of them {found.total === 1 ? "is" : "are"} not in the list on this page
+      {found.laws.length ? ", made by " : ""}
+      {found.laws.map((law, i) => (
+        <span key={law.amending_citation}>
+          {i ? ", " : ""}
+          {law.evidence_url ? <a href={law.evidence_url} target="_blank" rel="noreferrer">{law.amending_citation}</a> : law.amending_citation}
+          {found.total > 1 ? ` (${law.count})` : ""}
+        </span>
+      ))}
+      {found.laws.length && named < found.total ? " and other laws" : ""}.
+    </>
+  );
+}
+
+/** What was checked for changes, in the reviewed scope only (Q04-T5). Nothing here says a law was never changed. */
+export function CoverageLine({ coverage }: { coverage?: Coverage }) {
+  if (!coverage) return null;
+  if (coverage.state === "unknown" || !coverage.cutoff)
+    return <p className="law-changes-coverage">Whether every later change has been recorded has not been checked.</p>;
+  const period = `${coverage.since ? `from ${day(coverage.since)} ` : ""}up to ${day(coverage.cutoff)}`;
+  return (
+    <div className="law-changes-coverage">
+      <p>
+        {coverage.state === "incomplete"
+          ? `Change coverage is incomplete: later changes were checked only in part, ${period}.`
+          : `${coverage.statement ? coverage.statement + "." : "Later changes were checked."} Checked ${period}.`}
+      </p>
+      {coverage.exclusions?.length ? (
+        <>
+          <p>Not checked:</p>
+          <ul>{coverage.exclusions.map((text) => <li key={text}>{text}</li>)}</ul>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
 /** Above the text: how many later changes it does not include, or may not. */
 export function ChangesBanner({
   source,
@@ -109,13 +183,22 @@ export function ChangesBanner({
   changes?: LegalChangePage;
   version: Edition;
 }) {
-  const summary = source.changes_summary;
-  if (!summary) return null;
+  if (!source.changes_summary) return null;
+  // The counts arrive after the text, and change with the edition: the place they go is announced.
+  return (
+    <div role="status">
+      <Missing changes={changes} version={version} />
+    </div>
+  );
+}
+
+function Missing({ changes, version }: { changes?: LegalChangePage; version: Edition }) {
   const items = live(changes);
   const complete = changes && changes.items.length === changes.total;
   // The server's count covers every current change; the list alone does only when it is whole.
+  const summary = selected(changes?.version_summaries ?? [], version);
   const counts =
-    selected(changes?.version_summaries ?? [], version) ?? (complete ? counted(items, version) : undefined);
+    summary ?? (complete ? counted(items, version) : undefined);
   if (!counts) {
     return (
       <p className="changes-banner" role="note">
@@ -130,6 +213,8 @@ export function ChangesBanner({
       <strong>As published.</strong> {missing} later change{missing === 1 ? "" : "s"} to this law{" "}
       {missing === 1 ? "is" : "are"} not shown in this text, or may not be ({gaps(counts)}). The parts concerned
       may not read as the law now does: see <a href="#law-changes">Changes to this law</a>.
+      {timed(summary?.timing)}
+      <Unlisted found={summary?.unlisted} />
     </p>
   );
 }
@@ -166,7 +251,9 @@ export function LawChanges({ changes, version }: { changes: LegalChangePage; ver
         What later laws did to this law, as reviewers recorded it. A repealed part may no longer be in force, and
         the words of any other changed part may not be current here. None listed for a part doesn't mean it was
         never amended.
+        {counts?.assessed_on ? ` Last reviewed on ${day(counts.assessed_on)}.` : ""}
       </p>
+      <CoverageLine coverage={version?.language ? changes.coverage?.[version.language] : undefined} />
       {items.length > SHOWN ? (
         <label className="law-changes-filter">
           Section{" "}
@@ -233,7 +320,7 @@ export function LawChanges({ changes, version }: { changes: LegalChangePage; ver
           {hidden > 0
             ? `, and ${hidden === 1 ? "one of them is a change" : `${hidden} of them are changes`} this text does not include or may not`
             : ""}
-          . The API lists every one: <a href="/docs/api/get-legal-changes">Get a record's changes</a>.
+          .<Unlisted found={counts?.unlisted} /> The API lists every one: <a href="/docs/api/get-legal-changes">Get a record's changes</a>.
         </p>
       ) : null}
     </section>

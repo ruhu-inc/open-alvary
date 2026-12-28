@@ -10,7 +10,7 @@ from dataclasses import replace
 from test_dated_reading import FRENCH, OCTOBER, ORIGINAL, URL, A
 from test_dated_reading import editions as editions  # noqa: F401
 
-from api.dated_reading import ONE_SIDE, UNALIGNED
+from api.dated_reading import ONE_SIDE, QUESTIONS, UNALIGNED
 
 
 def pair(c, first, second, language="en"):
@@ -72,6 +72,7 @@ def test_support_missing_from_one_side_leaves_the_other_alone_and_no_comparison(
     only_first = [r for r in reviews if r.reference == "first"]
     body = pair(client(lambda: only_first), "06-30", "11-01").json()
     assert body["sides"][1] is None and body["sides"][0]["text"].strip() == ORIGINAL
+    assert body["questions"] == [None, QUESTIONS["no_review"]]  # which question is open, on that side only
     assert (body["verified"], body["relation"], body["notice"]) == (False, None, ONE_SIDE)
     assert "wording_differs" not in body
     assert pair(client(lambda: []), "06-30", "11-01").status_code == 404
@@ -92,7 +93,7 @@ def test_the_comparison_is_off_with_the_dated_control_and_refuses_loose_input(ed
     c = client()
     for params in ({"language": "en", "from": "2025-06-30"}, {"language": "en", "from": "2025-06-30", "to": "2025-06-30"},
                    {"language": "en", "from": "30 June", "to": "2025-11-01"},
-                   {"language": "en", "from": "2025-06-30", "to": "2025-11-01", "anchor": "x"}):  # fmt: skip
+                   {"language": "en", "from": "2025-06-30", "to": "2025-11-01", "pin": "x"}):  # fmt: skip
         assert c.get(URL + "/comparison", params=params).status_code == 400, params
     assert pair(c, "06-30", "11-03").json()["sides"][1] is None  # a day after the review's last day
     # A change between the read and the first byte: nothing is sent.

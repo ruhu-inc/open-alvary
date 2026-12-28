@@ -245,6 +245,15 @@ def _base(admission: AdmissionConfig | None, store: Store) -> FastAPI:
             response = problem(410, "withdrawn", detail, request.state.request_id)
             body = json.loads(response.body) | {"reason_code": "merged", "merged_into": kept}
             return JSONResponse(body, status_code=410, media_type="application/problem+json")
+        # A day no reviewed wording settles says which question is open (Q04.4). Only a question about
+        # the reviews of a public record gets this far: one about hidden evidence is never told.
+        if question := getattr(exception, "question", None):
+            response = problem(404, "unavailable", str(exception), request.state.request_id)
+            return JSONResponse(
+                json.loads(response.body) | {"reason_code": question},
+                status_code=404,
+                media_type="application/problem+json",
+            )
         return problem(404, "unavailable", "Source not available", request.state.request_id)
 
     @app.exception_handler(InvalidSearch)
@@ -503,6 +512,8 @@ def create_site_app(
             answer = answer | {"dated_passages": True}
             if dated_reviews is not None:
                 answer["dated_readings"] = True
+        if COVERAGE_STATEMENTS:
+            answer = answer | {"coverage_statements": True}
         payload = text_payload(answer)
         shown = answer["text"]
         served = (shown["id"], shown["content_hash"]) if shown else None
@@ -624,12 +635,14 @@ def create_site_app(
         """One provision on two days, as two exact passages (Q04-T8). Off with the dated control."""
         if not (DATED_PASSAGES and QUOTE_PROVISIONS and dated_reviews is not None):
             raise SourceUnavailable("Comparison unavailable")
-        _only(request, "language", "from", "to")
+        _only(request, "language", "from", "to", "anchor")
         q = request.query_params
         try:
             if any(len(q.getlist(k)) != 1 for k in ("language", "from", "to")) or not TEXT_ASKED.fullmatch(
                 q["language"]
             ):
+                raise ValueError
+            if "anchor" in q and (len(q.getlist("anchor")) != 1 or not TEXT_ASKED.fullmatch(q["anchor"])):
                 raise ValueError
             days = [date.fromisoformat(q[k]) for k in ("from", "to")]
             if [d.isoformat() for d in days] != [q["from"], q["to"]] or days[0] == days[1]:
@@ -641,7 +654,7 @@ def create_site_app(
         from api.dated_reading import compare
 
         def read(service):
-            return compare(service, dated_reviews, source_id, q["language"], days)
+            return compare(service, dated_reviews, source_id, q["language"], days, q.get("anchor"))
 
         with catalogue() as service:
             answer = read(service)
@@ -919,7 +932,9 @@ def create_site_app(
             payload = page.model_dump(mode="json", exclude={"next_cursor"})
             payload["version_summaries"] = []
             for edition in page.items[0].texts if page.items else ():
-                counts = service.changes_in(page.source_id, edition.version_id)
+                counts = service.changes_in(
+                    page.source_id, edition.version_id, {item.event_id for item in page.items}
+                )
                 payload["version_summaries"].append(
                     {
                         "version_id": edition.version_id,
@@ -931,7 +946,11 @@ def create_site_app(
             if COVERAGE_STATEMENTS:
                 from operations.coverage import coverage
 
-                payload["coverage"] = coverage(service, page.source_id)
+                # By language: a statement may be made for one language's readers only.
+                payload["coverage"] = {
+                    language: coverage(service, page.source_id, language)
+                    for language in sorted({t["language"] for t in service.reading(source_id)["texts"]})
+                }
             return payload
 
         return settled_answer(request, read)
