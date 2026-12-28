@@ -76,6 +76,25 @@ def test_a_claim_refusal_carries_a_code_and_a_page_conflict_does_not(env):
     assert stale.status_code == 409 and "code" not in stale.json()
 
 
+def test_a_person_claims_without_a_label_and_may_hold_two_works(env):
+    _, _, app = env
+    claude, human = (_browser(app, f"{name}@example.org") for name in ("claude", "human"))
+    first, second = (human.post(f"/api/claims/{w}", json={"task": "review"}) for w in (WORK_LAW, WORK_LAW2))
+    assert first.status_code == second.status_code == 200
+    assert _save(human, DOC_EN, 1, first.json()["token"]).status_code == 200
+
+    # Claimed again by the same person: the same claim, under a token the new browser can keep.
+    again = human.post(f"/api/claims/{WORK_LAW}", json={"label": "unlabelled", "task": "review"})
+    assert again.status_code == 200 and again.json()["rotated"] is True
+
+    # An agent account says which of its agents claims, and is told who holds the work.
+    for label in (None, "", "unlabelled"):
+        assert claude.post(f"/api/claims/{WORK_LAW2}", json={"label": label}).json()["code"] == "claim_label"
+    held = _claim(claude, WORK_LAW2, "claude-m1-01")
+    assert held.status_code == 409
+    assert held.json()["message"].startswith("This work is being reviewed by human@example.org until ")
+
+
 def test_with_claims_off_nothing_is_claimed_and_the_page_is_told(env, monkeypatch):
     store, _, app = env
     monkeypatch.setenv("ALVARY_REVIEW_CLAIMS", "off")

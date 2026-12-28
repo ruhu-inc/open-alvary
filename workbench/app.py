@@ -54,6 +54,7 @@ from workbench import (
     inventory,
     lapsed,
     outcome,
+    page_hints,
     precedent,
     privileged,
     publication,
@@ -1157,7 +1158,11 @@ def create_app(
             "document_type": (now.get("view") or {}).get("kind"),
             "work_components": siblings,
             "standing": standing(act, now["record"]),
-            "readers": {"primary": reading["primary"], "checks": reading["checks"]},
+            "readers": {
+                "primary": reading["primary"],
+                "checks": reading["checks"],
+                "name": content.reader_names(reading)["primary"],
+            },
             "pages": pages,
             # Where to check the document against its source: the address it was fetched from, and
             # whether the original file itself can be opened here. A retrieval mirror is flagged so the
@@ -1167,6 +1172,7 @@ def create_app(
             "publication_problem": publishing_section.publication_problem(now),
             "readiness": blind(now["readiness"]),
             "text_check": warning_looks.summary(now["text"], store, act_id),
+            "page_hints": page_hints.pages(now["text"]),
             "comparison": signing_context(act_id, now),
             "reading_choice": choice_panel(act_id, now) if "approver" in who["operator"]["roles"] else None,
             "structure_comparison": saved_comparison(act_id, now) if can_compare else None,
@@ -2540,7 +2546,7 @@ def create_app(
         if task not in claims.TASKS:
             raise HTTPException(422, f"task must be one of {sorted(claims.TASKS)}")
         _claims_open(task)
-        label = claims.validate_label(body.get("label"))
+        label = claims.claimant_label(body.get("label"), agent=bool(who["operator"].get("agent")))
         jurisdiction = str(body.get("jurisdiction") or "").strip().lower()
         kind = str(body.get("kind") or "").strip().lower()
         raw_max_pages = body.get("max_pages")
@@ -2762,7 +2768,7 @@ def create_app(
         if task not in claims.TASKS:
             raise HTTPException(422, f"task must be one of {sorted(claims.TASKS)}")
         _claims_open(task)
-        label = claims.validate_label(body.get("label"))
+        label = claims.claimant_label(body.get("label"), agent=bool(who["operator"].get("agent")))
         account = who["email"].strip().lower()
         person = who["operator"]
         if person.get("agent"):

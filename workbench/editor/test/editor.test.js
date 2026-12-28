@@ -7,10 +7,12 @@ import { Fragment, Slice } from "prosemirror-model";
 import { EditorState, TextSelection, NodeSelection } from "prosemirror-state";
 import { baseKeymap } from "prosemirror-commands";
 import { CellSelection, TableMap, handlePaste as tablePaste } from "prosemirror-tables";
-import { schema, toDoc, fromDoc, commands, keyCommands, plugins, pasteUnits, pastedWords, unitNode, unitsFromText, tableLayout, initialDecorations, flagPlugin, readingTransaction, resolutionTransaction, readingChanges } from "../src/editor.js";
+import { schema, toDoc, fromDoc, commands, pageHints, keyCommands, plugins, pasteUnits, pastedWords, unitNode, unitsFromText, tableLayout, initialDecorations, flagPlugin, readingTransaction, resolutionTransaction, readingChanges } from "../src/editor.js";
 import { formatted } from "../src/schema.js";
 import { cellStateAt } from "../src/tables.js";
 import { findKey } from "../src/find.js";
+import { joinedItems, describesPicture } from "../src/hints.js";
+import { readFileSync } from "node:fs";
 
 const N = schema.nodes;
 
@@ -1794,4 +1796,60 @@ test("a correction preserves the moved margin note on save, reopen and preview c
   assert.deepEqual(fromDoc(reopened.doc), [
     units[0], { kind: "paragraph", text: "The regulations apply.", notes: ["Application."] },
   ]);
+});
+
+// --- a list read as one paragraph, and the reader's words about a picture ------------------------------
+
+const HINTS = JSON.parse(readFileSync(new URL("../../../tests/fixtures/page_hints.json", import.meta.url), "utf8"));
+
+test("the page's rules answer the examples the server's rules are held to", () => {
+  for (const [line, wanted] of HINTS.joined) {
+    const starts = joinedItems(line);
+    assert.equal(starts.length, wanted.length, line);
+    wanted.forEach((words, i) => assert.ok(line.slice(starts[i]).startsWith(words), line));
+  }
+  for (const [words, wanted] of HINTS.picture) assert.equal(describesPicture(words), wanted, words);
+});
+
+const JOINED = { kind: "list_item", marker: "1.", text: "Establishment of the Board. 2. Objects of the Board. 3. Head office.", notes: ["Contents."] };
+
+test("a joined list is split into a line for each item, in one step to undo", () => {
+  let state = stateOf([{ kind: "paragraph", text: "SECTION :" }, JOINED, { kind: "paragraph", text: "After." }]);
+  state = select(state, inWords(state.doc, 1, 3));
+  const split = apply(state, commands.splitItems);
+  assert.ok(split.done);
+  assert.deepEqual(fromDoc(split.state.doc), [
+    { kind: "paragraph", text: "SECTION :" },
+    { kind: "list_item", marker: "1.", text: "Establishment of the Board.", notes: ["Contents."] },
+    { kind: "list_item", text: "2. Objects of the Board." },
+    { kind: "list_item", text: "3. Head office." },
+    { kind: "paragraph", text: "After." },
+  ]);
+  assert.equal(pageHints(split.state.doc).lists, 0);
+  assert.deepEqual(fromDoc(apply(split.state, commands.undo).state.doc), fromDoc(state.doc));
+});
+
+test("lists inside an item are split with it, and formatting stays on its words", () => {
+  const text = "4.—(1) The Board shall— (a) meet ; and (b) report. (2) It may act.";
+  const at = text.indexOf("report");
+  const state = stateOf([{ kind: "paragraph", text, level: 1, marks: [{ type: "bold", start: at, end: at + 6 }] }]);
+  const units = fromDoc(apply(state, commands.splitAllItems).state.doc);
+  assert.deepEqual(units.map((u) => u.text), ["4.—(1) The Board shall—", "(a) meet ; and", "(b) report.", "(2) It may act."]);
+  assert.deepEqual(units[2].marks, [{ type: "bold", start: 4, end: 10 }]);
+  assert.deepEqual(units.map((u) => u.level), [1, undefined, undefined, 1]);
+});
+
+test("the split is offered only where a list is joined, and only for the unit in hand", () => {
+  let state = stateOf([{ kind: "paragraph", text: "Paragraphs (a), (b) and (c) apply." }, JOINED, { kind: "heading", text: JOINED.text }]);
+  assert.equal(apply(state, commands.splitItems).done, false);
+  assert.equal(pageHints(state.doc).lists, 1);
+});
+
+test("a picture's description is found and can be taken off the page, which keeps a unit", () => {
+  const words = "Pure white background with no visible text";
+  let state = stateOf([{ kind: "paragraph", text: "Kept." }, { kind: "paragraph", text: words }]);
+  assert.deepEqual(pageHints(state.doc).pictures, [{ index: 1, words }]);
+  assert.deepEqual(fromDoc(apply(state, commands.removeUnit(1)).state.doc), [{ kind: "paragraph", text: "Kept." }]);
+  state = stateOf([{ kind: "paragraph", text: words }]);
+  assert.deepEqual(fromDoc(apply(state, commands.removeUnit(0)).state.doc), [{ kind: "paragraph", text: "" }]);
 });

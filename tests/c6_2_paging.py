@@ -56,7 +56,7 @@ PLAN_SCANS = {"Seq Scan", "Index Scan", "Index Only Scan", "Bitmap Heap Scan"}
 
 def reading(pages: int) -> dict:
     return {
-        "input_sha256": "a" * 64, "primary": "test-reader", "checks": [],
+        "input_sha256": "a" * 64, "primary": {"reader": "test-reader", "version": {}}, "checks": [],
         "summary": {"pages": pages, "missing_checks": []},
         "pages": [{"page": n, "text": f"Article {n}.", "flags": [], "checks": {}, "tables": [], "furniture": [],
                    "nodes": [node(f"Article {n}.", page=n)]} for n in range(1, pages + 1)],

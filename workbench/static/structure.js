@@ -8,7 +8,8 @@ function boundaryCard(actId, data) {
   const claimed = mayCorrectStructure(actId, data);
   const reviewHolds = data.structure_holds_enabled && !app.me.agent &&
     (claimed || app.me.roles.includes("approver"));
-  if (!claimed && !data.structure_revision && !reviewHolds) return null;
+  const offered = !claimed && seesStructure(data);
+  if (!claimed && !offered && !data.structure_revision && !reviewHolds) return null;
   const path = "/api/documents/" + encodeURIComponent(actId);
   const status = el("p", {role:"status", "aria-live":"polite"});
   const button = (text, click) => el("button", {type:"button", text, on:{click}});
@@ -50,7 +51,8 @@ function boundaryCard(actId, data) {
     el("h3", { text: "Section boundaries and contents" }),
     el("p", { text: data.structure_revision ? "Structure revision " + data.structure_revision + "." : "The machine's structure, not corrected." }),
     el("p", {},
-      claimed ? el("a", { class: "link-button", href: "#/doc/" + encodeURIComponent(actId) + "/structure", text: "Open the structure review screen" }) : null, " ",
+      claimed ? el("a", { class: "link-button", href: "#/doc/" + encodeURIComponent(actId) + "/structure", text: "Open the structure review screen" })
+        : offered ? el("a", { class: "link-button", href: "#/doc/" + encodeURIComponent(actId) + "/structure", text: "Claim this work to correct its structure" }) : null, " ",
       data.structure_revision ? el("a", { class: "link-button", href: "/preview/" + encodeURIComponent(actId) + "/reading", target: "_blank", rel: "noopener", text: "Read it with this structure ↗" }) : null, " ",
       reviewHolds ? listLinks : null),
     status, links);

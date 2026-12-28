@@ -50,7 +50,6 @@ try {
   await page.route("**/pages/*/image", (route) => route.fulfill({ status: 404 }));
   expect((await page.request.post(origin + "/auth/dev", { data: { email: "reviewer@example.org" } })).status()).toBe(200);
   await page.goto(origin + "/#/doc/" + ACT);
-  await page.getByRole("textbox", { name: "Agent label" }).fill("structure-size");
   await page.getByRole("button", { name: "Claim this work", exact: true }).click();
   await expect(page.getByRole("link", { name: "Open the structure review screen" })).toBeVisible();
   const payload = long();

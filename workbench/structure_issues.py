@@ -15,7 +15,7 @@ from collections import Counter
 from hashlib import sha256
 from itertools import zip_longest
 
-from workbench import looks, structure_changes
+from workbench import looks, page_hints, structure_changes
 from workbench.structure import RW_LAW, RW_TREATY
 from workbench.structure_words import named, spoken
 
@@ -39,7 +39,7 @@ STRUCTURAL = {
     "contents_mostly_unmatched": ("relink_entry", "remove_link"),
     "contents_unmatched": ("relink_entry", "remove_link"),
     "contents_wrong": ("relink_entry", "remove_link"),
-    "contents_unclosed": ("mark_range",),
+    "contents_unclosed": ("mark_range", "edit_page"),
     "number_from_contents": ("relink_entry", "remove_link"),
     "repeated_provision": ("edit_page", "merge_previous", "mark_range"),
     "repeated_locator": ("edit_page", "merge_previous", "change_parent"),
@@ -230,6 +230,21 @@ def _marker(index, marker, nodes, followups, missing):
     }
 
 
+def _joined_contents(text, item):
+    """The pages of a contents list read as one paragraph, where that is why the contents were taken to end:
+    its entries then pass for sections of the law, and the sections themselves for something else."""
+    leaves = [leaf for leaf in text.serialized.leaves if leaf.role == "text"]
+    at = next((i for i, leaf in enumerate(leaves) if (leaf.page, leaf.unit) == (item.page, item.unit)), None)
+    found, pages = at, []
+    while found is not None:
+        near = range(found, min(found + 4, len(leaves)))
+        found = next((i for i in near if page_hints.joined_items(leaves[i].text, numbers_only=True)), None)
+        if found is not None:
+            pages.append(leaves[found].page)
+            found += 1
+    return sorted(set(pages))
+
+
 def _warnings(text, nodes, looked):
     """The structure reader's own warnings and errors. A warning marked as looked at, here or on the
     document's page, is settled: the page prints it as the text has it."""
@@ -254,14 +269,23 @@ def _warnings(text, nodes, looked):
         message = spoken(item.message, nodes)
         message = message if message.endswith("?") else message.rstrip(".") + "."
         choices = [c for c in STRUCTURAL[item.code] if c != "edit_page" or item.page is not None]
+        page, sentence = item.page, message if item.page is None else f"Page {item.page}: {message}"
+        joined = _joined_contents(text, item) if item.code == "contents_unclosed" else []
+        if joined:
+            page, choices = joined[0], ["edit_page", "mark_range"]
+            where = f"page {joined[0]}" if len(joined) == 1 else "pages " + " and ".join(map(str, joined))
+            sentence = (
+                f"The contents list on {where} was read as one paragraph, so its entries are taken for the law's "
+                "sections. Split it into lines in the page editor; the sections are then read again."
+            )
         if key:
             choices.insert(1, "as_printed")
         yield {
             "id": same,
             "kind": item.code,
             "state": "open",
-            "sentence": message if item.page is None else f"Page {item.page}: {message}",
-            "page": item.page,
+            "sentence": sentence,
+            "page": page,
             "unit": item.unit,
             "start_byte": start,
             "end_byte": end,

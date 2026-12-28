@@ -587,6 +587,10 @@ table.publishing th, table.publishing td { text-align: left; padding: .35rem .5r
 .claim-banner.other, .claim-banner.lost { background: var(--warn-bg); border-color: var(--medium); }
 .claim-line .claim-status { margin: 0; flex-basis: 100%; }
 .claim-line .claim-status:empty { display: none; }
+.field-error { color: var(--high); font-weight: 600; }
+input[aria-invalid="true"] { border-color: var(--high); }
+.page-hints .notice.warn { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
+.page-hints .notice.warn > span { flex: 1 1 18rem; }
 .claim-line { display: flex; gap: .6rem; align-items: center; justify-content: space-between; flex-wrap: wrap; }
 .claim-controls { display: flex; gap: .45rem; align-items: center; flex-wrap: wrap; }
 /* The unclaimed banner's label box and Task menu sit beside a small button: the same height and size as it. */

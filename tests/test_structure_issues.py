@@ -6,7 +6,7 @@ from test_structure_editing import PATH, ready
 from test_structure_followups import preview
 from test_workbench import world as world  # noqa: F401
 
-from workbench import looks, publication, structure, structure_issues, structure_words
+from workbench import looks, page_hints, publication, structure, structure_issues, structure_words
 from workbench import structure_inventory as inventory
 
 FINAL = [
@@ -352,3 +352,28 @@ def test_a_repeated_number_the_page_prints_is_answered_by_looking():
         i["kind"] == "repeated_locator"
         for i in structure_issues.listed(text, markers, [], frozenset({issue["warning"]}))
     )
+
+
+def test_a_contents_list_read_as_one_paragraph_leads_to_the_page_and_not_to_a_correction():
+    listed = [f"{n}. Heading number {n}." for n in range(1, 9)]
+    body = [{"kind": "paragraph", "text": f"{n}. The Board shall do thing {n}."} for n in range(1, 9)]
+
+    def pages(contents):
+        front = [{"kind": "paragraph", "text": w} for w in ("ARRANGEMENT OF SECTIONS", "SECTION :")]
+        opening = [{"kind": "paragraph", "text": "ENACTED by the National Assembly—"}]
+        return [
+            {"page": 3, "units": [*front, *({"kind": "list_item", "text": w} for w in contents)]},
+            {"page": 5, "units": [*opening, *body]},
+        ]
+
+    issues, text = issues_of(pages([" ".join(listed)]))
+    first = next(i for i in issues if i["kind"] == "contents_unclosed")
+    assert first["page"] == 3 and first["choices"] == ["edit_page", "as_printed", "mark_range"]
+    assert "on page 3 was read as one paragraph" in first["sentence"]
+    assert page_hints.pages(text) == {"joined": [3], "pictures": []}
+
+    # Each entry on its own line, as printed: the contents are contents, and the sections are the law's.
+    issues, text = issues_of(pages(listed))
+    assert not [i for i in issues if i["kind"] == "contents_unclosed"]
+    assert sum(n.kind == "section" for n in text.structure.nodes) == 8
+    assert page_hints.pages(text) == {"joined": [], "pictures": []}

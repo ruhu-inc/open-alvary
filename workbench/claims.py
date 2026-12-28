@@ -50,6 +50,9 @@ MSG_HELD_BY_OTHER = (
     "This work is being reviewed by {label} ({account}) until {time} UTC. "
     "Nothing was saved. Claim another work."
 )
+MSG_HELD_BY_PERSON = (
+    "This work is being reviewed by {account} until {time} UTC. Nothing was saved. Claim another work."
+)
 MSG_APPROVED = "This document is approved. An agent account may not change it."
 MSG_AGENT_NON_REVIEW = "Agent accounts may not change legal events, amendment instructions, or citations."
 MSG_BLOCKED_LABEL = "The label {label} has been paused by the owner. Stop and report."
@@ -72,7 +75,7 @@ MSG_CLAIM_IDLE_LAPSED = (
     "Take it up again to carry on, if nobody else has."
 )
 
-UNLABELLED = "unlabelled"  # a person's own claim, taken by their first save
+UNLABELLED = "unlabelled"  # a person's own claim: a label tells apart the agents that share an account
 
 
 class ClaimError(HTTPException):
@@ -147,6 +150,14 @@ def validate_label(label: str) -> str:
     if cleaned == UNLABELLED or not LABEL_RE.fullmatch(cleaned):
         raise ClaimError(422, "Label must be 3 to 40 letters, digits, or hyphens.", "claim_label")
     return cleaned
+
+
+def claimant_label(label: str | None, *, agent: bool) -> str:
+    """The label a claim is taken under. An agent account names which of its agents claims; a person is
+    one, so theirs is the account's own claim unless a label is given."""
+    if not agent and str(label or "").strip().lower() in ("", UNLABELLED):
+        return UNLABELLED
+    return validate_label(label)
 
 
 @dataclass(frozen=True)
@@ -252,6 +263,8 @@ def _extend(
 
 def _held_message(label: str, account: str, expires_at: datetime) -> str:
     clock = _aware(expires_at).astimezone(UTC).strftime("%H:%M")
+    if label == UNLABELLED:
+        return MSG_HELD_BY_PERSON.format(account=account, time=clock)
     return MSG_HELD_BY_OTHER.format(label=label, account=account, time=clock)
 
 
@@ -401,7 +414,10 @@ def check_rate_limit(store: Store, account: str, label: str, *, limit: int = 5) 
 
 
 def _cleanup_lapsed(engine: Engine, account: str, label: str) -> None:
-    """Step 1: delete caller's own lapsed claim in its own autocommitted transaction."""
+    """Step 1: delete caller's own lapsed claim in its own autocommitted transaction. It frees the label for
+    another work; a person's own claims need none, and each stays theirs to take up again."""
+    if label == UNLABELLED:
+        return
     with engine.begin() as db:
         if db.dialect.name == "postgresql":
             db.execute(
@@ -566,7 +582,7 @@ def claim_work(
 ) -> dict:
     """Claim one named work, or rotate/re-issue the token if the same (account, label) holds it."""
     account = account.strip().lower()
-    label = validate_label(label)
+    label = UNLABELLED if label == UNLABELLED else validate_label(label)
     if task not in TASKS:
         raise ClaimError(422, f"task must be one of {sorted(TASKS)}")
     if is_label_blocked(store, account, label):
@@ -629,7 +645,7 @@ def claim_next(
 ) -> dict:
     """Atomically claim the first available work from own_lapsed (in order) then candidates (with jitter)."""
     account = account.strip().lower()
-    label = validate_label(label)
+    label = UNLABELLED if label == UNLABELLED else validate_label(label)
     if task not in TASKS:
         raise ClaimError(422, f"task must be one of {sorted(TASKS)}")
     if is_label_blocked(store, account, label):

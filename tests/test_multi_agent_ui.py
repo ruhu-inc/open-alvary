@@ -1300,3 +1300,38 @@ console.log(JSON.stringify({ saved, asked, note: changes([], ["Payment"]), none:
     assert result["asked"] == ["Join with a space", "Keep separate"]
     assert "1 word changes" in result["note"] and "Margin notes" in result["note"]
     assert "No word changes" in result["none"] and "Margin notes" not in result["none"]
+
+
+@pytest.mark.skipif(NODE is None, reason="node not installed")
+def test_a_person_claims_in_one_press_and_is_never_asked_for_a_label():
+    result = _run_node(
+        _harness_preamble()
+        + """
+(async () => {
+  sandbox.app.csrf = "c";
+  sandbox.app.me = { email: "ada@example.org", roles: ["reviewer"], claims: "enforce", agent: false };
+  sandbox.sessionStorage.clear();
+  sandbox.setTabLabel("left-over");   // from an address an agent was given
+  const parent = new FakeNode("div");
+  const banner = sandbox.claimBanner("rw-1-en", null, null, { workId: "rw-1", approved: false });
+  parent.append(banner);
+  fetchCalls.length = 0;
+  fetchHandler = async () => ({ ok: true, status: 200, json: async () => ({
+    work_id: "rw-1", task: "review", token: "tok-person", expires_at: "2026-11-20T16:00:00Z",
+    documents: [{ id: "rw-1-en" }],
+  }) });
+  await banner.findButtons().find((b) => b.textContent === "Claim this work").listeners.click[0]();
+  sandbox.app.me.claims = "enforce";
+  console.log(JSON.stringify({
+    asked: banner.findInputs().some((i) => i.attrs.name === "label"),
+    body: JSON.parse(fetchCalls[0].options.body),
+    stored: sandbox.getClaimForDoc("rw-1-en"),
+    after: parent.children[0].allText(),
+  }));
+})();
+"""
+    )
+    assert result["asked"] is False
+    assert result["body"] == {"label": "", "task": "review"}
+    assert result["stored"]["label"] == "unlabelled" and result["stored"]["token"] == "tok-person"
+    assert "You hold this work until 16:00 UTC" in result["after"] and "(" not in result["after"]

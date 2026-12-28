@@ -17,6 +17,7 @@ import { tableEditing, isInTable, CellSelection } from "prosemirror-tables";
 import { schema, derivedDepth, unitLead, rankOf, isRank, ALIGNMENTS, KINDS, formatted, wordsAndMarks } from "./schema.js";
 import * as tables from "./tables.js";
 import { unitsFromHTML, unitsFromText } from "./paste.js";
+import { itemStarts, describesPicture } from "./hints.js";
 import { findPlugin, findKey, findNext, findStatus, replaceOne, replaceAll } from "./find.js";
 
 export { schema };
@@ -604,6 +605,78 @@ function trimEnd(fragment) {
   return fragment;
 }
 
+// A unit's line as the page has it, a number chip as its number, with the document position of each letter.
+function bodyLine(body, start) {
+  let line = "";
+  const at = [];
+  body.forEach((child, offset) => {
+    const words = child.isText ? child.text : child.type === N.marker ? `${child.attrs.value} ` : "";
+    for (let i = 0; i < words.length; i++) at.push(start + offset + (child.isText ? i : i ? 1 : 0));
+    line += words;
+  });
+  return { line, at };
+}
+
+const listLike = (unit) => unit.type === N.unit && unit.attrs.kind !== "heading";
+const joinedIn = (unit) => (listLike(unit) ? itemStarts(bodyLine(unit.firstChild, 0).line) : []);
+
+// Gives each item of a list read as one paragraph its own line, as one step to undo. `all`: on the whole
+// page, else in the units selected. Words, formatting and highlighted flags stay; margin notes stay beside
+// the first line, as with Enter.
+export const splitItems = (all) => (state, dispatch) => {
+  const { from, to } = state.selection, found = [];
+  state.doc.forEach((unit, pos) => {
+    if (!all && (pos + unit.nodeSize <= from || pos > to)) return;
+    const starts = joinedIn(unit);
+    if (starts.length) found.push({ unit, pos, starts });
+  });
+  if (!found.length) return false;
+  if (dispatch) {
+    const tr = state.tr;
+    for (const { unit, pos, starts } of found.reverse()) {
+      const body = unit.firstChild, { line, at } = bodyLine(body, pos + 2), end = pos + 1 + body.nodeSize;
+      const notes = notesOf(unit);
+      if (notes.length) tr.delete(end, pos + unit.nodeSize - 1);
+      for (const start of starts.slice().reverse()) {
+        let space = start.at;
+        while (space && /\s/.test(line[space - 1])) space--;
+        const cut = at[space], item = at[start.at];
+        if (cut < item) tr.delete(cut, item);
+        const attrs = { ...unit.attrs, level: start.outer ? unit.attrs.level : null };
+        tr.split(cut, 2, [{ type: N.unit, attrs }, { type: N.body }]);
+      }
+      if (notes.length) tr.insert(pos + tr.doc.nodeAt(pos).nodeSize - 1, notes);
+    }
+    dispatch(tr.scrollIntoView());
+  }
+  return true;
+};
+
+// What the page still has of the two faults: how many joined lists, and which units describe a picture.
+export function pageHints(doc) {
+  let lists = 0;
+  const pictures = [];
+  doc.forEach((unit, pos, index) => {
+    if (unit.type !== N.unit) return;
+    if (joinedIn(unit).length) lists++;
+    if (describesPicture(unit.firstChild.textContent)) pictures.push({ index, words: unit.firstChild.textContent });
+  });
+  return { lists, pictures };
+}
+
+// Takes a unit off the page; the last one is left empty, as a page always has one.
+export const removeUnit = (index) => (state, dispatch) => {
+  if (index < 0 || index >= state.doc.childCount) return false;
+  const pos = unitStart(state.doc, index), size = state.doc.child(index).nodeSize;
+  if (dispatch) {
+    const tr = state.tr;
+    if (state.doc.childCount === 1) tr.replaceWith(pos, pos + size, N.unit.create(null, [N.body.create()]));
+    else tr.delete(pos, pos + size);
+    dispatch(tr.scrollIntoView());
+  }
+  return true;
+};
+
 // Enter in a margin note: a new note for the same unit.
 function splitNote(state, dispatch) {
   const { $from, empty } = state.selection;
@@ -1097,6 +1170,9 @@ export const commands = {
     }
     return true;
   },
+  splitItems: splitItems(false),
+  splitAllItems: splitItems(true),
+  removeUnit,
   addNote: (state, dispatch) => {
     const unit = unitAt(state.selection.$from);
     if (!unit || unit.node.type !== N.unit) return false;
@@ -1323,11 +1399,12 @@ export function createEditor(mount, { units, machineUnits, flags, visibleFlag, p
         inTable: isInTable(st) || st.selection instanceof CellSelection,
         headerRow: tables.inHeaderRow(st),
         cellState: tables.cellStateAt(st),
-        can: Object.fromEntries(["addParagraphBefore", "addParagraphAfter", "addRowBefore", "addRowAfter", "addColumnBefore", "addColumnAfter", "deleteRow", "deleteColumn", "mergeCells", "splitCell", "toggleHeaderRow", "markIllegible", "markUnsupported", "clearCellState", "deleteTable", "addNote", "insertTable"]
+        can: Object.fromEntries(["addParagraphBefore", "addParagraphAfter", "addRowBefore", "addRowAfter", "addColumnBefore", "addColumnAfter", "deleteRow", "deleteColumn", "mergeCells", "splitCell", "toggleHeaderRow", "markIllegible", "markUnsupported", "clearCellState", "deleteTable", "addNote", "splitItems", "insertTable"]
           .map((name) => [name, can(commands[name])])),
         find: findStatus(st),
       };
     },
+    hints: () => pageHints(view.state.doc),
     // Find on the page: the query and options, then how many matches and which is selected.
     find(query, options = {}) {
       view.dispatch(view.state.tr.setMeta(findKey, { query, options }));

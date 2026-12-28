@@ -26,7 +26,6 @@ try{
     await expect(target).toBeChecked();
   };
   const click=name=>activate(page.getByRole("button",{name,exact:true}));
-  await page.getByRole("textbox",{name:"Agent label"}).fill("structure-test");
   await click("Claim this work");
   // What became of the original's words, for whoever opens it.
   await expect(page.getByRole("link",{name:"Open the structure review screen"})).toBeVisible();

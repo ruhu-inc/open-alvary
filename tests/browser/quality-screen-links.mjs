@@ -16,13 +16,35 @@ try {
   const across = page.getByRole("link", { name: /^Structure(:|\s→)/ });
   const button = (name) => page.getByRole("button", { name, exact: true });
 
-  // Without the work in hand there is no way in, so no link is shown.
+  // Without the work in hand the link says so, and the claim is taken on the structure screen itself.
   await page.goto(at("/page/2"));
   await expect(button("Save as checked")).toBeVisible();
   await expect(across).toHaveCount(0);
-  await page.goto(at(""));
-  await page.getByRole("textbox", { name: "Agent label" }).fill("links");
+  await page.getByRole("link", { name: "Structure (claim first) →" }).click();
+  await expect(page.getByRole("textbox", { name: "Agent label" })).toHaveCount(0);
   await button("Claim this work").click();
+  await expect(page.getByRole("region", { name: "Reviewed words" })).toBeVisible();
+
+  // The same person in a second browser carries on there, and then in the first again.
+  const elsewhere = async (email) => {
+    const other = await (await browser.newContext()).newPage();
+    expect((await other.request.post(origin + "/auth/dev", { data: { email } })).status()).toBe(200);
+    await other.goto(at("/structure"));
+    return other;
+  };
+  const second = await elsewhere("reviewer@example.org");
+  await second.getByRole("button", { name: "Continue here", exact: true }).click();
+  await expect(second.getByRole("region", { name: "Reviewed words" })).toBeVisible();
+  await second.context().close();
+  const third = await elsewhere("approver@example.org");
+  await expect(third.getByRole("button", { name: "Continue here", exact: true })).toHaveCount(0);
+  await third.context().close();
+  await page.reload();
+  await button("Continue here").click();
+  await expect(page.getByRole("region", { name: "Reviewed words" })).toBeVisible();
+  asked = 0;
+
+  await page.goto(at(""));
   await expect(page.getByRole("link", { name: "Open the structure review screen" })).toBeVisible();
 
   // The number of issues is said, and asked for once however many pages are turned.

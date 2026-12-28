@@ -430,7 +430,7 @@ def test_guard_modes_human_implicit_owner_override_and_warn(store, monkeypatch):
         with pytest.raises(claims.ClaimError) as exc:
             claims.guard(db, "work-free", claude)
         assert exc.value.status_code == 409
-        assert "This work is being reviewed by unlabelled (human@example.org) until " in exc.value.message
+        assert "This work is being reviewed by human@example.org until " in exc.value.message
         assert " UTC. Nothing was saved. Claim another work." in exc.value.message
 
     # Owner (approver/admin) can save over a claim, logged as saved_over_claim with act_id=None.

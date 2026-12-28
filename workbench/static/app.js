@@ -761,7 +761,9 @@ function readingDescription(data) {
     return `Read from the official web page, its text exactly as published (${primary.version.version}). No second reading checks it: review each page whole.`;
   }
   if (primary.reader !== "text-layer") {
-    return `Primary reading: Document AI ${primary.version.version}. Checks: ${Object.keys(checks).join(", ")}.`;
+    const version = primary.version && (primary.version.version || primary.version.tool);
+    const against = Object.keys(checks);
+    return `Read by ${data.readers.name || primary.reader}${version ? ` (${version})` : ""}${against.length ? `, checked against ${against.join(" and ")}` : ""}.`;
   }
   const pages = new Set(data.pages.map((p) => p.page));
   const ocr = (checks.scans_read_by_ocr || []).filter((n) => pages.has(n)).length;
@@ -950,29 +952,32 @@ function claimBanner(actId, serverClaim, redraw, options = {}) {
     if (claimsMode() !== "enforce" || (approved && !agent && !options.boundaries) || !roles.includes("reviewer")) return null;
     const targetWorkId = workId || actId;
     const banner = el("div", { class: "claim-banner unclaimed" });
-    const existingLabel = getTabLabel();
-    const status = el("span", { class: "claim-status", role: "status" });
-    const labelInput = existingLabel ? null : el("input", {
+    // A label tells apart the agents that share an account. A person is one, and is never asked for it.
+    const existingLabel = agent ? getTabLabel() : "";
+    const status = el("span", { class: "claim-status field-error", role: "alert" });
+    const labelInput = !agent || existingLabel ? null : el("input", {
       type: "text",
       name: "label",
       class: "claim-label-input",
       placeholder: "Label (e.g. claude-m1-07)",
       maxlength: "40",
       "aria-label": "Agent label",
-      on: { input: () => setTabLabel(labelInput.value) },
+      on: { input: () => { setTabLabel(labelInput.value); labelInput.setAttribute("aria-invalid", "false"); status.textContent = ""; } },
     });
     // "status" for legal status research or a Details-only fix: releasing a "review" claim as done draws
     // audit pages in the claimant's name, so claim for review only when the pages are being reviewed.
     // An agent account may only claim an approved work for status research.
     const statusOnly = approved && agent;
-    const taskSelect = el("select", { name: "task", class: "claim-task-select", "aria-label": "Task" },
+    // On the structure screen only a review claim helps, so there is no task to choose.
+    const taskSelect = el("select", { name: "task", class: "claim-task-select", "aria-label": "Task", hidden: Boolean(options.reviewOnly) },
       statusOnly ? null : el("option", { value: "review", text: "review — pages and printed details" }),
       el("option", { value: "status", text: "status — legal status research" }));
     const claimBtn = el("button", { class: "small primary", text: "Claim this work", on: { click: async () => {
-      const label = labelInput ? setTabLabel(labelInput.value) : getTabLabel();
-      if (!label) {
+      const label = labelInput ? setTabLabel(labelInput.value) : existingLabel;
+      if (agent && !label) {
         status.textContent = "Enter your label (3 to 40 letters, digits, or hyphens) before claiming.";
-        if (labelInput) labelInput.focus();
+        labelInput.setAttribute("aria-invalid", "true");
+        labelInput.focus();
         return;
       }
       claimBtn.disabled = true;
@@ -988,7 +993,7 @@ function claimBanner(actId, serverClaim, redraw, options = {}) {
         }
         const claimed = result.data || {};
         const claimedWorkId = claimed.work_id || targetWorkId;
-        const claimedLabel = claimed.label || label;
+        const claimedLabel = claimed.label || label || "unlabelled";
         storeClaimTokens({
           work_id: claimedWorkId,
           token: claimed.token,
@@ -1023,7 +1028,7 @@ function claimBanner(actId, serverClaim, redraw, options = {}) {
     banner.append(el("div", { class: "claim-line" },
       el("span", { text: messageText }),
       el("span", { class: "claim-controls" },
-        labelInput || el("span", { class: "muted claim-label-shown", text: `Label: ${existingLabel}` }),
+        labelInput || (existingLabel ? el("span", { class: "muted claim-label-shown", text: `Label: ${existingLabel}` }) : null),
         taskSelect, claimBtn),
       status));
     return banner;
@@ -1111,7 +1116,7 @@ function claimBanner(actId, serverClaim, redraw, options = {}) {
       }, (refused) => {
         releaseForm.hidden = true;
         // Gone quiet for an hour: say when the work goes back to the queue, and offer to keep it.
-        if (refused.data && refused.data.code === "claim_idle" && state.label && state.label !== "unlabelled") {
+        if (refused.data && refused.data.code === "claim_idle" && state.label) {
           banner.classList.replace("mine", "lost");
           line.replaceWith(takeUpLine(message(refused)));
         } else {
@@ -1121,8 +1126,9 @@ function claimBanner(actId, serverClaim, redraw, options = {}) {
     }
   } else {
     // Element.append(null) would write "null": only the form that is offered is appended.
+    const holder = state.label && state.label !== "unlabelled" ? `${state.label} (${state.account})` : operatorName(state.account);
     banner.append(el("div", { class: "claim-line" },
-      el("span", {}, `Held by ${state.label} (${state.account}) until `, expiresSpan),
+      el("span", {}, `Held by ${holder} until `, expiresSpan),
       releaseBtn));
     if (canForceRelease) banner.append(releaseForm);
   }
@@ -1130,6 +1136,18 @@ function claimBanner(actId, serverClaim, redraw, options = {}) {
 }
 
 // --- one document: progress, pages, approval ------------------------------------------------------------
+
+// The pages to put right first: until then the structure is read from the wrong lines.
+function pageHintsNotice(actId, data) {
+  const { joined = [], pictures = [] } = data.page_hints || {};
+  if (data.act.text_held || data.approved || !(joined.length + pictures.length)) return null;
+  const links = (pages) => pages.slice(0, 12).flatMap((n, i) => [i ? ", " : "", el("a", { href: `#/doc/${encodeURIComponent(actId)}/page/${n}`, text: String(n) })])
+    .concat(pages.length > 12 ? [` and ${pages.length - 12} more`] : []);
+  const line = (words, pages) => (pages.length ? el("div", {}, `${words}: page${pages.length === 1 ? "" : "s"} `, ...links(pages)) : null);
+  return el("div", { class: "notice warn" }, el("strong", { text: "Put these pages right before the structure" }),
+    line("A numbered list was read as one paragraph", joined),
+    line("Words that may describe a picture", pictures));
+}
 
 async function actView(actId) {
   const turn = ++app.turn;
@@ -1172,6 +1190,7 @@ async function actView(actId) {
       compBar,
       claimBanner(actId, data.claim, () => actView(actId), { boundaries: !act.text_held, workId: (act && act.work) || actId, approved: Boolean(current) }),
       el("p", { class: "muted", text: readingDescription(data) }),
+      pageHintsNotice(actId, data),
       act.text_held ? el("div", { class: "notice warn" },
         el("strong", { text: "Text held: review the details only. " }),
         el("span", { text: `${act.text_held.note}. Its pages need no review, and its text will not be published.` })) : null,
@@ -1817,15 +1836,25 @@ function previewLink(actId, page, cls) {
 }
 
 // Structure is corrected on its own screen, by the reviewer who holds the work, where it is switched on.
+// A token left from a claim that has run out, or that someone else has since taken, is not a claim.
 function mayCorrectStructure(actId, data) {
-  return Boolean(data.structure_edit_enabled && claimsMode() === "enforce" && data.claim?.task === "review" && getClaimForDoc(actId) && app.me.roles.includes("reviewer"));
+  const claim = data.claim, held = getClaimForDoc(actId);
+  return Boolean(data.structure_edit_enabled && claimsMode() === "enforce" && claim?.task === "review" && claim.account === app.me.email && held?.label === claim.label && app.me.roles.includes("reviewer"));
+}
+
+// Whether to show the way there without the claim: to a reviewer who could take it. An agent account
+// may not change the structure of an approved document.
+function seesStructure(data) {
+  return Boolean(data.structure_edit_enabled && claimsMode() === "enforce" && app.me.roles.includes("reviewer") && !(app.me.agent && data.approved));
 }
 
 // The way from a page to the same page there, with how many issues wait. The number is asked for once for
 // each saved text and structure: turning the pages does not ask again. Without it, the link still works.
 function structureLink(actId, page, data) {
-  if (!mayCorrectStructure(actId, data)) return null;
   const id = encodeURIComponent(actId);
+  if (!mayCorrectStructure(actId, data)) {
+    return seesStructure(data) ? el("a", { class: "link-button small", href: `#/doc/${id}/structure?page=${page}`, title: "Check where each section starts and ends. Claim the work first: the button is on that page", text: "Structure (claim first) →" }) : null;
+  }
   const link = el("a", { class: "link-button small", href: `#/doc/${id}/structure?page=${page}`, title: "Check where each section starts and ends, from this page", text: "Structure →" });
   const key = [actId, data.text_check?.structure_sha256, data.structure_revision].join(" ");
   if (app.structureIssues?.key !== key) {
@@ -2872,7 +2901,8 @@ function taskLine(t) {
 
 function claimNextPanel({ standalone = false } = {}) {
   const { query } = parseHash(location.hash);
-  const initialLabel = captureTabLabel();
+  const agent = Boolean(app.me && app.me.agent);   // only an agent names itself: see claimBanner
+  const initialLabel = agent ? captureTabLabel() : "";
   // No "audit" task yet: the audit screens (the drawn pages, the auditor's reading) are not built.
   const initialTask = ["review", "status"].includes(query.get("task")) ? query.get("task") : "review";
   const labelInput = el("input", {
@@ -2918,8 +2948,8 @@ function claimNextPanel({ standalone = false } = {}) {
     on: {
       submit: async (event) => {
         event.preventDefault();
-        const label = setTabLabel(labelInput.value);
-        if (!label) {
+        const label = agent ? setTabLabel(labelInput.value) : "";
+        if (agent && !label) {
           statusLine.textContent = "Enter your label (3 to 40 letters, digits, or hyphens) before claiming.";
           statusLine.className = "claim-status warn";
           statusLine.hidden = false;
@@ -2949,7 +2979,7 @@ function claimNextPanel({ standalone = false } = {}) {
           storeClaimTokens({
             work_id: claimed.work_id,
             token: claimed.token,
-            label: claimed.label || label,
+            label: claimed.label || label || "unlabelled",
             expires_at: claimed.expires_at,
             documents: claimed.documents,
           });
@@ -2966,7 +2996,7 @@ function claimNextPanel({ standalone = false } = {}) {
     },
   },
   el("div", { class: "claim-fields" },
-    el("label", { class: "editor-field" }, el("span", { class: "editor-label", text: "Label" }), labelInput),
+    agent ? el("label", { class: "editor-field" }, el("span", { class: "editor-label", text: "Label" }), labelInput) : null,
     el("label", { class: "editor-field" }, el("span", { class: "editor-label", text: "Task" }), taskSelect),
     el("label", { class: "editor-field" }, el("span", { class: "editor-label", text: "Jurisdiction" }), jurisdictionInput),
     el("label", { class: "editor-field" }, el("span", { class: "editor-label", text: "Kind" }), kindInput),
@@ -2978,7 +3008,7 @@ function claimNextPanel({ standalone = false } = {}) {
 
   return el("div", { class: "card claim-panel" },
     el("h3", { text: standalone ? "Claim next work" : "Claim next" }),
-    el("p", { class: "muted", text: "Claims one whole work (every language version and its shared Details) for your label, so no two reviewers edit the same law." }),
+    el("p", { class: "muted", text: "Claims one whole work (every language version and its shared Details), so no two reviewers edit the same law." }),
     formNode);
 }
 
@@ -5030,6 +5060,7 @@ function editTab(view, pausedState) {
         else view.resolutions[id] = resolution;
       }
       if (readings.length || highlightsChanged) refreshFlags(view);
+      if (canEdit) drawPageHints(view);
       changed(view, { immediate: Boolean(readings.length) });
     },
     onFlagClick: (id, rect) => openFlag(view, id, rect),
@@ -5083,7 +5114,8 @@ function editTab(view, pausedState) {
       t({ label: "Paragraph", title: "Paragraph (Ctrl/Cmd+Alt+2)", command: C.kind("paragraph"), on: (s) => s.kind === "paragraph" }),
       t({ label: "List item", title: "List item (Ctrl/Cmd+Alt+3)", command: C.kind("list_item"), on: (s) => s.kind === "list_item" }),
       t({ label: "⇤", name: "Outdent", title: "Outdent (Shift+Tab)", command: C.level(-1), can: (s) => Boolean(s.kind) }),
-      t({ label: "⇥", name: "Indent", title: "Indent (Tab)", command: C.level(1), can: (s) => Boolean(s.kind) })),
+      t({ label: "⇥", name: "Indent", title: "Indent (Tab)", command: C.level(1), can: (s) => Boolean(s.kind) }),
+      t({ label: "Split into lines", title: "Give each item of the list the cursor is in its own line: for a list that was read as one paragraph (“1. … 2. … 3. …”)", command: C.splitItems, can: (s) => s.can.splitItems })),
     group("Text",
       format("strong", "B", "Bold", "Ctrl/Cmd+B"),
       format("em", "I", "Italic", "Ctrl/Cmd+I"),
@@ -5125,7 +5157,28 @@ function editTab(view, pausedState) {
   view.toolbar = toolbar;
   updateToolbar(view);
   const list = flagList(view);
-  return [list, toolbar, mount, saveBar(view)];
+  view.hintBar = el("div", { class: "page-hints", "aria-live": "polite" });
+  if (canEdit) drawPageHints(view);
+  return [list, view.hintBar, toolbar, mount, saveBar(view)];
+}
+
+// What the machine got wrong about the page itself, each with the way to put it right. It goes once the text
+// no longer has it. Nothing is changed unasked: the page image says whether the law prints it so.
+function drawPageHints(view) {
+  const { lists, pictures } = view.surface.hints();
+  const key = JSON.stringify([lists, pictures]);
+  if (view.hintsShown === key) return;
+  view.hintsShown = key;
+  const press = (text, command, cls = "") => el("button", { type: "button", class: `small ${cls}`.trim(), text, on: { click: () => { view.surface.run(command); updateToolbar(view); } } });
+  const C = window.ReviewEditor.commands;
+  view.hintBar.replaceChildren(
+    ...(lists ? [el("div", { class: "notice warn" },
+      el("span", { text: `${lists === 1 ? "A list on this page was" : `${lists} lists on this page were`} read as one paragraph${lists === 1 ? "" : " each"}. If the page prints each item on its own line, split ${lists === 1 ? "it" : "them"}. ` }),
+      press("Split into lines", C.splitAllItems, "primary"))] : []),
+    ...pictures.map(({ index, words }) => el("div", { class: "notice warn" },
+      el("span", { text: `“${words.length > 90 ? `${words.slice(0, 90)}…` : words}” may be the machine's description of a picture. If the page does not print these words, remove them. ` }),
+      el("button", { type: "button", class: "small", text: "Show", on: { click: () => view.surface.focusUnit(index) } }), " ",
+      press("Remove", C.removeUnit(index)))));
 }
 
 // A slim bar above the text: flags are worked where they are highlighted, details in a pop-up.

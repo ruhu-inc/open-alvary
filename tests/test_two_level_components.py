@@ -21,7 +21,7 @@ from workbench.store import Store, connect
 def _make_reading(pages: int = 1, text: str = "Article 1. Purpose.") -> dict:
     return {
         "input_sha256": "a" * 64,
-        "primary": "test-reader",
+        "primary": {"reader": "test-reader", "version": {}},
         "checks": [],
         "summary": {"pages": pages, "missing_checks": []},
         "pages": [

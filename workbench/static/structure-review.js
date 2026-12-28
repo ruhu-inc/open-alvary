@@ -66,15 +66,37 @@ async function structureView(actId, focusIssue = false) {
   if (turn !== app.turn) return;
   const data = doc.data, back = el("a", { class: "link-button", href: `#/doc/${id}`, text: "Back to the document" });
   setCrumbs(el("a", { href: "#/", text: "Documents" }), el("a", { href: `#/doc/${id}`, text: data.act.title }), "Structure");
-  const refuse = (text) => main(el("section", { class: "card" }, el("h2", { text: "Structure" }), el("p", { role: "alert", text }), back));
+  const refuse = (text, ...more) => main(el("section", { class: "card" }, el("h2", { text: "Structure" }), el("p", { role: "alert", text }), ...more, back));
   const claim = getClaimForDoc(actId);
+  if (data.claim?.task === "status" && data.claim.account === app.me.email) {
+    return refuse("You hold this work for legal status research only. Release it on the document page, then claim it for review.");
+  }
   if (!data.structure_edit_enabled) return refuse("Structure corrections are not switched on for this document.");
+  const mine = data.claim?.account === app.me.email, own = mine && data.claim.label === "unlabelled" && !app.me.agent;
+  // Their own claim, taken in another browser: this one asks for it, and the other saves no more with it.
+  const elsewhere = () => {
+    const why = el("span", { class: "field-error", role: "alert" });
+    const here = el("button", { type: "button", class: "primary", text: "Continue here", on: { click: async () => {
+      here.disabled = true;
+      const r = await api("/api/claims/" + encodeURIComponent(data.claim.work_id), { method: "POST", body: { label: "", task: "review" } });
+      here.disabled = false;
+      if (!r.ok) { why.textContent = message(r); return; }
+      storeClaimTokens({ work_id: r.data.work_id, token: r.data.token, label: "unlabelled", expires_at: r.data.expires_at, documents: r.data.documents });
+      structureView(actId, focusIssue);
+    } } });
+    return refuse("You hold this work in another browser. Continue here to correct its structure in this one.", el("p", {}, here, " ", why));
+  };
   if (!mayCorrectStructure(actId, data)) {
-    return refuse("Claim this work for review to correct its structure. Without the claim, the saved structure can be inspected on the document page.");
+    if (own) return elsewhere();
+    // The claim is taken here, and the screen opens in its place.
+    const banner = claimBanner(actId, data.claim, () => structureView(actId), { boundaries: true, reviewOnly: true, workId: data.act.work || actId, approved: Boolean(data.approved) });
+    return refuse(data.claim && !mine ? "Another reviewer has this work in hand. Its structure can be corrected once they release it."
+      : "Claim this work to correct its structure, so that no two reviewers change it at once.", ...(banner ? [banner] : []));
   }
   app.structureIssues = null;   // what is done here changes the number the page editor shows
   let r = await api(path + "/structure");
   if (turn !== app.turn) return;
+  if (r.status === 403 && own) return elsewhere();
   if (!r.ok) return refuse(message(r));
   const current = r.data.current;
   if (current.structure_sha256 !== data.text_check.structure_sha256) return refuse("The structure has changed. Reload the page.");

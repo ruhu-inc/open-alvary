@@ -19,7 +19,6 @@ try {
     body: '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="900"><text y="80">3. This Act commences on 1 July.</text></svg>' }));
   expect((await page.request.post(origin + "/auth/dev", { data: { email: "reviewer@example.org" } })).status()).toBe(200);
   await page.goto(origin + "/#/doc/" + ACT);
-  await page.getByRole("textbox", { name: "Agent label" }).fill("structure-screen");
   await page.getByRole("button", { name: "Claim this work", exact: true }).click();
   await page.getByRole("link", { name: "Open the structure review screen" }).click();
 
@@ -296,8 +295,7 @@ try {
   expect((await page.request.post(origin + "/auth/dev", { data: { email: "approver@example.org" } })).status()).toBe(200);
   await page.goto(origin + "/#/doc/" + ACT);
   await expect(button("Claim this work")).toBeVisible();
-  const label = page.getByRole("textbox", { name: "Agent label" });   // not asked again once the tab has one
-  if (await label.count()) await label.fill("structure-second");
+  await expect(page.getByRole("textbox", { name: "Agent label" })).toHaveCount(0);   // a person is not asked for one
   await act(button("Claim this work"));
   await page.getByRole("link", { name: "Open the structure review screen" }).click();
   await expect(title).toContainText("“A.” on page 2");
