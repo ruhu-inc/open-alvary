@@ -3382,7 +3382,7 @@ async function lawChangesView(actId) {
   };
   const filter = el("input", { type: "search", "aria-label": "Filter by section, law or change", placeholder: "Filter by section, law or change" });
   const stateFilter = el("select", { "aria-label": "State" }, el("option", { value: "", text: "Every state" }), Object.keys(EVENT_STATUS).map((s) => el("option", { value: s, text: s })));
-  const table = el("div");
+  const table = el("div", { class: "changes-box" });
   const draw = () => {
     const words = filter.value.toLowerCase();
     const shown = changes.filter((e) => (!stateFilter.value || e.status === stateFilter.value)
@@ -3398,11 +3398,11 @@ async function lawChangesView(actId) {
           const [tone, word] = EVENT_STATUS[e.status] || ["medium", e.status];
           return el("tr", {},
             el("td", { text: whereOf(e) }),
-            el("td", { text: spaced(c.effect || e.event.type) }),
-            el("td", { text: c.asserting_provision || (e.event.evidence || {}).locator || "—" }),
-            el("td", { text: e.event.date_from || (e.event.conditions ? "on a condition" : "—") }),
-            el("td", { text: inTextOf(e) }),
-            el("td", {}, pill(tone, word)),
+            el("td", { "data-label": "Change", text: spaced(c.effect || e.event.type) }),
+            el("td", { "data-label": "By its section", text: c.asserting_provision || (e.event.evidence || {}).locator || "—" }),
+            el("td", { "data-label": "From", text: e.event.date_from || (e.event.conditions ? "on a condition" : "—") }),
+            el("td", { "data-label": "In this text?", text: inTextOf(e) }),
+            el("td", { "data-label": "State" }, pill(tone, word)),
             el("td", {}, ...rowActions(e)));
         }))))) : [el("p", { class: "muted", text: changes.length ? "No change matches." : "No changes are recorded for this law yet." })]));
   };
@@ -5011,7 +5011,7 @@ function flagList(view) {
   const offText = open.filter((f) => !(view.surface && view.surface.highlighted(f.id)));
   const bar = el("div", { class: "flag-bar" });
   if (!open.length) {
-    bar.append(el("span", { class: "muted", text: all.length ? "All flags on this page are resolved." : "No flags on this page — compare the text with the image." }));
+    bar.append(el("span", { class: "muted", text: openLow ? `Only punctuation-only flags are open (${openLow}).` : all.length ? "All flags on this page are resolved." : "No flags on this page — compare the text with the image." }));
   } else {
     // (DOM append writes a null as the word "null": only the parts present are added.)
     bar.append(...[

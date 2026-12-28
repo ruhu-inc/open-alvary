@@ -91,11 +91,21 @@ try{
   await expect(approval.getByRole("button",{name:"Revoke approval"})).toBeEnabled();
   await page.goto(origin+path);
   await openScreen();
+  await expect(page.locator(".sr-outcome")).not.toContainText("Checking"); // the saved structure is tried on the new words first
   // Pages that hold two languages go to preparation: why is asked for, and approval waits for the check.
   await page.getByText("Preparation and tasks (0 open)").press("Enter");
   await expect(page.getByText("No task is recorded for this document.")).toBeVisible();
+  // The form names the page in view as the reviewer turns the pages, until they choose.
+  const inView=page.getByRole("region",{name:"Original page",exact:true}).locator("select");
+  for(const n of ["1","2"]){
+    await inView.selectOption(n);
+    await expect(page.getByLabel("First page")).toHaveValue(n);
+    await expect(page.getByLabel("Last page")).toHaveValue(n);
+  }
   await page.getByLabel("First page").selectOption("1");
   await page.getByLabel("Last page").selectOption("2");
+  await inView.selectOption("1");
+  await expect(page.getByLabel("Last page")).toHaveValue("2");
   await click("Send to preparation");
   await expect(page.getByText("Write what the original pages show first.")).toBeVisible();
   await expect(page.getByLabel("What the original pages show")).toBeFocused();

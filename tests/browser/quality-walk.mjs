@@ -61,6 +61,15 @@ try{
   await page.getByRole("button",{name:"Propose this status"}).click();
   await expect(page.locator("#toast")).toContainText("Choose the status, or say in the note");
 
+  // A recorded change is read on a phone without moving the page sideways.
+  await page.getByLabel("Amending law, as cited").fill("Made-up Amendment Act, 2025");
+  await page.getByLabel(/Address of the amending law/).fill("https://made-up.test/act.pdf");
+  await page.getByLabel("Provisions changed",{exact:true}).fill("whole");
+  await page.getByRole("button",{name:"Propose 1 change"}).click();
+  await expect(page.locator("table.changes tbody tr")).toHaveCount(1);
+  await page.setViewportSize({width:375,height:900});
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+
   // The change rows stay inside their card, and Details gives a title room to be read.
   for(const width of [1440,1100,375]){
     await page.setViewportSize({width,height:900});

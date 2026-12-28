@@ -165,6 +165,7 @@ async function structureView(actId, focusIssue = false) {
     pageCount.textContent = "Page " + n + " of " + pageNumbers.length;
     if (n === page) return;
     page = n;
+    preparePage();
     lineBox.hidden = true;
     pagePick.value = String(n);
     editPage.href = `#/doc/${id}/page/${n}`;
@@ -810,6 +811,12 @@ async function structureView(actId, focusIssue = false) {
   const prepareTitle = el("summary");
   const prepareBody = el("div");
   const prepare = el("details", { class: "sr-more card" }, prepareTitle, prepareBody);
+  // It names the page in view, until the reviewer chooses pages or starts to write: then it is theirs.
+  function preparePage() {
+    const picks = [...prepareBody.querySelectorAll("select[aria-label]")];
+    if (!picks.length || prepareBody.dataset.theirs || prepareBody.querySelector("#sr-prepare-why").value.trim()) return;
+    for (const pick of picks) pick.value = String(page || pageNumbers[0]);
+  }
   const taskPages = (t) => (t.pages[0] === t.pages[1] ? "page " + t.pages[0] : "pages " + t.pages[0] + " to " + t.pages[1]);
   function drawTasks() {
     const all = r.data.followups, open = all.filter((t) => t.open);
@@ -819,6 +826,8 @@ async function structureView(actId, focusIssue = false) {
     const first = el("select", { "aria-label": "First page" }, pageNumbers.map((n) => option(n, "Page " + n)));
     const last = el("select", { "aria-label": "Last page" }, pageNumbers.map((n) => option(n, "Page " + n)));
     first.value = last.value = String(page || pageNumbers[0]);
+    delete prepareBody.dataset.theirs;
+    for (const pick of [first, last]) pick.addEventListener("change", () => { prepareBody.dataset.theirs = "1"; });
     first.addEventListener("change", () => { if (Number(last.value) < Number(first.value)) last.value = first.value; });
     last.addEventListener("change", () => { if (Number(last.value) < Number(first.value)) first.value = last.value; });
     const why = el("textarea", { id: "sr-prepare-why", rows: 2, maxlength: 1000, "aria-describedby": "sr-prepare-hint sr-prepare-error" });
