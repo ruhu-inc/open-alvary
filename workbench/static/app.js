@@ -1359,6 +1359,7 @@ function approvalChecklist(actId, data, current, head) {
       text.errors.length ? toText("See them") : toLookAt ? toText(`${toLookAt} to look at`) : lookedAt ? `${plural(lookedAt, "warning", "warnings")} looked at` : null) : null,
     detailsStep(),
     statusStep(),
+    data.publication_problem && !current ? step(false, "No official link: it can be approved, but publishing will skip it", el("a", { href: `#/doc/${encodeURIComponent(actId)}/details`, text: "Details" }), "warn") : null,
     current ? step(true, "Approved", null)
       : head && head.decision === "approved" ? step(false, "Approval out of date: the text or details changed after it was approved. What is public stays as approved until you approve again", toApproval, "warn")
       : step(false, ready.ready ? "Ready for approval" : "Approval", ready.ready ? toApproval : el("span", { text: "after the steps above" }), ready.ready ? "ready" : ""),
@@ -1837,7 +1838,7 @@ function approvalPanel(actId, data, current) {
   if (approvalSaid?.address === address) panel.append(el("p", { class: "notice", role: "status", text: approvalSaid.text }));
   approvalSaid = null;
   if (current && ready.ready) panel.append(el("p", {}, pill("ok", "Approved"), ` as it stands, ${stamp(data.approvals[0].created_at)}.`));
-  else panel.append(ready.ready && !data.structure_tasks ? el("p", {}, pill("ok", "Ready for approval")) : el("div", {}, el("p", { text: "Before approval:" }), blockers));
+  else panel.append(ready.ready && !data.structure_tasks ? el("p", {}, data.publication_problem ? pill("medium", "Ready for approval, not for publishing") : pill("ok", "Ready for approval")) : el("div", {}, el("p", { text: "Before approval:" }), blockers));
   if (data.publication_problem) {
     panel.append(el("p", {
       class: "notice warn",

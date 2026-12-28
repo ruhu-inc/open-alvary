@@ -128,6 +128,8 @@ def facts(
         action, role = "Finish the review", "Reviewer"
     if state == "public_edited" and not ready:
         action, role = "Finish the correction", "Reviewer"
+    if ready and problem and role == "Approver":  # it can be approved, and the run would then skip it
+        action, role = f"{problem} Until then it can be approved but not published", "Reviewer"
     return out | {"next": {"words": action, "role": role} if action else None}
 
 

@@ -43,6 +43,9 @@ def test_a_failed_replacement_names_what_is_still_public_and_who_acts():
     assert now["last_run"]["words"] == "the record does not build" and now["next"]["role"] == "Reviewer"
     assert facts("blocked", undecided=True)["next"]["role"] == "Owner"
     assert facts("blocked", problem="Add the link.")["next"]["words"] == "Add the link."
+    # Ready for approval, and the run would skip it: the reviewer's next step is said, not only the approval.
+    ready = facts("not_reviewed", decision=None, approved=False, problem="Add the link.")["next"]
+    assert ready["words"].startswith("Add the link. Until then") and ready["role"] == "Reviewer"
 
 
 @pytest.mark.parametrize(
