@@ -13,7 +13,7 @@ from api.catalogue import SourceUnavailable
 
 # What is unresolved when a day has no reviewed wording, in words a reader is told.
 QUESTIONS = {
-    "future_day": "The day asked for has not come yet. Reviewed wording is given only up to today.",
+    "future_day": "The day asked for has not come yet. Days are counted in UTC. Reviewed wording is given only up to today.",
     "no_review": "No reviewed wording covers this day. It may be before the first day reviewed, after the last, or between two.",
     "overlap": "More than one reviewed wording claims this day, and it is not settled which one applies.",
     "several_provisions": "Several provisions have their own reviewed wording for this day. Ask for one of them.",

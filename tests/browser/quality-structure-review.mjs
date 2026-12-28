@@ -317,6 +317,12 @@ try {
   // The page's words change after the correction was saved. Every screen says that the correction is to be
   // checked again, none that all is well; one button leads there, and its reason comes back with it.
   await page.goto(origin + "/#/doc/" + ACT + "/page/1");
+  // Its original did not load, so nothing can have been compared with it: only "needs attention" is offered.
+  await expect(page.locator("#original-unseen")).toContainText("did not load");
+  await expect(button("Save as checked")).toBeDisabled();
+  await page.route("**/pages/1/image", (route) => route.fulfill({ contentType: "image/svg+xml",
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="900"><text y="80">1. An original page.</text></svg>' }));
+  await page.reload();
   const surface = page.locator(".ProseMirror").first();
   await surface.locator(".body").last().click();
   await page.keyboard.press("End");

@@ -332,6 +332,9 @@ def test_accepting_an_auditor_is_refused_once_the_page_has_moved_on(env):
     with pytest.raises(Conflict, match="has been changed since this audit was drawn"):
         store.resolve_audit(drawn, decision="accepted_auditor", decided_by="owner@example.org")
     assert store.latest_pages(DOC_LAW2)[1]["revision"] == 2  # the later edit stands
+    for reader in ("claude@example.org", "Codex@example.org"):  # neither settles its own reading (KF-H1-07)
+        with pytest.raises(Conflict, match="another person decides"):
+            store.resolve_audit(drawn, decision="kept_reviewer", decided_by=reader)
     assert store.resolve_audit(drawn, decision="kept_reviewer", decided_by="owner@example.org")
 
 

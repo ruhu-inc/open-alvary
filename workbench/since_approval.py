@@ -9,7 +9,9 @@ of passing a later reading off as the approved one."""
 import difflib
 from collections import Counter
 
+from schema.record import ABSENT
 from workbench import content, structure_edits, structure_words
+from workbench.record_view import withheld_in
 
 SHOWN = 100  # differences listed of each kind; the counts are always whole
 LONG = 600  # characters shown of one side of a difference
@@ -175,6 +177,19 @@ def said(value) -> str:
     return str(value)
 
 
+def reason_said(why) -> str:
+    reason, note = (why.get("reason"), why.get("note")) if isinstance(why, dict) else (why, None)
+    return ": ".join(part for part in (ABSENT.get(reason, reason), note) if part)
+
+
+def withholding_changed(then: dict, now: dict) -> str | None:
+    """What a change of withholding does to the public record, said before it is approved."""
+    before, after = (withheld_in(s["view"]["values"], s["view"].get("absent") or {}) for s in (then, now))
+    if before == after:
+        return None
+    return "withheld" if after else "lifted"
+
+
 def details_changed(then: dict, now: dict) -> list[dict]:
     """The Details fields that differ, by the names the form gives them."""
     labels = {spec.key: spec.label for view in (then["view"], now["view"]) for spec in view["specs"]}
@@ -187,6 +202,13 @@ def details_changed(then: dict, now: dict) -> list[dict]:
                 found.append({"field": label(key), "before": cut(a), "after": cut(b)})
 
     compare(then["view"]["values"], now["view"]["values"], lambda key: labels.get(key, key))
+    # Why a detail is not given is signed with the rest, and "Withheld" changes what readers get of the
+    # whole record: a changed reason is a change, though the field is empty before and after (C18).
+    compare(
+        {key: reason_said(why) for key, why in (then["view"].get("absent") or {}).items()},
+        {key: reason_said(why) for key, why in (now["view"].get("absent") or {}).items()},
+        lambda key: f"{labels.get(key, key)} (why it is not given)",
+    )
     compare(
         then["component"]["values"], now["component"]["values"],
         lambda key: key.removeprefix("component_").replace("_", " ").capitalize() + " (this file)",
@@ -227,6 +249,7 @@ def comparison(review, document: dict, now: dict, siblings: list[dict]) -> dict 
         "details": {
             "total": len(fields),
             "changes": fields[:SHOWN],
+            "withholding": withholding_changed(then, now),
             # The Details are the whole work's: a change to them asks for every file's approval again.
             "siblings": [
                 {

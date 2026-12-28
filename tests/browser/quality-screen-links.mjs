@@ -52,6 +52,8 @@ try {
   await expect(across).toHaveText("Structure: 2 issues →");
   await button("← Previous").click();
   await expect(page).toHaveURL(/\/page\/1$/);
+  // The address changes before the page does: until then the link on screen is still page 2's.
+  await expect(across).toHaveAttribute("href", /\/structure\?page=1$/);
   await expect(across).toHaveText("Structure: 2 issues →");
   expect(asked).toBe(1);
 

@@ -133,6 +133,13 @@ async function seriesListView() {
 
 // The form a series is proposed or changed with. `from` is the revision it starts from, if any.
 // `start`: what a new one begins with (a name and a place). `onCancel`: where it is not a page of its own.
+// Each control of a row under its own visible label: a placeholder goes once something is typed.
+const seriesCells = (fields) => Object.values(fields).map((control) => {
+  const text = control.getAttribute("aria-label");
+  control.removeAttribute("aria-label");
+  return el("label", { class: `series-cell ${control.classList.contains("grow") ? "grow" : ""}` }, el("span", { class: "muted small", text }), control);
+});
+
 function seriesForm(lists, from, onSend, { start = {}, onCancel = null } = {}) {
   const { places, kinds, relations: relationKinds, series: known } = lists;
   const place = el("select", { required: true, disabled: Boolean(from) }, el("option", { value: "", text: "Choose…" }), places.map((p) => el("option", { value: p.code, text: p.name })));
@@ -143,7 +150,7 @@ function seriesForm(lists, from, onSend, { start = {}, onCancel = null } = {}) {
   const publisher = textInput(from ? from.publisher : "", { maxlength: "300" });
   const lifecycle = el("select", {}, el("option", { value: "active", text: "Still published" }), el("option", { value: "ended", text: "Ended" }));
   lifecycle.value = from ? from.lifecycle : "active";
-  const evidence = el("input", { type: "url", value: from ? from.evidence_url || "" : "", placeholder: "https://… where the series and its name were checked" });
+  const evidence = el("input", { type: "url", value: from ? from.evidence_url || "" : "", placeholder: "https://…" });
   const numbering = el("textarea", { rows: 2, maxlength: "2000" });
   numbering.value = from ? from.numbering_note : "";
   const reason = el("textarea", { rows: 2, maxlength: "2000" });
@@ -154,14 +161,14 @@ function seriesForm(lists, from, onSend, { start = {}, onCancel = null } = {}) {
   const addName = (n = {}) => {
     const row = el("div", { class: "series-row" });
     row.fields = {
-      name: textInput(n.name, { class: "grow", placeholder: "The name as printed", maxlength: "300", "aria-label": "Name" }),
-      language: textInput(n.language, { placeholder: "language", maxlength: "16", size: "8", "aria-label": "Language of the name (the main one if left empty)" }),
+      name: textInput(n.name, { class: "grow", placeholder: "As printed", maxlength: "300", "aria-label": "Name" }),
+      language: textInput(n.language, { placeholder: "en", maxlength: "16", size: "8", "aria-label": "Language" }),
       role: el("select", { "aria-label": "Current or former" }, el("option", { value: "current", text: "Current" }), el("option", { value: "former", text: "Former" })),
-      used_from: textInput(n.used_from, { placeholder: "from (year)", size: "8", "aria-label": "Used from" }),
-      used_to: textInput(n.used_to, { placeholder: "to (year)", size: "8", "aria-label": "Used to" }),
+      used_from: textInput(n.used_from, { placeholder: "2004", size: "8", "aria-label": "Used from" }),
+      used_to: textInput(n.used_to, { placeholder: "2019", size: "8", "aria-label": "Used to" }),
     };
     row.fields.role.value = n.role || "current";
-    row.append(...Object.values(row.fields), el("button", { type: "button", class: "small", text: "Remove", on: { click: () => row.remove() } }));
+    row.append(...seriesCells(row.fields), el("button", { type: "button", class: "small", text: "Remove", on: { click: () => row.remove() } }));
     nameRows.append(row);
   };
   (from && from.names.length ? from.names : [{ name: start.name }]).forEach(addName);
@@ -172,23 +179,37 @@ function seriesForm(lists, from, onSend, { start = {}, onCancel = null } = {}) {
     row.fields = {
       kind: el("select", { "aria-label": "Relation" }, relationKinds.map((k) => el("option", { value: k, text: SERIES_RELATION_LABELS[k] || k }))),
       other_series: el("select", { "aria-label": "The other series" }, el("option", { value: "", text: "Choose a series…" }), known.filter((s) => !from || s.series_id !== from.series_id).map((s) => el("option", { value: s.series_id, text: `${s.name} (${s.series_id})` }))),
-      effective: textInput(r.effective, { placeholder: "when (2019 or 2019-04-30)", size: "16", "aria-label": "When" }),
-      evidence_url: el("input", { type: "url", class: "grow", value: r.evidence_url || "", placeholder: "https://… evidence", "aria-label": "Evidence" }),
+      effective: textInput(r.effective, { placeholder: "2019 or 2019-04-30", size: "16", "aria-label": "When" }),
+      evidence_url: el("input", { type: "url", class: "grow", value: r.evidence_url || "", placeholder: "https://…", "aria-label": "Evidence" }),
     };
     row.fields.kind.value = r.kind || relationKinds[0];
     row.fields.other_series.value = r.other_series || "";
-    row.append(...Object.values(row.fields), el("button", { type: "button", class: "small", text: "Remove", on: { click: () => row.remove() } }));
+    row.append(...seriesCells(row.fields), el("button", { type: "button", class: "small", text: "Remove", on: { click: () => row.remove() } }));
     relationRows.append(row);
   };
   (from ? from.relations : []).forEach(addRelation);
 
   const read = (rows) => [...rows.children].map((row) => Object.fromEntries(Object.entries(row.fields).map(([key, control]) => [key, control.value.trim()])));
   const send = el("button", { class: "primary", type: "submit", text: from ? "Propose this change" : "Propose the series" });
-  return el("form", { class: "series-form", on: { submit: async (event) => {
+  const said = el("div", { role: "alert" });
+  const formFields = el("form", { class: "series-form", on: { submit: async (event) => {
     event.preventDefault();
+    // What is missing is said at its own field, and the first one takes the focus.
+    const firstName = nameRows.querySelector("input");
+    const missing = [!read(nameRows).some((n) => n.name) && [firstName || nameRows, "Give the series at least one name."],
+      !evidence.value.trim() && [evidence, "Give the address where the series and its name were checked."]].filter(Boolean);
+    said.replaceChildren();
+    formFields.querySelectorAll(".field-error").forEach((e) => e.remove());
+    formFields.querySelectorAll("[aria-invalid]").forEach((e) => { e.removeAttribute("aria-invalid"); e.removeAttribute("aria-describedby"); });
+    missing.forEach(([field, text], i) => {
+      const id = `series-error-${i}`;
+      field.setAttribute("aria-invalid", "true"); field.setAttribute("aria-describedby", id);
+      field.after(el("span", { class: "field-error", id, text }));
+    });
+    if (missing.length) return missing[0][0].focus();
     send.disabled = true;
     const printed = languages.value.split(",").map((code) => code.trim().toLowerCase()).filter(Boolean);
-    await onSend({
+    const refused = await onSend({
       jurisdiction: place.value, kind: kind.value, lifecycle: lifecycle.value,
       languages: printed,
       publisher: publisher.value, evidence_url: evidence.value.trim(), numbering_note: numbering.value, reason: reason.value,
@@ -196,6 +217,7 @@ function seriesForm(lists, from, onSend, { start = {}, onCancel = null } = {}) {
       names: read(nameRows).filter((n) => n.name).map((n) => ({ ...n, language: n.language || printed[0] || "" })), relations: read(relationRows).filter((r) => r.other_series),
     });
     send.disabled = false;
+    if (typeof refused === "string") { said.replaceChildren(el("p", { class: "notice warn", text: refused })); said.scrollIntoView({ block: "nearest" }); }
   } } },
   el("div", { class: "editor-grid" },
     seriesField("Place", place, from ? "A series keeps the place it was made for." : null),
@@ -212,8 +234,10 @@ function seriesForm(lists, from, onSend, { start = {}, onCancel = null } = {}) {
     el("button", { type: "button", class: "small", text: "Add a relation", on: { click: () => addRelation() } })),
   seriesField("Is this a duplicate of another series?", duplicate, "A duplicate is kept so its ID still resolves, and is never listed."),
   from ? seriesField("Why the change (optional)", reason) : null,
+  said,
   el("p", { class: "editor-actions" }, send, onCancel ? el("button", { type: "button", text: "Cancel", on: { click: onCancel } })
     : el("a", { href: from ? `#/series/${encodeURIComponent(from.series_id)}` : "#/series", text: "Cancel" })));
+  return formFields;
 }
 
 async function seriesNewView() {
@@ -226,7 +250,7 @@ async function seriesNewView() {
     el("p", { class: "muted", text: "Search the register first: a series that is already there under another name should not be made twice." }),
     seriesForm(lists.data, null, async (body) => {
       const saved = await api("/api/series", { method: "POST", body });
-      if (!saved.ok) return toast(message(saved));
+      if (!saved.ok) return message(saved);
       toast("Series proposed: an approver checks it");
       location.hash = `#/series/${encodeURIComponent(saved.data.series_id)}`;
     })));
@@ -303,7 +327,7 @@ async function seriesOneView(seriesId) {
     may.propose && !pending ? el("details", { class: "card" }, el("summary", { text: "Propose a change to this series" }),
       seriesForm(lists.data, { ...(inForce || head), series_id: seriesId }, async (body) => {
         const saved = await api(`/api/series/${id}`, { method: "POST", body: { ...body, expected_revision: head.revision } });
-        if (!saved.ok) return toast(message(saved));
+        if (!saved.ok) return message(saved);
         toast("Change proposed: an approver checks it");
         again();
       })) : null,
@@ -330,21 +354,18 @@ async function seriesView(parts) {
 function proposeSeriesDialog(lists, start) {
   return new Promise((resolve) => {
     let made = null;
-    const problem = el("p", { class: "warn", role: "alert", hidden: true });
     const dialog = el("dialog", { class: "series-dialog", "aria-labelledby": "series-dialog-title" },
       el("h2", { id: "series-dialog-title", text: "Propose a new series" }),
       el("p", { class: "muted", text: "An approver checks it. You can record the publication now: it waits for its series." }),
       seriesForm(lists, null, async (body) => {
         const saved = await api("/api/series", { method: "POST", body });
-        problem.hidden = saved.ok;
-        if (!saved.ok) { problem.textContent = message(saved); return problem.scrollIntoView({ block: "nearest" }); }
+        if (!saved.ok) return message(saved);
         const names = body.names.map((n) => n.name);
         made = { series_id: saved.data.series_id, name: names[0], names, jurisdiction: body.jurisdiction, kind: body.kind,
           lifecycle: body.lifecycle, duplicate_of: body.duplicate_of, state: "proposed" };
         toast("Series proposed: an approver checks it");
         dialog.close();
-      }, { start, onCancel: () => dialog.close() }),
-      problem);
+      }, { start, onCancel: () => dialog.close() }));
     dialog.addEventListener("close", () => { dialog.remove(); resolve(made); });
     window.addEventListener("hashchange", () => dialog.close(), { once: true });
     document.body.append(dialog);
@@ -477,7 +498,7 @@ function appearanceForm(data, lists, from, pages, onSend) {
 // run decides; this says what to expect.
 function historicHint(recording) {
   const r = recording || {};
-  const day = (value) => new Date(value).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" });
+  const day = (value) => new Date(value).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
   if (!r.start_at) return el("p", { class: "hint", text: "Series recording has not begun. Publications checked before it begins are taken as they stand, and nobody is told of them as news." });
   if (r.historic_honoured) return el("p", { class: "hint", text: `This record was public before series recording began on ${day(r.start_at)}. A historic mark is honoured if the printed date is before that day, or an approver checks an undated one.` });
   return el("p", { class: "hint warn", text: `This record was not public when series recording began on ${day(r.start_at)}. A historic mark is ignored: followers of the series are told of this publication.` });

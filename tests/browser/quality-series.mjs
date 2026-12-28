@@ -50,7 +50,13 @@ try{
   await dialog.getByLabel("Name",{exact:true}).fill("Made-up Provincial Bulletin");
   await dialog.getByLabel(/^Languages it is printed in/).fill("english!");
   await dialog.getByRole("button",{name:"Propose the series"}).click();
-  await expect(dialog.getByRole("alert")).toBeVisible();
+  // What is missing is said at its own field, which takes the focus.
+  const evidence=dialog.getByLabel(/^Evidence: where the series/);
+  await expect(dialog.locator(".field-error")).toHaveText("Give the address where the series and its name were checked.");
+  await expect(evidence).toBeFocused();
+  await evidence.fill("https://example.org/gazettes");
+  await dialog.getByRole("button",{name:"Propose the series"}).click();
+  await expect(dialog.getByRole("alert")).toContainText(/language/i);
   await dialog.getByLabel(/^Languages it is printed in/).fill("en");
   await shot("propose");
   await narrow(); await shot("propose-phone"); await wide();

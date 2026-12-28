@@ -272,3 +272,25 @@ def test_an_approval_tool_s_account_is_approver_only_and_never_an_agent(world):
     store, _ = world
     with pytest.raises(ValueError, match="only the reviewer role"):
         store.add_operator("approve-agent@example.org", "Approve agent", {"approver"}, agent=True)
+
+
+def test_not_yet_checked_is_proposed_only_with_what_was_searched(world):
+    """W17: "not yet checked" with nothing said gives the other account nothing to check."""
+    agent = signed_in(world, "agent@example.org")
+    empty = save(agent, "proposed", 0, legal_status="unknown")
+    assert empty.status_code == 422 and "what was searched" in empty.json()["message"]
+    said = save(
+        agent, "proposed", 0, legal_status="unknown", note="Searched the official site: nothing found."
+    )
+    assert said.status_code == 200
+
+
+def test_events_that_supersede_one_another_in_a_circle_are_refused():
+    """KF-GP-06: a circle would leave no current statement, so none can be recorded."""
+    from types import SimpleNamespace
+
+    from operations.events import Refused, superseding_order
+
+    circle = [SimpleNamespace(id="a", supersedes="b"), SimpleNamespace(id="b", supersedes="a")]
+    with pytest.raises(Refused, match="circle"):
+        superseding_order(circle)

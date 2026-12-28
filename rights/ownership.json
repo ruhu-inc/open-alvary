@@ -1859,6 +1859,7 @@
    "logins": {},
    "importers": [
     "workbench.admin",
+    "workbench.dated",
     "workbench.app",
     "workbench.review",
     "workbench.since_approval"

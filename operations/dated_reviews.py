@@ -129,6 +129,14 @@ class DatedReviewIn(Record):
             raise ValueError("reviewed_through is on or after the start")
         if self.supersedes == self.id:
             raise ValueError("a review does not supersede itself")
+        absent = self.absent_change and self.absent_change.amendment
+        for pin in filter(None, (self.selected, self.fallback, self.previous, absent, *self.requires)):
+            if pin.published > self.starts_on:
+                # Its first days would find no text at all, and no reason (KF-DT-03).
+                raise ValueError(
+                    f"it starts on {self.starts_on.isoformat()}, before a text it rests on was published "
+                    f"({pin.published.isoformat()}): start it on that day or later"
+                )
         if (self.previous is None) != (self.mapping_revision is None):
             raise ValueError("an earlier provision is named with the mapping revision that reviewed it")
         return self

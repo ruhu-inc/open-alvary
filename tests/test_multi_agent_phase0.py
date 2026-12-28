@@ -145,7 +145,9 @@ def _approve_doc(browser: TestClient, act_id: str):
     shown = {
         "content_sha256": detail["content_sha256"],
         "details_sha256": detail["details_sha256"],
+        "source_sha256": detail["source_sha256"],
         "text_sha256": detail["text_check"]["text_sha256"],
+        "structure_sha256": detail["text_check"]["structure_sha256"],
     }
     return signed(
         browser,

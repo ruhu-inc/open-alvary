@@ -246,7 +246,9 @@ def _approve_doc(owner: TestClient, act_id: str):
             "shown": {
                 "content_sha256": doc["content_sha256"],
                 "details_sha256": doc["details_sha256"],
+                "source_sha256": doc["source_sha256"],
                 "text_sha256": canonical["text_sha256"],
+                "structure_sha256": canonical["structure_sha256"],
             },
         },
     )

@@ -133,14 +133,58 @@ def test_a_spot_closes_as_fixed_only_when_the_approved_correction_is_public(benc
     assert refused.status_code == 409 and "Approval 2 is not public yet" in refused.json()["message"]
     left(2)
     monkeypatch.setenv("ALVARY_PUBLIC_SITE_URL", "https://public.example")
-    monkeypatch.setattr("workbench.reader_reports.outcome.served", lambda *_: {"state": "gone", "words": "x"})
+    monkeypatch.setattr(
+        "workbench.reader_reports.outcome.served", lambda *_, **__: {"state": "gone", "words": "x"}
+    )
     assert reviewer.post("/api/reader-reports/close", json=fixed).status_code == 409
-    monkeypatch.setattr("workbench.reader_reports.outcome.served", lambda *_: {"state": "served"})
+    monkeypatch.setattr("workbench.reader_reports.outcome.served", lambda *_, **__: {"state": "served"})
     spot = reviewer.get(f"/api/reader-reports/{WORK}").json()["spots"][0]
     assert spot["destination"]["href"] == f"https://public.example/sources/{WORK}"
     assert reviewer.post("/api/reader-reports/close", json=fixed).json() == {"closed": 1}
     [event] = [e for e in store.events() if e["action"] == "reader_reports_closed"]
     assert event["act_id"] == document and event["detail"]["approval"] == 2
+
+
+def test_a_spot_is_fixed_only_as_the_public_site_answers_in_its_language_at_a_part_that_is_there(
+    bench, monkeypatch
+):
+    """C19: an earlier run's word, a text in another language and a link to a part that is gone are no proof."""
+    _, app, reports = bench
+    store, document = app.state.store, DOCS[0]["id"]
+    spot = {"scope": "part", "reason": "words_wrong", "text_id": "t-1"}
+    reports.record(WORK, {**spot, "language": "en", "anchor": "article-2-para-1"}, "aa" * 16)
+    reports.record(WORK, {**spot, "language": "fr", "anchor": "article-3"}, "bb" * 16)
+    head = {"revision": 2, "decision": "approved", "text_sha256": "a" * 64}
+    monkeypatch.setattr(store, "approvals", lambda _: [head])
+    monkeypatch.setattr("workbench.review.Review.approved", lambda *_: True)
+    proof = {"record": {"revision": 2}, "versions": {"ver_1": {"revision": 2}}}
+    row = {"details": "public", "text": "public", "reason": "", "publication_evidence": proof}
+    monkeypatch.setattr(store, "publication_statuses", lambda: {document: row})
+    reviewer = browser(app, "reviewer@example.org")
+
+    def spots():
+        found = reviewer.get(f"/api/reader-reports/{WORK}").json()["spots"]
+        return {one["language"]: one for one in found}
+
+    monkeypatch.delenv("ALVARY_PUBLIC_SITE_URL", raising=False)
+    unasked = spots()["en"]
+    assert unasked["destination"]["verified"] is False  # this workbench cannot ask the site
+    refused = reviewer.post("/api/reader-reports/close", json={"ids": unasked["ids"], "state": "fixed"})
+    assert refused.status_code == 409
+
+    monkeypatch.setenv("ALVARY_PUBLIC_SITE_URL", "https://public.example")
+    parts = [{"id": "n1", "kind": "article", "locator": "art_2"}]
+    answer = {"text": {"id": "ver_1", "content_hash": "a" * 64}, "nodes": parts}
+    monkeypatch.setattr("workbench.outcome._get", lambda url: (200, answer))
+    now = spots()
+    assert now["en"]["destination"]["verified"] is True
+    assert now["en"]["destination"]["href"] == f"https://public.example/sources/{WORK}#article-2"
+    assert "no longer in it" in now["en"]["destination"]["words"]
+    assert now["fr"]["destination"]["verified"] is False and "FR text" in now["fr"]["destination"]["words"]
+    refused = reviewer.post("/api/reader-reports/close", json={"ids": now["fr"]["ids"], "state": "fixed"})
+    assert refused.status_code == 409
+    parts[0]["locator"] = "art_9"  # the whole article went: the link opens the text, not a missing place
+    assert spots()["en"]["destination"]["href"] == f"https://public.example/sources/{WORK}"
 
 
 def test_words_no_longer_in_the_reviewed_text_are_said_to_be_fixed_already(bench):

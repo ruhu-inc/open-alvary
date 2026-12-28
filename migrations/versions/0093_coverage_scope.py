@@ -41,7 +41,8 @@ def upgrade():
 def downgrade():
     conn, table = _table()
     if table:
-        if conn.scalar(text(f"SELECT EXISTS(SELECT 1 FROM {table})")):
+        said = "state <> 'complete' OR language IS NOT NULL OR since IS NOT NULL OR exclusions <> '[]'::jsonb"
+        if conn.scalar(text(f"SELECT EXISTS(SELECT 1 FROM {table} WHERE {said})")):
             raise RuntimeError("Coverage statements exist; a downgrade would drop what they leave out")
         op.execute(
             f"ALTER TABLE {table} DROP CONSTRAINT coverage_gaps, DROP CONSTRAINT coverage_period,"

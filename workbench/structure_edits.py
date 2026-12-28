@@ -6,6 +6,7 @@ import os
 import secrets
 from copy import copy, deepcopy
 from datetime import UTC, datetime
+from difflib import SequenceMatcher
 from hashlib import sha256
 
 from fastapi import HTTPException, Request
@@ -267,14 +268,18 @@ def _boundary_evidence(base, at):
     """Exact source unit plus surrounding UTF-8 bytes, without inferring scan coordinates."""
     raw = base.serialized.text.encode()
     leaf = next(leaf for leaf in base.serialized.leaves if leaf.start <= at < leaf.end)
-    return {
+    place = {
         "page": leaf.page,
         "unit": leaf.unit,
         "byte": at,
         "before": raw[:at].decode()[-120:],
         "unit_line": raw[leaf.start : at].count(b"\n") + 1,
         "after": raw[at : leaf.end].decode()[:120],
+        # The whole line it opens, and how often its page prints it: "Section 1" is not "Section 10", and a
+        # line printed twice is told apart by its neighbours (KF-H1-01, -02).
+        "line": raw[at : leaf.end].decode().split("\n", 1)[0],
     }
+    return place | {"copies": len(_lines_like(base, place))}
 
 
 def _placed(op):
@@ -286,33 +291,75 @@ def places(base, operations):
     return [_boundary_evidence(base, _offset(base, op)) if _placed(op) else None for op in operations]
 
 
-def _found_again(base, place):
-    """Where the words of a saved place now stand, on its own page. None where they are gone, or stand in
-    more places than their unit and the words before them can tell apart: a place is never guessed."""
+CORRECTED_LINE = (
+    0.75  # how much of a line, after its number, must be the same for it to be that line corrected
+)
+
+
+def _lines_like(base, place):
+    """Every place on the page where the saved line is printed whole: (unit, byte)."""
     raw = base.serialized.text.encode()
-    line = place["after"].split("\n", 1)[0].encode()
+    line = place["line"].encode()
     opens = not place["before"] or place["before"].endswith("\n")  # it was the start of a line
-    leaves = [leaf for leaf in base.serialized.leaves if leaf.page == place["page"]]
     found = []
-    for leaf in leaves:
-        at = raw.find(line, leaf.start, leaf.end)
-        while line and at >= 0:
-            if not opens or at in (0, leaf.start) or raw[at - 1 : at] == b"\n":
+    for leaf in base.serialized.leaves:
+        at = raw.find(line, leaf.start, leaf.end) if leaf.page == place["page"] and line else -1
+        while at >= 0:
+            begins = not opens or at == leaf.start or raw[at - 1 : at] == b"\n"
+            if begins and (at + len(line) == leaf.end or raw[at + len(line) :][:1] == b"\n"):
                 found.append((leaf.unit, at))
             at = raw.find(line, at + 1, leaf.end)
-    if len(found) > 1:
-        found = [f for f in found if f[0] == place["unit"]] or found
-    if len(found) > 1:
-        before = place["before"][-40:].encode()
-        found = [f for f in found if raw[: f[1]].endswith(before)]
-    if not found and opens and line.split():
-        # The line itself was corrected: the same line of the same unit, still opening with its number.
-        for leaf in (leaf for leaf in leaves if leaf.unit == place["unit"]):
-            lines = raw[leaf.start : leaf.end].split(b"\n")
-            n = place["unit_line"] - 1
-            if n < len(lines) and lines[n].split()[:1] == line.split()[:1]:
-                found.append((leaf.unit, leaf.start + sum(len(part) + 1 for part in lines[:n])))
-    return found[0][1] if len(found) == 1 else None
+    return found
+
+
+def _neighbours(before, after):
+    """The nearest printed line before a place, and the nearest after its own line."""
+    earlier = [part for part in before.split("\n") if part.strip()]
+    later = [part for part in after.split("\n")[1:] if part.strip()]
+    return earlier[-1:] or None, later[:1] or None
+
+
+def _beside_the_same(raw, at, place):
+    """Whether a line stands beside a line it stood beside when the place was saved."""
+    then = _neighbours(place["before"], place["after"])
+    now = _neighbours(
+        raw[max(0, at - 480) : at].decode(errors="ignore"), raw[at : at + 480].decode(errors="ignore")
+    )
+    # What was kept of each side is cut at 120 characters, so a long line is compared by what was kept.
+    before = then[0] and now[0] and now[0][0].endswith(then[0][0])
+    after = then[1] and now[1] and now[1][0].startswith(then[1][0])
+    return bool(before or after)
+
+
+def _found_again(base, place):
+    """Where the words of a saved place now stand, on its own page. None where they are gone, or stand where
+    nothing says they are the same ones: a place is never guessed (C03, KF-H1-01, KF-H1-02)."""
+    raw = base.serialized.text.encode()
+    if "line" not in place:  # saved before the whole line was kept
+        place = place | {"line": place["after"].split("\n", 1)[0]}
+    found = _lines_like(base, place)
+    if len(found) == 1 and place.get("copies") == 1:
+        return found[0][1]
+    if found:  # printed more than once, then or now: only its neighbours tell which is which
+        beside = [at for _unit, at in found if _beside_the_same(raw, at, place)]
+        return beside[0] if len(beside) == 1 else None
+    if place["before"] and not place["before"].endswith("\n"):
+        return None
+    # The line itself was corrected: a line of the same unit that opens with its number and says nearly the
+    # same. The number alone is no evidence: another provision may have taken it.
+    said = place["line"].split(None, 1)
+    near = []
+    for leaf in base.serialized.leaves:
+        if (leaf.page, leaf.unit) != (place["page"], place["unit"]) or len(said) < 2:
+            continue
+        at = leaf.start
+        for line in raw[leaf.start : leaf.end].split(b"\n"):
+            words = line.decode().split(None, 1)
+            if len(words) == 2 and words[0] == said[0]:
+                if SequenceMatcher(None, words[1], said[1], autojunk=False).ratio() >= CORRECTED_LINE:
+                    near.append(at)
+            at += len(line) + 1
+    return near[0] if len(near) == 1 else None
 
 
 def carried(base, row):
@@ -320,8 +367,10 @@ def carried(base, row):
     many had to be left out because those words are gone. It is offered to the reviewer, never applied."""
     operations = row.get("operations") or []
     known = (row.get("evidence") or {}).get("places")
-    if not known or len(known) != len(operations):  # saved before the words were kept
-        return operations, 0
+    if not known or len(known) != len(
+        operations
+    ):  # saved before the words were kept: nothing to find them by
+        return [], len(operations)
     text, now, lost = base.serialized.text, [], 0
     for op, place in zip(operations, known, strict=True):
         if place is None:

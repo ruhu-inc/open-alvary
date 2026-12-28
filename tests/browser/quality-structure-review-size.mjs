@@ -30,7 +30,8 @@ function long() {
     const end = at - 1;
     const node = (kind, locator, label, parent, span) => ({ kind, locator, label, heading: "", parent, order: nodes.length, start_byte: span[0], end_byte: span[1], page_start: page, page_end: page });
     nodes.push(node("section", `sec_${n}`, `${n}.`, "doc", [start, end]));
-    nodes.push(node("subsection", `sec_${n}__subsec_1`, "(1)", `sec_${n}`, own[1]));
+    // Section 3 is as many Acts print it: its first subsection opens on the section's own line.
+    nodes.push(node("subsection", `sec_${n}__subsec_1`, "(1)", `sec_${n}`, n === 3 ? [own[0][0] + 3, own[1][1]] : own[1]));
     nodes.push(node("subsection", `sec_${n}__subsec_2`, "(2)", `sec_${n}`, own[2]));
     units.push({ page, unit: n - 1, role: "text", start, end, last_page: page, joined: false });
   }
@@ -79,6 +80,7 @@ try {
     await expect(page.locator(".sr-meta")).toContainText("Issue 1 of " + SECTIONS / 40);
   });
   expect(await words.locator(".sr-line").count()).toBe(SECTIONS * 3);
+  await expect(words.locator(".sr-line").nth(2 * 3).locator(".sr-start")).toHaveText(["Section 3", "Subsection (1)"]);
   expect(await tree.locator('[role="treeitem"]').count()).toBe(SECTIONS * 3);
   // Sections are closed until asked for: 2,000 rows to read, not 6,000.
   expect(await tree.locator('[role="treeitem"][aria-expanded="true"]').count()).toBe(1);   // the first issue's

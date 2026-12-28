@@ -309,7 +309,8 @@ def shown(browser) -> dict:
     """The hashes the document's page displays, which an approval sends back."""
     page = browser.get(f"/api/documents/{ACT}").json()
     text = page["text_check"] or {}
-    return {k: page.get(k) or text.get(k) for k in ("content_sha256", "details_sha256", "text_sha256")}
+    names = ("content_sha256", "details_sha256", "text_sha256", "structure_sha256", "source_sha256")
+    return {k: page.get(k) or text.get(k) for k in names}
 
 
 def signed(browser, act, body):
@@ -385,6 +386,19 @@ def test_approval_waits_for_every_page_and_high_flag_and_binds_the_content(world
     assert "act_approved" in actions and actions.count("page_saved") == 4 and "details_saved" in actions
 
 
+def test_an_approver_is_told_what_changed_even_when_the_change_makes_the_document_unready(world):
+    """Not only "Not ready for approval", which says nothing of a document that was ready when opened."""
+    approver, reviewer = signed_in(world, "approver@example.org"), signed_in(world, "reviewer@example.org")
+    save(approver, resolutions={flag_id(): {"decision": "use_check", "reader": "mineru"}})
+    save(approver, page=2, units=[{"kind": "paragraph", "text": "2. Citation."}])
+    confirm_details(approver)
+    opened = shown(approver)
+    save(reviewer, page=2, expected=1, units=[{"kind": "paragraph", "text": "2. Cited."}], status="attention")
+    refused = approve(approver, shown=opened)
+    assert refused.status_code == 409 and "changed after you opened it" in refused.json()["message"]
+    assert approve(approver).json()["message"] == "Not ready for approval"  # opened as it is now
+
+
 def test_an_approval_covers_what_the_approver_was_shown_not_what_is_stored_when_pressed(world):
     """Consolidated findings item 3: a page saved after the approver opened the document is refused."""
     approver = signed_in(world, "approver@example.org")
@@ -395,7 +409,11 @@ def test_an_approval_covers_what_the_approver_was_shown_not_what_is_stored_when_
     opened = shown(approver)
     save(reviewer, page=2, expected=1, units=[{"kind": "paragraph", "text": "2. Citation, changed."}])
     refused = approve(approver, shown=opened)
-    assert refused.status_code == 409 and refused.json()["changed"] == ["content_sha256", "text_sha256"]
+    assert refused.status_code == 409 and refused.json()["changed"] == [
+        "content_sha256",
+        "structure_sha256",
+        "text_sha256",
+    ]
     assert "changed after you opened it" in refused.json()["message"]
     assert approve(approver, shown={}).status_code == 409
     assert approver.get(f"/api/documents/{ACT}").json()["approvals"] == []
@@ -2531,7 +2549,9 @@ def test_a_paragraph_can_be_joined_across_a_page_with_no_words(tmp_path, monkeyp
     (tmp_path / f"{ACT}.reading.json").write_text(json.dumps(read))
     store = Store(connect(f"sqlite:///{tmp_path / 'workbench.db'}"))
     store.add_operator("reviewer@example.org", "Rev", {"reviewer"})
-    reviewer = signed_in((store, content.Library(tmp_path)), "reviewer@example.org")
+    library = content.Library(tmp_path)
+    monkeypatch.setattr(library, "image", lambda act_id, page: tmp_path)
+    reviewer = signed_in((store, library), "reviewer@example.org")
     ends = lambda: reviewer.get(f"/api/documents/{ACT}/pages/3").json()["previous_end"]  # noqa: E731
     assert ends()["page"] == 2 and ends()["text"] == "SUPREME COURT SEAL"  # as read: the seal's letters
     save(reviewer, page=2, units=[{"kind": "paragraph", "text": ""}])  # the reviewer removes them
@@ -2562,7 +2582,7 @@ def test_join_marks_are_validated_and_words_doubled_in_editing_are_reported(worl
     assert save(reviewer, page=2, units=not_boolean).status_code == 422
     save(reviewer, units=[{"kind": "paragraph", "text": "1. Accounts prepared prepared under section 199."}])
     warnings = reviewer.get(f"/api/documents/{ACT}").json()["text_check"]["warnings"]
-    assert [(w["code"], w["page"]) for w in warnings] == [("doubled_word", 1)]
+    assert [(w["code"], w["page"]) for w in warnings] == [("doubled_word", 1), ("left_out", 1)]
 
 
 def test_the_first_collection_can_live_in_the_store_and_is_mirrored_whole(tmp_path, monkeypatch):
@@ -2675,7 +2695,8 @@ def test_a_judgment_with_names_withheld_is_approved_on_the_wording_it_will_be_pu
     hashes = {
         "content_sha256": page_now["content_sha256"],
         "details_sha256": page_now["details_sha256"],
-        "text_sha256": (page_now["text_check"] or {}).get("text_sha256"),
+        "source_sha256": page_now["source_sha256"],
+        **{k: page_now["text_check"][k] for k in ("text_sha256", "structure_sha256")},
     }
     body = {"expected_revision": 0, "decision": "approved", "rights_basis": "s.3(b)", "shown": hashes}
     unconfirmed = {k: v for k, v in checks.items() if k != "withheld_wording"}

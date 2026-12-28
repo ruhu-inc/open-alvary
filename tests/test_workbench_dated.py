@@ -7,10 +7,12 @@ withdrawn step."""
 import json
 
 from sqlalchemy import insert
-from test_workbench import ACT, MATERIALS, confirm_details, flag_id, reading, signed, signed_in
+from test_structure_editing import PATH, ready, sign_correction
+from test_workbench import ACT, MATERIALS, confirm_details, flag_id, reading, shown, signed, signed_in
 from test_workbench import world as world  # noqa: F401
 
 from operations.dated_held import complete
+from workbench.dated import spans, text_held
 from workbench.store import now, publication_status
 
 LATER = ACT + "-2025"
@@ -53,7 +55,7 @@ def edition(world, tmp_path, monkeypatch, doc, first, public=True):
     signer = signed_in(world, "approver@example.org")
     page = signer.get(f"/api/documents/{doc}").json()
     text = page["text_check"] or {}
-    seen = {k: page.get(k) or text.get(k) for k in ("content_sha256", "details_sha256", "text_sha256")}
+    seen = {k: page.get(k) or text.get(k) for k in ("content_sha256", "details_sha256", "text_sha256", "structure_sha256", "source_sha256")}  # fmt: skip
     approved = signed(
         signer,
         doc,
@@ -111,7 +113,7 @@ def test_a_review_rests_only_on_an_approved_public_edition_named_by_what_the_wor
     world, tmp_path, monkeypatch
 ):
     reviewer, _ = edition(
-        world, tmp_path, monkeypatch, ACT, "1. Accounts prepared under section 199.", public=False
+        world, tmp_path, monkeypatch, ACT, "1. Accounts prepared under section 199 of this Act.", public=False
     )
     refused = reviewer.get(f"{URL}/provisions")
     assert refused.status_code == 422 and "not public" in refused.json()["message"]
@@ -137,6 +139,7 @@ def test_a_review_rests_only_on_an_approved_public_edition_named_by_what_the_wor
         ({"selected": pin(reviewer, ACT, published="2999-01-01")}, "has not come"),
         ({"result": "settled"}, "result"),
         ({"reviewed_through": "2024-01-01"}, "on or after the start"),
+        ({"starts_on": "2024-01-31"}, "before a text it rests on was published (2024-02-01)"),  # KF-DT-03
         ({"ends_on": "2025-06-01"}, "only when, the end is known"),
     ):
         answer = propose(reviewer, **({"doc": ACT} | values))
@@ -200,7 +203,7 @@ def test_two_approved_answers_for_one_day_are_refused_unless_one_replaces_the_ot
     refused = decide(approver, "reviews", "dated_review_id", second, "approved", 1, approver_role=ROLE)
     assert refused.status_code == 409 and "Two answers for one day" in refused.json()["message"]
     # Days that do not meet are two reviews; so is one that names the review it replaces.
-    apart = propose(reviewer, doc=ACT, starts_on="2020-01-01", ends_on="2025-03-01", end_state="known",
+    apart = propose(reviewer, doc=ACT, starts_on="2024-02-01", ends_on="2025-03-01", end_state="known",
                     kind="original").json()  # fmt: skip
     assert apart["conflict"] is None
     assert decide(approver, "reviews", "dated_review_id", apart["dated_review_id"], "approved", 1,
@@ -339,8 +342,17 @@ def test_an_agent_account_records_none_and_the_export_is_every_approved_and_with
 
 
 def test_the_listing_names_the_works_editions_and_whether_each_can_be_relied_on(world, tmp_path, monkeypatch):
-    reviewer, _ = edition(world, tmp_path, monkeypatch, ACT, "1. Accounts prepared under section 199.")
-    edition(world, tmp_path, monkeypatch, LATER, "1. Accounts prepared under section 200.", public=False)
+    reviewer, _ = edition(
+        world, tmp_path, monkeypatch, ACT, "1. Accounts prepared under section 199 of this Act."
+    )
+    edition(
+        world,
+        tmp_path,
+        monkeypatch,
+        LATER,
+        "1. Accounts prepared under section 200 of this Act.",
+        public=False,
+    )
     listed = {e["document"]: e for e in reviewer.get(URL).json()["editions"]}
     assert listed[ACT]["usable"] and listed[ACT]["record_public"] and listed[ACT]["why"] is None
     assert not listed[LATER]["usable"] and listed[LATER]["why"] == "its text is not public"
@@ -366,14 +378,14 @@ def test_the_dated_script_shares_no_top_level_name_with_the_scripts_loaded_besid
 def test_an_edition_has_one_publication_day_in_everything_approved(world, tmp_path, monkeypatch):
     reviewer, approver = two_editions(world, tmp_path, monkeypatch)
     first = propose(reviewer).json()["dated_review_id"]
-    other = propose(reviewer, starts_on="2020-01-01", ends_on="2021-01-01", end_state="known",
+    other = propose(reviewer, starts_on="2025-04-01", ends_on="2025-05-01", end_state="known", component="section 2",
                     selected=pin(reviewer, LATER, published="2025-04-01"))  # fmt: skip
     assert other.status_code == 200  # nothing is approved yet: either day may be the right one
     assert decide(approver, "reviews", "dated_review_id", first, "approved", 1, approver_role=ROLE).is_success
     refused = decide(approver, "reviews", "dated_review_id", other.json()["dated_review_id"], "approved", 1,
                      approver_role=ROLE)  # fmt: skip
     assert refused.status_code == 409 and "one publication day" in refused.json()["message"]
-    again = propose(reviewer, starts_on="2020-01-01", ends_on="2021-01-01", end_state="known",
+    again = propose(reviewer, starts_on="2025-04-01", ends_on="2025-05-01", end_state="known", component="section 2",
                     selected=pin(reviewer, LATER, published="2025-04-01"))  # fmt: skip
     assert again.status_code == 422 and f"published on {DAYS[LATER]} ({first})" in again.json()["message"]
     listed = {e["document"]: e for e in reviewer.get(URL).json()["editions"]}
@@ -429,7 +441,7 @@ def corrected(world, words, revision):
     def approve(decision="approved"):
         page = signer.get(f"/api/documents/{LATER}").json()
         text = page["text_check"] or {}
-        seen = {k: page.get(k) or text.get(k) for k in ("content_sha256", "details_sha256", "text_sha256")}
+        seen = {k: page.get(k) or text.get(k) for k in ("content_sha256", "details_sha256", "text_sha256", "structure_sha256", "source_sha256")}  # fmt: skip
         done = signed(signer, LATER, {"expected_revision": len(page["approvals"]), "decision": decision,
                       "rights_basis": "s.3(b)", "materials": MATERIALS, "shown": seen, "comment": "Read again."})  # fmt: skip
         assert done.is_success, done.text
@@ -455,8 +467,58 @@ def test_a_review_comes_back_when_its_provision_is_corrected_and_leaves_when_rep
     [(kind, item, why)] = waiting()
     assert (kind, item) == ("review", first) and "corrected after this was approved" in why
     second = propose(reviewer, supersedes=first).json()["dated_review_id"]
-    assert decide(approver, *args, second, "approved", 1, approver_role=ROLE).is_success
+    done = decide(approver, *args, second, "approved", 1, approver_role=ROLE)
+    assert done.is_success, done.text
     assert waiting() == []
+
+
+def test_only_what_was_approved_brings_a_review_back_or_sends_it_away(world, tmp_path, monkeypatch):
+    """C05, KF-DT-02: a page saved and not approved is no part of the edition; an edition no longer public
+    can hold no review."""
+    reviewer, approver = two_editions(world, tmp_path, monkeypatch)
+    first = propose(reviewer).json()["dated_review_id"]
+    assert decide(approver, "reviews", "dated_review_id", first, "approved", 1, approver_role=ROLE).is_success
+
+    def waiting():
+        return [i["item"] for i in reviewer.get("/api/lapsed").json()["items"]]
+
+    corrected(world, "1. Accounts prepared under section 201 of this Act.", 1)()
+    assert waiting() == [first]
+    # The old words put back, unsigned: readers still have the corrected ones, so it still waits.
+    corrected(world, "1. Accounts prepared under section 200 of this Act.", 2)
+    assert waiting() == [first]
+    store, _ = world
+    with store.engine.begin() as db:
+        db.execute(
+            publication_status.update()
+            .where(publication_status.c.document_id == LATER)
+            .values(text="withdrawn")
+        )
+    [item] = reviewer.get("/api/lapsed").json()["items"]
+    assert item["item"] == first and "no longer have the text" in item["why"]
+
+
+def test_an_approved_correction_of_the_structure_alone_brings_a_review_back(world, monkeypatch):
+    """C06: no word of the text changed, and the section the review rests on ends earlier."""
+    editor, signer = ready(world, monkeypatch)
+    store, library = world
+    act = library.act(ACT)
+
+    def words():
+        head = store.approvals(ACT)[0]
+        return spans(text_held(store, library, act, head))
+
+    before = words()
+    data = editor.get(PATH).json()
+    at = data["current"]["text"].encode().index(b"3. This Act")
+    proposal = {"base": data["base"], "reason": "Printed 3.", "operations": [{"start_section": at}]}
+    seen = editor.post(PATH + "/preview", json=proposal).json()
+    saved = editor.post(PATH, json=proposal | {k: seen[k] for k in ("command", "comparison")})
+    assert saved.is_success, saved.text
+    assert words() == before  # saved, and not approved
+    assert sign_correction(signer, 1, shown(signer) | {"structure_revision": 1}).is_success
+    after = words()
+    assert set(after) > set(before) and any(after[k] != before[k] for k in before)
 
 
 def test_a_coverage_statement_comes_back_when_the_reviewed_changes_are_others(world, tmp_path, monkeypatch):

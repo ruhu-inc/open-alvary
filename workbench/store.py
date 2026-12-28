@@ -823,6 +823,7 @@ warning_look = Table(
     Column("code", String(60), nullable=False),
     Column("page", Integer),
     Column("message", Text, nullable=False),  # as it read when it was looked at
+    Column("reason", String(20)),  # for words left out of the text: why (source_regions.REASONS)
     Column("author", String(320), nullable=False),
     Column("created_at", Moment(), nullable=False),
     Index("warning_look_act_id_id_idx", "act_id", "id"),
@@ -1238,6 +1239,7 @@ def _upgrade(engine: Engine) -> None:
             "challenge_purpose": "VARCHAR(20)",
             "challenge_at": "TIMESTAMP WITH TIME ZONE",
         },
+        "warning_look": {"reason": "VARCHAR(20)"},
         "operator": {
             "agent": "BOOLEAN NOT NULL DEFAULT FALSE",
             "may_change_approved": "BOOLEAN NOT NULL DEFAULT FALSE",
@@ -2361,16 +2363,16 @@ class Store:
             return {row.key: {**row._mapping, "created_at": _aware(row.created_at)} for row in rows}
 
     def mark_warning(self, db, act_id: str, key: str, looked: bool, author: str, *, code: str,
-                     page: int | None, message: str) -> None:  # fmt: skip
+                     page: int | None, message: str, reason: str | None = None) -> None:  # fmt: skip
         """Mark a warning looked at, or to be shown again, inside the caller's transaction."""
         db.execute(
             insert(warning_look).values(
-                act_id=act_id, key=key, looked=looked, code=code, page=page, message=message,
+                act_id=act_id, key=key, looked=looked, code=code, page=page, message=message, reason=reason,
                 author=author, created_at=now(),
             )
         )  # fmt: skip
         self._audit(db, author, "warning_looked_at" if looked else "warning_shown_again", act_id, page,
-                    {"code": code, "message": message[:500]})  # fmt: skip
+                    {"code": code, "message": message[:500], **({"reason": reason} if reason else {})})  # fmt: skip
 
     def save_new_legal_events(self, items: list[dict], author: str, inclusions: list[dict] = ()) -> None:
         """New events (revision 1 each) and their first answers, all in one transaction: all are saved,
@@ -2814,6 +2816,11 @@ class Store:
                 raise ValueError(f"Audit {audit_id} has not been submitted yet")
             if row.owner_decision is not None:
                 raise Conflict(f"Audit {audit_id} has already been resolved")
+            if decided_by in {(row.reviewer or "").lower(), (row.auditor or "").lower()}:
+                # Nobody settles a difference over their own reading (KF-H1-07).
+                raise Conflict(
+                    "This account read the page itself, as its reviewer or its auditor: another person decides."
+                )
             conn.execute(
                 update(review_audit)
                 .where(review_audit.c.id == audit_id)

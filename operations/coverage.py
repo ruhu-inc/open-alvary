@@ -63,6 +63,17 @@ class AttestationIn(BaseModel):
         return self
 
 
+# What a statement could not say before migration 0093, each at what every earlier statement meant.
+SINCE_0093 = {"state": "complete", "language": None, "since": None, "exclusions": []}
+
+
+def content(attestation: AttestationIn) -> dict:
+    """What a revision's digest is made of. A field added since the first statements is left out while it
+    says what they all meant, so a revision recorded before it can be staged again unchanged (C15)."""
+    body = json.loads(attestation.model_dump_json())
+    return {k: v for k, v in body.items() if k not in SINCE_0093 or v != SINCE_0093[k]}
+
+
 def _table(conn) -> str:
     from changes.record import namespace
 
@@ -83,7 +94,7 @@ def stage(engine, attestations) -> dict:
         table = _table(conn)
         conn.execute(text("SELECT pg_advisory_xact_lock(hashtext('open_alvary.coverage_attestation'))"))
         for a in attestations:
-            body = json.loads(a.model_dump_json())
+            body = content(a)
             held = conn.execute(
                 text(f"SELECT revision, content_hash FROM {table} WHERE attestation_id = :id"), {"id": a.id}
             ).all()

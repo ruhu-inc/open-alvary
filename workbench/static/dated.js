@@ -132,7 +132,7 @@ function datedActions(item, { path, key, noun, canApprove, mine, redraw }) {
       field("Why", why, "Kept in the record. A rejected proposal is never used."),
       el("p", { class: "editor-actions" }, el("button", { class: "danger", text: "Reject", on: { click: (e) => send("rejected", "Rejected", e.currentTarget) } }))));
   if (item.status === "proposed" && mine) out.push(el("p", { class: "muted", text: `You proposed this ${noun}. Another account approves or rejects it.` }));
-  if (item.status === "proposed" && !mine && !canApprove) out.push(el("p", { class: "muted", text: "Approving needs the approver role." }));
+  if (item.status === "proposed" && !mine && !canApprove) out.push(el("p", { class: "muted", text: "Approving needs the approver role. " + GIVES_ROLES }));
   if (item.status === "approved" && canApprove) out.push(
     el("details", { class: "finding-more" }, el("summary", { text: `Withdraw this ${noun}` }),
       el("p", { class: "muted", text: `An approved ${noun} is never edited. Withdraw it; a different conclusion is a new proposal.` }),
@@ -402,7 +402,7 @@ async function datedView(actId) {
         el("p", { class: "muted", text: "Which edition's words answer for each provision on a given day. Kept here for review: nothing on this page is public, and the public date control is off." }),
         el("p", {}, pill(usable ? "ok" : "warn", `${plural(usable, "edition", "editions")} can be relied on`), " ",
           waiting ? pill("warn", `${waiting} waiting for an approver`) : pill("low", "Nothing waiting")),
-        !canPropose && !canApprove ? el("p", { class: "muted", text: agent ? "Agent accounts read this page. A person proposes and another approves." : "Proposing needs the reviewer role; approving needs the approver role." }) : null,
+        !canPropose && !canApprove ? el("p", { class: "muted", text: agent ? "Agent accounts read this page. A person proposes and another approves." : "Proposing needs the reviewer role; approving needs the approver role. " + GIVES_ROLES }) : null,
         el("nav", { class: "toolbar-line", "aria-label": "Other pages of this work" },
           el("a", { class: "link-button", href: `#/doc/${id}/changes`, text: "Status and changes" }),
           el("a", { class: "link-button", href: `#/doc/${id}/details`, text: "Details" }),

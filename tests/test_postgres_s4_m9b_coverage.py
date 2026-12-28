@@ -155,3 +155,42 @@ def test_an_incomplete_statement_says_what_is_missing_and_the_period_is_in_order
         statement(state="incomplete")
     with pytest.raises(ValidationError, match="starts on or before"):
         statement(since="2026-05-02")
+
+
+def test_a_statement_recorded_before_the_later_fields_is_staged_again_unchanged(store, page):
+    """C15: the digest of an earlier revision had none of the four fields 0093 added."""
+    import hashlib
+    import json
+
+    from sqlalchemy import text
+
+    one = statement()
+    cover.stage(store.engine, [one])
+    later = {"state", "language", "since", "exclusions"}
+    body = {k: v for k, v in json.loads(one.model_dump_json()).items() if k not in later}
+    with store.engine.begin() as conn:
+        held = conn.scalar(text(f"SELECT content_hash FROM {cover._table(conn)}"))
+    first = json.dumps(body, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    plain = json.dumps(body, sort_keys=True)
+    assert held in {hashlib.sha256(form.encode()).hexdigest() for form in (first, plain)}
+    assert cover.stage(store.engine, [statement()]) == {"added": 0, "unchanged": 1}
+    with pytest.raises(Refused, match="not edited"):  # what it says is still never changed in place
+        cover.stage(store.engine, [statement(language="en")])
+
+
+@pytest.mark.parametrize("scoped", [False, True])
+def test_the_way_back_is_closed_only_by_what_the_earlier_form_cannot_say(store, page, scoped):
+    """KF-DT-04."""
+    from alembic import command
+    from alembic.config import Config
+
+    cover.stage(store.engine, [statement(**({"language": "en"} if scoped else {}))])
+    config = Config("alembic.ini")
+    with store.engine.begin() as conn:
+        config.attributes["connection"] = conn
+        if scoped:
+            with pytest.raises(RuntimeError, match="Coverage statements exist"):
+                command.downgrade(config, "0092")
+        else:
+            command.downgrade(config, "0092")
+            command.upgrade(config, "0093")

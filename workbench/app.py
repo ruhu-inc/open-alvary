@@ -1093,7 +1093,7 @@ def create_app(
             return None
         from operations import publish
 
-        if not publish.withheld_names(record):
+        if not publish.withholds(record):
             return None
         work = act.get("work") or act["id"]
         return publish.published_wording(work, record) | {"hash": publish.wording_hash(work, record)}
@@ -1184,6 +1184,7 @@ def create_app(
             "structure_revision": (now.get("structure_edit") or {}).get("revision", 0),
             "content_sha256": now["content_sha256"],
             "details_sha256": now["details_sha256"],
+            "source_sha256": source_version(act_id, now),
             "approved": now["approved"],
             "approvals": [recorded(a) for a in now["approvals"]],
             "materials": content.materials_for(act, withheld=wording is not None),
@@ -1374,6 +1375,16 @@ def create_app(
             }
         comment = str(body.get("comment", ""))[:2000]
         token = request.headers.get("X-Claim-Token")
+        if (status == "checked" or (clean and status == "edited")) and not library.web_page(act_id):
+            # Checked means compared with the original page: one that cannot be shown was not (W13, C07).
+            try:
+                library.image(act_id, page)
+            except (OSError, render.Failed, subprocess.SubprocessError) as error:
+                raise HTTPException(
+                    409,
+                    "The original page cannot be shown, so this page cannot be saved as checked or its flags "
+                    "resolved. Save it as “needs attention”: your words are kept.",
+                ) from error
         with store.engine.begin() as db:
             claim_info = claims.guard(
                 db,
@@ -1530,11 +1541,18 @@ def create_app(
                 (now.get("head") or {}).get("revision", 0),
                 (store.latest_component_details(act_id) or {}).get("revision", 0),
                 now["readiness"].get("ready"),
+                source_version(act_id, now),
             ]
         )
 
+    def source_version(act_id: str, now: dict) -> str:
+        """The original file and everything the machine read from it, as the approver was shown them: words left
+        out are found by comparing with these, so another file or another reading asks for another look (C04)."""
+        return structure_edits.digest([library.provenance(act_id).get("sha256"), now["reading"]])
+
     # What a refused signature calls each thing that changed since the page was opened (E6).
     SHOWN = {
+        "source_sha256": "the original file or its machine reading",
         "content_sha256": "the pages",
         "text_sha256": "the text",
         "structure_sha256": "the structure",
@@ -1552,12 +1570,11 @@ def create_app(
             "content_sha256": now["content_sha256"],
             "details_sha256": now["details_sha256"],
             "text_sha256": now["text"].text_sha256,
+            "structure_sha256": now["text"].structure_sha256,
+            "source_sha256": source_version(act_id, now),
         }
-        edit = now.get("structure_edit")
-        if edit:
+        if edit := now.get("structure_edit"):
             current["structure_revision"] = edit["revision"]
-        if edit or "structure_sha256" in shown:
-            current["structure_sha256"] = now["text"].structure_sha256
         changed = [key for key, value in current.items() if shown.get(key) != value]
         if body.get("expected_revision") != ((now.get("head") or {}).get("revision") or 0):
             changed.append("approval_revision")
@@ -1580,19 +1597,26 @@ def create_app(
         """What an approval would record, after every check it must pass, made both before the comparison
         is given its command and again when the command is used."""
         act_id = act["id"]
-        basis = str(body.get("rights_basis", "")).strip()[:2000]
-        note = str(body.get("note", "")).strip()[:2000]
+        for name, said in (("rights_basis", "The rights basis"), ("note", "The note")):
+            if not isinstance(body.get(name, ""), str):  # None and False are no words (C11)
+                raise HTTPException(422, f"{said} must be text")
+        basis = body.get("rights_basis", "").strip()[:2000]
+        note = body.get("note", "").strip()[:2000]
         if body["decision"] == "revoked":
             if not note:
                 raise HTTPException(422, "Say why the approval is revoked.")
             if body.get("expected_revision") != ((now.get("head") or {}).get("revision") or 0):
                 refuse_changed(["approval_revision"])
             return {"rights_basis": basis, "materials": {}, "note": note, "routing": None}
-        materials = body.get("materials") or {}
+        materials = body.get("materials")
+        materials = materials if isinstance(materials, dict) else {}
         wording = withheld_wording(act, now)
         required = content.materials_for(act, withheld=wording is not None)
         ready = now["readiness"]
         if not ready["ready"]:
+            # It was ready when the approver opened it: what changed since is the answer, not what is left.
+            if body.get("shown") and (changed := changed_since(act_id, now, body)):
+                refuse_changed(changed)
             only_status_pending = (
                 ready.get("status_pending")
                 and not ready.get("unchecked_pages")
@@ -1617,7 +1641,7 @@ def create_app(
                 "Names are withheld, but the title, citation, summary or another name would still give "
                 "one: edit the details first.",
             )
-        if set(materials) != set(required) or not all(materials.values()):
+        if set(materials) != set(required) or any(value is not True for value in materials.values()):
             raise HTTPException(422, "Confirm every verification check")
         if not basis:
             raise HTTPException(422, "State the rights basis")
@@ -1656,11 +1680,11 @@ def create_app(
         """The record of one decision: the snapshot it signed, which nothing later changes. The snapshot's
         ID is made from what was signed, so the same decision always has the same one."""
         row = next(row for row in store.approvals(act["id"]) if row["revision"] == revision)
-        signed = ("content_sha256", "details_sha256", "text_sha256", "structure_sha256", "structure_revision")
+        # Everything the row records but its own number and the one-time command: change any of it, and the
+        # receipt would no longer be this decision's (KF-H1-06).
+        signed = {k: v for k, v in row.items() if k not in ("id", "command_id", "created_at")}
         return {
-            "snapshot": structure_edits.digest(
-                ["approval", act["id"], revision, row["decision"], row["author"], *(row[k] for k in signed)]
-            ),
+            "snapshot": structure_edits.digest(["approval", signed]),
             "revision": revision,
             "decision": row["decision"],
             "source": row["source_manifest"],

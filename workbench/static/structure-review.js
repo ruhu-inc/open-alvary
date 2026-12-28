@@ -317,12 +317,14 @@ async function structureView(actId, focusIssue = false) {
     const seen = new Set();
     for (const node of shown) {
       if (node.kind === "document" || node.kind === "contents_entry") continue;
-      const i = lineAt(node.start_byte);
-      if (seen.has(i)) continue;
-      seen.add(i);
-      lineEls[i].prepend(el("button", { type: "button", class: "sr-start" + (before.has(node.locator) ? "" : " is-new"), tabindex: "-1",
+      // Each place gets one label, and a line that opens two provisions ("7. (1) …") has both.
+      if (seen.has(node.start_byte)) continue;
+      seen.add(node.start_byte);
+      const chip = el("button", { type: "button", class: "sr-start" + (before.has(node.locator) ? "" : " is-new"), tabindex: "-1",
         text: structureNodeName({ ...node, heading: "" }), title: "Select " + structureNodeName(node),
-        on: { click: (event) => { event.stopPropagation(); selectNode(node.locator, "words"); } } }));
+        on: { click: (event) => { event.stopPropagation(); selectNode(node.locator, "words"); } } });
+      const line = lineEls[lineAt(node.start_byte)], last = [...line.querySelectorAll(".sr-start")].at(-1);
+      if (last) last.after(chip); else line.prepend(chip);
     }
   };
   wordsBox.addEventListener("click", (event) => {

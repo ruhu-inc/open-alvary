@@ -522,6 +522,9 @@ function main(...children) {
   window.scrollTo(0, 0);
 }
 
+// Who to ask, wherever a role is missing.
+const GIVES_ROLES = "An administrator of this workbench gives roles, in Operators.";
+
 // A recorded time as it is kept, with its clock: "2026-12-27 09:05 UTC". People read these in several zones.
 function stamp(iso) {
   const at = new Date(iso);
@@ -1386,10 +1389,14 @@ function approvalChecklist(actId, data, current, head) {
       !text.rules ? "No structure rules for this kind of document: it cannot be approved until they are written"
         : text.errors.length ? `${text.errors.length} problem${text.errors.length === 1 ? "" : "s"} in the text's structure to fix` : `Text and structure: ${describeCounts(text.counts)}`,
       text.errors.length ? toText("See them") : toLookAt ? toText(`${toLookAt} to look at`) : lookedAt ? `${plural(lookedAt, "warning", "warnings")} looked at` : null) : null,
+    text && text.warnings.some((w) => w.code === "left_out") ? step(!(ready.left_out || []).length,
+      (ready.left_out || []).length ? `${plural(ready.left_out.length, "part", "parts")} of the original left out of the text: say why, or put ${ready.left_out.length === 1 ? "it" : "them"} back` : "Every part left out of the text has a reason",
+      (ready.left_out || []).length ? toText("See them") : null) : null,
     detailsStep(),
     statusStep(),
     data.publication_problem && !current ? step(false, "The official link or its publication name is missing: it can be approved, but publishing will skip it", el("a", { href: `#/doc/${encodeURIComponent(actId)}/details`, text: "Details" }), "warn") : null,
-    current ? step(true, "Approved", null)
+    current && data.publication_problem ? step(false, "Approved, but publishing will skip it: the official link or its publication name is missing", el("a", { href: `#/doc/${encodeURIComponent(actId)}/details`, text: "Details" }), "warn")
+      : current ? step(true, "Approved", null)
       : head && head.decision === "approved" ? step(false, "Approval out of date: the text or details changed after it was approved. What is public stays as approved until you approve again", toApproval, "warn")
       : step(false, ready.ready ? "Ready for approval" : "Approval", ready.ready ? toApproval : el("span", { text: "after the steps above" }), ready.ready ? "ready" : ""),
   ];
@@ -1432,6 +1439,7 @@ function sourceCard(actId) {
 // What publishing will write: the parts, sections and schedules found in the text as it now stands, and
 // what to fix (errors block approval) or look at (warnings) first, each with its page.
 const ISSUES = { // most consequential first
+  left_out: "Words of the original left out of the text",
   stale_structure: "A saved structure correction to check again",
   no_structure_rules: "Layout not supported yet",
   contents_mostly_unmatched: "Contents the text does not match",
@@ -1519,6 +1527,9 @@ function sinceApprovalCard(actId) {
       group("Structure", structure.total, exact.structure ? "" : notExact("structure"),
         lines(structure.changes.map((s) => el("li", { dir: "auto" }, el("strong", { text: s.part }), ` ${s.change}${s.what ? `: ${s.what.join(", ")}` : ""}`))), rest(structure)),
       group("Source and Details", details.total, exact.details ? "" : notExact("Details"),
+        details.withholding ? el("p", { class: "notice warn", text: details.withholding === "withheld"
+          ? "Something is now withheld. Readers will no longer get this record's text or details, and its public title and summary must name nobody withheld."
+          : "Nothing is withheld any more. Readers will get this record's text and details, names included." }) : null,
         details.changes.map((change) => el("div", { class: "change" }, el("strong", { text: change.field }), pair(change.before, change.after))), rest(details),
         details.siblings.length ? el("div", {}, el("p", { text: "These files of the same law share the Details, so each needs its own approval again:" }),
           lines(details.siblings.map((s) => el("li", {}, el("a", { href: `#/doc/${encodeURIComponent(s.id)}`, text: s.title }), s.approved ? "" : el("span", { class: "muted", text: " · approval out of date" }))))) : null),
@@ -1537,19 +1548,31 @@ function textCheckCard(actId, text) {
   const canMark = app.me.roles.includes("reviewer") || app.me.roles.includes("approver");
   // A warning someone looked at leaves the list, in their name; "Show again" puts it back. The server makes
   // its key from the warning and the words it is about, so it comes back by itself when either changes.
-  const mark = (issue, looked) => (canMark && issue.key
-    ? el("button", { class: "small", type: "button", text: looked ? "Mark as looked at" : "Show again",
-      title: looked ? "The page prints it as the text has it: take this warning off the list" : "Put this warning back on the list",
-      "aria-label": `${looked ? "Mark as looked at" : "Show again"}: ${issue.page ? `page ${issue.page}, ` : ""}${issue.words}`,
+  // Words of the original that review left out need a reason, not a look: approval waits for each (C08).
+  const say = (issue) => {
+    const why = el("select", { "aria-label": `Why “${issue.words.replace(/^[^“]*“|”$/g, "").slice(0, 80)}” is not in the text` },
+      el("option", { value: "", text: "Why is it not in the text?" }),
+      Object.entries(text.left_out_reasons || {}).map(([value, label]) => el("option", { value, text: label })));
+    const button = mark(issue, true, () => why.value);
+    if (!button) return null;
+    button.disabled = true;
+    why.addEventListener("change", () => { button.disabled = !why.value; });
+    return el("span", { class: "left-out-reason" }, why, " ", button, " ",
+      el("a", { href: `#/doc/${encodeURIComponent(actId)}/page/${issue.page}`, text: "Put it back on the page" }));
+  };
+  const mark = (issue, looked, reason = null) => (canMark && issue.key
+    ? el("button", { class: "small", type: "button", text: reason ? "Save the reason" : looked ? "Mark as looked at" : "Show again",
+      title: reason ? "Records why these words are left out, in your name" : looked ? "The page prints it as the text has it: take this warning off the list" : "Put this warning back on the list",
+      "aria-label": `${reason ? "Save the reason" : looked ? "Mark as looked at" : "Show again"}: ${issue.page ? `page ${issue.page}, ` : ""}${issue.words}`,
       on: { click: async (event) => {
         const button = event.currentTarget, address = location.hash;
         button.disabled = true;
         let result;
         try {
-          result = await api(`/api/documents/${encodeURIComponent(actId)}/warnings`, { method: "POST", body: { key: issue.key, looked } });
+          result = await api(`/api/documents/${encodeURIComponent(actId)}/warnings`, { method: "POST", body: { key: issue.key, looked, ...(reason ? { reason: reason() } : {}) } });
         } catch (error) { button.disabled = false; return toast(error.message); }
         if (!result.ok) { button.disabled = false; return toast(message(result)); }
-        toast(looked ? "Marked as looked at" : "Back on the list");
+        toast(reason ? "Reason saved" : looked ? "Marked as looked at" : "Back on the list");
         if (location.hash !== address) return; // gone to another page meanwhile
         // The page is drawn again, with the same lists open and at the same place, so the next can be marked.
         const at = window.scrollY, groups = () => [...document.querySelectorAll("#text-check details")];
@@ -1568,14 +1591,14 @@ function textCheckCard(actId, text) {
     const rank = (code) => (ISSUE_ORDER.includes(code) ? ISSUE_ORDER.indexOf(code) : ISSUE_ORDER.length);
     const ordered = [...byCode].sort(([a], [b]) => rank(a) - rank(b));
     return el("ul", { class: "issues" }, ordered.map(([code, list]) => el("li", { class: tone },
-      el("details", { open: tone === "high" || undefined, "data-group": code },
+      el("details", { open: tone === "high" || code === "left_out" || undefined, "data-group": code },
         el("summary", { text: `${ISSUES[code] || code} (${list.length})` }),
-        el("ul", {}, list.slice(0, 25).map((issue) => el("li", {}, page(issue.page), page(issue.page) ? " · " : "", issue.words, tone === "warn" ? " " : null, tone === "warn" ? mark(issue, true) : null))),
-        list.length > 25 ? el("p", { class: "muted", text: `and ${list.length - 25} more` }) : null))));
+        el("ul", {}, (code === "left_out" ? list : list.slice(0, 25)).map((issue) => el("li", {}, page(issue.page), page(issue.page) ? " · " : "", issue.words, tone === "warn" ? " " : null, tone === "warn" ? (code === "left_out" ? say(issue) : mark(issue, true)) : null))),
+        code !== "left_out" && list.length > 25 ? el("p", { class: "muted", text: `and ${list.length - 25} more` }) : null))));
   };
   return el("div", { class: "card", id: "text-check" },
     el("h3", { text: "Text and structure" }),
-    el("p", { class: "muted", text: "What publishing will write from the pages as they now stand. Errors must be fixed before approval; warnings are worth a look, because nobody reads the whole text. Press “Mark as looked at” on a warning whose page prints it as the text has it: it leaves the list, and comes back if its words change." }),
+    el("p", { class: "muted", text: "What publishing will write from the pages as they now stand. Errors must be fixed before approval; warnings are worth a look, because nobody reads the whole text. Words of the original that review left out each need a reason before approval. Press “Mark as looked at” on a warning whose page prints it as the text has it: it leaves the list, and comes back if its words change." }),
     el("p", {}, `${describeCounts(text.counts)} · ${Math.max(1, Math.round(text.bytes / 1024))} KB of text · ${text.rules ? `rules ${text.rules}` : "no structure rules for this kind of document"}`),
     text.errors.length ? el("div", {}, el("h4", { text: "To fix before approval" }), grouped(text.errors, "high"),
       text.errors.some((issue) => issue.code === "stale_structure") ? el("p", {}, getClaimForDoc(actId)
@@ -1587,7 +1610,7 @@ function textCheckCard(actId, text) {
     toLookAt.length ? el("div", {}, el("h4", { text: "To look at" }), grouped(toLookAt, "warn")) : el("p", {}, pill("ok", lookedAt.length ? "Nothing left to look at" : "Nothing to look at")),
     lookedAt.length ? el("details", { class: "looked", "data-group": "looked" }, el("summary", { text: `Looked at (${lookedAt.length})` }),
       el("ul", { class: "issues" }, lookedAt.map((issue) => el("li", {}, page(issue.page), page(issue.page) ? " · " : "", issue.words,
-        el("span", { class: "muted small", text: ` · ${issue.looked.by}, ${ago(issue.looked.at)} ` }), mark(issue, false))))) : null,
+        el("span", { class: "muted small", text: `${issue.looked.why ? ` · ${issue.looked.why}` : ""} · ${issue.looked.by}, ${ago(issue.looked.at)} ` }), mark(issue, false))))) : null,
     el("p", {}, el("a", { href: `/api/documents/${encodeURIComponent(actId)}/canonical`, target: "_blank", rel: "noopener", text: "The text and structure as they would be published (JSON)" })));
 }
 
@@ -1853,7 +1876,8 @@ function seesStructure(data) {
 function structureLink(actId, page, data) {
   const id = encodeURIComponent(actId);
   if (!mayCorrectStructure(actId, data)) {
-    return seesStructure(data) ? el("a", { class: "link-button small", href: `#/doc/${id}/structure?page=${page}`, title: "Check where each section starts and ends. Claim the work first: the button is on that page", text: "Structure (claim first) →" }) : null;
+    const mine = data.claim?.task === "review" && data.claim.account === app.me.email;
+    return seesStructure(data) ? el("a", { class: "link-button small", href: `#/doc/${id}/structure?page=${page}`, title: "Check where each section starts and ends. " + (mine ? "You hold this work in another browser: continue on that page" : "Claim the work first: the button is on that page"), text: mine ? "Structure →" : "Structure (claim first) →" }) : null;
   }
   const link = el("a", { class: "link-button small", href: `#/doc/${id}/structure?page=${page}`, title: "Check where each section starts and ends, from this page", text: "Structure →" });
   const key = [actId, data.text_check?.structure_sha256, data.structure_revision].join(" ");
@@ -1887,7 +1911,7 @@ function approvalPanel(actId, data, current) {
   // What was just recorded here stays on the page, where it was done, until the person leaves it.
   if (approvalSaid?.address === address) panel.append(el("p", { class: "notice", role: "status", text: approvalSaid.text }));
   approvalSaid = null;
-  if (current && ready.ready) panel.append(el("p", {}, pill("ok", "Approved"), ` as it stands, ${stamp(data.approvals[0].created_at)}.`));
+  if (current && ready.ready) panel.append(el("p", {}, pill(data.publication_problem ? "medium" : "ok", "Approved"), ` as it stands, ${stamp(data.approvals[0].created_at)}.`));
   else panel.append(ready.ready && !data.structure_tasks ? el("p", {}, data.publication_problem ? pill("medium", "Ready for approval, not for publishing") : pill("ok", "Ready for approval")) : el("div", {}, el("p", { text: "Before approval:" }), blockers));
   if (data.publication_problem) {
     panel.append(el("p", {
@@ -1967,7 +1991,7 @@ function approvalPanel(actId, data, current) {
       refused.hidden = true;
       const materials = Object.fromEntries(boxes.map(({ key, box }) => [key, box.checked]));
       // What this page showed: the server approves only if the document is still exactly that.
-      const shown = { content_sha256: data.content_sha256, details_sha256: data.details_sha256, text_sha256: data.text_check && data.text_check.text_sha256, structure_sha256: data.text_check?.structure_sha256, structure_revision: data.structure_revision };
+      const shown = { content_sha256: data.content_sha256, details_sha256: data.details_sha256, text_sha256: data.text_check && data.text_check.text_sha256, structure_sha256: data.text_check?.structure_sha256, source_sha256: data.source_sha256, structure_revision: data.structure_revision };
       const path = `/api/documents/${encodeURIComponent(actId)}/approval`;
       const body = { expected_revision: expected, decision, rights_basis: basis.value, materials, note: decision === "revoked" ? why.value.trim() : note.value, ...(decision === "approved" ? { shown, comparison:data.comparison,
         ...(competes ? {open_reading:prefer.checked,revision_of:parent.value || null,
@@ -2018,7 +2042,7 @@ function approvalPanel(actId, data, current) {
       ...(revocable ? [revoking] : []),
     );
   } else {
-    panel.append(el("p", { class: "muted", text: "Approval needs the approver role." }));
+    panel.append(el("p", { class: "muted", text: "Approval needs the approver role. " + GIVES_ROLES }));
   }
   if (data.approvals.length) {
     panel.append(el("h4", { text: "Approval record" }), el("ul", {}, data.approvals.map((a) => el("li", {},
@@ -2335,7 +2359,7 @@ async function detailsView(actId) {
   const confirmButton = el("button", { class: "primary", text: "Confirm details", on: { click: () => save("confirmed") } });
   const detailsDraft = loadDetailsDraft();
   const detailsDraftBanner = detailsDraft ? (() => {
-    const when = new Date(detailsDraft.at).toLocaleString();
+    const when = stamp(detailsDraft.at);
     const current = detailsDraft.base === record.revision;
     const banner = el("div", { class: "card draft" },
       el("strong", { text: "Unsaved changes found. " }),
@@ -2492,12 +2516,13 @@ async function detailsView(actId) {
 }
 
 // A page image that does not load says so in words, with a way to ask again: never a browser's broken picture.
-function originalPage(image) {
+function originalPage(image, told = null) {
   const again = el("button", { class: "small", text: "Try again", on: { click: () => { const at = image.src; image.removeAttribute("src"); image.src = at; } } });
   const missing = el("p", { class: "page-missing", role: "status", hidden: true },
     "The original page did not load, so nothing here can be checked against it. ", again);
-  image.addEventListener("error", () => { image.hidden = true; missing.hidden = false; });
-  image.addEventListener("load", () => { image.hidden = false; missing.hidden = true; });
+  const say = (seen) => { image.hidden = !seen; missing.hidden = seen; if (told) told(seen); };
+  image.addEventListener("error", () => say(false));
+  image.addEventListener("load", () => say(true));
   return [image, missing];
 }
 
@@ -3398,7 +3423,7 @@ async function eventsView(actId) {
         canPropose ? el("button", { text: item ? "Save as proposed" : "Save the proposal", on: { click: () => send("proposed") } }) : null,
         canReview ? el("button", { class: "primary", text: "Mark reviewed", title: "Records you as its reviewer, now", on: { click: () => send("reviewed") } }) : null,
         canReview && item && item.status !== "rejected" ? el("button", { class: "danger", text: "Reject", on: { click: () => send("rejected") } }) : null,
-        !canReview ? el("span", { class: "muted", text: "Marking an event reviewed needs the approver role." }) : null),
+        !canReview ? el("span", { class: "muted", text: "Marking an event reviewed needs the approver role. " + GIVES_ROLES }) : null),
       item ? el("a", { id: item.event_id, class: "anchor" }) : null,
       item ? historyList(item) : null);
   };
@@ -3923,7 +3948,7 @@ async function citationsView(actId) {
         el("p", { class: "editor-actions" },
           el("button", { class: "primary", text: "Confirm: the paragraph cites this", on: { click: () => decide("confirmed") } }), " ",
           el("button", { class: "danger", text: "Reject", on: { click: () => decide("rejected") } }))) : null,
-      item.status === "proposed" && !canReview ? el("p", { class: "muted", text: "Confirming a citation needs the approver role." }) : null,
+      item.status === "proposed" && !canReview ? el("p", { class: "muted", text: "Confirming a citation needs the approver role. " + GIVES_ROLES }) : null,
       item.status === "confirmed" && canReview ? el("p", { class: "editor-actions" }, el("button", { class: "danger small", text: "Withdraw the citation", on: { click: () => decide("withdrawn") } })) : null,
       historyList(item));
   };
@@ -4020,7 +4045,7 @@ async function findingsView(actId) {
         el("button", { class: "primary", text: "Approve this finding", on: { click: () => send("approved", "Approved and recorded in your name") } }), " ",
         el("button", { class: "danger", text: "Reject", on: { click: () => send("rejected", "Rejected") } })));
     if (item.status === "proposed" && own) actions.push(el("p", { class: "muted", text: "You proposed this finding. Another account approves or rejects it." }));
-    if (item.status === "proposed" && !own && !canApprove) actions.push(el("p", { class: "muted", text: "Approving a finding needs the approver role." }));
+    if (item.status === "proposed" && !own && !canApprove) actions.push(el("p", { class: "muted", text: "Approving a finding needs the approver role. " + GIVES_ROLES }));
     if ((item.status === "approved" || item.status === "contested") && canApprove) actions.push(
       el("details", { class: "finding-more" }, el("summary", { text: item.status === "approved" ? "Contest or withdraw this finding" : "Withdraw this finding" }),
         el("p", { class: "muted", text: "An approved finding is never edited. Mark it contested when reviewers disagree, or withdraw it. A different conclusion is a new finding." }),
@@ -4188,7 +4213,7 @@ async function propositionsView(actId) {
         el("button", { class: "primary", text: `Approve this ${kind}`, on: { click: () => send("approved", "Approved and recorded in your name") } }), " ",
         el("button", { class: "danger", text: "Reject", on: { click: () => send("rejected", "Rejected") } })));
     if (item.status === "proposed" && own) out.push(el("p", { class: "muted", text: `You proposed this ${kind}. Another account approves or rejects it.` }));
-    if (item.status === "proposed" && !own && !canApprove) out.push(el("p", { class: "muted", text: "Approving needs the approver role." }));
+    if (item.status === "proposed" && !own && !canApprove) out.push(el("p", { class: "muted", text: "Approving needs the approver role. " + GIVES_ROLES }));
     if (item.status === "approved" && canApprove) out.push(
       el("details", { class: "finding-more" }, el("summary", { text: `Withdraw this ${kind}` }),
         el("p", { class: "muted", text: `An approved ${kind} is never edited. Withdraw it, and propose a corrected one.` }),
@@ -4574,7 +4599,7 @@ function buildViewer(view) {
   view.image = el("img", { src: `/api/documents/${encodeURIComponent(actId)}/pages/${pageNumber}/image`, alt: `Original page ${pageNumber}`, draggable: "false" });
   view.overlay = el("div", { class: "region", hidden: true });
   view.lineOverlay = el("div", { class: "region line", hidden: true });
-  const frame = el("div", { class: "frame" }, originalPage(view.image), view.overlay, view.lineOverlay);
+  const frame = el("div", { class: "frame" }, originalPage(view.image, (seen) => { view.pageSeen = seen; if (view.refreshSave) view.refreshSave(); }), view.overlay, view.lineOverlay);
   const turned = turning(frame, view.image, () => `${view.actId}:${view.pageNumber}`);
   const label = el("span", { class: "muted zoom-label" });
   // The sheet is as wide as the zoomed page, so the tools can stay in view while the page is moved sideways.
@@ -4756,7 +4781,7 @@ function clearDraft(view) {
 }
 
 function draftBanner(view, draft) {
-  const when = new Date(draft.at).toLocaleString();
+  const when = stamp(draft.at);
   const current = draft.base === view.expected;
   const latestAuthor = view.page.latest && view.page.latest.author;
   const banner = el("div", { class: "card draft" },
@@ -5356,10 +5381,8 @@ function saveBar(view) {
     if (view.saving) return;
     const high = view.page.flags.filter((f) => f.severity === "high" && !view.resolutions[f.id]);
     if (status === "checked" && high.length && !confirm(`${high.length} high flag(s) are not resolved. Save as checked anyway? (The document cannot be approved until they are.)`)) return;
-    const buttons = [...bar.querySelectorAll("button")];
-    const enabled = buttons.filter((b) => !b.disabled);
     view.saving = true;
-    for (const b of enabled) b.disabled = true;
+    refresh();
     const sent = view.edits || 0;
     let result;
     try {
@@ -5369,7 +5392,7 @@ function saveBar(view) {
       });
     } finally {
       view.saving = false;
-      for (const b of enabled) b.disabled = false;
+      refresh();
     }
     // The old page stays up while the next one loads, so the address may have moved on before this save was sent.
     const left = location.hash !== view.address;
@@ -5425,13 +5448,27 @@ function saveBar(view) {
     if (open) return toast(`Resolve every flag first: ${open} still open${view.showLow ? "" : " (tick “show minor” to see them all)"}`);
     save("edited");
   };
-  const bar = el("div", { class: "savebar" },
-    comment,
-    spans ? el("button", { class: "primary", text: "Save: flags resolved", title: "Records your decision on each flag; the rest of the page needs no proofreading", disabled: !canEdit, on: { click: flagsDone } }) : null,
-    el("button", { class: spans ? "" : "primary", text: "Save as checked", disabled: !canEdit, on: { click: () => save("checked") } }),
-    el("button", { text: "Checked → next page", disabled: !canEdit, on: { click: () => save("checked", true) } }),
-    el("button", { text: "Save: needs attention", disabled: !canEdit, on: { click: () => save("attention") } }),
+  // These say the page was compared with the original, so they wait until the original has loaded.
+  const compared = [
+    spans ? el("button", { class: "primary", text: "Save: flags resolved", title: "Records your decision on each flag; the rest of the page needs no proofreading", on: { click: flagsDone } }) : null,
+    el("button", { class: spans ? "" : "primary", text: "Save as checked", on: { click: () => save("checked") } }),
+    el("button", { text: "Checked → next page", on: { click: () => save("checked", true) } })].filter(Boolean);
+  const attention = el("button", { text: "Save: needs attention", on: { click: () => save("attention") } });
+  const unseen = el("span", { class: "muted", id: "original-unseen", role: "status" });
+  const refresh = () => {
+    const wait = view.pageSeen !== true;
+    for (const b of compared) {
+      b.disabled = !canEdit || view.saving || wait;
+      if (canEdit && wait) b.setAttribute("aria-describedby", unseen.id); else b.removeAttribute("aria-describedby");
+    }
+    attention.disabled = !canEdit || Boolean(view.saving);
+    unseen.textContent = canEdit && view.pageSeen === false ? "The original page did not load, so this page can be saved only as “needs attention”." : "";
+  };
+  const bar = el("div", { class: "savebar" }, comment, ...compared, attention, unseen,
     canEdit ? null : el("span", { class: "muted", text: "Editing needs the reviewer role." }));
+  view.refreshSave = refresh;
+  if (view.image && view.image.complete) view.pageSeen = view.image.naturalWidth > 0;
+  refresh();
   return bar;
 }
 

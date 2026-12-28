@@ -94,3 +94,20 @@ def test_an_auditor_is_not_shown_the_comparison(world, monkeypatch):
 )
 def test_a_details_value_is_told_in_words(value, words):
     assert since_approval.said(value) == words
+
+
+def test_a_name_withheld_since_the_approval_is_said_to_the_approver(world, monkeypatch):
+    """C18: the words "how names are given" changed say nothing of what readers will lose."""
+    editor, signer = ready(world, monkeypatch)
+    record = editor.get(f"/api/documents/{ACT}/details").json()["record"]
+    assert compared(signer)["details"].get("withholding") is None
+    key = next(iter(record["absent"]))
+    absent = record["absent"] | {key: "withheld"}
+    body = {"expected_revision": record["revision"], "status": "confirmed"}
+    saved = editor.post(
+        f"/api/documents/{ACT}/details", json=body | {"details": record["details"], "absent": absent}
+    )
+    assert saved.is_success, saved.text
+    now = compared(signer)["details"]
+    assert now["withholding"] == "withheld" and now["total"] == 1
+    assert now["changes"][0]["field"].endswith("(why it is not given)")

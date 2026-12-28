@@ -154,10 +154,16 @@ def _get(url: str) -> tuple[int, dict]:
 
 
 def served(
-    work: str, status: dict | None, texts: dict[int, str], get: Callable[[str], tuple[int, dict]] = _get
+    work: str,
+    status: dict | None,
+    texts: dict[int, str],
+    get: Callable[[str], tuple[int, dict]] | None = None,
+    sent: list | None = None,
 ) -> dict:
     """What readers are sent at this moment, asked of the public site. `texts` is the text hash of each
-    approval of the document. Anything but a plain answer is "unconfirmed", never "public"."""
+    approval of the document. Anything but a plain answer is "unconfirmed", never "public". ``sent`` is
+    given each text the site answered with, once it is known to be the approved one."""
+    get = get or _get
     site = os.environ.get(SITE, "").rstrip("/")
     unconfirmed = {"state": "unconfirmed", "words": "Public state unconfirmed"}
     if not site:
@@ -185,6 +191,8 @@ def served(
             if text.get("id") != version or not expected or text.get("content_hash") != expected:
                 return unconfirmed | {"why": "The public site sent a text other than the one approved."}
             found.append(proof["revision"])
+            if sent is not None:
+                sent.append(answer)
     except (OSError, ValueError):
         return unconfirmed | {"why": "The public site did not answer."}
     return {"state": "served", "words": f"Readers are sent approval {max(found)}", "revision": max(found)}

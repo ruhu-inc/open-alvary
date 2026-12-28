@@ -393,6 +393,10 @@ class Review:
         if built is not None:
             readiness["text"] = {"errors": len(built.errors), "warnings": len(built.warnings)}
             readiness["ready"] = readiness["ready"] and not built.errors
+            from workbench import looks
+
+            left = [] if document.get("text_held") else looks.unanswered(built, self.store, document["id"])
+            readiness["left_out"] = sorted(issue.page for issue in left)  # one for each part, by its page
         if policy is not None and built is not None:
             # CPR-01 under the owner's decision: the full pages and the audit sample must be checked, and
             # the flagged pages' flags resolved. A page someone marked as needing attention is checked
@@ -426,6 +430,8 @@ class Review:
                 and readiness["details"]["confirmed"]
                 and not built.errors
             )
+        if readiness.get("left_out"):
+            readiness["ready"] = False
         held = document.get("text_held")
         if held:
             # Its text cannot be published as it stands (owner, 2026-10-25): its details are reviewed and

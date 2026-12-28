@@ -7,16 +7,18 @@ A report is grouped with the others on the same spot (the same words, part or wh
 The section finds the page of the review document where a report's words are, and says when they are no
 longer in the reviewed text (likely fixed already). Closing a spot marks its reports fixed, nothing wrong
 or spam, with who closed them; nothing public changes because of a report. "Fixed" is a statement about what
-readers have, so it needs a destination: the document whose present approval is the one that is public. The
-audit trail keeps which document and approval that was.
+readers have, so it needs a destination: the document in the reported language, whose present approval is the
+one the public site itself answers with now, at a part that is there. The audit trail keeps which it was.
 """
 
+from collections import Counter
 from datetime import UTC, datetime
 
 from fastapi import FastAPI, HTTPException, Request
 from sqlalchemy import text
 
 from accounts.access_admin import AccessAdmin
+from api.reports import page_anchor
 from workbench import auth, content, outcome
 from workbench.privileged import refuse
 from workbench.store import Store
@@ -45,6 +47,21 @@ def may_see(operator: dict) -> bool:
 
 def spot_of(row: dict) -> tuple:
     return (row["scope"], row["language"] or "", row["anchor"] or "", row["quote"] or "", row["reason"])
+
+
+def opens_at(anchor: str | None, sent: list[dict]) -> str | None:
+    """The part of the text readers now have that a report's place opens: itself, else the nearest part
+    around it that is still there. None is the whole text."""
+    there = set()
+    for answer in sent:
+        named: Counter = Counter()
+        for node in answer.get("nodes") or []:
+            name = page_anchor(node)
+            named[name] += 1  # the second part of one name is "…-2" on the page
+            there.add(name if named[name] == 1 else f"{name}-{named[name]}")
+    while anchor and anchor not in there:
+        anchor = anchor.rpartition("-")[0]
+    return anchor or None
 
 
 def install(app: FastAPI, store: Store, library, admin: AccessAdmin | None, review) -> None:
@@ -149,6 +166,14 @@ def install(app: FastAPI, store: Store, library, admin: AccessAdmin | None, revi
         document = next((d for d in documents_of(source_id) if d["id"] == document_id), None)
         if document is None:
             return {"verified": False, "words": "No review document is published as this record."}
+        said, own = spot["language"], document.get("language")
+        if said and own and said.split("-")[0].casefold() != own.split("-")[0].casefold():
+            return {
+                "verified": False,
+                "document": document["id"],
+                "words": f"This was reported on the {said.upper()} text, and only the {own.upper()} one is here: "
+                "nothing shows that readers have the correction in that language.",
+            }
         approvals = store.approvals(document["id"])
         head = approvals[0] if approvals else None
         status = store.publication_statuses().get(document["id"])
@@ -164,14 +189,20 @@ def install(app: FastAPI, store: Store, library, admin: AccessAdmin | None, revi
                 "words": f"Approval {head['revision']} is not public yet. Public now: {public['words']}."
             }
         texts = {row["revision"]: row["text_sha256"] for row in approvals if row["text_sha256"]}
-        now = outcome.served(source_id, status, texts)
-        if now["state"] == "gone" or (now["state"] == "unconfirmed" and outcome.asked()):
+        sent: list[dict] = []
+        now = outcome.served(source_id, status, texts, sent=sent)
+        # Only the public site can say what readers have now: what an earlier run left is no proof (C19).
+        if now["state"] != "served" and not (part == "record" and now["state"] == "details"):
             return out | {"words": f"{now['words']}. {now.get('why', '')}".strip()}
-        confirmed = "by the public site" if outcome.asked() else "by the last run"
+        at = opens_at(spot["anchor"], sent)
+        moved = "" if at == (spot["anchor"] or None) else (
+            " The part reported is no longer in it, so the link opens "
+            + ("the part around it." if at else "the whole text.")
+        )  # fmt: skip
         return out | {
             "verified": True,
-            "words": f"Approval {head['revision']} is public, confirmed {confirmed}.",
-            "href": outcome.address(source_id, spot["anchor"]),
+            "words": f"Approval {head['revision']} is public, confirmed by the public site.{moved}",
+            "href": outcome.address(source_id, at),
         }
 
     @app.get("/api/reader-reports")
@@ -243,6 +274,11 @@ def install(app: FastAPI, store: Store, library, admin: AccessAdmin | None, revi
                 "reader_reports_closed",
                 (went or {}).get("document"),
                 None,
-                {"ids": ids, "state": state, "approval": (went or {}).get("approval")},
+                {
+                    "ids": ids,
+                    "state": state,
+                    "approval": (went or {}).get("approval"),
+                    "destination": (went or {}).get("href"),
+                },
             )
         return {"closed": closed}

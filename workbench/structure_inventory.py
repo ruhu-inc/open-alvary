@@ -121,8 +121,49 @@ NOT_THE_TEXT_ITSELF = ("quotation", "contents", "contents_entry", "notice", "opi
 
 
 def _first_printed(number, words):
-    """Where `words` first print `number` as a number of its own ("5" is not in "15", "5A" or "5.1")."""
-    return re.search(rf"(?<![\w.]){re.escape(number)}(?!\w|\.\d)", words, re.IGNORECASE)
+    """Where `words` first print `number` as a number of its own ("5" is not in "15", "5A", "5.1" or "1.5").
+    Letters may stand right before it, as in "SOUS-TITRE4" and "R4." (C16, KF-H1-04)."""
+    return re.search(rf"(?<!\d)(?<!\d\.){re.escape(number)}(?!\w|\.\d)", words, re.IGNORECASE)
+
+
+def _elsewhere(entries, nodes):
+    """Contents entries that open a provision out of the list's own order while another provision of the same
+    kind and number stands where the list has it: title 1 of book 4 for title 1 of book 1 (S3, C10)."""
+    lists = {}
+    for entry in entries:
+        lists.setdefault(entry.parent.locator if entry.parent else None, []).append(entry)
+    alike = {}
+    for node in nodes.values():
+        number = NUMBER.search(node.label or "")
+        if number and node.kind != "contents_entry":
+            alike.setdefault((node.kind, number[0].casefold()), []).append(node)
+    found = {}
+    for listed in lists.values():
+        places = [(e, nodes[e.target]) for e in sorted(listed, key=lambda e: e.start)]
+        for i, (entry, target) in enumerate(places):
+            number = NUMBER.search(target.label or "")
+            low = places[i - 1][1].start if i else entry.end
+            high = places[i + 1][1].start if i + 1 < len(places) else None
+            if not number or low < target.start and (high is None or target.start < high):
+                continue
+            if any(
+                other is not target and low < other.start and (high is None or other.start < high)
+                for other in alike[target.kind, number[0].casefold()]
+                if target.kind != "contents_entry"
+            ):
+                found[entry.locator] = "out of the order of the list, though the one it lists is in its place"
+    return found
+
+
+def _opening(raw, node):
+    """The first printed line of a passage."""
+    return raw[node.start : node.end].decode().strip().split("\n", 1)[0]
+
+
+def _titled(entry, opening):
+    """Whether a contents entry prints the title a passage opens with."""
+    title = " ".join(re.findall(r"\w+", opening.casefold()))
+    return bool(title) and f" {title} " in f" {' '.join(re.findall(r'\w+', entry.casefold()))} "
 
 
 def destinations(serialized, root):
@@ -134,6 +175,9 @@ def destinations(serialized, root):
     raw = serialized.text.encode()
     nodes = {node.locator: node for node in root.walk()}
     found = []
+    misplaced = _elsewhere(
+        [n for n in nodes.values() if n.kind == "contents_entry" and n.target in nodes], nodes
+    )
     for entry in nodes.values():
         target = nodes.get(entry.target) if entry.kind == "contents_entry" and entry.target else None
         if target is None:
@@ -145,12 +189,23 @@ def destinations(serialized, root):
         why = None
         if around:
             why = "quoted words" if around.kind == "quotation" else "not a provision of this text"
+        elif target is root:
+            why = "the whole document"
+        elif (
+            number
+            and not target.label
+            and not _first_printed(number[0], _opening(raw, target))
+            # Printed without its number, which the list gives it (number_from_contents): its title must be there.
+            and not _titled(raw[entry.start : entry.end].decode(), _opening(raw, target))
+        ):
+            why = f"where “{number[0]}” is not the printed number"
         elif number and target.label and NUMBER.search(target.label):
             words = raw[target.start : target.end].decode()
             at = _first_printed(number[0], words)
             own = NUMBER.search(target.label)[0]
             if own.casefold() != number[0].casefold() or not at:
                 why = f"where “{number[0]}” is not the printed number"
+        why = why or misplaced.get(entry.locator)
         if why:
             leaf = serialized.leaves[entry.leaves[0]] if entry.leaves else None
             message = f"The contents list opens “{entry.label}” at {target.label or target.locator}, {why}"

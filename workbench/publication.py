@@ -91,7 +91,7 @@ def build(document: dict, final: list[dict], reading: dict | None = None) -> Tex
     issues = serialized.issues + derived.issues + structure_inventory.destinations(serialized, derived.root)
     if reading is not None:
         issues += doubled_words(pages, reading)
-        issues += source_regions.issues(final, serialized)
+        issues += source_regions.issues(final, serialized) + source_regions.left_out(reading, final)
     return Text(serialized, derived, issues)
 
 

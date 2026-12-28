@@ -6,7 +6,9 @@ checklist for good. Here a reviewer or an approver marks it looked at, in their 
 
 A mark holds for one warning on one text: its key is made from the warning's kind, page and words and from the
 words it points at (the whole text, for a warning about the document). Where any of them changes, the key does,
-and the warning is shown again. A mark is no part of the text, the Details or the approval, so marking one
+and the warning is shown again. One kind does wait for an answer: words of the original that review left out.
+Marking one says why it is not in the text (source_regions.REASONS), and until each has a reason the document is
+not ready for approval. A mark is no part of the text, the Details or the approval, so marking one
 changes none of them, and pages are routed to review as before. An error cannot be marked: it is fixed.
 """
 
@@ -17,7 +19,7 @@ from collections import Counter
 from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from workbench import auth, claims, publication, structure_words
+from workbench import auth, claims, publication, source_regions, structure_words
 
 JSON_BODY = Body(...)
 
@@ -42,6 +44,20 @@ def keys(text: publication.Text) -> list[str]:
     return out
 
 
+def unanswered(text: publication.Text, store, act_id: str) -> list:
+    """The parts of the original left out of the text with nobody's reason yet: these wait for one before
+    approval, though no other warning does (C08)."""
+    if not any(issue.code == source_regions.LEFT_OUT for issue in text.warnings):
+        return []
+    marks = store.warning_looks(act_id)
+    return [
+        issue
+        for issue, key in zip(text.warnings, keys(text), strict=True)
+        if issue.code == source_regions.LEFT_OUT
+        and not (key in marks and marks[key]["looked"] and marks[key]["reason"] in source_regions.REASONS)
+    ]
+
+
 def summary(text: publication.Text, store, act_id: str) -> dict:
     """The text's check as the document page shows it: each warning with its key and, where someone looked
     at it, who and when. ``words`` is the message as a person reads it, without the addresses in it."""
@@ -51,13 +67,18 @@ def summary(text: publication.Text, store, act_id: str) -> dict:
         issue["words"] = structure_words.spoken(issue["message"], nodes)
     if not out["warnings"]:
         return out
+    out["left_out_reasons"] = source_regions.REASONS
     marks = store.warning_looks(act_id)
     names = store.names({m["author"] for m in marks.values() if m["looked"]})
     for warning, key in zip(out["warnings"], keys(text), strict=True):
         warning["key"] = key
         mark = marks.get(key)
         warning["looked"] = (
-            {"by": names.get(mark["author"], mark["author"]), "at": mark["created_at"].isoformat()}
+            {
+                "by": names.get(mark["author"], mark["author"]),
+                "at": mark["created_at"].isoformat(),
+                **({"why": source_regions.REASONS.get(mark["reason"])} if mark["reason"] else {}),
+            }
             if mark and mark["looked"]
             else None
         )
@@ -86,6 +107,15 @@ def install(app: FastAPI, store, library, review, *, siblings, evict) -> None:
                 409,
                 "This warning or the words it is about have changed. Reload the document to see it as it is.",
             )
+        reason = body.get("reason")
+        if warning.code == source_regions.LEFT_OUT and looked:
+            if not isinstance(reason, str) or reason not in source_regions.REASONS:
+                raise HTTPException(
+                    422,
+                    "Say why these words are not in the text. If they are part of the law, put them back.",
+                )
+        else:
+            reason = None
         with store.engine.begin() as db:
             # One agent per work at a time, as for the rest of the review. An approved document does not refuse
             # it, since a mark is no part of what was approved; an approver marks in the approval pass, with no
@@ -94,7 +124,7 @@ def install(app: FastAPI, store, library, review, *, siblings, evict) -> None:
                                  act_id=act_id, approved_act_ids=[],
                                  approver_action="approver" in roles)  # fmt: skip
             store.mark_warning(db, act_id, key, looked, who["email"],
-                               code=warning.code, page=warning.page, message=warning.message)  # fmt: skip
+                               code=warning.code, page=warning.page, message=warning.message, reason=reason)  # fmt: skip
         out: dict = {"key": key, "looked": looked}
         if claim and claim.get("implicit") and claim.get("claim_token"):
             work = review.details_key(act)

@@ -26,7 +26,7 @@ from pydantic import ValidationError
 
 from operations.coverage import ATTESTATION_ID, AttestationIn
 from operations.dated_reviews import REVIEW_ID, UUID4, DatedReviewIn
-from workbench import auth, content, publication
+from workbench import auth, content, publication, structure_edits
 from workbench.editorial import head_of, histories, problems
 from workbench.store import Conflict
 
@@ -59,6 +59,7 @@ EDITION_MOVED = (
     "given the earlier words: propose it again on the corrected ones."
 )
 EDITION_GONE = "{document} is no longer approved, and this rests on it."
+EDITION_HIDDEN = "Readers no longer have the text of {document}, and this rests on it."
 CHANGES_MOVED = "The reviewed changes of this law are no longer the ones this statement lists."
 JSON_BODY = Body(...)
 
@@ -235,12 +236,39 @@ def pins_of(held: dict) -> list[dict]:
     return out
 
 
-def text_held(store, library, act: dict) -> publication.Text:
-    """A document's text as the workbench holds it now."""
-    return publication.build(
-        publication.as_confirmed(act, store),
-        content.final_pages(library.reading(act["id"]), store.latest_pages(act["id"])),
+def text_held(store, library, act: dict, approval: dict | None = None) -> publication.Text:
+    """A document's text and structure as the workbench holds them now, its structure correction included; or
+    as they stood when ``approval`` was given, whatever was saved since."""
+    reading, work = library.reading(act["id"]), act.get("work") or act["id"]
+    if approval is None:
+        latest = store.latest_pages(act["id"])
+        record, component = store.latest_details(work), store.latest_component_details(act["id"])
+        correction = store.structures_for([act["id"]]).get(act["id"])
+    else:
+        when, revision = approval["created_at"], approval.get("structure_revision")
+
+        def standing(history):
+            return next((row for row in history if row["created_at"] <= when), None)
+
+        latest = store.pages_as_of(act["id"], when)
+        record = standing(store.detail_history(work))
+        component = standing(store.component_detail_history(act["id"]))
+        correction = store.structure_at(act["id"], revision) if revision else None
+    final = content.final_pages(reading, latest)
+    text = publication.build(publication.as_confirmed(act, store, record=record), final, reading)
+    return structure_edits.apply_saved(
+        text,
+        correction,
+        content.content_sha256(final),
+        content.details_sha256(record, component),
+        structure_edits.source_state(reading, latest, record, component),
     )
+
+
+def spans(text: publication.Text) -> dict[str, str]:
+    """The hash of each provision's words, by its locator."""
+    raw = text.serialized.text.encode()
+    return {n.locator: hashlib.sha256(raw[n.start : n.end]).hexdigest() for n in text.structure.nodes}
 
 
 def reviewed_events(store, work: str) -> list[str]:
@@ -272,24 +300,25 @@ def again(store, library) -> dict[str, dict]:
         kept += [(i, h, noun) for i, (h, *_) in histories(rows, key).items() if h["status"] == "approved"]
     pins = {pin["document"] for _i, head, noun in kept for pin in pins_of(head[noun])}
     approvals = store.latest_approvals_for(list(pins)) if pins else {}
+    statuses = store.publication_statuses() if pins else {}
     words: dict[str, dict[str, str]] = {}
 
-    def now_held(document: str) -> dict[str, str]:
+    def as_approved(document: str, approval: dict) -> dict[str, str]:
+        """Each provision's words in the edition as its approval left it. A page or a structure saved since
+        and not approved is no part of it, so a draft neither brings a review back nor sends one away (C05);
+        an approved correction of the structure alone is part of it, though no word changed (C06)."""
         if document not in words:
-            text = text_held(store, library, library.act(document))
-            raw = text.serialized.text.encode()
-            words[document] = {
-                n.locator: hashlib.sha256(raw[n.start : n.end]).hexdigest() for n in text.structure.nodes
-            }
+            text = text_held(store, library, library.act(document), approval)
+            words[document] = spans(text)
         return words[document]
 
     def moved(pin: dict) -> str | None:
         latest = (approvals.get(pin["document"]) or [None])[0]
         if not library.has(pin["document"]) or latest is None or latest["decision"] != "approved":
             return EDITION_GONE.format(**pin)
-        if latest["text_sha256"] == pin["content_hash"]:
-            return None
-        same = now_held(pin["document"]).get(pin["locator"]) == pin["span_hash"]
+        if (statuses.get(pin["document"]) or {}).get("text") != "public":
+            return EDITION_HIDDEN.format(**pin)  # a review rests on an edition readers have (KF-DT-02)
+        same = as_approved(pin["document"], latest).get(pin["locator"]) == pin["span_hash"]
         return None if same else EDITION_MOVED.format(**pin)
 
     out = {}
@@ -329,7 +358,10 @@ def install(app: FastAPI, store, library, review, siblings=None) -> None:
                 422, f"{act['id']} is not approved: a review rests on an approved, published text"
             )
         text = text_held(store, library, act)
-        if approvals[0]["text_sha256"] != text.text_sha256:
+        if (approvals[0]["text_sha256"], approvals[0]["structure_sha256"]) != (
+            text.text_sha256,
+            text.structure_sha256,
+        ):
             raise HTTPException(
                 422, f"{act['id']} has changed since it was approved: approve it again before it is relied on"
             )

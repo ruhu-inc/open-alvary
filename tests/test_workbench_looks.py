@@ -14,14 +14,16 @@ DOUBLED = [{"kind": "paragraph", "text": "1. Accounts prepared prepared under se
 
 
 @pytest.fixture
-def world(tmp_path):
+def world(tmp_path, monkeypatch):
     (tmp_path / f"{ACT}.reading.json").write_text(json.dumps(reading()))
     store = Store(connect(f"sqlite:///{tmp_path / 'workbench.db'}"))
     store.add_operator("reviewer@example.org", "Rev", {"reviewer"})
     store.add_operator("approver@example.org", "App", {"approver"})
     store.add_operator("agent@example.org", "Agent", {"reviewer"}, agent=True)
     store.add_operator("admin@example.org", "Adm", {"admin"})
-    return store, content.Library(tmp_path)
+    library = content.Library(tmp_path)
+    monkeypatch.setattr(library, "image", lambda act_id, page: tmp_path)
+    return store, library
 
 
 def document(browser):
