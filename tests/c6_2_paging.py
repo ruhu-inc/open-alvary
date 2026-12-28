@@ -37,6 +37,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from fastapi.testclient import TestClient  # noqa: E402
+from test_workbench import node
 
 from workbench import content, queue  # noqa: E402
 from workbench.app import create_app  # noqa: E402
@@ -57,9 +58,8 @@ def reading(pages: int) -> dict:
     return {
         "input_sha256": "a" * 64, "primary": "test-reader", "checks": [],
         "summary": {"pages": pages, "missing_checks": []},
-        "pages": [{"page": n, "text": f"Article {n}.", "flags": [],
-                   "nodes": [{"kind": "paragraph", "text": f"Article {n}.", "bbox": [0, 0, 1, 1]}]}
-                  for n in range(1, pages + 1)],
+        "pages": [{"page": n, "text": f"Article {n}.", "flags": [], "checks": {}, "tables": [], "furniture": [],
+                   "nodes": [node(f"Article {n}.", page=n)]} for n in range(1, pages + 1)],
     }  # fmt: skip
 
 
@@ -75,7 +75,7 @@ def entries(count: int, rng: random.Random) -> list[dict]:
                 "jurisdiction": "rw",
                 "language": ("en", "fr")[n % 2],
                 "type": rng.choice(KINDS),
-                "currency": rng.choice(CURRENCIES),
+                "currency": {"status": rng.choice(CURRENCIES)},
                 "title": f"Law {rng.randrange(count // 4 or 1)}",
                 "year": rng.randrange(1960, 2025),
                 "page_count": 1 + n % 3,
