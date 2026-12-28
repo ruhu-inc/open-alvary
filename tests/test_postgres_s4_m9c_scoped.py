@@ -479,3 +479,25 @@ def test_findings_require_both_public_texts_even_where_metadata_remains(cases, v
         )
     assert v1.get(f"/sources/{work}").status_code == 200
     assert served(v1) == [] and served(v1, CITING) == []
+
+
+def test_a_finding_is_taken_back_whatever_became_of_what_it_rested_on(cases, v1):
+    """A dispute or a withdrawal never waits for the words, the proposition or the citation to be there;
+    and a judgment's whole history, as the workbench exports it, stages with a last step that takes back."""
+    put(cases, finding(FOLLOWS_P))
+    gone = proposition(P, "the first issue", revision=2, review_state="withdrawn")
+    precedent.stage(cases.engine, precedent.PrecedentFile.model_validate({"propositions": [gone]}))
+    publish(cases, to_act(), to_judgment(review_state="withdrawn"))
+    history = [finding(FOLLOWS_P), finding(FOLLOWS_P, revision=2, review_state="contested"),
+               finding(FOLLOWS_P, revision=3, review_state="withdrawn")]  # fmt: skip
+    assert put(cases, *history) == {"added": 2, "unchanged": 1}
+    out = told(cases)
+    assert out["treatments"] == out["unresolved"] == []
+    # A history first staged after its passage was taken out is recorded, for its last step stands on nothing.
+    never = {"quote": "Words since taken out.", "forum": "ng-fhc", "forum_jurisdiction": "ng"}
+    put(cases, finding(RIVAL, **never), finding(RIVAL, revision=2, review_state="withdrawn", **never))
+    # But nothing stands again without them.
+    with pytest.raises(Refused, match="not a reviewed citation"):
+        put(cases, finding(FOLLOWS_P, revision=4))
+    with pytest.raises(Refused, match="not a reviewed citation"):
+        put(cases, finding(DISTINGUISHES_Q, Q, citation=TO_JUDGMENT[:-1] + "9", review_state="withdrawn"))

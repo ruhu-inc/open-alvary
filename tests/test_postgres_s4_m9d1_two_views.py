@@ -208,3 +208,46 @@ def test_an_amendment_is_not_behind_a_link_that_says_repeals(store, tmp_path):
     laws(store, link(LATER, "repeals", WORK))
     record(store, event("substituted", ("sec_2",)))
     assert "effects" not in listed(store, tmp_path, WORK)[("repealed_by", LATER)]
+
+
+def test_a_partial_repeal_and_two_dates_that_disagree_stay_in_their_own_parts(store, tmp_path):
+    """GRF-T11: one provision repealed is not the law repealed, from either record; and two reviewed dates
+    are both told, never one chosen."""
+    laws(store, link(LATER, "amends", WORK), link(LATER, "cites", WORK), link(WORK, "cites", LATER))
+    gone = event("repealed", ("sec_3",))
+    one, other_date = event("substituted"), event("substituted", date_from="2025-01-01")
+    record(store, gone, one, other_date)
+    for work, kind in ((WORK, "amended_by"), (LATER, "amends")):
+        links = listed(store, tmp_path, work)
+        other = LATER if work == WORK else WORK
+        assert links[(kind, other)]["effects"] == {
+            "changes": 3, "whole": False, "parts": ["sec_2", "sec_3"], "dates_differ": True
+        }  # fmt: skip
+        # The two cite each other: a loop that is as it should be, read one step at a time.
+        assert ("cites", other) in links and ("cited_by", other) in links
+        assert not {"repeals", "repealed_by"} & {k for k, _ in links}
+    changes = TestClient(create_site_app(store, tmp_path)).get(f"/sources/{WORK}/legal-changes").json()
+    assert sorted(c["effective_from"] for c in changes["items"]) == ["2024-03-01", "2024-03-01", "2025-01-01"]
+    assert "sec_4" not in str(changes)
+
+
+def test_when_an_id_turns_out_to_be_two_laws_nothing_is_told_of_the_wrong_one(store, tmp_path):
+    """GRF-T11, an alias split: a workbench ID published as one law is found to be another. The change
+    leaves the first, and is told of the second only once it is reviewed as that law's."""
+    laws(store, link(LATER, "amends", WORK), link(LATER, "amends", OTHER))
+    wrong = event("substituted", (), of="wb-example")
+
+    def publish(aliases, *items):
+        return legal_changes.publish(store.engine, dict(items), {}, aliases, set(), answers={})
+
+    publish({"wb-example": WORK}, wrong)
+    assert "effects" in listed(store, tmp_path, WORK)[("amended_by", LATER)]
+    for _ in range(2):
+        report = publish({"wb-example": OTHER}, wrong)
+        assert [q["event_id"] for q in report["quarantined"]] == [wrong[0]]  # an event keeps its law
+        for work in (WORK, OTHER):
+            assert "effects" not in listed(store, tmp_path, work)[("amended_by", LATER)]
+    right = event("substituted", (), of="wb-example")
+    publish({"wb-example": OTHER}, right)
+    assert "effects" in listed(store, tmp_path, OTHER)[("amended_by", LATER)]
+    assert "effects" not in listed(store, tmp_path, WORK)[("amended_by", LATER)]

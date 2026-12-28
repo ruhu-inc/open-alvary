@@ -132,7 +132,8 @@ def _stands(t: dict) -> str:
 def stage(engine, file: AssertionFile) -> dict:
     """Write the file's revisions once each, all or none. A treatment is of a proposition of the very
     judgment its citation cites, approved at the revision named. Afterwards each scope has at most one
-    live approved finding: a disagreement is recorded as contested, not as two conclusions."""
+    live approved finding: a disagreement is recorded as contested, not as two conclusions. A dispute
+    or a withdrawal is recorded whatever has become of the words, the citation or the proposition."""
     from api.store import check_legacy_authority
     from changes.record import current, digest
     from operations.citations import _parts, _service, words_of
@@ -146,18 +147,35 @@ def stage(engine, file: AssertionFile) -> dict:
         a = t["treatment_assertion"]
         conn.execute(text("SELECT pg_advisory_xact_lock(hashtext('open_alvary.treatment_assertion'))"))
         service, parts = _service(conn), {}
+        last = {item.id: item.revision for item in sorted(file.assertions, key=lambda i: i.revision)}
         for item in file.assertions:
+            body = json.loads(item.model_dump_json())
+            held = dict(
+                conn.execute(
+                    text(f"SELECT revision, body_hash FROM {a} WHERE assertion_id = :id"), {"id": item.id}
+                ).all()
+            )
+            if item.revision in held:
+                if held[item.revision] != digest(body):
+                    raise Refused(f"{item.id} revision {item.revision} is recorded: it is not edited")
+                report["unchanged"] += 1
+                continue
             link = conn.execute(
                 text(
-                    f"SELECT citing_work, cited_work FROM {t['citation']} WHERE citation_id = :id"
-                    " AND review_state = 'reviewed'"
+                    f"SELECT citing_work, cited_work, review_state FROM {t['citation']} WHERE citation_id = :id"
                 ),
                 {"id": item.citation},
             ).one_or_none()
-            if link is None:
+            # What a finding rests on is asked of one that is to stand. A step a later one in this file
+            # replaces, and a dispute or a withdrawal of what was recorded, never wait for the words: they
+            # may be what was taken out.
+            stands = item.revision == last[item.id] and (
+                item.review_state == "approved" or (item.review_state == "contested" and item.revision == 1)
+            )
+            if link is None or (stands and link.review_state != "reviewed"):
                 raise Refused(f"{item.id}: its citation is not a reviewed citation")
             cited = link.cited_work
-            if item.review_state != "withdrawn":
+            if stands:
                 kinds = current(conn, {link.citing_work, cited})
                 if any((kinds.get(w) or {}).get("projection", {}).get("document_type") != "judgment"
                        for w in (link.citing_work, cited)):  # fmt: skip
@@ -169,7 +187,7 @@ def stage(engine, file: AssertionFile) -> dict:
                     raise Refused(
                         f"{item.id}: its passage is not the words of {item.locator} of the citing judgment"
                     )
-            if item.family == "treatment" and item.review_state != "withdrawn":
+            if item.family == "treatment" and stands:
                 of = conn.execute(
                     text(
                         f"SELECT decision, review_state FROM {t['proposition']} WHERE proposition_id = :p"
@@ -183,17 +201,6 @@ def stage(engine, file: AssertionFile) -> dict:
                     )
                 if of.decision != cited:
                     raise Refused(f"{item.id}: that is not a proposition of the judgment this citation cites")
-            body = json.loads(item.model_dump_json())
-            held = dict(
-                conn.execute(
-                    text(f"SELECT revision, body_hash FROM {a} WHERE assertion_id = :id"), {"id": item.id}
-                ).all()
-            )
-            if item.revision in held:
-                if held[item.revision] != digest(body):
-                    raise Refused(f"{item.id} revision {item.revision} is recorded: it is not edited")
-                report["unchanged"] += 1
-                continue
             if item.revision != max(held, default=0) + 1:
                 raise Refused(f"{item.id}: the next revision is {max(held, default=0) + 1}")
             if (
