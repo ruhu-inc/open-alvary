@@ -566,13 +566,16 @@ class Store:
                     ):
                         raise ValueError(f"{name} are immutable; create a new version")
                     # Compare the locked source, even on the first write after upgrade.
-                    # Only field names reach the recorder. Never put status notes in event data.
+                    # Only field names reach the recorder. Never put status notes or details in event data.
                     if name == "sources" and old is not None:
                         changed = [
                             field
                             for field in ("legal_status_detail", "status_as_of", "status_note")
                             if old.get(field) != payload.get(field)
                         ]
+                        # Details first published with a record that had none correct nothing.
+                        if old.get("details") and old["details"] != payload.get("details"):
+                            changed.append("details")
                         if changed:
                             status_changes[model.id] = changed
                     row = {

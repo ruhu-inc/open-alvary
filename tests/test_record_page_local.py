@@ -357,3 +357,25 @@ def test_a_byte_budget_that_is_used_up_refuses_with_a_code_and_counts_no_text(
     body = refused.json()
     assert body["code"] == code and body["retryable"] is True and body["title"] != "Request refused"
     assert "canonical_text" not in refused.text and traffic.read == []
+
+
+def test_the_reviewed_details_are_on_the_records_own_answer_and_in_no_list(tmp_path):
+    client = _client(tmp_path)
+    details = client.get(LAW).json()["details"]
+    assert [step["name"] for step in details["steps"]] == [
+        "Passed by the Chamber of Deputies",
+        "Passed by the Senate",
+        "Promulgated by the President",
+        "Commenced",
+    ]
+    assert details["steps"][1] == {
+        "kind": "passed",
+        "name": "Passed by the Senate",
+        "absent": "not_in_source",
+    }
+    assert details["steps"][2]["signed_by"]["name"] == "An Invented Signatory"
+    assert "details" not in client.get(f"/site/v1/sources/{record_page_local.LONG_ID}").json()
+    for page in ("/site/v1/sources?jurisdiction=rw", "/site/v1/search?q=invented"):
+        answer = client.get(page)
+        assert answer.status_code == 200 and answer.json()["items"]
+        assert "Invented Signatory" not in answer.text and '"details"' not in answer.text

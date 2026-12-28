@@ -2031,6 +2031,30 @@ def test_status_only_updates_announce_field_names_once_and_no_note_values(feed):
     assert "Fictional identifying note" not in json.dumps(events(store), default=str)
 
 
+def test_corrected_details_are_announced_by_name_and_first_ones_are_not_a_correction(feed):
+    from schema.models import DetailPerson, RecordDetails
+
+    store, client = feed
+    work = "ng-foi-act-2011"
+
+    def signed(name):
+        def change(corpus):
+            source = next(s for s in corpus.sources if s.id == work)
+            source.details = RecordDetails(
+                form="gazette_publication", version="As enacted", signed_by=DetailPerson(name=name)
+            )
+
+        return change
+
+    edit(store, signed("First Fictional Signatory"))
+    assert of_type(client, "metadata_corrected") == []
+    edit(store, signed("Second Fictional Signatory"))
+    edit(store, signed("Second Fictional Signatory"))
+    [event] = of_type(client, "metadata_corrected")
+    assert event["changed_fields"] == ["details"] and not event.get("previous")
+    assert "Fictional Signatory" not in json.dumps(events(store), default=str)
+
+
 def test_comparison_page_batches_visibility_and_retirement_checks(feed, cleared):
     from hashlib import sha256
     from time import monotonic

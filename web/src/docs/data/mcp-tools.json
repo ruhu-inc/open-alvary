@@ -3618,6 +3618,28 @@
           "title": "AuthorityEvidence",
           "type": "object"
         },
+        "CaseMember": {
+          "additionalProperties": true,
+          "description": "A party to a case or a judge who heard it, with the part each took.",
+          "properties": {
+            "name": {
+              "minLength": 1,
+              "title": "Name",
+              "type": "string"
+            },
+            "role": {
+              "minLength": 1,
+              "title": "Role",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "role"
+          ],
+          "title": "CaseMember",
+          "type": "object"
+        },
         "ChangesSummary": {
           "additionalProperties": true,
           "description": "What later laws did to a record's words, before any part is read (legal-status plan, Phase 2B):\nhow many reviewed changes, the parts they touch, and how many no public text includes.",
@@ -3652,6 +3674,192 @@
             "not_in_text"
           ],
           "title": "ChangesSummary",
+          "type": "object"
+        },
+        "DetailCourt": {
+          "additionalProperties": true,
+          "properties": {
+            "name": {
+              "minLength": 1,
+              "title": "Name",
+              "type": "string"
+            },
+            "division": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Division"
+            },
+            "seat": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Seat"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "title": "DetailCourt",
+          "type": "object"
+        },
+        "DetailPerson": {
+          "additionalProperties": true,
+          "description": "Someone who signed or certified, as printed.",
+          "properties": {
+            "name": {
+              "minLength": 1,
+              "title": "Name",
+              "type": "string"
+            },
+            "office": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Office"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "title": "DetailPerson",
+          "type": "object"
+        },
+        "DetailStep": {
+          "additionalProperties": true,
+          "description": "One step in how the document was made, in its jurisdiction's order, under the name that jurisdiction\ngives it. With no date, ``absent`` says why: the reviewer looked and this copy does not state it, or it\nis not yet known. A step that does not apply is left out.",
+          "properties": {
+            "kind": {
+              "enum": [
+                "introduced",
+                "first_reading",
+                "second_reading",
+                "committee_stage",
+                "third_reading",
+                "passed",
+                "concurred",
+                "certified",
+                "presented_for_assent",
+                "assented",
+                "withheld_assent",
+                "promulgated",
+                "signed",
+                "made",
+                "laid",
+                "approved",
+                "adopted",
+                "published",
+                "commenced",
+                "amended",
+                "repealed",
+                "expired",
+                "suspended",
+                "annulled",
+                "struck_down",
+                "lapsed",
+                "withdrawn",
+                "referendum",
+                "filed",
+                "heard",
+                "reserved",
+                "decided",
+                "delivered",
+                "corrected",
+                "reported",
+                "opened_for_signature",
+                "ratified",
+                "acceded",
+                "entered_into_force",
+                "denounced",
+                "domesticated",
+                "issued"
+              ],
+              "title": "Kind",
+              "type": "string"
+            },
+            "name": {
+              "minLength": 1,
+              "title": "Name",
+              "type": "string"
+            },
+            "date": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/StatedDate"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "by": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "By"
+            },
+            "signed_by": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/DetailPerson"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "absent": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "not_in_source",
+                    "unknown"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Absent"
+            }
+          },
+          "required": [
+            "kind",
+            "name"
+          ],
+          "title": "DetailStep",
           "type": "object"
         },
         "LinkedAct": {
@@ -3856,6 +4064,174 @@
           "title": "PublicationView",
           "type": "object"
         },
+        "RecordDetails": {
+          "additionalProperties": true,
+          "description": "What a reviewer confirmed of the document beside its text (DETAILS-1), as its approved record states\nit: how it was made, who signed, and what it was made from or under; for a judgment, its court, judges\nand parties. ``not_stated`` names what the reviewer looked for and this copy does not state. The gazette\nis not here: an appearance in a series is shown only once it is checked against the issue\n(PublicationView). Never recorded for a case in which a name is withheld.",
+          "properties": {
+            "full_title": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Full Title"
+            },
+            "number": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Number"
+            },
+            "form": {
+              "enum": [
+                "gazette_publication",
+                "certified_copy",
+                "official_reprint",
+                "revised_edition",
+                "law_report",
+                "court_copy",
+                "official_website",
+                "unofficial"
+              ],
+              "title": "Form",
+              "type": "string"
+            },
+            "version": {
+              "minLength": 1,
+              "title": "Version",
+              "type": "string"
+            },
+            "steps": {
+              "items": {
+                "$ref": "#/$defs/DetailStep"
+              },
+              "title": "Steps",
+              "type": "array"
+            },
+            "bill": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Bill"
+            },
+            "made_under": {
+              "items": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "title": "Made Under",
+              "type": "array"
+            },
+            "maker": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Maker"
+            },
+            "signed_by": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/DetailPerson"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "court": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/DetailCourt"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "case_numbers": {
+              "items": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "title": "Case Numbers",
+              "type": "array"
+            },
+            "judges": {
+              "items": {
+                "$ref": "#/$defs/CaseMember"
+              },
+              "title": "Judges",
+              "type": "array"
+            },
+            "case_parties": {
+              "items": {
+                "$ref": "#/$defs/CaseMember"
+              },
+              "title": "Case Parties",
+              "type": "array"
+            },
+            "outcome": {
+              "items": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "title": "Outcome",
+              "type": "array"
+            },
+            "not_stated": {
+              "items": {
+                "enum": [
+                  "full_title",
+                  "number",
+                  "bill",
+                  "made_under",
+                  "maker",
+                  "signed_by",
+                  "case_numbers",
+                  "judges",
+                  "case_parties"
+                ],
+                "type": "string"
+              },
+              "title": "Not Stated",
+              "type": "array"
+            }
+          },
+          "required": [
+            "form",
+            "version"
+          ],
+          "title": "RecordDetails",
+          "type": "object"
+        },
         "RegionalView": {
           "additionalProperties": true,
           "description": "A regional instrument's legal effect, as its reviewed record states it (JUR-04, DAT-03).",
@@ -3946,6 +4322,50 @@
             "kind"
           ],
           "title": "SeriesRef",
+          "type": "object"
+        },
+        "StatedDate": {
+          "additionalProperties": true,
+          "description": "A reviewed date as its record gives it (schema.record.Dated): the date, how precise it is, and as\nprinted when the record keeps that. A date with no normalised value is never compared.",
+          "properties": {
+            "value": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Value"
+            },
+            "precision": {
+              "default": "day",
+              "enum": [
+                "day",
+                "month",
+                "year"
+              ],
+              "title": "Precision",
+              "type": "string"
+            },
+            "printed": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Printed"
+            }
+          },
+          "title": "StatedDate",
           "type": "object"
         },
         "StatedDateView": {
@@ -4375,6 +4795,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/TreatyView"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "details": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RecordDetails"
             },
             {
               "type": "null"

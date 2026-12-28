@@ -69,6 +69,7 @@ import {
   useReading,
 } from "./published";
 import { LiveStatsBlock } from "./livestats";
+import { ReviewedDetails } from "./made";
 
 // The documentation loads only when a /docs page is opened.
 const DocsSite = React.lazy(() => import("./docs/DocsSite"));
@@ -1029,6 +1030,7 @@ function Reader({ id }: { id: string }) {
           </div>
           <aside>
             <SourceRecord source={s} rights={rights.data?.record} textLanguage={reading?.version.language} alone brief />
+            <ReviewedDetails key={s.id} source={s} folded={reading ? Boolean(reading.laid?.contents.length) : s.has_full_text} />
           </aside>
         </div>
       </div>

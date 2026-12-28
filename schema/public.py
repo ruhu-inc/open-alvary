@@ -15,6 +15,7 @@ from schema.models import (
     Jurisdiction,
     LanguageRule,
     Nonempty,
+    RecordDetails,
     RightsRecord,
     RightsStatus,
     Source,
@@ -203,6 +204,8 @@ class SourceView(Source):
     # Answered on the record's editions and texts instead (API-02), so the record's answer is unchanged.
     editions: list[Edition] = Field(default_factory=list, exclude=True)
     language_rule: LanguageRule | None = Field(default=None, exclude=True)
+    # Answered on the record's own page only (SourceDetail).
+    details: RecordDetails | None = Field(default=None, exclude=True)
     # Absent from every record that is neither a regional instrument nor a treaty.
     regional: RegionalView | None = Field(**OMIT)
     treaty: TreatyView | None = Field(**OMIT)
@@ -216,6 +219,9 @@ class SourceDetail(SourceView):
     # Absent says nothing about whether the record was published anywhere: only that no appearance in a
     # series is checked and shown.
     publications: tuple[PublicationView, ...] | None = Field(**OMIT)
+    # Absent when none is published: not every record's details are reviewed, and a case in which a name is
+    # withheld has none.
+    details: RecordDetails | None = Field(**OMIT)
 
 
 class RightsViewRecord(RightsRecord):

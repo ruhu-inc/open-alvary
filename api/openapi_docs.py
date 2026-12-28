@@ -2499,6 +2499,55 @@ FIELDS["SourceDetail"] = FIELDS["SourceView"] | {
     "that a reviewer checked against the printed issue, oldest first. Only on the answer for one "
     "record, never in a list or a search. Absent when none is checked and shown: that says nothing "
     "about whether the record was published anywhere.",
+    "details": "What a reviewer confirmed of the document beside its text: how it was made, who signed it "
+    "and what it was made under or, for a judgment, its court, judges and parties. Only on the answer for "
+    "one record. Absent when none is published; a case in which a name is withheld has none.",
+}
+FIELDS |= {
+    "RecordDetails": {
+        "full_title": "The full or long title as printed; for a judgment, the full case name.",
+        "number": "Its number, as printed when that is recorded.",
+        "form": "What copy the text was read from: `gazette_publication`, `certified_copy` (as passed and "
+        "certified, before the gazette), `official_reprint`, `revised_edition`, `law_report`, `court_copy`, "
+        "`official_website` or `unofficial`.",
+        "version": "Which version it is, such as `As enacted`.",
+        "steps": "The steps by which it was made, in its jurisdiction's order.",
+        "bill": "The Bill it was enacted from.",
+        "made_under": "The laws it was made under, as cited.",
+        "maker": "Who made it, for an instrument made under a law.",
+        "signed_by": "Who signed it, for an instrument or order.",
+        "court": "The court that decided it.",
+        "case_numbers": "The case or suit numbers.",
+        "judges": "The judges who heard it, each with the part they took.",
+        "case_parties": "The parties, each with their role.",
+        "outcome": "How it was decided, such as `allowed` or `dismissed`.",
+        "not_stated": "The details above that the reviewer looked for and this copy does not state. A detail "
+        "neither given nor named here was not recorded.",
+    },
+    "DetailStep": {
+        "kind": "The step's kind, such as `passed`, `assented`, `published` or `commenced`.",
+        "name": "What its jurisdiction calls it, such as `Passed by the Senate`.",
+        "date": "When it happened. Absent when `absent` says why there is no date.",
+        "by": "The chamber or body that took it, when recorded.",
+        "signed_by": "Who signed or certified it, when recorded.",
+        "absent": "Why there is no date: `not_in_source` (this copy does not state it) or `unknown` (not yet "
+        "known).",
+    },
+    "StatedDate": {
+        "value": "The date (for a month or a year, its first day); null when the record gives none.",
+        "precision": "How precise it is: `day`, `month` or `year`.",
+        "printed": "The date as printed; null when the record does not keep it.",
+    },
+    "DetailPerson": {"name": "The name as signed.", "office": "The office held, when recorded."},
+    "DetailCourt": {
+        "name": "The court's name.",
+        "division": "Its division, when recorded.",
+        "seat": "Where it sat, when recorded.",
+    },
+    "CaseMember": {
+        "name": "The name as printed.",
+        "role": "The part taken, such as `appellant` or `presiding`.",
+    },
 }
 
 

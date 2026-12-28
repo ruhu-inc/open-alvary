@@ -115,6 +115,8 @@ ADDED = {
     "GET /changes/{event_id} 200.reference: new field": "`reference` object",
     # M11b-02: where a record was published, and the series themselves.
     "GET /sources/{source_id} 200.publications: new field": "now has `publications`",
+    # DETAILS-1: what a reviewer confirmed of a document beside its text.
+    "GET /sources/{source_id} 200.details: new field": "now has `details`",
     "GET /series: new operation": "list-series",
     "GET /series/{series_id}: new operation": "get-series",
     # M11b-02: changes read by the series their record was published in.

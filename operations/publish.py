@@ -90,13 +90,18 @@ from schema.jurisdictions import catalogue_entry, registry
 from schema.models import (
     Amendment,
     Authority,
+    CaseMember,
     Citation,
     Corpus,
+    DetailCourt,
+    DetailPerson,
+    DetailStep,
     Edition,
     Language,
     LanguageRule,
     PartyStatus,
     Permission,
+    RecordDetails,
     RegionalEffect,
     RightsRecord,
     RightsStatus,
@@ -107,8 +112,10 @@ from schema.models import (
     StructureNode,
     TreatyStatus,
 )
+from schema.record import EVENTS
 from workbench import content
 from workbench.content import Library
+from workbench.record_view import label_of, steps_for
 from workbench.review import Review
 from workbench.store import (
     PUBLISH_TIME_LIMIT,
@@ -760,6 +767,7 @@ def catalogue_entries(item: Approved, decision: dict) -> dict:
         language_rule=language_rule(record),
         regional=regional_effect(record),
         treaty=treaty_status(record),
+        details=record_details(record),
     )
     rights = RightsRecord(
         id=f"rights-{item.work}",
@@ -872,6 +880,129 @@ def treaty_status(record) -> TreatyStatus | None:
         parties_complete_as_of=profile.parties_complete_as_of,
         parties_complete_evidence=_stated(profile.parties_complete_evidence),
     )
+
+
+# Where a record accounts for a detail it does not give, by the name the catalogue gives that detail.
+ACCOUNTED = {
+    "identity.full_title": "full_title",
+    "identity.numbers": "number",
+    "profile.bill": "bill",
+    "profile.made_under": "made_under",
+    "profile.maker": "maker",
+    "profile.signed_by": "signed_by",
+    "profile.case_numbers": "case_numbers",
+    "profile.bench": "judges",
+    "profile.parties": "case_parties",
+}
+
+
+def record_details(record) -> RecordDetails | None:
+    """What the reviewed record states of the document beside its text (DETAILS-1). None where anything of
+    it is withheld, however the reviewer marked it: a case number, a judge or a date may each tell whose
+    case it is, and the approver confirms no such wording (published_wording)."""
+    profile, identity = record.profile, record.identity
+    if (
+        getattr(profile, "anonymisation", "none") != "none"
+        or any(getattr(party, "anonymised", False) for party in getattr(profile, "parties", ()))
+        or any(absent.reason == "withheld" for absent in record.absent.values())
+    ):
+        return None
+
+    def person(given):
+        return DetailPerson(name=given.name, office=given.office) if given else None
+
+    def members(given):
+        return [CaseMember(name=m.name, role=m.role) for m in given]
+
+    number = identity.numbers[0] if identity.numbers else None
+    bill = getattr(profile, "bill", None)
+    maker = getattr(profile, "maker", None)
+    judgment = profile.family == "judgment"
+    not_stated = [
+        name
+        for path, name in ACCOUNTED.items()
+        if path in record.absent
+        and record.absent[path].reason == "not_in_source"
+        and (judgment or name != "case_parties")  # a treaty's parties are on its own status
+    ]
+    return RecordDetails(
+        full_title=identity.full_title,
+        number=(number.printed or number.value) if number else None,
+        form=record.text.form,
+        version=record.text.version.label,
+        steps=_making(record),
+        bill=bill.citation if bill else None,
+        made_under=[
+            r.citation for r in (*getattr(profile, "made_under", ()), *getattr(profile, "basis", ()))
+        ],
+        maker=maker.name if maker else None,
+        signed_by=person(getattr(profile, "signed_by", None)),
+        court=DetailCourt(name=profile.court.name, division=profile.court.division, seat=profile.court.seat)
+        if judgment
+        else None,
+        case_numbers=list(profile.case_numbers) if judgment else [],
+        judges=members(profile.bench) if judgment else [],
+        case_parties=members(profile.parties) if judgment else [],
+        outcome=list(profile.outcome) if judgment else [],
+        not_stated=not_stated,
+    )
+
+
+def _making(record) -> list[DetailStep]:
+    """The steps by which the document was made, in its jurisdiction's order, then any other dated event.
+    A step the reviewer accounted for as not stated or not yet known is said; one that does not apply, or
+    that nobody accounted for, is left out."""
+    given = {e.step: e for e in record.events if e.step}
+    steps, said = [], set()
+
+    def dated(event, name):
+        return DetailStep(
+            kind=event.kind,
+            name=name,
+            date=_date(event.when),
+            by=event.by.name if event.by else None,
+            signed_by=DetailPerson(name=event.person.name, office=event.person.office)
+            if event.person
+            else None,
+        )
+
+    def missing(kind, name, path):
+        absent = record.absent.get(path)
+        if absent and absent.reason in ("not_in_source", "unknown"):
+            steps.append(DetailStep(kind=kind, name=name, absent=absent.reason))
+
+    for step in steps_for(registry().get(record.place.code), record.identity.type):
+        said.add(step.event)
+        if step.id in given:
+            steps.append(dated(given.pop(step.id), step.label))
+        else:
+            missing(step.event, step.label, f"step:{step.id}")
+    left = {id(e) for e in given.values()}
+    for event in record.events:
+        if event.step is None or id(event) in left:
+            said.add(event.kind)
+            steps.append(dated(event, label_of(event.kind)))
+    for path in record.absent:
+        kind = path.removeprefix("event:")
+        if kind != path and kind in EVENTS and kind not in said:
+            missing(kind, label_of(kind), path)
+    return steps
+
+
+def details_words(details: RecordDetails | None) -> list[str]:
+    """Every word the published details say, for the check that a withheld name is in none (still_naming)."""
+
+    def words(value):
+        if isinstance(value, str):
+            yield value
+        elif isinstance(value, dict):
+            for inner in value.values():
+                yield from words(inner)
+        elif isinstance(value, list):
+            for inner in value:
+                yield from words(inner)
+
+    return list(words(details.model_dump(mode="json"))) if details else []
 
 
 def aliases(work: str, citation: str, identity, withheld: list[str] | None = None) -> list[Citation]:
@@ -3072,7 +3203,7 @@ def settle_edits(texts: Texts, previous: dict[str, dict], waiting: set[str], app
 
 def still_naming(corpus: Corpus, approved: list[Approved], told=lambda works: {}) -> set[str]:
     """The public records whose details now withhold a name that something public still gives: the record's
-    title, citation, summary, official link or an alias, or what the change log still tells of it (``told``,
+    title, citation, summary, reviewed details, official link or an alias, or what the change log still tells of it (``told``,
     changes.feed.Feed.told_of), its own events or another record's that name it. Such a record comes down in
     confidence, and that is what stops the log telling anything announced before (changes.feed)."""
     sources = {s.id: s for s in corpus.sources}
@@ -3089,7 +3220,14 @@ def still_naming(corpus: Corpus, approved: list[Approved], told=lambda works: {}
         cited = [c.value for c in corpus.citations if c.source_id == work]
         said = logged.get(work) or {"words": [], "links": []}
         if names_anyone(
-            [source.title, source.citation, source.summary, *cited, *said["words"]],
+            [
+                source.title,
+                source.citation,
+                source.summary,
+                *details_words(source.details),
+                *cited,
+                *said["words"],
+            ],
             names,
             links=[str(source.canonical_url), *said["links"]],
         ):

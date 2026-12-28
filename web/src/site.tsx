@@ -1,6 +1,7 @@
 // Pieces of the public site shared by the site itself and the review workbench's preview of it,
 // so the preview shows exactly what readers will see.
 
+import { NumberRow } from "./made";
 import React, { createContext, useContext } from "react";
 import { ArrowRight, ArrowUpRight, Menu, X } from "lucide-react";
 import { safeDecode } from "./safe";
@@ -55,6 +56,50 @@ export type Source = {
   language_name?: string | null;
   // On a record page: each gazette or official journal issue it appeared in, as a reviewer checked it.
   publications?: Publication[] | null;
+  // On a record page: what a reviewer confirmed beside the text, a treaty's standing and a regional
+  // instrument's effect.
+  details?: RecordDetails | null;
+  treaty?: {
+    adopted_by?: string;
+    depositary?: string;
+    entered_into_force?: Dated;
+    parties?: TreatyParty[];
+    parties_complete_as_of?: string;
+  } | null;
+  regional?: { organ: string; legal_effect: string; transposition_deadline?: string } | null;
+};
+export type Dated = { value?: string | null; precision?: string; printed?: string | null };
+export type TreatyParty = {
+  party: string;
+  signed?: Dated;
+  ratified?: Dated;
+  acceded?: Dated;
+  denounced?: Dated;
+};
+type Signer = { name: string; office?: string };
+export type RecordDetails = {
+  full_title?: string;
+  number?: string;
+  form: string;
+  version: string;
+  steps?: {
+    kind: string;
+    name: string;
+    date?: Dated;
+    by?: string;
+    signed_by?: Signer;
+    absent?: "not_in_source" | "unknown";
+  }[];
+  bill?: string;
+  made_under?: string[];
+  maker?: string;
+  signed_by?: Signer;
+  court?: { name: string; division?: string; seat?: string };
+  case_numbers?: string[];
+  judges?: { name: string; role: string }[];
+  case_parties?: { name: string; role: string }[];
+  outcome?: string[];
+  not_stated?: string[];
 };
 export type SeriesRef = { id: string; name: string; kind: string };
 export type Publication = {
@@ -551,6 +596,7 @@ export function SourceRecord({
           )}
           <dt>Citation</dt>
           <dd>{s.citation}</dd>
+          <NumberRow source={s} />
           {s.publications?.length ? (
             <>
               <dt>Published in</dt>

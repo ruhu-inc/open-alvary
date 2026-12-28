@@ -16,7 +16,7 @@ from pydantic import (
     model_validator,
 )
 
-from schema.record import EXPRESSION_AUTHORITY, LEGAL_EFFECTS
+from schema.record import EVENTS, EXPRESSION_AUTHORITY, LEGAL_EFFECTS, TEXT_FORMS
 from schema.record import LEGAL_STATUS as REVIEWED_STATUS
 
 ID = Annotated[str, Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$")]
@@ -218,6 +218,86 @@ class TreatyStatus(Model):
         return self
 
 
+# A reviewed detail that was not recorded is left out of the row and of the answer.
+UNSET = {"default": None, "exclude_if": lambda value: value is None}
+NONE_LISTED = {"default_factory": list, "exclude_if": lambda value: not value}
+# What a reviewer may account for as not stated in the copy (RecordDetails.not_stated).
+DETAILS_ACCOUNTED = (
+    "full_title",
+    "number",
+    "bill",
+    "made_under",
+    "maker",
+    "signed_by",
+    "case_numbers",
+    "judges",
+    "case_parties",
+)
+
+
+class DetailPerson(Model):
+    """Someone who signed or certified, as printed."""
+
+    name: Nonempty
+    office: Nonempty | None = Field(**UNSET)
+
+
+class DetailStep(Model):
+    """One step in how the document was made, in its jurisdiction's order, under the name that jurisdiction
+    gives it. With no date, ``absent`` says why: the reviewer looked and this copy does not state it, or it
+    is not yet known. A step that does not apply is left out."""
+
+    kind: Literal[*EVENTS]
+    name: Nonempty
+    date: StatedDate | None = Field(**UNSET)
+    by: Nonempty | None = Field(**UNSET)
+    signed_by: DetailPerson | None = Field(**UNSET)
+    absent: Literal["not_in_source", "unknown"] | None = Field(**UNSET)
+
+    @model_validator(mode="after")
+    def dated_or_accounted_for(self):
+        if (self.date is None) == (self.absent is None):
+            raise ValueError("a step has its date or the reason there is none")
+        return self
+
+
+class DetailCourt(Model):
+    name: Nonempty
+    division: Nonempty | None = Field(**UNSET)
+    seat: Nonempty | None = Field(**UNSET)
+
+
+class CaseMember(Model):
+    """A party to a case or a judge who heard it, with the part each took."""
+
+    name: Nonempty
+    role: Nonempty
+
+
+class RecordDetails(Model):
+    """What a reviewer confirmed of the document beside its text (DETAILS-1), as its approved record states
+    it: how it was made, who signed, and what it was made from or under; for a judgment, its court, judges
+    and parties. ``not_stated`` names what the reviewer looked for and this copy does not state. The gazette
+    is not here: an appearance in a series is shown only once it is checked against the issue
+    (PublicationView). Never recorded for a case in which a name is withheld."""
+
+    full_title: Nonempty | None = Field(**UNSET)
+    number: Nonempty | None = Field(**UNSET)
+    form: Literal[*TEXT_FORMS]
+    version: Nonempty
+    steps: list[DetailStep] = Field(**NONE_LISTED)
+    bill: Nonempty | None = Field(**UNSET)
+    made_under: list[Nonempty] = Field(**NONE_LISTED)
+    maker: Nonempty | None = Field(**UNSET)
+    signed_by: DetailPerson | None = Field(**UNSET)
+    court: DetailCourt | None = Field(**UNSET)
+    case_numbers: list[Nonempty] = Field(**NONE_LISTED)
+    judges: list[CaseMember] = Field(**NONE_LISTED)
+    case_parties: list[CaseMember] = Field(**NONE_LISTED)
+    outcome: list[Nonempty] = Field(**NONE_LISTED)
+    not_stated: list[Literal[*DETAILS_ACCOUNTED]] = Field(**NONE_LISTED)
+
+
 class Source(Model):
     id: ID
     jurisdiction_id: ID
@@ -256,6 +336,9 @@ class Source(Model):
     # out of the row for every other record, so rows stored before them are unchanged (DAT-08).
     regional: RegionalEffect | None = Field(default=None, exclude_if=lambda value: value is None)
     treaty: TreatyStatus | None = Field(default=None, exclude_if=lambda value: value is None)
+    # What a reviewer confirmed of the document beside its text (DETAILS-1); left out of the row when there
+    # is none, so rows stored before it are unchanged (DAT-08).
+    details: RecordDetails | None = Field(default=None, exclude_if=lambda value: value is None)
     # The IDs merged into this record (DAT-01, D2 2026-12-06): records that proved to be this legal work,
     # public when merged and never withdrawn in confidence. Sorted, and left out of the row when empty, so
     # rows stored before it are unchanged (DAT-08).

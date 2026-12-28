@@ -42,13 +42,17 @@ from rights.policy import served_by_hash
 from schema.models import (
     Authority,
     Corpus,
+    DetailPerson,
+    DetailStep,
     Edition,
     Jurisdiction,
     Language,
     LanguageRule,
+    RecordDetails,
     RightsRecord,
     Source,
     SourceVersion,
+    StatedDate,
     StatedEvidence,
     StructureNode,
 )
@@ -181,6 +185,34 @@ STATED = {
         ),
         [],
     ),
+}
+
+
+# What the first invented law's reviewer confirmed beside its text; the second's record holds none.
+DETAILS = {
+    LAW_ID: RecordDetails(
+        full_title="Law n° 000/2099 of 01/01/2099 governing an invented register and its invented keepers",
+        number="Law n° 000/2099",
+        form="gazette_publication",
+        version="As enacted",
+        steps=[
+            DetailStep(
+                kind="passed",
+                name="Passed by the Chamber of Deputies",
+                date=StatedDate(value=date(2098, 12, 1)),
+                by="Chamber of Deputies",
+            ),
+            DetailStep(kind="passed", name="Passed by the Senate", absent="not_in_source"),
+            DetailStep(
+                kind="promulgated",
+                name="Promulgated by the President",
+                date=StatedDate(value=date(2099, 1, 1)),
+                signed_by=DetailPerson(name="An Invented Signatory", office="President of the Republic"),
+            ),
+            DetailStep(kind="commenced", name="Commenced", absent="unknown"),
+        ],
+        not_stated=["bill"],
+    )
 }
 
 
@@ -349,6 +381,7 @@ def corpus() -> Corpus:
                 year=2099,
                 language_rule=STATED[source_id][0],
                 editions=STATED[source_id][1],
+                details=DETAILS.get(source_id),
             )
         )
         digests = []

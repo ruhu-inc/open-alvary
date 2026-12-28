@@ -28,6 +28,7 @@ from schema.record import (
     LegislationProfile,
     Number,
     Party,
+    Person,
     Place,
     Publication,
     Reference,
@@ -388,6 +389,86 @@ def test_a_regional_instruments_effect_and_a_treatys_parties_reach_the_catalogue
     law = source("rw-example-law", example_law())
     assert law.regional is None and law.treaty is None
     assert not {"regional", "treaty"} & set(law.model_dump(mode="json"))
+
+
+def test_what_the_reviewer_confirmed_of_how_a_law_was_made_reaches_its_record(decisions):
+    decision = publish.decide("rw", "Ada Reviewer", 12, [], "", "")
+
+    def details(record):
+        item = publish.Approved("rw-example-law", record, ["rw"], "Ada Reviewer", datetime.now(UTC))
+        source = publish.catalogue_entries(item, decision)["source"]
+        assert Source.model_validate(source.model_dump(mode="json")) == source
+        return source.details
+
+    found = details(
+        example_law(
+            events=(
+                Event(
+                    kind="promulgated",
+                    when=Dated(value=date(2026, 5, 2)),
+                    step="promulgated",
+                    person=Person(name="An Invented Signatory", office="President of the Republic"),
+                ),
+                Event(kind="adopted", when=Dated(value=date(2026, 4, 1)), step="adopted:deputies"),
+                Event(kind="amended", when=Dated(value=date(2027, 1, 1), precision="year")),
+            ),
+            absent={
+                "step:adopted:senate": Absent(reason="not_applicable"),
+                "step:published": Absent(reason="not_in_source"),
+                "step:commenced": Absent(reason="unknown"),
+                "event:commenced": Absent(reason="unknown"),
+                "identity.numbers": Absent(reason="not_in_source"),
+                "identity.full_title": Absent(reason="unknown"),
+            },
+        )
+    )
+    # The jurisdiction's own order and names, whatever order the record gives; a step that does not apply,
+    # or that nobody accounted for, is not mentioned, and one step is never said twice.
+    assert [(s.name, s.date.value.isoformat() if s.date else s.absent) for s in found.steps] == [
+        ("Adopted by the Chamber of Deputies", "2026-04-01"),
+        ("Promulgated by the President of the Republic", "2026-05-02"),
+        ("Published in the Official Gazette", "not_in_source"),
+        ("Commencement", "unknown"),
+        ("Amended", "2027-01-01"),
+    ]
+    assert found.steps[1].signed_by.name == "An Invented Signatory"
+    assert found.steps[-1].date.precision == "year"
+    assert found.not_stated == ["number"] and found.number is None and found.court is None
+    # Details name what was printed, and leave out what was not recorded.
+    row = details(rwanda_law()).model_dump(mode="json")
+    assert row["number"] == "Law n° 055/2024"
+    assert not {"steps", "bill", "court", "judges", "not_stated"} & set(row)
+
+
+def test_a_judgments_court_and_parties_are_told_unless_any_name_is_withheld(decisions):
+    decision = publish.decide("rw", "Ada Reviewer", 12, [], "", "")
+
+    def source(record):
+        confirmed = frozenset({publish.wording_hash("rw-case", record)})
+        item = publish.Approved("rw-case", record, ["en"], "A", datetime.now(UTC), confirmed)
+        return publish.catalogue_entries(item, decision)["source"]
+
+    told = source(named_judgment()).details
+    assert (told.court.name, told.court.seat) == ("High Court", "Kigali")
+    assert [(p.name, p.role) for p in told.case_parties] == [
+        ("Ada Bello", "appellant"),
+        ("Example Services Limited", "respondent"),
+    ]
+    # Not even the court or the other party: together they may tell whose case it is.
+    withheld = source(named_judgment(True))
+    assert withheld.details is None and "details" not in withheld.model_dump(mode="json")
+    # Nor where the record says names are withheld and no party is marked.
+    record = named_judgment()
+    marked = record.model_copy(
+        update={"profile": record.profile.model_copy(update={"anonymisation": "partial"})}
+    )
+    assert publish.record_details(marked) is None
+    # Nor where only a party is marked, or a detail is accounted for as withheld.
+    parties = (record.profile.parties[0].model_copy(update={"anonymised": True}), record.profile.parties[1])
+    one = record.model_copy(update={"profile": record.profile.model_copy(update={"parties": parties})})
+    assert publish.record_details(one) is None
+    held = record.model_copy(update={"absent": {"profile.case_numbers": Absent(reason="withheld")}})
+    assert publish.record_details(held) is None
 
 
 # --- texts (TXP-07) ----------------------------------------------------------------------------------
@@ -2211,6 +2292,23 @@ def test_a_public_title_naming_someone_withheld_comes_down_with_no_current_decis
     withheld_now(case_named)
     summary = case_named.run(store)["countries"]["rw"]
     assert "blocked" in summary and public_records(store) == [] and public_texts(store) == []
+
+
+def test_details_naming_someone_withheld_come_down_then_the_record_returns_without_them(
+    both_decisions, store, tmp_path
+):
+    """The title never named the party: the record's details alone did."""
+    collection = Collection(tmp_path)
+    collection.add("rw-case", "rw-case", record=named_judgment(title=NEUTRAL))
+    collection.run(store)
+    [source] = [s for s in store.load().sources if s.id == "rw-case"]
+    assert source.details.case_parties[0].name == "Ada Bello"
+    collection.docs["rw-case"].update(anonymisation="partial", record=named_judgment(True, title=NEUTRAL))
+    collection.run(store)
+    assert public_records(store) == []
+    collection.run(store)
+    assert public_records(store) == ["rw-case"]
+    assert "Bello" not in json.dumps([s.model_dump(mode="json") for s in store.load().sources])
 
 
 def test_an_alias_naming_someone_withheld_goes_with_the_title(both_decisions, store, tmp_path):

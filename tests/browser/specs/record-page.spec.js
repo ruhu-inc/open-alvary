@@ -904,3 +904,72 @@ test("the history says a text was corrected, not withdrawn, and rights that open
   await read([event("withdrawal", 4, { ...en, ...correction }), event("text_version_published", 4, { version: { id: "ver_2", language: "fr" } })]);
   await expect(history.locator(".timeline-change")).toHaveText(["Withdrawn", "Text published"]);
 });
+
+const LAW_CASE = {
+  form: "court_copy",
+  version: "As delivered",
+  full_title: "Invented Appellant and six others v Invented Respondent",
+  court: { name: "High Court", division: "Commercial Division", seat: "Kigali" },
+  case_numbers: ["RCOM 1/2099"],
+  judges: [{ name: "An Invented Judge", role: "presiding" }],
+  case_parties: Array.from({ length: 8 }, (_, i) => ({
+    name: `Invented Party ${i + 1}`,
+    role: i ? "interested_party" : "appellant",
+  })),
+  outcome: ["partly_allowed"],
+  steps: [{ kind: "decided", name: "Decided", date: { value: "2099-03-01", precision: "month" } }],
+};
+
+test.describe("The reviewed details", () => {
+  test("a law's record says how it was made, who signed it and what its copy does not state", async ({ page }) => {
+    await page.goto(LAW);
+    const made = page.getByRole("region", { name: "How it was made" });
+    // Folded above the Contents list, its main fact in view; it opens from the keyboard.
+    await expect(made.getByText("Promulgated by the President, 1 January 2099")).toBeVisible();
+    await expect(made.getByRole("listitem").first()).toBeHidden();
+    await made.locator("summary").focus();
+    await page.keyboard.press("Enter");
+    await expect(made.getByRole("listitem")).toHaveText([
+      "Passed by the Chamber of Deputies1 December 2098",
+      "Passed by the SenateNot stated in this copy",
+      "Promulgated by the President1 January 2099An Invented Signatory, President of the Republic",
+      "CommencedNot yet known",
+    ]);
+    await expect(made.locator("dt", { hasText: "Enacted from" }).locator("+ dd")).toHaveText("Not stated in this copy");
+    const about = page.locator(".info-panel").filter({ hasText: "About this record" });
+    await expect(about.locator("dt", { hasText: "Number" }).locator("+ dd")).toHaveText("Law n° 000/2099");
+    await expect(made.locator("dt", { hasText: "This copy" }).locator("+ dd")).toHaveText("As published in the gazette");
+    const checked = await new AxeBuilder({ page }).include("aside").analyze();
+    expect(checked.violations.map((v) => v.id)).toEqual([]);
+    for (const width of [360, 390, 820, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      expect(await sideways(page), `at ${width}`).toBeLessThanOrEqual(0);
+    }
+  });
+
+  test("a record without reviewed details shows no empty panel", async ({ page }) => {
+    await page.goto(LONG);
+    await expect(page.getByText("About this record")).toBeVisible();
+    await expect(page.getByRole("region", { name: "How it was made" })).toHaveCount(0);
+    await expect(page.locator("aside dt", { hasText: "This copy" })).toHaveCount(0);
+  });
+
+  test("a judgment shows its court, judges and parties, a long list folded", async ({ page }) => {
+    await page.route("**/site/v1" + LAW, async (route) => {
+      const answer = await route.fetch();
+      await route.fulfill({
+        response: answer,
+        json: { ...(await answer.json()), document_type: "judgment", details: LAW_CASE },
+      });
+    });
+    await page.goto(LAW);
+    const panel = page.getByRole("region", { name: "The case" });
+    await expect(panel.getByText("High Court, Commercial Division, Kigali")).toBeVisible();
+    await panel.locator("summary").first().click();
+    await expect(panel.locator("dt", { hasText: "Outcome" }).locator("+ dd")).toHaveText("Partly allowed");
+    await expect(panel.getByText("Invented Party 8")).toBeHidden();
+    await panel.getByText("Show all 8 parties").click();
+    await expect(panel.getByText("Invented Party 8")).toBeVisible();
+    await expect(panel).toContainText("DecidedMarch 2099");
+  });
+});

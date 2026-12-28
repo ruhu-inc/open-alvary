@@ -47,8 +47,8 @@ What to look at:
 | `catalogue_note` | A public caveat about the record, when there is one. Show it to your readers. |
 | `has_full_text` | Whether a cleared text can be read (below). |
 | `rights_status` | What may be done with the text. See [Rights and reuse](/docs/rights). |
-
 | `publications` | Where the record was published: each gazette or official journal issue it appeared in, as a reviewer checked it. See below. Left out when none is checked. |
+| `details` | What a reviewer confirmed of how the document was made. See [below](#reviewed-details). |
 
 Every field is listed in the [reference](/docs/api/get-source).
 
@@ -85,6 +85,31 @@ No `publications` does not mean the record was never published in a gazette. Rev
 [List a jurisdiction's series](/docs/api/list-series) gives the series Open Alvary has checked and holds at least one public record of, and [Get a series](/docs/api/get-series) gives one, with its earlier names and the series it became. Neither says how much of a series is held: there is no count of records and no list of issues.
 
 When a publication is added to a public record, corrected or removed, the [change feed](/docs/changes) has a `metadata_corrected` whose `changed_fields` includes `publications`. Get the record again for the new list.
+
+### Reviewed details
+
+`details` is what a reviewer confirmed of the document beside its text:
+
+```json
+"details": {
+  "number": "Act No. 9",
+  "form": "gazette_publication",
+  "version": "As enacted",
+  "steps": [
+    { "kind": "passed", "name": "Passed by the Senate", "date": { "value": "2019-03-12", "precision": "day", "printed": null } },
+    { "kind": "assented", "name": "Assented to by the President", "date": { "value": "2019-04-02", "precision": "day", "printed": null }, "signed_by": { "name": "Example Name", "office": "President" } },
+    { "kind": "commenced", "name": "Commencement", "absent": "not_in_source" }
+  ],
+  "not_stated": ["bill"]
+}
+```
+
+- `steps` are in the jurisdiction's own order. A step has a `date`, or `absent` with the reason there is none: `not_in_source` (this copy does not state it) or `unknown`.
+- `not_stated` names the other details the reviewer looked for and this copy does not state. A detail neither given nor named was not recorded, which says nothing about the document.
+- A commencement step is what the reviewed copy says. Whether the law is in force is `legal_status`.
+- A judgment has its `court`, `case_numbers`, `judges`, `case_parties` and `outcome`. Where a name in the case is withheld, there is no `details` at all.
+
+Only the answer for one record has `details`. Lists, searches and citation matches do not. The gazette is in `publications`, once it is checked.
 
 ## Find what replaced a law
 

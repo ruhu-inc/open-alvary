@@ -8290,6 +8290,30 @@
         "title": "BasisView",
         "description": "Why a membership starts when it does, and the article that makes that its start."
       },
+      "CaseMember": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Name",
+            "description": "The name as printed."
+          },
+          "role": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Role",
+            "description": "The part taken, such as `appellant` or `presiding`."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "role"
+        ],
+        "title": "CaseMember",
+        "description": "A party to a case or a judge who heard it, with the part each took."
+      },
       "CatalogueMatch": {
         "properties": {
           "source_id": {
@@ -10519,6 +10543,196 @@
           "reasons"
         ],
         "title": "DecisionView"
+      },
+      "DetailCourt": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Name",
+            "description": "The court's name."
+          },
+          "division": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Division",
+            "description": "Its division, when recorded."
+          },
+          "seat": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seat",
+            "description": "Where it sat, when recorded."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "DetailCourt"
+      },
+      "DetailPerson": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Name",
+            "description": "The name as signed."
+          },
+          "office": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Office",
+            "description": "The office held, when recorded."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "DetailPerson",
+        "description": "Someone who signed or certified, as printed."
+      },
+      "DetailStep": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "introduced",
+              "first_reading",
+              "second_reading",
+              "committee_stage",
+              "third_reading",
+              "passed",
+              "concurred",
+              "certified",
+              "presented_for_assent",
+              "assented",
+              "withheld_assent",
+              "promulgated",
+              "signed",
+              "made",
+              "laid",
+              "approved",
+              "adopted",
+              "published",
+              "commenced",
+              "amended",
+              "repealed",
+              "expired",
+              "suspended",
+              "annulled",
+              "struck_down",
+              "lapsed",
+              "withdrawn",
+              "referendum",
+              "filed",
+              "heard",
+              "reserved",
+              "decided",
+              "delivered",
+              "corrected",
+              "reported",
+              "opened_for_signature",
+              "ratified",
+              "acceded",
+              "entered_into_force",
+              "denounced",
+              "domesticated",
+              "issued"
+            ],
+            "title": "Kind",
+            "description": "The step's kind, such as `passed`, `assented`, `published` or `commenced`."
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Name",
+            "description": "What its jurisdiction calls it, such as `Passed by the Senate`."
+          },
+          "date": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StatedDate"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When it happened. Absent when `absent` says why there is no date."
+          },
+          "by": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "By",
+            "description": "The chamber or body that took it, when recorded."
+          },
+          "signed_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DetailPerson"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who signed or certified it, when recorded."
+          },
+          "absent": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "not_in_source",
+                  "unknown"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Absent",
+            "description": "Why there is no date: `not_in_source` (this copy does not state it) or `unknown` (not yet known)."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "name"
+        ],
+        "title": "DetailStep",
+        "description": "One step in how the document was made, in its jurisdiction's order, under the name that jurisdiction\ngives it. With no date, ``absent`` says why: the reviewer looked and this copy does not state it, or it\nis not yet known. A step that does not apply is left out."
       },
       "EntitlementScope": {
         "properties": {
@@ -13924,6 +14138,183 @@
         "title": "RankingSignal",
         "description": "One documented signal that moved a unit (RSV-05), with its value and effect."
       },
+      "RecordDetails": {
+        "properties": {
+          "full_title": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Full Title",
+            "description": "The full or long title as printed; for a judgment, the full case name."
+          },
+          "number": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Number",
+            "description": "Its number, as printed when that is recorded."
+          },
+          "form": {
+            "type": "string",
+            "enum": [
+              "gazette_publication",
+              "certified_copy",
+              "official_reprint",
+              "revised_edition",
+              "law_report",
+              "court_copy",
+              "official_website",
+              "unofficial"
+            ],
+            "title": "Form",
+            "description": "What copy the text was read from: `gazette_publication`, `certified_copy` (as passed and certified, before the gazette), `official_reprint`, `revised_edition`, `law_report`, `court_copy`, `official_website` or `unofficial`."
+          },
+          "version": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Version",
+            "description": "Which version it is, such as `As enacted`."
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/DetailStep"
+            },
+            "type": "array",
+            "title": "Steps",
+            "description": "The steps by which it was made, in its jurisdiction's order."
+          },
+          "bill": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bill",
+            "description": "The Bill it was enacted from."
+          },
+          "made_under": {
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "type": "array",
+            "title": "Made Under",
+            "description": "The laws it was made under, as cited."
+          },
+          "maker": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maker",
+            "description": "Who made it, for an instrument made under a law."
+          },
+          "signed_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DetailPerson"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who signed it, for an instrument or order."
+          },
+          "court": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DetailCourt"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The court that decided it."
+          },
+          "case_numbers": {
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "type": "array",
+            "title": "Case Numbers",
+            "description": "The case or suit numbers."
+          },
+          "judges": {
+            "items": {
+              "$ref": "#/components/schemas/CaseMember"
+            },
+            "type": "array",
+            "title": "Judges",
+            "description": "The judges who heard it, each with the part they took."
+          },
+          "case_parties": {
+            "items": {
+              "$ref": "#/components/schemas/CaseMember"
+            },
+            "type": "array",
+            "title": "Case Parties",
+            "description": "The parties, each with their role."
+          },
+          "outcome": {
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "type": "array",
+            "title": "Outcome",
+            "description": "How it was decided, such as `allowed` or `dismissed`."
+          },
+          "not_stated": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "full_title",
+                "number",
+                "bill",
+                "made_under",
+                "maker",
+                "signed_by",
+                "case_numbers",
+                "judges",
+                "case_parties"
+              ]
+            },
+            "type": "array",
+            "title": "Not Stated",
+            "description": "The details above that the reviewer looked for and this copy does not state. A detail neither given nor named here was not recorded."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "form",
+          "version"
+        ],
+        "title": "RecordDetails",
+        "description": "What a reviewer confirmed of the document beside its text (DETAILS-1), as its approved record states\nit: how it was made, who signed, and what it was made from or under; for a judgment, its court, judges\nand parties. ``not_stated`` names what the reviewer looked for and this copy does not state. The gazette\nis not here: an appearance in a series is shown only once it is checked against the issue\n(PublicationView). Never recorded for a case in which a name is withheld."
+      },
       "RegionalView": {
         "properties": {
           "organ": {
@@ -15045,6 +15436,17 @@
             ],
             "description": "For a treaty: its status as its record states it, with each party's signature, ratification, accession and denunciation, its reservations and the acts that domesticate it."
           },
+          "details": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RecordDetails"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What a reviewer confirmed of the document beside its text: how it was made, who signed it and what it was made under or, for a judgment, its court, judges and parties. Only on the answer for one record. Absent when none is published; a case in which a name is withheld has none."
+          },
           "former_ids": {
             "items": {
               "type": "string",
@@ -15541,6 +15943,51 @@
           "has_full_text"
         ],
         "title": "SourceView"
+      },
+      "StatedDate": {
+        "properties": {
+          "value": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value",
+            "description": "The date (for a month or a year, its first day); null when the record gives none."
+          },
+          "precision": {
+            "type": "string",
+            "enum": [
+              "day",
+              "month",
+              "year"
+            ],
+            "title": "Precision",
+            "default": "day",
+            "description": "How precise it is: `day`, `month` or `year`."
+          },
+          "printed": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Printed",
+            "description": "The date as printed; null when the record does not keep it."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "StatedDate",
+        "description": "A reviewed date as its record gives it (schema.record.Dated): the date, how precise it is, and as\nprinted when the record keeps that. A date with no normalised value is never compared."
       },
       "StatedDateView": {
         "properties": {

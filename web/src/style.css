@@ -4305,3 +4305,51 @@ header nav a {
 .series-records {
   margin-top: 40px;
 }
+
+/* The reviewed details beside a record's text: panels one under another, in the page's own style. */
+.record-body aside .info-panel + .info-panel {
+  margin-top: 16px;
+}
+.record-fold summary {
+  cursor: pointer;
+  list-style: none;
+  position: relative;
+  padding-right: 24px;
+}
+.record-fold summary::-webkit-details-marker {
+  display: none;
+}
+.record-fold > details > summary::after {
+  content: "";
+  position: absolute;
+  right: 4px;
+  top: 7px;
+  width: 8px;
+  height: 8px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(45deg);
+}
+.record-fold > details[open] > summary::after {
+  transform: rotate(-135deg);
+  top: 11px;
+}
+.record-fold .panel-title {
+  margin: 0;
+}
+.record-fact {
+  display: block;
+  margin-top: 6px;
+  font-size: 14px;
+}
+.doc-role {
+  color: #6b6b6b;
+  font-size: 13px;
+}
+.record-names summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+.record-names[open] summary {
+  margin-bottom: 8px;
+}
