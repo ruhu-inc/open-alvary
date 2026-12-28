@@ -467,6 +467,7 @@ class Watches:
                 )
             limits = plan_limits(self.accounts.access(organisation_id, conn))
             changes: dict = {}
+            detached = 0
             if "name" in data:
                 name = " ".join(str(data["name"] or "").split())
                 if not 1 <= len(name) <= 100:
@@ -518,6 +519,17 @@ class Watches:
             if "visibility" in data:
                 self._check_channels(limits, "off", data["visibility"])
                 changes["visibility"] = data["visibility"]
+                if data["visibility"] == "private" and row["visibility"] != "private":
+                    # What is private now reaches no address another member set up; its owner may attach it
+                    # there again (KF-ORG-01). A delivery already queued is stopped when it is sent.
+                    detached = conn.execute(
+                        text(
+                            f"DELETE FROM {self._t(conn, 'webhook_endpoint_watch')} x"
+                            f" USING {self._t(conn, 'webhook_endpoint')} e WHERE e.id = x.endpoint_id"
+                            " AND x.watch_id = :w AND e.created_by IS DISTINCT FROM :p"
+                        ),
+                        {"w": watch_id, "p": row["owner_person_id"]},
+                    ).rowcount
             if "state" in data:
                 if data["state"] not in ("active", "paused"):
                     raise AccountError("invalid_input", 400, "A monitor is active or paused.")
@@ -530,8 +542,13 @@ class Watches:
                             "replay_through": None,
                         }
                     else:
-                        # Resuming continues from now, unless its owner asks to catch up (SUB-03).
-                        caught = self._catch_up(conn, feed, row) if data.get("catch_up") is True else None
+                        # Resuming continues from now, unless its owner asks to catch up (SUB-03); filters
+                        # changed in the same edit start now all the same, as in an edit of their own (C12).
+                        caught = (
+                            self._catch_up(conn, feed, row | changes)
+                            if data.get("catch_up") is True
+                            else None
+                        )
                         changes |= {
                             "paused_at": None,
                             "activated_at": datetime.now(UTC),
@@ -576,10 +593,11 @@ class Watches:
                     },
                     context=context,
                 )
-            return self._view(
+            shown = self._view(
                 self._watch(conn, person_id, organisation_id, watch_id)
                 | self._mine(conn, watch_id, person_id)
             )
+            return shown | ({"detached_webhooks": detached} if detached else {})
 
     def set_email(self, person_id: str, organisation_id: str, watch_id: str, email: str) -> None:
         """A member's own email for a watch they can see (their own, or a shared one)."""
@@ -994,13 +1012,19 @@ class Watches:
             ),
             {"o": organisation_id, "p": person_id},
         ).one()
+        # One email covers a person's monitors in every organisation: it is told of here only where one of
+        # theirs in this organisation is in it (KF-ORG-04).
         email = (
             conn.execute(
                 text(
-                    f"SELECT cadence, outcome, window_end FROM {self._t(conn, 'digest')} WHERE person_id = :p"
-                    " AND outcome <> 'claimed' ORDER BY window_end DESC LIMIT 1"
+                    f"SELECT cadence, outcome, window_end FROM {self._t(conn, 'digest')} d WHERE person_id = :p"
+                    f" AND outcome <> 'claimed' AND EXISTS (SELECT 1 FROM {self._t(conn, 'watch_member')} m"
+                    f" JOIN {self._t(conn, 'watch')} w ON w.id = m.watch_id WHERE m.person_id = :p"
+                    " AND m.email = d.cadence AND w.organisation_id = :o"
+                    " AND (w.owner_person_id = :p OR w.visibility = 'organisation'))"
+                    " ORDER BY window_end DESC LIMIT 1"
                 ),
-                {"p": person_id},
+                {"p": person_id, "o": organisation_id},
             )
             .mappings()
             .first()
@@ -1101,7 +1125,9 @@ class Watches:
                 # Every copy of the change, under whichever of the person's monitors: the inbox shows one.
                 only, params["ids"] = (
                     " AND (i.event_id, i.event_revision) IN (SELECT event_id, event_revision"
-                    f" FROM {self._t(conn, 'inbox_item')} WHERE id = ANY(:ids))",
+                    f" FROM {self._t(conn, 'inbox_item')} j JOIN {self._t(conn, 'watch')} v ON v.id = j.watch_id"
+                    " WHERE j.id = ANY(:ids) AND v.organisation_id = :o"
+                    " AND (v.owner_person_id = :p OR v.visibility = 'organisation'))",
                     item_ids,
                 )
             conn.execute(

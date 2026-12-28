@@ -384,8 +384,12 @@ export function WatchesPage({ org }: PageProps) {
           limits={limits}
           countries={countries}
           onClose={() => setEditing(null)}
-          onSaved={() => {
+          onSaved={(detached) => {
             setEditing(null);
+            if (detached)
+              setMade(
+                `Your monitor is private now. It was taken off ${detached === 1 ? "a webhook endpoint" : `${detached} webhook endpoints`} that another member set up.`,
+              );
             watches.reload();
             setTab("watches");
           }}
@@ -710,7 +714,7 @@ function WatchDialog({
   limits: Limits;
   countries: Country[];
   onClose: () => void;
-  onSaved: () => void;
+  onSaved: (detachedWebhooks?: number) => void;
 }) {
   const search = prefill?.search;
   const start = watch?.filters ?? search?.filters;
@@ -821,7 +825,8 @@ function WatchDialog({
     try {
       const body = { name, filters, email, visibility: shared ? "organisation" : "private" };
       if (watch) {
-        await api(`/organisations/${org}/watches/${watch.id}`, { method: "PATCH", revision: watch.revision, body });
+        const saved = await api<{ detached_webhooks?: number }>(`/organisations/${org}/watches/${watch.id}`, { method: "PATCH", revision: watch.revision, body });
+        return onSaved(saved.detached_webhooks);
       } else {
         await api(`/organisations/${org}/watches`, { method: "POST", body });
       }

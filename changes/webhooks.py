@@ -454,12 +454,16 @@ class Webhooks:
         ).mappings()
         watches = conn.execute(
             text(
-                f"SELECT x.watch_id, x.paused_at, (w.filters -> 'type') ?| CAST(:kinds AS text[]) AS lists"
+                f"SELECT x.watch_id, x.paused_at, (w.filters -> 'type') ?| CAST(:kinds AS text[]) AS lists,"
+                " (w.owner_person_id = :p OR w.visibility = 'organisation') AS seen"
                 f" FROM {self._t(conn, 'webhook_endpoint_watch')} x"
                 f" JOIN {self._t(conn, 'watch')} w ON w.id = x.watch_id WHERE x.endpoint_id = :e ORDER BY 1"
             ),
-            {"e": row["id"], "kinds": list(OPT_IN)},
+            {"e": row["id"], "kinds": list(OPT_IN), "p": person_id},
         ).all()
+        # Another member's private monitor is counted, and not named (KF-ORG-05).
+        hidden = sum(not w.seen for w in watches)
+        watches = [w for w in watches if w.seen]
         paused = [w.watch_id for w in watches if w.paused_at is not None]
         allowed = {watch for watch, _ in _consents(conn, self.accounts, row["id"])}
         last = (
@@ -480,6 +484,7 @@ class Webhooks:
             "description": row["description"],
             "state": row["state"],
             "watch_ids": [w.watch_id for w in watches],
+            "private_watches": hidden,
             # Monitors whose matches are not sent here until their owner acts, and what to do.
             "paused_watch_ids": paused,
             "notice": PAUSED if paused else None,
@@ -584,7 +589,7 @@ class Webhooks:
                 ),
                 {"e": endpoint_id, "s": sealed},
             )
-            self._attach(conn, endpoint_id, watches)
+            self._attach(conn, person_id, endpoint_id, watches)
             self.accounts._audit(
                 conn,
                 self.accounts._actor(conn, person_id),
@@ -600,16 +605,19 @@ class Webhooks:
             "verification": verification["result"],
         }
 
-    def _attach(self, conn, endpoint_id, watches):
-        """Attach these monitors and no others. One that stays attached keeps its row, and with it its
+    def _attach(self, conn, person_id, endpoint_id, watches):
+        """Attach these monitors and no others, of those this person can see: another member's private
+        monitor on the endpoint is not theirs to take off, or to be told of. One that stays attached keeps its row, and with it its
         consent and its generation; one detached and attached again is a new attachment, without consent.
         One paused at the cutover is attached anew, as choosing it again always did."""
         table = self._t(conn, "webhook_endpoint_watch")
         conn.execute(
             text(
                 f"DELETE FROM {table} WHERE endpoint_id = :e AND (watch_id <> ALL(:keep) OR paused_at IS NOT NULL)"
+                f" AND watch_id IN (SELECT id FROM {self._t(conn, 'watch')} WHERE owner_person_id = :p"
+                " OR visibility = 'organisation')"
             ),
-            {"e": endpoint_id, "keep": list(watches)},
+            {"e": endpoint_id, "keep": list(watches), "p": person_id},
         )
         for watch_id in watches:
             conn.execute(
@@ -691,7 +699,10 @@ class Webhooks:
                 changes["description"] = " ".join(str(data["description"] or "").split())[:200] or None
             if "watch_ids" in data:
                 self._attach(
-                    conn, endpoint_id, self._watch_ids(conn, person_id, organisation_id, data["watch_ids"])
+                    conn,
+                    person_id,
+                    endpoint_id,
+                    self._watch_ids(conn, person_id, organisation_id, data["watch_ids"]),
                 )
             if "reference_watch_ids" in data:
                 self._consent(conn, person_id, organisation_id, row, data["reference_watch_ids"])
@@ -1165,7 +1176,9 @@ def deliver(
         claimed = (
             conn.execute(
                 text(
-                    f"UPDATE {table} SET next_attempt_at = :lease WHERE id IN (SELECT d.id FROM {table} d JOIN (SELECT w.id,"
+                    # RETURNING keeps no order, so the turns are read back and sorted: sent in any other
+                    # order, one organisation's burst could use the whole window (C13).
+                    f"WITH due AS (SELECT d.id, q.turn, d.next_attempt_at AS at FROM {table} d JOIN (SELECT w.id,"
                     " row_number() OVER (PARTITION BY x.organisation_id ORDER BY w.next_attempt_at, w.id) AS turn"
                     f" FROM {table} w JOIN {accounts._t(conn, 'webhook_endpoint')} x ON x.id = w.endpoint_id"
                     " WHERE w.state = 'pending' AND w.next_attempt_at <= :now"
@@ -1174,8 +1187,10 @@ def deliver(
                     f" JOIN {accounts._t(conn, 'organisation')} o ON o.id = e.organisation_id"
                     " WHERE d.state = 'pending' AND d.next_attempt_at <= :now AND e.state IN ('active', 'failing')"
                     # Held while its organisation is suspended or deleted (item 9); in time, abandoned.
-                    f" AND o.state IN {MONITORING} ORDER BY q.turn, d.next_attempt_at"
-                    " LIMIT :n FOR UPDATE OF d SKIP LOCKED) RETURNING id"
+                    f" AND o.state IN {MONITORING} ORDER BY q.turn, d.next_attempt_at, d.id"
+                    " LIMIT :n FOR UPDATE OF d SKIP LOCKED), leased AS ("
+                    f"UPDATE {table} t SET next_attempt_at = :lease FROM due WHERE t.id = due.id"
+                    " RETURNING t.id, due.turn, due.at) SELECT id FROM leased ORDER BY turn, at, id"
                 ),
                 {
                     "now": now,

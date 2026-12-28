@@ -491,7 +491,7 @@ export function AccessPage({ me, org, refresh, projects }: PageProps) {
         </div>
       ) : null}
       {params.get("new_team") === "1" && data.current.starter ? (
-        <div className="callout" role="status">
+        <div className="callout good" role="status">
           <p>
             <b>{org.name} is ready.</b> It's on Starter, with 1 seat. Choose Team below for up to 5 seats, shared
             monitors and webhooks, or stay on Starter while you set it up.
@@ -1243,7 +1243,7 @@ function CheckoutReturn({ state, paid, onPoll }: { state: string | null; paid: b
   if (state !== "success") return null;
   if (paid) {
     return (
-      <div className="callout" role="status">
+      <div className="callout good" role="status">
         <p>Stripe has confirmed your subscription. Your new plan is active.</p>
       </div>
     );

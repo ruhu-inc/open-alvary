@@ -13,6 +13,7 @@ type Endpoint = {
   description: string | null;
   state: "pending_verification" | "active" | "paused" | "failing" | "disabled";
   watch_ids: string[];
+  private_watches?: number; // of other members: counted, never named
   // Monitors still attached to which nothing is sent, and why (a monitor that leaves out withdrawals).
   paused_watch_ids?: string[];
   notice?: string | null;
@@ -123,7 +124,7 @@ export function WebhooksPage({ org }: PageProps) {
       )}
       <Problem error={error} onDismiss={() => setError(null)} />
       {notice ? (
-        <p className="callout" role="status">
+        <p className="callout good" role="status">
           {notice}
         </p>
       ) : null}
@@ -139,7 +140,10 @@ export function WebhooksPage({ org }: PageProps) {
                   </h2>
                   <p className="fine">
                     {e.description ? e.description + " · " : ""}
-                    {e.watch_ids.map((id) => names[id] ?? "a monitor").join(", ")}
+                    {[
+                      ...e.watch_ids.map((id) => names[id] ?? "a monitor"),
+                      ...(e.private_watches ? [`${e.private_watches} private to ${e.private_watches === 1 ? "another member" : "other members"}`] : []),
+                    ].join(", ")}
                     {e.last_delivery ? ` · last delivery ${ago(e.last_delivery.created_at)} (${e.last_delivery.state})` : ""}
                   </p>
                   {e.failure.last_error && e.state !== "active" ? <p className="fine bad-text">{e.failure.last_error}</p> : null}
