@@ -5,7 +5,7 @@
 // Uses app.js's helpers. No inline handlers or styles (strict CSP).
 
 function boundaryCard(actId, data) {
-  const claimed = data.structure_edit_enabled && claimsMode() === "enforce" && data.claim?.task === "review" && getClaimForDoc(actId) && app.me.roles.includes("reviewer");
+  const claimed = mayCorrectStructure(actId, data);
   const reviewHolds = data.structure_holds_enabled && !app.me.agent &&
     (claimed || app.me.roles.includes("approver"));
   if (!claimed && !data.structure_revision && !reviewHolds) return null;

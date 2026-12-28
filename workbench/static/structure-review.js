@@ -67,9 +67,10 @@ async function structureView(actId, focusIssue = false) {
   const refuse = (text) => main(el("section", { class: "card" }, el("h2", { text: "Structure" }), el("p", { role: "alert", text }), back));
   const claim = getClaimForDoc(actId);
   if (!data.structure_edit_enabled) return refuse("Structure corrections are not switched on for this document.");
-  if (!(claimsMode() === "enforce" && data.claim?.task === "review" && claim && app.me.roles.includes("reviewer"))) {
+  if (!mayCorrectStructure(actId, data)) {
     return refuse("Claim this work for review to correct its structure. Without the claim, the saved structure can be inspected on the document page.");
   }
+  app.structureIssues = null;   // what is done here changes the number the page editor shows
   let r = await api(path + "/structure");
   if (turn !== app.turn) return;
   if (!r.ok) return refuse(message(r));
@@ -112,6 +113,9 @@ async function structureView(actId, focusIssue = false) {
   const announce = el("p", { class: "sr-only", role: "status", "aria-live": "polite" });
   const say = (text) => { announce.textContent = ""; announce.textContent = text; };
 
+  // In this tab, so an unsaved correction is asked about first; it is kept as a draft either way.
+  const editPage = el("a", { class: "link-button" });
+
   // ── Header ──────────────────────────────────────────────────────────────────────────────────────
   const pageCount = el("span"), issueCount = el("span");
   const head = el("header", { class: "sr-head" },
@@ -119,7 +123,7 @@ async function structureView(actId, focusIssue = false) {
     el("p", { class: "sr-meta" },
       el("span", { text: data.component?.display_label || "Structure" }),
       pageCount, issueCount, el("span", { text: "Structure revision " + r.data.revision })),
-    back);
+    editPage, back);
 
   // ── Original page ───────────────────────────────────────────────────────────────────────────────
   const image = el("img", { alt: "", draggable: "false" });
@@ -129,7 +133,6 @@ async function structureView(actId, focusIssue = false) {
   const zoomLabel = el("output", { "aria-label": "Zoom" });
   const pagePick = el("select", { "aria-label": "Original page" },
     pageNumbers.map((n) => el("option", { value: String(n), text: "Page " + n })));
-  const editPage = el("a", { target: "_blank", rel: "noopener" });
   let zoom = 100, placeNote = "", place = null;   // place: the page and words now looked for on the image
   const printed = new Map();   // page -> its printed lines, asked for once
   const printedLines = (n) => {
@@ -169,7 +172,7 @@ async function structureView(actId, focusIssue = false) {
     lineBox.hidden = true;
     pagePick.value = String(n);
     editPage.href = `#/doc/${id}/page/${n}`;
-    editPage.textContent = "Edit page " + n + " ↗";
+    editPage.textContent = "Edit page " + n;
     const scan = image;
     scan.hidden = false;
     scan.alt = "Original page " + n;
@@ -228,7 +231,7 @@ async function structureView(actId, focusIssue = false) {
       button("←", () => step(-1), { "aria-label": "Previous page" }), pagePick, button("→", () => step(1), { "aria-label": "Next page" }),
       button("−", () => setZoom(zoom - 25), { "aria-label": "Zoom out" }), zoomLabel,
       button("+", () => setZoom(zoom + 25), { "aria-label": "Zoom in" }), button("Fit", () => setZoom(100), { "aria-label": "Fit the page to the panel" })),
-    pageBox, pageNote, el("p", { class: "sr-note" }, editPage));
+    pageBox, pageNote);
 
   // ── Reviewed words ──────────────────────────────────────────────────────────────────────────────
   const lineEls = lines.map((line, i) => el("div", { class: "sr-line", "data-i": String(i), dir: "auto" },
@@ -933,8 +936,16 @@ async function structureView(actId, focusIssue = false) {
   if (r.data.stale) lookNow();
   const wanted = query.get("at");
   if (issueId && !issues.some((i) => i.id === issueId)) issueId = null;   // an address from before a save
+  // Come from a page: its first issue, or the page itself where it has none.
+  const from = Number(query.get("page")), here = from && issues.find((i) => i.page === from);
+  if (here) issueId = here.id;
   drawIssue(true);
   if (wanted && byLocator().has(wanted)) selectNode(wanted, "address");
   else if (!issueNow()) { setActiveLine(0, false); showPage(pageNumbers[0]); }
+  if (from && !here) {
+    const unit = r.data.units.find((u) => u.page === from);
+    if (unit) setActiveLine(lineAt(unit.start), true);
+    showPage(from);
+  }
   if (focusIssue) issueTitle.focus();
 }

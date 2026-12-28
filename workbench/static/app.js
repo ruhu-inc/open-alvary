@@ -1795,6 +1795,27 @@ function previewLink(actId, page, cls) {
   return el("a", { class: `link-button ${cls || ""}`.trim(), href: `/preview/${id}${at}`, target: "_blank", rel: "noopener", title: "How this document will look on the public site, from the latest saved pages (opens in a new tab)", text: "Preview on the web" });
 }
 
+// Structure is corrected on its own screen, by the reviewer who holds the work, where it is switched on.
+function mayCorrectStructure(actId, data) {
+  return Boolean(data.structure_edit_enabled && claimsMode() === "enforce" && data.claim?.task === "review" && getClaimForDoc(actId) && app.me.roles.includes("reviewer"));
+}
+
+// The way from a page to the same page there, with how many issues wait. The number is asked for once for
+// each saved text and structure: turning the pages does not ask again. Without it, the link still works.
+function structureLink(actId, page, data) {
+  if (!mayCorrectStructure(actId, data)) return null;
+  const id = encodeURIComponent(actId);
+  const link = el("a", { class: "link-button small", href: `#/doc/${id}/structure?page=${page}`, title: "Check where each section starts and ends, from this page", text: "Structure →" });
+  const key = [actId, data.text_check?.structure_sha256, data.structure_revision].join(" ");
+  if (app.structureIssues?.key !== key) {
+    app.structureIssues = { key, count: api(`/api/documents/${id}/structure`).then((r) => (r.ok ? r.data.issues.length : null), () => null) };
+  }
+  app.structureIssues.count.then((n) => {
+    if (n !== null) link.textContent = n ? `Structure: ${n} issue${n === 1 ? "" : "s"} →` : "Structure: no issues →";
+  });
+  return link;
+}
+
 let approvalSaid = null;
 function approvalPanel(actId, data, current) {
   const address = location.hash;
@@ -4392,6 +4413,7 @@ function renderPage(view) {
     latest ? pill(latest.status === "checked" ? "ok" : "warn", `revision ${latest.revision}: ${latest.status} by ${latest.author}`) : pill("medium", "not reviewed"),
     view.dirtyBadge,
     previewLink(actId, view.pageNumber, "small"),
+    structureLink(actId, view.pageNumber, detail),
   );
   const viewer = buildViewer(view);
   const right = el("div");
