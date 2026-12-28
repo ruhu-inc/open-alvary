@@ -1916,6 +1916,7 @@ function approvalPanel(actId, data, current) {
       el("p", {},
         el("button", { class: "danger", text: "Revoke it", on: { click: () => { if (!why.value.trim()) { whyMissing.textContent = "Say why the approval is revoked."; return why.focus(); } whyMissing.textContent = ""; send("revoked"); } } }), " ",
         el("button", { text: "Keep the approval", on: { click: closeRevoke } })));
+    const revocable = current || (data.approvals[0] && data.approvals[0].decision === "approved");
     const send = async (decision) => {
       refused.hidden = true;
       const materials = Object.fromEntries(boxes.map(({ key, box }) => [key, box.checked]));
@@ -1967,8 +1968,8 @@ function approvalPanel(actId, data, current) {
         el("button", { class: "primary", text: "Approve this document", disabled: !ready.ready || Boolean(data.structure_tasks || edit?.stale || choice?.unavailable), on: { click: () => send("approved") } }), " ",
         // Offered while an approval stands, current or not: a document changed after its approval stays
         // public as approved, and revoking is how it is taken down.
-        current || (data.approvals[0] && data.approvals[0].decision === "approved") ? openRevoke : null),
-      revoking,
+        revocable ? openRevoke : null),
+      ...(revocable ? [revoking] : []),
     );
   } else {
     panel.append(el("p", { class: "muted", text: "Approval needs the approver role." }));

@@ -1259,9 +1259,16 @@ const said = (approved, now) => sandbox.approvalPanel("x", {
   structure_revision: now, approvals: [{ revision: 1, decision: "approved", author: "Ade", created_at: "2026-12-28T06:32:00Z",
     content_sha256: "a", details_sha256: "b", structure_revision: approved }],
 }, false).allText();
-console.log(JSON.stringify([said(null, 0), said(null, 1), said(1, 1), said(1, 2)]));
+const lines = [said(null, 0), said(null, 1), said(1, 1), said(1, 2)];
+sandbox.app.me.roles = ["approver"];
+const never = sandbox.approvalPanel("x", { readiness, materials: {}, act: { type: "law" }, text_check: null, approvals: [] }, false);
+console.log(JSON.stringify({ lines, revocable: said(null, 0), never: never.allText() }));
 """
     )
+    assert "Revoke it" in result["revocable"]
+    assert "Approve this document" in result["never"]
+    assert "Revoke" not in result["never"] and "null" not in result["never"]
+    result = result["lines"]
     assert ["matches current" in words for words in result] == [True, False, True, False]
     assert ["section boundaries changed since" in words for words in result] == [False, True, False, True]
 
