@@ -345,7 +345,7 @@ p {
   margin: 7px 0;
 }
 .code-row span {
-  color: #909090;
+  color: var(--muted);
 }
 .code-row b {
   font-weight: 400;
