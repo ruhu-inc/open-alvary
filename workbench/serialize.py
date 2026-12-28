@@ -49,6 +49,9 @@ class Leaf:
     note: int | None = None  # which of the unit's notes, for role "note"
     page_end: int | None = None  # the last page a joined paragraph reaches
     joined: list[tuple[int, int]] = field(default_factory=list)  # (page, unit) of continuations
+    parts: list[int] = field(
+        default_factory=list
+    )  # where each continuation's words begin, in bytes of `text`
     cell_states: dict[str, str] = field(default_factory=dict)  # role "table": {"row,column": state}
     start: int = 0  # byte offsets of the leaf in the canonical text
     end: int = 0
@@ -229,10 +232,10 @@ def _join(
     """Profile operations join_page_break (one space), dehyphenate (the hyphen removed, no space),
     and join_keep_hyphen (the hyphen kept, no space)."""
     if dehyphenate:
-        previous.text = previous.text[:-1] + words
-    elif keep_hyphen:
-        previous.text = previous.text + words
-    else:
-        previous.text = f"{previous.text} {words}"
+        previous.text = previous.text[:-1]
+    elif not keep_hyphen:
+        previous.text += " "
+    previous.parts.append(len(previous.text.encode()))
+    previous.text += words
     previous.page_end = page
     previous.joined.append((page, index))

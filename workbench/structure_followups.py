@@ -31,7 +31,10 @@ def tasks(store):
         return result
 
 
-def history(db, act_id, source_key, structure_key):
+def history(db, act_id, source_key, structure_key, file):
+    """Every request and reason, newest first. `source_key` moves with any save of the document; `file` is
+    the original the pages were read from. A decision about a printed number is about the words it stands in
+    (each marker's `passage`) on that file, so a save elsewhere in the document does not undo it."""
     rows = db.execute(select(log).where(log.c.act_id == act_id).order_by(log.c.revision.desc())).mappings()
     closed = set()
     out = []
@@ -51,6 +54,7 @@ def history(db, act_id, source_key, structure_key):
                 "open": row["kind"] not in ("resolve", "keep_marker") and row["revision"] not in closed,
                 "stale": ev["source"] != source_key or ev["structure"] != structure_key,
                 "source_stale": ev["source"] != source_key,
+                "file_changed": ev.get("file") != file,
             }
         )
     return out
@@ -96,10 +100,10 @@ def proposal(action, now, db, act_id, author):
     raise HTTPException(422, "Choose one preparation or review action.")
 
 
-def run(db, store, body, now, act_id, author, source_key, revision, preview, digest):
+def run(db, store, body, now, act_id, author, source_key, revision, preview, digest, file):
     action = body["followup"]
     ev = proposal(action, now, db, act_id, author)
-    ev.update(source=source_key, structure=now["text"].structure_sha256)
+    ev.update(source=source_key, file=file, structure=now["text"].structure_sha256)
     kind = action["kind"]
     if any(r["kind"] == kind and r["evidence"] == ev for r in structure_tasks(db, act_id)):
         raise HTTPException(409, "This task is already open.")

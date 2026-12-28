@@ -32,7 +32,7 @@ SETTLED = {
     "opinion",
     "contents_entry",
 }
-IDENTITY = ("page", "unit", "role", "detail", "line", "offset", "label")
+IDENTITY = ("page", "unit", "role", "detail", "line", "offset", "label", "passage")
 # Warnings and errors about where provisions start and what the contents open. Wording, tables and
 # page joins are corrected in the page editor, not here. The first answer is the likeliest.
 STRUCTURAL = {
@@ -174,7 +174,7 @@ def _marker(index, marker, nodes, followups, missing):
     elif status == "check on page":
         kind = "marker_without_place"
         words = (
-            f"“{label}” on page {page} is in a table or across a page break. "
+            f"“{label}” on page {page} is {'in a table' if marker['role'] == 'table' else 'not in the text as read'}. "
             "If it numbers a provision, set those lines as text in the page editor."
         )
         choices = ("keep_inside", "edit_page", "refer")
@@ -198,7 +198,7 @@ def _marker(index, marker, nodes, followups, missing):
             choices = ("edit_page", "keep_inside", "refer")
     state, task, referred_by = "open", None, None
     for item in followups:
-        if item.get("source_stale") or not any(same_marker(m, marker) for m in item.get("markers") or ()):
+        if item.get("file_changed") or not any(same_marker(m, marker) for m in item.get("markers") or ()):
             continue
         if item["kind"] == "keep_marker":
             return None  # a reviewer recorded why it stays; it returns if the words or its owner change

@@ -4390,6 +4390,12 @@ function refreshJoin(view) {
     || NUMBERED_START.test(text)
     || hasNotes
   ) return view.joinSlot.replaceChildren();
+  const saved = view.page.latest;
+  if (saved && saved.status === "checked" && !view.joinAsked) {  // the question was answered when the page was saved
+    return view.joinSlot.replaceChildren(el("div", { class: "joinbar on" },
+      el("span", { text: `Checked and saved apart from page ${before.page}'s last paragraph.` }),
+      el("button", { class: "small", text: "Change", on: { click: () => { view.joinAsked = true; refreshJoin(view); } } })));
+  }
   const head = `“${text.length > 60 ? `${text.slice(0, 60).trimEnd()}…` : text}”`;
   const prompt = afterClause
     ? `Page ${before.page} ends ${tail} and this page starts ${head}. Join them only if they are printed as one paragraph, not if this is a new item.`
@@ -4678,7 +4684,10 @@ function visibleOpenFlags(view) {
 
 function gotoFlag(view, step) {
   const flags = visibleOpenFlags(view);
-  if (!flags.length) return toast("No open flags highlighted on this page");
+  if (!flags.length) {
+    const open = view.page.flags.filter((f) => !view.resolutions[f.id] && (view.showLow || f.severity !== "low")).length;
+    return toast(open ? `${plural(open, "open flag has", "open flags have")} no place in the text: decide ${open === 1 ? "it" : "them"} in the flag list` : "No open flags on this page");
+  }
   const at = flags.findIndex((f) => f.id === view.openFlagId);
   const next = flags[(at + step + flags.length) % flags.length] || flags[0];
   view.surface.reveal(next.id);
@@ -5177,17 +5186,16 @@ function diffWords(before, after) {
 }
 
 function changesView(view) {
-  const machine = view.machineUnits.map(unitText).join("\n");
-  const current = currentUnits(view).map(unitText).join("\n");
-  const parts = diffWords(machine, current);
-  const changes = parts.filter(([kind]) => kind !== "same").length;
+  const now = currentUnits(view), notes = (units) => units.flatMap((u) => u.notes || []).join("\n");
+  const parts = diffWords(view.machineUnits.map(unitText).join("\n"), now.map(unitText).join("\n"));
+  const margin = diffWords(notes(view.machineUnits), notes(now));
+  const changes = [...parts, ...margin].filter(([kind]) => kind !== "same").length;
   const box = el("div", { class: "card changes" },
     el("p", { class: "muted", text: changes ? `${changes} word changes from the machine reading (struck out: removed; underlined: added). Structure changes are not shown here.` : "No word changes from the machine reading." }));
-  const text = el("p", { class: "diff" });
-  for (const [kind, word] of parts) {
-    text.append(kind === "same" ? document.createTextNode(`${word} `) : el(kind === "ins" ? "ins" : "del", { text: word }), kind === "same" ? "" : " ");
-  }
-  box.append(text);
+  const shown = (list) => el("p", { class: "diff" }, list.flatMap(([kind, word]) =>
+    (kind === "same" ? [`${word} `] : [el(kind === "ins" ? "ins" : "del", { text: word }), " "])));
+  box.append(shown(parts));
+  if (margin.some(([kind]) => kind !== "same")) box.append(el("h4", { text: "Margin notes" }), shown(margin));
   return box;
 }
 

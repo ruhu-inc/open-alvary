@@ -1264,3 +1264,30 @@ console.log(JSON.stringify([said(null, 0), said(null, 1), said(1, 1), said(1, 2)
     )
     assert ["matches current" in words for words in result] == [True, False, True, False]
     assert ["section boundaries changed since" in words for words in result] == [False, True, False, True]
+
+
+@pytest.mark.skipif(NODE is None, reason="node not installed")
+def test_a_page_checked_as_separate_is_not_asked_again_and_moved_margin_notes_are_listed():
+    result = _run_node(
+        _harness_preamble()
+        + """
+const slot = new FakeNode("div");
+const view = {
+  joinSlot: slot, join: null, units: [{ kind: "paragraph", text: "regulations for this Act." }],
+  page: { latest: { status: "checked" }, previous_end: { page: 11, text: "the Minister shall prescribe", ends_sentence: false, hyphen: false } },
+};
+sandbox.refreshJoin(view);
+const saved = slot.allText();
+slot.findButtons()[0].listeners.click[0]();
+const asked = slot.findButtons().map((b) => b.textContent);
+const changes = (before, after) => sandbox.changesView({
+  machineUnits: [{ kind: "paragraph", text: "Fees are due.", notes: before }],
+  units: [{ kind: "paragraph", text: "Fees are due.", notes: after }],
+}).allText();
+console.log(JSON.stringify({ saved, asked, note: changes([], ["Payment"]), none: changes(["Payment"], ["Payment"]) }));
+"""
+    )
+    assert "Checked and saved apart from page 11" in result["saved"]
+    assert result["asked"] == ["Join with a space", "Keep separate"]
+    assert "1 word changes" in result["note"] and "Margin notes" in result["note"]
+    assert "No word changes" in result["none"] and "Margin notes" not in result["none"]

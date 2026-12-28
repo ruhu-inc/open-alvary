@@ -89,6 +89,16 @@ def _aligned(source: list[list[str]], units: list[list[str]]) -> list[tuple[int,
             region = here[a + step][0]
             kept[region] += 1
             places[region].add(there[b + step][0])
+    # A region set in another place (a margin note moved beside its section) is out of order, not gone:
+    # all its words stand together among the words nothing else accounts for.
+    taken = {b + step for _, b, size in matcher.get_matching_blocks() for step in range(size)}
+    for region, words in enumerate(source):
+        for at in range(len(there) - len(words) + 1) if words and not kept[region] else ():
+            run = range(at, at + len(words))
+            if taken.isdisjoint(run) and [there[i] for i in run] == [(there[at][0], w) for w in words]:
+                taken.update(run)
+                kept[region], places[region] = len(words), {there[at][0]}
+                break
     return [(kept[i], sorted(places[i])) for i in range(len(source))]
 
 

@@ -2,6 +2,7 @@
 
 import re
 from bisect import bisect_right
+from hashlib import sha256
 
 from workbench.serialize import Issue, clean, unit_words
 
@@ -41,6 +42,7 @@ def scan(pages):
             for role, words, detail in _regions(item):
                 offset = 0
                 quotes = []
+                passage = sha256(words.encode()).hexdigest()[:16]
 
                 for line_no, line in enumerate(words.split("\n"), 1):
                     last = 0
@@ -61,6 +63,7 @@ def scan(pages):
                                     "label": match["label"],
                                     "snippet": line[pos : pos + 96],
                                     "quoted": bool(quotes),
+                                    "passage": passage,  # the words it stands in: a decision is about them
                                 }
                             )
                         last = pos
@@ -70,21 +73,25 @@ def scan(pages):
 
 
 def compare(markers, text):
-    """Join after enumeration, leaving ambiguous cell and page-join coordinates unresolved."""
-    leaves = {
-        (u.page, u.unit, u.role, u.note if u.role == "note" else None): u for u in text.serialized.leaves
-    }
+    """Join after enumeration, leaving a table's cells unresolved. A paragraph joined across a page break
+    is one leaf: each page's part of it begins at a known byte, so a number in either has its place."""
+    leaves = {}
+    for u in text.serialized.leaves:
+        leaves[u.page, u.unit, u.role, u.note if u.role == "note" else None] = u, u.start
+        for (page, unit), begins in zip(u.joined, u.parts, strict=True):
+            leaves[page, unit, "text", None] = u, u.start + begins
     nodes = sorted(text.structure.nodes, key=lambda n: n.start)
     starts = [n.start for n in nodes]
     result = []
     for marker in markers:
-        leaf = leaves.get(
+        leaf, begins = leaves.get(
             tuple(marker[k] for k in ("page", "unit", "role"))
-            + (marker["detail"] if marker["role"] == "note" else None,)
+            + (marker["detail"] if marker["role"] == "note" else None,),
+            (None, None),
         )
         at = None
-        if leaf and marker["role"] != "table" and not leaf.joined:
-            at = leaf.start + marker["offset"]
+        if leaf and marker["role"] != "table":
+            at = begins + marker["offset"]
         owner = None
         if at is not None:
             index = bisect_right(starts, at) - 1

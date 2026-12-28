@@ -2,7 +2,7 @@
 
 import pytest
 from test_structure_editing import PATH, ready, sign_correction
-from test_workbench import ACT, approve, shown
+from test_workbench import ACT, approve, save, shown
 from test_workbench import world as world
 
 from workbench import publication
@@ -155,3 +155,30 @@ def test_a_refused_structure_request_names_what_moved(world, monkeypatch):
     assert refused.json()["message"] == "This document changed after you opened it: the review tasks."
     refused = editor.post(PATH + "/reading", json={"base": "x", "operations": []})
     assert refused.status_code == 409 and len(refused.json()["changed"]) == 7
+
+
+def test_a_recorded_reason_stands_through_saves_elsewhere_and_ends_when_its_words_change(world, monkeypatch):
+    editor, _ = ready(world, monkeypatch)
+    data = editor.get(PATH).json()
+    issue = next(i for i in data["issues"] if i["markers"] and "keep_inside" in i["choices"])
+    assert issue["page"] == 2
+    keep = {"kind": "keep_marker", "indexes": issue["markers"]}
+    assert editor.post(PATH, json=preview(editor, keep, "A list inside the section.")).is_success
+
+    def asked():
+        return issue["id"] in {i["id"] for i in editor.get(PATH).json()["issues"]}
+
+    assert not asked()
+    units = editor.get(f"{DOC}/pages/2").json()["latest"]["units"]
+    first = editor.get(f"{DOC}/pages/1").json()["latest"]
+    longer = [*first["units"], {"kind": "paragraph", "text": "Printed by the Government Printer."}]
+    assert save(editor, expected=first["revision"], units=longer, resolutions=first["resolutions"]).is_success
+    assert not asked()  # another page was saved
+    assert save(editor, page=2, expected=1, units=units).is_success
+    assert not asked()  # its own page was saved with the same words
+    units[0]["text"] = (
+        units[0]["text"].replace("licence", "permit").replace("permit", "licence", 1) + " Words."
+    )
+    assert save(editor, page=2, expected=2, units=units).is_success
+    found = editor.get(PATH).json()["issues"]
+    assert (2, issue["label"]) in {(i["page"], i["label"]) for i in found}

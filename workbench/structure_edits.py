@@ -779,7 +779,9 @@ def register(app, store, state, act_or_404, still_approved, provenance):
                 return {k for k, m in store.warning_looks(act_id, db).items() if m["looked"]}
 
             if action == "read":
-                followups = structure_followups.history(db, act_id, source_key, text.structure_sha256)
+                followups = structure_followups.history(
+                    db, act_id, source_key, text.structure_sha256, source["source_sha256"]
+                )
                 markers = structure_inventory.compare(now["printed_markers"], text)
                 return {
                     "base": comparison,
@@ -839,6 +841,7 @@ def register(app, store, state, act_or_404, still_approved, provenance):
                     followup_revision,
                     action == "preview",
                     digest,
+                    source["source_sha256"],
                 )
             if operations == saved.get("operations", []) and not stale:
                 raise HTTPException(422, "There is no structure change.")
@@ -888,7 +891,9 @@ def register(app, store, state, act_or_404, still_approved, provenance):
                     "issues": structure_issues.listed(
                         result,
                         markers,
-                        structure_followups.history(db, act_id, source_key, result.structure_sha256),
+                        structure_followups.history(
+                            db, act_id, source_key, result.structure_sha256, source["source_sha256"]
+                        ),
                         looked(),
                     ),
                     **change,

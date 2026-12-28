@@ -47,6 +47,28 @@ def test_every_region_has_one_outcome_and_the_same_inputs_the_same_manifest():
     assert told["other_pages"] == [2, 4]
 
 
+def test_a_margin_note_moved_to_another_place_is_in_the_text_and_not_left_out():
+    read = reading(
+        (1, [para("1. Title words here."), para("Short title"), para("2. A fee is payable."), para("Fees")])
+    )
+    final = [
+        {
+            "page": 1,
+            "units": [
+                para("1. Title words here.") | {"notes": ["Short title"]},
+                para("2. A fee is payable."),
+            ],
+        }
+    ]
+    final[0]["units"].insert(0, para("Fees"))
+    text = publication.build(DOCUMENT, final, read)
+    made = source_regions.manifest(DOCUMENT, read, final, text)
+    assert [r["outcome"] for r in made["pages"][0]["regions"]] == ["in_text"] * 4
+    final[0]["units"].pop(0)  # its word stands nowhere else on the page now
+    made = source_regions.manifest(DOCUMENT, read, final, publication.build(DOCUMENT, final, read))
+    assert [r["outcome"] for r in made["pages"][0]["regions"]] == ["in_text"] * 3 + ["left_out"]
+
+
 def test_a_page_without_words_and_a_page_read_twice_are_said_and_do_not_stop_approval():
     read = reading((1, [para(LONG)]), (2, []), (3, [para(LONG)]))
     final = [{"page": p["page"], "revision": 0, "units": p["nodes"]} for p in read["pages"]]

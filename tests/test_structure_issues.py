@@ -1,5 +1,7 @@
 """The structure issues a reviewer is asked to settle: which, in what order, in what words."""
 
+import copy
+
 from test_structure_editing import PATH, ready
 from test_structure_followups import preview
 from test_workbench import world as world  # noqa: F401
@@ -64,12 +66,43 @@ def test_a_recorded_reason_settles_a_marker_until_its_words_or_owner_change():
         "kind": "keep_marker",
         "markers": [markers[i] for i in first["markers"]],
         "open": False,
-        "source_stale": False,
+        "file_changed": False,
     }
     assert first["id"] not in {i["id"] for i in issues_of(FINAL, [kept])[0]}
-    assert first["id"] in {i["id"] for i in issues_of(FINAL, [kept | {"source_stale": True}])[0]}
+    assert first["id"] in {i["id"] for i in issues_of(FINAL, [kept | {"file_changed": True}])[0]}
     moved = kept | {"markers": [m | {"owner": "sec_99"} for m in kept["markers"]]}
     assert first["id"] in {i["id"] for i in issues_of(FINAL, [moved])[0]}
+
+
+def test_a_number_in_a_paragraph_joined_across_a_page_break_has_its_place():
+    """It is not a question: the reviewer joined the two parts, and each begins at a known byte."""
+    for dash, extra in ((" ", {}), ("-", {"dehyphenate": True}), ("-", {"keep_hyphen": True})):
+        final = act(
+            "1. This Act is the Example Act.", f"2. The fées are\n(a) for a shop; and\n(b) for a st{dash}"
+        )
+        joined = {"kind": "paragraph", "text": "all.\n(c) for a van.", "continues_previous": True} | extra
+        final.append({"page": final[-1]["page"] + 1, "units": [joined]})
+        text = publication.build({"jurisdiction": "ng", "type": "act"}, final)
+        assert not text.errors
+        raw = text.serialized.text.encode()
+        for marker in inventory.compare(inventory.scan(final), text):
+            assert raw[marker["byte"] :].decode().startswith(marker["label"]), marker
+        assert "marker_without_place" not in {
+            i["kind"]
+            for i in structure_issues.listed(text, inventory.compare(inventory.scan(final), text), [])
+        }
+
+
+def test_a_reason_is_about_the_passage_and_not_the_whole_document():
+    issues, text = issues_of(FINAL)
+    markers = inventory.compare(inventory.scan(FINAL), text)
+    first = issues[0]
+    kept = {"kind": "keep_marker", "markers": [markers[i] for i in first["markers"]], "file_changed": False}
+    elsewhere = copy.deepcopy(FINAL)
+    elsewhere[-1]["units"].append({"kind": "paragraph", "text": "Printed by the Government Printer."})
+    assert first["id"] not in {i["id"] for i in issues_of(elsewhere, [kept])[0]}
+    changed = [m | {"passage": "other words"} for m in kept["markers"]]
+    assert first["id"] in {i["id"] for i in issues_of(FINAL, [kept | {"markers": changed}])[0]}
 
 
 def test_a_referred_marker_stays_listed_as_waiting_with_nothing_to_choose():
@@ -80,7 +113,7 @@ def test_a_referred_marker_stays_listed_as_waiting_with_nothing_to_choose():
         "kind": "check_marker",
         "markers": [markers[i] for i in first["markers"]],
         "open": True,
-        "source_stale": False,
+        "file_changed": False,
     }
     waiting = next(i for i in issues_of(FINAL, [task])[0] if i["id"] == first["id"])
     assert waiting["state"] == "referred" and waiting["choices"] == ["close_referral"]
@@ -287,7 +320,7 @@ def test_numbers_run_together_are_one_issue_and_one_reason_settles_them():
         "kind": "keep_marker",
         "markers": [markers[i] for i in group["markers"]],
         "open": False,
-        "source_stale": False,
+        "file_changed": False,
     }
     assert not {m["id"] for m in group["members"]} & {
         i["id"] for i in structure_issues.listed(text, markers, [kept])
