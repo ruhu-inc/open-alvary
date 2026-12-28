@@ -1242,3 +1242,25 @@ def test_unclaimed_work_claim_this_work_button_and_guards():
     }
     assert "This work is parked for the owner." in result["refusedText"]
     assert result["tokenAfterRefusal"] is None
+
+
+@pytest.mark.skipif(NODE is None, reason="node not installed")
+def test_an_approval_does_not_match_section_boundaries_changed_after_it():
+    result = _run_node(
+        _harness_preamble()
+        + """
+sandbox.app.me = { email: "ada@example.org", roles: ["reviewer"], claims: "off" };
+const readiness = {
+  ready: true, routed: false, pages: 1, unchecked_pages: [], unresolved_flag_pages: [], open_high_flags: [],
+  stale_pages: [], missing_checks: [], details: { confirmed: true, status: "confirmed" }, text: { errors: 0 },
+};
+const said = (approved, now) => sandbox.approvalPanel("x", {
+  readiness, materials: {}, act: { type: "law" }, text_check: null, content_sha256: "a", details_sha256: "b",
+  structure_revision: now, approvals: [{ revision: 1, decision: "approved", author: "Ade", created_at: "2026-12-28T06:32:00Z",
+    content_sha256: "a", details_sha256: "b", structure_revision: approved }],
+}, false).allText();
+console.log(JSON.stringify([said(null, 0), said(null, 1), said(1, 1), said(1, 2)]));
+"""
+    )
+    assert ["matches current" in words for words in result] == [True, False, True, False]
+    assert ["section boundaries changed since" in words for words in result] == [False, True, False, True]

@@ -892,6 +892,7 @@ def register(app, store, state, act_or_404, still_approved, provenance):
                         looked(),
                     ),
                     **change,
+                    "told": structure_words.told(text, result, change),
                     "approval_revision": (now.get("head") or {}).get("revision"),
                     "warnings": structure_words.messages(result),
                     "source_sha256": base.serialized.content_hash,

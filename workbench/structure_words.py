@@ -48,6 +48,80 @@ def placed(node):
     return named(outer) + "".join(inner)
 
 
+def titled(node):
+    """A provision with its heading, as a list of changes names it: "Section 3 Commencement"."""
+    if node is None:
+        return None
+    said = placed(node)
+    said = said[0].upper() + said[1:]
+    return f"{said} {node.heading}" if node.heading and node.heading not in said else said
+
+
+def _changed(was, now):
+    """What became of one provision, where the words of the text are the same before and after."""
+    if was is None:
+        return ["added"]
+    if now is None:
+        return ["removed"]
+    found = []
+    if now.kind != was.kind:
+        found.append(f"was a {KINDS.get(was.kind, was.kind.replace('_', ' '))}")
+    if (now.parent and now.parent.locator) != (was.parent and was.parent.locator):
+        found.append(f"moved into {placed(now.parent)}" if now.parent else "moved to the top level")
+    if now.start != was.start:
+        found.append("starts earlier" if now.start < was.start else "starts later")
+    if now.end != was.end:
+        found.append("ends earlier" if now.end < was.end else "ends later")
+    if now.target != was.target:
+        found.append("opens another provision")
+    return found or ["changed"]
+
+
+def told(before, after, change):
+    """A structure correction's changes for the person who checks them on the page: each provision by
+    name, what became of it, its page, and the words it now starts and ends with."""
+    old, new = ({n.locator: n for n in text.structure.nodes} for text in (before, after))
+    raw = after.serialized.text.encode()
+
+    def words(node):
+        return " ".join(raw[node.start : node.end].decode(errors="replace").split())
+
+    parts, dealt = [], sorted(change["changed_parts"], key=lambda k: (new.get(k) or old[k]).start)
+    for key in dealt:
+        was, now = old.get(key), new.get(key)
+        node = now or was
+        if node.kind == "document":
+            continue
+        text = words(node)
+        parts.append(
+            {
+                "name": titled(node),
+                "page": node.page_start,
+                "last_page": node.page_end,
+                "changes": _changed(was, now),
+                "starts": text[:80] + ("…" if len(text) > 80 else ""),
+                "ends": "…" + text[-80:] if len(text) > 80 else "",
+            }
+        )
+
+    def opened(nodes, key):
+        entry = nodes.get(key)
+        return titled(nodes.get(entry.target)) if entry else None
+
+    return {
+        "parts": parts,
+        "links": [
+            {
+                "entry": titled(new.get(key) or old[key]),
+                "before": opened(old, key),
+                "after": opened(new, key),
+            }
+            for key in change["affected_links"]
+        ],
+        "names": {key: titled(new.get(key) or old[key]) for key in change["changed_parts"]},
+    }
+
+
 def spoken(message, nodes):
     """A rule's message without the addresses it is written in: "sec_15__para_c" is "section 15(c)"."""
 

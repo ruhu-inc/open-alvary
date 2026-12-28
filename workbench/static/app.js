@@ -1436,15 +1436,20 @@ function describeCounts(counts) {
 // Structure corrections use immutable UTF-8 offsets. Each preview is recomputed by
 // the server and must be signed independently. No page or margin note is rewritten.
 function describeStructure(change) {
-  const label = node => node ? node.locator + (node.heading ? " " + node.heading : "") + " · page " + node.page_start + " · bytes " + node.start_byte + "–" + node.end_byte +
-    (node.target ? " → " + node.target : "") : "Absent";
-  return el("div",{},
-    el("p",{text:change.word_changes+" wording changes. "+change.affected_links.length+" contents links affected."}),
-    change.affected_pages?.length && el("p",{text:"Pages to recheck "+summarise(change.affected_pages)}),
-    ...(change.incoming || []).map(link=>el("p",{text:"Recheck "+link.count+" incoming "+link.kind+
-      (link.count===1?"":"s")+" for "+link.locator+". Links are not reassigned automatically."})),
-    ...(change.destinations || []).map(link=>el("p",{text:link.entry+" opens "+label(link.before)+" → "+label(link.after)})),
-    ...change.changes.map(pair=>el("p",{dir:"auto",text:label(pair.before)+" → "+label(pair.after)})));
+  const { parts, links, names } = change.told, incoming = change.incoming || [], pages = change.affected_pages || [];
+  const list = (items) => (items.length ? el("ul", {}, items) : null);
+  const words = (term, said) => (said ? [el("dt", { text: term }), el("dd", { dir: "auto", text: said })] : []);
+  return el("div", {},
+    el("p", { text: (change.word_changes ? "The words of the text changed." : "No words changed.")
+      + (pages.length ? ` ${pages.length === 1 ? "Page" : "Pages"} to check: ${summarise(pages)}.` : "") }),
+    list(parts.map((part) => el("li", {},
+      el("strong", { dir: "auto", text: part.name }), `: ${part.changes.join(", ")}`
+        + (part.page ? `, page ${part.page}${part.last_page > part.page ? `–${part.last_page}` : ""}` : ""),
+      el("dl", { class: "before-after" }, words("Starts with", part.starts), words("Ends with", part.ends))))),
+    list(links.map((link) => el("li", { dir: "auto", text: link.before === link.after
+      ? `${link.entry} still opens ${link.after || "nothing"}: check that it is the right place.`
+      : `${link.entry} opened ${link.before || "nothing"}, now opens ${link.after || "nothing"}.` }))),
+    list(incoming.map((link) => el("li", { text: `${plural(link.count, link.kind, `${link.kind}s`)} to ${names[link.locator] || link.locator} must be checked again. Links are not moved for you.` }))));
 }
 
 // What changed since the last approval, for the person asked to approve again (E4). Text, structure,
@@ -1488,8 +1493,8 @@ function sinceApprovalCard(actId) {
           lines(details.siblings.map((s) => el("li", {}, el("a", { href: `#/doc/${encodeURIComponent(s.id)}`, text: s.title }), s.approved ? "" : el("span", { class: "muted", text: " · approval out of date" }))))) : null),
       group("Reader links", links.total, "",
         lines(links.entries.map((l) => el("li", { dir: "auto", text: `Contents entry “${l.entry}”: ${l.gone ? `is gone. It opened ${l.before || "nothing"}` : `opened ${l.before || "nothing"}, now opens ${l.after || "nothing"}`}` }))),
-        links.lost.length ? el("p", {}, `Links and citations to ${links.lost.length === 1 ? "this part" : "these parts"} will no longer find ${links.lost.length === 1 ? "it" : "them"}: `, el("code", { text: links.lost.join(", ") })) : null,
-        lines(links.incoming.map((l) => el("li", {}, `${plural(l.count, l.kind, `${l.kind}s`)} on `, el("code", { text: l.locator }), ": unresolved until someone checks it. It is not moved for you.")))));
+        links.lost.length ? el("p", {}, `Links and citations to ${links.lost.length === 1 ? "this part" : "these parts"} will no longer find ${links.lost.length === 1 ? "it" : "them"}: `, links.lost.join(", ")) : null,
+        lines(links.incoming.map((l) => el("li", {}, `${plural(l.count, l.kind, `${l.kind}s`)} to ${l.part}: unresolved until someone checks it. It is not moved for you.`)))));
   };
   load().catch((error) => body.replaceChildren(el("p", { class: "notice warn", role: "alert", text: error.message })));
   return card;
@@ -1972,6 +1977,8 @@ function approvalPanel(actId, data, current) {
     panel.append(el("h4", { text: "Approval record" }), el("ul", {}, data.approvals.map((a) => el("li", {},
       `${stamp(a.created_at)} · ${a.decision} by ${a.author} · content ${a.content_sha256.slice(0, 12)}… `,
       a.content_sha256 !== data.content_sha256 ? pill("warn", "text changed since")
+        // The words are the same, but where the sections start and end is not what was approved.
+        : (a.structure_revision || 0) !== (data.structure_revision || 0) ? pill("warn", "section boundaries changed since")
         : a.details_sha256 !== data.details_sha256 ? pill("warn", a.details_sha256 ? "details changed since" : "details not part of this approval")
         : pill("ok", "matches current text and details"),
       // The approver's note was stored and shown nowhere: it belongs beside the decision it explains.

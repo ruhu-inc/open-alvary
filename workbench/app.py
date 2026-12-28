@@ -1185,7 +1185,7 @@ def create_app(
             ),
         }
 
-    from workbench import structure_edits, structure_followups
+    from workbench import structure_edits, structure_followups, structure_words
 
     structure_edits.register(app, store, state, act_or_404, still_approved, library.provenance)
 
@@ -1209,7 +1209,8 @@ def create_app(
             work, _ = claims._extract_work_id(act_or_404(act_id))
             with store.engine.connect() as db:
                 links = structure_edits.incoming(db, work, change["changed_parts"])
-            return evidence | {"stale": False} | change | links
+            told = structure_words.told(now["base_structure"], now["text"], change)
+            return evidence | {"stale": False, "told": told} | change | links
         except ValueError:
             # Do not lose the document or the option to revoke on a stale comparison.
             return evidence | {"stale": True}

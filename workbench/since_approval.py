@@ -9,7 +9,7 @@ of passing a later reading off as the approved one."""
 import difflib
 from collections import Counter
 
-from workbench import content, structure_edits
+from workbench import content, structure_edits, structure_words
 
 SHOWN = 100  # differences listed of each kind; the counts are always whole
 LONG = 600  # characters shown of one side of a difference
@@ -97,15 +97,11 @@ def returned(store, act_id: str, reading: dict, then: dict, now: dict) -> list[d
     return found
 
 
-def name(node: dict | None) -> str | None:
-    if not node:
-        return None
-    return " ".join(x for x in (node["locator"], node.get("heading") or "") if x)
-
-
 def parts_changed(before, after) -> list[dict]:
     """The parts added, removed or changed. A part whose own words and place in the law are the same is
     not a change, though every byte after an edited word has moved."""
+
+    names = {n.locator: structure_words.titled(n) for text in (before, after) for n in text.structure.nodes}
 
     def told(text):
         raw = text.serialized.text.encode()
@@ -122,7 +118,7 @@ def parts_changed(before, after) -> list[dict]:
     for key in sorted(old.keys() | new.keys(), key=order.get):
         a, b = old.get(key), new.get(key)
         if not a or not b:
-            found.append({"part": name(a or b), "locator": key, "change": "added" if b else "removed"})
+            found.append({"part": names[key], "locator": key, "change": "added" if b else "removed"})
             continue
         differs = [
             said
@@ -139,20 +135,22 @@ def parts_changed(before, after) -> list[dict]:
         ):
             differs.append("extent" if before.text_sha256 == after.text_sha256 else "words")
         if differs:
-            found.append({"part": name(b), "locator": key, "change": "changed", "what": differs})
+            found.append({"part": names[key], "locator": key, "change": "changed", "what": differs})
     return found
 
 
 def entries_changed(before, after) -> list[dict]:
     """The contents entries that open something else, and those that now open nothing."""
-    old = {n["locator"]: n for n in before.structure.canonical()}
-    new = {n["locator"]: n for n in after.structure.canonical()}
+    old, new = ({n["locator"]: n for n in text.structure.canonical()} for text in (before, after))
+    was_named, now_named = (
+        {n.locator: structure_words.titled(n) for n in text.structure.nodes} for text in (before, after)
+    )
     found = []
     for key in dict.fromkeys([*old, *new]):
         a, b = old.get(key, {}), new.get(key, {})
         if "contents_entry" not in (a.get("kind"), b.get("kind")):
             continue
-        was, now = name(old.get(a.get("target"))), name(new.get(b.get("target")))
+        was, now = was_named.get(a.get("target")), now_named.get(b.get("target"))
         if was != now or bool(a) != bool(b):
             found.append(
                 {
@@ -211,6 +209,7 @@ def comparison(review, document: dict, now: dict, siblings: list[dict]) -> dict 
         incoming = (
             structure_edits.incoming(db, review.details_key(document), moved)["incoming"] if moved else []
         )
+    named = {part["locator"]: part["part"] for part in parts}
     kinds = Counter(part["change"] for part in parts)
     return {
         "approved": {
@@ -245,7 +244,7 @@ def comparison(review, document: dict, now: dict, siblings: list[dict]) -> dict 
             "total": len(links) + kinds["removed"] + sum(link["count"] for link in incoming),
             "entries": links[:SHOWN],
             # Addresses of parts that are gone: a saved or cited link to one no longer finds its words.
-            "lost": [part["locator"] for part in parts if part["change"] == "removed"][:SHOWN],
-            "incoming": incoming[:SHOWN],
+            "lost": [part["part"] for part in parts if part["change"] == "removed"][:SHOWN],
+            "incoming": [link | {"part": named[link["locator"]]} for link in incoming[:SHOWN]],
         },
     }

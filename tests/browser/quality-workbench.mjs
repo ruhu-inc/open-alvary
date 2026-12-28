@@ -56,7 +56,10 @@ try{
   const approval=approver.locator("#approval");
   await expect(approval).toContainText("Changes from the machine reading");
   await expect(approval).toContainText("The final printed section follows the quotation");
-  await expect(approval).toContainText("0 wording changes");
+  await expect(approval).toContainText("No words changed. Page to check: 2.");
+  await expect(approval).toContainText("Section 3: added, page 2");
+  await expect(approval).toContainText("section boundaries changed since");
+  await expect(approval).not.toContainText("sec_");
   await expect(approval.getByRole("button",{name:"Revoke approval"})).toBeEnabled();
   await expect(approval.getByRole("link",{name:/2024-second/})).toBeVisible();
   await expect(approval).toContainText("different words");

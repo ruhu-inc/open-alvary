@@ -86,6 +86,16 @@ def test_save_and_reapprove(world, monkeypatch):
     comparison = doc["structure_comparison"]
     assert comparison["author"] and comparison["reason"] == proposal["reason"]
     assert comparison["changes"] and comparison["word_changes"] == 0
+    # Said by name, with the words to look for on the page: no internal address, no byte number.
+    assert comparison["told"] == view["told"]
+    shorter, added = comparison["told"]["parts"]
+    assert shorter["name"].startswith("Section 2") and shorter["changes"] == ["ends earlier"]
+    assert added["name"].startswith("Section 3") and added["changes"] == ["added"] and added["page"] == 2
+    assert added["starts"].startswith("3. This Act commences") and "sec_" not in str(
+        comparison["told"]["parts"]
+    )
+    since = signer.get(f"/api/documents/{ACT}/since-approval").json()["comparison"]["structure"]["changes"]
+    assert [part["part"].split()[:2] for part in since] == [["Section", "2"], ["Section", "3"]]
     assert comparison == signer.get(f"/api/documents/{ACT}/canonical").json()["correction"]
     assert approve(signer, expected=1).status_code == 409
     hashes = shown(signer) | {
