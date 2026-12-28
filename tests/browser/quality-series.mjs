@@ -98,6 +98,10 @@ try{
   await page.getByLabel("Place").selectOption("");
   await expect(records.locator(".series-unlinked li")).toHaveCount(20);
   await shot("list"); await narrow(); await shot("list-phone");
-  await page.goto(origin+"/#/queue"); await page.waitForTimeout(400); await narrow();
+  await page.goto(origin+"/#/queue"); await expect(page.locator("table.queue a").first()).toBeVisible(); await narrow();
+  // On a phone each task reads downwards, and is still a row of a table to a screen reader.
+  await expect(page.getByRole("row")).toHaveCount(2);
+  await expect(page.getByRole("columnheader",{name:"Priority"})).toHaveCount(1);
+  await shot("queue-phone");
   expect(problems).toEqual([]);
 }finally{await browser.close();}

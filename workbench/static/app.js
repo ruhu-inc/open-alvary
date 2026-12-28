@@ -2909,7 +2909,7 @@ async function queueView() {
   setCrumbs("Work queue");
   const kind = el("select", {}, TASK_KINDS.map(([value, label]) => el("option", { value, text: label })));
   kind.value = remember("queue-kind") || "";
-  const rows = el("tbody");
+  const rows = el("tbody", { role: "rowgroup" });
   const pager = el("div", { class: "pager" });
   const notice = el("div");
   const summary = el("p", { class: "muted", text: "Work in documents already started first, the pages with high flags at the top, then pages to review, flags to resolve, and proposals to review; within each, what has waited longest." });
@@ -2960,14 +2960,14 @@ async function queueView() {
       const claimPill = t.claim && claimsOn()
         ? el("span", { class: "pill medium", title: [t.claim.account, t.claim.expires_at].filter(Boolean).join(" · "), text: `held by ${t.claim.label} until ${formatClockUtc(t.claim.expires_at)}` })
         : null;
-      return el("tr", {},
-        el("td", {}, pill(...TASK_PRIORITY[t.priority])),
-        el("td", {}, taskLine(t), claimPill ? " " : null, claimPill),
-        el("td", {}, el("a", { href: `#/doc/${encodeURIComponent(t.id)}`, text: t.title }),
+      return el("tr", { role: "row" },
+        el("td", { role: "cell" }, pill(...TASK_PRIORITY[t.priority])),
+        el("td", { role: "cell" }, taskLine(t), claimPill ? " " : null, claimPill),
+        el("td", { role: "cell" }, el("a", { href: `#/doc/${encodeURIComponent(t.id)}`, text: t.title }),
           t.publication ? [" ", pill(...PUBLICATION_PILL[t.publication])] : null, outcomeLine(t.outcome)),
-        el("td", { class: "muted", text: t.since ? ago(t.since) : "not started", title: stamp(t.since) }));
+        el("td", { role: "cell", class: "muted", "data-label": t.since ? "Waiting since" : null, text: t.since ? ago(t.since) : "not started", title: stamp(t.since) }));
     })
-      : [el("tr", {}, el("td", { colspan: 4, class: "muted", text: updating ? "Updating…" : "Nothing waiting." }))]));
+      : [el("tr", { role: "row" }, el("td", { role: "cell", colspan: 4, class: "muted", text: updating ? "Updating…" : "Nothing waiting." }))]));
     const last = Math.min(data.offset + data.tasks.length, data.total);
     pager.replaceChildren(
       el("span", { class: "muted", text: data.total ? `${data.offset + 1}–${last} of ${data.total}` : "" }),
@@ -2984,7 +2984,7 @@ async function queueView() {
       el("div", { class: "doc-tools" }, el("h3", { text: "Work queue" }), kind),
       notice,
       summary,
-      el("div", { class: "scroll-x" }, el("table", { class: "list queue" }, el("thead", {}, el("tr", {}, ["Priority", "Task", "Document", "Waiting since"].map((h) => el("th", { text: h })))), rows)),
+      el("div", { class: "scroll-x" }, el("table", { class: "list queue", role: "table" }, el("thead", { role: "rowgroup" }, el("tr", { role: "row" }, ["Priority", "Task", "Document", "Waiting since"].map((h) => el("th", { role: "columnheader", text: h })))), rows)),
       pager),
     caseLawProgress());
   await load();

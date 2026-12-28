@@ -736,6 +736,7 @@ test("a dated preview copies its warning and rejects a changed review", async ({
     const url=new URL(route.request().url());
     const date=url.searchParams.get("as_of");
     url.searchParams.delete("as_of");
+    url.searchParams.delete("anchor"); // named only with a day
     const response=await route.fetch({url:url.href});
     await route.fulfill({response,json:{...await response.json(),dated_passages:true,dated_readings:true,
       ...(date?{dated_context:datedContext}:{})}});
@@ -754,7 +755,7 @@ test("a dated preview copies its warning and rejects a changed review", async ({
     await route.fulfill({response,json:{...pin,as_of:day,warnings:[...pin.warnings,warning],dated_context:datedContext}});
   });
   await page.goto(LAW);
-  const panel=page.locator(".provision-tools");
+  const panel=page.locator(".provision-tools:not(.comparison)");
   await panel.locator("summary").click();
   await panel.locator("select").selectOption({index:1});
   await panel.locator("input").fill(day);

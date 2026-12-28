@@ -458,6 +458,17 @@ table.operators tr.inactive td { opacity: .6; }
 /* The work queue (CPR-06) */
 table.queue td { vertical-align: top; }
 table.queue td:first-child:not([colspan]) { white-space: nowrap; }
+/* On a phone each task is a block of its own, read downwards: nothing to scroll sideways for. The roles
+   in app.js keep it a table for a screen reader. */
+@media (max-width: 640px) {
+  .scroll-x > table.queue { min-width: 0; }
+  table.queue, table.queue tbody, table.queue tr, table.queue td { display: block; }
+  table.queue thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  table.queue tr { padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .scroll-x > table.queue td { padding: 2px 0; border: 0; overflow-wrap: anywhere; }
+  table.queue .pill { white-space: normal; }
+  table.queue td[data-label]::before { content: attr(data-label) " "; }
+}
 
 /* Legal events and amendment instructions (CPR-02, CPR-03) */
 .editor-card { border-left: 4px solid var(--line); }
