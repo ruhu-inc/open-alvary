@@ -66,6 +66,7 @@ class FakeNode {
       remove() {},
       toggle() {},
       replace() {},
+      contains: (name) => this.className.split(" ").includes(name),
     };
   }
   setAttribute(k, v) { this.attrs[k] = String(v); }

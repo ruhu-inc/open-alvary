@@ -151,8 +151,8 @@ function Tabs({ blocks }: { blocks: { lang: string; text: string }[] }) {
   const current = blocks.find((b) => b.lang === lang) ?? blocks[0];
   return (
     <div className="docs-code">
-      <div className="docs-code-bar" role="tablist" aria-label="Language">
-        <div className="docs-tabs">
+      <div className="docs-code-bar">
+        <div className="docs-tabs" role="tablist" aria-label="Language">
           {blocks.map((b) => (
             <button
               key={b.lang}

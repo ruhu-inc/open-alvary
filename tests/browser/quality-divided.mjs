@@ -11,7 +11,9 @@ for(const engine of [chromium,firefox,webkit]){
     const page=await context.newPage();
     page.setDefaultTimeout(10000);
     const outside=[],errors=[];
-    page.on("pageerror",e=>errors.push(String(e)));
+    // WebKit calls a request cut off by leaving the page an access-control error; one that really went
+    // elsewhere is caught by "outside".
+    page.on("pageerror",e=>{ if(!/due to access control checks/.test(String(e)))errors.push(String(e)); });
     await page.route("**/*",route=>{
       if(route.request().url().startsWith(origin))return route.continue();
       outside.push(route.request().url());

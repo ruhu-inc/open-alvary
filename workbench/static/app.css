@@ -109,7 +109,7 @@ pre.check { white-space: pre-wrap; font: 13px/1.5 ui-monospace, Menlo, monospace
 .session-notice { position: fixed; top: 0; left: 0; right: 0; z-index: 30; display: flex; gap: .6rem 1rem; align-items: center; flex-wrap: wrap; padding: .6rem 1rem; background: var(--warn-bg); color: var(--ink); border-bottom: 1px solid var(--line); font-size: 14px; }
 .session-notice[hidden] { display: none; }
 @media (max-width: 900px) {
-  .review { grid-template-columns: 1fr; }
+  .review { grid-template-columns: minmax(0, 1fr); }
   .viewer { position: static; max-height: none; }
 }
 
@@ -204,7 +204,7 @@ pre.check { white-space: pre-wrap; font: 13px/1.5 ui-monospace, Menlo, monospace
 .readpage .viewer img { display: block; width: 100%; background: #fff; }
 .readpage .layout { font: 15px/1.6 Georgia, "Times New Roman", serif; }
 .readpage .layout .unit { display: grid; grid-template-columns: minmax(0, 1fr) 9rem; gap: .8rem; }
-@media (max-width: 900px) { .readpage { grid-template-columns: 1fr; } }
+@media (max-width: 900px) { .readpage { grid-template-columns: minmax(0, 1fr); } }
 
 /* --- home -------------------------------------------------------------------------------------- */
 .home { display: grid; grid-template-columns: minmax(0, 1fr) 20rem; gap: 1rem; align-items: start; }
@@ -307,12 +307,12 @@ ul.plain li:first-child { border-top: 0; }
 .long-input .counter, .status-panel .counter { text-align: right; margin-top: .15rem; }
 .status-panel textarea { min-height: 6rem; max-height: 36rem; overflow-y: auto; width: 100%; box-sizing: border-box; }
 .status-panel .inline { display: flex; gap: .3rem; align-items: center; }
-.detail-row > label { font-weight: 600; padding-top: .35rem; }
+.detail-row > :is(label, .detail-label) { font-weight: 600; padding-top: .35rem; }
 .detail-input input[type=text], .detail-input input[type=url], .detail-input input[type=date], .detail-input select, .detail-input textarea { width: 100%; box-sizing: border-box; }
 .detail-input input[type=url], .detail-input input[type=date] { background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: .35rem .5rem; }
 .detail-row select.absent { width: 100%; font-size: 13px; color: var(--muted); }
 .detail-row.missing { background: var(--warn-bg); border-radius: 6px; }
-.detail-row.missing > label::after { content: "to give or account for"; display: block; font-weight: 400; color: var(--medium); font-size: 12px; }
+.detail-row.missing > :is(label, .detail-label)::after { content: "to give or account for"; display: block; font-weight: 400; color: var(--medium); font-size: 12px; }
 .hint { font-size: 12px; color: var(--muted); margin-top: .3rem; display: flex; gap: .35rem; align-items: baseline; flex-wrap: wrap; }
 .hint .evidence { font-style: italic; overflow-wrap: anywhere; }
 .small { font-size: 12px; }
@@ -441,6 +441,8 @@ table.operators tr.inactive td { opacity: .6; }
 .toolbar details.tool-menu > summary:hover { border-color: var(--line); background: var(--bg); }
 .toolbar details.tool-menu > div { position: absolute; top: 1.8rem; left: 0; z-index: 6; display: grid; gap: .1rem; min-width: 13rem; padding: .3rem; background: var(--panel); border: 1px solid var(--line); border-radius: 7px; box-shadow: 0 8px 24px rgba(0, 0, 0, .14); }
 .toolbar details.tool-menu > div button { text-align: left; }
+/* On a phone the toolbar wraps, so a menu near the right edge opens towards the left. */
+@media (max-width: 640px) { .toolbar details.tool-menu:not(:first-child) > div { left: auto; right: 0; } }
 .toolbar button:focus-visible, .toolbar summary:focus-visible, .toolbar input:is([type=checkbox], [type=radio]):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .toolbar button.danger-text { color: var(--high); }
 /* Find and replace on the page: a row of its own under the tools, while it is open. */
@@ -642,7 +644,8 @@ fieldset.role-choices { border: 0; padding: 0; margin: 0 0 .7rem; }
 
 .saved-passage { white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 640px) {
-  .bar, .toolbar-line, .editor-actions, .viewer-tools { flex-wrap: wrap; }
+  .bar, .toolbar-line, .editor-actions, .viewer-tools, .tabs { flex-wrap: wrap; }
+  .viewer-tools .hint { margin-left: 0; min-width: 0; }
   .finding-more input, .finding-more select, .finding-more textarea { max-width: 100%; box-sizing: border-box; }
   #crumbs { white-space: normal; }
   #who { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .8rem; }

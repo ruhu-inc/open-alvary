@@ -42,7 +42,7 @@ try{
   const fact=name=>facts.locator("dt",{hasText:new RegExp("^"+name+"$")}).locator("+ dd");
   await expect(fact("Approval")).toContainText("Correction awaiting approval");
   await expect(fact("Who")).toHaveText(/Approver|Reviewer/);
-  await facts.getByRole("button",{name:"Check the public version now"}).click();
+  await facts.getByRole("button",{name:"Check now what the public version is"}).click();
   await expect(facts.getByRole("status")).toContainText("Public state unconfirmed. This workbench is not set up");
   const next=await fact("Next").innerText();
   if(process.env.SHOT_FACTS)await facts.screenshot({path:process.env.SHOT_FACTS});

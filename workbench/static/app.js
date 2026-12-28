@@ -817,11 +817,11 @@ async function dashboard() {
     : null;
 
   // The list is searched, filtered and paged on the server: a corpus holds tens of thousands.
-  const search = el("input", { type: "search", placeholder: "Search titles and ids", value: remember("q") || "" });
-  const typeSelect = el("select", {}, el("option", { value: "", text: "All types" }), data.types.map((type) => el("option", { value: type, text: TYPE_LABEL[type] || type.replace(/_/g, " ") })));
-  const languageSelect = el("select", {}, el("option", { value: "", text: "All languages" }), data.languages.map((code) => el("option", { value: code, text: LANGUAGE_NAMES[code] || code })));
-  const statusSelect = el("select", {}, ["All statuses", "Not started", "In review", "Ready for approval", "Approved", "Approval out of date"].map((label, i) => el("option", { value: i ? label : "", text: label })));
-  const sortSelect = el("select", {}, [["recent", "Recently active"], ["title", "Title"], ["flags", "Most high flags"], ["progress", "Least checked"]].map(([value, label]) => el("option", { value, text: label })));
+  const search = el("input", { type: "search", "aria-label": "Search titles and ids", placeholder: "Search titles and ids", value: remember("q") || "" });
+  const typeSelect = el("select", { "aria-label": "Type" }, el("option", { value: "", text: "All types" }), data.types.map((type) => el("option", { value: type, text: TYPE_LABEL[type] || type.replace(/_/g, " ") })));
+  const languageSelect = el("select", { "aria-label": "Language" }, el("option", { value: "", text: "All languages" }), data.languages.map((code) => el("option", { value: code, text: LANGUAGE_NAMES[code] || code })));
+  const statusSelect = el("select", { "aria-label": "Status" }, ["All statuses", "Not started", "In review", "Ready for approval", "Approved", "Approval out of date"].map((label, i) => el("option", { value: i ? label : "", text: label })));
+  const sortSelect = el("select", { "aria-label": "Sort by" }, [["recent", "Recently active"], ["title", "Title"], ["flags", "Most high flags"], ["progress", "Least checked"]].map(([value, label]) => el("option", { value, text: label })));
   typeSelect.value = remember("type") || ""; languageSelect.value = remember("language") || ""; statusSelect.value = remember("status") || ""; sortSelect.value = remember("sort") || "recent";
   const cards = el("div", { class: "doc-cards" });
   const pager = el("div", { class: "pager" });
@@ -1275,7 +1275,7 @@ function outcomeFacts(actId, facts) {
   if (!facts) return null;
   const when = (at) => (at ? el("span", { class: "muted", text: ` · ${stamp(at)}` }) : null);
   const now = el("span", { role: "status" });
-  const check = el("button", { class: "small", text: "Check now", "aria-label": "Check the public version now", on: { click: async () => {
+  const check = el("button", { class: "small", text: "Check now", "aria-label": "Check now what the public version is", on: { click: async () => {
     check.disabled = true;
     now.textContent = "Asking the public site…";
     let said;
@@ -2183,7 +2183,7 @@ async function detailsView(actId) {
       input.value = value || "";
     }
     if (!canEdit) (input.tagName === "DIV" && input.querySelector("textarea") ? input.querySelector("textarea") : input).setAttribute("disabled", "");
-    const why = el("select", { class: "absent", title: "Why this detail is not given", disabled: !canEdit,
+    const why = el("select", { class: "absent", title: "Why this detail is not given", "aria-label": `${field.label}: given, or why not`, disabled: !canEdit,
       on: { change: () => { if (why.value) { absent[field.key] = why.value; delete values[field.key]; if (input.tagName !== "DIV") input.value = ""; else if (input.classList.contains("long-input")) input.querySelector("textarea").value = ""; } else delete absent[field.key]; touched(); } } },
       el("option", { value: "", text: "given" }), Object.entries(standard.absent).map(([k, label]) => el("option", { value: k, text: label })));
     why.value = absent[field.key] || "";
@@ -2221,8 +2221,16 @@ async function detailsView(actId) {
     // Related documents hold titles, which are long: where the row's last column would be empty, they take it.
     const wide = field.kind === "relations" && !accounted && !field.essential;
     const stacked = Boolean(LONG_ROWS[field.key]);
+    // The label names the box beside it, or the group of boxes where the detail has several.
+    const id = `detail-${++fieldCount}`;
+    const box = input.classList.contains("long-input") ? input.querySelector("textarea") : input;
+    const single = /^(INPUT|SELECT|TEXTAREA)$/.test(box.tagName);
+    const label = el(single ? "label" : "span", { class: "detail-label", id: `${id}-label`, for: single ? id : null },
+      field.label, field.required ? null : el("span", { class: "muted", text: " (optional)" }));
+    box.id = id;
+    if (!single) { box.setAttribute("role", "group"); box.setAttribute("aria-labelledby", label.id); }
     const line = el("div", { class: stacked ? "detail-row stacked" : wide ? "detail-row wide" : "detail-row", "data-key": field.key },
-      el("label", {}, field.label, field.required ? null : el("span", { class: "muted", text: " (optional)" })),
+      label,
       el("div", { class: "detail-input" }, input, field.help ? el("div", { class: "muted small", text: field.help }) : null, note),
       wide ? null : accounted ? why : el("span", { class: "muted small", text: field.essential ? "must be given" : "" }));
     rows.set(field.key, line);
@@ -2419,7 +2427,7 @@ function sourcePanel(actId, numbers, source, first) {
   let zoom = 1;
   const image = el("img", { alt: "", draggable: "false" });
   const frame = el("div", { class: "frame" }, image);
-  const pick = el("select", { title: "Page", on: { change: () => show(Number(pick.value)) } },
+  const pick = el("select", { title: "Page", "aria-label": "Page", on: { change: () => show(Number(pick.value)) } },
     pages.map((n) => el("option", { value: String(n), text: pages.at(-1) === pages.length ? `Page ${n} of ${pages.length}` : `Page ${n}` })));
   const editor = el("a", { title: "Open this page in the editor" });
   const label = el("span", { class: "muted zoom-label" });
@@ -2728,10 +2736,10 @@ function rowsEditor(columns, rows, onChange, { suggested = {}, pageLink = null, 
         ...columns.map((column) => {
           let cell;
           if (column.choices && column.choices.length) {
-            cell = el("select", { title: column.label, "data-key": column.key, on: { change: () => { row[column.key] = cell.value; onChange(rows); if (suggested[column.key]) draw(); } } },
+            cell = el("select", { title: column.label, "aria-label": `${column.label}, row ${i + 1}`, "data-key": column.key, on: { change: () => { row[column.key] = cell.value; onChange(rows); if (suggested[column.key]) draw(); } } },
               el("option", { value: "", text: column.label }), column.choices.map((c) => el("option", { value: c.value, text: c.label })));
           } else {
-            cell = el("input", { type: column.kind === "date" ? "date" : "text", placeholder: column.label, title: column.label, "data-key": column.key,
+            cell = el("input", { type: column.kind === "date" ? "date" : "text", placeholder: column.label, title: column.label, "aria-label": `${column.label}, row ${i + 1}`, "data-key": column.key,
               on: { input: () => { row[column.key] = cell.value; onChange(rows); } } });
           }
           cell.value = row[column.key] || "";
@@ -2907,7 +2915,7 @@ async function claimView() {
 async function queueView() {
   ++app.turn;
   setCrumbs("Work queue");
-  const kind = el("select", {}, TASK_KINDS.map(([value, label]) => el("option", { value, text: label })));
+  const kind = el("select", { "aria-label": "Kind of task" }, TASK_KINDS.map(([value, label]) => el("option", { value, text: label })));
   kind.value = remember("queue-kind") || "";
   const rows = el("tbody", { role: "rowgroup" });
   const pager = el("div", { class: "pager" });
@@ -3361,8 +3369,8 @@ async function lawChangesView(actId) {
     return [el("button", { class: "small primary", text: "Review", title: "Records you as its reviewer, now, exactly as proposed", on: { click: () => decide(e, "reviewed") } }), " ",
       el("button", { class: "small danger", text: "Reject", on: { click: () => decide(e, "rejected") } }), " ", open];
   };
-  const filter = el("input", { type: "search", placeholder: "Filter by section, law or change" });
-  const stateFilter = el("select", {}, el("option", { value: "", text: "Every state" }), Object.keys(EVENT_STATUS).map((s) => el("option", { value: s, text: s })));
+  const filter = el("input", { type: "search", "aria-label": "Filter by section, law or change", placeholder: "Filter by section, law or change" });
+  const stateFilter = el("select", { "aria-label": "State" }, el("option", { value: "", text: "Every state" }), Object.keys(EVENT_STATUS).map((s) => el("option", { value: s, text: s })));
   const table = el("div");
   const draw = () => {
     const words = filter.value.toLowerCase();
@@ -3510,6 +3518,8 @@ function batchForm(data, id, done) {
     const note = el("input", { type: "text", placeholder: "note (optional)" });
     const target = el("div", { class: "batch-target" });
     if (given.effect) effect.value = given.effect;
+    for (const [box, name] of [[effect, "Change"], [where, "Provisions changed"], [names, "Provisions inserted"], [after, "Inserted after"],
+      [section, "The amending law's section"], [sectionAt, "That section's locator"], [quote, "That section's words"], [note, "Note"]]) box.setAttribute("aria-label", name);
     for (const [box, value] of [[where, given.where], [names, given.names], [after, given.after], [section, given.section], [sectionAt, given.sectionAt], [quote, given.quote], [note, given.note]]) {
       if (value) box.value = value;
     }
@@ -4360,7 +4370,7 @@ function renderPage(view) {
   const index = numbers.indexOf(pageNumber);
   const go = (n) => { location.hash = `#/doc/${encodeURIComponent(actId)}/page/${n}`; };
   const nextTodo = detail.pages.find((p) => p.page > pageNumber && p.todo);
-  const picker = el("select", { on: { change: (e) => go(e.target.value) } }, numbers.map((n) => el("option", { value: n, text: `Page ${n}`, selected: n === pageNumber })));
+  const picker = el("select", { "aria-label": "Page", on: { change: (e) => go(e.target.value) } }, numbers.map((n) => el("option", { value: n, text: `Page ${n}`, selected: n === pageNumber })));
   view.dirtyBadge = el("span", { class: "pill warn", text: "unsaved changes", hidden: !app.dirty });
   const latest = page.latest;
   const pagebar = el("div", { class: "pagebar" },
@@ -4952,7 +4962,7 @@ function editTab(view, pausedState) {
       el("input", { type: "checkbox", checked: remember("restored") === "1", on: { change: (e) => { remember("restored", e.target.checked ? "1" : "0"); mount.classList.toggle("show-restored", e.target.checked); } } }),
       " mark restored numbers"),
     el("details", { class: "keys" }, el("summary", { text: "Keys" }),
-      el("div", { class: "muted" },
+      el("div", { class: "muted", tabindex: "0", role: "region", "aria-label": "Keys" },
         el("p", { text: "Type to correct words. Enter splits a paragraph (at its very start, it opens an empty one above); Backspace at its start joins it to the one above, Delete at its end joins the one below. Tab / Shift+Tab change the level. Ctrl/Cmd+Alt+L, E, R, J align left, centre, right or justify; with several paragraphs selected (or Ctrl/Cmd+A) they all change. Double-click a section number to change it." }),
         el("p", { text: "Headings: Ctrl/Cmd+Alt+1 makes a heading; pressed again on a heading, it steps the rank down (Heading 1, 2, 3, 4, then 1 again). Heading ▾ sets the rank as printed: 1 the title, 2 a part or chapter, 3 an article or section title. Ctrl/Cmd+Alt+2 makes a paragraph and Ctrl/Cmd+Alt+3 a list item; neither has a rank." }),
         el("p", { text: "Bold, italic and the rest work as in a word processor: on a selection that is only partly bold, B makes all of it bold. They apply to words in paragraphs, table cells and captions (select several cells to format them all), not to section numbers or margin notes (those hold plain text)." }),
