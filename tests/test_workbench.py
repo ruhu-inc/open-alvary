@@ -376,6 +376,11 @@ def test_approval_waits_for_every_page_and_high_flag_and_binds_the_content(world
     )  # an edit after approval voids it
     listed = approver.get("/api/documents").json()["documents"][0]
     assert listed["approval"] == "out_of_date" and listed["status"] == "Approval out of date"
+    # The home page counts it as ready for approval, and the list of those holds it.
+    assert approver.get("/api/overview").json()["totals"]["ready"] == 1
+    for status in ("Ready for approval", "Approval out of date"):
+        assert approver.get("/api/documents", params={"status": status}).json()["total"] == 1
+    assert approver.get("/api/documents", params={"status": "Approved"}).json()["total"] == 0
     actions = [e["action"] for e in approver.get(f"/api/audit?act={ACT}").json()]
     assert "act_approved" in actions and actions.count("page_saved") == 4 and "details_saved" in actions
 

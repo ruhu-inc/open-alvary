@@ -440,6 +440,83 @@ def test_complete_structure_snapshot_detects_drift(world, monkeypatch):
         state["base_structure"], saved, state["content_sha256"], state["details_sha256"], proof["source"]
     )
     assert "stale_structure" in {e.code for e in result.errors}
+    assert "stale_structure" not in {e.code for e in state["base_structure"].errors}
+
+
+def test_a_correction_the_text_outran_is_tried_again_without_counting_itself(world, monkeypatch):
+    """Found by hand, 28 Dec 2026: a page corrected after approval made the saved correction out of date, and
+    trying the same correction again said "1 problem would block approval": the notice counted itself."""
+    editor, _ = ready(world, monkeypatch)
+    source = editor.get(PATH).json()
+    at = source["current"]["text"].encode().index(b"3. This Act")
+    intent = {"operations": [{"start_section": at}], "base": source["base"], "reason": "Printed boundary."}
+    first = editor.post(PATH + "/preview", json=intent).json()
+    assert editor.post(PATH, json=intent | {k: first[k] for k in ("comparison", "command")}).is_success
+    changed = [{"kind": "paragraph", "text": BODY + " And so on."}]
+    assert save(editor, page=2, expected=1, units=changed).is_success
+    now = editor.get(PATH).json()
+    assert now["stale"] and now["reason"] == "Printed boundary."
+    again = editor.post(
+        PATH + "/preview",
+        json={"operations": now["operations"], "base": now["base"], "reason": now["reason"]},
+    ).json()
+    assert again["errors"] == first["errors"]
+
+
+def moved_on(editor, page, units, expected):
+    """A correction at “3. This Act” is saved, then a page changes. The structure as it is next opened, with
+    the words its first change stands at."""
+    source = editor.get(PATH).json()
+    at = source["current"]["text"].encode().index(b"3. This Act")
+    intent = {"operations": [{"start_section": at}], "base": source["base"], "reason": "Printed boundary."}
+    view = editor.post(PATH + "/preview", json=intent).json()
+    assert editor.post(PATH, json=intent | {k: view[k] for k in ("comparison", "command")}).is_success
+    answer = save(editor, page=page, expected=expected, units=units)
+    assert answer.is_success, answer.text
+    now = editor.get(PATH).json()
+    raw = now["current"]["text"].encode()
+    return now, [raw[op["start_section"] :].decode() for op in now["operations"]], view
+
+
+def test_a_saved_correction_follows_its_words_when_an_earlier_page_grows(world, monkeypatch):
+    """Found by hand, 28 Dec 2026: a word added on an earlier page moved every later place, and the correction
+    \"no longer fitted\" or would have opened a provision somewhere else."""
+    editor, _ = ready(world, monkeypatch)
+    grown = [{"kind": "paragraph", "text": "1. Accounts prepared under section 199 of this Act, é and more."}]
+    now, words, first = moved_on(
+        editor, 1, grown, editor.get(f"/api/documents/{ACT}/pages/1").json()["latest"]["revision"]
+    )
+    assert now["stale"] and now["lost"] == 0
+    assert words[0].startswith("3. This Act")
+    body = {"operations": now["operations"], "base": now["base"], "reason": now["reason"]}
+    again = editor.post(PATH + "/preview", json=body).json()
+    assert again["errors"] == first["errors"]
+    assert editor.post(PATH, json=body | {k: again[k] for k in ("comparison", "command")}).is_success
+    assert not editor.get(PATH).json()["stale"]
+
+
+def test_a_place_whose_words_are_gone_is_left_out_and_said(world, monkeypatch):
+    editor, _ = ready(world, monkeypatch)
+    now, words, _ = moved_on(
+        editor, 2, [{"kind": "paragraph", "text": "2. Nothing else is printed here."}], 1
+    )
+    assert now["stale"] and now["lost"] == 1 and words == []
+
+
+def test_a_corrected_line_keeps_its_place_and_twins_are_told_apart(world, monkeypatch):
+    editor, _ = ready(world, monkeypatch)
+    edited = [{"kind": "paragraph", "text": BODY.replace("3. This Act", "3. This Law")}]
+    now, words, _ = moved_on(editor, 2, edited, 1)
+    assert now["lost"] == 0 and words[0].startswith("3. This Law")
+    # The same line printed twice on the page: the one in the unit it was made in.
+    twin = [
+        {"kind": "paragraph", "text": BODY},
+        {"kind": "paragraph", "text": BODY[BODY.index("3. This Act") :]},
+    ]
+    assert save(editor, page=2, expected=2, units=twin).is_success
+    now = editor.get(PATH).json()
+    first = now["current"]["text"].encode().index(b"3. This Act")
+    assert [op["start_section"] for op in now["operations"]] == [first]
 
 
 def test_role_lost_after_request_authentication_blocks_commit(world, monkeypatch):

@@ -736,6 +736,9 @@ def create_app(
             status = "In review"
         return {**row, "status": status}
 
+    def awaits_approval(row: dict) -> bool:
+        return row["ready"] and row["approval"] != "approved"
+
     def untouched(document: dict) -> dict:
         """A document nobody has worked on, from its manifest entry alone: its machine reading's page
         and flag counts, nothing checked (no reading is opened: there are tens of thousands)."""
@@ -931,7 +934,7 @@ def create_app(
                 "checked": sum(r["checked"] for r in rows),
                 "open_high": sum(r["open_high"] for r in rows),
                 "approved": sum(1 for r in rows if r["approval"] == "approved"),
-                "ready": sum(1 for r in rows if r["ready"] and r["approval"] != "approved"),
+                "ready": sum(1 for r in rows if awaits_approval(r)),
             },
             "attention": sorted(attention, key=lambda r: -r["open_high"])[:6],
             "types": sorted({r["type"] for r in rows}),
@@ -1058,7 +1061,12 @@ def create_app(
             if all(w in r["title"].lower() or w in r["id"] for w in words)
             and (not type or r["type"] == type)
             and (not language or r["language"] == language)
-            and (not status or r["status"] == status)
+            and (
+                not status
+                or r["status"] == status
+                # A corrected law ready for its next approval waits for the approver as a new one does.
+                or (status == "Ready for approval" and awaits_approval(r))
+            )
         ]
         rows.sort(key=SORTS["title"])
         if sort in SORTS and sort != "title":

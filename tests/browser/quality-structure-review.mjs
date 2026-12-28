@@ -210,6 +210,12 @@ try {
   await expect(outcome).toContainText("Nothing is changed yet");
   await expect(tree.getByRole("treeitem", { name: /Section 3/ })).toHaveCount(1);
 
+  // A line picked in the words is what the open form names and acts on, not the provision picked before it.
+  await tree.getByRole("treeitem", { name: /Section 3/ }).click();
+  await words.getByText("2. Substitute the following sections.").click();
+  await expect(button("Merge Section 2 into the one before")).toBeVisible();
+  await expect(page.locator('[data-form="start"]')).toContainText("Line: 2. Substitute the following sections.");
+
   // Keyboard: the tree moves the selection, and the words and the page follow.
   await tree.getByRole("treeitem", { name: /Section 1/ }).click();
   await expect(page.getByText("Page 1 of 2")).toBeVisible();
@@ -309,6 +315,31 @@ try {
   await expect(title).toContainText("Settled:");
   await expect(title).toBeFocused();
   await expect(meta).toContainText("0 issues left");
+
+  // The page's words change after the correction was saved. Every screen says that the correction is to be
+  // checked again, none that all is well; one button leads there, and its reason comes back with it.
+  await page.goto(origin + "/#/doc/" + ACT + "/page/1");
+  const surface = page.locator(".ProseMirror").first();
+  await surface.locator(".body").last().click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" Added.");
+  await act(button("Save as checked"));
+  await expect(page.locator("#toast")).toContainText("Saved revision");
+  await expect(page.getByRole("link", { name: "Structure: check again →" })).toBeVisible();
+  await page.goto(origin + "/#/doc/" + ACT);
+  await expect(page.locator("#text-check")).toContainText("A saved structure correction to check again (1)");
+  await expect(page.locator("#text-check")).not.toContainText("stale_structure");
+  await page.getByRole("link", { name: "Check the correction again" }).click();
+  const again = page.getByRole("alert").filter({ hasText: "changed after this correction was saved" });
+  await expect(again).toBeVisible();
+  await expect(meta).not.toContainText("No open issues");
+  await expect(outcome).toContainText("0 words changed");
+  await act(button("Check and save it again"));
+  await expect(outcome).toBeFocused();
+  await expect(page.getByLabel("Reason for the correction")).not.toHaveValue("");
+  await act(button("Save correction"));
+  await expect(button("Check and save it again")).toHaveCount(0);
+  await expect(again).toHaveCount(0);
 
   expect(problems).toEqual([]);
   console.log("ok: structure review screen (" + engine + (keyboard ? ", keyboard" : "") + ")");

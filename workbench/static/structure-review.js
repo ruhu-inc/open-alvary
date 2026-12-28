@@ -311,6 +311,7 @@ async function structureView(actId, focusIssue = false) {
     sel = { start: at.start, end: at.end, locator: ownerOf(at.start)?.locator || null, picked: true };
     paint(at.start, at.end, false);
     markTree(false);
+    drawMore();   // its buttons act on the selection: they must name the one just made
     syncAddress();
   });
   wordsBox.addEventListener("keydown", (event) => {
@@ -506,9 +507,10 @@ async function structureView(actId, focusIssue = false) {
     }
     issueId = issue?.id || null;
     if (issue) { issueAt = at; issueWords = issue.sentence; issueParts = partsOf(issue); }
-    issueCount.textContent = issues.length ? "Issue " + (at + 1) + " of " + issues.length : "No open issues";
+    issueCount.textContent = issues.length ? "Issue " + (at + 1) + " of " + issues.length : r.data.stale ? "Check the correction again" : "No open issues";
     if (!issue) {
-      issueTitle.textContent = changed() ? "No issue would be left open by this correction." : "No open issues in this text's structure.";
+      issueTitle.textContent = changed() ? "No issue would be left open by this correction."
+        : r.data.stale ? "The saved correction must be checked and saved again." : "No open issues in this text's structure.";
       issueBody.replaceChildren(el("p", { class: "muted", text: "Use More corrections for anything the list did not foresee." }));
       syncAddress();
       return;
@@ -616,7 +618,7 @@ async function structureView(actId, focusIssue = false) {
   }
 
   // ── What the correction changes ─────────────────────────────────────────────────────────────────
-  const outcome = el("p", { class: "sr-outcome", role: "status", "aria-live": "polite" });
+  const outcome = el("p", { class: "sr-outcome", tabindex: -1, role: "status", "aria-live": "polite" });
   const outcomeDetail = el("details", { class: "sr-detail" });
   const describeOutcome = (answer) => {
     const parts = [];
@@ -970,7 +972,10 @@ async function structureView(actId, focusIssue = false) {
   const root = el("div", { class: "sr", "data-structure-work": workId, "data-structure-doc": actId },
     head, announce, draftBox,
     r.data.stale ? el("div", { class: "sr-draft", role: "alert" },
-      el("p", { text: "The text or the rules changed since this correction was saved. Check what the line above Reason for the correction says and save it again, or start again from the machine's structure." }),
+      el("p", { text: "The text or the rules changed after this correction was saved. " + (r.data.lost
+        ? r.data.lost + (r.data.lost === 1 ? " of its changes was made at words that are" : " of its changes were made at words that are") + " no longer there and is left out: make it again if it is still needed. Then save."
+        : "If it is still right, save it again.") }),
+      button("Check and save it again", () => { actions.scrollIntoView({ block: "center" }); outcome.focus({ preventScroll: true }); }, { class: "primary" }),
       r.data.operations.length ? button("Start again from the machine's structure", async () => { await change([]); issueTitle.focus(); }) : null) : null,
     issueBar, tabs, panels, actions, more, prepare,
     el("details", { class: "sr-keys" }, el("summary", { text: "Keys" }),
@@ -982,7 +987,11 @@ async function structureView(actId, focusIssue = false) {
   redraw();
   drawTasks();
   drawAside();
-  if (r.data.stale) lookNow();
+  if (r.data.stale) {
+    // The reviewer's own words come back with the correction: it is the same one.
+    if (!reason.value) reason.value = r.data.reason;
+    lookNow();
+  }
   const wanted = query.get("at");
   // An address may name one of several shown together.
   const among = issues.find((i) => i.members.some((m) => m.id === issueId));

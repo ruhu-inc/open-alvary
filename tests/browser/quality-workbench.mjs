@@ -124,19 +124,22 @@ try{
   await expect(approval).toContainText("Open structure tasks");
   await expect(approval.getByRole("button",{name:"Revoke approval"})).toBeEnabled();
   // Signing out leaves no correction behind in the tab.
-  // The margin note moved the text, so the saved correction no longer fits: said, with the way out.
-  await expect(page.locator(".sr-outcome")).toContainText("The saved correction no longer fits the text.");
-  await click("Start section here");
-  await expect(page.locator(".sr-outcome")).toContainText("The saved correction no longer fits the text.");
+  // The margin note moved the text. The saved correction follows its own words, and waits to be saved again;
+  // the way back to the machine's structure stays open.
+  await expect(page.locator(".sr-outcome")).toContainText("Section 3 added");
+  await expect(page.getByRole("button",{name:"Check and save it again",exact:true})).toBeVisible();
   await click("Start again from the machine's structure");
-  await expect(page.locator(".sr-outcome")).not.toContainText("no longer fits");
+  await expect(page.locator(".sr-outcome")).not.toContainText("Section 3 added");
   await expect(issue).toBeFocused();
   await expect(issue).toContainText("The printed number “3.” on page 2");
+  const drafts=()=>page.evaluate(()=>Object.keys(sessionStorage).filter(key=>key.startsWith("oa-structure:")));
+  // The same correction made again is the saved one: nothing is left unsaved by it.
   await click("Start section here");
   await expect(page.locator(".sr-outcome")).toContainText("Section 3 added");
+  await expect.poll(drafts).toHaveLength(0);
+  await click("Start again from the machine's structure");
+  await expect.poll(drafts).toHaveLength(1);
   page.on("dialog",dialog=>dialog.accept());
-  const drafts=()=>page.evaluate(()=>Object.keys(sessionStorage).filter(key=>key.startsWith("oa-structure:")));
-  expect(await drafts()).toHaveLength(1);
   const signedOut=page.waitForResponse(r=>r.url().endsWith("/auth/logout"));
   await click("Sign out");
   expect((await signedOut).ok()).toBe(true);

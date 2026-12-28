@@ -1164,6 +1164,25 @@ export const keyCommands = {
   "Shift-Mod-g": findNext(-1),
 };
 
+// The browser tells the editor of a new cursor a moment after the click. A command that follows at once
+// (Return, or a toolbar button, from an agent's instant click) would still act on the old place, so the
+// cursor is read at the click itself.
+const caretAtClickPlugin = new Plugin({
+  props: {
+    handleDOMEvents: {
+      click(view) {
+        const drawn = view.dom.ownerDocument.getSelection();
+        if (!(view.state.selection instanceof TextSelection) || !drawn.isCollapsed || !view.dom.contains(drawn.anchorNode)) return false;
+        const $at = view.state.doc.resolve(view.posAtDOM(drawn.anchorNode, drawn.anchorOffset));
+        if ($at.parent.inlineContent && $at.pos !== view.state.selection.head) {
+          view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, $at.pos)).setMeta("pointer", true));
+        }
+        return false;
+      },
+    },
+  },
+});
+
 // Never let native contentEditable paragraph splits or newline inserts turn body text into a margin
 // note (<aside class="note">, the only other child allowed by `unit: body note*`).
 const safeEnterPlugin = new Plugin({
@@ -1207,7 +1226,7 @@ const safeBaseKeymap = Object.fromEntries(
 
 // The plugins of a page, without the view (tests build states with them).
 export function plugins(extra = []) {
-  return [history(), safeEnterPlugin, keymap(keyCommands), keymap(safeBaseKeymap), tableEditing(), tables.headerRows, pastePlugin, hangPlugin, findPlugin, ...extra];
+  return [history(), caretAtClickPlugin, safeEnterPlugin, keymap(keyCommands), keymap(safeBaseKeymap), tableEditing(), tables.headerRows, pastePlugin, hangPlugin, findPlugin, ...extra];
 }
 
 // --- the editor ------------------------------------------------------------------------------------
@@ -1320,7 +1339,7 @@ export function createEditor(mount, { units, machineUnits, flags, visibleFlag, p
       const { $from } = view.state.selection;
       const text = $from.parent.textContent;
       const at = Math.min($from.parentOffset, text.length);
-      return { index: $from.depth ? $from.index(0) : -1, before: text.slice(Math.max(0, at - 40), at), after: text.slice(at, at + 40) };
+      return { index: $from.depth ? $from.index(0) : -1, before: text.slice(Math.max(0, at - 80), at), after: text.slice(at, at + 80) };
     },
     // Open flags in document order, with the DOM element that shows each one.
     openFlags() {

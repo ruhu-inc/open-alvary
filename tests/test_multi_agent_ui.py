@@ -60,7 +60,7 @@ class FakeNode {
     this.hidden = false;
     this.disabled = false;
     this.dataset = {};
-    this.style = {};
+    this.style = { setProperty(name, value) { this[name] = String(value); } };
     this.classList = {
       add() {},
       remove() {},
@@ -1250,6 +1250,8 @@ def test_an_approval_does_not_match_section_boundaries_changed_after_it():
         _harness_preamble()
         + """
 sandbox.app.me = { email: "ada@example.org", roles: ["reviewer"], claims: "off" };
+// Nothing waits for the approver's check: no status and no change is proposed.
+fetchHandler = async () => ({ ok: true, status: 200, json: async () => ({ latest: null, choices: [], events: [] }) });
 const readiness = {
   ready: true, routed: false, pages: 1, unchecked_pages: [], unresolved_flag_pages: [], open_high_flags: [],
   stale_pages: [], missing_checks: [], details: { confirmed: true, status: "confirmed" }, text: { errors: 0 },

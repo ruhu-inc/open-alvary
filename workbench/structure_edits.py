@@ -4,7 +4,7 @@ import hmac
 import json
 import os
 import secrets
-from copy import deepcopy
+from copy import copy, deepcopy
 from datetime import UTC, datetime
 from hashlib import sha256
 
@@ -277,6 +277,67 @@ def _boundary_evidence(base, at):
     }
 
 
+def _placed(op):
+    return "start_section" in op or "start_character" in op
+
+
+def places(base, operations):
+    """The printed words at each place a correction names, in the order of its changes."""
+    return [_boundary_evidence(base, _offset(base, op)) if _placed(op) else None for op in operations]
+
+
+def _found_again(base, place):
+    """Where the words of a saved place now stand, on its own page. None where they are gone, or stand in
+    more places than their unit and the words before them can tell apart: a place is never guessed."""
+    raw = base.serialized.text.encode()
+    line = place["after"].split("\n", 1)[0].encode()
+    opens = not place["before"] or place["before"].endswith("\n")  # it was the start of a line
+    leaves = [leaf for leaf in base.serialized.leaves if leaf.page == place["page"]]
+    found = []
+    for leaf in leaves:
+        at = raw.find(line, leaf.start, leaf.end)
+        while line and at >= 0:
+            if not opens or at in (0, leaf.start) or raw[at - 1 : at] == b"\n":
+                found.append((leaf.unit, at))
+            at = raw.find(line, at + 1, leaf.end)
+    if len(found) > 1:
+        found = [f for f in found if f[0] == place["unit"]] or found
+    if len(found) > 1:
+        before = place["before"][-40:].encode()
+        found = [f for f in found if raw[: f[1]].endswith(before)]
+    if not found and opens and line.split():
+        # The line itself was corrected: the same line of the same unit, still opening with its number.
+        for leaf in (leaf for leaf in leaves if leaf.unit == place["unit"]):
+            lines = raw[leaf.start : leaf.end].split(b"\n")
+            n = place["unit_line"] - 1
+            if n < len(lines) and lines[n].split()[:1] == line.split()[:1]:
+                found.append((leaf.unit, leaf.start + sum(len(part) + 1 for part in lines[:n])))
+    return found[0][1] if len(found) == 1 else None
+
+
+def carried(base, row):
+    """A saved correction on the text as it now stands: its changes, each at the words it was made at, and how
+    many had to be left out because those words are gone. It is offered to the reviewer, never applied."""
+    operations = row.get("operations") or []
+    known = (row.get("evidence") or {}).get("places")
+    if not known or len(known) != len(operations):  # saved before the words were kept
+        return operations, 0
+    text, now, lost = base.serialized.text, [], 0
+    for op, place in zip(operations, known, strict=True):
+        if place is None:
+            now.append(op)
+            continue
+        at = _found_again(base, place)
+        if at is None:
+            lost += 1
+        elif "start_section" in op:
+            now.append(op | {"start_section": at})
+        else:
+            characters = len(text.encode()[:at].decode().encode("utf-16-le")) // 2
+            now.append(op | {"start_character": characters})
+    return now, lost
+
+
 def corrected(base, operations, *, legacy=False):
     if not isinstance(operations, list) or len(operations) > 100:
         raise ValueError("Supply at most 100 changes.")
@@ -364,16 +425,21 @@ def apply_saved(base, row, content, details, source):
                 return result
         except ValueError:
             pass
-    base.issues.append(
+    # On a copy: the machine's own reading stays clean, or each trial of the correction on the text as it
+    # now stands would count this as a problem of its own.
+    stale = copy(base)
+    stale.issues = [
+        *base.issues,
         Issue(
             "error",
             "stale_structure",
             None,
             None,
-            "Source or rules changed. Recompare the saved boundaries or revert to the machine structure.",
-        )
-    )
-    return base
+            "The text or the rules changed after the correction was saved. Check it on the structure screen "
+            "and save it again.",
+        ),
+    ]
+    return stale
 
 
 def published_assertions(db, document, work, language, base, result):
@@ -783,12 +849,15 @@ def register(app, store, state, act_or_404, still_approved, provenance):
                     db, act_id, source_key, text.structure_sha256, source["source_sha256"]
                 )
                 markers = structure_inventory.compare(now["printed_markers"], text)
+                operations, lost = carried(base, saved) if stale else (saved.get("operations", []), 0)
                 return {
                     "base": comparison,
                     "draft_scope": digest(["structure-draft", act_id, claim_id, who["token_hash"]]),
                     "followups": followups,
                     "revision": revision,
-                    "operations": saved.get("operations", []),
+                    "operations": operations,
+                    "lost": lost,
+                    "reason": saved.get("reason") or "",
                     "current": publication.canonical(text),
                     "markers": markers,
                     "issues": structure_issues.listed(text, markers, followups, looked()),
@@ -853,6 +922,7 @@ def register(app, store, state, act_or_404, still_approved, provenance):
                     raise ValueError("The proposed boundaries and links are unchanged.")
                 change = impact(text, result)
                 proof = evidence(base, result, source, revision, change)
+                proof["places"] = places(base, operations)
             except ValueError as exc:
                 raise HTTPException(422, str(exc)) from exc
             work, _ = claims._extract_work_id(act)
@@ -902,9 +972,9 @@ def register(app, store, state, act_or_404, still_approved, provenance):
                     "warnings": structure_words.messages(result),
                     "source_sha256": base.serialized.content_hash,
                     "boundaries": [
-                        _boundary_evidence(base, _offset(base, op)) | {"kind": op.get("kind", "section")}
-                        for op in operations
-                        if "start_section" in op or "start_character" in op
+                        place | {"kind": op.get("kind", "section")}
+                        for op, place in zip(operations, proof["places"], strict=True)
+                        if place
                     ],
                     "errors": len(result.errors),
                 }

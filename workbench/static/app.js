@@ -789,11 +789,21 @@ async function dashboard() {
   if (turn !== app.turn) return;
   const t = data.totals;
   const share = t.pages ? Math.round((100 * t.checked) / t.pages) : 0;
+  // The search and filters are the account's: another person signing in here sees the whole list.
+  if (remember("owner") !== app.me.email) {
+    for (const key of ["q", "type", "language", "status", "sort"]) remember(key, "");
+    remember("owner", app.me.email);
+  }
+  const showReady = () => {
+    search.value = typeSelect.value = languageSelect.value = ""; statusSelect.value = "Ready for approval";
+    offset = 0; load(); statusSelect.focus();
+  };
   const tiles = el("div", { class: "tiles" },
     el("div", { class: "tile" }, el("span", { class: "big", text: t.documents.toLocaleString() }), el("span", { text: "documents" })),
     el("div", { class: "tile" }, el("span", { class: "big", text: `${share}%` }), el("span", { text: `${t.checked.toLocaleString()} of ${t.pages.toLocaleString()} pages checked` }), meter(share)),
     el("div", { class: `tile ${t.open_high ? "alert" : ""}` }, el("span", { class: "big", text: t.open_high.toLocaleString() }), el("span", { text: "high flags open" })),
-    el("div", { class: "tile" }, el("span", { class: "big", text: String(t.approved) }), el("span", { text: `approved${t.ready ? ` · ${t.ready} ready for approval` : ""}` })));
+    el("div", { class: "tile" }, el("span", { class: "big", text: String(t.approved) }), el("span", {}, "approved", t.ready ? " · " : "",
+      t.ready ? el("button", { type: "button", class: "text-link", text: `${t.ready} ready for approval`, title: "Show them in the list", on: { click: showReady } }) : null)));
 
   const resume = data.resume
     ? el("div", { class: "card resume" },
@@ -1403,6 +1413,7 @@ function sourceCard(actId) {
 // What publishing will write: the parts, sections and schedules found in the text as it now stands, and
 // what to fix (errors block approval) or look at (warnings) first, each with its page.
 const ISSUES = { // most consequential first
+  stale_structure: "A saved structure correction to check again",
   no_structure_rules: "Layout not supported yet",
   contents_mostly_unmatched: "Contents the text does not match",
   repeated_provision: "Sections or articles numbered twice",
@@ -1548,6 +1559,9 @@ function textCheckCard(actId, text) {
     el("p", { class: "muted", text: "What publishing will write from the pages as they now stand. Errors must be fixed before approval; warnings are worth a look, because nobody reads the whole text. Press “Mark as looked at” on a warning whose page prints it as the text has it: it leaves the list, and comes back if its words change." }),
     el("p", {}, `${describeCounts(text.counts)} · ${Math.max(1, Math.round(text.bytes / 1024))} KB of text · ${text.rules ? `rules ${text.rules}` : "no structure rules for this kind of document"}`),
     text.errors.length ? el("div", {}, el("h4", { text: "To fix before approval" }), grouped(text.errors, "high"),
+      text.errors.some((issue) => issue.code === "stale_structure") ? el("p", {}, getClaimForDoc(actId)
+        ? el("a", { class: "link-button", href: `#/doc/${encodeURIComponent(actId)}/structure`, text: "Check the correction again" })
+        : el("span", { class: "muted small", text: "Claim this work to check it again." })) : null,
       text.errors.some((issue) => issue.code === "no_structure_rules") ? el("p", {},
         el("a", { class: "link-button", href: `#/doc/${encodeURIComponent(actId)}/details`, text: "Check the type in Details" }), " ",
         getClaimForDoc(actId) ? el("a", { class: "link-button", href: `#/doc/${encodeURIComponent(actId)}/structure`, text: "Send it to preparation" }) : el("span", { class: "muted small", text: "Claim this work to send it to preparation." })) : null) : null,
@@ -1815,10 +1829,11 @@ function structureLink(actId, page, data) {
   const link = el("a", { class: "link-button small", href: `#/doc/${id}/structure?page=${page}`, title: "Check where each section starts and ends, from this page", text: "Structure →" });
   const key = [actId, data.text_check?.structure_sha256, data.structure_revision].join(" ");
   if (app.structureIssues?.key !== key) {
-    app.structureIssues = { key, count: api(`/api/documents/${id}/structure`).then((r) => (r.ok ? r.data.issues.length : null), () => null) };
+    app.structureIssues = { key, count: api(`/api/documents/${id}/structure`).then((r) => (r.ok ? (r.data.stale ? "again" : r.data.issues.length) : null), () => null) };
   }
   app.structureIssues.count.then((n) => {
-    if (n !== null) link.textContent = n ? `Structure: ${n} issue${n === 1 ? "" : "s"} →` : "Structure: no issues →";
+    if (n === "again") link.textContent = "Structure: check again →";
+    else if (n !== null) link.textContent = n ? `Structure: ${n} issue${n === 1 ? "" : "s"} →` : "Structure: no issues →";
   });
   return link;
 }
@@ -1853,10 +1868,11 @@ function approvalPanel(actId, data, current) {
   }
   if (!current && data.can_compare && data.approvals.some((a) => a.decision === "approved")) panel.append(sinceApprovalCard(actId));
   if (canApprove) {
+    panel.append(waitingForCheck(actId));
     const edit = data.structure_comparison;
     if (edit) {
       panel.append(el("h4", { text: "Changes from the machine reading" }),
-        el("p", { text: edit.author + " · revision " + edit.revision + " · " + edit.reason }),
+        el("p", { text: operatorName(edit.author) + " · revision " + edit.revision + " · " + edit.reason }),
         edit.stale ? el("p", { role:"alert", text:"Review the saved structure again before approval." })
           : describeStructure(edit));
     }
@@ -2236,7 +2252,7 @@ async function detailsView(actId) {
           : other && hint.source.page ? el("a", { href: `#/doc/${encodeURIComponent(other)}/page/${hint.source.page}`, text: where, title: "Open that page of the other law" })
           : el("span", { text: where || "From the collection" }), " · ",
         el("span", { class: "evidence", text: `“${hint.evidence}”` }),
-        differs && canEdit ? el("button", { class: "small", text: `Use: ${shown.length > 60 ? shown.slice(0, 60) + "…" : shown}`, on: { click: () => {
+        differs && canEdit ? el("button", { class: "small", title: shown.length > 60 ? shown : null, text: `Use: ${shown.length > 60 ? shown.slice(0, 60) + "…" : shown}`, on: { click: () => {
           if (hint.absent) { absent[field.key] = hint.absent; delete values[field.key]; why.value = hint.absent; }
           else { values[field.key] = structuredClone(hint.value); delete absent[field.key]; why.value = ""; }
           rows.get(field.key).replaceWith(row(field)); touched();
@@ -2456,6 +2472,28 @@ function originalPage(image) {
   return [image, missing];
 }
 
+// A page printed sideways, as gazettes print their wide schedules, can be turned a quarter at a time to be
+// read. The boxes drawn on the page turn with it. A page opens as it was scanned, or as it was last turned:
+// `page` names the page shown now.
+const turns = new Map();
+function turning(frame, image, page) {
+  const holder = el("div", {}, frame);
+  const lay = () => {
+    const turn = turns.get(page()) || 0;
+    const side = turn % 2 === 1;
+    const ratio = image.naturalWidth ? image.naturalHeight / image.naturalWidth : Math.SQRT2;
+    frame.dataset.turn = turn;
+    holder.style.aspectRatio = side ? String(ratio) : "";
+    frame.style.width = side ? `${100 / ratio}%` : "";
+    frame.style.transformOrigin = side ? "0 0" : "";
+    frame.style.transform = ["", "rotate(90deg) translateY(-100%)", "rotate(180deg)", "rotate(-90deg) translateX(-100%)"][turn];
+  };
+  image.addEventListener("load", lay);
+  const button = el("button", { class: "small", title: "Turn the page a quarter to the right, for a page printed sideways", text: "Turn", on: { click: () => { turns.set(page(), ((turns.get(page()) || 0) + 1) % 4); lay(); } } });
+  lay();
+  return { holder, button, lay };
+}
+
 // The original beside the details: its pages, turned by the evidence links, with the official source
 // and the original file one click away, so every detail is checked against where it is printed. Pages
 // go by their numbers in the reading: a law printed in a gazette issue keeps the issue's (45 to 52).
@@ -2468,13 +2506,15 @@ function sourcePanel(actId, numbers, source, first) {
   let zoom = 1;
   const image = el("img", { alt: "", draggable: "false" });
   const frame = el("div", { class: "frame" }, originalPage(image));
+  const turned = turning(frame, image, () => `${actId}:${page}`);
+  const sheet = el("div", { class: "sheet" });
   const pick = el("select", { title: "Page", "aria-label": "Page", on: { change: () => show(Number(pick.value)) } },
     pages.map((n) => el("option", { value: String(n), text: pages.at(-1) === pages.length ? `Page ${n} of ${pages.length}` : `Page ${n}` })));
   const editor = el("a", { title: "Open this page in the editor" });
   const label = el("span", { class: "muted zoom-label" });
   const setZoom = (value) => {
     zoom = Math.max(1, Math.min(4, value));
-    frame.style.width = `${zoom * 100}%`;
+    sheet.style.setProperty("--zoom", zoom);
     label.textContent = `${Math.round(zoom * 100)}%`;
   };
   const show = (n) => {
@@ -2483,6 +2523,7 @@ function sourcePanel(actId, numbers, source, first) {
     pick.value = String(page);
     image.src = `/api/documents/${id}/pages/${page}/image`;
     image.alt = `Original page ${page}`;
+    turned.lay();
     editor.href = `#/doc/${id}/page/${page}`;
     editor.textContent = `Edit page ${page}`;
   };
@@ -2500,7 +2541,7 @@ function sourcePanel(actId, numbers, source, first) {
       : el("span", { class: "muted", text: "No official address recorded" }),
     source.original_pdf ? [" · ", el("a", { href: `/api/documents/${id}/original.pdf`, target: "_blank", rel: "noopener", text: "Original PDF ↗" })] : null,
     " · ", editor);
-  const viewer = el("div", { class: "viewer" },
+  sheet.append(
     el("div", { class: "viewer-tools" },
       el("button", { class: "small", title: "Previous page", text: "←", on: { click: () => show(pages[Math.max(at - 1, 0)]) } }),
       pick,
@@ -2508,8 +2549,10 @@ function sourcePanel(actId, numbers, source, first) {
       el("button", { class: "small", title: "Zoom out", text: "−", on: { click: () => setZoom(zoom / 1.25) } }),
       label,
       el("button", { class: "small", title: "Zoom in", text: "+", on: { click: () => setZoom(zoom * 1.25) } }),
-      el("button", { class: "small", title: "Fit the page width", text: "Fit", on: { click: () => setZoom(1) } })),
-    frame);
+      el("button", { class: "small", title: "Fit the page width", text: "Fit", on: { click: () => setZoom(1) } }),
+      turned.button),
+    turned.holder);
+  const viewer = el("div", { class: "viewer" }, sheet);
   setZoom(1);
   show(page);
   return { panel: el("aside", { class: "details-source", "aria-label": "The original document" }, el("h3", { text: "The original" }), links, viewer), show };
@@ -3072,6 +3115,26 @@ const EVENT_STATUS = { proposed: ["medium", "proposed"], reviewed: ["ok", "revie
 const INSTRUCTION_STATUS = { proposed: ["medium", "proposed"], reviewed: ["warn", "reviewed: awaiting a second editor"], second_reviewed: ["ok", "reviewed by two editors"], rejected: ["warn", "rejected"] };
 const OPERATION_LABEL = { substitute: "Substitute the provision", insert: "Insert new provisions", repeal: "Repeal the provision", renumber: "Renumber the provision", amend_words: "Amend words in it" };
 const spaced = (value) => String(value || "").replace(/_/g, " ");
+
+// In the approval box: the legal status and the changes another account proposed. The approver confirms or
+// rejects them in the approval pass (owner, 2026-12-10), so an approval never leaves one behind unseen.
+function waitingForCheck(actId) {
+  const id = encodeURIComponent(actId);
+  const line = el("div");
+  const say = (cls, ...words) => line.replaceChildren(el("p", { class: cls }, ...words, " ", el("a", { href: `#/doc/${id}/changes`, text: "Status and changes" })));
+  Promise.all([api(`/api/documents/${id}/status`), api(`/api/documents/${id}/events`)]).then(([status, events]) => {
+    if (!status.ok || !events.ok) return say("muted", "Could not tell whether a legal status or a change is waiting for your check. Look at");
+    app.names = { ...(app.names || {}), ...(events.data.names || {}), ...(status.data.names || {}) };
+    const others = (item) => item && item.status === "proposed" && item.author !== app.me.email;
+    const { latest, choices } = status.data, changes = events.data.events.filter(others).length;
+    const waiting = [
+      others(latest) ? `the legal status (${(choices.find((c) => c.value === latest.legal_status) || { label: latest.legal_status }).label}, proposed by ${operatorName(latest.author)})` : "",
+      changes ? plural(changes, "legal event or change", "legal events and changes") : "",
+    ].filter(Boolean);
+    if (waiting.length) say("notice warn", `Waiting for your check: ${waiting.join(" and ")}. Confirm or reject before you approve:`);
+  }, () => say("muted", "Could not tell whether a legal status or a change is waiting for your check. Look at"));
+  return line;
+}
 
 // On the document's page: what its work's events and instructions are waiting for, and where to edit them.
 function editorialSummary(actId) {
@@ -4408,7 +4471,7 @@ function refreshJoin(view) {
     el("button", { class: lower && !afterClause ? "small primary" : "small", text: "Join with a space", on: { click: () => set("space") } }),
     before.hyphen ? el("button", { class: "small", text: "Join, removing the hyphen", on: { click: () => set("dehyphenate") } }) : null,
     before.hyphen ? el("button", { class: "small", text: "Join, keeping the hyphen", on: { click: () => set("keep_hyphen") } }) : null,
-    el("button", { class: "small", text: "Keep separate", on: { click: () => { view.joinDismissed = true; refreshJoin(view); } } })));
+    el("button", { class: "small", text: "Keep separate", on: { click: () => { view.joinDismissed = true; if (app.dirty) saveDraft(view); refreshJoin(view); } } })));
 }
 
 function renderPage(view) {
@@ -4425,7 +4488,7 @@ function renderPage(view) {
     picker,
     el("button", { text: "Next →", disabled: index >= numbers.length - 1, on: { click: () => go(numbers[index + 1]) } }),
     nextTodo ? el("button", { text: `Next to review (${nextTodo.page})`, on: { click: () => go(nextTodo.page) } }) : null,
-    latest ? pill(latest.status === "checked" ? "ok" : "warn", `revision ${latest.revision}: ${latest.status} by ${latest.author}`) : pill("medium", "not reviewed"),
+    latest ? pill(latest.status === "checked" ? "ok" : "warn", `revision ${latest.revision}: ${latest.status} by ${operatorName(latest.author)}`) : pill("medium", "not reviewed"),
     view.dirtyBadge,
     previewLink(actId, view.pageNumber, "small"),
     structureLink(actId, view.pageNumber, detail),
@@ -4482,26 +4545,30 @@ function buildViewer(view) {
   view.overlay = el("div", { class: "region", hidden: true });
   view.lineOverlay = el("div", { class: "region line", hidden: true });
   const frame = el("div", { class: "frame" }, originalPage(view.image), view.overlay, view.lineOverlay);
+  const turned = turning(frame, view.image, () => `${view.actId}:${view.pageNumber}`);
   const label = el("span", { class: "muted zoom-label" });
-  const viewer = el("div", { class: "viewer" });
+  // The sheet is as wide as the zoomed page, so the tools can stay in view while the page is moved sideways.
+  const sheet = el("div", { class: "sheet" });
+  const viewer = el("div", { class: "viewer" }, sheet);
   const setZoom = (value, anchor) => {
-    const before = { w: frame.offsetWidth, h: frame.offsetHeight };
+    const before = { w: turned.holder.offsetWidth, h: turned.holder.offsetHeight };
     app.zoom = Math.max(1, Math.min(4, value));
-    frame.style.width = `${app.zoom * 100}%`;
+    sheet.style.setProperty("--zoom", app.zoom);
     label.textContent = `${Math.round(app.zoom * 100)}%`;
     if (anchor) { // keep the point under the pointer where it was
-      const ratio = frame.offsetWidth / before.w;
+      const ratio = turned.holder.offsetWidth / before.w;
       viewer.scrollLeft = (viewer.scrollLeft + anchor.x) * ratio - anchor.x;
-      viewer.scrollTop = (viewer.scrollTop + anchor.y) * (frame.offsetHeight / before.h) - anchor.y;
+      viewer.scrollTop = (viewer.scrollTop + anchor.y) * (turned.holder.offsetHeight / before.h) - anchor.y;
     }
   };
   const follow = el("input", { type: "checkbox", checked: app.follow !== false, on: { change: (e) => { app.follow = e.target.checked; } } });
-  viewer.append(
+  sheet.append(
     el("div", { class: "viewer-tools" },
       el("button", { class: "small", title: "Zoom out", text: "−", on: { click: () => setZoom(app.zoom / 1.25) } }),
       label,
       el("button", { class: "small", title: "Zoom in (or Ctrl/Cmd + scroll)", text: "+", on: { click: () => setZoom(app.zoom * 1.25) } }),
       el("button", { class: "small", title: "Fit the page width", text: "Fit", on: { click: () => setZoom(1) } }),
+      turned.button,
       el("label", { class: "muted", title: "Keep the image on the text you are reading" }, follow, " follow text"),
       el("span", { class: "muted hint", text: "Drag to move when zoomed. Click the page to find its text." }),
       view.detail.source.official_url
@@ -4515,7 +4582,7 @@ function buildViewer(view) {
             text: view.detail.source.is_mirror ? "Retrieved copy (mirror) ↗" : "Official source ↗",
           })
         : null),
-    frame);
+    turned.holder);
   viewer.addEventListener("wheel", (event) => {
     if (!event.ctrlKey && !event.metaKey) return;
     event.preventDefault();
@@ -4541,34 +4608,35 @@ function buildViewer(view) {
 
 const norm = (value) => words(value).map((w) => w.toLowerCase().replace(/[^0-9a-z]/g, "")).filter(Boolean);
 
-function containsRun(haystack, needle) {
-  if (!needle.length) return false;
-  outer: for (let i = 0; i + needle.length <= haystack.length; i++) {
-    for (let j = 0; j < needle.length; j++) if (haystack[i + j] !== needle[j]) continue outer;
-    return true;
-  }
-  return false;
-}
-
-// The printed line the cursor is on, found from the words either side of it.
+// The printed line the cursor is on. The same word is often printed more than once (a date, "Act",
+// "2%"), so every place it stands is weighed by the words around it, across the line ends.
 function showLine(view) {
   if (!view.surface || !view.page.lines || !view.page.lines.length) return;
   const { before, after } = view.surface.caretContext();
   // The whole word at the cursor (it may sit mid-word), with its neighbours either side.
-  const leftWords = norm(before), rightWords = norm(after);
+  const left = norm(before), right = norm(after);
   const midWord = /\S$/.test(before) && /^\S/.test(after);
-  const word = midWord ? (leftWords.pop() || "") + (rightWords.shift() || "") : rightWords.shift() || leftWords.pop() || "";
-  const left = [leftWords[leftWords.length - 1], word].filter(Boolean);
-  const right = [word, rightWords[0]].filter(Boolean);
-  const lines = view.page.lines.map((line) => ({ line, words: norm(line.text) }));
+  const word = midWord ? (left.pop() || "") + (right.shift() || "") : right.shift() || left.pop() || "";
   const region = view.overlay.hidden ? null : view.currentRegion;
-  const inside = (line) => !region || (line.box[1] >= region.box[1] - 0.01 && line.box[3] <= region.box[3] + 0.01);
-  const probes = [right, left, [word]].filter((p) => p.length && p[0]);
-  for (const probe of probes) {
-    const hit = lines.find((l) => inside(l.line) && containsRun(l.words, probe)) || lines.find((l) => containsRun(l.words, probe));
-    if (hit) return placeBox(view.lineOverlay, hit.line.box);
-  }
-  view.lineOverlay.hidden = true;
+  const inside = (line) => region && line.box[1] >= region.box[1] - 0.01 && line.box[3] <= region.box[3] + 0.01;
+  const printed = view.page.lines.flatMap((line) => norm(line.text).map((text) => ({ text, line })));
+  // A neighbour counts most in its own place, and still counts a word or two off it: a reading may drop or split a word.
+  const agree = (at, words, step) => words.slice(0, 8).reduce((sum, text, k) => {
+    const place = at + step * (k + 1);
+    if (printed[place] && printed[place].text === text) return sum + (k ? 1 : 2);
+    return sum + ([-2, -1, 1, 2].some((off) => (place + off - at) * step > 0 && printed[place + off] && printed[place + off].text === text) ? 0.5 : 0);
+  }, 0);
+  left.reverse();
+  let best = null;
+  if (word) printed.forEach(({ text, line }, at) => {
+    const score = (text === word ? 3 : 0) + agree(at, left, -1) + agree(at, right, 1) + (inside(line) ? 0.75 : 0);
+    if (score < 3 || (best && score <= best.score)) return;
+    // A word the check reading lacks is shown by the line of the word after it, or before it.
+    const beside = text === word ? null : [[at + 1, right[0]], [at - 1, left[0]]].find(([place, words]) => words && printed[place] && printed[place].text === words);
+    best = { score, line: beside ? printed[beside[0]].line : line };
+  });
+  if (best) placeBox(view.lineOverlay, best.line.box);
+  else view.lineOverlay.hidden = true;
 }
 
 function placeBox(box, [x0, y0, x1, y1]) {
@@ -4623,6 +4691,7 @@ function writeDraft(view) {
       units: currentUnits(view),
       resolutions: view.resolutions,
       comment: view.comment,
+      apart: Boolean(view.joinDismissed),
     }));
     if (view.opened && pageState(view) === view.opened) {
       // Everything was undone: the page is as it was opened, so there is nothing to lose or to restore.
@@ -4667,7 +4736,7 @@ function draftBanner(view, draft) {
     " ",
     el("button", { class: "small primary", text: "Restore my changes", on: { click: () => {
       view.units = draft.units; view.resolutions = draft.resolutions || {}; view.comment = draft.comment || "";
-      view.join = joinOf(draft.units);
+      view.join = joinOf(draft.units); view.joinDismissed = Boolean(draft.apart);
       view.draftHandled = true; app.dirty = true;
       banner.remove(); view.showTab("edit"); view.dirtyBadge.hidden = false; refreshJoin(view);
     } } }), " ",
@@ -4690,7 +4759,10 @@ function gotoFlag(view, step) {
     return toast(open ? `${plural(open, "open flag has", "open flags have")} no place in the text: decide ${open === 1 ? "it" : "them"} in the flag list` : "No open flags on this page");
   }
   const at = flags.findIndex((f) => f.id === view.openFlagId);
-  const next = flags[(at + step + flags.length) % flags.length] || flags[0];
+  // A flag just decided has left the list, and the one after it stands in its place.
+  const to = at >= 0 ? at + step : (view.flagAt || 0) + Math.min(step, 0);
+  view.flagAt = (to + flags.length) % flags.length;
+  const next = flags[view.flagAt];
   view.surface.reveal(next.id);
   setTimeout(() => {
     // A flag with no words of its own (an article missing from this version) has no place in the
@@ -4716,10 +4788,21 @@ function actOnFlag(code) {
   if (button) { button.click(); if (app.view) setTimeout(() => gotoFlag(app.view, 0), 50); }
 }
 
+// What ingestion/compare.py calls a low flag.
+const MINOR = "Minor flags are punctuation and capitals, words read in another place, and words only one check reading has differently.";
+
+function showMinor(view, on) {
+  view.showLow = on; currentUnits(view); view.showTab("edit");
+}
+
 function resolveLow(view) {
   const low = view.page.flags.filter((f) => f.severity === "low" && !view.resolutions[f.id]);
-  if (low.length) view.surface.resolve(low.map(f => f.id), { decision: "keep", reader: "", note: "punctuation only" });
-  toast(low.length ? `Kept ${low.length} punctuation-only differences as read` : "No punctuation-only flags open");
+  if (low.length && !view.showLow) {  // nothing is kept that was never on the screen
+    showMinor(view, true);
+    return toast(`${plural(low.length, "minor flag is", "minor flags are")} now shown: compare with the page, then keep`);
+  }
+  if (low.length) view.surface.resolve(low.map(f => f.id), { decision: "keep", reader: "", note: "minor difference" });
+  toast(low.length ? `Kept ${plural(low.length, "minor difference", "minor differences")} as read` : "No minor flags open");
 }
 
 // The flag shortcuts. On a Mac, Option with a letter types a character (Option+E is the accent of é), so
@@ -4760,7 +4843,11 @@ function showRegion(view, region) {
   if (!region) { view.overlay.hidden = true; return; }
   placeBox(view.overlay, region.box);
   const viewer = view.overlay.closest(".viewer");
-  const { offsetTop: top, offsetLeft: left, offsetWidth: width } = view.overlay;
+  // Where the box belongs, not where it is drawn: it is still gliding there from the last one.
+  const page = view.overlay.closest(".frame"), at = page.getBoundingClientRect(), pane = viewer.getBoundingClientRect();
+  const [x0, y0, x1, y1] = region.box;
+  const [across, down, share] = [[x0, y0, x1 - x0], [1 - y1, x0, y1 - y0], [1 - x1, 1 - y1, x1 - x0], [y0, 1 - x1, y1 - y0]][page.dataset.turn || 0];
+  const top = at.top + down * at.height - pane.top + viewer.scrollTop, left = at.left + across * at.width - pane.left + viewer.scrollLeft, width = share * at.width;
   const outside = top < viewer.scrollTop + 30 || top > viewer.scrollTop + viewer.clientHeight - 60
     || left < viewer.scrollLeft || left + Math.min(width, viewer.clientWidth) > viewer.scrollLeft + viewer.clientWidth;
   if (outside) viewer.scrollTo({ top: top - viewer.clientHeight / 3, left: Math.max(0, left - 20), behavior: "smooth" });
@@ -4768,8 +4855,8 @@ function showRegion(view, region) {
 
 function imageClicked(view, event) {
   const rect = view.image.getBoundingClientRect();
-  const x = (event.clientX - rect.left) / rect.width;
-  const y = (event.clientY - rect.top) / rect.height;
+  const across = (event.clientX - rect.left) / rect.width, down = (event.clientY - rect.top) / rect.height;
+  const [x, y] = [[across, down], [down, 1 - across], [1 - across, 1 - down], [1 - down, across]][view.image.closest(".frame").dataset.turn || 0];
   const region = view.page.regions.find((r) => x >= r.box[0] && x <= r.box[2] && y >= r.box[1] && y <= r.box[3]);
   if (!region) return;
   showRegion(view, region);
@@ -5051,7 +5138,7 @@ function flagList(view) {
   const offText = open.filter((f) => !(view.surface && view.surface.highlighted(f.id)));
   const bar = el("div", { class: "flag-bar" });
   if (!open.length) {
-    bar.append(el("span", { class: "muted", text: openLow ? `Only punctuation-only flags are open (${openLow}).` : all.length ? "All flags on this page are resolved." : "No flags on this page — compare the text with the image." }));
+    bar.append(el("span", { class: "muted", text: openLow ? `Only minor flags are open (${openLow}).` : all.length ? "All flags on this page are resolved." : "No flags on this page — compare the text with the image." }));
   } else {
     // (DOM append writes a null as the word "null": only the parts present are added.)
     bar.append(...[
@@ -5066,14 +5153,13 @@ function flagList(view) {
       text: `${flag.severity}: ${(flag.primary || Object.values(flag.checks).find(Boolean) || "missing words").slice(0, 24)}`,
       on: { click: (event) => openFlag(view, flag.id, event.currentTarget.getBoundingClientRect()) } }));
   }
-  // The tick box that shows the punctuation-only flags stands with the flags, and the button that keeps
-  // them all, seen or not, alone at the far end: a click meant for the box once pressed the button
-  // beside it (review run of 2026-11-17).
+  // The tick box that shows the minor flags stands with the flags. The button that keeps them all comes
+  // only once they are shown, alone at the far end: clicks meant for something else have pressed it twice.
   if (all.some((f) => f.severity === "low")) {
-    bar.append(el("label", { class: "muted small" }, el("input", { type: "checkbox", checked: view.showLow, on: { change: (e) => { view.showLow = e.target.checked; currentUnits(view); view.showTab("edit"); } } }), " show punctuation-only"));
+    bar.append(el("label", { class: "muted small" }, el("input", { type: "checkbox", checked: view.showLow, title: MINOR, on: { change: (e) => showMinor(view, e.target.checked) } }), " show minor"));
   }
   bar.append(el("span", { class: "spacer" }));
-  if (openLow) bar.append(el("button", { class: "small keep-low", text: `Keep ${openLow} punctuation-only (${FLAG_KEYS}L)`, on: { click: () => resolveLow(view) } }));
+  if (openLow && view.showLow) bar.append(el("button", { class: "small keep-low", title: MINOR, text: `Keep ${openLow} minor (${FLAG_KEYS}L)`, on: { click: () => resolveLow(view) } }));
   return bar;
 }
 
@@ -5127,6 +5213,7 @@ function openFlag(view, id, rect) {
   const flag = view.page.flags.find((f) => f.id === id);
   if (!flag) return;
   view.openFlagId = id;
+  view.flagAt = Math.max(0, visibleOpenFlags(view).findIndex((f) => f.id === id));
   const pop = el("div", { class: "popover" }, flagCard(view, flag, false),
     el("button", { class: "small close", text: "Close", on: { click: () => pop.remove() } }));
   document.body.append(pop);
@@ -5282,7 +5369,7 @@ function saveBar(view) {
   const spans = view.detail.readiness.routed && here.todo !== "review" && view.page.flags.length > 0;
   const flagsDone = () => {
     const open = view.page.flags.filter((f) => !view.resolutions[f.id]).length;
-    if (open) return toast(`Resolve every flag first: ${open} still open${view.showLow ? "" : " (tick “show punctuation-only” to see them all)"}`);
+    if (open) return toast(`Resolve every flag first: ${open} still open${view.showLow ? "" : " (tick “show minor” to see them all)"}`);
     save("edited");
   };
   const bar = el("div", { class: "savebar" },
