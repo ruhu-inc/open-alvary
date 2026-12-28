@@ -80,13 +80,25 @@ MAX_REPORT_BYTES = 2048  # a reader report: up to 300 characters of words and a 
 ACCESS = {"all", "open", "metadata"}
 # No public date selector before the dated-wording decision (QD05): the record page asks for the source
 # edition only. The dated read stays in the API and MCP, where it is documented.
+# Even then it opens only for the editions an approved cohort in use pins (operations.cohorts, AR04), so it
+# is switched on, and back off, one language and edition at a time.
 DATED_PASSAGES = False
 # Whether "Changes to this law" says if the record's changes were checked (Q04-T5). Off: without it an
 # empty list is told as it is today, with no statement either way.
+# Opened by cohort too, as the dated control is.
 COVERAGE_STATEMENTS = False
 QUOTE_PROVISIONS = os.environ.get("ALVARY_QUOTE_PROVISIONS", "on") == "on"
 FILTER_VALUE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._:-]{0,63}")
 TEXT_ASKED = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}")  # an ID, as the schema bounds one
+
+
+def opened(service, capability: str):
+    """The editions one capability is open for on this site now: an approved cohort's, and no other."""
+    from operations.cohorts import Opened
+
+    return Opened(service, capability, "site")
+
+
 TITLES = {
     "invalid_input": "The request is not valid",
     "beyond_bounds": "Past the end of what this page shows",
@@ -490,7 +502,10 @@ def create_site_app(
                 ) from exc
 
             def resolve(service):
-                return read(service, dated_reviews, source_id, asked["language"], day, asked["version"])
+                return read(
+                    service, dated_reviews, source_id, asked["language"], day, asked["version"],
+                    within=opened(service, "dated_passages"),
+                )  # fmt: skip
 
             with catalogue() as service:
                 answer = resolve(service)
@@ -505,14 +520,17 @@ def create_site_app(
         with catalogue() as service:
             answer = service.reading(source_id, version_id=asked["version"], language=asked["language"])
             stamp = getattr(service, "preference_stamp", None)
+            edition = answer["text"]["id"] if answer["text"] else None
+            dated_here = DATED_PASSAGES and edition in opened(service, "dated_passages")
+            coverage_here = COVERAGE_STATEMENTS and edition in opened(service, "coverage_statements")
         # Omit the capability by default so older and cached responses also fail closed.
         if not QUOTE_PROVISIONS:
             answer = answer | {"quote_provisions": False}
-        elif DATED_PASSAGES:
+        elif dated_here:
             answer = answer | {"dated_passages": True}
             if dated_reviews is not None:
                 answer["dated_readings"] = True
-        if COVERAGE_STATEMENTS:
+        if coverage_here:
             answer = answer | {"coverage_statements": True}
         payload = text_payload(answer)
         shown = answer["text"]
@@ -553,13 +571,16 @@ def create_site_app(
             if view.kind not in {"section", "article", "regulation", "rule"}:
                 raise SourceUnavailable("Passage unavailable")
             edition, source, _ = service.version(view.version_id)
+            within = opened(service, "dated_passages") if day else ()
+            if day and view.version_id not in within:
+                raise SourceUnavailable("Passage unavailable")
             context = None
             if dated_reviews is not None and day:
                 from api.dated_reading import choose
 
                 context = choose(
                     service, dated_reviews, source_id, edition.language, day, explicit=edition.id,
-                    anchor=view.anchor_id,
+                    anchor=view.anchor_id, within=within,
                 )  # fmt: skip
                 if context["anchor"] != view.anchor_id:
                     raise SourceUnavailable("The provision has no matching date review")
@@ -654,7 +675,10 @@ def create_site_app(
         from api.dated_reading import compare
 
         def read(service):
-            return compare(service, dated_reviews, source_id, q["language"], days, q.get("anchor"))
+            return compare(
+                service, dated_reviews, source_id, q["language"], days, q.get("anchor"),
+                within=opened(service, "dated_passages"),
+            )  # fmt: skip
 
         with catalogue() as service:
             answer = read(service)
@@ -947,10 +971,13 @@ def create_site_app(
                 from operations.coverage import coverage
 
                 # By language: a statement may be made for one language's readers only.
-                payload["coverage"] = {
-                    language: coverage(service, page.source_id, language)
-                    for language in sorted({t["language"] for t in service.reading(source_id)["texts"]})
-                }
+                within = opened(service, "coverage_statements")
+                languages = {t["language"] for t in service.reading(source_id)["texts"] if t["id"] in within}
+                if languages:
+                    payload["coverage"] = {
+                        language: coverage(service, page.source_id, language)
+                        for language in sorted(languages)
+                    }
             return payload
 
         return settled_answer(request, read)

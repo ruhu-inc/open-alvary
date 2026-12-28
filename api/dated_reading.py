@@ -93,9 +93,15 @@ class Review:
 OVERDUE = "The last check of this wording is overdue."
 
 
-def choose(service, reviews, work, language, day, *, explicit=None, anchor=None):
+def choose(service, reviews, work, language, day, *, explicit=None, anchor=None, within):
+    """The reviewed source for one day. ``within``: the editions this reading is open for (an approved
+    cohort's, operations.cohorts.opened). One outside it is unavailable, and is named by none inside it."""
     records = tuple(reviews())
     service._require(work)  # a record that is not public is unavailable, whatever its reviews say
+    mine = {p for r in records for p in r.pins() if p.work == work}
+    here = {p.version for p in mine if p.language == language} or {p.version for p in mine}
+    if here and not any(version in within for version in sorted(here)):
+        raise SourceUnavailable("Dated source unavailable")  # not open for any of it: no question is named
     if day > service.now.date():
         raise Unresolved("future_day")
     if anchor is not None:
@@ -214,13 +220,17 @@ def choose(service, reviews, work, language, day, *, explicit=None, anchor=None)
         if result != "incomplete":
             result = "explicit"
         kind, pin, view, previous = source_kind, source, source_view, None
+    if pin.version not in within:
+        raise SourceUnavailable("Dated source unavailable")
+    if previous and review.previous.version not in within:
+        previous = None
     if (
         result in ("language_gap", "no_consolidation")
         and review.translation
         and review.translation.published <= day
     ):
         tr = review.translation
-        if tr.language == language and tr.work != work:
+        if tr.language == language and tr.work != work and tr.version in within:
             try:
                 tr.verify(service, day)
             except SourceUnavailable:
@@ -271,8 +281,8 @@ def choose(service, reviews, work, language, day, *, explicit=None, anchor=None)
     }  # fmt: skip
 
 
-def read(service, reviews, work, language, day, explicit=None):
-    decision = choose(service, reviews, work, language, day, explicit=explicit)
+def read(service, reviews, work, language, day, explicit=None, *, within):
+    decision = choose(service, reviews, work, language, day, explicit=explicit, within=within)
     answer = service.reading(work, version_id=decision["version"], language=language)
     shown = answer["text"]
     if not shown or answer["missed"] or shown["id"] != decision["version"] or shown["language"] != language:
@@ -290,7 +300,7 @@ UNALIGNED = "The two passages are shown as two sources. Their correspondence has
 ONE_SIDE = "Only one of the two days has a reviewed source. This is not a comparison."
 
 
-def compare(service, reviews, work, language, days, anchor=None):
+def compare(service, reviews, work, language, days, anchor=None, *, within):
     """Two days of one provision, side by side (Q04-T8). Each side is chosen as a reading of that day is,
     alone, and keeps its own day, edition, warnings and bytes. The pair is called verified only when both
     sides are reviewed wording and either both are the same passage of the same edition or a reviewed
@@ -301,7 +311,7 @@ def compare(service, reviews, work, language, days, anchor=None):
     sides, questions, refusals = [], [], []
     for day in days:
         try:
-            context = choose(service, reviews, work, language, day, anchor=anchor)
+            context = choose(service, reviews, work, language, day, anchor=anchor, within=within)
             passage = service.anchor(context["anchor"], as_of=day)
             if passage.version_id != context["version"]:
                 raise SourceUnavailable("Dated source unavailable")

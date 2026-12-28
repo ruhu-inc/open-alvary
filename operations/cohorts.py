@@ -14,7 +14,8 @@ read (``enabled``), so a source withdrawn while a cohort is being reversed is de
 stays and in the one that goes back, alike. A switch is refused when a pinned version is not available
 as approved; a reversal never is, since it only takes away.
 
-No public surface reads a cohort yet.
+The website reads it (api.site.opened): dated wording and coverage statements open for the editions a
+cohort in use pins, and for no other. Both are also switched off in code until the owner's decision.
 """
 
 import argparse
@@ -153,6 +154,15 @@ def _available(service, member: dict) -> bool:
     )  # fmt: skip
 
 
+def _by_its_rules(service, member: dict, rule_revision: str) -> bool:
+    """Whether the structure rules a cohort names are the ones this code reads the member's family by. Rules
+    that changed since the cohort was approved have another name, and a cohort approved under them is new."""
+    from workbench.structure import rules_for
+
+    _, source, _ = service.version(member["version"])
+    return rules_for({"jurisdiction": source.jurisdiction_id, "type": source.document_type}) == rule_revision
+
+
 def _state(conn, t, cohort_id: str):
     return conn.execute(
         text(
@@ -233,6 +243,9 @@ def switch(engine, cohort_id: str, *, revision: int, release: str, expected_gene
         service = _service(conn)
         if not all(_available(service, m) for m in row.definition["members"]):
             raise Refused(f"{cohort_id}: a version it pins is not available as approved")
+        rules = row.definition["rule_revision"]
+        if not all(_by_its_rules(service, m, rules) for m in row.definition["members"]):
+            raise Refused(f"{cohort_id}: {rules} are not the rules its texts are read by here")
         return _move(conn, t, cohort_id, release, "switch", by, held, revision, "active",
                      {"definition_hash": row.definition_hash, "members": len(row.definition["members"])})  # fmt: skip
 
@@ -280,7 +293,7 @@ def _fence(cohort_id: str, held, expected_generation: int) -> None:
         raise Refused(f"{cohort_id} is at generation {now}, not {expected_generation}: read it again")
 
 
-def enabled(service, *, capability: str, interface: str, work: str, version: str) -> bool:
+def enabled(service, *, capability: str, interface: str, version: str) -> bool:
     """Whether this capability is open on this interface for this exact version, now: a cohort in use
     pins it, and the catalogue still serves it as pinned. Anything else is no."""
     conn = service.repository.connection
@@ -294,11 +307,28 @@ def enabled(service, *, capability: str, interface: str, work: str, version: str
             f"SELECT m.value FROM {t['cohort_selection']} s JOIN {t['cohort']} c USING (cohort_id, revision)"
             " CROSS JOIN LATERAL jsonb_array_elements(c.definition -> 'members') m"
             " WHERE s.state = 'active' AND c.definition ->> 'capability' = :c"
-            " AND c.definition ->> 'interface' = :i AND m.value ->> 'version' = :v AND m.value ->> 'work' = :w"
+            " AND c.definition ->> 'interface' = :i AND m.value ->> 'version' = :v"
         ),
-        {"c": capability, "i": interface, "v": version, "w": work},
+        {"c": capability, "i": interface, "v": version},
     ).all()
     return any(_available(service, row.value) for row in rows)
+
+
+class Opened:
+    """The versions one capability is open for on one interface, asked one at a time (``version in opened``)
+    and once each: made for one answer and never kept, so a switch or a withdrawal shows at the next read."""
+
+    def __init__(self, service, capability: str, interface: str):
+        self._asked = (service, capability, interface)
+        self._known: dict[str, bool] = {}
+
+    def __contains__(self, version) -> bool:
+        if version not in self._known:
+            service, capability, interface = self._asked
+            self._known[version] = version is not None and enabled(
+                service, capability=capability, interface=interface, version=version
+            )
+        return self._known[version]
 
 
 def evidence(engine, cohort_id: str) -> dict:

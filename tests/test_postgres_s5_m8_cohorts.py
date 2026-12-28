@@ -20,11 +20,13 @@ from test_v1_text import WORK
 
 from api.catalogue import LegacyCatalogue
 from api.repositories import LegacyRepository
+from api.site import opened
 from api.store import Store
 from operations import cohorts
 from operations.cohorts import CohortFile, compare_destinations, observed, reverse, stage, switch
 from operations.dated_reviews import Refused
 
+SITE_OPENED = opened
 pytestmark = pytest.mark.postgres
 PEOPLE = {"proposed_by": "Test Reviewer", "approved_by": "Test Approver"}
 EN, FR, OTHER = (f"coh_00000000-0000-4000-8000-{n:012d}" for n in (1, 2, 3))
@@ -65,7 +67,7 @@ def member(pin):
 def cohort(cohort_id, *pins, revision=1, **values):
     return {
         "id": cohort_id, "revision": revision, "family": "ng-acts", "language": pins[0].language,
-        "edition": "original", "rule_revision": "ng-act-1", "data_generation": "collections-test",
+        "edition": "original", "rule_revision": "ng-federal-act-1", "data_generation": "collections-test",
         "members": [member(p) for p in pins], **OPEN, **PEOPLE, **values,
     }  # fmt: skip
 
@@ -77,7 +79,7 @@ def put(store, *entries):
 def is_open(store, pin, **asked):
     with store.engine.connect() as conn:
         service = LegacyCatalogue(LegacyRepository(conn))
-        return cohorts.enabled(service, **(OPEN | {"work": pin.work, "version": pin.version} | asked))
+        return cohorts.enabled(service, **(OPEN | {"version": pin.version} | asked))
 
 
 def pointer(store, cohort_id):
@@ -142,7 +144,7 @@ def test_one_cohort_is_switched_and_reversed_and_its_neighbour_stays(store, worl
     # Open for what it names, and nothing else.
     assert not is_open(store, pin["en"], interface="api")
     assert not is_open(store, pin["en"], capability="coverage_statements")
-    assert not is_open(store, pin["later"]) and not is_open(store, pin["en"], work=A)
+    assert not is_open(store, pin["later"])
     # The fence: a caller who read an older pointer moves nothing.
     with pytest.raises(Refused, match="is at generation 1, not 0"):
         go(store, EN, 0, f"rel-{rehearsal}-b")
@@ -195,6 +197,67 @@ def test_a_shared_source_withdrawn_during_a_reversal_is_denied_in_both_languages
     # what the pointers name now (the later text was reversed away).
     withdraw(store, WORK, public=True)
     assert is_open(store, pin["en"]) and is_open(store, pin["fr"]) and not is_open(store, pin["later"])
+
+
+def test_a_cohort_approved_under_other_rules_is_not_switched_on(store, world):
+    _, pin = world
+    put(store, cohort(EN, pin["en"], rule_revision="ng-federal-act-0"))
+    with pytest.raises(Refused, match="ng-federal-act-0 are not the rules"):
+        go(store, EN, 0, "rel-1")
+    assert pointer(store, EN) is None and not is_open(store, pin["en"])
+    put(store, cohort(EN, pin["en"], revision=2))  # approved again, under the rules in use
+    assert go(store, EN, 0, "rel-1", revision=2)["generation"] == 1 and is_open(store, pin["en"])
+
+
+def test_the_site_opens_dated_wording_and_coverage_for_one_language_and_closes_them_again(
+    store, world, monkeypatch
+):
+    """AR04 on the interface: with the code's own switches on, nothing opens until a cohort is in use, and
+    then for the editions it pins. Its neighbour, and what it does not pin, stay as they were."""
+    client, pin = world
+    monkeypatch.setattr("api.site.opened", SITE_OPENED)  # the site's own rule, not the fixture's
+    monkeypatch.setattr("api.site.COVERAGE_STATEMENTS", True)
+    site = client()
+
+    def dated(language, day="2025-06-30"):
+        return site.get(URL + "/text", params={"language": language, "as_of": day}).status_code
+
+    def offered(pinned):
+        body = site.get(URL + "/text", params={"version": pinned.version}).json()
+        return body.get("dated_passages", False), body.get("coverage_statements", False)
+
+    def compared():
+        days = {"language": "en", "from": "2025-06-30", "to": "2025-11-01"}
+        return site.get(URL + "/comparison", params=days)
+
+    def coverage():
+        return set(site.get(URL + "/legal-changes").json().get("coverage", {}))
+
+    quoted = {"version": pin["en"].version, "anchor": pin["en"].anchor, "as_of": "2025-06-30"}
+    assert (dated("en"), dated("fr"), compared().status_code) == (404, 404, 404)
+    refused = site.get(URL + "/text", params={"language": "en", "as_of": "2030-01-01"})
+    assert refused.status_code == 404 and "reason_code" not in refused.json()  # closed: no question told
+    assert offered(pin["en"]) == (False, False) and coverage() == set()
+    assert site.get(URL + "/passage", params=quoted).status_code == 404
+
+    put(store, cohort(EN, pin["en"]), cohort(OTHER, pin["en"], capability="coverage_statements"))
+    go(store, EN, 0, "rel-1")
+    go(store, OTHER, 0, "rel-1")
+    assert (dated("en"), dated("fr")) == (200, 404)
+    assert offered(pin["en"]) == (True, True) and offered(pin["fr"]) == (False, False)
+    assert coverage() == {"en"} and site.get(URL + "/passage", params=quoted).status_code == 200
+    # The October edition is not in it: no wording for November, and one side only of a comparison.
+    assert dated("en", "2025-11-01") == 404
+    assert [side is None for side in compared().json()["sides"]] == [False, True]
+    assert pin["later"].version not in compared().text
+
+    put(store, cohort(EN, pin["en"], pin["later"], revision=2, edition="consolidated"))
+    go(store, EN, 1, "rel-2", revision=2)
+    assert dated("en", "2025-11-01") == 200 and compared().json()["verified"] is True
+    back(store, EN, 2, "rel-3")
+    assert dated("en", "2025-11-01") == 404 and dated("en") == 200
+    withdraw(store, WORK)
+    assert (dated("en"), dated("fr")) == (404, 404)
 
 
 def test_a_version_whose_bytes_are_not_the_pinned_ones_is_not_opened(store, world):

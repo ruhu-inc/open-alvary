@@ -8,6 +8,7 @@ from datetime import UTC, date, datetime
 
 import pytest
 from fastapi.testclient import TestClient
+from test_dated_reading import Every
 from test_postgres import migrate
 from test_postgres import pg_engine as pg_engine
 from test_v1_text import WORK, publish_act
@@ -245,6 +246,7 @@ def test_dated_provision_reader_matches_api_and_never_falls_back(store, tmp_path
 
     assert json.loads(rpc.json()["result"]["content"][0]["text"])["warnings"] == view["warnings"]
     monkeypatch.setattr(site_module, "DATED_PASSAGES", True)
+    monkeypatch.setattr(site_module, "opened", lambda service, capability: Every())
     assert site.get(f"/sources/{WORK}/text").json()["dated_passages"] is True
     got = site.get(p, params=q)
     assert got.is_success, got.text
@@ -267,6 +269,7 @@ def test_history_source_pins_agree_across_all_three_dates(store, tmp_path, langu
     from api.site import create_site_app
 
     monkeypatch.setattr(site_module, "DATED_PASSAGES", True)
+    monkeypatch.setattr(site_module, "opened", lambda service, capability: Every())
     from demo.quality.reader import ORIGINAL
 
     words = ORIGINAL[language]

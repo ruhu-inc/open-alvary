@@ -20,6 +20,14 @@ FRENCH = "3. Un permis dure un an."
 OCTOBER = "8. A permit lasts two years."
 
 
+class Every:
+    """Every edition open, as a cohort pinning them all would leave it (test_postgres_s5_m8_cohorts opens
+    them one cohort at a time)."""
+
+    def __contains__(self, version):
+        return version is not None
+
+
 @pytest.fixture
 def editions(store, tmp_path, monkeypatch):
     def issue(line, month, language="en", work=WORK, record=True):
@@ -124,6 +132,7 @@ def editions(store, tmp_path, monkeypatch):
 
     monkeypatch.setattr("api.site.LegacyCatalogue", frozen)
     monkeypatch.setattr("api.site.DATED_PASSAGES", True)
+    monkeypatch.setattr("api.site.opened", lambda service, capability: Every())
 
     def client(provider=lambda: reviews):
         return TestClient(create_site_app(store, tmp_path, dated_reviews=provider))
