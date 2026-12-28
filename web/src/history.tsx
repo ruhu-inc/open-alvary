@@ -131,7 +131,7 @@ function Item({ item }: { item: Related }) {
         {item.citing_pinpoint ? " · " : ""}
         <Where item={item} />
         {item.effective_date ? ` · from ${day(item.effective_date)}` : ""}
-        {item.kind !== "repealed_by" && item.kind !== "superseded_by"
+        {item.kind !== "repealed_by" && item.kind !== "superseded_by" && item.legal_status !== "unknown"
           ? ` · ${LEGAL_STATUS[item.legal_status] ?? item.legal_status}`
           : ""}
         {" · "}

@@ -413,11 +413,15 @@ function AddEndpoint({
           )}
         </fieldset>
         <Problem error={error} />
+        {monitors.length && !chosen.length ? (
+          <p className="fine" id="endpoint-required" aria-live="polite">Choose at least one monitor to send to this address.</p>
+        ) : null}
         <div className="dialog-actions">
           <button className="btn secondary" type="button" onClick={onClose}>
             Cancel
           </button>
-          <button className="btn" type="submit" disabled={saving || !chosen.length}>
+          <button className="btn" type="submit" disabled={saving || !chosen.length}
+            aria-describedby={monitors.length && !chosen.length ? "endpoint-required" : undefined}>
             {saving ? "Adding and verifying…" : "Add endpoint"}
           </button>
         </div>

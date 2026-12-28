@@ -48,6 +48,7 @@ import {
   LANGUAGE_NAMES,
   LEGAL_STATUS,
   SERIES_KINDS,
+  type Publication,
   printedDate,
   links,
   type Project,
@@ -656,6 +657,12 @@ function SourceList({
   };
   const allKinds = kinds.current.reduce((n, f) => n + f.count, 0);
   const notices = data.notices ?? [];
+  // A place alone that finds nothing is a place not held yet, not a search to word better.
+  const place = params.get("jurisdiction");
+  const elsewhere =
+    place && !q && !notices.length && FILTERS.every(([name]) => name === "jurisdiction" || !params.get(name))
+      ? jurisdictionName(place)
+      : null;
   const list = (
     <>
       {notices.map((text) => (
@@ -685,7 +692,11 @@ function SourceList({
         <div className="empty">
           <BookOpen size={30} aria-hidden="true" />
           <h2 className="empty-title">{notices.length ? "No results from this search" : "No sources found"}</h2>
-          <p>Try other words, or clear the filters.</p>
+          <p>
+            {elsewhere
+              ? `Open Alvary has no published records for ${elsewhere} yet. That says nothing about whether a law exists there.`
+              : "Try other words, or clear the filters."}
+          </p>
           <Link to="/browse">Start again</Link>
         </div>
       )}
@@ -1130,7 +1141,7 @@ function SeriesPage({ id }: { id: string }) {
 // The records published in a series, a page at a time: whether there are more, never how many.
 function SeriesRecords({ id, name }: { id: string; name: string }) {
   const [page, setPage] = useState(1);
-  const { data, error } = useData<{ page: number; more: boolean; items: Source[] }>(
+  const { data, error } = useData<{ page: number; more: boolean; items: (Source & { appearance?: Publication })[] }>(
     "/series/" + encodeURIComponent(id) + "/records" + (page > 1 ? "?page=" + page : ""),
   );
   const list = useRef<HTMLDivElement>(null);
@@ -1141,10 +1152,10 @@ function SeriesRecords({ id, name }: { id: string; name: string }) {
   return (
     <section className="series-records" aria-labelledby="series-records-title">
       <h2 id="series-records-title">Records published in it</h2>
-      <p>The latest issue first. Each record’s page gives the issue and the pages.</p>
+      <p>The latest issue first. The year beside a record is its own; the line under its title is the issue it was printed in.</p>
       <div ref={list} tabIndex={-1} role="region" aria-label={"Records published in " + name} className="source-list">
         {data ? (
-          data.items.map((source, i) => <SourceRow key={source.id} source={source} number={(page - 1) * PAGE_SIZE + i + 1} />)
+          data.items.map((source, i) => <SourceRow key={source.id} source={source} appearance={source.appearance} number={(page - 1) * PAGE_SIZE + i + 1} />)
         ) : (
           <Feedback error={error} />
         )}

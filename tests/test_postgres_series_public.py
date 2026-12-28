@@ -213,6 +213,11 @@ def test_a_series_page_lists_its_public_records_and_never_counts_them(served, mo
     assert set(answer) == {"page", "more", "items"} and answer["more"] is False
     assert [i["id"] for i in answer["items"]] == [works[1], works[0], works[2]]
     assert all("publications" not in item for item in answer["items"])
+    assert [i["appearance"] for i in answer["items"]] == [
+        dated("2031"),
+        dated("2030-01-02"),
+        dated("2029-05-06"),
+    ]  # the latest issue, as printed
     assert [i["id"] for i in listed(OLD).json()["items"]] == [works[3]]
     monkeypatch.setattr("api.site.PAGE_SIZE", 2)
     assert [listed().json()["more"], listed(page=2).json()["more"]] == [True, False]

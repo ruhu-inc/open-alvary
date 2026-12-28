@@ -1,5 +1,6 @@
 // Only tests/dated_ui_server.py. No API responses are intercepted or replaced.
 import { chromium, firefox, webkit, expect } from "@playwright/test";
+const long=day=>new Date(day).toLocaleDateString("en-GB",{day:"numeric",month:"long",year:"numeric",timeZone:"UTC"});
 const origin="http://127.0.0.1:"+(process.env.UI_PORT || "49792");
 const work="/sources/ng-example-act-2023";
 // Keep native pointer coverage by default. Run --keyboard separately to
@@ -65,7 +66,7 @@ for(const engine of [chromium,firefox,webkit]){
       await expect(about.locator("dt",{hasText:"Record language"}).locator("+ dd")).toHaveText("English");
       await expect(about.locator("dt",{hasText:"Text language"}).locator("+ dd")).toHaveText(lang==="fr"?"Français":"English");
       const notice=page.locator(".pub-missed");
-      await expect(notice).toContainText(day);
+      await expect(notice).toContainText(long(day));
       if(warning)await expect(notice).toContainText(warning);
       await historySettled(page);
       // A Contents jump used to keep the old notice in memory while dropping
@@ -77,7 +78,7 @@ for(const engine of [chromium,firefox,webkit]){
       await activate(section);
       await expect(page).toHaveURL(target.href);
       await page.reload();
-      await expect(notice).toContainText(day);
+      await expect(notice).toContainText(long(day));
       if(warning)await expect(notice).toContainText(warning);
       await expect(page.locator(".pub-text")).toContainText(words);
       await historySettled(page);
@@ -98,7 +99,7 @@ for(const engine of [chromium,firefox,webkit]){
         await activate(panel.getByText("Copy provision",{exact:true}));
         await expect(panel.getByRole("status")).toContainText("copied");
         const copy=await page.evaluate(()=>navigator.clipboard.readText());
-        for(const line of [words,day,...review.warnings])expect(copy).toContain(line);
+        for(const line of [words,long(day),...review.warnings])expect(copy).toContain(line);
       }
       if(day==="2025-06-30"&&lang==="en")original=link.href;
       if(day==="2025-08-01"&&lang==="en"){
@@ -112,7 +113,7 @@ for(const engine of [chromium,firefox,webkit]){
         await page.evaluate(()=>window.dispatchEvent(new Event("afterprint")));
         await page.emulateMedia({media:"screen"});
       }
-      const earlier=preview.getByRole("link",{name:"edition of 2025-01-01"});
+      const earlier=preview.getByRole("link",{name:"edition of 1 January 2025"});
       if(day==="2025-11-01"&&lang==="en"){
         // The old number, only through the reviewed mapping, and opened as a source (AT11.1).
         const old=new URL(await earlier.getAttribute("href"),origin);
@@ -127,14 +128,14 @@ for(const engine of [chromium,firefox,webkit]){
         await page.goto(new URL(translation,origin).href);
         await expect(page.locator(".pub-text")).toContainText("Remplacer");
         await expect(page.locator(".pub-text")).not.toContainText("A permit lasts two years.");
-        await expect(notice).toContainText("Printed translation dated 2025-09-01");
+        await expect(notice).toContainText("Printed translation dated 1 September 2025");
       }
       await historySettled(page);
       await page.goto(link.href);
       // The pinned text and the dated answer arrive separately. Verify
       // both the opened link and the reload after the second request.
       const verifyLink=async()=>{
-        await expect(notice).toContainText(day);
+        await expect(notice).toContainText(long(day));
         if(warning)await expect(notice).toContainText(warning);
         await expect(panel.locator("select")).toHaveValue(review.anchor);
         await expect(page.locator(".pub-text")).toContainText(words);
@@ -183,19 +184,19 @@ for(const engine of [chromium,firefox,webkit]){
       await compare.getByLabel("Second date").fill(second);
       await activate(compare.getByRole("button",{name:"Compare"}));
     };
-    const side=day=>compare.getByRole("region",{name:"Wording on "+day});
+    const side=day=>compare.getByRole("region",{name:"Wording on "+long(day)});
     await on("2025-06-30","2025-11-01");
     await expect(compare.getByRole("status")).toContainText("A reviewer confirmed that these are the same provision. The words differ, and its number or place changed.");
     await expect(side("2025-06-30")).toContainText("A permit lasts one year.");
     await expect(side("2025-11-01")).toContainText("A permit lasts two years.");
-    await expect(side("2025-11-01")).toContainText("Printed consolidation dated 2025-10-01");
+    await expect(side("2025-11-01")).toContainText("Printed consolidation dated 1 October 2025");
     const opened=new URL(await side("2025-11-01").getByRole("link",{name:"Open this wording"}).getAttribute("href"));
     expect(opened.searchParams.get("on")).toBe("2025-11-01");
     if(engine===chromium){
       await activate(compare.getByRole("button",{name:"Copy both with sources"}));
       await expect(compare.getByRole("status")).toContainText("Both days copied");
       const copied=await page.evaluate(()=>navigator.clipboard.readText());
-      for(const words of ["A permit lasts one year.","A permit lasts two years.","Requested day 2025-06-30","Requested day 2025-11-01"])expect(copied).toContain(words);
+      for(const words of ["A permit lasts one year.","A permit lasts two years.","Requested day: 30 June 2025","Requested day: 1 November 2025"])expect(copied).toContain(words);
     }
     await page.setViewportSize({width:390,height:844});
     expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth)).toBeLessThanOrEqual(1);

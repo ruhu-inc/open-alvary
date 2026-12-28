@@ -257,7 +257,7 @@ export function WatchesPage({ org }: PageProps) {
       </p>
       <Problem error={error} onDismiss={() => setError(null)} />
       {made ? (
-        <p className="callout" role="status">
+        <p className="callout good" role="status">
           {made}
         </p>
       ) : null}

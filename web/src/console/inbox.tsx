@@ -268,7 +268,7 @@ export function Inbox({
       <div className="inbox-filters">
         <div>
           <label htmlFor="inbox-monitor">Monitor</label>
-          <select id="inbox-monitor" value={chosen} onChange={(e) => setWatch(e.target.value)}>
+          <select id="inbox-monitor" value={chosen} onChange={(e) => { setSaid(""); setWatch(e.target.value); }}>
             <option value="">All monitors</option>
             {monitors.map((m) => (
               <option key={m.id} value={m.id}>
@@ -279,7 +279,7 @@ export function Inbox({
           </select>
         </div>
         <label className="check">
-          <input type="checkbox" checked={unreadOnly} onChange={(e) => setUnreadOnly(e.target.checked)} />
+          <input type="checkbox" checked={unreadOnly} onChange={(e) => { setSaid(""); setUnreadOnly(e.target.checked); }} />
           <span>Unread only</span>
         </label>
       </div>

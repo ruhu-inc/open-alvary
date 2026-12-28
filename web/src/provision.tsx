@@ -5,6 +5,8 @@ import {
   type TextVersion,
 } from "./published-text";
 import { copyText } from "./tools";
+import { languageName, longDate } from "./details";
+import { jurisdictionName } from "./site";
 
 /** A passage a reviewer joined to this one, to open on its own. */
 export type Passage = { version: string; anchor: string; locator: string; citation: string; date: string };
@@ -68,7 +70,7 @@ export function validReview(
 }
 
 /** What a reader is told a joined passage is: its citation and its edition. */
-export const passageLabel = (p: Passage) => `${p.citation}, edition of ${p.date}`;
+export const passageLabel = (p: Passage) => `${p.citation}, edition of ${longDate(p.date)}`;
 
 type Joined = { title: string; links: { href: string; label: string }[] };
 
@@ -96,9 +98,9 @@ function joinedPassages(source: string, review: DatedReview, day: string, versio
 
 export function dateLines(review: DatedReview) {
   return [
-    "Requested day " + review.requested_day,
-    "Review through " + review.reviewed_through,
-    "Printed " + review.edition + " dated " + review.edition_day,
+    "Requested day: " + longDate(review.requested_day),
+    "Reviewed through " + longDate(review.reviewed_through),
+    "Printed " + review.edition + " dated " + longDate(review.edition_day),
     review.source_only ? "Source only." : "",
     review.later?.length
       ? (review.later.length > 1 ? "Later divided into " : "Later reviewed provision ") +
@@ -193,7 +195,14 @@ export function Provision({
         "/site/v1/sources/" + encodeURIComponent(source) + "/passage?" + query,
         { cache: "no-store", signal: controller.signal },
       );
-      if (!response.ok) throw new Error();
+      if (!response.ok) {
+        // Why no reviewed wording answers for the day, where the site says so (Q04.4); else only that.
+        const told = day ? await response.json().catch(() => null) : null;
+        if (controller.signal.aborted) return;
+        if (response.status === 404 && typeof told?.reason_code === "string" && typeof told.detail === "string")
+          return say(told.detail);
+        throw new Error();
+      }
       const pin: Pin = await response.json();
       const review = pin.dated_context;
       if (day) {
@@ -241,15 +250,15 @@ export function Provision({
       url.hash = anchorForLocator(node.locator);
       const heading = [
         pin.citation,
-        "Jurisdiction " + pin.jurisdiction.toUpperCase(),
-        pin.language,
-        "Source edition " + version.id,
+        "Jurisdiction: " + jurisdictionName(pin.jurisdiction),
+        "Language: " + languageName(pin.language),
+        "Source edition: " + version.id,
         ...(review ? dateLines(review) : []),
-        pin.effective_from ? "Edition start " + pin.effective_from : "Edition start unconfirmed.",
-        pin.effective_until ? "Edition end " + pin.effective_until : "",
+        pin.effective_from ? "Edition start: " + longDate(pin.effective_from) : "Edition start unconfirmed.",
+        pin.effective_until ? "Edition end: " + longDate(pin.effective_until) : "",
         day
           ? "Changes checked for " +
-            day +
+            longDate(day) +
             ". These words may differ from the law on that date."
           : "Source wording. Check for later changes.",
         ...pin.warnings,
@@ -365,6 +374,7 @@ export function Provision({
         )}
         <button
           type="button"
+          className="main-action"
           disabled={!part}
           onClick={() => void check("show")}
         >

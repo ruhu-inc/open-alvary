@@ -160,26 +160,33 @@ class Series:
             self._public[series_id] = found
         return self._public[series_id]
 
-    def records(self, series_id: str, limit: int, offset: int) -> tuple[list[str], bool]:
+    def records(self, series_id: str, limit: int, offset: int) -> tuple[dict[str, dict], bool]:
         """One page of the public records that appear in a series or in a duplicate of it, the latest
-        printed date first, and whether there are more: never how many (owner, D13)."""
+        printed date first, each with what that latest appearance printed, and whether there are more:
+        never how many (owner, D13)."""
         if self.t is None:
-            return [], False
+            return {}, False
         t = self.t
-        works = self.conn.scalars(
-            text(
-                f"SELECT p.work_id FROM {t['source_publication']} p"
-                f" JOIN {t['source_series']} d ON d.series_id = p.series_id"
-                " JOIN sources ON sources.id = p.work_id AND sources.gate_identity"
-                " JOIN rights ON rights.source_id = p.work_id AND rights.gate_public"
-                f" WHERE coalesce(d.duplicate_of, d.series_id) = :s AND {SHOWN_SCOPE}"
-                f" AND NOT EXISTS (SELECT 1 FROM {t['series_hold']} h WHERE h.work_id IN (p.work_id, p.origin_work_id))"
-                " GROUP BY p.work_id ORDER BY max(p.facts->>'date') DESC NULLS LAST, p.work_id"
-                " LIMIT :n OFFSET :o"
-            ),
-            {"s": series_id, "n": limit + 1, "o": offset},
-        ).all()
-        return list(works[:limit]), len(works) > limit
+        rows = (
+            self.conn.execute(
+                text(
+                    "SELECT work_id, facts FROM ("
+                    f"SELECT DISTINCT ON (p.work_id) p.work_id, p.facts FROM {t['source_publication']} p"
+                    f" JOIN {t['source_series']} d ON d.series_id = p.series_id"
+                    " JOIN sources ON sources.id = p.work_id AND sources.gate_identity"
+                    " JOIN rights ON rights.source_id = p.work_id AND rights.gate_public"
+                    f" WHERE coalesce(d.duplicate_of, d.series_id) = :s AND {SHOWN_SCOPE}"
+                    f" AND NOT EXISTS (SELECT 1 FROM {t['series_hold']} h WHERE h.work_id IN (p.work_id, p.origin_work_id))"
+                    " ORDER BY p.work_id, p.facts->>'date' DESC NULLS LAST, p.occurrence_id"
+                    ") latest ORDER BY facts->>'date' DESC NULLS LAST, work_id LIMIT :n OFFSET :o"
+                ),
+                {"s": series_id, "n": limit + 1, "o": offset},
+            )
+            .mappings()
+            .all()
+        )
+        shown = {r["work_id"]: {k: r["facts"][k] for k in PRINTED if r["facts"].get(k)} for r in rows[:limit]}
+        return shown, len(rows) > limit
 
     def _record_public(self, work_id: str) -> bool:
         pair = self.repository.source(work_id)

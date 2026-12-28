@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { dateLines, passageHref, passageLabel, provisionLabel, validReview, type DatedReview, type Passage } from "./provision";
 import { anchorForLocator, type TextNode } from "./published-text";
 import { copyText } from "./tools";
+import { longDate } from "./details";
 
 type Side = {
   requested_day: string;
@@ -119,7 +120,7 @@ export function Comparison({ source, language, nodes }: { source: string; langua
         ...found.sides.map((side, i) =>
           side
             ? [side.citation, ...dateLines(side.dated_context), ...side.dated_context.warnings, side.text, side.official_url, linkOf(source, side)].join("\n")
-            : [`${days[i]}: ${found.questions[i] ?? NONE}`,
+            : [`${longDate(days[i])}: ${found.questions[i] ?? NONE}`,
                ...found.choices[i].map((p) => `${passageLabel(p)}: ${new URL(passageHref(source, p, days[i], language), location.origin).href}`)].join("\n"),
         ),
       ].join("\n\n");
@@ -173,8 +174,8 @@ export function Comparison({ source, language, nodes }: { source: string; langua
       {pair && (
         <div className="comparison-sides">
           {pair.sides.map((side, i) => (
-            <section key={i} aria-label={"Wording on " + days[i]}>
-              <h3>{days[i]}</h3>
+            <section key={i} aria-label={"Wording on " + longDate(days[i])}>
+              <h3>{longDate(days[i])}</h3>
               {side ? (
                 <>
                   <p className="comparison-about">{[side.citation, ...dateLines(side.dated_context).slice(1)].join(" · ")}</p>

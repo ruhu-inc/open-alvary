@@ -1067,11 +1067,11 @@ def create_site_app(
             raise SiteProblem(404, "unavailable", NO_SERIES)
 
         def read(service) -> dict:
-            items, more = service.series_records(series_id, PAGE_SIZE, (page - 1) * PAGE_SIZE)
+            items, printed, more = service.series_records(series_id, PAGE_SIZE, (page - 1) * PAGE_SIZE)
             return {
                 "page": page,
                 "more": more and page < MAX_PAGES,
-                "items": [item.model_dump(mode="json") for item in items],
+                "items": [item.model_dump(mode="json") | {"appearance": printed[item.id]} for item in items],
             }
 
         with catalogue() as service:

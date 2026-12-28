@@ -54,6 +54,14 @@ test.describe("a catalogue search", () => {
     await expect(page.locator(".source-list a").first()).toBeVisible();
   });
 
+  test("for a country with nothing published names it, and does not blame the search", async ({ page }) => {
+    await page.goto("/browse?jurisdiction=zm");
+    await expect(page.locator(".empty")).toContainText("Open Alvary has no published records for Zambia yet.");
+    await expect(page.locator(".empty")).not.toContainText("Try other words");
+    await page.goto("/browse?jurisdiction=zm&q=schools");
+    await expect(page.locator(".empty")).toContainText("Try other words");
+  });
+
   test("that searched everything and found nothing has no notice", async ({ page }) => {
     await changed(page, "**/site/v1/search?*", (body) => ({ ...body, items: [], total: 0, notices: [] }));
     await page.goto("/browse?q=schools");
@@ -269,13 +277,14 @@ test("a series lists the records published in it, a page at a time, and counts n
   };
   await page.route("**/site/v1/series/ng-made-up-gazette", (route) => route.fulfill({ json: series }));
   const { items } = await (await page.request.get(SITE + "/site/v1/sources")).json();
-  const answers = { 1: { page: 1, more: true, items: items.slice(0, 2) }, 2: { page: 2, more: false, items: items.slice(2, 3) } };
+  const answers = { 1: { page: 1, more: true, items: items.slice(0, 2).map((item) => ({ ...item, appearance: { number: "12", date: "2019-04-30" } })) }, 2: { page: 2, more: false, items: items.slice(2, 3) } };
   await page.route("**/site/v1/series/ng-made-up-gazette/records*", (route) =>
     route.fulfill({ json: answers[new URL(route.request().url()).searchParams.get("page") || 1] }));
   await page.goto("/series/ng-made-up-gazette");
   const list = page.getByRole("region", { name: "Records published in Made-up Official Gazette" });
   await expect(list.getByRole("link", { name: items[0].title }).first()).toHaveAttribute("href", "/sources/" + items[0].id);
   await expect(list.locator(".source-row")).toHaveCount(2);
+  await expect(list.locator(".source-issue").first()).toHaveText("No. 12, 30 April 2019"); // the issue, not the law's own year
   await expect(page.getByRole("button", { name: "Previous" })).toBeDisabled();
   await page.getByRole("button", { name: "Next" }).click();
   await expect(list.locator(".source-row")).toHaveCount(1);

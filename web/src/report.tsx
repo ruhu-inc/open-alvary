@@ -69,7 +69,7 @@ async function send(
   sourceId: string,
   ticket: string,
   report: Report,
-): Promise<string> {
+): Promise<{ said: string; refused: boolean }> {
   try {
     const response = await fetch(
       "/site/v1/sources/" + encodeURIComponent(sourceId) + "/reports",
@@ -81,10 +81,10 @@ async function send(
     );
     const body = await response.json().catch(() => ({}));
     return response.ok
-      ? answered(body.outcome)
-      : answered(null, response.status === 403 ? body.detail : undefined);
+      ? { said: answered(body.outcome), refused: !["taken", "repeat"].includes(body.outcome) }
+      : { said: answered(null, response.status === 403 ? body.detail : undefined), refused: true };
   } catch {
-    return answered(null);
+    return { said: answered(null), refused: true };
   }
 }
 
@@ -93,6 +93,7 @@ function useHeldSend(sourceId: string, ticket: string) {
   const [state, setState] = useState<{
     phase: "idle" | "held" | "sending" | "done";
     said?: string;
+    refused?: boolean;
   }>({
     phase: "idle",
   });
@@ -110,7 +111,7 @@ function useHeldSend(sourceId: string, ticket: string) {
       timer.current = window.setTimeout(async () => {
         timer.current = null;
         setState({ phase: "sending" });
-        setState({ phase: "done", said: await send(sourceId, ticket, report) });
+        setState({ phase: "done", ...(await send(sourceId, ticket, report)) });
       }, UNDO_SECONDS * 1000);
     },
     [sourceId, ticket],
@@ -128,7 +129,7 @@ function Sending({
   state,
   undo,
 }: {
-  state: { phase: string; said?: string };
+  state: { phase: string; said?: string; refused?: boolean };
   undo: () => void;
 }) {
   if (state.phase === "idle")
@@ -138,7 +139,7 @@ function Sending({
       </p>
     ) : null;
   return (
-    <p className="report-status" role="status">
+    <p className={"report-status" + (state.refused ? " refused" : "")} role="status">
       {state.phase === "held" ? (
         <>
           Sending…{" "}

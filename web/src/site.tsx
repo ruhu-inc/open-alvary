@@ -20,7 +20,10 @@ const JURISDICTION_NAMES: Record<string, string> = {
 };
 
 export function jurisdictionName(id: string): string {
-  return JURISDICTION_NAMES[id] ?? id.toUpperCase();
+  if (JURISDICTION_NAMES[id]) return JURISDICTION_NAMES[id];
+  // A country this site holds nothing for is still told by its name, never by a code.
+  if (/^[a-z]{2}$/i.test(id)) return new Intl.DisplayNames(["en"], { type: "region" }).of(id.toUpperCase()) ?? id.toUpperCase();
+  return id.toUpperCase();
 }
 
 export type Source = {
@@ -207,7 +210,7 @@ export const LEGAL_STATUS: Record<string, string> = {
 // A judgment is decided, not in force or repealed, and nobody here follows what later courts did with
 // it: its status says the one and its note the other (owner, 2026-11-18).
 export const JUDGMENT_NOTE =
-  "Published as delivered. Later appeals or overruling are not tracked here.";
+  "Published as delivered. A later appeal or overruling may not be recorded here.";
 // The reviewers' own terms, where a record has them (Source.legal_status_detail).
 export const LEGAL_STATUS_DETAIL: Record<string, string> = {
   in_force: "In force",
@@ -416,12 +419,14 @@ export function SourceRow({
   number,
   query,
   language,
+  appearance,
 }: {
   source: Source;
   number: number;
   compact?: boolean;
   query?: string; // words to mark in the title
   language?: string | null;
+  appearance?: Publication | null; // on a series page: the issue of that series it was printed in
 }) {
   const summary =
     s.summary && s.summary !== s.title && s.summary !== s.citation
@@ -438,6 +443,9 @@ export function SourceRow({
           </Link>
         </h3>
         {summary ? <p>{summary}</p> : null}
+        {appearance && publicationLine(appearance) ? (
+          <p className="source-issue">{publicationLine(appearance)}</p>
+        ) : null}
         <span className="source-kicker">
           {typeLabel(s.document_type)} <span aria-hidden="true">·</span>{" "}
           {jurisdictionName(s.jurisdiction_id)}

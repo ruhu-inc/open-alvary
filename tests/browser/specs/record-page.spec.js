@@ -639,7 +639,7 @@ test("sharing and printing use the checked source and say to check for later cha
   await panel.getByText("Share provision",{exact:true}).click();
   await expect(panel.getByRole("status")).toContainText("Review the checked source");
   expect(await page.evaluate(()=>window.shared)).toBeUndefined();
-  await expect(panel.locator(".checked-provision")).toContainText("Jurisdiction RW");
+  await expect(panel.locator(".checked-provision")).toContainText("Jurisdiction: Rwanda");
   await panel.getByText("Share provision",{exact:true}).click();
   await expect.poll(()=>page.evaluate(()=>window.shared?.text)).toContain("Source wording. Check for later changes.");
   const shared=await page.evaluate(()=>window.shared);
@@ -768,7 +768,7 @@ test("a dated preview copies its warning and rejects a changed review", async ({
     await panel.getByText("Copy provision",{exact:true}).click();
     await expect(panel.getByRole("status")).toContainText("copied");
     const copy=await page.evaluate(()=>navigator.clipboard.readText());
-    for (const line of [words,warning,"on="+day,"Review through 2025-11-02","Printed original dated 2025-01-01"])
+    for (const line of [words,warning,"on="+day,"Reviewed through 2 November 2025","Printed original dated 1 January 2025"])
       expect(copy).toContain(line);
   }
   const copiedLink=await preview.locator("a").first().getAttribute("href");
@@ -815,4 +815,40 @@ test("a restored reader cannot reuse the previous contents without a fresh looku
   await lookup;
   await expect(text(page)).toHaveCount(0);
   await expect(contents(page)).toHaveCount(0);
+});
+
+test("a day no reviewed wording covers is refused in the site's own words, and other failures are not explained", async ({page}) => {
+  const reason="No reviewed wording covers this day. It may be before the first day reviewed, after the last, or between two.";
+  await page.route(/\/site\/v1\/sources\/[^/]+\/text(\?|$)/, async route=>{
+    const response=await route.fetch();
+    await route.fulfill({response,json:{...await response.json(),dated_passages:true}});
+  });
+  let told={reason_code:"no_review",detail:reason};
+  await page.route("**/passage?*",route=>route.fulfill({status:404,contentType:"application/problem+json",
+    json:{status:404,title:"Not available",...told}}));
+  await page.goto(LAW);
+  const panel=page.locator(".provision-tools:not(.comparison)");
+  await panel.locator("summary").click();
+  await panel.getByRole("combobox").selectOption({index:1});
+  await panel.getByLabel("Check recorded changes on").fill("1990-01-01");
+  await panel.getByRole("button",{name:"Check source"}).click();
+  await expect(panel.getByRole("status")).toHaveText(reason);
+  told={detail:"Source not available"};
+  await panel.getByRole("button",{name:"Check source"}).click();
+  await expect(panel.getByRole("status")).toHaveText("Unable to verify this provision. Nothing was copied or shared.");
+});
+
+test("a report that is refused is not shown as a success", async ({page}) => {
+  const answer={status:403,json:{detail:"This report was not taken."}};
+  await page.route("**/reports",route=>route.fulfill(answer));
+  await page.route(/\/site\/v1\/sources\/[^/?]+$/,async route=>{ // the ticket a site that takes reports gives
+    const response=await route.fetch();
+    await route.fulfill({response,headers:{...response.headers(),"x-report-ticket":"made-up-ticket"}});
+  });
+  await page.goto(LAW);
+  await page.getByRole("button",{name:/Report a problem/}).first().click();
+  await page.locator(".report-reason").first().click();
+  const said=page.locator(".report-status");
+  await expect(said).toHaveText("This report was not taken.",{timeout:9000});
+  await expect(said).toHaveClass(/refused/);
 });

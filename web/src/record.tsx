@@ -347,7 +347,7 @@ function linkEntry(item: Related): Entry {
     ),
     detail: (
       <>
-        {LEGAL_STATUS[item.legal_status] && !item.kind.endsWith("_by")
+        {item.legal_status !== "unknown" && LEGAL_STATUS[item.legal_status] && !item.kind.endsWith("_by")
           ? `${LEGAL_STATUS[item.legal_status]} · `
           : ""}
         <a href={item.evidence_url} target="_blank" rel="noreferrer">

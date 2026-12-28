@@ -607,6 +607,7 @@ code,
 }
 .pill {
   display: inline-flex;
+  gap: 6px;
   align-items: center;
   font-size: 12px;
   font-weight: 500;
@@ -661,6 +662,11 @@ code,
   display: grid;
   gap: 10px;
   justify-items: start;
+}
+.callout.good {
+  border-color: var(--good-ink);
+  background: var(--accent-soft);
+  color: var(--good-ink);
 }
 .callout.bad {
   border-color: var(--bad-ink);

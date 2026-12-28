@@ -612,13 +612,14 @@ class LegacyCatalogue:
         return self._series().one(series_id)
 
     def series_records(self, series_id: str, limit: int, offset: int):
-        """The records of a series as a list shows them, and whether there are more. A series that is not
+        """The records of a series as a list shows them, what the series' latest issue with each printed
+        about it, by record, and whether there are more. A series that is not
         public answers as ``series`` does."""
         found = self._series()
         found.one(series_id)
         works, more = found.records(series_id, limit, offset)
         pairs = self.repository.visible(works)
-        return self._views([pairs[i] for i in works if i in pairs]), more
+        return self._views([pairs[i] for i in works if i in pairs]), works, more
 
     def _changes_reader(self):
         """The reviewed changes (corpus.legal_change), read once per work for this request."""
