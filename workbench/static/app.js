@@ -1441,6 +1441,7 @@ function describeStructure(change) {
   const words = (term, said) => (said ? [el("dt", { text: term }), el("dd", { dir: "auto", text: said })] : []);
   return el("div", {},
     el("p", { text: (change.word_changes ? "The words of the text changed." : "No words changed.")
+      + (parts.length || links.length ? "" : " Every section starts and ends as the machine read it: an earlier correction was undone.")
       + (pages.length ? ` ${pages.length === 1 ? "Page" : "Pages"} to check: ${summarise(pages)}.` : "") }),
     list(parts.map((part) => el("li", {},
       el("strong", { dir: "auto", text: part.name }), `: ${part.changes.join(", ")}`
