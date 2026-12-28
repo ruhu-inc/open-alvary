@@ -17,6 +17,8 @@ QUESTIONS = {
     "no_review": "No reviewed wording covers this day. It may be before the first day reviewed, after the last, or between two.",
     "overlap": "More than one reviewed wording claims this day, and it is not settled which one applies.",
     "several_provisions": "Several provisions have their own reviewed wording for this day. Ask for one of them.",
+    "divided": "This provision was divided. Its wording for this day is in more than one provision: choose one.",
+    "joined": "This provision joins several earlier ones. Its wording for this day is in more than one provision: choose one.",
     "provision": "This provision has no review of its wording by date.",
 }
 
@@ -24,9 +26,10 @@ QUESTIONS = {
 class Unresolved(SourceUnavailable):
     """No answer for the day asked, for a reason that may be told: it names no source and no person."""
 
-    def __init__(self, question: str):
+    def __init__(self, question: str, choices: tuple[dict, ...] = ()):
         super().__init__(QUESTIONS[question])
         self.question = question
+        self.choices = choices  # the reviewed passages to choose from, each by name; never one chosen
 
 
 INCOMPLETE = "Coverage of amendments is incomplete. This quotation does not establish the wording in force on the requested date."
@@ -90,6 +93,36 @@ class Review:
         yield from filter(None, (self.selected, self.fallback, self.previous, self.translation))
 
 
+def _named(service, pins, day) -> list[dict]:
+    """Each passage as a reader is offered it, by its citation and edition, in the order of the text."""
+    views = [(pin.published, pin.verify(service, day), pin) for pin in pins]
+    return [
+        {"version": pin.version, "anchor": pin.anchor, "locator": pin.locator, "citation": view.citation,
+         "date": published.isoformat()}
+        for published, view, pin in sorted(views, key=lambda one: (one[0], one[1].start_byte, one[2].anchor))
+    ]  # fmt: skip
+
+
+def _joined_to(service, records, pin, day, within, *, later: bool) -> list[dict]:
+    """The passages reviewed mappings join ``pin`` to, before it or (``later``) after it by ``day``, in the
+    order of their places. None of them when any may not be shown: an incomplete list would say that a
+    provision was carried over whole when a part of it is held back."""
+    found = {
+        (r.selected if later else r.previous)
+        for r in records
+        if r.previous and r.reference and r.result == "reviewed" and not (r.overdue or r.end_unknown)
+        and r.reviewed_through <= service.now.date()
+        and pin == (r.previous if later else r.selected)
+        and (not later or r.start <= day)
+    }  # fmt: skip
+    if any(one.version not in within for one in found):
+        return []
+    try:
+        return _named(service, found, day)
+    except SourceUnavailable:
+        return []
+
+
 OVERDUE = "The last check of this wording is overdue."
 
 
@@ -107,9 +140,53 @@ def choose(service, reviews, work, language, day, *, explicit=None, anchor=None,
     if anchor is not None:
         # One provision of a work that has reviews of several: only the reviews of the provision asked.
         parts = {r.component for r in records if any((p.work, p.anchor) == (work, anchor) for p in r.pins())}
-        if len(parts) != 1:
-            raise Unresolved("overlap" if parts else "provision")
-        records = tuple(r for r in records if r.component in parts or r.selected.work != work)
+        if not parts:
+            raise Unresolved("provision")
+        if len(parts) > 1:
+            joined = {r.component for r in records
+                      if r.previous and anchor in (r.previous.anchor, r.selected.anchor)}  # fmt: skip
+            if not parts <= joined:  # two reviews of one passage that no mapping relates: not settled
+                raise Unresolved("overlap")
+            return _among(service, records, sorted(parts), work, language, day, explicit, anchor, within)
+        mine = tuple(r for r in records if r.component in parts or r.selected.work != work)
+        return _chosen(service, mine, records, work, language, day, explicit, within)
+    return _chosen(service, records, records, work, language, day, explicit, within)
+
+
+def _among(service, records, parts, work, language, day, explicit, anchor, within):
+    """A provision that was divided, or that joins several: the reviews of each part of it answer for
+    themselves. One passage between them is the answer. More than one is a question with its choices, never
+    the first of them (S4)."""
+    found, none = [], None
+    for part in parts:
+        mine = tuple(r for r in records if r.component == part or r.selected.work != work)
+        try:
+            found.append(_chosen(service, mine, records, work, language, day, explicit, within))
+        except Unresolved as refused:
+            if refused.question != "no_review":
+                raise
+            none = refused
+    if not found:
+        raise none
+    named = {(c["version"], c["anchor"]): c for c in found}
+    if len(named) == 1:
+        return found[0]
+    if any(c["source_only"] for c in found):
+        raise Unresolved("overlap")
+    mapped = [(r.previous, r.selected) for r in records if r.previous and r.selected.work == work]
+    after = {new.anchor for old, new in mapped if old.anchor == anchor}
+    before = {old.anchor for old, new in mapped if new.anchor == anchor}
+    here = {at for _, at in named}
+    question = "divided" if here <= after else "joined" if here <= before else None
+    if question is None:
+        raise Unresolved("overlap")
+    offered = {p for r in records for p in r.pins() if (p.version, p.anchor) in named}
+    raise Unresolved(question, tuple(_named(service, offered, day)))
+
+
+def _chosen(service, records, every, work, language, day, explicit, within):
+    """The one review of ``records`` that answers for the day. ``every``: the work's reviews of all its
+    provisions, which say what a passage was joined to."""
     choices = [
         r
         for r in records
@@ -139,8 +216,7 @@ def choose(service, reviews, work, language, day, *, explicit=None, anchor=None,
         raise SourceUnavailable("Incomplete date review")
     kind = review.kind
     result = review.result
-    previous = None
-    mapped_to = None
+    earlier, later, beside = [], [], []
     translation = None
     missing = None
     unsettled = review.overdue or review.end_unknown
@@ -171,7 +247,6 @@ def choose(service, reviews, work, language, day, *, explicit=None, anchor=None,
             if (prior.work, prior.language) != (work, language) or prior.published >= pin.published:
                 raise SourceUnavailable("Invalid dated correspondence")
             prior.verify(service, day)
-            previous = prior.anchor
         if kind in ("consolidation", "translation") and not review.requires:
             raise SourceUnavailable("No amendment support")
     except SourceUnavailable:
@@ -187,9 +262,9 @@ def choose(service, reviews, work, language, day, *, explicit=None, anchor=None,
             raise SourceUnavailable("Unverified original") from None
         pin = review.fallback
         view = pin.verify(service, day)
-        result, kind, previous = "incomplete", "original", None
+        result, kind = "incomplete", "original"
     if unsettled:
-        result, previous = "incomplete", None
+        result = "incomplete"
     if result == "reviewed":
         edition, _, _ = service.version(pin.version)
         changes = view.unapplied_changes or ()
@@ -205,8 +280,9 @@ def choose(service, reviews, work, language, day, *, explicit=None, anchor=None,
         # Reopening a pin must never silently select a different printed edition.
         known = {
             (r.selected, r.kind)
-            for r in records
+            for r in every
             if (r.selected.work, r.selected.language, r.selected.version) == (work, language, explicit)
+            and (r in records or (review.previous and r.selected == review.previous))
             and r.reference
             and r.reviewed_through <= service.now.date()
             and r.kind in ("original", "consolidation", "translation")
@@ -215,15 +291,23 @@ def choose(service, reviews, work, language, day, *, explicit=None, anchor=None,
             raise SourceUnavailable("Unrecognised source designation")
         source, source_kind = known.pop()
         source_view = source.verify(service, service.now.date())
-        if result == "reviewed" and source.anchor == previous:
-            mapped_to = {"anchor": pin.anchor, "version": pin.version, "locator": pin.locator}
+        if result == "reviewed" and source == review.previous:
+            later = _joined_to(service, every, source, day, within, later=True)
         if result != "incomplete":
             result = "explicit"
-        kind, pin, view, previous = source_kind, source, source_view, None
+        kind, pin, view = source_kind, source, source_view
     if pin.version not in within:
         raise SourceUnavailable("Dated source unavailable")
-    if previous and review.previous.version not in within:
-        previous = None
+    if result == "reviewed" and review.previous:
+        # The earlier passages reviewed mappings join this one to, to open on their own (AT11.1), and the
+        # others each of those was divided into. Where one may not be shown, none is said to be the same.
+        earlier = _joined_to(service, every, pin, day, within, later=False)
+        for old in {r.previous for r in every if r.previous and r.selected == pin} if earlier else ():
+            carried = _joined_to(service, every, old, day, within, later=True)
+            if not carried:
+                earlier, beside = [], []
+                break
+            beside += [one for one in carried if one["anchor"] != pin.anchor and one not in beside]
     if (
         result in ("language_gap", "no_consolidation")
         and review.translation
@@ -271,18 +355,15 @@ def choose(service, reviews, work, language, day, *, explicit=None, anchor=None,
         "locator": pin.locator,
         "source_only": result != "reviewed",
         "warnings": warnings,
-        "previous_anchor": previous if result == "reviewed" else None,
-        # The earlier passage a reviewed mapping joins this one to, to open on its own (AT11.1).
-        "previous": {"version": review.previous.version, "anchor": previous,
-                     "locator": review.previous.locator, "date": review.previous.published.isoformat()}
-        if previous and result == "reviewed" else None,
+        "earlier": earlier,
+        "beside": beside,
+        "later": later,
         "translation": translation,
-        "mapped_to": mapped_to,
     }  # fmt: skip
 
 
-def read(service, reviews, work, language, day, explicit=None, *, within):
-    decision = choose(service, reviews, work, language, day, explicit=explicit, within=within)
+def read(service, reviews, work, language, day, explicit=None, *, anchor=None, within):
+    decision = choose(service, reviews, work, language, day, explicit=explicit, anchor=anchor, within=within)
     answer = service.reading(work, version_id=decision["version"], language=language)
     shown = answer["text"]
     if not shown or answer["missed"] or shown["id"] != decision["version"] or shown["language"] != language:
@@ -305,10 +386,11 @@ def compare(service, reviews, work, language, days, anchor=None, *, within):
     alone, and keeps its own day, edition, warnings and bytes. The pair is called verified only when both
     sides are reviewed wording and either both are the same passage of the same edition or a reviewed
     mapping joins the earlier passage to the later one. Nothing is inferred from numbering and no words
-    are composed: a difference is told as two exact passages. A side with no reviewed source is absent,
+    are composed: a difference is told as two exact passages. Where a provision was divided or joined, the
+    side that is in several passages gives none and names them all in ``choices``. A side with no reviewed source is absent,
     never replaced, and then there is no comparison at all: ``questions`` says what is unresolved about
     it, where that may be told. ``anchor`` names the provision, for a work with reviews of several."""
-    sides, questions, refusals = [], [], []
+    sides, questions, refusals, choices = [], [], [], []
     for day in days:
         try:
             context = choose(service, reviews, work, language, day, anchor=anchor, within=within)
@@ -319,8 +401,10 @@ def compare(service, reviews, work, language, days, anchor=None, *, within):
             sides.append(None)
             refusals.append(refused)
             questions.append(str(refused) if isinstance(refused, Unresolved) else None)
+            choices.append(list(getattr(refused, "choices", ())))
             continue
         questions.append(None)
+        choices.append([])
         sides.append(
             {
                 "requested_day": day.isoformat(),
@@ -337,7 +421,7 @@ def compare(service, reviews, work, language, days, anchor=None, *, within):
         )
     if all(side is None for side in sides):
         raise next((r for r in refusals if isinstance(r, Unresolved)), refusals[0])
-    answer = {"language": language, "sides": sides, "questions": questions, "verified": False,
+    answer = {"language": language, "sides": sides, "questions": questions, "choices": choices, "verified": False,
               "relation": None, "notice": ONE_SIDE}  # fmt: skip
     if None in sides:
         return answer
@@ -348,8 +432,10 @@ def compare(service, reviews, work, language, days, anchor=None, *, within):
         return answer
     if (a["version"], a["anchor"]) == (b["version"], b["anchor"]):
         relation = "same_passage"
-    elif b["previous_anchor"] == a["anchor"]:
-        relation = "mapped"  # the later review names the earlier passage, by a reviewed mapping
+    elif any((e["version"], e["anchor"]) == (a["version"], a["anchor"]) for e in b["earlier"]):
+        # Reviewed mappings join the two: whole, or as one of the parts the earlier was divided into, or
+        # as one of several the later joins.
+        relation = "divided" if b["beside"] else "joined" if len(b["earlier"]) > 1 else "mapped"
     else:
         return answer
     return answer | {

@@ -21,6 +21,7 @@ const CHECKS = [
   ["quality-dated-workbench", "tests/dated_workbench_ui_server"],
   ["quality-case-law", "tests/findings_ui_server"],
   ["quality-dated", "tests/dated_ui_server", true],
+  ["quality-divided", "tests/divided_ui_server", true],
   ["quality-reader", "demo.quality.reader", true],
 ];
 const AT_ONCE = Number(process.env.WORKBENCH_AT_ONCE || 4), LIMIT = 180_000;

@@ -342,7 +342,7 @@ async function datedView(actId) {
       redraw();
     } } },
       el("h3", { text: "Propose a mapping" }),
-      el("p", { class: "muted", text: "Says that a provision of an earlier edition is the same provision in a later one, even where its number changed. A review joins two editions only through an approved mapping." }),
+      el("p", { class: "muted", text: "Says that a provision of an earlier edition is the same provision in a later one, even where its number changed. A review joins two editions only through an approved mapping. For a provision that was divided, or that joins several, propose one mapping for each part, each with its own name: readers are then offered every part and none is chosen for them." }),
       from.node, to.node, field("Name of the provision", component, "The name its reviews use."),
       problem, el("p", { class: "editor-actions" }, submit));
   };

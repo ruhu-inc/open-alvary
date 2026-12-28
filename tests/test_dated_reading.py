@@ -167,7 +167,9 @@ def test_reviewed_wording_and_passage_agree(editions, day, language, line, warni
         and context["requested_day"] == day
     )
     assert bool(context["translation"]) == (day == "2025-11-01" and language == "fr")
-    assert context["previous_anchor"] == (reviews[0].selected.anchor if line == OCTOBER else None)
+    assert [p["anchor"] for p in context["earlier"]] == (
+        [reviews[0].selected.anchor] if line == OCTOBER else []
+    )
     pin = c.get(
         URL + "/passage", params=dict(as_of=day, version=context["version"], anchor=context["anchor"])
     ).json()
@@ -196,7 +198,7 @@ def test_missing_support_does_not_reconstruct_or_reveal(store, editions):
             and (FRENCH if language == "fr" else ORIGINAL) in body["canonical_text"]
         )
         ctx = body["dated_context"]
-        assert not ctx["translation"] and not ctx["previous_anchor"]
+        assert not ctx["translation"] and not ctx["earlier"]
         pin = c.get(
             URL + "/passage", params=dict(as_of="2025-11-01", version=ctx["version"], anchor=ctx["anchor"])
         )
@@ -230,9 +232,9 @@ def test_strict_pin_never_substitutes_a_new_number(editions):
         ctx = data["dated_context"]
         assert ctx["source_only"] and "Explicit source only" in data["notice"]
         if pin == old:
-            assert ctx["mapped_to"]["anchor"] == latest.anchor
+            assert [p["anchor"] for p in ctx["later"]] == [latest.anchor]
         else:
-            assert ctx["mapped_to"] is None
+            assert ctx["later"] == []
         passage = c.get(URL + "/passage", params=dict(**args, anchor=pin.anchor)).json()
         assert passage["text"].strip() == words and passage["dated_context"] == ctx
         assert c.get(URL + "/text", params=dict(**args, language="fr")).status_code == 404

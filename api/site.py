@@ -479,12 +479,18 @@ def create_site_app(
         ``reader-1``. `version` or `language` ask for one; a text the record does not have is not an
         error: the answer says what was missed and holds the text the page opens instead."""
         dated = DATED_PASSAGES and QUOTE_PROVISIONS and dated_reviews is not None
-        _only(request, "version", "language", *(("as_of",) if dated else ()))
-        asked = {name: request.query_params.get(name) for name in ("version", "language")}
+        by_day = dated and "as_of" in request.query_params  # with it, `anchor` names the provision meant
+        _only(
+            request, "version", "language", *(("as_of",) if dated else ()), *(("anchor",) if by_day else ())
+        )
+        asked = {
+            name: request.query_params.get(name)
+            for name in ("version", "language", *(("anchor",) if by_day else ()))
+        }
         for name, value in asked.items():
             if value is not None and not TEXT_ASKED.fullmatch(value):
                 raise SiteProblem(400, "invalid_input", f"{name} is not a valid value")
-        if dated and "as_of" in request.query_params:
+        if by_day:
             from api.dated_reading import read
 
             try:
@@ -503,7 +509,7 @@ def create_site_app(
             def resolve(service):
                 return read(
                     service, dated_reviews, source_id, asked["language"], day, asked["version"],
-                    within=opened(service, "dated_passages"),
+                    anchor=asked["anchor"], within=opened(service, "dated_passages"),
                 )  # fmt: skip
 
             with catalogue() as service:

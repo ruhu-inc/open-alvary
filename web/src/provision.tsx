@@ -6,6 +6,9 @@ import {
 } from "./published-text";
 import { copyText } from "./tools";
 
+/** A passage a reviewer joined to this one, to open on its own. */
+export type Passage = { version: string; anchor: string; locator: string; citation: string; date: string };
+
 type Pin = {
   version_id: string;
   anchor_id: string;
@@ -22,8 +25,9 @@ type Pin = {
     edition_day: string;
     source_only: boolean;
     warnings: string[];
-    mapped_to?: {locator: string} | null;
-    previous?: {version: string; anchor: string; locator: string; date: string} | null;
+    earlier?: Passage[];
+    beside?: Passage[];
+    later?: Passage[];
     translation?: {work: string; version: string; anchor: string; date: string; locator: string} | null;
   };
   jurisdiction: string;
@@ -63,13 +67,43 @@ export function validReview(
     (review.source_only ? review.warnings.length > 0 : review.edition_day <= day);
 }
 
+/** What a reader is told a joined passage is: its citation and its edition. */
+export const passageLabel = (p: Passage) => `${p.citation}, edition of ${p.date}`;
+
+type Joined = { title: string; links: { href: string; label: string }[] };
+
+export function passageHref(source: string, p: Passage, day: string, language: string) {
+  return "/sources/" + encodeURIComponent(source) + "?" +
+    new URLSearchParams({ version: p.version, pin: p.anchor, on: day, lang: language }) +
+    "#" + anchorForLocator(p.locator);
+}
+
+/** The passages reviewers joined to this one, each group with what it is and every one of its links. */
+function joinedPassages(source: string, review: DatedReview, day: string, version: string): Joined[] {
+  const group = (title: string, found: Passage[] | undefined) => ({
+    title,
+    links: (found ?? []).filter((p) => validDay(p.date) && p.anchor !== review.anchor).map((p) => ({
+      href: passageHref(source, p, day, review.language), label: passageLabel(p),
+    })),
+  });
+  const earlier = (review.earlier ?? []).filter((p) => p.version !== version);
+  return [
+    group(earlier.length > 1 ? "This provision joins several earlier ones:" : "In the earlier edition:", earlier),
+    group("The earlier provision was divided. Its other parts are:", review.beside),
+    group((review.later?.length ?? 0) > 1 ? "Later divided into:" : "In the later edition:", review.later),
+  ].filter((g) => g.links.length);
+}
+
 export function dateLines(review: DatedReview) {
   return [
     "Requested day " + review.requested_day,
     "Review through " + review.reviewed_through,
-    "Printed " + review.edition + " dated " + review.edition_day + " · " + review.locator,
+    "Printed " + review.edition + " dated " + review.edition_day,
     review.source_only ? "Source only." : "",
-    review.mapped_to ? "Later reviewed provision " + review.mapped_to.locator + "." : "",
+    review.later?.length
+      ? (review.later.length > 1 ? "Later divided into " : "Later reviewed provision ") +
+        review.later.map((p) => p.citation).join("; ") + "."
+      : "",
   ].filter(Boolean);
 }
 
@@ -107,7 +141,7 @@ export function Provision({
   const [selectedDay, setDay] = useState(dated ? (link.get("on") ?? "") : "");
   const day = dated ? selectedDay : "";
   const [message, say] = useState("");
-  const [checked, show] = useState<{ body: string; url: string; context: string; wording: string; heading: string; footer: string; translation?: string; previous?: string } | null>(null);
+  const [checked, show] = useState<{ body: string; url: string; context: string; wording: string; heading: string; footer: string; translation?: string; joined: Joined[] } | null>(null);
   const wording = useRef<HTMLSpanElement>(null);
   const current = useRef<AbortController | null>(null);
   const clear = () => {
@@ -230,13 +264,9 @@ export function Provision({
         ? "/sources/" + encodeURIComponent(tr.work) + "?" + new URLSearchParams({
             version: tr.version, pin: tr.anchor, on: day, lang: pin.language,
           }) + "#" + anchorForLocator(tr.locator) : undefined;
-      // A reviewer's mapping, never a guess from the number: the earlier passage opens as its own source.
-      const before = review?.previous;
-      const previous = before && validDay(before.date) && before.version !== version.id
-        ? "/sources/" + encodeURIComponent(source) + "?" + new URLSearchParams({
-            version: before.version, pin: before.anchor, on: day, lang: pin.language,
-          }) + "#" + anchorForLocator(before.locator) : undefined;
-      show({ url: url.href, previous, body, context: pin.context_hash, wording:pin.text, heading, footer, translation });
+      // A reviewer's mapping, never a guess from the number: each passage opens as its own source.
+      const joined = review ? joinedPassages(source, review, day, version.id) : [];
+      show({ url: url.href, joined, body, context: pin.context_hash, wording:pin.text, heading, footer, translation });
       if (action !== "show" && !checked) {
         say("Review the checked source below, then choose the action again.");
         return;
@@ -371,7 +401,12 @@ export function Provision({
           {checked.heading}{"\n"}<span ref={wording} className="provision-wording">{checked.wording}</span>{"\n"}{checked.footer}
           {"\n"}
           <a href={checked.url}>{checked.url}</a>
-          {checked.previous && <p><a href={checked.previous}>Read this provision in the earlier edition</a></p>}
+          {checked.joined.map((group) => (
+            <div key={group.title}>
+              <p>{group.title}</p>
+              <ul>{group.links.map((l) => <li key={l.href}><a href={l.href}>{l.label}</a></li>)}</ul>
+            </div>
+          ))}
           {checked.translation && <p><a href={checked.translation}>Read the separate amendment translation</a></p>}
         </div>
       )}

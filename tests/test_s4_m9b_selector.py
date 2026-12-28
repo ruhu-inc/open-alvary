@@ -80,7 +80,7 @@ def test_an_overdue_review_draws_no_dated_conclusion_and_says_its_check_is_overd
     november = cell(c, "11-01").json()  # the consolidation is not offered: the reviewed original is
     assert ORIGINAL in november["canonical_text"] and OCTOBER not in november["canonical_text"]
     context = november["dated_context"]
-    assert context["edition"] == "original" and context["previous_anchor"] is None
+    assert context["edition"] == "original" and context["earlier"] == []
     assert context["warnings"] == [INCOMPLETE, OVERDUE] and not context["translation"]
     gap = cell(c, "08-01", "fr").json()["dated_context"]
     assert gap["warnings"] == [INCOMPLETE, OVERDUE] and gap["source_only"]

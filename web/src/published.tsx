@@ -349,6 +349,8 @@ export function useReading(source: string): {
               ["on","lang","pin","version"].some(k => params.getAll(k).length > 1))
             throw new Refused(400, "dated_unavailable");
           query.set("as_of", day);
+          // The provision the link names: a law can have reviews of several.
+          if (params.get("pin")) query.set("anchor", params.get("pin")!);
           const selected = await freshReading("/site/v1/sources/" + encodeURIComponent(source) +
             "/text?" + query, controller.signal);
           if (!selected.ok) {

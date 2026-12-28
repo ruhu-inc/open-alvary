@@ -16,6 +16,8 @@ from test_dated_reading import editions as editions  # noqa: F401
 from test_postgres import migrate
 from test_postgres import pg_engine as pg_engine  # noqa: F401
 from test_postgres_activation import connection_url
+from test_s4_split_and_merged import compare, divided, joined
+from test_s4_split_and_merged import provisions as provisions  # noqa: F401
 
 from api.dated_reading import INCOMPLETE, OVERDUE
 from api.store import Store, engine_for
@@ -315,6 +317,28 @@ def test_the_named_cases_keep_the_words_and_draw_no_dated_conclusion(store, edit
     assert after["canonical_text"] == before["canonical_text"] and OCTOBER in after["canonical_text"]
     context = after["dated_context"]
     assert context["source_only"] and context["warnings"] == [INCOMPLETE]
-    assert context["previous_anchor"] is None
+    assert context["earlier"] == []
     # Before the change could reach it, the earlier wording is answered as it was.
     assert c.get(URL + "/text?as_of=2025-06-30&language=en").json()["dated_context"]["warnings"] == []
+
+
+def test_a_divided_and_a_joined_provision_answer_from_rows_as_they_do_from_the_reviews(store, provisions):  # noqa: F811
+    """One mapping for each part, each under its own name: the rows keep them all, in any order."""
+    client, pins, _ = provisions
+    reviews = divided(provisions) + joined(provisions)
+    out, mappings = [], []
+    for n, review in enumerate(reviews, 1):
+        entry = record_of(review, id=rid(n), revision=1, component=review.component, **PEOPLE)
+        if review.previous:
+            entry["mapping_revision"] = 1
+            mappings.append({
+                "work": review.selected.work, "component": review.component, "language": "en", "revision": 1,
+                "from_pin": entry["previous"], "to_pin": entry["selected"],
+                "reviewed_by": "Test Reviewer", "approved_by": "Test Approver",
+            })  # fmt: skip
+        out.append(entry)
+    put(store, {"mappings": mappings, "reviews": out[::-1]})
+    held, key = client(stored(store.engine)), client(lambda: reviews)
+    for name, pin in pins.items():
+        found = compare(held, pin.anchor)
+        assert found.status_code == 200 and found.json() == compare(key, pin.anchor).json(), name

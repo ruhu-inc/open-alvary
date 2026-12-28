@@ -112,7 +112,7 @@ for(const engine of [chromium,firefox,webkit]){
         await page.evaluate(()=>window.dispatchEvent(new Event("afterprint")));
         await page.emulateMedia({media:"screen"});
       }
-      const earlier=preview.getByRole("link",{name:"Read this provision in the earlier edition"});
+      const earlier=preview.getByRole("link",{name:"edition of 2025-01-01"});
       if(day==="2025-11-01"&&lang==="en"){
         // The old number, only through the reviewed mapping, and opened as a source (AT11.1).
         const old=new URL(await earlier.getAttribute("href"),origin);
@@ -158,7 +158,7 @@ for(const engine of [chromium,firefox,webkit]){
     await second.goto(november.href);
     await expect(second.locator(".pub-text")).toContainText("A permit lasts one year.");
     await expect(second.locator(".pub-text")).not.toContainText("A permit lasts two years.");
-    await expect(second.locator(".pub-missed")).toContainText("Later reviewed provision sec_8");
+    await expect(second.locator(".pub-missed")).toContainText("s. 8.");
     await expect(second.locator(".pub-missed")).toContainText("Explicit source only.");
     await historySettled(second);
     await second.close();

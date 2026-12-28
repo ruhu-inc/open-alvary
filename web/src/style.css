@@ -4232,7 +4232,7 @@ header nav a {
 .comparison-sides blockquote { margin:.75rem 0; padding-left:.75rem; border-left:3px solid var(--line); white-space:pre-wrap; overflow-wrap:anywhere; }
 .comparison-about, .comparison-warning { font-size:.9rem; margin:.25rem 0; overflow-wrap:anywhere; }
 .comparison-about { color:var(--muted); }
-.comparison-sides a { color:var(--accent); text-decoration:underline; }
+.comparison-sides a, .checked-provision a { color:var(--accent); text-decoration:underline; }
 .law-changes-coverage { font-size:.95rem; margin:0 0 .75rem; }
 .law-changes-coverage ul { margin:.25rem 0 .75rem 1.25rem; }
 @media print {

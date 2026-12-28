@@ -3,7 +3,7 @@
 // joined the two passages, and without that they are two separate sources. Shown only while dated wording is
 // switched on; a side with no reviewed wording is left empty, never filled with another edition.
 import { useEffect, useRef, useState } from "react";
-import { dateLines, provisionLabel, validReview, type DatedReview } from "./provision";
+import { dateLines, passageHref, passageLabel, provisionLabel, validReview, type DatedReview, type Passage } from "./provision";
 import { anchorForLocator, type TextNode } from "./published-text";
 import { copyText } from "./tools";
 
@@ -23,8 +23,9 @@ type Pair = {
   language: string;
   sides: [Side | null, Side | null];
   questions: [string | null, string | null];
+  choices: [Passage[], Passage[]];
   verified: boolean;
-  relation: "same_passage" | "mapped" | null;
+  relation: "same_passage" | "mapped" | "divided" | "joined" | null;
   notice: string | null;
   wording_differs?: boolean;
   label_differs?: boolean;
@@ -41,6 +42,10 @@ async function hash(words: string) {
 function finding(pair: Pair) {
   if (!pair.verified) return pair.notice ?? "The two passages are shown as two sources.";
   if (pair.relation === "same_passage") return "The same passage of the same edition answers for both days.";
+  if (pair.relation === "divided")
+    return "A reviewer confirmed that the earlier provision was divided, and that the later one is one of its parts. The other parts are not shown here.";
+  if (pair.relation === "joined")
+    return "A reviewer confirmed that the later provision joins several earlier ones. Only one of them is shown here.";
   const words = pair.wording_differs ? "The words differ" : "The words are the same";
   return `A reviewer confirmed that these are the same provision. ${words}${pair.label_differs ? ", and its number or place changed" : ""}.`;
 }
@@ -114,7 +119,8 @@ export function Comparison({ source, language, nodes }: { source: string; langua
         ...found.sides.map((side, i) =>
           side
             ? [side.citation, ...dateLines(side.dated_context), ...side.dated_context.warnings, side.text, side.official_url, linkOf(source, side)].join("\n")
-            : `${days[i]}: ${found.questions[i] ?? NONE}`,
+            : [`${days[i]}: ${found.questions[i] ?? NONE}`,
+               ...found.choices[i].map((p) => `${passageLabel(p)}: ${new URL(passageHref(source, p, days[i], language), location.origin).href}`)].join("\n"),
         ),
       ].join("\n\n");
       const ok = await copyText(words);
@@ -179,7 +185,18 @@ export function Comparison({ source, language, nodes }: { source: string; langua
                   </p>
                 </>
               ) : (
-                <p className="comparison-warning">{pair.questions[i] ?? NONE}</p>
+                <>
+                  <p className="comparison-warning">{pair.questions[i] ?? NONE}</p>
+                  {pair.choices[i].length > 0 && (
+                    <ul>
+                      {pair.choices[i].map((p) => (
+                        <li key={p.anchor}>
+                          <a href={passageHref(source, p, days[i], language)}>{passageLabel(p)}</a>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </>
               )}
             </section>
           ))}
