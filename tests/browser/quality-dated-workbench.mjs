@@ -29,6 +29,13 @@ try{
     await provision.selectOption({index:1});
     if(day)await form.getByLabel(label+": the edition was published on",{exact:true}).fill(day);
   };
+  // Each form opens from its own line, as the propositions and findings pages' do.
+  const proposing=async(page,name)=>{
+    const box=page.locator("details").filter({has:page.locator("summary",{hasText:name})});
+    await expect(box.locator("form")).toBeHidden();
+    await box.locator("summary").first().click();
+    return box.locator("form");
+  };
   const soon=new Date(Date.now()+10*864e5).toISOString().slice(0,10);
 
   // The reviewer: reached from Status and changes, proposes a mapping and a review.
@@ -37,14 +44,14 @@ try{
   await page.getByRole("link",{name:"Wording by date"}).click();
   await expect(page.getByText("2 editions can be relied on")).toBeVisible();
   await expect(page.getByRole("link",{name:/Export every approved/})).toHaveCount(0);
-  const mapping=page.locator("form").filter({hasText:"Propose a mapping"});
+  const mapping=await proposing(page,"Propose a mapping");
   await pick(mapping,"Earlier edition",ACT,"2024-02-01");
   await pick(mapping,"Later edition",LATER,"2025-03-01");
   await mapping.getByRole("button",{name:"Propose this mapping"}).click();
   await expect(page.getByText("is the same provision as")).toBeVisible();
   await expect(page.getByText("You proposed this mapping. Another account approves or rejects it.")).toBeVisible();
 
-  const review=page.locator("form").filter({hasText:"Propose a dated review"});
+  const review=await proposing(page,"Propose a dated review");
   await pick(review,"Rests on",LATER,"");
   await expect(review.getByLabel("Name of the provision")).toHaveValue("1.");
   await expect(review.locator(".dated-words").first()).toContainText("section 200");
@@ -69,12 +76,13 @@ try{
   await expect(page.getByRole("button",{name:"Approve this review"})).toHaveCount(0);
 
   // A review can rest on several instruments, and each picker says which it is.
+  await proposing(page,"Propose a dated review"); // folded again once proposed
   await review.getByText("More: replacing a review").click();
   await review.getByRole("button",{name:"Add another supporting provision"}).click();
   await expect(review.getByLabel("Also rests on (2): the edition",{exact:true})).toBeFocused();
 
   // A coverage statement with a known gap says what was left out, or is not proposed.
-  const cover=page.locator("form").filter({hasText:"Propose a coverage statement"});
+  const cover=await proposing(page,"Propose a coverage statement");
   await cover.getByLabel("What was checked").selectOption("incomplete");
   await cover.getByLabel("Changes checked from").fill("1990-01-01");
   await cover.getByLabel("Next review due").fill(soon);
@@ -97,7 +105,7 @@ try{
   await card.getByRole("button",{name:"Approve this review"}).click();
   await expect(card.getByText("Approved",{exact:true})).toBeVisible();
   await expect(card.getByText(/Approved by Ade Approver \(Editor, legislation/)).toBeVisible();
-  const again=page.locator("form").filter({hasText:"Propose a dated review"});
+  const again=await proposing(page,"Propose a dated review");
   await again.getByLabel("Rests on: the edition",{exact:true}).selectOption(LATER);
   const day=again.getByLabel("Rests on: the edition was published on",{exact:true});
   await expect(day).toHaveValue("2025-03-01");

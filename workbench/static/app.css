@@ -31,7 +31,7 @@ button.primary { background: var(--accent); color: var(--accent-ink); border-col
 button.primary:hover { filter: brightness(1.12); }
 button.small { padding: .1rem .45rem; font-size: 13px; }
 button:disabled { opacity: .5; cursor: not-allowed; }
-input[type=text], input[type=email], .toolbar-line input[type=search], select, textarea { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: .35rem .5rem; }
+input[type=text], input[type=email], input[type=search], select, textarea { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: .35rem .5rem; }
 textarea { width: 100%; resize: vertical; }
 /* A field with the focus: a slightly darker edge, never a heavy outline or a ring (as the site and console,
    the owner 2026-12-10). The transparent outline is for forced colours, which draw it in the system's colour. */
@@ -91,7 +91,7 @@ table.list th, table.list td { text-align: left; padding: .45rem .5rem; border-b
 .unit.d1 { margin-left: 1.2rem; } .unit.d2 { margin-left: 2.4rem; } .unit.d3 { margin-left: 3.6rem; }
 .unit .grow { flex: 1; }
 .savebar { position: sticky; bottom: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .6rem; display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
-.savebar textarea { flex: 1 1 14rem; min-height: 2.2rem; }
+.savebar textarea { flex: 1 1 16rem; min-height: 2.2rem; }
 .layout { font: 14px/1.55 ui-monospace, Menlo, monospace; }
 .layout p { margin: .2rem 0; white-space: pre-wrap; }
 .layout .h { font-weight: 700; } .layout .d0 { margin-top: .6rem; } .layout .d1 { padding-left: 1.2rem; } .layout .d2 { padding-left: 2.4rem; } .layout .d3 { padding-left: 3.6rem; }
@@ -302,11 +302,19 @@ ul.plain li:first-child { border-top: 0; }
    the whole pane below them, so a 1,000-character note reads at about 90 characters a line (2026-12-06). */
 .details-group .detail-row.stacked { grid-template-columns: minmax(0, 1fr) 11rem; }
 .details-group .detail-row.stacked > .detail-input { grid-column: 1 / -1; grid-row: 2; }
+/* Beside the original there is no room for three columns: the label and "why not given" share a line and the
+   box takes the whole width under them, so a title or a citation can be read in full. */
+.details-group { container-type: inline-size; }
+@container (max-width: 52rem) {
+  .details-group .detail-row { grid-template-columns: minmax(0, 1fr) 11rem; }
+  .details-group .detail-row > .detail-input, .details-group .detail-row.wide > .detail-input { grid-column: 1 / -1; grid-row: 2; }
+}
 .detail-input textarea { resize: vertical; line-height: 1.45; }
 .detail-row.stacked textarea { min-height: 6rem; max-height: 36rem; overflow-y: auto; }
 .long-input .counter, .status-panel .counter { text-align: right; margin-top: .15rem; }
 .status-panel textarea { min-height: 6rem; max-height: 36rem; overflow-y: auto; width: 100%; box-sizing: border-box; }
 .status-panel .inline { display: flex; gap: .3rem; align-items: center; }
+.status-panel .inline button { white-space: nowrap; }
 .detail-row > :is(label, .detail-label) { font-weight: 600; padding-top: .35rem; }
 .detail-input input[type=text], .detail-input input[type=url], .detail-input input[type=date], .detail-input select, .detail-input textarea { width: 100%; box-sizing: border-box; }
 .detail-input input[type=url], .detail-input input[type=date] { background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: .35rem .5rem; }
@@ -506,7 +514,14 @@ table.changes td:nth-child(4), table.changes td:nth-child(6), table.changes td:n
 .batch-target { display: flex; gap: .3rem; align-items: center; min-width: 0; }
 .batch-target select { flex: 1 1 8rem; }
 .batch-target input { flex: 1 1 4.5rem; }
-@media (max-width: 900px) { .batch-row { grid-template-columns: 1fr 1fr; } .batch-head { display: none; } }
+/* The rows share the pane with nothing or with the original: they fold by their own width, not the window's. */
+.batch-rows, .batch-box { container-type: inline-size; }
+@container (max-width: 60rem) {
+  .batch-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); padding: .5rem 0; border-bottom: 1px solid var(--line); }
+  .batch-head { display: none; }
+}
+.page-missing { padding: 1rem; margin: 0; font-size: 14px; color: var(--muted); }
+input[type=file] { max-width: 100%; }
 .editor-history summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 .finding-more > summary { cursor: pointer; font-weight: 600; }
 .finding-more[open] > summary { margin-bottom: 12px; }

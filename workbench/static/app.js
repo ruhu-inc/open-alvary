@@ -1781,7 +1781,7 @@ function readPage(actId, page, canEdit) {
       } } })
     : null;
   return el("section", { class: "readpage", id: `read-${page.page}` },
-    el("div", { class: "viewer" }, el("img", { loading: "lazy", src: `/api/documents/${encodeURIComponent(actId)}/pages/${page.page}/image`, alt: `Original page ${page.page}` })),
+    el("div", { class: "viewer" }, originalPage(el("img", { loading: "lazy", src: `/api/documents/${encodeURIComponent(actId)}/pages/${page.page}/image`, alt: `Original page ${page.page}` }))),
     el("div", {},
       el("div", { class: "pagebar" }, el("strong", { text: `Page ${page.page}` }), status, flags,
         el("a", { class: "link-button small", href: `#/doc/${encodeURIComponent(actId)}/page/${page.page}`, text: "Edit page" }), mark),
@@ -2415,6 +2415,16 @@ async function detailsView(actId) {
   refresh();
 }
 
+// A page image that does not load says so in words, with a way to ask again: never a browser's broken picture.
+function originalPage(image) {
+  const again = el("button", { class: "small", text: "Try again", on: { click: () => { const at = image.src; image.removeAttribute("src"); image.src = at; } } });
+  const missing = el("p", { class: "page-missing", role: "status", hidden: true },
+    "The original page did not load, so nothing here can be checked against it. ", again);
+  image.addEventListener("error", () => { image.hidden = true; missing.hidden = false; });
+  image.addEventListener("load", () => { image.hidden = false; missing.hidden = true; });
+  return [image, missing];
+}
+
 // The original beside the details: its pages, turned by the evidence links, with the official source
 // and the original file one click away, so every detail is checked against where it is printed. Pages
 // go by their numbers in the reading: a law printed in a gazette issue keeps the issue's (45 to 52).
@@ -2426,7 +2436,7 @@ function sourcePanel(actId, numbers, source, first) {
   let page = pages[at];
   let zoom = 1;
   const image = el("img", { alt: "", draggable: "false" });
-  const frame = el("div", { class: "frame" }, image);
+  const frame = el("div", { class: "frame" }, originalPage(image));
   const pick = el("select", { title: "Page", "aria-label": "Page", on: { change: () => show(Number(pick.value)) } },
     pages.map((n) => el("option", { value: String(n), text: pages.at(-1) === pages.length ? `Page ${n} of ${pages.length}` : `Page ${n}` })));
   const editor = el("a", { title: "Open this page in the editor" });
@@ -2579,6 +2589,7 @@ function statusPanel(actId, lead, canEdit, hasChanges = false) {
     const form = () => ({ legal_status: legal.value, as_of: optional(asOf.value), note: optional(note.value.trim()), evidence_url: optional(url.value.trim()), no_changes_found_as_of: optional(none.value) });
     const unchanged = () => latest && ["legal_status", "as_of", "note", "evidence_url", "no_changes_found_as_of"].every((k) => (latest[k] || null) === (form()[k] || null));
     const send = async (state) => {
+      if (state === "proposed" && legal.value === "unknown" && !note.value.trim()) return toast("Choose the status, or say in the note what was searched and why it is not known");
       const body = { ...form(), status: state, expected_revision: latest ? latest.revision : 0 };
       const saved = await api(`/api/documents/${id}/status`, { method: "POST", body });
       if (!saved.ok) return toast(message(saved));
@@ -3585,7 +3596,7 @@ function batchForm(data, id, done) {
     field("Condition", conditions),
     el("div", { class: "editor-grid" }, field("Address of the amending law's text (needed)", url), field("In this text?", inText, "does the text shown include these changes")),
     allVersionsBox,
-    el("div", { class: "batch-row batch-head" }, ["Change", "Provisions of this law", "Its section", "Its words", "Note", ""].map((h) => el("span", { class: "editor-label", text: h }))),
+    el("div", { class: "batch-box" }, el("div", { class: "batch-row batch-head" }, ["Change", "Provisions of this law", "Its section", "Its words", "Note", ""].map((h) => el("span", { class: "editor-label", text: h })))),
     // A change is what the later law does to this law's words; there is no "superseded" change (owner
     // pilot, 2026-12-09): whatever ends the whole law is one "repealed" row on "whole", and the status
     // panel above says whether the law is Repealed or Superseded.
@@ -3796,7 +3807,7 @@ async function citationsView(actId) {
   const file = el("input", { type: "file", accept: "application/json,.json" });
   const importProposals = async () => {
     const chosen = file.files[0];
-    if (!chosen) return toast("Choose the proposals file that operations.citations propose printed");
+    if (!chosen) return toast("Choose a proposals file first");
     let body;
     try { body = JSON.parse(await chosen.text()); } catch { return toast("That file is not JSON"); }
     const result = await api(`/api/documents/${id}/citations/proposals`, { method: "POST", body });
@@ -3810,9 +3821,9 @@ async function citationsView(actId) {
     el("div", {},
       el("div", { class: "card" },
         el("h2", { text: "Citations" }),
-        el("p", { class: "muted", text: "The provisions and judgments each paragraph of this judgment cites. Proposals are read from its published text with the catalogue's citation resolver (python -m operations.citations propose --work …); import the file, check each against the paragraph beside it, and confirm or reject it. How the judgment treats a judgment it cites is not recorded here: it is a separate finding on the published citation, proposed by one account and approved by another. Only confirmed and withdrawn citations are exported for publishing." }),
+        el("p", { class: "muted", text: "The provisions and judgments each paragraph of this judgment cites. Proposals are read from its published text by machine. Check each against the paragraph beside it, and confirm or reject it. How the judgment treats a judgment it cites is not recorded here: it is a separate finding on the published citation, proposed by one account and approved by another. Only confirmed and withdrawn citations are exported for publishing." }),
         data.judgment ? null : el("p", { class: "warn", text: "This document is not read as a judgment's paragraphs, so it has no citations to review here." }),
-        canImport && data.judgment ? el("p", {}, file, " ", el("button", { class: "primary", text: "Import proposals", on: { click: importProposals } })) : null,
+        canImport && data.judgment ? el("p", { class: "toolbar-line" }, el("label", {}, "Proposals file ", file), " ", el("button", { class: "primary", text: "Import proposals", on: { click: importProposals } })) : null,
         el("p", {}, el("a", { href: `#/doc/${id}/propositions`, text: "What it decided: its propositions and their authority in a court" })),
         el("p", {}, el("a", { href: `#/doc/${id}/findings`, text: "Findings: how this judgment treats the judgments it cites" })),
         el("p", {}, el("a", { href: `/api/documents/${id}/citations/export`, text: `Export the ${exported} confirmed or withdrawn citation${exported === 1 ? "" : "s"} (JSON, for the publishing step)` }))),
@@ -4423,6 +4434,7 @@ function renderPage(view) {
   refreshJoin(view);
   main(el("div", { class: "review" }, viewer, right));
   show(view.tab);
+  if (view.opened === undefined && !app.dirty) view.opened = pageState(view); // what "nothing changed" is measured against
 }
 
 // --- the page image: zoom, pan, follow -------------------------------------------------------------
@@ -4432,7 +4444,7 @@ function buildViewer(view) {
   view.image = el("img", { src: `/api/documents/${encodeURIComponent(actId)}/pages/${pageNumber}/image`, alt: `Original page ${pageNumber}`, draggable: "false" });
   view.overlay = el("div", { class: "region", hidden: true });
   view.lineOverlay = el("div", { class: "region line", hidden: true });
-  const frame = el("div", { class: "frame" }, view.image, view.overlay, view.lineOverlay);
+  const frame = el("div", { class: "frame" }, originalPage(view.image), view.overlay, view.lineOverlay);
   const label = el("span", { class: "muted zoom-label" });
   const viewer = el("div", { class: "viewer" });
   const setZoom = (value, anchor) => {
@@ -4563,6 +4575,8 @@ function draftRevisionNotice(base, when, expected, latestAuthor, checkHint) {
   return `You were editing revision ${base} (${when}); ${who} has since saved revision ${expected}. Restoring puts your version back — ${checkHint}`;
 }
 
+const pageState = (view) => JSON.stringify([currentUnits(view), view.resolutions, view.comment || ""]);
+
 function writeDraft(view) {
   try {
     localStorage.setItem(draftKey(view), JSON.stringify({
@@ -4573,6 +4587,12 @@ function writeDraft(view) {
       resolutions: view.resolutions,
       comment: view.comment,
     }));
+    if (view.opened && pageState(view) === view.opened) {
+      // Everything was undone: the page is as it was opened, so there is nothing to lose or to restore.
+      clearDraft(view);
+      app.dirty = false;
+      if (view.dirtyBadge) view.dirtyBadge.hidden = true;
+    }
   } catch { /* storage unavailable: the unload warning still protects the work */ }
 }
 
@@ -5151,7 +5171,7 @@ function restoreMachineReading(view) {
 }
 
 function saveBar(view) {
-  const comment = el("textarea", { rows: 1, value: view.comment, placeholder: "Comment for this revision (optional)", on: { input: (e) => { view.comment = e.target.value; changed(view); } } });
+  const comment = el("textarea", { rows: 1, value: view.comment, placeholder: "Comment (optional)", "aria-label": "Comment for this revision (optional)", on: { input: (e) => { view.comment = e.target.value; changed(view); } } });
   // One save at a time: the buttons (and so Ctrl/Cmd+S and +Enter, which press them) wait for the answer.
   const save = async (status, thenNext = false) => {
     if (view.saving) return;
@@ -5186,6 +5206,7 @@ function saveBar(view) {
       // auditor's reading on screen. (The audit screens themselves are not built yet.)
       clearDraft(view);
       toast("Audit saved");
+      view.opened = null;
       if (!left) { app.dirty = false; if (view.dirtyBadge) view.dirtyBadge.hidden = true; }
       return;
     }
@@ -5193,6 +5214,7 @@ function saveBar(view) {
       // Words typed while the save was on its way are newer than what was saved: they stay on screen,
       // unsaved, and the next save builds on the revision just made.
       view.expected = result.data.revision;
+      view.opened = null; // what was opened is no longer what is saved
       saveDraft(view);
       return toast(`Saved revision ${result.data.revision}. What you typed since is not saved yet.`);
     }
@@ -5637,6 +5659,14 @@ async function agentsOperatorsView() {
   );
 }
 
+// An address that opens nothing says so: the documents list in its place would look like the answer.
+function unknownPage() {
+  setCrumbs(el("a", { href: "#/", text: "Documents" }), "Not found");
+  main(el("div", { class: "card" }, el("h2", { text: "There is no page at this address" }),
+    el("p", { text: "It may be mistyped, or it is a section your account does not open." }),
+    el("p", {}, el("a", { class: "link-button", href: "#/", text: "Go to the documents" }))));
+}
+
 async function route() {
   if (app.dirty && location.hash !== lastHash && !confirm("You have unsaved changes on this page. Leave without saving?")) {
     history.replaceState(null, "", lastHash);
@@ -5680,6 +5710,7 @@ async function route() {
     if (parts[0] === "reports" && app.me.reader_reports) return await readerReportsView();
     if (parts[0] === "traffic" && app.me.traffic) return await trafficView();
     if (parts[0] === "publishing" && app.me.publishing) return await publishingView();
+    if (parts[0]) return unknownPage();
     return await dashboard();
   } catch (error) {
     if (error.message === "signed out" || location.hash !== address) return;

@@ -20,6 +20,7 @@ const CHECKS = [
   ["quality-since-approval", "tests/dated_workbench_ui_server"],
   ["quality-dated-workbench", "tests/dated_workbench_ui_server"],
   ["quality-names", "tests/dated_workbench_ui_server"],
+  ["quality-walk", "tests/dated_workbench_ui_server"],
   ["quality-case-law", "tests/findings_ui_server"],
   ["quality-dated", "tests/dated_ui_server", true],
   ["quality-divided", "tests/divided_ui_server", true],

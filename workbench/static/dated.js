@@ -294,8 +294,7 @@ async function datedView(actId) {
         sent.data.conflict ? el("p", { class: "warn", role: "alert", text: sent.data.conflict }) : el("p", { class: "muted", text: "No approved review answers for the same days." }),
         datedReach(sent.data.reach));
     };
-    const form = el("form", { class: "card editor-card status-new", novalidate: false, on: { submit: (event) => { event.preventDefault(); send(false, propose); } } },
-      el("h3", { text: "Propose a dated review" }),
+    const form = el("form", { class: "status-new", novalidate: false, on: { submit: (event) => { event.preventDefault(); send(false, propose); } } },
       el("p", { class: "muted", text: "Say which edition's words answer for a provision, for which days, and how far you checked. A reader is told nothing for a day no approved review reaches." }),
       datedGroup("The provision", selected.node,
         field("Name of the provision", component, "As it is cited across editions, such as section 12. Reviews of one provision share this name."),
@@ -328,7 +327,7 @@ async function datedView(actId) {
     to.onPick(() => { const p = to.picked(); if (p && !component.value) component.value = p.label || p.heading || ""; });
     const problem = el("p", { class: "warn", role: "alert", hidden: true });
     const submit = el("button", { class: "primary", type: "submit", text: "Propose this mapping" });
-    return el("form", { class: "card editor-card status-new", on: { submit: async (event) => {
+    return el("form", { class: "status-new", on: { submit: async (event) => {
       event.preventDefault();
       problem.hidden = true;
       const fail = (text, picker) => { problem.textContent = text; problem.hidden = false; if (picker) picker.focus(); };
@@ -341,7 +340,6 @@ async function datedView(actId) {
       toast("Proposed: another account approves it");
       redraw();
     } } },
-      el("h3", { text: "Propose a mapping" }),
       el("p", { class: "muted", text: "Says that a provision of an earlier edition is the same provision in a later one, even where its number changed. A review joins two editions only through an approved mapping. For a provision that was divided, or that joins several, propose one mapping for each part, each with its own name: readers are then offered every part and none is chosen for them." }),
       from.node, to.node, field("Name of the provision", component, "The name its reviews use."),
       problem, el("p", { class: "editor-actions" }, submit));
@@ -362,7 +360,7 @@ async function datedView(actId) {
     const problem = el("p", { class: "warn", role: "alert", hidden: true });
     const submit = el("button", { class: "primary", type: "submit", text: "Propose this statement" });
     const n = data.events.length;
-    return el("form", { class: "card editor-card status-new", on: { submit: async (event) => {
+    return el("form", { class: "status-new", on: { submit: async (event) => {
       event.preventDefault();
       problem.hidden = true;
       const document = other.value.trim() || evidence.value;
@@ -377,7 +375,6 @@ async function datedView(actId) {
       toast("Proposed: another account approves it");
       redraw();
     } } },
-      el("h3", { text: "Propose a coverage statement" }),
       el("p", { class: "muted", text: "Says the changes later laws made to this work were all looked for, up to a day. It tells readers nothing more than that, and nothing at all once a change is added or its review day passes." }),
       el("p", { text: n === 0 ? "No reviewed change is held for this work: the statement will say none was found." : `The statement will be bound to the ${plural(n, "reviewed change", "reviewed changes")} now held for this work.` }),
       field("What was checked", state, "Any gap you know of makes it a part check. Readers are then never told that no changes are recorded."),
@@ -391,11 +388,11 @@ async function datedView(actId) {
       problem, el("p", { class: "editor-actions" }, submit));
   };
 
-  const section = (title, hint, items, card, empty, form) => el("section", { class: "dated-section" },
+  const section = (title, hint, items, card, empty, offer, form) => el("section", { class: "dated-section" },
     el("div", { class: "card" }, el("h3", { text: title }), el("p", { class: "muted", text: hint }),
       items.length ? null : el("p", { text: empty })),
     ...items.map(card),
-    canPropose ? form() : null);
+    canPropose ? el("details", { class: "card finding-more" }, el("summary", { text: offer }), form()) : null);
   const waiting = [...data.reviews, ...data.mappings, ...data.coverage].filter((i) => i.status === "proposed").length;
   const usable = data.editions.filter((e) => e.usable).length;
   main(el("div", { class: "details-layout" },
@@ -412,10 +409,10 @@ async function datedView(actId) {
           el("a", { class: "link-button", href: `#/doc/${id}`, text: "Document" })),
         canApprove ? el("p", {}, el("a", { href: "/api/dated/export", text: "Export every approved and withdrawn item, for staging" })) : null),
       section("Dated reviews", "One review answers for one provision over one stretch of days. Two approved reviews never answer for the same day.",
-        data.reviews, reviewCard, "No dated review is recorded for this work.", reviewForm),
+        data.reviews, reviewCard, "No dated review is recorded for this work.", "Propose a dated review", reviewForm),
       section("The same provision across editions", "Mappings join a provision of one edition to the same provision in the next.",
-        data.mappings, mappingCard, "No mapping is recorded for this work.", mappingForm),
+        data.mappings, mappingCard, "No mapping is recorded for this work.", "Propose a mapping", mappingForm),
       section("Coverage of changes", "Whether the changes later laws made to this work were all looked for.",
-        data.coverage, coverageCard, "No coverage statement is recorded for this work.", coverageForm)),
+        data.coverage, coverageCard, "No coverage statement is recorded for this work.", "Propose a coverage statement", coverageForm)),
     original.panel));
 }

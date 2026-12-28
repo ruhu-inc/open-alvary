@@ -162,6 +162,11 @@ def install(app: FastAPI, store, library, review, leads=None) -> None:
             values = status_values(body)
         except ValueError as error:
             raise HTTPException(422, str(error)) from error
+        if state == "proposed" and not researched(values):
+            # "Not yet checked" with no note says nothing for another account to check.
+            raise HTTPException(
+                422, "Choose the status, or say in the note what was searched and why it is not known"
+            )
         if state == "rejected":
             if not head or head["status"] != "proposed":
                 raise HTTPException(409, "Only a proposed status can be rejected")
