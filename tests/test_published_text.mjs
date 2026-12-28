@@ -12,6 +12,7 @@ import {
   foldsAway,
   languageStatement,
   layoutText,
+  missingPart,
   nodesFor,
 } from "../web/src/published-text.ts";
 
@@ -42,7 +43,7 @@ function fixture(blocks, spec, version = "ver_1") {
 
 // The corpus's nodes as the data path sends them (reader-1; api/reader.py is the code that does it, and
 // tests/test_reader_projection.py holds it to this): in document order, with no parents; an indentation
-// node with its depth and nothing else; some nodes not sent at all.
+// node with its address and its depth and nothing else; some nodes not sent at all.
 function sent(corpus) {
   const INDENTS = ["subsection", "paragraph", "subparagraph"];
   const byId = new Map(corpus.map((node) => [node.id, node]));
@@ -71,7 +72,7 @@ function sent(corpus) {
       const { kind, start_byte, end_byte } = node;
       if (INDENTS.includes(kind)) {
         const depth = [node, ...above(node)].filter((at) => INDENTS.includes(at.kind) && !own(at)).length;
-        return { kind, start_byte, end_byte, depth: Math.min(3, depth) };
+        return { kind, locator: node.locator, start_byte, end_byte, depth: Math.min(3, depth) };
       }
       const full = { id: node.id, kind, locator: node.locator, start_byte, end_byte };
       for (const name of ["label", "heading", "cell_states"]) if (node[name]) full[name] = node[name];
@@ -711,5 +712,62 @@ describe("what the record states about its languages", () => {
     ]);
     // An authority the page does not know is not put into words.
     assert.deepEqual(said(null, [edition("en", "something_new")]), []);
+  });
+});
+
+describe("the address of a part inside a paragraph", () => {
+  const act = () =>
+    fixture(
+      ["6. (1) The Board shall—", "(a) meet monthly;", "(l) report yearly.", "7. (1) A fee is payable."],
+      [
+        ["document", "document", 0, 3],
+        ["section", "sec_6", 0, 2, { parent: "document", label: "6." }],
+        ["subsection", "sec_6__subsec_1", 0, 2, { parent: "sec_6", label: "(1)", skip: 3 }],
+        ["paragraph", "sec_6__subsec_1__para_a", 1, 1, { parent: "sec_6__subsec_1", label: "(a)" }],
+        ["paragraph", "sec_6__subsec_1__para_l", 2, 2, { parent: "sec_6__subsec_1", label: "(l)" }],
+        ["section", "sec_7", 3, 3, { parent: "document", label: "7." }],
+        ["subsection", "sec_7__subsec_1", 3, 3, { parent: "sec_7", label: "(1)", skip: 3 }],
+      ],
+    );
+
+  it("is on the piece it opens in, beside the id the piece has", () => {
+    const { text, nodes } = act();
+    const laid = layoutText(text, nodes);
+    assert.deepEqual(blocksOf(laid).map((piece) => [piece.id, piece.inner]), [
+      ["section-6", ["section-6-subsec-1"]],
+      [null, ["section-6-subsec-1-para-a"]],
+      [null, ["section-6-subsec-1-para-l"]],
+      ["section-7", ["section-7-subsec-1"]],
+    ]);
+    assert.equal(joined(laid), text);
+    assert.deepEqual(laid.contents.map((entry) => entry.id), ["section-6", "section-7"]);
+  });
+
+  it("names each part once, and never takes the id of a part with a piece of its own", () => {
+    const { text, nodes } = fixture(
+      ["1. First.", "1. First again.", "2. Second."],
+      [
+        ["section", "sec_1", 0, 0, { label: "1." }],
+        ["section", "sec_1", 1, 1, { label: "1." }],
+        ["paragraph", "sec_2", 1, 1, { skip: 3 }],
+        ["section", "sec_2", 2, 2, { label: "2." }],
+      ],
+    );
+    const ids = blocksOf(layoutText(text, nodes)).flatMap((piece) => [piece.id, ...piece.inner]);
+    assert.deepEqual(ids, ["section-1", "section-1-2", "section-2"]);
+  });
+
+  it("says when the text has no such part, and names the nearest one around it", () => {
+    const { text, nodes } = act();
+    const laid = layoutText(text, nodes);
+    assert.equal(missingPart("section-6-subsec-1-para-l", laid), null);
+    assert.deepEqual(missingPart("section-6-subsec-1-para-z", laid), {
+      asked: "section-6-subsec-1-para-z",
+      nearest: "section-6-subsec-1",
+    });
+    assert.deepEqual(missingPart("section-60", laid), { asked: "section-60", nearest: null });
+    assert.deepEqual(missingPart("section-6", null), { asked: "section-6", nearest: null });
+    // The page's own places, and no address at all, are not parts of the text.
+    for (const other of ["", "law-changes", "source-text"]) assert.equal(missingPart(other, laid), null);
   });
 });

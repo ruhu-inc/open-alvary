@@ -237,14 +237,32 @@ def test_every_kind_of_node_has_its_place_and_an_unknown_kind_is_sent_whole():
         "opinion_1__para_1",
         "empty",
     }.isdisjoint(by_locator)
-    # Indentation nodes: their kind, their span and how far in, counted through the definition that is
+    # Indentation nodes: their kind, their address, their span and how far in, counted through the definition that is
     # not sent, never more than three, and not counting a judgment's own paragraph.
     assert [n for n in sent if "depth" in n] == [
-        {"kind": "subsection", "start_byte": 110, "end_byte": 300, "depth": 1},
-        {"kind": "paragraph", "start_byte": 130, "end_byte": 240, "depth": 2},
-        {"kind": "subparagraph", "start_byte": 140, "end_byte": 200, "depth": 3},
-        {"kind": "subparagraph", "start_byte": 150, "end_byte": 160, "depth": 3},
-        {"kind": "subparagraph", "start_byte": 860, "end_byte": 880, "depth": 1},
+        {"kind": "subsection", "locator": "sec_2__subsec_1", "start_byte": 110, "end_byte": 300, "depth": 1},
+        {
+            "kind": "paragraph",
+            "locator": "sec_2__def_x__para_a",
+            "start_byte": 130,
+            "end_byte": 240,
+            "depth": 2,
+        },
+        {
+            "kind": "subparagraph",
+            "locator": "sec_2__def_x__para_a__i",
+            "start_byte": 140,
+            "end_byte": 200,
+            "depth": 3,
+        },
+        {"kind": "subparagraph", "locator": "deep", "start_byte": 150, "end_byte": 160, "depth": 3},
+        {
+            "kind": "subparagraph",
+            "locator": "opinion_1__para_1__a",
+            "start_byte": 860,
+            "end_byte": 880,
+            "depth": 1,
+        },
     ]
     # Document order: where it starts, the longer span first, a node before those inside it.
     assert [n["kind"] for n in sent][:8] == [

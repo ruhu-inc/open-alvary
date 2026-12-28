@@ -30,6 +30,7 @@ import {
   foldsAway,
   languageStatement,
   layoutText,
+  missingPart,
   nodesFor,
   type Edition,
   type Laid,
@@ -774,6 +775,7 @@ function ChangeMark({ id }: { id: string | null }) {
 function Block({ piece }: { piece: Exclude<Piece, { type: "gap" }> }) {
   // What a link lands on takes focus, so a keyboard or screen reader carries on reading from it.
   const target = piece.id ? { id: piece.id, tabIndex: -1 } : {};
+  const inner = piece.inner.map((id) => <span key={id} id={id} tabIndex={-1} />);
   if (piece.type === "heading") {
     const Tag = ("h" + piece.level) as "h3" | "h4" | "h5" | "h6";
     // A section's heading is its margin note, set as the workbench sets a titled section's.
@@ -783,6 +785,7 @@ function Block({ piece }: { piece: Exclude<Piece, { type: "gap" }> }) {
         : "doc-heading doc-rank-" + piece.rank;
     return (
       <Tag {...target} className={look}>
+        {inner}
         {piece.text}
         <ChangeMark id={piece.id} />
       </Tag>
@@ -797,6 +800,7 @@ function Block({ piece }: { piece: Exclude<Piece, { type: "gap" }> }) {
         aria-label="Table"
         tabIndex={0}
       >
+        {inner}
         <table>
           <tbody>
             {piece.rows.map((row, r) => (
@@ -827,6 +831,7 @@ function Block({ piece }: { piece: Exclude<Piece, { type: "gap" }> }) {
         `doc-p doc-lvl${piece.depth}` + (piece.lead ? " doc-hang" : "")
       }
     >
+      {inner}
       {piece.lead ? (
         <span className="doc-num">{piece.text.slice(0, piece.lead)}</span>
       ) : null}
@@ -944,6 +949,48 @@ function goToHeading(id: string, address: string) {
   window.dispatchEvent(new Event("oa-provision-navigation"));
   target.scrollIntoView({ block: "start" });
   target.focus({ preventScroll: true });
+}
+
+// The address's part of the text, said when the text has no such part: the nearest one around it is
+// opened in its place, and with none the text opens at its top.
+export function MissingPart({ reading }: { reading: Reading }) {
+  const [asked, setAsked] = useState(addressed);
+  useEffect(() => {
+    const moved = () => setAsked(addressed());
+    const events = ["hashchange", "popstate", "oa-provision-navigation"];
+    for (const name of events) window.addEventListener(name, moved);
+    return () => events.forEach((name) => window.removeEventListener(name, moved));
+  }, []);
+  const missing = useMemo(
+    () => (reading.pending ? null : missingPart(asked, reading.laid)),
+    [asked, reading.laid, reading.pending],
+  );
+  const nearest = missing?.nearest;
+  useEffect(() => {
+    if (nearest) document.getElementById(nearest)?.scrollIntoView({ block: "start" });
+  }, [nearest, asked]);
+  if (!missing) return null;
+  return (
+    <p className="pub-missed" role="status">
+      This text has no part called “{missing.asked}”.{" "}
+      {nearest ? (
+        <>
+          The part around it is open:{" "}
+          <a href={"#" + nearest}>{nearest}</a>.
+        </>
+      ) : (
+        "It opens at its top."
+      )}
+    </p>
+  );
+}
+
+function addressed(): string {
+  try {
+    return decodeURIComponent(location.hash.slice(1));
+  } catch {
+    return location.hash.slice(1);
+  }
 }
 
 // The text's parts and provisions, each a link to its place in the text. Beside the text on a wide

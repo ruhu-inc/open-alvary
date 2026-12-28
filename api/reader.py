@@ -2,7 +2,8 @@
 uses to lay it out. The keyed API keeps the full node record; this is not it and never replaces it.
 
 A node is sent in one of two shapes. A full node is something the page can head, list or link to; an
-indentation node (a subsection, paragraph or subparagraph) only says how far its words are set in. Nodes
+indentation node (a subsection, paragraph or subparagraph) says how far its words are set in and what its
+address is, so a link to one opens there. Nodes
 come in document order and carry no parent: the page reads nesting from their spans, which is sound only
 where spans and parents agree, so that is confirmed here for every text, and a text where they do not is
 sent with no nodes and shown plain.
@@ -175,6 +176,7 @@ def reader_nodes(nodes: Sequence) -> list[dict] | None:
             out.append(
                 {
                     "kind": node.kind,
+                    "locator": node.locator,
                     "start_byte": node.start_byte,
                     "end_byte": node.end_byte,
                     "depth": min(3, depth),

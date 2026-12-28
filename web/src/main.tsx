@@ -59,6 +59,7 @@ import {
 } from "./site";
 import { RootBoundary } from "./safe";
 import {
+  MissingPart,
   ChangeMarks,
   PublishedText,
   TextContents,
@@ -992,6 +993,7 @@ function Reader({ id }: { id: string }) {
                     {reading.line}
                   </p>
                 ) : null}
+                <MissingPart reading={reading} />
                 <ChangesBanner
                   source={s}
                   changes={changes.data}

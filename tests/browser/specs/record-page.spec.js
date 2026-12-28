@@ -382,6 +382,31 @@ test.describe("a published law in three languages", () => {
     await expect(page.locator("#article-3")).toBeInViewport();
   });
 
+  test("a link to a paragraph opens at it, and one to a part the text lacks says so and opens the part around it", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 420 });
+    // The invented law numbers no paragraphs: article 3's words are sent as one, as a Nigerian Act's are.
+    await page.route(/\/site\/v1\/sources\/[^/]+\/text/, async (route) => {
+      const response = await route.fetch(), body = await response.json();
+      const at = body.nodes.findIndex((n) => n.locator === "art_3"), article = body.nodes[at];
+      const words = Buffer.from(body.canonical_text).subarray(article.start_byte, article.end_byte).toString();
+      const start = article.start_byte + Buffer.byteLength(words.slice(0, words.indexOf("\n\n") + 2));
+      body.nodes.splice(at + 1, 0, { kind: "paragraph", locator: "art_3__para_a", start_byte: start, end_byte: article.end_byte, depth: 1 });
+      await route.fulfill({ response, json: body });
+    });
+    const missing = page.getByText("This text has no part called");
+    await page.goto(LAW + "?lang=fr#article-3-para-a");
+    await expect(text(page).locator("p", { has: page.locator("#article-3-para-a") })).toBeInViewport();
+    await expect(missing).toHaveCount(0);
+    await page.goto(LAW + "?lang=fr#article-3-para-z");
+    await page.reload();
+    await expect(missing).toHaveText("This text has no part called “article-3-para-z”. The part around it is open: article-3.");
+    await expect(page.locator("#article-3")).toBeInViewport();
+    await page.evaluate(() => { location.hash = "#article-99"; });
+    await expect(missing).toHaveText("This text has no part called “article-99”. It opens at its top.");
+    await contents(page).getByRole("link", { name: /Article 2:/ }).press("Enter");
+    await expect(missing).toHaveCount(0);
+  });
+
   test("language switches keep the shared Contents heading in view, including a cached text", async ({ page }) => {
     await page.goto(LAW + "?lang=en");
     await contents(page).getByRole("link", { name: /Article 3:/ }).press("Enter");

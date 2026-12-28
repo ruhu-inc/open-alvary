@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { FileText } from "lucide-react";
 import {
+  MissingPart,
   previewReading,
   PublishedText,
   TextContents,
@@ -32,7 +33,6 @@ export function CandidateReading({ documentId }: { documentId: string }) {
   const [unsaved, setUnsaved] = useState(false);
   const [state, setState] = useState<TextState>("loading");
   const [problem, setProblem] = useState<string | null>(null);
-  const [missing, setMissing] = useState(false);
 
   const saved = useCallback(async () => {
     setProblem(null);
@@ -82,9 +82,7 @@ export function CandidateReading({ documentId }: { documentId: string }) {
   // The part the address names, as a copied link does.
   useEffect(() => {
     const id = decodeURIComponent(location.hash.slice(1));
-    const target = id ? document.getElementById(id) : null;
-    setMissing(Boolean(reading && id && !target));
-    target?.scrollIntoView({ block: "start" });
+    if (id) document.getElementById(id)?.scrollIntoView({ block: "start" });
   }, [reading]);
   useEffect(() => {
     if (shown) document.title = `Reader preview: ${shown.title} · Open Alvary`;
@@ -122,14 +120,7 @@ export function CandidateReading({ documentId }: { documentId: string }) {
             </p>
           </div>
         ) : null}
-        {missing ? (
-          <div className="notice" role="status">
-            <p>
-              This text has no part called “{decodeURIComponent(location.hash.slice(1))}”. A
-              published link to it would open the top of the text.
-            </p>
-          </div>
-        ) : null}
+        {reading ? <MissingPart reading={reading} /> : null}
         {shown?.unopened.length ? (
           <details className="notice">
             <summary>

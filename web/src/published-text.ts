@@ -4,7 +4,8 @@
 // The website's data path serves one text's words (`canonical_text`) and its nodes as `reader-1`
 // (docs: PRD-04): UTF-8 byte spans over those words (`start_byte`, `end_byte`) with a kind. A full
 // node also has an `id`, a `locator`, the printed number (`label`) and the heading; an indentation
-// node (a subsection, paragraph or subparagraph) has only how far its words are set in (`depth`).
+// node (a subsection, paragraph or subparagraph) has its `locator` and how far its words are set in
+// (`depth`).
 // Nodes come in document order and carry no parent: a node is inside another when its span is,
 // which the server confirms agrees with the corpus before it sends them.
 //
@@ -43,6 +44,8 @@ export type TextVersion = {
   document_id?: string | null;
 };
 
+// `inner`: the ids of the other parts that open in the piece ("23. (1) …" holds section 23, whose id it
+// has, and subsection 1): a link to one opens the piece it is in.
 export type Piece =
   // The line feeds between two blocks, and the one that ends the text.
   | { type: "gap"; text: string }
@@ -50,6 +53,7 @@ export type Piece =
       type: "heading";
       text: string;
       id: string | null;
+      inner: string[];
       kind: string; // the kind of the node it heads
       level: number; // the HTML heading level, 3 to 6
       rank: 1 | 2 | 3 | 4; // 1 the document's title, 2 a part or chapter, 3 a division, 4 an article or section
@@ -59,6 +63,7 @@ export type Piece =
       type: "paragraph";
       text: string;
       id: string | null;
+      inner: string[];
       depth: number; // 0 a section's or article's own words … 3 a sub-paragraph
       lead: number; // how many characters at the start are the provision's printed number
       printed: boolean;
@@ -67,6 +72,7 @@ export type Piece =
       type: "table";
       text: string;
       id: string | null;
+      inner: string[];
       rows: string[][];
       states: Record<string, string>;
       printed: boolean;
@@ -364,6 +370,7 @@ export function layoutText(text: string, nodes: TextNode[]): Laid {
   };
 
   const pieces: Piece[] = [];
+  const others = new Map<string[], TextNode[]>(); // each piece's `inner`, and the parts it is to name
   const contents: Entry[] = [];
   const open: TextNode[] = []; // the nodes around the block being laid, outermost first
   let next = 0;
@@ -392,6 +399,13 @@ export function layoutText(text: string, nodes: TextNode[]): Laid {
       .filter(({ node }) => listed(node))
       .map(({ node }) => node);
     const id = linked.length ? anchor(anchorFor(linked[0])) : null;
+    const inner: string[] = [];
+    others.set(
+      inner,
+      starts
+        .map(({ node }) => node)
+        .filter((node) => node !== linked[0] && (listed(node) || (node.depth && node.locator && !printed(node)))),
+    );
 
     // The heading: the first node opening at this block's first byte whose heading it is.
     let headed: { node: TextNode; how: "both" | "label" | "heading" } | null =
@@ -446,6 +460,7 @@ export function layoutText(text: string, nodes: TextNode[]): Laid {
         type: "heading",
         text: block.text,
         id,
+        inner,
         kind: node.kind,
         level: level(node),
         rank: rank(node),
@@ -465,6 +480,7 @@ export function layoutText(text: string, nodes: TextNode[]): Laid {
         type: "heading",
         text: block.text,
         id: null,
+        inner,
         kind: waited.node.kind,
         level: level(waited.node),
         rank: rank(waited.node),
@@ -483,6 +499,7 @@ export function layoutText(text: string, nodes: TextNode[]): Laid {
         type: "table",
         text: block.text,
         id,
+        inner,
         rows: tableRows(block.text),
         states: (captioned && owner?.cell_states) || {},
         printed: inPrinted,
@@ -506,6 +523,7 @@ export function layoutText(text: string, nodes: TextNode[]): Laid {
       type: "paragraph",
       text: block.text,
       id,
+      inner,
       // Set in as far as the innermost indentation node that holds the block says.
       depth: Math.min(
         3,
@@ -515,8 +533,39 @@ export function layoutText(text: string, nodes: TextNode[]): Laid {
       printed: inPrinted,
     });
   }
+  // Named last, so that none takes the id of a part that has a piece of its own.
+  for (const [inner, held] of others)
+    for (const node of held) {
+      const id = anchorFor(node);
+      if (used.has(id)) continue;
+      used.add(id);
+      inner.push(id);
+    }
   for (const entry of contents) entry.label = shortened(entry.label);
   return { pieces, contents };
+}
+
+const PART_ADDRESS =
+  /^(article|section|subsection|title|part|chapter|division|subdivision|schedule|annex|para|subpara)-/;
+
+// Where an address that names a part of the text opens: null where it names none, or one that is here;
+// else the part it asked for and the nearest one around it that the text has ("section-6-para-z" opens
+// section 6).
+export function missingPart(
+  asked: string,
+  laid: Laid | null,
+): { asked: string; nearest: string | null } | null {
+  if (!PART_ADDRESS.test(asked)) return null;
+  const ids = new Set(
+    laid?.pieces.flatMap((piece) =>
+      piece.type === "gap" ? [] : [piece.id ?? "", ...piece.inner],
+    ),
+  );
+  if (ids.has(asked)) return null;
+  let nearest = asked;
+  while (nearest && !ids.has(nearest))
+    nearest = nearest.slice(0, Math.max(0, nearest.lastIndexOf("-")));
+  return { asked, nearest: nearest || null };
 }
 
 // A long Contents entry, cut at a word.
