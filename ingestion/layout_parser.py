@@ -558,6 +558,8 @@ def ocr(
 
 TOKEN = re.compile(r"\S+")
 MARGIN_NOTE_WORDS = 8
+# The items a list printed on its parent's line opens with: "3. (1) …", "(2) (a) …", "(c) (i) …".
+FIRST_ITEMS = {"(1)", "(a)", "(A)", "(i)", "(I)"}
 
 
 def restore_markers(nodes: list[dict], page: int, reference: str, source: str = "first reading") -> int:
@@ -571,8 +573,12 @@ def restore_markers(nodes: list[dict], page: int, reference: str, source: str = 
     for node in nodes:
         if node["page"] != page or node["kind"] == "furniture":
             continue
-        size = len(TOKEN.findall(_node_text(node)))
-        if node["kind"] == "list_item" and not node.get("marker"):
+        words = TOKEN.findall(_node_text(node))
+        size = len(words)
+        # An item that opens with its own number has not lost it: a reading that differs there read the
+        # same number another way ("(1)" for "(l)"). Only the first item of a list can follow another number.
+        numbered = bool(words) and MARKER.match(words[0]) and words[0] not in FIRST_ITEMS
+        if node["kind"] == "list_item" and not node.get("marker") and not numbered:
             # A short heading printed just before the item is usually its margin note; the
             # reference's section number may stand in its place.
             lead = (

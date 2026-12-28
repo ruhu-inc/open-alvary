@@ -135,6 +135,14 @@ def test_dropped_list_markers_are_restored_from_the_first_reading_only_when_pres
     assert "<span class='restored'" in lp.render_page(nodes, 1)
 
 
+def test_an_item_that_opens_with_its_own_number_is_not_given_a_second_one():
+    """Two readings of one printed "(l)": the other read "(1)". The word is on the page once."""
+    nodes = lp.convert_blocks([ordered_list("(l) quarterly issue reports", "(1) The Board shall meet")])
+    reference = "(1) quarterly issue reports 7. (1) The Board shall meet"
+    lp.restore_markers(nodes, 1, reference)
+    assert [n.get("marker") for n in nodes] == [None, "7."]  # a list's first item may follow a number
+
+
 def test_newer_header_and_footer_types_are_furniture():
     nodes = lp.convert_blocks(
         [text("header", "A 182 2023 No. 8 Copyright Act, 2022"), text("footer", "A 183")]
