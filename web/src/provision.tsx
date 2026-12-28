@@ -23,6 +23,7 @@ type Pin = {
     source_only: boolean;
     warnings: string[];
     mapped_to?: {locator: string} | null;
+    previous?: {version: string; anchor: string; locator: string; date: string} | null;
     translation?: {work: string; version: string; anchor: string; date: string; locator: string} | null;
   };
   jurisdiction: string;
@@ -106,7 +107,7 @@ export function Provision({
   const [selectedDay, setDay] = useState(dated ? (link.get("on") ?? "") : "");
   const day = dated ? selectedDay : "";
   const [message, say] = useState("");
-  const [checked, show] = useState<{ body: string; url: string; context: string; wording: string; heading: string; footer: string; translation?: string } | null>(null);
+  const [checked, show] = useState<{ body: string; url: string; context: string; wording: string; heading: string; footer: string; translation?: string; previous?: string } | null>(null);
   const wording = useRef<HTMLSpanElement>(null);
   const current = useRef<AbortController | null>(null);
   const clear = () => {
@@ -229,7 +230,13 @@ export function Provision({
         ? "/sources/" + encodeURIComponent(tr.work) + "?" + new URLSearchParams({
             version: tr.version, pin: tr.anchor, on: day, lang: pin.language,
           }) + "#" + anchorForLocator(tr.locator) : undefined;
-      show({ url: url.href, body, context: pin.context_hash, wording:pin.text, heading, footer, translation });
+      // A reviewer's mapping, never a guess from the number: the earlier passage opens as its own source.
+      const before = review?.previous;
+      const previous = before && validDay(before.date) && before.version !== version.id
+        ? "/sources/" + encodeURIComponent(source) + "?" + new URLSearchParams({
+            version: before.version, pin: before.anchor, on: day, lang: pin.language,
+          }) + "#" + anchorForLocator(before.locator) : undefined;
+      show({ url: url.href, previous, body, context: pin.context_hash, wording:pin.text, heading, footer, translation });
       if (action !== "show" && !checked) {
         say("Review the checked source below, then choose the action again.");
         return;
@@ -364,6 +371,7 @@ export function Provision({
           {checked.heading}{"\n"}<span ref={wording} className="provision-wording">{checked.wording}</span>{"\n"}{checked.footer}
           {"\n"}
           <a href={checked.url}>{checked.url}</a>
+          {checked.previous && <p><a href={checked.previous}>Read this provision in the earlier edition</a></p>}
           {checked.translation && <p><a href={checked.translation}>Read the separate amendment translation</a></p>}
         </div>
       )}

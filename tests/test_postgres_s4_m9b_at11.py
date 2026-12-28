@@ -2,6 +2,7 @@
 against the real catalogue store, with the reviewed change as a real row (corpus.legal_change) answered
 per version (Q04.2). On SQLite those rows do not exist, so the cells never met them."""
 
+import json
 from datetime import UTC, datetime
 
 import pytest
@@ -123,3 +124,40 @@ def test_an_amending_law_out_of_public_view_is_named_nowhere_in_the_changes_it_m
     assert record.status_code == 200 and "Permit (Amendment)" not in record.text and A not in record.text
     # The reader is still told that the part was changed and when.
     assert JULY in listed.text and record.json()["changes_summary"]["total"] == 1
+
+
+@pytest.mark.parametrize(
+    "day,version,passage", [("06-30", 0, "sec_3"), ("08-01", 0, "sec_3"), ("11-01", 4, "sec_8")]
+)
+def test_the_machine_surfaces_give_the_same_words_with_the_change_told_or_no_dated_claim(
+    store, editions, tmp_path, day, version, passage
+):
+    """AT11.3: the API and the assistant tools read the passage a day's reader is shown, byte for byte.
+    Neither calls it the wording of that day: where the edition lacks the change, the change goes with it."""
+    from api.main import create_app
+    from api.v1 import create_v1_app
+
+    client, reviews = editions
+    recorded(store, reviews)
+    pin = reviews[version].selected
+    shown = served(
+        client(), URL + "/passage", as_of="2025-" + day, version=pin.version, anchor=pin.anchor
+    ).json()
+    api = served(TestClient(create_v1_app(store, tmp_path, lambda: [])), f"/anchors/{pin.anchor}",
+                 as_of="2025-" + day).json()  # fmt: skip
+    call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": "get_anchor", "arguments": {"anchor_id": pin.anchor, "as_of": "2025-" + day}}}  # fmt: skip
+    result = TestClient(create_app(store=store)).post("/mcp", json=call).json()["result"]
+    tool = json.loads(result["content"][0]["text"])
+    for said in (api, tool):
+        for field in ("text", "locator", "version_id", "content_hash", "span_hash", "citation"):
+            assert said[field] == shown[field], field
+        assert said["locator"] == passage and "dated_context" not in said
+        changes = said.get("unapplied_changes") or []
+        if version == 0:  # the original lacks the change, whichever day is asked
+            [change] = changes
+            assert change["effective_from"] == JULY and change["in_this_text"] == "no"
+            assert change["timing"] == ("prospective" if day == "06-30" else "in_effect")
+            assert any(change["statement"] in warning for warning in said["warnings"])
+        else:
+            assert changes == []

@@ -262,9 +262,13 @@ def choose(service, reviews, work, language, day, *, explicit=None, anchor=None)
         "source_only": result != "reviewed",
         "warnings": warnings,
         "previous_anchor": previous if result == "reviewed" else None,
+        # The earlier passage a reviewed mapping joins this one to, to open on its own (AT11.1).
+        "previous": {"version": review.previous.version, "anchor": previous,
+                     "locator": review.previous.locator, "date": review.previous.published.isoformat()}
+        if previous and result == "reviewed" else None,
         "translation": translation,
         "mapped_to": mapped_to,
-    }
+    }  # fmt: skip
 
 
 def read(service, reviews, work, language, day, explicit=None):

@@ -112,6 +112,15 @@ for(const engine of [chromium,firefox,webkit]){
         await page.evaluate(()=>window.dispatchEvent(new Event("afterprint")));
         await page.emulateMedia({media:"screen"});
       }
+      const earlier=preview.getByRole("link",{name:"Read this provision in the earlier edition"});
+      if(day==="2025-11-01"&&lang==="en"){
+        // The old number, only through the reviewed mapping, and opened as a source (AT11.1).
+        const old=new URL(await earlier.getAttribute("href"),origin);
+        await historySettled(page);
+        await page.goto(old.href);
+        await expect(page.locator(".pub-text")).toContainText("A permit lasts one year.");
+        await expect(notice).toContainText("Explicit source only.");
+      }else await expect(earlier).toHaveCount(0);
       if(day==="2025-11-01"&&lang==="fr"){
         const translation=await preview.getByRole("link",{name:"Read the separate amendment translation"}).getAttribute("href");
         await historySettled(page);
