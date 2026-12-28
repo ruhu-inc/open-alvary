@@ -36,7 +36,7 @@ def waits_before_writing(store, run):  # noqa: F811
             waiting = conn.scalars(
                 text(
                     "SELECT pid FROM pg_stat_activity WHERE wait_event = 'advisory'"
-                    " AND pid <> pg_backend_pid()"
+                    " AND datname = current_database() AND pid <> pg_backend_pid()"
                 )
             ).all()
             assert len(waiting) == 1
