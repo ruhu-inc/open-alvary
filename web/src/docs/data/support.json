@@ -1,0 +1,201 @@
+{
+  "rest": {
+    "list_changes": {
+      "state": "supported",
+      "fallback": "get_atom_feed"
+    },
+    "list_recent_changes": {
+      "state": "supported",
+      "fallback": "list_changes"
+    },
+    "get_atom_feed": {
+      "state": "supported",
+      "fallback": "list_changes"
+    },
+    "get_rss_feed": {
+      "state": "supported",
+      "fallback": "list_changes"
+    },
+    "get_change": {
+      "state": "supported",
+      "fallback": "list_changes"
+    },
+    "get_change_coverage": {
+      "state": "supported"
+    },
+    "get_quota_policy": {
+      "state": "supported"
+    },
+    "list_plans": {
+      "state": "supported"
+    },
+    "get_key": {
+      "state": "supported"
+    },
+    "list_jurisdictions": {
+      "state": "supported"
+    },
+    "get_jurisdiction": {
+      "state": "supported",
+      "fallback": "list_jurisdictions"
+    },
+    "list_sources": {
+      "state": "supported",
+      "fallback": "list_releases"
+    },
+    "get_source": {
+      "state": "supported",
+      "fallback": "list_sources"
+    },
+    "get_relationships": {
+      "state": "supported"
+    },
+    "get_propositions": {
+      "state": "preview",
+      "why": "Few judgments have reviewed case law yet, so its fields may still change.",
+      "fallback": "get_source"
+    },
+    "get_proposition": {
+      "state": "preview",
+      "why": "Few judgments have reviewed case law yet, so its fields may still change.",
+      "fallback": "get_propositions"
+    },
+    "get_treatment_findings": {
+      "state": "preview",
+      "why": "Few judgments have reviewed case law yet, so its fields may still change.",
+      "fallback": "get_relationships"
+    },
+    "get_legal_changes": {
+      "state": "supported",
+      "fallback": "get_relationships"
+    },
+    "get_expressions": {
+      "state": "supported"
+    },
+    "get_versions": {
+      "state": "supported",
+      "fallback": "get_version_text"
+    },
+    "get_version_text": {
+      "state": "supported",
+      "fallback": "get_bulk_file"
+    },
+    "get_version_structure": {
+      "state": "supported",
+      "fallback": "get_version_text"
+    },
+    "get_anchor": {
+      "state": "supported",
+      "fallback": "get_version_text"
+    },
+    "search": {
+      "state": "supported",
+      "fallback": "list_sources"
+    },
+    "search_text": {
+      "state": "supported",
+      "fallback": "search"
+    },
+    "retrieve_evidence": {
+      "state": "supported",
+      "fallback": "search_text"
+    },
+    "check_currentness": {
+      "state": "supported",
+      "fallback": "get_legal_changes"
+    },
+    "resolve_citation": {
+      "state": "supported",
+      "fallback": "search"
+    },
+    "get_coverage": {
+      "state": "supported"
+    },
+    "list_court_registers": {
+      "state": "supported"
+    },
+    "get_court_register": {
+      "state": "supported",
+      "fallback": "list_court_registers"
+    },
+    "list_series": {
+      "state": "preview",
+      "why": "The registers of series are still being reviewed, so few are listed.",
+      "fallback": "list_sources"
+    },
+    "get_series": {
+      "state": "preview",
+      "why": "The registers of series are still being reviewed, so few are listed.",
+      "fallback": "list_series"
+    },
+    "get_rights": {
+      "state": "supported"
+    },
+    "get_rights_history": {
+      "state": "supported",
+      "fallback": "get_rights"
+    },
+    "list_releases": {
+      "state": "supported",
+      "fallback": "list_changes"
+    },
+    "get_bulk_file": {
+      "state": "supported",
+      "fallback": "get_version_text"
+    }
+  },
+  "mcp": {
+    "search_catalogue": {
+      "state": "supported"
+    },
+    "get_source": {
+      "state": "supported",
+      "fallback": "search_catalogue"
+    },
+    "get_relationships": {
+      "state": "supported"
+    },
+    "get_legal_changes": {
+      "state": "supported",
+      "fallback": "get_relationships"
+    },
+    "list_expressions": {
+      "state": "supported",
+      "fallback": "get_source"
+    },
+    "get_anchor": {
+      "state": "supported",
+      "fallback": "search_text"
+    },
+    "search_text": {
+      "state": "supported",
+      "fallback": "search_catalogue"
+    },
+    "resolve_citation": {
+      "state": "supported",
+      "fallback": "search_catalogue"
+    },
+    "retrieve_evidence": {
+      "state": "supported",
+      "fallback": "search_text"
+    },
+    "check_claim": {
+      "state": "supported",
+      "fallback": "check_currentness"
+    },
+    "check_currentness": {
+      "state": "supported",
+      "fallback": "get_legal_changes"
+    },
+    "list_changes": {
+      "state": "supported"
+    },
+    "get_change": {
+      "state": "supported",
+      "fallback": "list_changes"
+    },
+    "get_coverage": {
+      "state": "supported"
+    }
+  }
+}

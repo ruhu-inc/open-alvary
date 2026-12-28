@@ -189,6 +189,10 @@
         "tags": [
           "Changes"
         ],
+        "x-support": {
+          "state": "supported",
+          "fallback": "get_atom_feed"
+        },
         "parameters": [
           {
             "name": "jurisdiction",
@@ -518,6 +522,10 @@
         "tags": [
           "Changes"
         ],
+        "x-support": {
+          "state": "supported",
+          "fallback": "list_changes"
+        },
         "parameters": [
           {
             "name": "jurisdiction",
@@ -807,6 +815,10 @@
         "tags": [
           "Changes"
         ],
+        "x-support": {
+          "state": "supported",
+          "fallback": "list_changes"
+        },
         "parameters": [
           {
             "name": "jurisdiction",
@@ -1096,6 +1108,10 @@
         "tags": [
           "Changes"
         ],
+        "x-support": {
+          "state": "supported",
+          "fallback": "list_changes"
+        },
         "parameters": [
           {
             "name": "jurisdiction",
@@ -1354,7 +1370,11 @@
         "description": "One change, at its latest revision.",
         "tags": [
           "Changes"
-        ]
+        ],
+        "x-support": {
+          "state": "supported",
+          "fallback": "list_changes"
+        }
       }
     },
     "/change-coverage": {
@@ -1471,7 +1491,10 @@
         "description": "When recording changes began, how far back they can be replayed, and what is held for each jurisdiction. Changes cover what Open Alvary holds, not every change in a country's law.",
         "tags": [
           "Changes"
-        ]
+        ],
+        "x-support": {
+          "state": "supported"
+        }
       }
     },
     "/quota-policy": {
@@ -1499,6 +1522,9 @@
         "tags": [
           "Plans"
         ],
+        "x-support": {
+          "state": "supported"
+        },
         "security": []
       }
     },
@@ -1527,6 +1553,9 @@
         "tags": [
           "Plans"
         ],
+        "x-support": {
+          "state": "supported"
+        },
         "security": []
       }
     },
@@ -1644,7 +1673,10 @@
         "description": "The key or connected app that sent the request: its ID, kind, name, project and when it expires, and your organisation's access as this request was admitted under it: its plan, the countries it covers and when it ends. Never the secret. A server can read `expires_at` and warn before the key stops working, then rotate it in the console. It counts as one request, like any other.",
         "tags": [
           "Plans"
-        ]
+        ],
+        "x-support": {
+          "state": "supported"
+        }
       }
     },
     "/jurisdictions": {
@@ -1806,7 +1838,10 @@
         "description": "The jurisdictions the catalogue holds: countries and their states or regions, the African Union and the regional bodies, with their legal systems and languages, and for each country `member_of`, the bodies it belongs to on `as_of` (today by default). Only reviewed memberships are listed; `status` is `unknown` when none is reviewed.",
         "tags": [
           "Catalogue"
-        ]
+        ],
+        "x-support": {
+          "state": "supported"
+        }
       }
     },
     "/jurisdictions/{jurisdiction_id}": {
@@ -1995,7 +2030,11 @@
         "description": "One jurisdiction on a date. For a country, `member_of`: the African Union and the regional bodies it belonged to on `as_of`, in `uncertain` those it may or may not have belonged to (the date falls inside an uncertain first or last day), and in `ended` the memberships that had ended by then, each with its first and last day (as precisely as the evidence gives them, with their bounds), its basis, evidence and review, and its suspensions from participation as context. For the African Union or a regional body, `members`: its member states on that date, and those that had left. Only reviewed memberships are listed; `status` is `unknown`, never an empty list, when none is reviewed. A suspension never ends a membership. Membership alone never means a body's treaties apply to a member.",
         "tags": [
           "Catalogue"
-        ]
+        ],
+        "x-support": {
+          "state": "supported",
+          "fallback": "list_jurisdictions"
+        }
       }
     },
     "/sources": {
@@ -2215,7 +2254,11 @@
         "description": "Catalogued records a page at a time, with the same filters as search. Without `jurisdiction`, the list covers your plan's jurisdictions.",
         "tags": [
           "Catalogue"
-        ]
+        ],
+        "x-support": {
+          "state": "supported",
+          "fallback": "list_releases"
+        }
       }
     },
     "/sources/{source_id}": {
@@ -2386,7 +2429,11 @@
         "description": "One record: its title, citation, type, legal status, official link and rights status.",
         "tags": [
           "Catalogue"
-        ]
+        ],
+        "x-support": {
+          "state": "supported",
+          "fallback": "list_sources"
+        }
       }
     },
     "/sources/{source_id}/relationships": {
@@ -2688,7 +2735,10 @@
         "description": "Whether the record is current, and how it relates to other records, a page at a time: the laws it repeals, amends or commences and the law it is made under; the later laws that repealed, amended or commenced it; the treaty or directive it transposes, domesticates, implements or ratifies, and the laws that do so for it; the records it cites and that cite it; the instruments made under it; and, when it has been repealed or replaced, the record in force in its place now. For case law, each judgment paragraph that cites a provision or another judgment, with the part it cites. How one judgment treats another is not a link between two whole cases: it is served as findings on a citation (`/sources/{source_id}/treatment-findings`), and a citation alone never says the cited judgment is good law. Links one step away only (depth 1), between public records that a reviewer has checked against the official text.",
         "tags": [
           "Catalogue"
-        ]
+        ],
+        "x-support": {
+          "state": "supported"
+        }
       }
     },
     "/sources/{source_id}/propositions": {
@@ -2859,7 +2909,12 @@
         "description": "For a judgment, each reviewed proposition: the passage, in the judgment's own words, where one opinion decides one issue, and whether that passage is a holding or said in passing. They come in the order of the judgment's paragraphs. Each was proposed by one reviewer and approved by another with a stated legal qualification. The list is not a summary of the case and is not complete: a passage that is not listed has not been reviewed. An empty list says only that nothing is recorded.",
         "tags": [
           "Catalogue"
-        ]
+        ],
+        "x-support": {
+          "state": "preview",
+          "why": "Few judgments have reviewed case law yet, so its fields may still change.",
+          "fallback": "get_source"
+        }
       }
     },
     "/propositions/{proposition_id}": {
@@ -3108,7 +3163,12 @@
         "description": "Three separate answers about one proposition, as of today. `decided` is what the opinion decided. `court_relation` is how the court that decided it bears on the court you name, from the court register alone. `applies_here` is whether this proposition carries that authority in that court: it is told only from its own reviewed assessment, and is `unassessed` otherwise. None is worked out from another: a binding court does not make a passage binding, and a passage said in passing binds nowhere. Without `forum`, `court_relation` says only what the register says in general. How later judgments treat the judgment is a separate question: see `/sources/{source_id}/treatment-findings`.",
         "tags": [
           "Catalogue"
-        ]
+        ],
+        "x-support": {
+          "state": "preview",
+          "why": "Few judgments have reviewed case law yet, so its fields may still change.",
+          "fallback": "get_propositions"
+        }
       }
     },
     "/sources/{source_id}/treatment-findings": {
@@ -3352,7 +3412,12 @@
         "description": "For a judgment, each reviewed citation between it and another public judgment that has findings recorded, a page at a time. A finding is narrow on purpose: which opinion (majority, concurrence, dissent), in which paragraph, treats which passage of the cited judgment, on which issue, and how (follows, applies, distinguishes, doubts or overrules). What a later court did to the order is listed apart as procedure, and is not a view of the law. A finding reviewers disagree on, or whose basis changed, is listed as unresolved without a conclusion. Each finding was proposed by one reviewer and approved by another with a stated legal qualification. Nothing here says a judgment is good law or bad law as a whole, and a citation that is not listed has no finding recorded, which is not a finding that none applies.",
         "tags": [
           "Catalogue"
-        ]
+        ],
+        "x-support": {
+          "state": "preview",
+          "why": "Few judgments have reviewed case law yet, so its fields may still change.",
+          "fallback": "get_relationships"
+        }
       }
     },
     "/sources/{source_id}/legal-changes": {
@@ -3593,7 +3658,11 @@
         "description": "Changes affecting the record, newest first, a page at a time: the parts they substituted, repealed, amended in their words or renumbered, and the parts they inserted, each with the amending law and provision, the dates, and whether each published text of the record includes it. A repealed part may no longer be in force, and the published words of any other changed part may not be current. A later law may affect the part read, a part inside it, its numbering or a part next to it. Read each change's recorded effect, the parts it names, its date and whether the text read includes it. For one part, ask Check cited parts. `currentness` gives a `state` and a `basis`: a `basis` of `record` is the status of the whole record, and does not establish the status of one part. Only changes a reviewer has checked against the official text: none listed does not prove the law was never amended.",
         "tags": [
           "Catalogue"
-        ]
+        ],
+        "x-support": {
+          "state": "supported",
+          "fallback": "get_relationships"
+        }
       }
     },
     "/sources/{source_id}/expressions": {
@@ -3764,7 +3833,10 @@
         "description": "The record's language editions with a public text: for each, its texts, the one to read when no date is given (`preferred_version_id`) with the reason, and what the edition is worth as law as the record states it (`authority`, with `authority_evidence`; `unknown` when nothing is recorded); and the instrument's own rule for which version prevails where its language versions differ (`language_rule`). A preferred text is a reading default, never a claim that the edition is authoritative. An edition's ID is `{source_id}:{language}`; pass it as `expression_id` to Get a record's texts.",
         "tags": [
           "Catalogue"
-        ]
+        ],
+        "x-support": {
+          "state": "supported"
+        }
       }
     },
     "/sources/{source_id}/versions": {
@@ -4054,7 +4126,11 @@
         "description": "The record's text versions cleared for reuse, each with its full text; the parts, chapters and sections located in that text; and its rights record. A record whose text isn't cleared answers no versions and a notice saying why. With `as_of` or `language`, only the text they select, or the alternatives and why (`selection`): a text with no effective date is never taken to be in force on a date.",
         "tags": [
           "Catalogue"
-        ]
+        ],
+        "x-support": {
+          "state": "supported",
+          "fallback": "get_version_text"
+        }
       }
     },
     "/versions/{version_id}/text": {
@@ -4269,7 +4345,11 @@
         "description": "One text version's full text, exactly: `text/plain; charset=utf-8`, the bytes whose SHA-256 is the version's `content_hash` and which structure offsets refer to. The `ETag` is that hash: send it back as `If-None-Match` and an unchanged text answers `304` with no body, after the same check that it is still public. A version that is not public answers like one that does not exist.",
         "tags": [
           "Catalogue"
-        ]
+        ],
+        "x-support": {
+          "state": "supported",
+          "fallback": "get_bulk_file"
+        }
       }
     },
     "/versions/{version_id}/structure": {
@@ -4515,7 +4595,11 @@
         "description": "The parts, sections, articles and other parts of one text version, in document order, a page at a time, each with its span in the text and its locator. Each part's `id` is also an anchor: get it at `/anchors/{anchor_id}`. Answers carry an `ETag` for `If-None-Match`.",
         "tags": [
           "Catalogue"
-        ]
+        ],
+        "x-support": {
+          "state": "supported",
+          "fallback": "get_version_text"
+        }
       }
     },
     "/anchors/{anchor_id}": {
@@ -4745,7 +4829,11 @@
         "description": "One part of a text, such as a section: its words, its span in the text and the unit of the offsets, its locator and printed number, the hash of its own bytes for checking a quotation, a citation, the official file and the attribution the rights record asks for. The words are never shortened. A part of a text that is not public answers like one that does not exist.",
         "tags": [
           "Catalogue"
-        ]
+        ],
+        "x-support": {
+          "state": "supported",
+          "fallback": "get_version_text"
+        }
       }
     },
     "/search": {
@@ -4977,7 +5065,11 @@
         "description": "Records with every one of the words in their title, citation or summary, or in one part of their cleared full text, a page at a time in record ID order. Whole words only, in any order: `invest` doesn't find the Investments and Securities Act. Without `jurisdiction`, a search covers your plan's jurisdictions.",
         "tags": [
           "Catalogue"
-        ]
+        ],
+        "x-support": {
+          "state": "supported",
+          "fallback": "list_sources"
+        }
       }
     },
     "/search/text": {
@@ -5374,7 +5466,11 @@
         "description": "Passages of published texts that match the words, best first: each hit is a section, article or schedule paragraph, with a snippet of the exact text, its byte span and the anchor to get it whole. Only published texts are searched; `coverage` says how many records in the scope have one, and `status` tells no result (`no_result`) apart from a scope with no published text (`unsupported_scope`) and a search that could not run (`degraded`). A query that reads as a citation of a part, such as `NDPA s. 23(1)(a)`, puts that part first. Without `jurisdiction`, a search covers your plan's jurisdictions.",
         "tags": [
           "Catalogue"
-        ]
+        ],
+        "x-support": {
+          "state": "supported",
+          "fallback": "search"
+        }
       }
     },
     "/retrieve": {
@@ -5782,7 +5878,11 @@
         "description": "Ranked legal evidence for a question, for an application that writes answers: each unit is a provision (or the text a part holds between its provisions, or a whole law's title and preamble), with its exact words or an excerpt within `max_evidence_bytes`, its byte span and hashes to check it, what quoting it asks for, the status assessment and its basis, the definitions it relies on, and why it ranks where it does. A query that cites a part, names a law or asks what a term means is routed to that first (`query.routes`). The same request over the same revisions gives the same answer. Nothing is generated: only published texts' words. Without `jurisdiction`, it covers your plan's jurisdictions. With `scope=applicable`, it also covers the regional and treaty law that binds in the one jurisdiction asked about, and says how each unit relates to it. `currentness` gives a `state` and a `basis`: a `basis` of `record` is the status of the whole record, and does not establish the status of one part.",
         "tags": [
           "Retrieval"
-        ]
+        ],
+        "x-support": {
+          "state": "supported",
+          "fallback": "search_text"
+        }
       }
     },
     "/currentness": {
@@ -5951,7 +6051,11 @@
         "description": "Before showing an answer that cites the corpus: for each cited part (up to 100), whether it is still published with the same words (`span_mismatch` when its words don't hash to the `span_hash` sent), whether a newer text of the same edition exists (with a successor anchor only for a verified match with identical wording), and whether the record or provision was assessed as in force on a date, with the basis. Given a `jurisdiction`, also whether the record binds there on that date (`applicability`): a regional instrument through the country's reviewed membership and the instrument's legal effect, a treaty through the country's own ratification or accession. A part that is not public now and one that never was get the same answer, `unavailable`; only a part whose text was public and was withdrawn for a reason that may be told (its rights record changed or lapsed, or its approval was withdrawn) is `withdrawn` instead, to a keyed caller. `currentness` gives a `state` and a `basis`: a `basis` of `record` is the status of the whole record, and does not establish the status of one part.",
         "tags": [
           "Retrieval"
-        ]
+        ],
+        "x-support": {
+          "state": "supported",
+          "fallback": "get_legal_changes"
+        }
       }
     },
     "/citations/{citation}": {
@@ -6140,7 +6244,11 @@
         "description": "The records a citation refers to. Case and spacing don't matter; encode the citation for a URL (spaces as `%20`, `/` stays as it is). A citation of a part, such as `NDPA s. 23(1)(a)`, `art. 12` or `First Schedule, para. 3` after the record's citation, also answers `provision`: the part in the record's public text, with its anchor and exact span, or the alternatives and why. Nothing is chosen between alternatives.",
         "tags": [
           "Catalogue"
-        ]
+        ],
+        "x-support": {
+          "state": "supported",
+          "fallback": "search"
+        }
       }
     },
     "/coverage": {
@@ -6257,7 +6365,10 @@
         "description": "How many records the catalogue holds, how many have cleared full text, and how many in each jurisdiction.",
         "tags": [
           "Catalogue"
-        ]
+        ],
+        "x-support": {
+          "state": "supported"
+        }
       }
     },
     "/courts": {
@@ -6374,7 +6485,10 @@
         "description": "The jurisdictions with a court register, each with how many courts, relations and entries it records and how many entries have been reviewed. A jurisdiction not listed has no register: every court relation there is `unknown`.",
         "tags": [
           "Courts"
-        ]
+        ],
+        "x-support": {
+          "state": "supported"
+        }
       }
     },
     "/courts/{jurisdiction}": {
@@ -6524,7 +6638,11 @@
         "description": "A jurisdiction's courts and tribunals with their levels, appeal routes and the dates their roles apply; how each court's decisions bear on the others (`binding`, `prevails_on_matter`, `binding_in_referred_case`, `persuasive` or `not_applicable`), each in the words of its source; and whether precedent binds there at all. A regional or continental body's register also gives the states its courts reach, the routes from their courts to its own and declarations admitting cases from individuals; its bearing on a member state's courts is limited to the subject matter its sources give. Every entry has its sources and its own review: `structural` for courts, matters, members, routes and declarations, `doctrinal` (by a legally qualified reviewer) for relations and the precedent rule. Until a relation has its own doctrinal review its `relation` is `unknown`, and `recorded` shows what awaits review. A jurisdiction with no register answers an empty one.",
         "tags": [
           "Courts"
-        ]
+        ],
+        "x-support": {
+          "state": "supported",
+          "fallback": "list_court_registers"
+        }
       }
     },
     "/series": {
@@ -6676,7 +6794,12 @@
         "description": "The gazettes and official journals of a jurisdiction that Open Alvary has checked and holds at least one public record of, in ID order: each with the name it goes by now, its earlier names, its publisher and the series it became or was split into. A record's own answer says which series it was published in (`publications`). A series not listed is not known to Open Alvary, not yet checked, or has no public record here: the list says nothing about whether a gazette exists. There is no count of records and no list of issues: not every issue is held, and not every record is linked to its series yet. Law reports are not listed in this version.",
         "tags": [
           "Catalogue"
-        ]
+        ],
+        "x-support": {
+          "state": "preview",
+          "why": "The registers of series are still being reviewed, so few are listed.",
+          "fallback": "list_sources"
+        }
       }
     },
     "/series/{series_id}": {
@@ -6827,7 +6950,12 @@
         "description": "One series by its ID, as [List a jurisdiction's series](/docs/api/list-series) gives it. An ID that Open Alvary recorded twice for one series answers 404: use the ID a record's `publications` gives, which is always the series itself.",
         "tags": [
           "Catalogue"
-        ]
+        ],
+        "x-support": {
+          "state": "preview",
+          "why": "The registers of series are still being reviewed, so few are listed.",
+          "fallback": "list_series"
+        }
       }
     },
     "/rights/{source_id}": {
@@ -6998,7 +7126,10 @@
         "description": "The rights record behind a record (licence, permissions, evidence, review) and the decision taken from it: whether the catalogue record and the text may be shown, and why.",
         "tags": [
           "Catalogue"
-        ]
+        ],
+        "x-support": {
+          "state": "supported"
+        }
       }
     },
     "/rights/{source_id}/history": {
@@ -7169,7 +7300,11 @@
         "description": "Every revision of the record's rights record, newest first, as recorded when the catalogue changed; revisions are never edited. Each new revision of a public record's rights record is announced as a `rights_changed` change, and text and withdrawal events name the revision in force (`rights_revision`), so a copy of a text can say which rights record it was published under.",
         "tags": [
           "Catalogue"
-        ]
+        ],
+        "x-support": {
+          "state": "supported",
+          "fallback": "get_rights"
+        }
       }
     },
     "/releases": {
@@ -7289,7 +7424,11 @@
         "description": "The versioned data releases still available: their scope, files and checksums. Download a file from `download_base` + `/` + its name. Catalogue releases download from `/downloads/…` with no key. Releases with full text are listed only when your organisation's access includes bulk releases, for the jurisdictions of its plan, and download from `/api/v1/bulk/…` with your key.",
         "tags": [
           "Releases"
-        ]
+        ],
+        "x-support": {
+          "state": "supported",
+          "fallback": "list_changes"
+        }
       }
     },
     "/bulk/{release_id}/{jurisdiction}/{mode}/{filename}": {
@@ -7494,7 +7633,11 @@
         "description": "One file of a release, exactly as its manifest's SHA-256 says, for organisations whose access includes bulk releases (granted by agreement, not a listed plan). Releases with full text download only here, and only for the jurisdictions of your plan. Each file is checked against the current catalogue just before it is sent: a release with a withdrawn or changed record is no longer served, so download a newer one. Downloads count as bulk use and draw on your organisation's data a day.",
         "tags": [
           "Releases"
-        ]
+        ],
+        "x-support": {
+          "state": "supported",
+          "fallback": "get_version_text"
+        }
       }
     }
   },

@@ -18,11 +18,23 @@ from pathlib import Path
 from sqlalchemy import create_engine
 
 from accounts.store import listed_plans
-from api.mcp import TOOLS
+from api import support
+from api.emission import MAX_SINGLE_RESPONSE_BYTES
+from api.mcp import MAX_ENVELOPE_BYTES, MAX_TOOL_BYTES, SUPPORTED_PROTOCOL_VERSIONS, TOOLS
 from api.store import ROOT, Store
 from api.v1 import create_v1_app
 
 DATA = ROOT / "web" / "src" / "docs" / "data"
+INVENTORY = "../../../../api/inventory.json"
+# REST promises no deadline of its own, so none is stated.
+UNITS = {
+    "rest": {"deadline_seconds": None, "largest_answer_bytes": MAX_SINGLE_RESPONSE_BYTES},
+    "mcp": {
+        "deadline_seconds": 10,
+        "largest_answer_bytes": MAX_TOOL_BYTES,
+        "largest_message_bytes": MAX_ENVELOPE_BYTES,
+    },
+}
 
 
 def documents() -> dict[str, str]:
@@ -37,6 +49,12 @@ def documents() -> dict[str, str]:
         "mcp-tools.json": json.dumps(TOOLS, indent=2, ensure_ascii=False) + "\n",
         # The plans the console lists (published, with a listing action), as /tiers answers them.
         "plans.json": json.dumps(listed_plans(), indent=2, ensure_ascii=False) + "\n",
+        # How far each operation is supported, as a reader is shown it, and the whole for whoever runs it.
+        "support.json": json.dumps(support.shown(), indent=2, ensure_ascii=False) + "\n",
+        INVENTORY: json.dumps(
+            support.inventory(spec, TOOLS, UNITS, SUPPORTED_PROTOCOL_VERSIONS), indent=1, ensure_ascii=False
+        )
+        + "\n",
     }
 
 

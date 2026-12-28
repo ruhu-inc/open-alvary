@@ -5,6 +5,18 @@ description: Which changes come at any time, how breaking changes are announced,
 
 The REST API, the MCP server and the change feed change in two ways: by adding to what they answer, which can happen at any time, and by breaking changes, which never happen within a version. Every change that affects how you use them is in the [changelog](/docs/changelog).
 
+## Support levels
+
+Every route and MCP tool has a level, shown at the top of its page and in the [overview](/docs/api). The OpenAPI document gives it as `x-support`.
+
+| Level | What it means |
+|---|---|
+| Supported | Everything on this page applies: no breaking change within the version, and 180 days' notice before it is retired. |
+| Preview | It works and its answers are reviewed like any other, but its fields may still change. A change is recorded in the changelog when it takes effect, without the 180 days. |
+| Retiring | It still works, and stops on the date its page gives. |
+
+A supported route or tool never goes back to Preview.
+
 ## Additive changes
 
 These can come at any time, and are recorded in the changelog when they take effect:

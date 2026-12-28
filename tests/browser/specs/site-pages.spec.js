@@ -354,3 +354,20 @@ test("a judgment's page links each finding to its words, dates it, and says what
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
   if (process.env.SHOT) await treated.scrollIntoViewIfNeeded().then(() => page.screenshot({ path: process.env.SHOT, fullPage: true }));
 });
+
+test("the API reference shows how far each route and tool is supported", async ({ page }) => {
+  await page.goto("/docs/api/get-propositions");
+  const note = page.locator(".docs-callout", { hasText: "Preview." });
+  await expect(note).toContainText("may change without the 180 days' notice");
+  if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/support-preview.png` });
+  await note.getByRole("link", { name: "Support levels" }).click();
+  await expect(page).toHaveURL(/compatibility#support-levels/);
+  await expect(page.getByRole("heading", { name: "Support levels" })).toBeInViewport();
+
+  await page.goto("/docs/api/search-text");
+  await expect(page.getByText("Support level: Supported.")).toBeVisible();
+  await page.goto("/docs/api");
+  const row = page.getByRole("row", { name: /Get a proposition's authority in a court/ });
+  await expect(row.getByRole("cell", { name: "Preview", exact: true })).toBeVisible();
+  if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/support-overview.png`, fullPage: true });
+});

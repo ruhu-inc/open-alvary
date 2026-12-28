@@ -7,6 +7,8 @@ reference is built from (scripts/docs_reference.py), so the two never differ.
 import json
 from copy import deepcopy
 
+from api.support import shown
+
 PROBLEM = {"$ref": "#/components/schemas/Problem"}
 
 # What a reader is told wherever later changes to a part are described (the REST fields and route here, the
@@ -2503,6 +2505,7 @@ FIELDS["SourceDetail"] = FIELDS["SourceView"] | {
 def describe(generated: dict) -> dict:
     """The generated document, with every route, parameter and field described."""
     spec = deepcopy(generated)
+    support = shown()
     spec["tags"] = TAGS
     # Absolute, so a client generated from a downloaded copy calls the API, not the place it was saved.
     spec["servers"] = [{"url": "https://api.open.alvary.ai/api/v1", "description": "The REST API"}]
@@ -2535,6 +2538,7 @@ def describe(generated: dict) -> dict:
         operation["summary"] = words["summary"]
         operation["description"] = words["description"]
         operation["tags"] = [words["tag"]]
+        operation["x-support"] = support["rest"][words["operationId"]]
         if words.get("public"):
             operation["security"] = []
         described = words.get("parameters", {}) | words.get("path", {})

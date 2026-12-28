@@ -1,0 +1,1473 @@
+{
+ "_": "Written by python -m scripts.docs_reference from the code and api/support.py.",
+ "revision": 1,
+ "units": {
+  "rest": {
+   "deadline_seconds": null,
+   "largest_answer_bytes": 10485760
+  },
+  "mcp": {
+   "deadline_seconds": 10,
+   "largest_answer_bytes": 61440,
+   "largest_message_bytes": 65536
+  }
+ },
+ "clients": {
+  "rest": [
+   "any HTTP client",
+   "clients/python"
+  ],
+  "mcp": [
+   "MCP 2026-07-28",
+   "MCP 2025-06-18"
+  ]
+ },
+ "rest": {
+  "list_changes": {
+   "request": "GET /changes",
+   "audience": "an organisation with a key or a connected app",
+   "permission": "rest",
+   "body": null,
+   "answer": {
+    "application/json": "ChangePage"
+   },
+   "limits": {
+    "limit": {
+     "minimum": 1,
+     "maximum": 100
+    }
+   },
+   "errors": [
+    "400",
+    "401",
+    "403",
+    "409",
+    "410",
+    "429",
+    "503"
+   ],
+   "owner": "Ruhu, Inc.",
+   "backup": "not named",
+   "data_revision": "the change log, by its feed epoch and position",
+   "state": "supported",
+   "fallback": "get_atom_feed"
+  },
+  "list_recent_changes": {
+   "request": "GET /changes/recent",
+   "audience": "an organisation with a key or a connected app",
+   "permission": "rest",
+   "body": null,
+   "answer": {
+    "application/json": "RecentChanges"
+   },
+   "limits": {},
+   "errors": [
+    "400",
+    "401",
+    "403",
+    "409",
+    "410",
+    "429",
+    "503"
+   ],
+   "owner": "Ruhu, Inc.",
+   "backup": "not named",
+   "data_revision": "the change log, by its feed epoch and position",
+   "state": "supported",
+   "fallback": "list_changes"
+  },
+  "get_atom_feed": {
+   "request": "GET /changes/feed.atom",
+   "audience": "an organisation with a key or a connected app",
+   "permission": "rest",
+   "body": null,
+   "answer": {
+    "application/atom+xml": "string"
+   },
+   "limits": {},
+   "errors": [
+    "400",
+    "401",
+    "403",
+    "409",
+    "410",
+    "429",
+    "503"
+   ],
+   "owner": "Ruhu, Inc.",
+   "backup": "not named",
+   "data_revision": "the change log, by its feed epoch and position",
+   "state": "supported",
+   "fallback": "list_changes"
+  },
+  "get_rss_feed": {
+   "request": "GET /changes/feed.rss",
+   "audience": "an organisation with a key or a connected app",
+   "permission": "rest",
+   "body": null,
+   "answer": {
+    "application/rss+xml": "string"
+   },
+   "limits": {},
+   "errors": [
+    "400",
+    "401",
+    "403",
+    "409",
+    "410",
+    "429",
+    "503"
+   ],
+   "owner": "Ruhu, Inc.",
+   "backup": "not named",
+   "data_revision": "the change log, by its feed epoch and position",
+   "state": "supported",
+   "fallback": "list_changes"
+  },
+  "get_change": {
+   "request": "GET /changes/{event_id}",
+   "audience": "an organisation with a key or a connected app",
+   "permission": "rest",
+   "body": null,
+   "answer": {
+    "application/json": "ChangeEvent"
+   },
+   "limits": {},
+   "errors": [
+    "401",
+    "403",
+    "404",
+    "429",
+    "503"
+   ],
+   "owner": "Ruhu, Inc.",
+   "backup": "not named",
+   "data_revision": "the change log, by its feed epoch and position",
+   "state": "supported",
+   "fallback": "list_changes"
+  },
+  "get_change_coverage": {
+   "request": "GET /change-coverage",
+   "audience": "an organisation with a key or a connected app",
+   "permission": "rest",
+   "body": null,
+   "answer": {
+    "application/json": "ChangeCoverage"
+   },
+   "limits": {},
+   "errors": [
+    "401",
+    "403",
+    "429",
+    "503"
+   ],
+   "owner": "Ruhu, Inc.",
+   "backup": "not named",
+   "data_revision": "the change log, by its feed epoch and position",
+   "state": "supported"
+  },
+  "get_quota_policy": {
+   "request": "GET /quota-policy",
+   "audience": "anyone",
+   "permission": "none",
+   "body": null,
+   "answer": {
+    "application/json": "QuotaPolicy"
+   },
+   "limits": {},
+   "errors": [],
+   "owner": "Ruhu, Inc.",
+   "backup": "not named",
+   "data_revision": "the plans in force",
+   "state": "supported"
+  },
+  "list_plans": {
+   "request": "GET /tiers",
+   "audience": "anyone",
+   "permission": "none",
+   "body": null,
+   "answer": {
+    "application/json": "PlanCatalogue"
+   },
+   "limits": {},
+   "errors": [],
+   "owner": "Ruhu, Inc.",
+   "backup": "not named",
+   "data_revision": "the plans in force",
+   "state": "supported"
+  },
+  "get_key": {
+   "request": "GET /key",
+   "audience": "an organisation with a key or a connected app",
+   "permission": "rest",
+   "body": null,
+   "answer": {
+    "application/json": "KeyView"
+   },
+   "limits": {},
+   "errors": [
+    "401",
+    "403",
+    "429",
+    "503"
+   ],
+   "owner": "Ruhu, Inc.",
+   "backup": "not named",
+   "data_revision": "the calling credential",
+   "state": "supported"
+  },
+  "list_jurisdictions": {
+   "request": "GET /jurisdictions",
+   "audience": "an organisation with a key or a connected app",
+   "permission": "rest",
+   "body": null,
+   "answer": {
+    "application/json": "JurisdictionView"
+   },
+   "limits": {},
+   "errors": [
+    "400",
+    "401",
+    "403",
+    "429",
+    "503"
+   ],
+   "owner": "Ruhu, Inc.",
+   "backup": "not named",
+   "data_revision": "the catalogue as last published, and the caller's plan",
+   "state": "supported"
+  },
+  "get_jurisdiction": {
+   "request": "GET /jurisdictions/{jurisdiction_id}",
+   "audience": "an organisation with a key or a connected app",
+   "permission": "rest",
+   "body": null,
+   "answer": {
+    "application/json": "JurisdictionDetail"
+   },
+   "limits": {},
+   "errors": [
+    "400",
+    "401",
+    "403",
+    "404",
+    "429",
+    "503"
+   ],
+   "owner": "Ruhu, Inc.",
+   "backup": "not named",
+   "data_revision": "the catalogue as last published, and the caller's plan",
+   "state": "supported",
+   "fallback": "list_jurisdictions"
+  },
+  "list_sources": {
+   "request": "GET /sources",
+   "audience": "an organisation with a key or a connected app",
+   "permission": "rest",
+   "body": null,
+   "answer": {
+    "application/json": "SourcePage"
+   },
+   "limits": {
+    "access": {
+     "default": "all"
+    },
+    "limit": {
+     "maximum": 100,
+     "minimum": 1,
+     "default": 50
+    },
+    "offset": {
+     "maximum": 100000,
+     "minimum": 0,
+     "default": 0
+    }
+   },
+   "errors": [
+    "400",
+    "401",
+    "403",
+    "413",
+    "429",
+    "503"
+   ],
+   "owner": "Ruhu, Inc.",
+   "backup": "not named",
+   "data_revision": "the catalogue as last published, and the caller's plan",
+   "state": "supported",
+   "fallback": "list_releases"
+  },
+  "get_source": {
+   "request": "GET /sources/{source_id}",
+   "audience": "an organisation with a key or a connected app",
+   "permission": "rest",
+   "body": null,
+   "answer": {
+    "application/json": "SourceDetail"
+   },
+   "limits": {},
+   "errors": [
+    "401",
+    "403",
+    "404",
+    "410",
+    "429",
+    "503"
+   ],
+   "owner": "Ruhu, Inc.",
+   "backup": "not named",
+   "data_revision": "the catalogue as last published, and the caller's plan",
+   "state": "supported",
+   "fallback": "list_sources"
+  },
+  "get_relationships": {
+   "request": "GET /sources/{source_id}/relationships",
+   "audience": "an organisation with a key or a connected app",
+   "permission": "rest",
+   "body": null,
+   "answer": {
+    "application/json": "SourceRelationships"
+   },
+   "limits": {
+    "limit": {
+     "maximum": 100,
+     "minimum": 1,
+     "default": 25
+    }
+   },
+   "errors": [
+    "400",
+    "401",
+    "403",
+    "404",
+    "409",
+    "410",
+    "429",
+    "503"
+   ],
+   "owner": "Ruhu, Inc.",
+   "backup": "not named",
+   "data_revision": "the catalogue as last published, and the caller's plan",
+   "state": "supported"
+  },
+  "get_propositions": {
+   "request": "GET /sources/{source_id}/propositions",
+   "audience": "an organisation with a key or a connected app",
+   "permission": "rest",
+   "body": null,
+   "answer": {
+    "application/json": "SourcePropositions"
+   },
+   "limits": {},
+   "errors": [
+    "401",
+    "403",
+    "404",
+    "410",
+    "429",
+    "503"
+   ],
+   "owner": "Ruhu, Inc.",
+   "backup": "not named",
+   "data_revision": "the catalogue as last published, and the caller's plan",
+   "state": "preview",
+   "why": "Few judgments have reviewed case law yet, so its fields may still change.",
+   "fallback": "get_source"
+  },
+  "get_proposition": {
+   "request": "GET /propositions/{proposition_id}",
+   "audience": "an organisation with a key or a connected app",
+   "permission": "rest",
+   "body": null,
+   "answer": {
+    "application/json": "PropositionAuthority"
+   },
+   "limits": {},
+   "errors": [
+    "400",
+    "401",
+    "403",
+    "404",
+    "410",
+    "429",
+    "503"
+   ],
+   "owner": "Ruhu, Inc.",
+   "backup": "not named",
+   "data_revision": "the catalogue as last published, and the caller's plan",
+   "state": "preview",
+   "why": "Few judgments have reviewed case law yet, so its fields may still change.",
+   "fallback": "get_propositions"
+  },
+  "get_treatment_findings": {
+   "request": "GET /sources/{source_id}/treatment-findings",
+   "audience": "an organisation with a key or a connected app",
+   "permission": "rest",
+   "body": null,
+   "answer": {
+    "application/json": "SourceFindings"
+   },
+   "limits": {
+    "limit": {
+     "maximum": 100,
+     "minimum": 1,
+     "default": 25
+    }
+   },
+   "errors": [
+    "400",
+    "401",
+    "403",
+    "404",
+    "409",
+    "410",
+    "429",
+    "503"
+   ],
+   "owner": "Ruhu, Inc.",
+   "backup": "not named",
+   "data_revision": "the catalogue as last published, and the caller's plan",
+   "state": "preview",
+   "why": "Few judgments have reviewed case law yet, so its fields may still change.",
+   "fallback": "get_relationships"
+  },
+  "get_legal_changes": {
+   "request": "GET /sources/{source_id}/legal-changes",
+   "audience": "an organisation with a key or a connected app",
+   "permission": "rest",
+   "body": null,
+   "answer": {
+    "application/json": "LegalChangePage"
+   },
+   "limits": {
+    "limit": {
+     "maximum": 100,
+     "minimum": 1,
+     "default": 50
+    }
+   },
+   "errors": [
+    "400",
+    "401",
+    "403",
+    "404",
+    "410",
+    "429",
+    "503"
+   ],
+   "owner": "Ruhu, Inc.",
+   "backup": "not named",
+   "data_revision": "the catalogue as last published, and the caller's plan",
+   "state": "supported",
+   "fallback": "get_relationships"
+  },
+  "get_expressions": {
+   "request": "GET /sources/{source_id}/expressions",
+   "audience": "an organisation with a key or a connected app",
+   "permission": "rest",
+   "body": null,
+   "answer": {
+    "application/json": "ExpressionPage"
+   },
+   "limits": {},
+   "errors": [
+    "401",
+    "403",
+    "404",
+    "410",
+    "429",
+    "503"
+   ],
+   "owner": "Ruhu, Inc.",
+   "backup": "not named",
+   "data_revision": "the catalogue as last published, and the caller's plan",
+   "state": "supported"
+  },
+  "get_versions": {
+   "request": "GET /sources/{source_id}/versions",
+   "audience": "an organisation with a key or a connected app",
+   "permission": "rest",
+   "body": null,
+   "answer": {
+    "application/json": "VersionPage"
+   },
+   "limits": {},
+   "errors": [
+    "400",
+    "401",
+    "403",
+    "404",
+    "410",
+    "413",
+    "429",
+    "503"
+   ],
+   "owner": "Ruhu, Inc.",
+   "backup": "not named",
+   "data_revision": "the approved text, its rights record, and the structural holds",
+   "state": "supported",
+   "fallback": "get_version_text"
+  },
+  "get_version_text": {
+   "request": "GET /versions/{version_id}/text",
+   "audience": "an organisation with a key or a connected app",
+   "permission": "rest",
+   "body": null,
+   "answer": {
+    "text/plain": "string"
+   },
+   "limits": {},
+   "errors": [
+    "401",
+    "403",
+    "404",
+    "410",
+    "413",
+    "429",
+    "503"
+   ],
+   "owner": "Ruhu, Inc.",
+   "backup": "not named",
+   "data_revision": "the approved text, its rights record, and the structural holds",
+   "state": "supported",
+   "fallback": "get_bulk_file"
+  },
+  "get_version_structure": {
+   "request": "GET /versions/{version_id}/structure",
+   "audience": "an organisation with a key or a connected app",
+   "permission": "rest",
+   "body": null,
+   "answer": {
+    "application/json": "StructurePage"
+   },
+   "limits": {
+    "limit": {
+     "maximum": 500,
+     "minimum": 1,
+     "default": 100
+    }
+   },
+   "errors": [
+    "400",
+    "401",
+    "403",
+    "404",
+    "410",
+    "429",
+    "503"
+   ],
+   "owner": "Ruhu, Inc.",
+   "backup": "not named",
+   "data_revision": "the approved text, its rights record, and the structural holds",
+   "state": "supported",
+   "fallback": "get_version_text"
+  },
+  "get_anchor": {
+   "request": "GET /anchors/{anchor_id}",
+   "audience": "an organisation with a key or a connected app",
+   "permission": "rest",
+   "body": null,
+   "answer": {
+    "application/json": "AnchorView"
+   },
+   "limits": {},
+   "errors": [
+    "401",
+    "403",
+    "404",
+    "410",
+    "413",
+    "429",
+    "503"
+   ],
+   "owner": "Ruhu, Inc.",
+   "backup": "not named",
+   "data_revision": "the approved text, its rights record, and the structural holds",
+   "state": "supported",
+   "fallback": "get_version_text"
+  },
+  "search": {
+   "request": "GET /search",
+   "audience": "an organisation with a key or a connected app",
+   "permission": "rest",
+   "body": null,
+   "answer": {
+    "application/json": "SearchPage"
+   },
+   "limits": {
+    "q": {
+     "minLength": 1,
+     "maxLength": 200
+    },
+    "access": {
+     "default": "all"
+    },
+    "limit": {
+     "maximum": 100,
+     "minimum": 1,
+     "default": 25
+    },
+    "offset": {
+     "maximum": 100000,
+     "minimum": 0,
+     "default": 0
+    }
+   },
+   "errors": [
+    "400",
+    "401",
+    "403",
+    "413",
+    "429",
+    "503"
+   ],
+   "owner": "Ruhu, Inc.",
+   "backup": "not named",
+   "data_revision": "the catalogue as last published, and the caller's plan",
+   "state": "supported",
+   "fallback": "list_sources"
+  },
+  "search_text": {
+   "request": "GET /search/text",
+   "audience": "an organisation with a key or a connected app",
+   "permission": "rest",
+   "body": null,
+   "answer": {
+    "application/json": "TextSearchPage"
+   },
+   "limits": {
+    "q": {
+     "minLength": 1,
+     "maxLength": 2000
+    },
+    "type": {
+     "default": []
+    },
+    "status": {
+     "default": []
+    },
+    "limit": {
+     "maximum": 100,
+     "minimum": 1,
+     "default": 25
+    }
+   },
+   "errors": [
+    "400",
+    "401",
+    "403",
+    "429",
+    "503"
+   ],
+   "owner": "Ruhu, Inc.",
+   "backup": "not named",
+   "data_revision": "the search index's generation, over the catalogue as last published",
+   "state": "supported",
+   "fallback": "search"
+  },
+  "retrieve_evidence": {
+   "request": "GET /retrieve",
+   "audience": "an organisation with a key or a connected app",
+   "permission": "rest",
+   "body": null,
+   "answer": {
+    "application/json": "EvidencePack"
+   },
+   "limits": {
+    "q": {
+     "minLength": 1,
+     "maxLength": 2000
+    },
+    "jurisdiction": {
+     "default": []
+    },
+    "type": {
+     "default": []
+    },
+    "status": {
+     "default": []
+    },
+    "max_units": {
+     "maximum": 25,
+     "minimum": 1,
+     "default": 10
+    },
+    "max_evidence_bytes": {
+     "maximum": 262144,
+     "minimum": 4096,
+     "default": 49152
+    },
+    "include": {
+     "default": []
+    }
+   },
+   "errors": [
+    "400",
+    "401",
+    "403",
+    "429",
+    "503"
+   ],
+   "owner": "Ruhu, Inc.",
+   "backup": "not named",
+   "data_revision": "the search index's generation, over the catalogue as last published",
+   "state": "supported",
+   "fallback": "search_text"
+  },
+  "check_currentness": {
+   "request": "POST /currentness",
+   "audience": "an organisation with a key or a connected app",
+   "permission": "rest",
+   "body": "CheckRequest",
+   "answer": {
+    "application/json": "CheckPage"
+   },
+   "limits": {},
+   "errors": [
+    "400",
+    "401",
+    "403",
+    "429",
+    "503"
+   ],
+   "owner": "Ruhu, Inc.",
+   "backup": "not named",
+   "data_revision": "the approved text, its rights record, and the structural holds",
+   "state": "supported",
+   "fallback": "get_legal_changes"
+  },
+  "resolve_citation": {
+   "request": "GET /citations/{citation}",
+   "audience": "an organisation with a key or a connected app",
+   "permission": "rest",
+   "body": null,
+   "answer": {
+    "application/json": "CitationView"
+   },
+   "limits": {
+    "citation": {
+     "maxLength": 300
+    }
+   },
+   "errors": [
+    "400",
+    "401",
+    "403",
+    "429",
+    "503"
+   ],
+   "owner": "Ruhu, Inc.",
+   "backup": "not named",
+   "data_revision": "the catalogue as last published, and the caller's plan",
+   "state": "supported",
+   "fallback": "search"
+  },
+  "get_coverage": {
+   "request": "GET /coverage",
+   "audience": "an organisation with a key or a connected app",
+   "permission": "rest",
+   "body": null,
+   "answer": {
+    "application/json": "CoverageView"
+   },
+   "limits": {},
+   "errors": [
+    "401",
+    "403",
+    "429",
+    "503"
+   ],
+   "owner": "Ruhu, Inc.",
+   "backup": "not named",
+   "data_revision": "the catalogue as last published, and the caller's plan",
+   "state": "supported"
+  },
+  "list_court_registers": {
+   "request": "GET /courts",
+   "audience": "an organisation with a key or a connected app",
+   "permission": "rest",
+   "body": null,
+   "answer": {
+    "application/json": "CourtRegisters"
+   },
+   "limits": {},
+   "errors": [
+    "401",
+    "403",
+    "429",
+    "503"
+   ],
+   "owner": "Ruhu, Inc.",
+   "backup": "not named",
+   "data_revision": "the court registers a person has reviewed",
+   "state": "supported"
+  },
+  "get_court_register": {
+   "request": "GET /courts/{jurisdiction}",
+   "audience": "an organisation with a key or a connected app",
+   "permission": "rest",
+   "body": null,
+   "answer": {
+    "application/json": "CourtRegisterView"
+   },
+   "limits": {},
+   "errors": [
+    "400",
+    "401",
+    "403",
+    "429",
+    "503"
+   ],
+   "owner": "Ruhu, Inc.",
+   "backup": "not named",
+   "data_revision": "the court registers a person has reviewed",
+   "state": "supported",
+   "fallback": "list_court_registers"
+  },
+  "list_series": {
+   "request": "GET /series",
+   "audience": "an organisation with a key or a connected app",
+   "permission": "rest",
+   "body": null,
+   "answer": {
+    "application/json": "SeriesList"
+   },
+   "limits": {
+    "jurisdiction": {
+     "minLength": 2,
+     "maxLength": 40
+    }
+   },
+   "errors": [
+    "400",
+    "401",
+    "403",
+    "429",
+    "503"
+   ],
+   "owner": "Ruhu, Inc.",
+   "backup": "not named",
+   "data_revision": "the catalogue as last published, and the caller's plan",
+   "state": "preview",
+   "why": "The registers of series are still being reviewed, so few are listed.",
+   "fallback": "list_sources"
+  },
+  "get_series": {
+   "request": "GET /series/{series_id}",
+   "audience": "an organisation with a key or a connected app",
+   "permission": "rest",
+   "body": null,
+   "answer": {
+    "application/json": "SeriesView"
+   },
+   "limits": {
+    "series_id": {
+     "maxLength": 120
+    }
+   },
+   "errors": [
+    "401",
+    "403",
+    "404",
+    "429",
+    "503"
+   ],
+   "owner": "Ruhu, Inc.",
+   "backup": "not named",
+   "data_revision": "the catalogue as last published, and the caller's plan",
+   "state": "preview",
+   "why": "The registers of series are still being reviewed, so few are listed.",
+   "fallback": "list_series"
+  },
+  "get_rights": {
+   "request": "GET /rights/{source_id}",
+   "audience": "an organisation with a key or a connected app",
+   "permission": "rest",
+   "body": null,
+   "answer": {
+    "application/json": "RightsView"
+   },
+   "limits": {},
+   "errors": [
+    "401",
+    "403",
+    "404",
+    "410",
+    "429",
+    "503"
+   ],
+   "owner": "Ruhu, Inc.",
+   "backup": "not named",
+   "data_revision": "the record's rights record",
+   "state": "supported"
+  },
+  "get_rights_history": {
+   "request": "GET /rights/{source_id}/history",
+   "audience": "an organisation with a key or a connected app",
+   "permission": "rest",
+   "body": null,
+   "answer": {
+    "application/json": "RightsHistory"
+   },
+   "limits": {},
+   "errors": [
+    "401",
+    "403",
+    "404",
+    "410",
+    "429",
+    "503"
+   ],
+   "owner": "Ruhu, Inc.",
+   "backup": "not named",
+   "data_revision": "the record's rights record",
+   "state": "supported",
+   "fallback": "get_rights"
+  },
+  "list_releases": {
+   "request": "GET /releases",
+   "audience": "an organisation with a key or a connected app",
+   "permission": "rest",
+   "body": null,
+   "answer": {
+    "application/json": "Release"
+   },
+   "limits": {},
+   "errors": [
+    "401",
+    "403",
+    "429",
+    "503"
+   ],
+   "owner": "Ruhu, Inc.",
+   "backup": "not named",
+   "data_revision": "the release's manifest, while no record in it is withdrawn",
+   "state": "supported",
+   "fallback": "list_changes"
+  },
+  "get_bulk_file": {
+   "request": "GET /bulk/{release_id}/{jurisdiction}/{mode}/{filename}",
+   "audience": "an organisation with a key or a connected app",
+   "permission": "bulk",
+   "body": null,
+   "answer": {
+    "application/octet-stream": "string"
+   },
+   "limits": {},
+   "errors": [
+    "401",
+    "403",
+    "404",
+    "410",
+    "429",
+    "503"
+   ],
+   "owner": "Ruhu, Inc.",
+   "backup": "not named",
+   "data_revision": "the release's manifest, while no record in it is withdrawn",
+   "state": "supported",
+   "fallback": "get_version_text"
+  }
+ },
+ "mcp": {
+  "check_claim": {
+   "request": "POST /mcp tools/call",
+   "audience": "an organisation with a key or a connected app",
+   "permission": "mcp",
+   "body": "inputSchema",
+   "answer": {
+    "application/json": "outputSchema"
+   },
+   "limits": {
+    "citation": {
+     "minLength": 1,
+     "maxLength": 600
+    },
+    "anchor_id": {
+     "minLength": 1,
+     "maxLength": 160
+    },
+    "quote": {
+     "minLength": 1,
+     "maxLength": 2000
+    },
+    "jurisdiction": {
+     "minLength": 2,
+     "maxLength": 40
+    },
+    "language": {
+     "minLength": 2,
+     "maxLength": 35
+    },
+    "reading": {
+     "maxLength": 600
+    }
+   },
+   "errors": [
+    "400",
+    "401",
+    "403",
+    "429",
+    "503"
+   ],
+   "owner": "Ruhu, Inc.",
+   "backup": "not named",
+   "data_revision": "the approved text, its rights record, and the structural holds",
+   "state": "supported",
+   "fallback": "check_currentness"
+  },
+  "check_currentness": {
+   "request": "POST /mcp tools/call",
+   "audience": "an organisation with a key or a connected app",
+   "permission": "mcp",
+   "body": "inputSchema",
+   "answer": {
+    "application/json": "outputSchema"
+   },
+   "limits": {
+    "items": {
+     "maxItems": 100
+    }
+   },
+   "errors": [
+    "400",
+    "401",
+    "403",
+    "429",
+    "503"
+   ],
+   "owner": "Ruhu, Inc.",
+   "backup": "not named",
+   "data_revision": "the approved text, its rights record, and the structural holds",
+   "state": "supported",
+   "fallback": "get_legal_changes"
+  },
+  "get_anchor": {
+   "request": "POST /mcp tools/call",
+   "audience": "an organisation with a key or a connected app",
+   "permission": "mcp",
+   "body": "inputSchema",
+   "answer": {
+    "application/json": "outputSchema"
+   },
+   "limits": {
+    "anchor_id": {
+     "minLength": 1,
+     "maxLength": 160
+    }
+   },
+   "errors": [
+    "400",
+    "401",
+    "403",
+    "429",
+    "503"
+   ],
+   "owner": "Ruhu, Inc.",
+   "backup": "not named",
+   "data_revision": "the approved text, its rights record, and the structural holds",
+   "state": "supported",
+   "fallback": "search_text"
+  },
+  "get_change": {
+   "request": "POST /mcp tools/call",
+   "audience": "an organisation with a key or a connected app",
+   "permission": "mcp",
+   "body": "inputSchema",
+   "answer": {
+    "application/json": "outputSchema"
+   },
+   "limits": {
+    "event_id": {
+     "minLength": 36,
+     "maxLength": 36
+    }
+   },
+   "errors": [
+    "400",
+    "401",
+    "403",
+    "429",
+    "503"
+   ],
+   "owner": "Ruhu, Inc.",
+   "backup": "not named",
+   "data_revision": "the change log, by its feed epoch and position",
+   "state": "supported",
+   "fallback": "list_changes"
+  },
+  "get_coverage": {
+   "request": "POST /mcp tools/call",
+   "audience": "an organisation with a key or a connected app",
+   "permission": "mcp",
+   "body": "inputSchema",
+   "answer": {
+    "application/json": "outputSchema"
+   },
+   "limits": {},
+   "errors": [
+    "400",
+    "401",
+    "403",
+    "429",
+    "503"
+   ],
+   "owner": "Ruhu, Inc.",
+   "backup": "not named",
+   "data_revision": "the catalogue as last published, and the caller's plan",
+   "state": "supported"
+  },
+  "get_legal_changes": {
+   "request": "POST /mcp tools/call",
+   "audience": "an organisation with a key or a connected app",
+   "permission": "mcp",
+   "body": "inputSchema",
+   "answer": {
+    "application/json": "outputSchema"
+   },
+   "limits": {
+    "source_id": {
+     "minLength": 1,
+     "maxLength": 160
+    },
+    "locator": {
+     "minLength": 1,
+     "maxLength": 300
+    },
+    "limit": {
+     "minimum": 1,
+     "maximum": 100
+    },
+    "cursor": {
+     "maxLength": 200
+    }
+   },
+   "errors": [
+    "400",
+    "401",
+    "403",
+    "429",
+    "503"
+   ],
+   "owner": "Ruhu, Inc.",
+   "backup": "not named",
+   "data_revision": "the catalogue as last published, and the caller's plan",
+   "state": "supported",
+   "fallback": "get_relationships"
+  },
+  "get_relationships": {
+   "request": "POST /mcp tools/call",
+   "audience": "an organisation with a key or a connected app",
+   "permission": "mcp",
+   "body": "inputSchema",
+   "answer": {
+    "application/json": "outputSchema"
+   },
+   "limits": {
+    "source_id": {
+     "minLength": 1,
+     "maxLength": 160
+    },
+    "locator": {
+     "minLength": 1,
+     "maxLength": 300
+    },
+    "limit": {
+     "minimum": 1,
+     "maximum": 100
+    },
+    "cursor": {
+     "maxLength": 200
+    }
+   },
+   "errors": [
+    "400",
+    "401",
+    "403",
+    "429",
+    "503"
+   ],
+   "owner": "Ruhu, Inc.",
+   "backup": "not named",
+   "data_revision": "the catalogue as last published, and the caller's plan",
+   "state": "supported"
+  },
+  "get_source": {
+   "request": "POST /mcp tools/call",
+   "audience": "an organisation with a key or a connected app",
+   "permission": "mcp",
+   "body": "inputSchema",
+   "answer": {
+    "application/json": "outputSchema"
+   },
+   "limits": {
+    "source_id": {
+     "minLength": 1,
+     "maxLength": 160
+    }
+   },
+   "errors": [
+    "400",
+    "401",
+    "403",
+    "429",
+    "503"
+   ],
+   "owner": "Ruhu, Inc.",
+   "backup": "not named",
+   "data_revision": "the catalogue as last published, and the caller's plan",
+   "state": "supported",
+   "fallback": "search_catalogue"
+  },
+  "list_changes": {
+   "request": "POST /mcp tools/call",
+   "audience": "an organisation with a key or a connected app",
+   "permission": "mcp",
+   "body": "inputSchema",
+   "answer": {
+    "application/json": "outputSchema"
+   },
+   "limits": {
+    "jurisdiction": {
+     "maxItems": 50
+    },
+    "work": {
+     "maxItems": 50
+    },
+    "type": {
+     "maxItems": 10
+    },
+    "class": {
+     "maxItems": 50
+    },
+    "language": {
+     "maxItems": 50
+    },
+    "issuer": {
+     "maxItems": 50
+    },
+    "collection": {
+     "maxItems": 50
+    },
+    "q": {
+     "maxLength": 200
+    },
+    "resume_token": {
+     "maxLength": 2000
+    },
+    "cursor": {
+     "maxLength": 2000
+    },
+    "limit": {
+     "minimum": 1,
+     "maximum": 25
+    }
+   },
+   "errors": [
+    "400",
+    "401",
+    "403",
+    "429",
+    "503"
+   ],
+   "owner": "Ruhu, Inc.",
+   "backup": "not named",
+   "data_revision": "the change log, by its feed epoch and position",
+   "state": "supported"
+  },
+  "list_expressions": {
+   "request": "POST /mcp tools/call",
+   "audience": "an organisation with a key or a connected app",
+   "permission": "mcp",
+   "body": "inputSchema",
+   "answer": {
+    "application/json": "outputSchema"
+   },
+   "limits": {
+    "source_id": {
+     "minLength": 1,
+     "maxLength": 160
+    }
+   },
+   "errors": [
+    "400",
+    "401",
+    "403",
+    "429",
+    "503"
+   ],
+   "owner": "Ruhu, Inc.",
+   "backup": "not named",
+   "data_revision": "the catalogue as last published, and the caller's plan",
+   "state": "supported",
+   "fallback": "get_source"
+  },
+  "resolve_citation": {
+   "request": "POST /mcp tools/call",
+   "audience": "an organisation with a key or a connected app",
+   "permission": "mcp",
+   "body": "inputSchema",
+   "answer": {
+    "application/json": "outputSchema"
+   },
+   "limits": {
+    "citation": {
+     "minLength": 1,
+     "maxLength": 600
+    },
+    "language": {
+     "minLength": 2,
+     "maxLength": 35
+    }
+   },
+   "errors": [
+    "400",
+    "401",
+    "403",
+    "429",
+    "503"
+   ],
+   "owner": "Ruhu, Inc.",
+   "backup": "not named",
+   "data_revision": "the catalogue as last published, and the caller's plan",
+   "state": "supported",
+   "fallback": "search_catalogue"
+  },
+  "retrieve_evidence": {
+   "request": "POST /mcp tools/call",
+   "audience": "an organisation with a key or a connected app",
+   "permission": "mcp",
+   "body": "inputSchema",
+   "answer": {
+    "application/json": "outputSchema"
+   },
+   "limits": {
+    "query": {
+     "minLength": 1,
+     "maxLength": 2000
+    },
+    "jurisdictions": {
+     "maxItems": 10
+    },
+    "language": {
+     "minLength": 2,
+     "maxLength": 35
+    },
+    "source_id": {
+     "minLength": 1,
+     "maxLength": 160
+    },
+    "max_units": {
+     "minimum": 1,
+     "maximum": 15
+    },
+    "max_evidence_bytes": {
+     "minimum": 4096,
+     "maximum": 40960
+    }
+   },
+   "errors": [
+    "400",
+    "401",
+    "403",
+    "429",
+    "503"
+   ],
+   "owner": "Ruhu, Inc.",
+   "backup": "not named",
+   "data_revision": "the search index's generation, over the catalogue as last published",
+   "state": "supported",
+   "fallback": "search_text"
+  },
+  "search_catalogue": {
+   "request": "POST /mcp tools/call",
+   "audience": "an organisation with a key or a connected app",
+   "permission": "mcp",
+   "body": "inputSchema",
+   "answer": {
+    "application/json": "outputSchema"
+   },
+   "limits": {
+    "query": {
+     "minLength": 1,
+     "maxLength": 500
+    },
+    "limit": {
+     "minimum": 1,
+     "maximum": 25
+    },
+    "jurisdiction": {
+     "minLength": 2,
+     "maxLength": 40
+    }
+   },
+   "errors": [
+    "400",
+    "401",
+    "403",
+    "429",
+    "503"
+   ],
+   "owner": "Ruhu, Inc.",
+   "backup": "not named",
+   "data_revision": "the catalogue as last published, and the caller's plan",
+   "state": "supported"
+  },
+  "search_text": {
+   "request": "POST /mcp tools/call",
+   "audience": "an organisation with a key or a connected app",
+   "permission": "mcp",
+   "body": "inputSchema",
+   "answer": {
+    "application/json": "outputSchema"
+   },
+   "limits": {
+    "query": {
+     "minLength": 1,
+     "maxLength": 2000
+    },
+    "jurisdiction": {
+     "minLength": 2,
+     "maxLength": 40
+    },
+    "language": {
+     "minLength": 2,
+     "maxLength": 35
+    },
+    "limit": {
+     "minimum": 1,
+     "maximum": 10
+    },
+    "cursor": {
+     "maxLength": 200
+    }
+   },
+   "errors": [
+    "400",
+    "401",
+    "403",
+    "429",
+    "503"
+   ],
+   "owner": "Ruhu, Inc.",
+   "backup": "not named",
+   "data_revision": "the search index's generation, over the catalogue as last published",
+   "state": "supported",
+   "fallback": "search_catalogue"
+  }
+ },
+ "designs": {
+  "public date control": {
+   "state": "unavailable",
+   "why": "Waits for the owner (QD05)."
+  },
+  "saved research view": {
+   "state": "unavailable",
+   "why": "Waits for the owner (QD07)."
+  },
+  "paths between records": {
+   "state": "unavailable",
+   "why": "Deferred (API-T9)."
+  }
+ }
+}

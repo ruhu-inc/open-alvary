@@ -2,6 +2,7 @@
 // (data/, copied from the code by scripts/docs_reference.py) and the example answers in
 // data/examples.json (recorded from a running copy). Nothing here is typed by hand twice.
 
+import supportData from "./data/support.json";
 import { CODES } from "./errors";
 
 export const API_ORIGIN = "https://api.open.alvary.ai";
@@ -25,6 +26,13 @@ type Schema = {
   format?: string;
   required?: string[];
 };
+export type Support = {
+  state: string;
+  why?: string;
+  retires?: string;
+  successor?: string | null;
+  fallback?: string;
+};
 type Parameter = { name: string; in: string; required?: boolean; description: string; schema: Schema };
 type Operation = {
   operationId: string;
@@ -39,6 +47,8 @@ type Operation = {
     { description: string; content?: Record<string, { schema: Schema }>; headers?: Record<string, unknown> }
   >;
 };
+// How far each route and tool is supported (api/support.py).
+const SUPPORT = supportData as { rest: Record<string, Support>; mcp: Record<string, Support> };
 type Methods = { get?: Operation; post?: Operation };
 export type Spec = {
   paths: Record<string, Methods>;
@@ -274,12 +284,33 @@ function requestExamples(
   ];
 }
 
+const LEVELS: Record<string, string> = { supported: "Supported", preview: "Preview", retiring: "Retiring" };
+const levelOf = (support?: Support) => LEVELS[support?.state ?? ""] ?? "";
+
+// How far an operation is supported, and what to use when it cannot answer. Anything but supported is a
+// callout, so nobody builds on it without seeing it.
+function supportLines(support: Support | undefined, link: (id: string) => string): string[] {
+  if (!support) return [];
+  const level = `[${levelOf(support)}](/docs/compatibility#support-levels)`;
+  const fallback = support.fallback ? `If it can't answer, use ${link(support.fallback)}.` : "";
+  if (support.state === "supported") return [[`Support level: ${level}.`, fallback].filter(Boolean).join(" ")];
+  const said =
+    support.state === "retiring"
+      ? `This stops working on ${support.retires}. ${support.successor ? `Use ${link(support.successor)} instead.` : ""}`
+      : "It works now, and may change without the 180 days' notice.";
+  return [[`> Note: **${levelOf(support)}.**`, support.why, said, `See ${level.replace(/^\[\w+\]/, "[Support levels]")}.`, fallback].filter(Boolean).join(" ")];
+}
+
 function operationPage(path: string, methods: Methods, spec: Spec, examples: Examples): ReferencePage {
   const [method, operation] = methodOf(methods);
   const example = examples[operation.operationId];
   const keyed = operation.security === undefined || operation.security.length > 0;
   const lines: string[] = [];
   lines.push(fence("http", `${method} ${BASE}${path}`));
+  const titles = Object.fromEntries(
+    Object.values(spec.paths).map((each) => [methodOf(each)[1].operationId, methodOf(each)[1].summary]),
+  );
+  lines.push(...supportLines(SUPPORT.rest[operation.operationId], (id) => `[${titles[id] ?? id}](/docs/${slugFor(id)})`));
   if (!keyed) lines.push("> Tip: No key is needed for this one.");
   if (path.startsWith("/changes") || path === "/change-coverage")
     lines.push(
@@ -409,6 +440,7 @@ function toolsPage(tools: Tool[], examples: Examples): ReferencePage {
     lines.push(
       `## \`${tool.name}\` {#${tool.name}}`,
       `**${tool.title}.** ${tool.description}`,
+      ...supportLines(SUPPORT.mcp[tool.name], (id) => `[\`${id}\`](#${id})`),
       ...[caps, schemaNote].filter(Boolean),
     );
     const props = Object.entries(tool.inputSchema.properties);
@@ -465,6 +497,11 @@ const READING_ORDER = [
   "list-jurisdictions",
   "get-jurisdiction",
   "get-coverage",
+  "get-propositions",
+  "get-proposition",
+  "get-treatment-findings",
+  "list-series",
+  "get-series",
   "list-court-registers",
   "get-court-register",
   "list-changes",
@@ -526,9 +563,9 @@ export function referenceOverview(spec: Spec): string {
       .filter(([, methods]) => methodOf(methods)[1].tags[0] === tag.name)
       .map(([path, methods]) => {
         const [method, operation] = methodOf(methods);
-        return [`[\`${method} ${path}\`](/docs/${slugFor(operation.operationId)})`, cell(operation.summary)];
+        return [`[\`${method} ${path}\`](/docs/${slugFor(operation.operationId)})`, cell(operation.summary), levelOf(SUPPORT.rest[operation.operationId])];
       });
-    lines.push(`## ${tag.name}`, tag.description, table(["Route", "What it does"], rows));
+    lines.push(`## ${tag.name}`, tag.description, table(["Route", "What it does", "[Support](/docs/compatibility#support-levels)"], rows));
   }
   lines.push("## MCP", `AI tools use the MCP server at \`${API_ORIGIN}/mcp\`. See [MCP tools](/docs/api/mcp).`);
   return lines.join("\n\n");

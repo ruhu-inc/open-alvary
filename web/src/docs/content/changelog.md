@@ -7,6 +7,8 @@ Changes that affect how you use the API and the MCP server, newest first. New fi
 
 ## DATE TO BE SET AT RELEASE
 
+- New: every route and MCP tool now has a [support level](/docs/compatibility#support-levels), shown on its page and given in the OpenAPI document as `x-support`. Everything available before this release is Supported. [Get what a judgment decided](/docs/api/get-propositions), [Get a proposition's authority in a court](/docs/api/get-proposition), [Get how judgments treat one another](/docs/api/get-treatment-findings), [List a jurisdiction's series](/docs/api/list-series) and [Get a series](/docs/api/get-series) start as Preview.
+- Every answer that names a record is checked once more just before it is sent. If a record it names stops being public in that moment, you get `503` [`temporarily_unavailable`](/docs/errors#temporarily_unavailable) instead (an MCP tool answers with the same code): ask again for the current answer. Until now only texts, links and evidence were checked this way.
 - A jurisdiction's rule on precedent can change, so the `precedent` rule of [a court register](/docs/api/get-court-register) now has a `valid_from` and a `valid_until`, where it has a start or an end. A relation is answered under the rule of the day.
 - New for monitors: a paused monitor can catch up on up to 7 days when you resume it, the inbox goes back through older matches and can be narrowed to one monitor or to what is unread, and you can ask for an email when nothing matched. See [Monitor changes](/docs/console#monitor). If you keep copies of texts, see also [If you keep copies, read withdrawals on their own](/docs/changes#if-you-keep-copies-read-withdrawals-on-their-own).
 
