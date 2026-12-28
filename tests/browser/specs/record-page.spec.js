@@ -957,14 +957,18 @@ test.describe("The reviewed details", () => {
   test("a judgment shows its court, judges and parties, a long list folded", async ({ page }) => {
     await page.route("**/site/v1" + LAW, async (route) => {
       const answer = await route.fetch();
+      const source = await answer.json();
       await route.fulfill({
         response: answer,
-        json: { ...(await answer.json()), document_type: "judgment", details: LAW_CASE },
+        json: { ...source, citation: source.title, authority_name: "An Invented Registry", document_type: "judgment", details: LAW_CASE },
       });
     });
     await page.goto(LAW);
     const panel = page.getByRole("region", { name: "The case" });
     await expect(panel.getByText("High Court, Commercial Division, Kigali")).toBeVisible();
+    // The card at the top names the court that was reviewed, not the office that sent the judgment (C17).
+    const card = page.locator(".record-card", { has: page.getByText("Court", { exact: true }) });
+    await expect(card.locator(".record-card-v")).toHaveText("High Court");
     await panel.locator("summary").first().click();
     await expect(panel.locator("dt", { hasText: "Outcome" }).locator("+ dd")).toHaveText("Partly allowed");
     await expect(panel.getByText("Invented Party 8")).toBeHidden();

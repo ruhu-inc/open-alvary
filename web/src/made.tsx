@@ -1,7 +1,7 @@
 // What a reviewer confirmed of a document beside its text (DETAILS-1), on its public record page: how it
 // was made, step by step, or a judgment's court, judges and parties, or a treaty's standing. What the copy
 // does not state is said, never left blank. The gazette is under "Published in", once it is checked.
-import { useId, type ReactNode } from "react";
+import { type ReactNode } from "react";
 import type { Dated, RecordDetails, Source, TreatyParty } from "./site";
 
 const ABSENT = { not_in_source: "Not stated in this copy", unknown: "Not yet known" };
@@ -50,12 +50,12 @@ function Panel({
   folded: boolean;
   children: ReactNode;
 }) {
-  const id = useId();
+  // Named directly, not by a reference to its heading: following that reference crashed Firefox (C14).
   return (
-    <section className="info-panel record-fold" aria-labelledby={id}>
+    <section className="info-panel record-fold" aria-label={title}>
       <details open={!folded}>
         <summary>
-          <h2 className="panel-title" id={id}>
+          <h2 className="panel-title">
             {title}
           </h2>
           {fact ? <span className="record-fact">{fact}</span> : null}

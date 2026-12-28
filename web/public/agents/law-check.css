@@ -35,6 +35,17 @@
   src: url("./fonts/libre-caslon-display-latin-400-normal.woff2") format("woff2");
 }
 
+/* The degree sign of "n°" is drawn very large in this face: it is set smaller, as on the site. */
+@font-face {
+  font-family: "Libre Caslon Display";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("./fonts/libre-caslon-display-latin-400-normal.woff2") format("woff2");
+  unicode-range: U+B0;
+  size-adjust: 72%;
+}
+
 :root {
   font-family: "DM Sans", system-ui, -apple-system, sans-serif;
   color: #1a1a1a;

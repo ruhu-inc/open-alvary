@@ -46,6 +46,8 @@ export function RecordCards({
   source: Source;
   history?: History;
 }) {
+  // The court as it was reviewed, where it was: the panel below names the same one.
+  const court = s.document_type === "judgment" ? s.details?.court?.name : undefined;
   const effect = history?.items.find((r) => EFFECT_KINDS.includes(r.kind));
   const known =
     s.legal_status !== "unknown" ||
@@ -134,9 +136,9 @@ export function RecordCards({
       ) : (
         <div className="record-card">
           <span className="record-card-k">
-            {s.document_type === "judgment" ? "Court" : "Issued by"}
+            {court ? "Court" : "Issued by"}
           </span>
-          <span className="record-card-v">{s.authority_name}</span>
+          <span className="record-card-v">{court ?? s.authority_name}</span>
           <span className="record-card-d">
             {s.year
               ? `${typeLabel(s.document_type)} of ${s.year}`
