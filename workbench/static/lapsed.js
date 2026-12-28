@@ -1,11 +1,13 @@
 "use strict";
 
 // Conclusions that no longer stand as they were approved (GRF-11): what moved under each, who looks at it
-// again and by when. Readers already are not told them. Uses app.js's helpers and series.js's (seriesField). No inline handlers (strict CSP).
+// again and by when. Readers already are not told most of them. Uses app.js's helpers and series.js's (seriesField). No inline handlers (strict CSP).
 
 const LAPSED_KIND = {
   propositions: ["What a judgment decided", "propositions"], findings: ["How a judgment treats another", "findings"],
   identity: ["Whether two entries are one"], links: ["Link between two records", "changes"],
+  review: ["Wording by date", "dated"], mapping: ["The same provision across editions", "dated"],
+  coverage: ["Whether every change was looked for", "dated"],
 };
 const lapsedHref = (i) => i.kind === "identity" ? identityHref({ kind: i.pair[0], one: i.pair[1], other: i.pair[2] })
   : `#/doc/${encodeURIComponent(i.document)}/${LAPSED_KIND[i.kind][1]}`;
@@ -75,7 +77,7 @@ async function lapsedView() {
   };
   main(
     el("div", { class: "card" }, el("h2", { text: "To look at again" }),
-      el("p", { class: "muted", text: "Each was approved, and something it rests on has changed since. Readers are not told these conclusions until they are reviewed again. A link between two records is the exception: it stays public while you check it." }),
+      el("p", { class: "muted", text: "Each was approved, and something it rests on has changed since. Readers are not told these conclusions until they are reviewed again. A link between two records and a dated review are the exceptions: each stays in use while you check it." }),
       data.items.length ? el("ul", { class: "identity-list" }, data.items.map(row)) : el("p", { text: "Every approved conclusion stands as it was approved." })),
     data.settled.length ? el("div", { class: "card" }, el("h3", { text: "Lately settled" }), el("ul", { class: "identity-list" }, data.settled.map((s) => el("li", {},
       el("bdi", { text: lapsedTitle(s.what) }), el("div", { class: "muted small", text: `${LAPSED_KIND[s.what.kind][0]} · ${s.by_hand ? `confirmed by ${operatorName(s.author)}` : "reviewed again, or its basis changed again"}` }),

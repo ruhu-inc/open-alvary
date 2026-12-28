@@ -417,3 +417,59 @@ def test_the_queue_is_told_of_approved_reviews_and_statements_overdue_or_due_soo
     assert reviewer.get("/api/dated/due").json()["items"][0]["overdue"] is True
     [held] = [r for r in reviewer.get(URL).json()["reviews"] if r["dated_review_id"] == ids[0]]
     assert held["overdue"] and "Overdue" in held["reach"][-1]["answer"]
+
+
+def corrected(world, words, revision):
+    """The later edition's first page saved again with these words, and the document approved again."""
+    editor, signer = signed_in(world, "reviewer@example.org"), signed_in(world, "approver@example.org")
+    body = {"expected_revision": revision, "status": "checked", "units": units(words),
+            "resolutions": {flag_id(): {"decision": "use_check", "reader": "mineru"}}}  # fmt: skip
+    assert editor.post(f"/api/documents/{LATER}/pages/1", json=body).is_success
+
+    def approve(decision="approved"):
+        page = signer.get(f"/api/documents/{LATER}").json()
+        text = page["text_check"] or {}
+        seen = {k: page.get(k) or text.get(k) for k in ("content_sha256", "details_sha256", "text_sha256")}
+        done = signed(signer, LATER, {"expected_revision": len(page["approvals"]), "decision": decision,
+                      "rights_basis": "s.3(b)", "materials": MATERIALS, "shown": seen, "comment": "Read again."})  # fmt: skip
+        assert done.is_success, done.text
+
+    return approve
+
+
+def test_a_review_comes_back_when_its_provision_is_corrected_and_leaves_when_replaced(
+    world, tmp_path, monkeypatch
+):
+    reviewer, approver = two_editions(world, tmp_path, monkeypatch)
+
+    def waiting():
+        return [(i["kind"], i["item"], i["why"]) for i in reviewer.get("/api/lapsed").json()["items"]]
+
+    first = propose(reviewer).json()["dated_review_id"]
+    args = ("reviews", "dated_review_id")
+    assert decide(approver, *args, first, "approved", 1, approver_role=ROLE).is_success
+    assert waiting() == []
+    approve = corrected(world, "1. Accounts prepared under section 201 of this Act.", 1)
+    assert waiting() == []  # readers still have the approved words: nothing has moved yet
+    approve()
+    [(kind, item, why)] = waiting()
+    assert (kind, item) == ("review", first) and "corrected after this was approved" in why
+    second = propose(reviewer, supersedes=first).json()["dated_review_id"]
+    assert decide(approver, *args, second, "approved", 1, approver_role=ROLE).is_success
+    assert waiting() == []
+
+
+def test_a_coverage_statement_comes_back_when_the_reviewed_changes_are_others(world, tmp_path, monkeypatch):
+    reviewer, approver = two_editions(world, tmp_path, monkeypatch)
+    said = {
+        "programme": "p",
+        "cutoff": "2026-06-30",
+        "review_due": "2099-12-31",
+        "evidence": {"document": LATER},
+    }
+    made = reviewer.post(f"{URL}/coverage/proposals", json={"coverage": said}).json()["coverage_id"]
+    assert decide(approver, "coverage", "coverage_id", made, "approved", 1, approver_role=ROLE).is_success
+    assert reviewer.get("/api/lapsed").json()["items"] == []
+    monkeypatch.setattr("workbench.dated.reviewed_events", lambda store, work: ["evt_made_up"])
+    [item] = reviewer.get("/api/lapsed").json()["items"]
+    assert (item["kind"], item["item"]) == ("coverage", made) and "reviewed changes" in item["why"]

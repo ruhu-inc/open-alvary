@@ -8,6 +8,7 @@ reviewer it was given to, the day it is due and the last attempt.
 The list is a full comparison each time it is read, from what the workbench holds. A notice missed or told
 twice changes nothing, and an item leaves the list only when it is reviewed again. A link between two
 records is the exception: it is a fact of its own and stays public, so a person says that it still holds.
+A dated review stays in use too, on the words it was made on, until another takes its place.
 """
 
 import hashlib
@@ -17,7 +18,7 @@ from datetime import UTC, date, datetime
 from fastapi import Body, FastAPI, HTTPException, Request
 from sqlalchemy import insert, select
 
-from workbench import auth, case_law, identity
+from workbench import auth, case_law, dated, identity
 from workbench.editorial import histories
 from workbench.entered import Refused, _text
 from workbench.store import Conflict, lapsed_followup, now, publication_run
@@ -78,7 +79,7 @@ def items(store, library, passages) -> list[dict]:
              "since": aware(since) if since else None, **more}
         )  # fmt: skip
 
-    for item, seen in case_law.again(store, passages).items():
+    for item, seen in (case_law.again(store, passages) | dated.again(store, library)).items():
         add(seen["kind"], item, seen["revision"], seen["why"], seen["since"], work=seen["work"],
             document=seen["document"])  # fmt: skip
     with store.engine.connect() as db:

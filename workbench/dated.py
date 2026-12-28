@@ -54,6 +54,12 @@ COVERAGE_STATED = (
 AT_STAGING = "(found when staged)"
 WORDS_SHOWN = 400
 DUE_SOON_DAYS = 30
+EDITION_MOVED = (
+    "The words of {label} in {document} were corrected after this was approved. Readers of a date are still "
+    "given the earlier words: propose it again on the corrected ones."
+)
+EDITION_GONE = "{document} is no longer approved, and this rests on it."
+CHANGES_MOVED = "The reviewed changes of this law are no longer the ones this statement lists."
 JSON_BODY = Body(...)
 
 
@@ -222,6 +228,82 @@ def held_file(store, work: str | None = None) -> dict:
     return out
 
 
+def pins_of(held: dict) -> list[dict]:
+    out = [held[k] for k in (*PINS, "from_pin", "to_pin") if held.get(k)] + list(held.get("requires") or ())
+    if held.get("absent_change"):
+        out.append(held["absent_change"]["amendment"])
+    return out
+
+
+def text_held(store, library, act: dict) -> publication.Text:
+    """A document's text as the workbench holds it now."""
+    return publication.build(
+        publication.as_confirmed(act, store),
+        content.final_pages(library.reading(act["id"]), store.latest_pages(act["id"])),
+    )
+
+
+def reviewed_events(store, work: str) -> list[str]:
+    """The reviewed changes the workbench holds for the work: what a coverage statement is bound to."""
+    items = histories(store.legal_events_touching(work), "event_id")
+    return sorted(
+        event_id
+        for event_id, (head, *_) in items.items()
+        if head["status"] == "reviewed" and (head["event"].get("change") or {}).get("effect") != "inserted"
+    )
+
+
+def again(store, library) -> dict[str, dict]:
+    """The approved reviews, mappings and coverage statements that something has moved under, by ID, with
+    why (GRF-11): the edition was approved again with other words in the provision, or its approval was
+    revoked, or the work's reviewed changes are no longer the ones a statement lists. A correction that
+    waits for approval moves nothing yet, and nor does one elsewhere in the text."""
+    reviews = {
+        i: head
+        for i, (head, *_) in histories(store.dated_review_revisions(), "dated_review_id").items()
+        if head["status"] == "approved"
+    }
+    replaced = {head["review"].get("supersedes") for head in reviews.values()}
+    kept = [(i, head, "review") for i, head in reviews.items() if i not in replaced]
+    for rows, key, noun in (
+        (store.component_mapping_revisions(), "mapping_id", "mapping"),
+        (store.coverage_revisions(), "coverage_id", "coverage"),
+    ):
+        kept += [(i, h, noun) for i, (h, *_) in histories(rows, key).items() if h["status"] == "approved"]
+    pins = {pin["document"] for _i, head, noun in kept for pin in pins_of(head[noun])}
+    approvals = store.latest_approvals_for(list(pins)) if pins else {}
+    words: dict[str, dict[str, str]] = {}
+
+    def now_held(document: str) -> dict[str, str]:
+        if document not in words:
+            text = text_held(store, library, library.act(document))
+            raw = text.serialized.text.encode()
+            words[document] = {
+                n.locator: hashlib.sha256(raw[n.start : n.end]).hexdigest() for n in text.structure.nodes
+            }
+        return words[document]
+
+    def moved(pin: dict) -> str | None:
+        latest = (approvals.get(pin["document"]) or [None])[0]
+        if not library.has(pin["document"]) or latest is None or latest["decision"] != "approved":
+            return EDITION_GONE.format(**pin)
+        if latest["text_sha256"] == pin["content_hash"]:
+            return None
+        same = now_held(pin["document"]).get(pin["locator"]) == pin["span_hash"]
+        return None if same else EDITION_MOVED.format(**pin)
+
+    out = {}
+    for item, head, noun in kept:
+        held = head[noun]
+        why = next((w for w in map(moved, pins_of(held)) if w), None)
+        if noun == "coverage" and held["inventory"] != reviewed_events(store, head["work"]):
+            why = CHANGES_MOVED
+        if why:
+            out[item] = {"kind": noun, "work": head["work"], "document": head["act_id"], "why": why,
+                         "since": head["created_at"], "revision": head["revision"]}  # fmt: skip
+    return out
+
+
 def install(app: FastAPI, store, library, review, siblings=None) -> None:
     """A work's dated reviews, mappings and coverage statements, beside its status and changes.
     ``siblings`` gives a work's documents: its editions and language versions."""
@@ -231,12 +313,6 @@ def install(app: FastAPI, store, library, review, siblings=None) -> None:
             return library.act(act_id)
         except KeyError as error:
             raise HTTPException(404, "No such document") from error
-
-    def text_of(act: dict) -> publication.Text:
-        return publication.build(
-            publication.as_confirmed(act, store),
-            content.final_pages(library.reading(act["id"]), store.latest_pages(act["id"])),
-        )
 
     def writer(request: Request, role: str) -> dict:
         who = auth.current(request, store, write=True, role=role)
@@ -252,7 +328,7 @@ def install(app: FastAPI, store, library, review, siblings=None) -> None:
             raise HTTPException(
                 422, f"{act['id']} is not approved: a review rests on an approved, published text"
             )
-        text = text_of(act)
+        text = text_held(store, library, act)
         if approvals[0]["text_sha256"] != text.text_sha256:
             raise HTTPException(
                 422, f"{act['id']} has changed since it was approved: approve it again before it is relied on"
@@ -337,14 +413,6 @@ def install(app: FastAPI, store, library, review, siblings=None) -> None:
             "published": published.isoformat(),
         }
 
-    def pins_of(held: dict) -> list[dict]:
-        out = [held[k] for k in (*PINS, "from_pin", "to_pin") if held.get(k)] + list(
-            held.get("requires") or ()
-        )
-        if held.get("absent_change"):
-            out.append(held["absent_change"]["amendment"])
-        return out
-
     def edition_days() -> dict[tuple[str, str], tuple[str, str]]:
         """The publication day approved for each edition (a document as one approved text), and the item
         that says so: an edition has one day, whichever work's review names it."""
@@ -397,16 +465,6 @@ def install(app: FastAPI, store, library, review, siblings=None) -> None:
     def approved(rows: list[dict], key: str) -> dict[str, dict]:
         return {i: head for i, (head, *_) in histories(rows, key).items() if head["status"] == "approved"}
 
-    def reviewed_events(work: str) -> list[str]:
-        """The reviewed changes the workbench holds for the work: what a coverage statement is bound to."""
-        items = histories(store.legal_events_touching(work), "event_id")
-        return sorted(
-            event_id
-            for event_id, (head, *_) in items.items()
-            if head["status"] == "reviewed"
-            and (head["event"].get("change") or {}).get("effect") != "inserted"
-        )
-
     def clash(work: str, review_id: str, held: dict) -> str | None:
         """Another approved review of the same provision and language that answers for one of this
         review's days, unless this review replaces it: two answers for one day are no answer (D4-4)."""
@@ -443,7 +501,7 @@ def install(app: FastAPI, store, library, review, siblings=None) -> None:
         for item in out["reviews"]:
             item["reach"] = reach(item["review"], today)
             item["overdue"] = item["status"] == "approved" and date.fromisoformat(item["review"]["review_due"]) < today  # fmt: skip
-        events = reviewed_events(work)
+        events = reviewed_events(store, work)
         for item in out["coverage"]:
             item["stale"] = item["status"] in ("proposed", "approved") and item["coverage"]["inventory"] != events  # fmt: skip
             item["overdue"] = item["status"] == "approved" and date.fromisoformat(item["coverage"]["review_due"]) < today  # fmt: skip
@@ -565,7 +623,7 @@ def install(app: FastAPI, store, library, review, siblings=None) -> None:
             "work": work,
             "evidence": {"document": source["id"], "work": review.details_key(source)},
             # Bound to exactly the reviewed changes held now: one more, or one fewer, and it says nothing.
-            "inventory": reviewed_events(work),
+            "inventory": reviewed_events(store, work),
             "proposed_by": who["email"],
             "proposed_at": datetime.now(UTC).isoformat(),
         }
@@ -657,7 +715,7 @@ def install(app: FastAPI, store, library, review, siblings=None) -> None:
                         raise HTTPException(409, found)
                 elif kind == "coverage":
                     check_coverage(item, held, names)
-                    if held["inventory"] != reviewed_events(work):
+                    if held["inventory"] != reviewed_events(store, work):
                         raise HTTPException(
                             409,
                             "The reviewed changes of this work are not the ones this statement lists: propose it again",
