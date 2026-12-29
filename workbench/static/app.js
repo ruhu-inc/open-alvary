@@ -1571,27 +1571,34 @@ function textCheckCard(actId, text) {
   // A warning someone looked at leaves the list, in their name; "Show again" puts it back. The server makes
   // its key from the warning and the words it is about, so it comes back by itself when either changes.
   // Words of the original that review left out need a reason, not a look: approval waits for each (C08).
-  const say = (issue) => {
+  // The same line left out of many pages (a running head) is asked about once, and answered for them all.
+  const say = (issue, same = [issue]) => {
     const why = el("select", { "aria-label": `Why “${issue.words.replace(/^[^“]*“|”$/g, "").slice(0, 80)}” is not in the text` },
       el("option", { value: "", text: "Why is it not in the text?" }),
       Object.entries(text.left_out_reasons || {}).map(([value, label]) => el("option", { value, text: label })));
-    const button = mark(issue, true, () => why.value);
+    const button = mark(issue, true, () => why.value, same);
     if (!button) return null;
     button.disabled = true;
     why.addEventListener("change", () => { button.disabled = !why.value; });
     return el("span", { class: "left-out-reason" }, why, " ", button, " ",
-      el("a", { href: `#/doc/${encodeURIComponent(actId)}/page/${issue.page}`, text: "Put it back on the page" }));
+      el("a", { href: `#/doc/${encodeURIComponent(actId)}/page/${issue.page}`, text: same.length > 1 ? `Put it back on page ${issue.page}` : "Put it back on the page" }));
   };
-  const mark = (issue, looked, reason = null) => (canMark && issue.key
-    ? el("button", { class: "small", type: "button", text: reason ? "Save the reason" : looked ? "Mark as looked at" : "Show again",
+  const alike = (list) => {
+    const rows = new Map();
+    for (const issue of list) rows.set(issue.like || issue.key, [...(rows.get(issue.like || issue.key) || []), issue]);
+    return [...rows.values()];
+  };
+  const pagesOf = (same) => same.flatMap((issue, i) => [i ? ", " : "", page(issue.page)]);
+  const mark = (issue, looked, reason = null, same = [issue]) => (canMark && issue.key
+    ? el("button", { class: "small", type: "button", text: reason ? (same.length > 1 ? `Save the reason for all ${same.length} pages` : "Save the reason") : looked ? "Mark as looked at" : "Show again",
       title: reason ? "Records why these words are left out, in your name" : looked ? "The page prints it as the text has it: take this warning off the list" : "Put this warning back on the list",
-      "aria-label": `${reason ? "Save the reason" : looked ? "Mark as looked at" : "Show again"}: ${issue.page ? `page ${issue.page}, ` : ""}${issue.words}`,
+      "aria-label": `${reason ? (same.length > 1 ? `Save the reason for all ${same.length} pages` : "Save the reason") : looked ? "Mark as looked at" : "Show again"}: ${issue.page ? `page ${issue.page}, ` : ""}${issue.words}`,
       on: { click: async (event) => {
         const button = event.currentTarget, address = location.hash;
         button.disabled = true;
         let result;
         try {
-          result = await api(`/api/documents/${encodeURIComponent(actId)}/warnings`, { method: "POST", body: { key: issue.key, looked, ...(reason ? { reason: reason() } : {}) } });
+          result = await api(`/api/documents/${encodeURIComponent(actId)}/warnings`, { method: "POST", body: { key: issue.key, looked, ...(reason ? { reason: reason() } : {}), ...(same.length > 1 ? { like: true } : {}) } });
         } catch (error) { button.disabled = false; return toast(error.message); }
         if (!result.ok) { button.disabled = false; return toast(message(result)); }
         toast(reason ? "Reason saved" : looked ? "Marked as looked at" : "Back on the list");
@@ -1602,7 +1609,7 @@ function textCheckCard(actId, text) {
         await actView(actId);
         for (const d of groups()) if (open.has(d.dataset.group)) d.open = true;
         window.scrollTo(0, at);
-        const next = document.querySelector("#text-check details[open] button") || document.querySelector("#text-check summary");
+        const next = document.querySelector("#text-check details[open] :is(select, button:not(:disabled))") || document.querySelector("#text-check summary");
         if (next) next.focus({ preventScroll: true });
       } } })
     : null);
@@ -1615,7 +1622,9 @@ function textCheckCard(actId, text) {
     return el("ul", { class: "issues" }, ordered.map(([code, list]) => el("li", { class: tone },
       el("details", { open: tone === "high" || code === "left_out" || undefined, "data-group": code },
         el("summary", { text: `${ISSUES[code] || code} (${list.length})` }),
-        el("ul", {}, (code === "left_out" ? list : list.slice(0, 25)).map((issue) => el("li", {}, page(issue.page), page(issue.page) ? " · " : "", issue.words, tone === "warn" ? " " : null, tone === "warn" ? (code === "left_out" ? say(issue) : mark(issue, true)) : null))),
+        el("ul", {}, code === "left_out" && tone === "warn"
+          ? alike(list).map((same) => el("li", {}, ...pagesOf(same), " · ", same[0].words, " ", say(same[0], same)))
+          : list.slice(0, 25).map((issue) => el("li", {}, page(issue.page), page(issue.page) ? " · " : "", issue.words, tone === "warn" ? " " : null, tone === "warn" ? mark(issue, true) : null))),
         code !== "left_out" && list.length > 25 ? el("p", { class: "muted", text: `and ${list.length - 25} more` }) : null))));
   };
   return el("div", { class: "card", id: "text-check" },
@@ -4941,7 +4950,7 @@ function imageClicked(view, event) {
   const target = fold(region.text);
   const units = view.surface.units();
   const index = units.findIndex((u) => { const t = fold(unitText(u)); return t && (t.startsWith(target) || target.startsWith(t)); });
-  if (index >= 0) view.surface.focusUnit(index);
+  if (index >= 0) showUnit(view, index);
 }
 
 // --- the editing tab --------------------------------------------------------------------------------
@@ -5209,6 +5218,22 @@ function editTab(view, pausedState) {
   return [list, view.hintBar, toolbar, mount, saveBar(view)];
 }
 
+// The cursor goes to a paragraph, and the paragraph to where it can be read: between the bars that stay on
+// the screen. The editor itself only brings it into the window, which on a phone is behind them.
+function showUnit(view, index) {
+  view.surface.focusUnit(index);
+  const at = document.getSelection().anchorNode;
+  const words = at && (at.nodeType === Node.ELEMENT_NODE ? at : at.parentElement);
+  const save = document.querySelector(".savebar");
+  if (!words) return;
+  words.scrollIntoView({ block: "center" });
+  const above = Math.max(0, view.toolbar.getBoundingClientRect().bottom) + 8;
+  const below = Math.min(window.innerHeight, save ? save.getBoundingClientRect().top : Infinity) - 8;
+  const box = words.getBoundingClientRect();
+  // Its first line first, where the space between the bars is less than the paragraph.
+  if (box.top < above || box.bottom > below) window.scrollBy(0, box.top - above);
+}
+
 // What the machine got wrong about the page itself, each with the way to put it right. It goes once the text
 // no longer has it. Nothing is changed unasked: the page image says whether the law prints it so.
 function drawPageHints(view) {
@@ -5224,7 +5249,7 @@ function drawPageHints(view) {
       press("Split into lines", C.splitAllItems, "primary"))] : []),
     ...pictures.map(({ index, words }) => el("div", { class: "notice warn" },
       el("span", { text: `“${words.length > 90 ? `${words.slice(0, 90)}…` : words}” may be the machine's description of a picture. If the page does not print these words, remove them. ` }),
-      el("button", { type: "button", class: "small", text: "Show", on: { click: () => view.surface.focusUnit(index) } }), " ",
+      el("button", { type: "button", class: "small", text: "Show", on: { click: () => showUnit(view, index) } }), " ",
       press("Remove", C.removeUnit(index)))));
 }
 

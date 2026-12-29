@@ -64,6 +64,7 @@ def test_rendering_a_page_in_the_workbench_keeps_the_secrets_from_pdftoppm(
     library = content.Library(tmp_path)
     monkeypatch.setattr(library, "_where", lambda act: ({}, tmp_path))
     monkeypatch.setattr(library, "original", lambda act: tmp_path / "doc.pdf")
+    monkeypatch.setattr(content, "whole_jpeg", Path.exists)  # what is drawn here is the tool's environment
     written = library.image("doc", 1).read_text()
     assert "PATH=" in written and "a-secret" not in written and "DATABASE_URL" not in written
 

@@ -269,6 +269,7 @@ class Library:
         }
         self._details: dict[str, dict] = {}
         self._unassessed: set[str] = set()
+        self._hashed: dict[tuple, str] = {}  # the originals held here, by path, time and size
         self._lock = threading.Lock()
 
     def documents(self) -> list[dict]:
@@ -467,6 +468,23 @@ class Library:
             raise FileNotFoundError(act_id)
         return path
 
+    def original_matches(self, act_id: str, recorded: str | None) -> bool:
+        """Whether the original file held here is the one its provenance records (KR-AP-01). A file not
+        fetched yet, or with no recorded hash, has nothing to disagree with."""
+        manifest, staging = self._where(act_id)
+        source = self._index[act_id].get("source_object") if manifest.get("_remote") else None
+        path = staging / "sources" / Path(source).name if source else staging / f"{act_id}.pdf"
+        if not recorded or not path.exists():
+            return True
+        seen = path.stat()
+        key = (str(path), seen.st_mtime_ns, seen.st_size)
+        if key not in self._hashed:
+            if len(self._hashed) >= 1000:
+                self._hashed.clear()
+            with path.open("rb") as file:
+                self._hashed[key] = hashlib.file_digest(file, "sha256").hexdigest()
+        return self._hashed[key] == recorded
+
     def reading(self, act_id: str) -> dict:
         """The reconciled reading, each page with its text-layer evidence as page["native"] where
         <id>.native.json holds evidence still bound to it (ingestion/native.py), and its units as
@@ -523,7 +541,9 @@ class Library:
         pdf = self.original(act_id) if manifest.get("_remote") else None  # fetched from the bucket
         folder = staging / "review-images" / (pdf.stem if pdf is not None else act_id)
         path = folder / f"page-{page}.jpg"
-        if path.exists():
+        if whole_jpeg(
+            path
+        ):  # one cut short or overwritten is drawn again, never shown or taken as seen (R05)
             try:
                 os.utime(path)  # recently used, so the bounded cache keeps it
             except OSError:
@@ -579,7 +599,28 @@ class Library:
                 capture_output=True,
                 timeout=120,
             )
+        if not whole_jpeg(path):
+            raise render.Failed(f"The image drawn of page {page} cannot be read")
         return path
+
+
+def whole_jpeg(path: Path) -> bool:
+    """Whether a file is a JPEG from its first mark to its last, with a picture's size in it."""
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return False
+    if not raw.startswith(b"\xff\xd8") or not raw.rstrip(b"\0").endswith(b"\xff\xd9"):
+        return False
+    at, sized = 2, False
+    while at + 4 <= len(raw) and raw[at] == 0xFF:
+        mark, length = raw[at + 1], int.from_bytes(raw[at + 2 : at + 4], "big")
+        if 0xC0 <= mark <= 0xCF and mark not in (0xC4, 0xC8, 0xCC):
+            sized = any(raw[at + 5 : at + 7]) and any(raw[at + 7 : at + 9])
+        if mark == 0xDA:  # the picture itself follows
+            return sized
+        at += 2 + length
+    return False
 
 
 def _from_reading(staging: Path, act_id: str, page: int, key: str) -> list[dict]:

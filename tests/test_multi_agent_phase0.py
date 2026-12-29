@@ -4,7 +4,7 @@ import json
 
 import pytest
 from fastapi.testclient import TestClient
-from test_workbench import signed
+from test_workbench import JPEG, signed
 
 from schema.jurisdictions import registry
 from workbench import content, record_view, review
@@ -108,7 +108,7 @@ def _make_world(tmp_path, monkeypatch, docs: list[dict], jurisdiction: str = "rw
     store.add_operator("approver@example.org", "App", {"reviewer", "approver"})
     library = content.Library(tmp_path)
     image = tmp_path / "page.jpg"
-    image.write_bytes(b"\xff\xd8\xff\xd9")
+    image.write_bytes(JPEG)
     monkeypatch.setattr(library, "image", lambda act_id, page: image)
     return store, library
 

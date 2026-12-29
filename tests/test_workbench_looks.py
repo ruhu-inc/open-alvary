@@ -43,7 +43,7 @@ def test_a_warning_is_marked_in_a_persons_name_and_shown_again_when_asked(world)
     save(reviewer, units=DOUBLED)
     [warning] = doubled(reviewer)
     assert warning["looked"] is None
-    assert mark(reviewer, warning["key"]).json() == {"key": warning["key"], "looked": True}
+    assert mark(reviewer, warning["key"]).json() == {"key": warning["key"], "looked": True, "marked": 1}
     [seen] = doubled(reviewer)
     assert seen["looked"]["by"] == "Rev" and seen["key"] == warning["key"]
     assert [e["action"] for e in world[0].events(ACT)][0] == "warning_looked_at"

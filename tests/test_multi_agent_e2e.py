@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import update
 from test_passkeys import ORIGIN, SoftKey
-from test_workbench import signed
+from test_workbench import JPEG, signed
 
 from workbench import claims, content
 from workbench.app import create_app
@@ -146,7 +146,7 @@ def env(tmp_path, monkeypatch):
 
     library = content.Library(staging)
     image = tmp_path / "page.jpg"
-    image.write_bytes(b"\xff\xd8\xff\xd9")
+    image.write_bytes(JPEG)
     monkeypatch.setattr(library, "image", lambda act_id, page: image)
 
     app = create_app(store, library, dev_login=True, relying=RelyingParty(ORIGIN))

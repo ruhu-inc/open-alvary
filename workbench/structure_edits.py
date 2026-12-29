@@ -297,7 +297,8 @@ CORRECTED_LINE = (
 
 
 def _lines_like(base, place):
-    """Every place on the page where the saved line is printed whole: (unit, byte)."""
+    """Every place on the page where the saved line is printed whole: (unit, byte). A line saved before the
+    whole of it was kept (``cut``) is known by its first 120 characters."""
     raw = base.serialized.text.encode()
     line = place["line"].encode()
     opens = not place["before"] or place["before"].endswith("\n")  # it was the start of a line
@@ -306,7 +307,8 @@ def _lines_like(base, place):
         at = raw.find(line, leaf.start, leaf.end) if leaf.page == place["page"] and line else -1
         while at >= 0:
             begins = not opens or at == leaf.start or raw[at - 1 : at] == b"\n"
-            if begins and (at + len(line) == leaf.end or raw[at + len(line) :][:1] == b"\n"):
+            ends = at + len(line) == leaf.end or raw[at + len(line) :][:1] == b"\n"
+            if begins and (ends or place.get("cut")):
                 found.append((leaf.unit, at))
             at = raw.find(line, at + 1, leaf.end)
     return found
@@ -320,15 +322,14 @@ def _neighbours(before, after):
 
 
 def _beside_the_same(raw, at, place):
-    """Whether a line stands beside a line it stood beside when the place was saved."""
+    """On which sides a line stands beside the line it stood beside when the place was saved: (before, after).
+    None for a side of which nothing was kept to compare."""
     then = _neighbours(place["before"], place["after"])
-    now = _neighbours(
-        raw[max(0, at - 480) : at].decode(errors="ignore"), raw[at : at + 480].decode(errors="ignore")
-    )
+    now = _neighbours(raw[:at].decode()[-480:], raw[at:].decode()[: len(place["line"]) + 480])
     # What was kept of each side is cut at 120 characters, so a long line is compared by what was kept.
-    before = then[0] and now[0] and now[0][0].endswith(then[0][0])
-    after = then[1] and now[1] and now[1][0].startswith(then[1][0])
-    return bool(before or after)
+    before = None if then[0] is None else bool(now[0] and now[0][0].endswith(then[0][0]))
+    after = None if then[1] is None else bool(now[1] and now[1][0].startswith(then[1][0]))
+    return before, after
 
 
 def _found_again(base, place):
@@ -336,16 +337,25 @@ def _found_again(base, place):
     nothing says they are the same ones: a place is never guessed (C03, KF-H1-01, KF-H1-02)."""
     raw = base.serialized.text.encode()
     if "line" not in place:  # saved before the whole line was kept
-        place = place | {"line": place["after"].split("\n", 1)[0]}
+        line = place["after"].split("\n", 1)[0]
+        place = place | {"line": line, "cut": len(line) == 120}
     found = _lines_like(base, place)
     if len(found) == 1 and place.get("copies") == 1:
         return found[0][1]
-    if found:  # printed more than once, then or now: only its neighbours tell which is which
-        beside = [at for _unit, at in found if _beside_the_same(raw, at, place)]
-        return beside[0] if len(beside) == 1 else None
+    sides = {at: _beside_the_same(raw, at, place) for _unit, at in found}
+    if "copies" not in place and len(found) == 1 and True in sides[found[0][1]]:
+        return found[0][1]  # saved before copies were counted: its line, beside one it stood beside
+    if found:
+        # Printed more than once, then or now, and only its neighbours tell which is which. One side is not
+        # enough: "Effective date" may stand above both copies, and the other copy is another provision (R02).
+        both = [at for at, side in sides.items() if True in side and False not in side]
+        if both:
+            return both[0] if len(both) == 1 else None
+        if len(found) >= place.get("copies", 1):
+            return None  # every copy is still here, and none stands where the saved one stood
     if place["before"] and not place["before"].endswith("\n"):
         return None
-    # The line itself was corrected: a line of the same unit that opens with its number and says nearly the
+    # The line itself was corrected, or its copy was (KR-H1-07): a line of the same unit that opens with its number and says nearly the
     # same. The number alone is no evidence: another provision may have taken it.
     said = place["line"].split(None, 1)
     near = []
@@ -356,7 +366,9 @@ def _found_again(base, place):
         for line in raw[leaf.start : leaf.end].split(b"\n"):
             words = line.decode().split(None, 1)
             if len(words) == 2 and words[0] == said[0]:
-                if SequenceMatcher(None, words[1], said[1], autojunk=False).ratio() >= CORRECTED_LINE:
+                told = words[1][: len(said[1])] if place.get("cut") else words[1]
+                alike = SequenceMatcher(None, told, said[1], autojunk=False).ratio() >= CORRECTED_LINE
+                if alike and (not found or (at not in sides and all(_beside_the_same(raw, at, place)))):
                     near.append(at)
             at += len(line) + 1
     return near[0] if len(near) == 1 else None

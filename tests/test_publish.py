@@ -1235,6 +1235,7 @@ class Collection:
         self.engine = connect(f"sqlite:///{tmp_path / 'review.db'}")
         self.jurisdiction = jurisdiction
         self.unreadable = set()
+        self.named = {}
         self.asked = []  # (document, with its text) of each state read, in order
 
     def add(self, doc, work, language="en", words="The Fund shall lend.", raw="7" * 64, **state):
@@ -1294,7 +1295,9 @@ class Collection:
                 # test says not; what was approved had them withheld where a record is given.
                 "materials": {} if found.get("unconfirmed")
                 or not (found["record"] or found["anonymisation"] != "none") else {
-                    "withheld_wording": publish.wording_hash(found["work"], found["record"] or rwanda_law())
+                    "withheld_wording": publish.wording_hash(
+                        found["work"], found["record"] or rwanda_law(), self.parties_named(act)
+                    )
                 },
             },
             "approvals": found.get("approvals") or [{"decision": "approved", "text_sha256": sha} for sha in approvals],
@@ -1311,6 +1314,14 @@ class Collection:
 
     def built(self, act, view):
         return self.docs[act["id"]]["record"] or rwanda_law()
+
+    def parties_named(self, act):
+        """As the review database keeps them: every party any record given here ever named."""
+        given = self.docs[act["id"]]["record"]
+        self.named.setdefault(act["id"], set()).update(
+            p.name for p in getattr(given and given.profile, "parties", ())
+        )
+        return sorted(self.named[act["id"]])
 
     def role_when_approved(self, act, head):
         return self.docs[act["id"]].get("role", "main")
@@ -2314,9 +2325,9 @@ def test_details_naming_someone_withheld_come_down_then_the_record_returns_witho
     assert "Bello" not in json.dumps([s.model_dump(mode="json") for s in store.load().sources])
 
 
-def marked_withheld(how):
+def marked_withheld(how, title=None):
     """The judgment a reviewer withholds a party of, by each way the form has, and what the form then says."""
-    record = named_judgment(title=NEUTRAL)
+    record = named_judgment(title=title or NEUTRAL)
     first, second = record.profile.parties
     profile, absent, form = {}, {}, {}
     if how == "one party":
@@ -2357,6 +2368,30 @@ def test_a_name_withheld_in_any_way_leaves_the_public_details(
     assert public_records(store) == (["rw-case"] if approved and decided else [])
     if approved and decided:  # back without the name, and not taken down again
         assert collection.run(store)["take_downs"]["rw"]["taken_down"] == 0
+
+
+@pytest.mark.parametrize("how", ["one party", "parties taken out", "name replaced"])
+def test_a_name_withheld_in_any_way_stays_out_of_a_title_that_keeps_it(case_named, store, how):
+    """R01, KR-LK-01: the second run put the name back, because by then no public details gave it."""
+    from rights.policy import public_corpus
+
+    case_named.docs["rw-case"].update(marked_withheld(how, title="Ada Bello v Example Services Limited"))
+    for run in range(4):
+        case_named.run(store)
+        assert "Bello" not in json.dumps(public_corpus(store.load()).model_dump(mode="json")), run
+    other = "[Withheld]" if how == "parties taken out" else "Example Services Limited"
+    assert title_of(store) == f"[Withheld] v {other}"
+
+
+def test_a_name_taken_out_is_withheld_and_a_name_corrected_is_not():
+    record = marked_withheld("name replaced")["record"]  # Example Services Limited is still named
+    named = ["Ada Bello", "Exampl Services Limited", "Example Services", publish.NAME_WITHHELD, ""]
+    assert publish.withheld_names(record, named) == ["Ada Bello"]
+    assert publish.withheld_names(named_judgment(), ["Ada Bello", "Musa Obi"]) == []  # it withholds nothing
+    assert not publish._one_party("Ada Bello", "Musa Bello") and publish._one_party("Bello", "Ada Bello")
+    # Given otherwise than it was: not masked, so refused.
+    other = named_judgment(title="Bello, Ada v Example").model_copy(update={"profile": record.profile})
+    assert publish.published_wording("rw-case", other, named)["names_left"]
 
 
 def test_one_party_withheld_is_masked_in_the_title_and_its_text_is_not_published(case_named, store):

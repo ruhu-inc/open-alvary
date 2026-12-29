@@ -276,6 +276,23 @@ class Review:
             "notices": notices,
         }
 
+    def parties_named(self, act: dict) -> list[str]:
+        """Every party's name the machine read or any saved revision of the Details gave, whatever they say
+        now: how publishing knows a name that was taken out in order to withhold it (R01, KR-LK-01). Every
+        document of the work counts, so that approving any of them confirms the same wording."""
+        key = self.details_key(act)
+        texts = [
+            d["id"] for d in self.library.documents() if self.details_key(d) == key and not d.get("part")
+        ]
+        given = [
+            self.described(self.library.act(i), None, self.library.reading(i), None)["values"]
+            for i in texts or [act["id"]]
+        ]
+        given += [row["details"] or {} for row in self.store.detail_history(key)]
+        rows = [row for values in given for row in values.get("profile.parties") or []]
+        names = (str(row.get("name") or "").strip() for row in rows if isinstance(row, dict))
+        return sorted({name for name in names if name})
+
     def built(self, act: dict, view: dict):
         """The validated record (document-record-1), or None while details are incomplete."""
         return self.record_and_problem(act, view)[0]
@@ -329,7 +346,8 @@ class Review:
         """Everything that decides a document's review status, read once: its pages, its details,
         and whether the latest approval still covers both exactly. With text, also the canonical
         text and structure (workbench.publication), whose errors block approval; lists of many
-        documents leave it out."""
+        documents leave it out, but for one that looks ready to approve: its text is what may say it is not,
+        and a list must not call ready what its own page does not."""
         reading = self.library.reading(document["id"])
         if prefetched is not None:
             latest = prefetched.get("latest", {})
@@ -364,7 +382,11 @@ class Review:
                 markers = structure_inventory.scan(final)
         built = (
             publication.build(publication.as_confirmed(document, self.store, record=record), final, reading)
-            if text or policy or correction or (head or {}).get("reading_choice")
+            if text
+            or policy
+            or correction
+            or (head or {}).get("reading_choice")
+            or (readiness["ready"] and not approved and not document.get("text_held"))
             else None
         )
         original = built

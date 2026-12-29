@@ -11,11 +11,12 @@ from collections import Counter, defaultdict
 from difflib import SequenceMatcher
 
 from workbench import content
+from workbench.page_hints import describes_picture
 from workbench.serialize import Issue, clean
 
 HYPHENS = "-\u00ad\u2010\u00ac"  # all that joining a paragraph over a page may take out of the words
 REPEATED_FROM = 200  # characters: shorter pages (a stamp, "SCHEDULE") may well be printed twice
-VERSION = "oa-source-2"  # 2: each region has its own bytes, and what was dropped from it is named
+VERSION = "oa-source-3"  # 2: each region has its own bytes. 3: every run dropped, and the reasons given
 
 
 def _solid(words: str) -> str:
@@ -179,19 +180,76 @@ def _own_words(moved: dict[int, list[tuple[int, int]]], units: list[list[str]]) 
     return out
 
 
-DROPPED_RUN = 3  # words missing in a row from a part that is otherwise there: more than a correction
+# A word whose loss changes what the law says however little of the line is gone with it.
+NEGATIVES = {
+    "not", "no", "nor", "never", "neither", "none", "cannot", "without", "unless", "except", "nothing",
+    "ne", "pas", "ni", "sans", "aucun", "aucune", "jamais", "sauf", "nul", "nulle", "nta", "ntabwo",
+}  # fmt: skip
+LIST_MARK = re.compile(r"\([a-z0-9]{1,4}\)", re.IGNORECASE)
 
 
-def _dropped(said: list[str], units: list[list[str]], reached: list[int]) -> str:
-    """The longest run of a part's words that review took out, with nothing or far less in place of it."""
+def _bare(word: str) -> str:
+    """A word as two readings of it are compared: no case, and no punctuation around it. A list mark keeps
+    its brackets, and a figure loses what parts its thousands ("12,000")."""
+    if LIST_MARK.fullmatch(word):
+        return word.casefold()
+    word = re.sub(r"^\W+|\W+$", "", word.casefold())
+    return re.sub(r"(?<=\d)[,\s](?=\d{3})", "", word)
+
+
+def _telling(word: str) -> bool:
+    return bool(
+        re.search(r"\d", word) or LIST_MARK.fullmatch(word) or word in NEGATIVES or word.endswith("n't")
+    )
+
+
+BESIDE = 2  # words on each side that say a second reading has the same place as review left it
+
+
+def _backed(check: str, beside: list[str], gone: list[str], last: bool) -> bool:
+    """Whether a second reading has a place as review left it: the words now there with their neighbours, and,
+    where nothing follows them in the part, not the words that went."""
+    at = check.find(f" {' '.join(beside)} ")
+    if at < 0:
+        return False
+    after = check[at + len(" ".join(beside)) + 1 :].split()
+    return not last or not after or after[0] not in gone
+
+
+def _dropped(
+    said: list[str],
+    units: list[list[str]],
+    reached: list[int],
+    source: list[list[str]],
+    checks: list[str] = (),
+) -> list[tuple[str, str]]:
+    """The runs of a part's words that review took out: two words or more with nothing in their place, or any
+    number, list mark or negative however short (R03, KR-H1-02). Words only joined, split or respelt are a
+    correction, and so is what another reading of the page (``checks``) has as review left it; a run that
+    stands elsewhere on the page as often as it was printed has moved."""
     now = [word for unit in reached for word in units[unit]]
-    everywhere = f" {' '.join(word for unit in units for word in unit)} "
-    runs = [
-        " ".join(said[a:b])
-        for how, a, b, c, d in SequenceMatcher(None, said, now, autojunk=False).get_opcodes()
-        if how in ("delete", "replace") and (b - a) - (d - c) >= DROPPED_RUN
-    ]
-    return max((run for run in runs if f" {run} " not in everywhere), key=len, default="")
+    here, there = [_bare(word) for word in said], [_bare(word) for word in now]
+    printed, kept = (
+        "\n".join(f" {' '.join(map(_bare, words))} " for words in every) for every in (source, units)
+    )
+    runs = []
+    for how, a, b, c, d in SequenceMatcher(None, here, there, autojunk=False).get_opcodes():
+        gone = [word for word in here[a:b] if word]
+        if how not in ("delete", "replace") or not gone or "".join(gone) == "".join(there[c:d]):
+            continue
+        lost = Counter(filter(_telling, gone)) - Counter(there[c:d])
+        whole = f" {' '.join(here[a:b])} "
+        beside = there[max(0, c - BESIDE) : d + BESIDE]
+        if len(beside) > d - c + 1 and any(_backed(check, beside, gone, d == len(there)) for check in checks):
+            continue
+        if (len(gone) - (d - c) >= 2 or lost) and kept.count(whole) < printed.count(whole):
+            near = (
+                f"after “{' '.join(said[max(0, a - 4) : a])}”"
+                if a
+                else f"before “{' '.join(said[b : b + 4])}”"
+            )
+            runs.append((" ".join(said[a:b]), near))
+    return runs
 
 
 def _said(node: dict) -> str:
@@ -200,6 +258,18 @@ def _said(node: dict) -> str:
 
 def _furniture(node: dict) -> str:
     return clean(str(node.get("text") or ""))
+
+
+def alike(words: str) -> str:
+    """Words as a running head repeats them: "Page 3" and "Page 4" are one, "Section 3 is repealed" and
+    "Section 4 is repealed" are not (only a number at either end is set aside)."""
+    return re.sub(r"^[\W\d]+|[\W\d]+$", "", words.casefold())
+
+
+def _running(pages: list[dict]) -> set[str]:
+    """What the machine itself called page furniture somewhere in the document."""
+    nodes = (node for page in pages for node in page["nodes"] if node["kind"] == "furniture")
+    return {words for node in nodes if (words := alike(_furniture(node)))}
 
 
 def _lost(page: dict) -> str:
@@ -211,14 +281,26 @@ def _lost(page: dict) -> str:
     return ""
 
 
-def _outcomes(page: dict, now: dict) -> list[dict]:
-    """What became of each region of one page: its outcome, the units it is in and its own words in them."""
+ENOUGH = 0.5  # how much of what another reader found on a lost page is in what review typed for it
+
+
+def _outcomes(page: dict, now: dict, running: frozenset | set = frozenset()) -> list[dict]:
+    """What became of each region of one page: its outcome, the units it is in and its own words in them.
+    ``running``: the document's running heads (_running), which are no part of the law at the head or the
+    foot of a page either, whatever this page's own reading called them."""
     nodes = page["nodes"]
     printed = [i for i, node in enumerate(nodes) if node["kind"] != "furniture"]
     said = {i: _said(nodes[i]) for i in printed}
     units = [" ".join(_parts(unit)).split() for unit in now["units"]]
     moved = dict(zip(printed, _aligned([said[i].split() for i in printed], units), strict=True))
     runs, out = _own_words(moved, units), []
+    source = [said[i].split() for i in printed]
+    checks = [
+        f" {' '.join(map(_bare, words.split()))} "
+        for words in (page.get("checks") or {}).values()
+        if isinstance(words, str)
+    ]
+    edges = {printed[0], printed[-1]} if printed and page["page"] > 1 else set()
     for i, node in enumerate(nodes):
         if i not in moved:
             out.append({"region": i, "outcome": "furniture", "words": _furniture(node)[:200]})
@@ -227,18 +309,41 @@ def _outcomes(page: dict, now: dict) -> list[dict]:
         outcome = "in_text" if kept == total else "changed" if kept else "left_out"
         row = {"region": i, "outcome": outcome, "units": sorted({unit for unit, _ in moved[i]})}
         row["runs"] = runs.get(i, {})
-        if outcome == "left_out":
+        if outcome == "left_out" and i in edges and alike(said[i]) in running:
+            row["outcome"], row["words"] = "furniture", said[i][:200]
+        elif outcome == "left_out" and describes_picture(said[i]):
+            row["outcome"], row["words"] = "picture", said[i][:200]  # the reader's own words, asked to go
+        elif outcome == "left_out":
             row["words"] = said[i][:200]
-        elif outcome == "changed" and (dropped := _dropped(said[i].split(), units, row["units"])):
-            row["dropped"] = dropped[:200]  # the part is there, and some of its words are not
+        elif outcome == "changed" and (
+            dropped := _dropped(said[i].split(), units, row["units"], source, checks)
+        ):
+            row["dropped"] = [
+                {"words": words[:200], "near": near} for words, near in dropped
+            ]  # the part is there, and these words are not
         out.append(row)
-    if (lost := _lost(page)) and not any(units):
-        # The page has no part of its own to follow: saved empty, it is words left out, not a blank page.
+    if (lost := _lost(page)) and _share(lost.split(), units) < ENOUGH:
+        # The page has no part of its own to follow: saved empty, or with other words, it is words left out.
         out.append({"region": len(out), "outcome": "left_out", "units": [], "runs": {}, "words": lost[:200]})
     return out
 
 
+def _share(words: list[str], units: list[list[str]]) -> float:
+    wanted = Counter(filter(None, map(_bare, words)))
+    found = Counter(_bare(word) for unit in units for word in unit)
+    return (wanted & found).total() / max(1, wanted.total())
+
+
 LEFT_OUT = "left_out"
+SAID = "Not in the text: "
+
+
+def repeated(message: str) -> str | None:
+    """What a whole part left out shares with the same line on other pages (alike); None for words lost from
+    the middle of a part, each of which is its own question."""
+    return alike(message[len(SAID) :]) or None if message.endswith("”") else None
+
+
 # Why words of the original are not in the text. Words of the law are put back: that is no reason here.
 REASONS = {
     "not_printed": "Nothing like it is printed there: the machine misread the page",
@@ -250,23 +355,28 @@ REASONS = {
 def left_out(reading: dict, final: list[dict]) -> list[Issue]:
     """Words read from the original that review took out, one issue for each part: a person says why each is
     not in the text, or puts it back, before the document can be approved (C08)."""
-    found = []
+    found, running = [], _running(reading["pages"])
     for page, now in zip(reading["pages"], final, strict=True):
         if not now.get("revision"):
             continue
-        for row in _outcomes(page, now):
-            words = row["words"] if row["outcome"] == "left_out" else row.get("dropped") or ""
-            if re.search(r"\w", words):  # rules and dots are no words
-                found.append(Issue("warning", LEFT_OUT, now["page"], None, f"Not in the text: “{words}”"))
+        for row in _outcomes(page, now, running):
+            whole = [{"words": row["words"]}] if row["outcome"] == "left_out" else []
+            for lost in whole or row.get("dropped") or []:
+                if re.search(r"\w", lost["words"]):  # rules and dots are no words
+                    near = f" ({lost['near']})" if "near" in lost else ""
+                    message = f"{SAID}“{lost['words']}”{near}"
+                    found.append(Issue("warning", LEFT_OUT, now["page"], None, message))
     return found
 
 
-def manifest(document: dict, reading: dict, final: list[dict], text, provenance: dict | None = None) -> dict:
+def manifest(
+    document: dict, reading: dict, final: list[dict], text, provenance: dict | None = None, reasons=()
+) -> dict:
     """The record of one build: its inputs and every region's outcome. Private: never published."""
     places, raw = _spans(text.serialized), text.serialized.text.encode()
-    pages = []
+    pages, running = [], _running(reading["pages"])
     for page, now in zip(reading["pages"], final, strict=True):
-        regions = _outcomes(page, now)
+        regions = _outcomes(page, now, running)
         for row in regions:
             if "runs" not in row:
                 continue
@@ -291,6 +401,8 @@ def manifest(document: dict, reading: dict, final: list[dict], text, provenance:
         "text_sha256": text.text_sha256,
         "structure_sha256": text.structure_sha256,
         "pages": pages,
+        # Why each part left out is not in the text, as the approver read it (R20).
+        **({"reasons": list(reasons)} if reasons else {}),
     }
     return out | {"digest": hashlib.sha256(content.canonical_json(out).encode()).hexdigest()}
 
@@ -307,7 +419,7 @@ def summary(document: dict, made: dict, serialized_issues: list[Issue]) -> dict:
             elif region["outcome"] == "left_out" and region["words"]:
                 left.append({"page": page["page"], "words": region["words"]})
             elif region.get("dropped"):
-                left.append({"page": page["page"], "words": region["dropped"], "part": True})
+                left += [{"page": page["page"], "words": d["words"], "part": True} for d in region["dropped"]]
     first, last = (document.get("pages") or [None, None])[:2]
     read = {page["page"] for page in made["pages"]}
     return {

@@ -8,7 +8,7 @@ import hashlib
 import json
 
 import pytest
-from test_workbench import ACT, approve, confirm_details, node, save, signed_in
+from test_workbench import ACT, JPEG, approve, confirm_details, node, save, signed_in
 
 from ingestion import native
 from workbench import content, routing
@@ -248,7 +248,7 @@ def world_of(found, tmp_path, monkeypatch):
     store.add_operator("reviewer@example.org", "Rev", {"reviewer"})
     library = content.Library(tmp_path)
     image = tmp_path / "page.jpg"
-    image.write_bytes(b"\xff\xd8\xff\xd9")
+    image.write_bytes(JPEG)
     monkeypatch.setattr(library, "image", lambda act_id, page: image)
     policy = tmp_path / "verification-routing.json"
     policy.write_text(json.dumps(DECIDED))

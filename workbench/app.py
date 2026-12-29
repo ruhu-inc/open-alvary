@@ -1096,7 +1096,10 @@ def create_app(
         if not publish.withholds(record):
             return None
         work = act.get("work") or act["id"]
-        return publish.published_wording(work, record) | {"hash": publish.wording_hash(work, record)}
+        named = review.parties_named(act)
+        return publish.published_wording(work, record, named) | {
+            "hash": publish.wording_hash(work, record, named)
+        }
 
     @app.get("/api/documents/{act_id}")
     def act_detail(request: Request, act_id: str):
@@ -1542,13 +1545,27 @@ def create_app(
                 (store.latest_component_details(act_id) or {}).get("revision", 0),
                 now["readiness"].get("ready"),
                 source_version(act_id, now),
+                reasons_given(act_id, now),
             ]
         )
 
     def source_version(act_id: str, now: dict) -> str:
         """The original file and everything the machine read from it, as the approver was shown them: words left
         out are found by comparing with these, so another file or another reading asks for another look (C04)."""
-        return structure_edits.digest([library.provenance(act_id).get("sha256"), now["reading"]])
+        return structure_edits.digest([retrieved(act_id, now).get("sha256"), now["reading"]])
+
+    def retrieved(act_id: str, now: dict) -> dict:
+        """Where the original came from and its hash, read once for one state of the document: what is checked,
+        what is shown and what the receipt names are then one source (R04)."""
+        if "provenance" not in now:
+            now["provenance"] = library.provenance(act_id)
+        return now["provenance"]
+
+    def reasons_given(act_id: str, now: dict) -> list[dict]:
+        """Why each part left out is not in the text, read once in the same way (R20)."""
+        if "reasons" not in now:
+            now["reasons"] = warning_looks.reasons(now["text"], store, act_id)
+        return now["reasons"]
 
     # What a refused signature calls each thing that changed since the page was opened (E6).
     SHOWN = {
@@ -1559,7 +1576,7 @@ def create_app(
         "structure_revision": "the structure correction",
         "details_sha256": "the Details",
         "approval_revision": "the approval",
-        "comparison": "the other readings or the review tasks",
+        "comparison": "the other readings, the review tasks or the reasons for what was left out",
     }
 
     def changed_since(act_id: str, now: dict, body: dict) -> list[str]:
@@ -1631,6 +1648,12 @@ def create_app(
             # Blind, as everywhere else: an approver may review pages too (one person may do both),
             # so the refusal names what is left to do, never which pages are the audit sample.
             raise HTTPException(409, {"message": message, "readiness": blind(ready)})
+        if not library.original_matches(act_id, retrieved(act_id, now).get("sha256")):
+            raise HTTPException(
+                409,
+                "The original file here is not the one that was retrieved and read, so it cannot be approved. "
+                "Tell an administrator.",
+            )
         if structure_followups.outstanding(store, act_id):
             raise HTTPException(409, "Resolve the outstanding structure review tasks before approval.")
         if (saved_comparison(act_id, now) or {}).get("stale"):
@@ -1666,7 +1689,12 @@ def create_app(
         """What became of every region of the original in the text as it now stands."""
         typed = publication.as_confirmed(act, store, record=now["record"])
         return source_regions.manifest(
-            typed, now["reading"], now["final"], now["text"], library.provenance(act["id"])
+            typed,
+            now["reading"],
+            now["final"],
+            now["text"],
+            retrieved(act["id"], now),
+            reasons_given(act["id"], now),
         )
 
     @app.get("/api/documents/{act_id}/source")

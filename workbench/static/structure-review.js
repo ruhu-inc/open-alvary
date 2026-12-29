@@ -73,7 +73,8 @@ async function structureView(actId, focusIssue = false) {
   }
   if (!data.structure_edit_enabled) return refuse("Structure corrections are not switched on for this document.");
   const mine = data.claim?.account === app.me.email, own = mine && data.claim.label === "unlabelled" && !app.me.agent;
-  // Their own claim, taken in another browser: this one asks for it, and the other saves no more with it.
+  // Their own claim, taken in another browser: this one asks for it. Either browser may carry on, and a save made
+  // on an older revision is refused whichever it comes from.
   const elsewhere = () => {
     const why = el("span", { class: "field-error", role: "alert" });
     const here = el("button", { type: "button", class: "primary", text: "Continue here", on: { click: async () => {

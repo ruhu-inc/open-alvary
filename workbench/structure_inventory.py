@@ -126,6 +126,55 @@ def _first_printed(number, words):
     return re.search(rf"(?<!\d)(?<!\d\.){re.escape(number)}(?!\w|\.\d)", words, re.IGNORECASE)
 
 
+# What a printed division calls itself, in the languages of the texts: a list's "TITRE 1" never opens "LIVRE 1".
+DIVISIONS = {
+    "part": "part", "partie": "part", "book": "book", "livre": "book", "title": "title", "titre": "title",
+    "sous-titre": "subtitle", "subtitle": "subtitle", "chapter": "chapter", "chapitre": "chapter",
+    "umutwe": "chapter", "schedule": "schedule", "annex": "annex", "annexe": "annex", "appendix": "appendix",
+}  # fmt: skip
+WITHIN_A_PROVISION = ("subsection", "paragraph", "subparagraph")
+
+
+def _figure(label):
+    """A label's number as two printings of it are compared: "1.0" is "1", "2A" is "2a"."""
+    found = NUMBER.search(label or "")
+    return re.sub(r"(?:\.0+)+$", "", found[0].casefold()) if found else None
+
+
+def _division(label):
+    words = re.findall(r"[^\W\d_]+(?:-[^\W\d_]+)*", (label or "").casefold())
+    return next((DIVISIONS[word] for word in words if word in DIVISIONS), None)
+
+
+def _other_level(entry, target):
+    """Whether an entry opens another kind of passage than it lists: "1." a schedule or a subsection, "TITRE 1"
+    a book (R09, KR-H1-01). Told from what each prints of itself."""
+    listed, opened = _division(entry.label), _division(target.label)
+    if listed is None and re.match(r"\W*\d", entry.label or ""):
+        return opened is not None or target.kind in WITHIN_A_PROVISION
+    return bool(listed and opened and listed != opened)
+
+
+def _another_branch(places, i):
+    """Whether an entry opens a passage outside the division listed above it, though that division has one of
+    the same kind and number: title 1 of book 4, listed under book 1 (R09)."""
+    entry, target = places[i]
+    figure = _figure(target.label)
+    if _division(entry.label) is None:
+        return False  # sections are numbered through the whole text, not within each division
+    for _entry, above in reversed(places[:i]):
+        if above is target or figure is None:
+            return False
+        inside = list(above.walk())[1:]
+        if target in inside:
+            return False
+        if any(n.kind == target.kind and n.label and _figure(n.label) == figure for n in inside):
+            return True
+        if above.kind != target.kind and above.children and not above.parent.parent:
+            return False  # the outermost division listed above has none: the list says no more
+    return False
+
+
 def _elsewhere(entries, nodes):
     """Contents entries that open a provision out of the list's own order while another provision of the same
     kind and number stands where the list has it: title 1 of book 4 for title 1 of book 1 (S3, C10)."""
@@ -134,21 +183,24 @@ def _elsewhere(entries, nodes):
         lists.setdefault(entry.parent.locator if entry.parent else None, []).append(entry)
     alike = {}
     for node in nodes.values():
-        number = NUMBER.search(node.label or "")
+        number = _figure(node.label)
         if number and node.kind != "contents_entry":
-            alike.setdefault((node.kind, number[0].casefold()), []).append(node)
+            alike.setdefault((node.kind, number), []).append(node)
     found = {}
     for listed in lists.values():
         places = [(e, nodes[e.target]) for e in sorted(listed, key=lambda e: e.start)]
         for i, (entry, target) in enumerate(places):
-            number = NUMBER.search(target.label or "")
+            if _another_branch(places, i):
+                found[entry.locator] = "in another division than the one it is listed under"
+                continue
+            number = _figure(target.label)
             low = places[i - 1][1].start if i else entry.end
             high = places[i + 1][1].start if i + 1 < len(places) else None
             if not number or low < target.start and (high is None or target.start < high):
                 continue
             if any(
                 other is not target and low < other.start and (high is None or other.start < high)
-                for other in alike[target.kind, number[0].casefold()]
+                for other in alike[target.kind, number]
                 if target.kind != "contents_entry"
             ):
                 found[entry.locator] = "out of the order of the list, though the one it lists is in its place"
@@ -158,6 +210,12 @@ def _elsewhere(entries, nodes):
 def _opening(raw, node):
     """The first printed line of a passage."""
     return raw[node.start : node.end].decode().strip().split("\n", 1)[0]
+
+
+def _opens_with(number, opening):
+    """Whether a line starts with a number of its own, or with it after what it numbers ("Section 2 -")."""
+    at = _first_printed(number, opening)
+    return bool(at) and len(re.findall(r"\w+", opening[: at.start()])) <= 2
 
 
 def _titled(entry, opening):
@@ -191,19 +249,21 @@ def destinations(serialized, root):
             why = "quoted words" if around.kind == "quotation" else "not a provision of this text"
         elif target is root:
             why = "the whole document"
+        elif _other_level(entry, target):
+            why = "which is another kind of passage"
         elif (
             number
             and not target.label
-            and not _first_printed(number[0], _opening(raw, target))
+            and not _opens_with(number[0], _opening(raw, target))
             # Printed without its number, which the list gives it (number_from_contents): its title must be there.
             and not _titled(raw[entry.start : entry.end].decode(), _opening(raw, target))
         ):
             why = f"where “{number[0]}” is not the printed number"
         elif number and target.label and NUMBER.search(target.label):
             words = raw[target.start : target.end].decode()
-            at = _first_printed(number[0], words)
             own = NUMBER.search(target.label)[0]
-            if own.casefold() != number[0].casefold() or not at:
+            at = _first_printed(number[0], words) or _first_printed(own, words)
+            if _figure(own) != _figure(number[0]) or not at:
                 why = f"where “{number[0]}” is not the printed number"
         why = why or misplaced.get(entry.locator)
         if why:

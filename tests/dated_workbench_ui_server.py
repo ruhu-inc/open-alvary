@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 
 import pytest
 import uvicorn
-from test_workbench import ACT, reading
+from test_workbench import ACT, JPEG, reading
 from test_workbench_dated import LATER, edition
 
 from workbench import content
@@ -25,7 +25,7 @@ if __name__ == "__main__":
         store.add_operator("agent@example.org", "Review agent", {"reviewer"}, agent=True)
         library = content.Library(root)
         image = root / "page.jpg"
-        image.write_bytes(b"\xff\xd8\xff\xd9")
+        image.write_bytes(JPEG)
         patch.setattr(library, "image", lambda act_id, page: image)
         world = (store, library)
         edition(world, root, patch, ACT, "1. Accounts prepared under section 199 of this Act.")

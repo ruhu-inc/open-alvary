@@ -192,12 +192,17 @@ function seriesForm(lists, from, onSend, { start = {}, onCancel = null } = {}) {
   const read = (rows) => [...rows.children].map((row) => Object.fromEntries(Object.entries(row.fields).map(([key, control]) => [key, control.value.trim()])));
   const send = el("button", { class: "primary", type: "submit", text: from ? "Propose this change" : "Propose the series" });
   const said = el("div", { role: "alert" });
-  const formFields = el("form", { class: "series-form", on: { submit: async (event) => {
+  // The browser's own bubble goes away and says nothing to come back to: each message is on the page.
+  const formFields = el("form", { class: "series-form", novalidate: true, on: { submit: async (event) => {
     event.preventDefault();
     // What is missing is said at its own field, and the first one takes the focus.
     const firstName = nameRows.querySelector("input");
-    const missing = [!read(nameRows).some((n) => n.name) && [firstName || nameRows, "Give the series at least one name."],
-      !evidence.value.trim() && [evidence, "Give the address where the series and its name were checked."]].filter(Boolean);
+    const missing = [!place.disabled && !place.value && [place, "Choose the place the series is from."],
+      !languages.value.trim() && [languages, "Give at least one language, for example en."],
+      !read(nameRows).some((n) => n.name) && [firstName || nameRows, "Give the series at least one name."],
+      !evidence.value.trim() && [evidence, "Give the address where the series and its name were checked."],
+      ...[...formFields.querySelectorAll("input[type=url]")].map((field) => !field.validity.valid && [field, "Give the whole web address, starting with https://."]),
+    ].filter(Boolean).sort(([a], [b]) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
     said.replaceChildren();
     formFields.querySelectorAll(".field-error").forEach((e) => e.remove());
     formFields.querySelectorAll("[aria-invalid]").forEach((e) => { e.removeAttribute("aria-invalid"); e.removeAttribute("aria-describedby"); });
@@ -206,7 +211,10 @@ function seriesForm(lists, from, onSend, { start = {}, onCancel = null } = {}) {
       field.setAttribute("aria-invalid", "true"); field.setAttribute("aria-describedby", id);
       field.after(el("span", { class: "field-error", id, text }));
     });
-    if (missing.length) return missing[0][0].focus();
+    if (missing.length) {
+      missing[0][0].focus({ preventScroll: true });
+      return missing[0][0].scrollIntoView({ block: "center" }); // Safari does not bring a focused choice into view
+    }
     send.disabled = true;
     const printed = languages.value.split(",").map((code) => code.trim().toLowerCase()).filter(Boolean);
     const refused = await onSend({

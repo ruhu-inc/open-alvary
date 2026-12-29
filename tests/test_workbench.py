@@ -24,6 +24,23 @@ FLAG = {
 }
 
 
+JPEG = bytes.fromhex(  # one dot, whole: a browser draws it
+    "ffd8ffc00011080001000103012200021101031101ffc4001f00000105010101010101000000000000000001020304050607"
+    "08090a0bffc400b5100002010303020403050504040000017d01020300041105122131410613516107227114328191a10823"
+    "42b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a535455565758595a6364"
+    "65666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2"
+    "c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffc4001f010003010101010101"
+    "0101010000000000000102030405060708090a0bffc400b51100020102040403040705040400010277000102031104052131"
+    "061241510761711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a262728292a35363738393a43"
+    "4445464748494a535455565758595a636465666768696a737475767778797a82838485868788898a92939495969798999aa2"
+    "a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9eaf2f3f4f5f6f7"
+    "f8f9faffdb004300020202020202030202030503030305060505050506080606060606080a0808080808080a0a0a0a0a0a0a"
+    "0a0c0c0c0c0c0c0e0e0e0e0e0f0f0f0f0f0f0f0f0f0fffdb00430102020204040407040407100b090b101010101010101010"
+    "1010101010101010101010101010101010101010101010101010101010101010101010101010101010ffdd00040001ffda00"
+    "0c03010002110311003f00fdaca28a2b4333ffd9"
+)
+
+
 def node(text, kind="paragraph", **extra):
     return {"kind": kind, "level": kind, "text": text, "page": 1, **extra}
 
@@ -70,7 +87,7 @@ def world(tmp_path, monkeypatch):
     store.add_operator("approver@example.org", "App", {"reviewer", "approver"})
     library = content.Library(tmp_path)
     image = tmp_path / "page.jpg"
-    image.write_bytes(b"\xff\xd8\xff\xd9")
+    image.write_bytes(JPEG)
     monkeypatch.setattr(library, "image", lambda act_id, page: image)
     return store, library
 
@@ -231,13 +248,13 @@ def test_a_deployed_collection_shows_its_prepared_page_images_without_the_pdf(tm
     (tmp_path / f"{ACT}.reading.json").write_text(json.dumps(reading()))
     folder = tmp_path / "review-images" / ACT
     folder.mkdir(parents=True)
-    (folder / "page-1.jpg").write_bytes(b"\xff\xd8 prepared")
+    (folder / "page-1.jpg").write_bytes(JPEG)
     library = content.Library(tmp_path)
     # The deployed workbench mounts the collection read-only: its images are served, never touched.
     monkeypatch.setattr(
         content.os, "utime", lambda path: (_ for _ in ()).throw(OSError(30, "Read-only file system"))
     )
-    assert library.image(ACT, 1).read_bytes() == b"\xff\xd8 prepared"
+    assert library.image(ACT, 1).read_bytes() == JPEG
     with pytest.raises(FileNotFoundError):
         library.image(ACT, 2)  # neither a prepared image nor a PDF to render one from
 
@@ -2132,7 +2149,7 @@ def test_a_deployed_workbench_renders_pages_itself_once_per_source_and_keeps_its
 
     def pdftoppm(command, **kwargs):
         ran.append(command)
-        Path(command[-1] + ".jpg").write_bytes(b"\xff\xd8 image")
+        Path(command[-1] + ".jpg").write_bytes(JPEG)
         return subprocess.CompletedProcess(command, 0, b"", b"")
 
     monkeypatch.setattr(content, "_STORES", {"test-bucket": Bucket()})
@@ -2145,7 +2162,7 @@ def test_a_deployed_workbench_renders_pages_itself_once_per_source_and_keeps_its
     library = content.Library(tmp_path)
     english = library.image("rw-law-009-2026-en", 3)
     french = library.image("rw-law-009-2026-fr", 3)
-    assert english == french and english.read_bytes() == b"\xff\xd8 image"
+    assert english == french and english.read_bytes() == JPEG
     assert len(ran) == 1 and "pdftoppm" in ran[0] and "docker" not in ran[0]
     assert asked.count("sources/rw/minijust-gazette/abc.pdf") == 1  # one copy of the issue for both
     # A cache past its budget drops what was used least recently.
@@ -2707,6 +2724,20 @@ def test_a_judgment_with_names_withheld_is_approved_on_the_wording_it_will_be_pu
     assert head["materials"]["withheld_wording"] == shown["hash"]
     work_record = built_record(store, library, act)
     assert shown["hash"] == publish.wording_hash(library.act(act).get("work") or act, work_record)
+    # The name taken out of the list, or replaced, and left in the title: it is masked all the same (R01).
+    for revision, parties in enumerate(
+        ([], [{"name": "[Withheld]", "role": "claimant", "anonymised": "yes"}]), 1
+    ):
+        given["profile.parties"] = [*parties, given["profile.parties"][-1]] if parties else []
+        gone = dict(absent) if parties else absent | {"profile.parties": "withheld"}
+        body = {"expected_revision": revision, "status": "confirmed", "details": given, "absent": gone}
+        kept = browser.post(f"/api/documents/{act}/details", json=body)
+        assert kept.status_code == 200, kept.text
+        shown = browser.get(f"/api/documents/{act}").json()["withheld_wording"]
+        assert "BELLO" not in shown["title"] and "[Withheld] -VS- " in shown["title"]
+        given["profile.parties"] = [
+            {"name": "Example Services Limited", "role": "defendant", "anonymised": "no"}
+        ]
 
 
 def built_record(store, library, act_id):

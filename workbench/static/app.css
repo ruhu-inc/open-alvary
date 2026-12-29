@@ -654,11 +654,13 @@ input[aria-invalid="true"] { border-color: var(--high); }
 .series-row { display: flex; gap: .4rem; flex-wrap: wrap; align-items: flex-start; }
 .series-row > button { margin-top: 1.45rem; } /* level with the fields, under their labels */
 .left-out-reason { display: flex; flex-wrap: wrap; gap: .4rem .6rem; align-items: center; margin: .3rem 0; }
-.left-out-reason select { max-width: 34rem; flex: 1 1 14rem; min-width: 0; }
+/* As wide as its row, never as its longest reason: that made the page scroll sideways on a phone. */
+.left-out-reason select { width: 14rem; max-width: min(100%, 34rem); flex: 1 1 14rem; min-width: 0; }
 .left-out-reason a { white-space: nowrap; }
 .editor-field .series-row input, .editor-field .series-row select, .series-row input, .series-row select { width: auto; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: .35rem .5rem; }
 .editor-field .series-row .grow { flex: 1 1 16rem; min-width: 12rem; }
 .series-form { margin-top: .6rem; }
+.series-form :is(input, select, textarea) { scroll-margin: 11rem 0 6rem; } /* clear of the sticky header, and its label with it */
 .series-reason { border-left: 4px solid var(--high); padding-left: .8rem; margin-top: .6rem; }
 .series-pick input[type=text] { width: min(100%, 32rem); }
 .series-picker { list-style: none; padding: 0; margin: .3rem 0; display: grid; gap: .25rem; }

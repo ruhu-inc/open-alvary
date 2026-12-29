@@ -81,6 +81,7 @@ class _Review:
         return SimpleNamespace(
             expressions=[SimpleNamespace(language="en")],
             identity=SimpleNamespace(family="judgment", type="judgment"),
+            absent={},
         )
 
 

@@ -23,6 +23,7 @@ from workbench import content
 
 ROOT = Path(__file__).resolve().parents[1]
 URL = "http://render.test"
+DOT = bytes.fromhex("ffd8ffc0000b080001000101011100ffda0008010100003f0000ffd9")  # a JPEG of one grey dot
 POPPLER = shutil.which("pdftoppm")
 needs_poppler = pytest.mark.skipif(POPPLER is None, reason="pdftoppm is not installed")
 
@@ -429,12 +430,12 @@ def test_the_workbench_in_service_mode_draws_nothing_itself(staged, monkeypatch,
         sent.append(
             (request.url.path, dict(request.url.params), request.headers["authorization"], request.read())
         )
-        return httpx.Response(200, content=render.JPEG + b"page two")
+        return httpx.Response(200, content=DOT)
 
     real = httpx.Client
     monkeypatch.setattr(httpx, "Client", lambda **kwargs: real(transport=httpx.MockTransport(renderer)))
     path = staged.image("doc", 2)
-    assert path.read_bytes() == render.JPEG + b"page two"
+    assert path.read_bytes() == DOT
     assert sent == [("/pages", {"page": "2", "dpi": "150"}, "Bearer id-token", made_pdf())]
     assert staged.image("doc", 2) == path and len(sent) == 1  # drawn once, then kept
 
@@ -456,8 +457,9 @@ def test_a_failing_renderer_fails_the_page_and_nothing_is_drawn_here(staged, mon
 
 def test_the_deployed_workbench_draws_through_the_service_end_to_end(staged, faked, monkeypatch):
     # The workbench's own client and the service, joined in this process, with a pdftoppm that marks its image.
-    fake_pdftoppm(faked, 'printf "\\377\\330\\377 drawn by the service" > "$last.jpg"')
+    (faked / "dot.jpg").write_bytes(DOT)
+    fake_pdftoppm(faked, f'cp "{faked}/dot.jpg" "$last.jpg"')
     monkeypatch.setenv("ALVARY_RENDER", "service")
     monkeypatch.setenv("ALVARY_RENDER_URL", URL)
     monkeypatch.setattr(httpx, "Client", lambda **kwargs: TestClient(render.app, base_url=URL))
-    assert staged.image("doc", 1).read_bytes() == render.JPEG + b" drawn by the service"
+    assert staged.image("doc", 1).read_bytes() == DOT

@@ -70,6 +70,7 @@ from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field, fields, is_dataclass, replace
 from datetime import UTC, date, datetime, timedelta
+from difflib import SequenceMatcher
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import unquote_plus, urlsplit
@@ -311,6 +312,9 @@ class Approved:
     # the record publishes as its status (Phase 2A). None where there is none, or the record could not be
     # read: then the approved Details' copy, as before.
     status: dict | None = None
+    # Every party the machine or any saved Details ever named (Review.parties_named), for a record that
+    # withholds: a name taken out of the Details is withheld too, and the Details no longer say it.
+    ever_named: tuple[str, ...] = ()
 
 
 def from_workbench(
@@ -381,7 +385,10 @@ def from_workbench(
                 "head": head,
                 "confirmed": set(),
                 "has_publication_url": False,
+                "ever_named": set(),
             }
+            if withholds(record):
+                found["ever_named"].update(review.parties_named(act))
             if ((now.get("view") or {}).get("values") or {}).get("publication.url"):
                 found["has_publication_url"] = True
             confirmed = (head.get("materials") or {}).get("withheld_wording")
@@ -417,6 +424,7 @@ def from_workbench(
                 frozenset(found["confirmed"]),
                 found["has_publication_url"],
                 checked,
+                tuple(sorted(found["ever_named"])),
             )
         )
     return approved, waiting
@@ -617,17 +625,48 @@ def withholds(record) -> bool:
     )
 
 
-def withheld_names(record) -> list[str]:
-    """The party names a reviewer withheld: those marked Withheld, or every party when all names are."""
-    profile = getattr(record, "profile", None)
-    level = getattr(profile, "anonymisation", "none")
-    if level != "full" and not any(getattr(p, "anonymised", False) for p in getattr(profile, "parties", ())):
+def withheld_names(record, ever_named=()) -> list[str]:
+    """The party names a reviewer withheld: those marked Withheld, every party when all names are, and any
+    name the Details once gave and no longer do (``ever_named``): taking a name out or writing "[Withheld]"
+    over it withholds it as much as the mark does (R01, KR-LK-01). A name corrected to that of a party who
+    is still named is no such name."""
+    if not withholds(record):
         return []
-    return [
-        p.name
-        for p in profile.parties
-        if (level == "full" or p.anonymised) and p.name.strip() not in ("", NAME_WITHHELD)
-    ]
+    named = parties_shown(record)
+    parties = [p.name for p in getattr(getattr(record, "profile", None), "parties", ())]
+    names = [name for name in parties if name not in named and name.strip() not in ("", NAME_WITHHELD)]
+    for name in ever_named:
+        if name.strip() not in ("", NAME_WITHHELD, *names) and not any(_one_party(name, n) for n in named):
+            names.append(name)
+    return names
+
+
+def parties_shown(record) -> list[str]:
+    """The parties of a record whose names are given: no word of theirs tells of one withheld."""
+    profile = getattr(record, "profile", None)
+    if getattr(profile, "anonymisation", "none") == "full":
+        return []
+    return [p.name for p in getattr(profile, "parties", ()) if not p.anonymised and p.name.strip()]
+
+
+SPELT_ALIKE = 0.75  # how much of two words is the same where one is a misreading of the other
+
+
+def _one_party(one: str, other: str) -> bool:
+    """Whether two names are one party's, misread or given in part: every word of the shorter is in the
+    longer, as it stands or nearly ("Bello", "Ada Belo" and "Ada Bello"; never "Ada Bello" and "Musa Bello")."""
+    short, long = sorted(([t[2] for t in _tokens(name)] for name in (one, other)), key=len)
+    left = list(long)
+    for word in short:
+        alike = next(
+            (w for w in left if w == word or min(len(w), len(word)) > 3
+             and SequenceMatcher(None, w, word, autojunk=False).ratio() >= SPELT_ALIKE),
+            None,
+        )  # fmt: skip
+        if alike is None:
+            return False
+        left.remove(alike)
+    return bool(short)
 
 
 def withhold(text, names: list[str]):
@@ -654,29 +693,31 @@ def withhold(text, names: list[str]):
     return text
 
 
-def still_named(texts, names: list[str]) -> bool:
+def still_named(texts, names: list[str], shown=()) -> bool:
     """Whether a word of a withheld name is left in what would be published (a name cited differently,
-    reversed, in part, or in another spelling of the same letters)."""
+    reversed, in part, or in another spelling of the same letters). ``shown``: the parties still named, whose
+    names are set aside first ("Ada Example" is withheld, "Example Services Limited" is not)."""
     words = name_words(names)
     for text in texts:
-        for match in NAME_TOKEN.finditer(unicodedata.normalize("NFC", text or "")):
+        for match in NAME_TOKEN.finditer(unicodedata.normalize("NFC", withhold(text, shown) or "")):
             if _forms(match.group()) & words:
                 return True
     return False
 
 
-def named_in_link(link: str | None, names: list[str]) -> bool:
+def named_in_link(link: str | None, names: list[str], shown=()) -> bool:
     """Whether a link's path, query or fragment names a withheld party, however it spells the name there:
     a slug, an encoded space, another case, no accents. Its host is the publisher's, never a party's."""
     if not link or not names:
         return False
     found = urlsplit(link)
-    said = _spelt(" ".join((found.path, found.query, found.fragment)))
-    joined = f" {' '.join(said)} "
+    joined = f" {' '.join(_spelt(' '.join((found.path, found.query, found.fragment))))} "
+    for spelt in filter(None, map(_spelt, shown)):  # a party still named, as in still_named
+        joined = joined.replace(f" {' '.join(spelt)} ", " ")
     if any(spelt and f" {' '.join(spelt)} " in joined for spelt in (_spelt(name) for name in names)):
         return True
     words = name_words(names)
-    return any(w in words for w in said)
+    return any(w in words for w in joined.split())
 
 
 def _spelt(text: str) -> list[str]:
@@ -684,11 +725,11 @@ def _spelt(text: str) -> list[str]:
     return re.findall(r"[a-z0-9]+", plain)
 
 
-def published_wording(work: str, record) -> dict:
+def published_wording(work: str, record, ever_named=()) -> dict:
     """What the catalogue will show of a record, with any withheld name given as NAME_WITHHELD: its title,
     citation, summary and other names (aliases), and whether a word of a withheld name is still in them.
     The approver sees and confirms exactly this (workbench approval); publishing checks it is unchanged."""
-    withheld = withheld_names(record)
+    withheld = withheld_names(record, ever_named)
     citation = record.identity.citations[0].text if record.identity.citations else record.identity.title
     title = withhold(record.identity.title, withheld)
     citation = withhold(citation, withheld)
@@ -701,27 +742,29 @@ def published_wording(work: str, record) -> dict:
         "citation": citation,
         "summary": summary,
         "aliases": others,
-        "names_left": bool(withheld) and still_named([title, citation, summary, *others], withheld),
+        "names_left": bool(withheld)
+        and still_named([title, citation, summary, *others], withheld, parties_shown(record)),
     }
 
 
-def wording_hash(work: str, record) -> str | None:
+def wording_hash(work: str, record, ever_named=()) -> str | None:
     """The hash of published_wording, which an approval of a record with names withheld records; None for
     a record that withholds nothing."""
     if not withholds(record):
         return None
-    shown = published_wording(work, record)
+    shown = published_wording(work, record, ever_named)
     words = [shown["title"], shown["citation"], shown["summary"] or "", *shown["aliases"]]
     return hashlib.sha256(json.dumps(words, ensure_ascii=False).encode()).hexdigest()
 
 
-def names_anyone(texts, names: list[str], links=()) -> bool:
+def names_anyone(texts, names: list[str], links=(), shown=()) -> bool:
     """Whether what is public now names a withheld party: a whole name as it was withheld, a word of one
     (still_named), or either in a link."""
+    texts = [withhold(text, shown) for text in texts if text]
     return bool(names) and (
-        any(withhold(text, names) != unicodedata.normalize("NFC", text) for text in texts if text)
+        any(withhold(text, names) != unicodedata.normalize("NFC", text) for text in texts)
         or still_named(texts, names)
-        or any(named_in_link(link, names) for link in links)
+        or any(named_in_link(link, names, shown) for link in links)
     )
 
 
@@ -746,16 +789,16 @@ def catalogue_entries(item: Approved, decision: dict) -> dict:
         kind=kind,
         official_url=official.get(kind, official.get("*", url)),
     )
-    withheld = withheld_names(record)
-    shown = published_wording(item.work, record)
+    withheld = withheld_names(record, item.ever_named)
+    shown = published_wording(item.work, record, item.ever_named)
     title, citation, summary = shown["title"], shown["citation"], shown["summary"]
     cited = aliases(item.work, citation, record.identity, withheld)
-    if withheld and (shown["names_left"] or named_in_link(url, withheld)):
+    if withheld and (shown["names_left"] or named_in_link(url, withheld, parties_shown(record))):
         raise Refused(
             f"{item.work}: names are withheld in this case, but its title, citations, summary or official link "
             "would still name a withheld party: edit them"
         )
-    if withholds(record) and wording_hash(item.work, record) not in item.confirmed:
+    if withholds(record) and wording_hash(item.work, record, item.ever_named) not in item.confirmed:
         raise Refused(
             f"{item.work}: names are withheld in this case: approve it again, confirming its title, citation "
             "and summary as they will be published"
@@ -1228,7 +1271,7 @@ def publish_records(
             by_id["authorities"][entry["authority"].id] = entry["authority"]
         for alias in entry["citations"]:
             _put(corpus, "citations", alias)
-        hidden = withheld_names(item.record) + formerly_named(by_id["sources"].get(item.work), item.record)
+        hidden = no_longer_named(by_id["sources"].get(item.work), item)
         _mask_old_aliases(corpus, item.work, hidden, {c.id for c in entry["citations"]})
         if existing is not None and _owned_beyond_records(existing):
             # A later text decision or an operator's hold owns this rights record and the note on what
@@ -3232,9 +3275,10 @@ def still_naming(corpus: Corpus, approved: list[Approved], told=lambda works: {}
         # A record that withholds is published without details: one that shows them was published before.
         if sources[item.work].details is not None:
             found.add(item.work)
-        if names := withheld_names(item.record) + formerly_named(sources[item.work], item.record):
+        if names := no_longer_named(sources[item.work], item):
             unnamed[item.work] = names
     logged = told(set(unnamed))
+    records = {item.work: item.record for item in approved}
     for work, names in unnamed.items():
         source = sources[work]
         cited = [c.value for c in corpus.citations if c.source_id == work]
@@ -3250,18 +3294,16 @@ def still_naming(corpus: Corpus, approved: list[Approved], told=lambda works: {}
             ],
             names,
             links=[str(source.canonical_url), *said["links"]],
+            shown=parties_shown(records[work]),
         ):
             found.add(work)
     return found
 
 
-def formerly_named(source, record) -> list[str]:
-    """The parties a public record's details name that the reviewed record, which withholds something, no
-    longer does: their names were taken out or replaced, which is how they were withheld."""
-    if source is None or source.details is None or not withholds(record):
-        return []
-    still = {p.name for p in getattr(record.profile, "parties", ())}
-    return [p.name for p in source.details.case_parties if p.name not in still and p.name != NAME_WITHHELD]
+def no_longer_named(source, item: Approved) -> list[str]:
+    """The names withheld from a record, with those only its public details still give."""
+    public = source.details.case_parties if source is not None and source.details is not None else ()
+    return withheld_names(item.record, [*item.ever_named, *(p.name for p in public)])
 
 
 def told_by(store):
@@ -3814,12 +3856,13 @@ def _bounded_scope(readings, previous, store, last, inventory, told, inputs=None
         unnamed = {
             item.work: names
             for item in probe.approved
-            if (names := withheld_names(item.record)) and item.work in inventory.flagged
+            if (names := withheld_names(item.record, item.ever_named)) and item.work in inventory.flagged
         }
         logged = told(set(unnamed)) if unnamed else {}
+        shown_parties = {i.work: parties_shown(i.record) for i in probe.approved if i.work in unnamed}
         for work, names in unnamed.items():
             said = logged.get(work) or {"words": [], "links": []}
-            if names_anyone(said["words"], names, links=said["links"]):
+            if names_anyone(said["words"], names, links=said["links"], shown=shown_parties[work]):
                 also.append((work, "the change log still names someone now withheld"))
         # A text held in the collection, or no longer held, is said on its document (texts_from_workbench).
         for document, act in probe.documents.items():

@@ -8,8 +8,8 @@ A mark holds for one warning on one text: its key is made from the warning's kin
 words it points at (the whole text, for a warning about the document). Where any of them changes, the key does,
 and the warning is shown again. One kind does wait for an answer: words of the original that review left out.
 Marking one says why it is not in the text (source_regions.REASONS), and until each has a reason the document is
-not ready for approval. A mark is no part of the text, the Details or the approval, so marking one
-changes none of them, and pages are routed to review as before. An error cannot be marked: it is fixed.
+not ready for approval. A mark is no part of the text or the Details, so marking one changes neither, and pages
+are routed to review as before; those reasons are signed with the approval, and stand while it does (R20). An error cannot be marked: it is fixed.
 """
 
 import hashlib
@@ -58,6 +58,31 @@ def unanswered(text: publication.Text, store, act_id: str) -> list:
     ]
 
 
+def reasons(text: publication.Text, store, act_id: str) -> list[dict]:
+    """Each part left out and why, as someone said: what an approval signs with the text (R20)."""
+    left = [
+        (issue, key)
+        for issue, key in zip(text.warnings, keys(text), strict=True)
+        if issue.code == source_regions.LEFT_OUT
+    ]
+    marks = store.warning_looks(act_id) if left else {}
+    said = [(issue, marks.get(key) or {}) for issue, key in left]
+    return [
+        {"page": issue.page, "words": issue.message, "why": mark["reason"] if mark.get("looked") else None}
+        for issue, mark in said
+    ]
+
+
+def like(text: publication.Text, key: str) -> list[tuple[str, object]]:
+    """The parts left out whose words are those of the warning ``key`` but for a number at either end: one
+    running head on many pages, answered once (KR-H1-03)."""
+    left = {k: i for i, k in zip(text.warnings, keys(text), strict=True) if i.code == source_regions.LEFT_OUT}
+    said = source_regions.repeated(left[key].message) if key in left else None
+    if said is None:
+        return [(key, left[key])] if key in left else []
+    return [(k, i) for k, i in left.items() if source_regions.repeated(i.message) == said]
+
+
 def summary(text: publication.Text, store, act_id: str) -> dict:
     """The text's check as the document page shows it: each warning with its key and, where someone looked
     at it, who and when. ``words`` is the message as a person reads it, without the addresses in it."""
@@ -72,6 +97,8 @@ def summary(text: publication.Text, store, act_id: str) -> dict:
     names = store.names({m["author"] for m in marks.values() if m["looked"]})
     for warning, key in zip(out["warnings"], keys(text), strict=True):
         warning["key"] = key
+        if warning["code"] == source_regions.LEFT_OUT:
+            warning["like"] = source_regions.repeated(warning["message"])
         mark = marks.get(key)
         warning["looked"] = (
             {
@@ -100,7 +127,8 @@ def install(app: FastAPI, store, library, review, *, siblings, evict) -> None:
             act = library.act(act_id)
         except KeyError as error:
             raise HTTPException(404, "No such document") from error
-        text = review.state(act, text=True)["text"]
+        now = review.state(act, text=True)
+        text = now["text"]
         warning = dict(zip(keys(text), text.warnings, strict=True)).get(key)
         if warning is None:
             raise HTTPException(
@@ -116,6 +144,14 @@ def install(app: FastAPI, store, library, review, *, siblings, evict) -> None:
                 )
         else:
             reason = None
+        if warning.code == source_regions.LEFT_OUT and now["approved"]:
+            raise HTTPException(
+                409,
+                "The approval rests on the reasons given for what was left out. Revoke it before you change one.",
+            )
+        chosen = [(key, warning)]
+        if body.get("like") is True and warning.code == source_regions.LEFT_OUT:
+            chosen = like(text, key)
         with store.engine.begin() as db:
             # One agent per work at a time, as for the rest of the review. An approved document does not refuse
             # it, since a mark is no part of what was approved; an approver marks in the approval pass, with no
@@ -123,9 +159,10 @@ def install(app: FastAPI, store, library, review, *, siblings, evict) -> None:
             claim = claims.guard(db, act, who, token=request.headers.get("X-Claim-Token"), write=True,
                                  act_id=act_id, approved_act_ids=[],
                                  approver_action="approver" in roles)  # fmt: skip
-            store.mark_warning(db, act_id, key, looked, who["email"],
-                               code=warning.code, page=warning.page, message=warning.message, reason=reason)  # fmt: skip
-        out: dict = {"key": key, "looked": looked}
+            for each, found in chosen:
+                store.mark_warning(db, act_id, each, looked, who["email"],
+                                   code=found.code, page=found.page, message=found.message, reason=reason)  # fmt: skip
+        out: dict = {"key": key, "looked": looked, "marked": len(chosen)}
         if claim and claim.get("implicit") and claim.get("claim_token"):
             work = review.details_key(act)
             evict(work)
