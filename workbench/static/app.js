@@ -1469,6 +1469,7 @@ const ISSUES = { // most consequential first
   two_numbers: "Two numbers in a row",
   contents_unmatched: "Contents entries with no provision",
   contents_wrong: "Contents entries opening the wrong place",
+  contents_shared: "Contents entries opening the same place",
   repeated_locator: "Numbers that repeat",
   section_order: "Sections out of order",
   article_order: "Articles out of order",
@@ -1480,6 +1481,7 @@ const ISSUES = { // most consequential first
   section_indented: "Sections set in too far",
   margin_note_in_words: "Margin notes left in the words",
   title_run_on: "Section titles run into the section before",
+  title_assumed: "Lines taken for a section's title",
   heading_in_words: "Headings joined to the words after them",
   lower_case_alinea: "Paragraphs beginning in lower case",
   doubled_word: "Words doubled in editing",
@@ -1601,8 +1603,11 @@ function textCheckCard(actId, text, approved = false) {
   // Every page a line was left out of, each a way to put it back; and each wording, where a page's number is in it.
   const putBack = (same) => el("span", {}, same.length > 1 ? "Put it back on " : "", same.flatMap((issue, i) => [i ? ", " : "",
     el("a", { href: `#/doc/${encodeURIComponent(actId)}/page/${issue.page}`, text: same.length > 1 ? `page ${issue.page}` : "Put it back on the page" })]));
+  // A long passage is shown by its two ends, where two like ones most often part, and whole on request.
+  const passage = (words) => (words.length <= 320 ? words : el("details", { class: "long-words" },
+    el("summary", { text: `${words.slice(0, 160).replace(/\S*$/, "")}… ${words.slice(-120).replace(/^\S*\s/, "")}` }), el("div", { class: "muted", text: words })));
   const wordings = (same) => {
-    const first = same[0].words, others = [...new Set(same.map((issue) => issue.words))].slice(1);
+    const first = passage(same[0].words), others = [...new Set(same.map((issue) => issue.words))].slice(1);
     return others.length ? [first, el("span", { class: "muted" }, "; also ", others.map((words) => words.replace(/^[^“]*/, "")).join(", "))] : [first];
   };
   const alike = (list) => {
@@ -1644,9 +1649,12 @@ function textCheckCard(actId, text, approved = false) {
     return el("ul", { class: "issues" }, ordered.map(([code, list]) => el("li", { class: tone },
       el("details", { open: tone === "high" || code === "left_out" || undefined, "data-group": code },
         el("summary", { text: `${ISSUES[code] || code} (${code === "left_out" && tone === "warn" && alike(list).length < list.length
-          ? `${plural(alike(list).length, "question", "questions")}, ${plural(list.length, "place", "places")}` : list.length})` }),
+          ? `${plural(alike(list).length, "question", "questions")}, ${plural(list.length, "part", "parts")}` : list.length})` }),
         el("ul", {}, code === "left_out" && tone === "warn"
-          ? alike(list).map((same) => el("li", {}, ...pagesOf(same), " · ", ...wordings(same), " ", say(same[0], same)))
+          ? alike(list).map((same) => el("li", {}, 
+            // The page is linked once: by "Put it back" where that is offered.
+            ...(canMark && !approved ? [same.length > 1 ? `Pages ${same.map((issue) => issue.page).join(", ")}` : `Page ${same[0].page}`] : pagesOf(same)),
+            " · ", ...wordings(same), " ", say(same[0], same)))
           : list.slice(0, 25).map((issue) => el("li", {}, page(issue.page), page(issue.page) ? " · " : "", issue.words, tone === "warn" ? " " : null, tone === "warn" ? mark(issue, true) : null))),
         code !== "left_out" && list.length > 25 ? el("p", { class: "muted", text: `and ${list.length - 25} more` }) : null))));
   };
@@ -1697,7 +1705,7 @@ function findReplaceCard(actId) {
       const done = await api(`/api/documents/${encodeURIComponent(actId)}/replace`, { method: "POST", body: { find: last.find, replace: replace.value, case: last.case, word: last.word, pages } });
       if (!done.ok) return toast(message(done));
       const changed = done.data.changed.reduce((n, c) => n + c.replacements, 0);
-      toast(`Replaced ${changed} on ${done.data.changed.length} page(s)${done.data.conflicts.length ? `; pages ${done.data.conflicts.join(", ")} changed meanwhile — search again` : ""}`);
+      toast(`Replaced ${changed} on ${done.data.changed.length} page(s)${done.data.conflicts.length ? `; pages ${done.data.conflicts.join(", ")} changed meanwhile — search again` : ""}${(done.data.to_check || []).length ? `; pages ${done.data.to_check.join(", ")} must be checked again: their images cannot be shown` : ""}`);
       run();
     } } });
     results.replaceChildren(
@@ -2028,7 +2036,7 @@ function approvalPanel(actId, data, current) {
       if(different) panel.append(el("label",{},independent," This is an independent alternative in this edition. A separate edition needs its own record."));
       panel.append(el("label",{},"Evidence for the reading choice",reason));
     }
-    let pendingDecision;
+    let pendingDecision, cleared = [];
     const refused = el("p", { class: "notice warn", role: "alert", hidden: true });
     const refuse = (text) => { refused.textContent = text; refused.hidden = false; };
     // Revoking asks for its reason in place, kept with the decision, beside what it takes down.
@@ -2050,6 +2058,7 @@ function approvalPanel(actId, data, current) {
       const shown = { content_sha256: data.content_sha256, details_sha256: data.details_sha256, text_sha256: data.text_check && data.text_check.text_sha256, structure_sha256: data.text_check?.structure_sha256, source_sha256: data.source_sha256, structure_revision: data.structure_revision };
       const path = `/api/documents/${encodeURIComponent(actId)}/approval`;
       const body = { expected_revision: expected, decision, rights_basis: basis.value, materials, note: decision === "revoked" ? why.value.trim() : note.value, ...(decision === "approved" ? { shown, comparison:data.comparison,
+        ...(cleared.length ? { cleared: cleared.filter((c) => c.box.checked).flatMap((c) => c.ids) } : {}),
         ...(competes ? {open_reading:prefer.checked,revision_of:parent.value || null,
           ...(replacements.some(p=>p.checked)?{merged_from:replacements.filter(p=>p.checked).map(p=>p.value)}:{}),
           independent_reading:independent.checked,reading_reason:reason.value} : {}) } : {}) };
@@ -2076,6 +2085,16 @@ function approvalPanel(actId, data, current) {
     };
     // Names withheld: the approver confirms what the catalogue will show, exactly as it will show it.
     const shown = data.withheld_wording;
+    // What only a person can say: one box for the words, one for the summary, one for the link.
+    const ASKED = { word: (texts) => `None of these words tells who is withheld: ${texts.join(", ")}`,
+      summary: () => "I have read the summary above, and it tells of nobody withheld",
+      link: (texts) => `The official link tells of nobody withheld: ${texts[0]}` };
+    cleared = Object.entries(ASKED).map(([kind, words]) => {
+      const items = (shown?.asked || []).filter((item) => item.kind === kind);
+      if (!items.length) return null;
+      const box = el("input", { type: "checkbox" });
+      return { ids: items.map((item) => item.id), box, row: el("label", { class: "check" }, box, " ", words(items.map((item) => item.text))) };
+    }).filter(Boolean);
     const wording = shown ? el("div", { class: "card withheld-wording" },
       el("h4", { text: "As it will be published, with names withheld" }),
       el("dl", {},
@@ -2083,9 +2102,10 @@ function approvalPanel(actId, data, current) {
         el("dt", { text: "Citation" }), el("dd", { text: shown.citation || "—" }),
         el("dt", { text: "Summary" }), el("dd", { text: shown.summary || "None" }),
         el("dt", { text: "Other names" }), el("dd", { text: shown.aliases.length ? shown.aliases.join("; ") : "None" })),
-      shown.names_left ? el("p", { class: "notice warn", text: (shown.unexplained || []).length
-        ? `These words may name who is withheld: ${shown.unexplained.join(", ")}. No party still named has them. In the details, name every party and mark who is withheld (a withheld name is never published), or edit the title.`
-        : "A withheld name is still in this wording. Edit the details before approving." }) : null) : null;
+      shown.names_left ? el("p", { class: "notice warn", text: "A withheld name is still in this wording or in the official link. Edit the details before approving." }) : null,
+      cleared.length ? el("div", { class: "notice warn", role: "group", "aria-label": "Words that may tell who is withheld" },
+        el("p", { text: "Nothing in the details explains what is listed here. If any of it tells who is withheld, do not tick it: name that party in the details and mark them withheld (a withheld name is never published), or edit the title." }),
+        cleared.map((c) => c.row)) : null) : null;
     const held = data.source || {};
     const uncompared = held.comparable ? null : el("p", { class: "notice", text: held.original_pdf
       ? "Nothing records which file was retrieved, so the original held here cannot be compared with it. The approval will say so."
@@ -5635,7 +5655,7 @@ async function publishingView() {
     const d = country.decisions;
     const decided = (found, what) => found.refused ? el("li", { class: "warn" }, `${what}: none. `, el("span", { class: "muted", text: found.refused })) : el("li", { text: `${what}: by ${found.by}, until ${found.until}${found.types ? ` (${found.types.join(", ")})` : ""}` });
     const rows = country.documents.map((doc) => el("tr", {},
-      el("td", {}, el("a", { href: `#/doc/${encodeURIComponent(doc.id)}`, text: doc.title }), el("div", { class: "muted small", text: doc.id })),
+      el("td", {}, el("a", { href: `#/doc/${encodeURIComponent(doc.id)}`, text: doc.title }), el("div", { class: "row-id", text: doc.id })),
       el("td", {}, publicationLine(doc, { link: false }),
         el("details", {}, el("summary", { text: "Approval, public version, last run, next" }), outcomeFacts(doc.id, doc.outcome)))));
     return el("div", { class: "card" },

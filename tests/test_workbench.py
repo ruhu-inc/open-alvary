@@ -1010,7 +1010,11 @@ def test_search_and_replace_across_pages_writes_attributed_revisions(world):
             "pages": {str(p): r for p, r in found["revisions"].items()},
         },
     ).json()
-    assert result == {"changed": [{"page": 1, "revision": 1, "replacements": 1}], "conflicts": []}
+    assert result == {
+        "changed": [{"page": 1, "revision": 1, "replacements": 1}],
+        "conflicts": [],
+        "to_check": [],
+    }
     page = browser.get(f"/api/documents/{ACT}/pages/1").json()["latest"]
     assert page["units"][0]["text"].endswith("section 199 of this Act.") and page["status"] == "edited"
     assert (
@@ -2782,6 +2786,70 @@ def test_a_judgment_with_names_withheld_is_approved_on_the_wording_it_will_be_pu
         given["profile.parties"] = [
             {"name": "Example Services Limited", "role": "defendant", "anonymised": "no"}
         ]
+
+
+def test_an_approver_signs_the_wording_they_saw_and_clears_what_only_a_person_can(tmp_path, monkeypatch):
+    """V01, V02, V13: a name the details never gave stops the approval until a person answers for it, and a
+    wording another reviewer changed meanwhile is another wording."""
+    store, library, approver, act = a_judgment(tmp_path, monkeypatch)
+    store.add_operator("other@example.org", "Other", {"reviewer"})
+    other = TestClient(approver.app, base_url="http://127.0.0.1")
+    assert other.post("/auth/dev", json={"email": "other@example.org"}).status_code == 200
+    other.headers["X-CSRF-Token"] = other.get("/api/me").json()["csrf"]
+    current = approver.get(f"/api/documents/{act}/details").json()
+    parties = [
+        {"name": "[Withheld]", "role": "claimant", "anonymised": "yes"},
+        {"name": "Example Services Limited", "role": "defendant", "anonymised": "no"},
+    ]
+    given = {
+        "text.form": "court_copy", **current["record"]["details"], "profile.parties": parties,
+        "identity.title": "Example Services Limited v (1) Amina Bello",
+        "profile.anonymisation": "partial", "profile.anonymisation_reason": "child",
+    }  # fmt: skip
+    absent = {key: "unknown" for key in current["missing"] if not given.get(key)}
+    absent |= {k: v for k, v in current["record"]["absent"].items() if k not in given}
+
+    def details(browser, revision, **changed):
+        body = {
+            "expected_revision": revision,
+            "status": "confirmed",
+            "details": given | changed,
+            "absent": absent,
+        }
+        kept = browser.post(f"/api/documents/{act}/details", json=body)
+        assert kept.status_code == 200, kept.text
+
+    def decision(**more):
+        page = approver.get(f"/api/documents/{act}").json()
+        seen = {k: page[k] for k in ("content_sha256", "details_sha256", "source_sha256")}
+        seen |= {k: page["text_check"][k] for k in ("text_sha256", "structure_sha256")}
+        return page["withheld_wording"], {
+            "expected_revision": 0, "decision": "approved", "rights_basis": "s.3(b)", "shown": seen,
+            "materials": dict.fromkeys(page["materials"], True), "comparison": page["comparison"], **more,
+        }  # fmt: skip
+
+    details(approver, 0)
+    shown, body = decision()
+    asked = [item["id"] for item in shown["asked"]]
+    assert [item["text"] for item in shown["asked"] if item["kind"] == "word"][:2] == ["Amina", "Bello"]
+    for answer in ([], asked[:1], "all", None):
+        refused = signed(approver, act, body | {"cleared": answer})
+        assert refused.status_code == 409 and "Bello" in refused.json()["message"], answer
+    # Two saves by somebody else leave the same details, and another wording: the name is known now.
+    body["cleared"] = asked
+    command = approver.post(f"/api/documents/{act}/approval/preview", json=body)
+    assert command.status_code == 200, command.text
+    details(other, 1, **{"profile.parties": [parties[0] | {"name": "Amina Bello"}, parties[1]]})
+    details(other, 2)
+    late = approver.post(f"/api/documents/{act}/approval", json=body | command.json())
+    assert late.status_code == 409 and "wording" in late.json()["message"]
+    assert store.approvals(act) == []
+    shown, body = decision()
+    assert shown["title"] == "Example Services Limited v (1) [Withheld]"
+    body["cleared"] = [item["id"] for item in shown["asked"]]
+    assert signed(approver, act, body).status_code == 200
+    kept = store.approvals(act)[0]["materials"]
+    assert kept["withheld_wording"] == shown["hash"] and kept.get("withheld_cleared", []) == body["cleared"]
 
 
 def built_record(store, library, act_id):

@@ -1345,6 +1345,16 @@ def create_app(
             image, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"}
         )
 
+    def original_shown(act_id: str, page: int) -> bool:
+        """Whether a person can see the page as it was printed."""
+        if library.web_page(act_id):
+            return True
+        try:
+            library.image(act_id, page)
+        except (OSError, render.Failed, subprocess.SubprocessError):
+            return False
+        return True
+
     @app.post("/api/documents/{act_id}/pages/{page}")
     def save_page(request: Request, act_id: str, page: int, body: dict = JSON_BODY):
         who = auth.current(request, store, write=True, role="reviewer")
@@ -1380,16 +1390,13 @@ def create_app(
             }
         comment = str(body.get("comment", ""))[:2000]
         token = request.headers.get("X-Claim-Token")
-        if (status == "checked" or (clean and status == "edited")) and not library.web_page(act_id):
-            # Checked means compared with the original page: one that cannot be shown was not (W13, C07).
-            try:
-                library.image(act_id, page)
-            except (OSError, render.Failed, subprocess.SubprocessError) as error:
-                raise HTTPException(
-                    409,
-                    "The original page cannot be shown, so this page cannot be saved as checked or its flags "
-                    "resolved. Save it as “needs attention”: your words are kept.",
-                ) from error
+        # Checked means compared with the original page: one that cannot be shown was not (W13, C07).
+        if (status == "checked" or (clean and status == "edited")) and not original_shown(act_id, page):
+            raise HTTPException(
+                409,
+                "The original page cannot be shown, so this page cannot be saved as checked or its flags "
+                "resolved. Save it as “needs attention”: your words are kept.",
+            )
         with store.engine.begin() as db:
             claim_info = claims.guard(
                 db,
@@ -1548,8 +1555,20 @@ def create_app(
                 now["readiness"].get("ready"),
                 source_version(act_id, now),
                 reasons_given(act_id, now),
+                # The very words a reader will be shown where names are withheld (V02), and whether the
+                # original file could be compared (V11): the approver was told of both.
+                wording_shown(act_id, now) or 0,
+                comparable(act_id, now),
             ]
         )
+
+    def wording_shown(act_id: str, now: dict) -> list | None:
+        wording = withheld_wording(library.act(act_id), now)
+        return wording and [wording["hash"], [item["id"] for item in wording["asked"]], wording["names_left"]]
+
+    def comparable(act_id: str, now: dict) -> bool:
+        """Whether an approval can compare the original file with the one that was retrieved."""
+        return bool(retrieved(act_id, now).get("sha256")) and library.has_original(act_id)
 
     def source_version(act_id: str, now: dict) -> str:
         """The original file and everything the machine read from it, as the approver was shown them: words left
@@ -1578,7 +1597,8 @@ def create_app(
         "structure_revision": "the structure correction",
         "details_sha256": "the Details",
         "approval_revision": "the approval",
-        "comparison": "the other readings, the review tasks or the reasons for what was left out",
+        "comparison": "the other readings, the review tasks, the reasons for what was left out, the wording "
+        "with names withheld or whether the original file is held",
     }
 
     def changed_since(act_id: str, now: dict, body: dict) -> list[str]:
@@ -1650,6 +1670,8 @@ def create_app(
             # Blind, as everywhere else: an approver may review pages too (one person may do both),
             # so the refusal names what is left to do, never which pages are the audit sample.
             raise HTTPException(409, {"message": message, "readiness": blind(ready)})
+        from operations import publish
+
         # Read again for each signature: a file put in its place with the old one's size and time is another
         # file (F10). What was found is part of the record signed.
         try:
@@ -1669,17 +1691,18 @@ def create_app(
         if (saved_comparison(act_id, now) or {}).get("stale"):
             raise HTTPException(409, "Review the saved structure again before approval.")
         if wording is not None and wording["names_left"]:
-            if wording["unexplained"]:
-                raise HTTPException(
-                    409,
-                    "A party's name is withheld, and the title or a citation has words that are no party still "
-                    f"named: {', '.join(wording['unexplained'])}. Name every party in the details, marking who "
-                    "is withheld, or edit the title.",
-                )
             raise HTTPException(
                 409,
-                "Names are withheld, but the title, citation, summary or another name would still give "
-                "one: edit the details first.",
+                "Names are withheld, but the title, citation, summary, another name or the official link would "
+                "still give one: edit the details first.",
+            )
+        cleared = body.get("cleared") if isinstance(body.get("cleared"), list) else []
+        if wording is not None and (left := publish.not_cleared(wording["asked"], cleared)):
+            raise HTTPException(
+                409,
+                f"A party's name is withheld, and this case has {left}, which may tell who. Say that they tell "
+                "of nobody withheld, or name every party in the details, marking who is withheld, or edit the "
+                "title.",
             )
         if set(materials) != set(required) or any(value is not True for value in materials.values()):
             raise HTTPException(422, "Confirm every verification check")
@@ -1697,6 +1720,12 @@ def create_app(
             # publishing refuses the record if what it would show is not exactly that.
             "materials": {k: bool(v) for k, v in materials.items() if k in required}
             | ({"withheld_wording": wording["hash"]} if wording is not None else {})
+            # What the approver said tells of nobody withheld, each by its own ID (publish.asked_of).
+            | (
+                {"withheld_cleared": [a["id"] for a in wording["asked"]]}
+                if wording and wording["asked"]
+                else {}
+            )
             # What the original file itself was found to be, as it was read for this signature.
             | {"original_file": now["original"]},
             "note": note,
@@ -1722,6 +1751,21 @@ def create_app(
         act = act_or_404(act_id)
         now = state(act, text=True)
         return source_regions.summary(act, source_of(act, now), now["text"].issues)
+
+    def still_as_signed(act: dict, body: dict, signed: dict) -> bool:
+        """Asked while the document is locked for the signature: everything shown is as it was, and the
+        original file is still the one the signature says was compared (V11)."""
+        return (
+            signing_context(act["id"], state(act, text=True)) == body.get("comparison")
+            and original_now(act["id"]) == signed["materials"]["original_file"]
+        )
+
+    def original_now(act_id: str) -> str | None:
+        """What the original file is found to be at this moment, or None where it cannot be read."""
+        try:
+            return library.original_check(act_id, library.provenance(act_id).get("sha256"))
+        except Exception:  # noqa: BLE001 - the bucket or the disk: it is not known to be the same file
+            return None
 
     def receipt(act: dict, revision: int) -> dict:
         """The record of one decision: the snapshot it signed, which nothing later changes. The snapshot's
@@ -1808,7 +1852,7 @@ def create_app(
                 command_digest=payload,
                 signing_session=who,
                 work_key=details_key(act),
-                compare=(lambda: signing_context(act_id, state(act, text=True)) == body.get("comparison"))
+                compare=(lambda: still_as_signed(act, body, signed))
                 if body["decision"] == "approved"
                 else None,
                 decision=body["decision"],
@@ -1830,6 +1874,11 @@ def create_app(
                 changed := changed_since(act_id, state(act, text=True), body)
             ):
                 refuse_changed(changed)
+            if (
+                body["decision"] == "approved"
+                and original_now(act_id) != signed["materials"]["original_file"]
+            ):
+                refuse_changed(["source_sha256"])
             raise HTTPException(409, str(error)) from error
         _invalidate_work_cache()
         return {"revision": revision, "receipt": receipt(act, revision), "current": standing_after(act)}
@@ -1896,6 +1945,13 @@ def create_app(
             if count:
                 planned.append((number, int(expected), units, count))
         changed, conflicts = [], []
+        # Checked means compared with the original page, here as in a page's own save: one whose image cannot be
+        # shown is saved with the new words, to be checked again (V12).
+        unseen = {
+            number
+            for number, *_ in planned
+            if (latest.get(number) or {}).get("status") == "checked" and not original_shown(act_id, number)
+        }
         token = request.headers.get("X-Claim-Token")
         with store.engine.begin() as db:
             claim_info = claims.guard(
@@ -1931,7 +1987,9 @@ def create_app(
                             db=db,
                             reading_sha256=reading_sha,
                             units=units,
-                            status="edited" if stale or not previous else previous["status"],
+                            status="edited"
+                            if stale or not previous or number in unseen
+                            else previous["status"],
                             resolutions=content.standing(pages[number], previous["resolutions"])
                             if previous
                             else {},
@@ -1943,7 +2001,8 @@ def create_app(
                     conflicts.append(number)
                     continue
                 changed.append({"page": number, "revision": revision, "replacements": count})
-        payload: dict = {"changed": changed, "conflicts": conflicts}
+        unseen &= {row["page"] for row in changed}
+        payload: dict = {"changed": changed, "conflicts": conflicts, "to_check": sorted(unseen)}
         if claim_info and claim_info.get("implicit") and claim_info.get("claim_token"):
             wid = details_key(act)
             _evict_work(wid)

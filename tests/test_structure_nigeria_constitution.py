@@ -137,6 +137,42 @@ def test_a_section_whose_neighbour_was_misread_as_its_number_stays_a_section(num
     assert {"repeated_locator", "sections_missing"} <= set(codes(result))
 
 
+@pytest.mark.parametrize("numbers,opened", [([1, 2, 3, 2, 5], 5), ([1, 2, 3, 4, 2, 6], 6)])
+def test_a_section_read_with_a_lower_number_is_not_a_margin_note(numbers, opened):
+    """V09."""
+    clauses = [
+        para(f"{n}. Real clause {letter} must apply.") for n, letter in zip(numbers, "ABCDEF", strict=False)
+    ]
+    start = [para("We the people of the Federal Republic of Zorbelia."), head("CHAPTER I")]
+    _, result = constitution([[*start, *clauses]])
+    assert sum(node.kind == "section" for node in result.nodes) == opened
+    assert "number_not_read" not in codes(result)
+
+
+def test_a_sentence_that_closes_a_section_is_not_the_next_ones_title():
+    """KU-ST-01."""
+    page = [*CONSTITUTION[1][:9], para("It is final."), para("5. There are Zorvilles.")]
+    text, result = constitution([CONSTITUTION[0], page])
+    nodes = by_locator(result)
+    assert nodes["sec_5"].heading == "" and "It is final." in span(text, nodes["sec_2"])
+    page[-2] = para("Zorvilles.")  # a title, which the arrangement does not have
+    _, result = constitution([CONSTITUTION[0], page])
+    assert by_locator(result)["sec_5"].heading == "Zorvilles." and "title_assumed" in codes(result)
+
+
+@pytest.mark.parametrize("listed,words", [
+    ("Money bills : how passed.", "1.—(1) This is supreme. Money bills: how passed."),
+    ("Existing offices, courts and authorities.", "1.—(1) This is supreme Existing offices , courts and authorities ."),
+])  # fmt: skip
+def test_a_title_run_in_is_named_however_its_stops_were_read(listed, words):
+    """V08."""
+    contents = [para(f"2. {listed}") if u["text"].startswith("2. The Rep") else u for u in CONSTITUTION[0]]
+    page = [para(words) if "supreme" in u["text"] else u for u in CONSTITUTION[1]]
+    page = [u for u in page if not u["text"].startswith("(2) Zorbelia shall")]
+    _, result = constitution([contents, page])
+    assert codes(result).count("title_run_on") == 1
+
+
 def test_a_title_printed_over_a_section_is_that_sections():
     """F17: "Social Objectives." closed section 16, and section 17 had no heading."""
     pages = [

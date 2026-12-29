@@ -3,6 +3,7 @@
 import re
 from bisect import bisect_right
 from hashlib import sha256
+from itertools import takewhile
 
 from workbench.serialize import Issue, clean, unit_words
 
@@ -151,7 +152,8 @@ def _other_level(entry, target):
     subsection, "TITRE 1" a book (R09, KR-H1-01, F15). Told from what each prints of itself."""
     listed, opened = _division(entry.label), _division(target.label)
     if listed is None and re.match(r"\W*(?:\d|(?:section|article|art|ingingo)\b)", entry.label or "", re.I):
-        return opened is not None or target.kind in WITHIN_A_PROVISION
+        item = target.kind == "paragraph" and target.parent and target.parent.kind == "schedule"
+        return opened is not None or target.kind in WITHIN_A_PROVISION and not item
     return bool(listed and opened and listed != opened)
 
 
@@ -178,7 +180,8 @@ def _count(label):
     """The number a division's label gives it however it is written, "PART IV", "FOURTH SCHEDULE" or "PART 4";
     its letter, for "SCHEDULE B"; None where it has none that can be told (KT-RL-01)."""
     if figure := _figure(label):
-        return figure
+        # "1er" is "premier", and "2nd" is "second" (KU-ST-02).
+        return re.sub(r"^(\d+)(?:er|re|ère|ere|e|ème|eme|nd|nde|st|rd|th)$", r"\1", figure.casefold())
     said = re.findall(r"[^\W\d_]+", (label or "").casefold())
     for i, word in enumerate(said):
         if word in DIVISIONS:
@@ -271,6 +274,134 @@ def _titled(entry, opening):
     return bool(title) and f" {title} " in f" {' '.join(re.findall(r'\w+', entry.casefold()))} "
 
 
+def _words(words):
+    return " ".join(re.findall(r"\w+", words.casefold()))
+
+
+def _listed_title(raw, entry):
+    """The title a contents entry prints after its label, less the page it gives."""
+    listed = raw[entry.start : entry.end].decode().split("\n", 1)[0].strip()
+    return _words(re.sub(r"[\s.…]*\d+\s*$", "", listed[len(entry.label or "") :]))
+
+
+def _lists_title(raw, entry, node):
+    """Whether a passage opens with the title a contents entry gives it, printed over its number or after it."""
+    title = _listed_title(raw, entry)
+    lines = [line for line in raw[node.start : node.end].decode().split("\n") if line.strip()][:2]
+    return bool(title) and f" {title} " in f" {_words(' '.join(lines))} "
+
+
+def names_item(raw, entry, node, nodes):
+    """Whether an entry lists an item of a schedule ("1. Forms", V10): it has the item's number, and its title
+    or a place among the entries under that schedule."""
+    inside = node.parent
+    while inside and inside.kind != "schedule":
+        inside = inside.parent
+    if not inside or _figure(entry.label) != _figure(node.label):
+        return False
+    return _lists_title(raw, entry, node) or entry.locator in _items_listed(inside, nodes)
+
+
+def _items_listed(schedule, nodes):
+    """The entries listed under a schedule, each with the item it lists: only where the list has as many as the
+    schedule has items, under the same numbers. Another language's list may begin there instead."""
+    items = [n for n in schedule.children if n.kind == "paragraph" and _figure(n.label)]
+    for entry in nodes.values():
+        if entry.kind != "contents_entry" or entry.target != schedule.locator or not items:
+            continue
+        beside = sorted((e for e in entry.parent.children if e.start > entry.start), key=lambda e: e.start)
+        under = list(takewhile(lambda e: e.kind == "contents_entry" and _division(e.label) is None, beside))
+        if [_figure(e.label) for e in under] == [_figure(n.label) for n in items]:
+            return {e.locator: n for e, n in zip(under, items, strict=True)}
+    return {}
+
+
+def _opened_twice(raw, root):
+    """The entries of a contents list that open a passage another entry of it opens too, under another title:
+    a schedule's own items, say, whose numbers are the Act's as well (V10, KU-ST-05)."""
+    nodes = {node.locator: node for node in root.walk()}
+    together = {}
+    for entry in nodes.values():
+        if entry.kind == "contents_entry" and entry.target in nodes:
+            together.setdefault((entry.parent.locator, entry.target), []).append(entry)
+    for (_, target), entries in together.items():
+        entries = [e for e in entries if _listed_title(raw, e)]
+        if len({_listed_title(raw, e) for e in entries}) > 1:
+            named = [_lists_title(raw, e, nodes[target]) for e in entries]
+            yield from (e for at, e in enumerate(entries) if not named[at] and (any(named) or at))
+
+
+def link_items(serialized, root):
+    """Point an entry that opens a passage another entry opens at the one other passage that has both its
+    number and its title, where there is one."""
+    raw = serialized.text.encode()
+    strays = list(_opened_twice(raw, root))
+    if not strays:
+        return
+    nodes = {node.locator: node for node in root.walk()}
+    for schedule in [n for n in nodes.values() if n.kind == "schedule"]:
+        for locator, item in _items_listed(schedule, nodes).items():
+            nodes[locator].target = item.locator
+    for entry in strays:
+        listed = nodes[entry.target].kind
+        titled = [
+            n
+            for n in _titled_alike(raw, entry, nodes)
+            if n.kind == listed or names_item(raw, entry, n, nodes)
+        ]
+        if len(titled) == 1:
+            entry.target = titled[0].locator
+    # Where the title is not printed as it is listed, the entries above and below it may show which one it is.
+    entries = [n for n in nodes.values() if n.kind == "contents_entry" and n.target in nodes]
+    misplaced = _elsewhere(entries, nodes)
+    for entry in entries:
+        if entry.locator not in misplaced:
+            continue
+        beside = sorted((e for e in entries if e.parent is entry.parent), key=lambda e: e.start)
+        i = beside.index(entry)
+        if not 0 < i < len(beside) - 1:
+            continue
+        low, high, now = (nodes[e.target] for e in (beside[i - 1], beside[i + 1], entry))
+        between = [
+            n
+            for n in nodes.values()
+            if n.kind == now.kind
+            and low.start < n.start < high.start
+            and _figure(n.label) == _figure(entry.label)
+        ]
+        if len(between) == 1:
+            entry.target = between[0].locator
+
+
+def _titled_alike(raw, entry, nodes):
+    """The passages of the text with an entry's own number and title."""
+    number = _figure(entry.label)
+    return [
+        n
+        for n in nodes.values()
+        if number
+        and n.kind not in NOT_THE_TEXT_ITSELF
+        and _figure(n.label) == number
+        and _lists_title(raw, entry, n)
+    ]
+
+
+def _shared(serialized, root, wrong):
+    """One warning for the entries that still open what another entry opens, those in ``wrong`` apart."""
+    strays = [e for e in _opened_twice(serialized.text.encode(), root) if e.locator not in wrong]
+    strays.sort(key=lambda e: e.start)
+    if not strays:
+        return []
+    leaf = serialized.leaves[strays[0].leaves[0]] if strays[0].leaves else None
+    first = serialized.text.encode()[strays[0].start : strays[0].end].decode().split("\n", 1)[0][:60]
+    many = f"{len(strays)} contents entries open" if len(strays) > 1 else "A contents entry opens"
+    message = (
+        f"{many} a provision that another entry opens too, under another title. The first is “{first}”. "
+        "Entries for a schedule's own items open the wrong place; the same list in another language does not"
+    )
+    return [Issue("warning", "contents_shared", leaf and leaf.page, leaf.unit if leaf else None, message)]
+
+
 def destinations(serialized, root):
     """Printed contents entries whose stored destination is wrong (S3.1): it is quoted words or another
     list, or it does not print the entry's own number. The entry is compared with the words the
@@ -279,7 +410,7 @@ def destinations(serialized, root):
     destination is another matter (contents_unmatched), and one with no figure is not judged."""
     raw = serialized.text.encode()
     nodes = {node.locator: node for node in root.walk()}
-    found = []
+    found, wrong = [], set()
     misplaced = _elsewhere(
         [n for n in nodes.values() if n.kind == "contents_entry" and n.target in nodes], nodes
     )
@@ -314,11 +445,14 @@ def destinations(serialized, root):
             at = _first_printed(number[0], words) or _first_printed(own, words)
             if _figure(own) != _figure(number[0]) or not at:
                 why = f"where “{number[0]}” is not the printed number"
-        why = why or misplaced.get(entry.locator)
+        # Out of the list's order, but the one passage with its number and its title: a second language's list.
+        if not why and entry.locator in misplaced and _titled_alike(raw, entry, nodes) != [target]:
+            why = misplaced[entry.locator]
         if why:
+            wrong.add(entry.locator)
             leaf = serialized.leaves[entry.leaves[0]] if entry.leaves else None
             message = f"The contents list opens “{entry.label}” at {target.label or target.locator}, {why}"
             found.append(
                 Issue("error", "contents_wrong", leaf and leaf.page, leaf.unit if leaf else None, message)
             )
-    return found
+    return found + _shared(serialized, root, wrong)

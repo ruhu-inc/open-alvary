@@ -1297,7 +1297,9 @@ class Collection:
                 or not (found["record"] or found["anonymisation"] != "none") else {
                     "withheld_wording": publish.wording_hash(
                         found["work"], found["record"] or rwanda_law(), self.parties_named(act)
-                    )
+                    ),
+                    # What the approver said tells of nobody withheld: nothing, unless a test says so.
+                    **({"withheld_cleared": found["cleared"]} if found.get("cleared") else {}),
                 },
             },
             "approvals": found.get("approvals") or [{"decision": "approved", "text_sha256": sha} for sha in approvals],
@@ -2504,12 +2506,88 @@ def test_a_public_title_whose_name_the_details_never_gave_comes_down(both_decisi
         ("In the matter of a child (High Court, 2026)", []),
         ("IN THE MATTER OF A MINOR", []),
         ("The Bello case", ["Bello"]),
+        # V01: where a name stands, and how it is written, excuses nothing.
+        ("1. Ada Bello v Example Services Limited", ["Ada", "Bello"]),
+        ("Example Services Limited v (1) Ada Bello", ["Ada", "Bello"]),
+        ("The State v [Withheld], Ada Bello", ["Ada", "Bello"]),
+        ("[Withheld] v Example Services Limited; ex parte Ada Bello [2026] NICN 4", ["Ada", "Bello"]),
+        ("ada bello v Example Services Limited", ["ada", "bello"]),
+        ("A D A  Bello v Example Services Limited", ["A D A", "Bello"]),
+        ("Ada1 Bello2 v Example Services Limited", ["Ada", "Bello"]),
+        ("Ben Van v Example Services Limited", ["Ben", "Van"]),
+        ("Example v Example Services Limited", ["Example"]),  # a second party of a like name
+        ("Example Services Limited v Example Services Limited", ["Example", "Services"]),
+        # V13, PX-02: sound captions, and the few words of one that only a person can clear.
+        ("Affaire [Withheld] contre Example Services Limited et Autres", []),
+        ("[Withheld] c/ Société Example Services Limited SA et Consorts", []),
+        ("Registered Trustees of Example Services Limited v [Withheld]", []),
+        ("Monsieur le Procureur c. [Withheld]", []),
+        ("[Withheld] v Example Services Limited Lagos Branch", ["Lagos"]),
     ],
 )
 def test_words_of_a_title_that_no_named_party_explains(title, left):
     record = marked_withheld("name replaced", title=title)["record"]
     assert publish.unaccounted(record, title) == left
     assert publish.unaccounted(named_judgment(title=title), title) == []  # it withholds nothing
+
+
+@pytest.mark.parametrize("given", [
+    {"title": "1. Ada Bello v Example Services Limited"},
+    {"title": "Example Services Limited v (1) Ada Bello"},
+    {"title": "ada bello v Example Services Limited"},
+    {"title": "[Withheld] v Example Services Limited", "summary": "The appeal of Ada Bello"},
+    {"title": "[Withheld] v Example Services Limited", "also_known_as": ("Ada Bello [2026] RWHC 9",)},
+    {"title": "[Withheld] v Example Services Limited", "url": "https://www.judiciary.gov.rw/ada-bello.pdf"},
+])  # fmt: skip
+def test_a_name_the_details_never_gave_waits_for_a_person_wherever_it_stands(
+    both_decisions, store, tmp_path, given
+):
+    """V01, PX-01: first published with "[Withheld]" over a party nobody had named."""
+    from rights.policy import public_corpus
+
+    record = named_judgment(True, party=publish.NAME_WITHHELD, **given)
+    collection = Collection(tmp_path)
+    collection.add("rw-case", "rw-case", record=record, anonymisation="partial")
+    for _run in range(3):
+        skipped = collection.run(store)["countries"]["rw"]["records_skipped"]["rw-case"]
+        assert "may tell who" in skipped and public_records(store) == []
+        assert "bello" not in json.dumps(public_corpus(store.load()).model_dump(mode="json")).casefold()
+    # The approver answers for some of it: still not enough. For all of it: published as they said.
+    asked = [item["id"] for item in publish.published_wording("rw-case", record)["asked"]]
+    collection.docs["rw-case"]["cleared"] = asked[1:]
+    collection.run(store)
+    assert public_records(store) == []
+    collection.docs["rw-case"]["cleared"] = asked
+    for _run in range(3):  # and it is not taken down again for what was cleared
+        collection.run(store)
+        assert public_records(store) == ["rw-case"]
+
+
+@pytest.mark.parametrize("first,second", [("José Costa", "Jose Costa"), ("Jose Costa", "José Costa")])
+@pytest.mark.parametrize("title", [None, "JOSE COSTA v JOSE COSTA"])
+def test_two_people_whose_names_differ_by_an_accent_are_two_people(
+    both_decisions, store, tmp_path, first, second, title
+):
+    """V01: compared without accents, the party still named excused the one withheld."""
+    collection = Collection(tmp_path)
+    collection.add("rw-case", "rw-case", record=two_alike(first, second, title=title))
+    collection.run(store)
+    collection.docs["rw-case"].update(
+        record=two_alike(first, second, hidden=True, title=title), anonymisation="partial"
+    )
+    for _run in range(4):
+        collection.run(store)
+        if title is None:
+            assert public_records(store) == [] or title_of(store) == f"[Withheld] v {second}"
+        else:  # nothing tells which is which, so one stands at most
+            assert public_records(store) == [] or title_of(store).count("COSTA") <= 1
+
+
+def test_a_company_shortened_in_the_title_is_the_company_named():
+    """V13: "Ltd" for "Limited", where the party withheld shares a word of its name."""
+    record = marked_withheld("name replaced", title="[Withheld] v Example Services Ltd")["record"]
+    shown = publish.published_wording("rw-case", record, ["Ada Example", "Example Services Limited"])
+    assert not shown["names_left"] and shown["asked"] == []
 
 
 def test_one_party_withheld_is_masked_in_the_title_and_its_text_is_not_published(case_named, store):
@@ -2897,10 +2975,16 @@ def test_a_record_with_names_withheld_is_published_only_with_the_wording_its_app
     shown = publish.published_wording("rw-case", record)
     assert shown["title"] == "[Withheld] v Example Services Limited" and not shown["names_left"]
 
-    def entry(confirmed):
-        item = publish.Approved("rw-case", record, ["en"], "A", datetime.now(UTC), frozenset(confirmed))
+    cleared = frozenset(item["id"] for item in shown["asked"])  # the summary, which nobody else can read
+
+    def entry(confirmed, cleared=cleared):
+        item = publish.Approved(
+            "rw-case", record, ["en"], "A", datetime.now(UTC), frozenset(confirmed), cleared=cleared
+        )
         return publish.catalogue_entries(item, decision)
 
+    with pytest.raises(publish.Refused, match="it has a summary, which may tell who"):
+        entry({publish.wording_hash("rw-case", record)}, frozenset())
     with pytest.raises(publish.Refused, match="confirming its title, citation and summary"):
         entry(set())
     earlier = publish.wording_hash("rw-case", named_judgment(True, summary="Another summary."))

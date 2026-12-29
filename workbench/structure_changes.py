@@ -245,6 +245,7 @@ def refresh(text):
     by = {n.locator: n for n in nodes}
     issues = []
     entries = [n for n in nodes if n.kind == "contents_entry"]
+    raw = text.serialized.text.encode()
     unmatched = []
 
     def scope(node):
@@ -278,6 +279,7 @@ def refresh(text):
             or target.kind in ("quotation", "contents", "contents_entry")
             or (
                 re.fullmatch(r"\d+[A-Za-z]?\.?", entry.label.strip())
+                and not structure_inventory.names_item(raw, entry, target, by)
                 and (
                     target.kind not in ("section", "article")
                     or numbering(entry)[1] != numbering(target)[1]
@@ -348,7 +350,8 @@ def refresh(text):
                     )
                 )
             previous = number, child.label
-    replaced = {"contents_unmatched", "contents_mostly_unmatched", "contents_wrong", "section_order"}
+    replaced = {"contents_unmatched", "contents_mostly_unmatched", "contents_wrong", "contents_shared"}
+    replaced.add("section_order")
     replaced.add("repeated_provision")
     drafting = DRAFTING.get(text.rules_id)
     if drafting is not None and drafting.unbroken:

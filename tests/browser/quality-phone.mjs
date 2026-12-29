@@ -58,7 +58,7 @@ try{
   // Each page's own wording is shown, and each page is a way to put the line back.
   await expect(heads).toContainText("; also “MADE-UP GAZETTE 2”, “MADE-UP GAZETTE 3”");
   await expect(heads.getByRole("link",{name:"page 3",exact:true}).last()).toHaveAttribute("href",/\/page\/3$/);
-  await expect(page.locator("#text-check summary",{hasText:"2 questions, 4 places"})).toBeVisible();
+  await expect(page.locator("#text-check summary",{hasText:"2 questions, 4 parts"})).toBeVisible();
   const save=heads.getByRole("button",{name:/^Save the reason for all 3 pages/});
   await expect(save).toBeDisabled();
   // By keyboard: a reason, then the button.
@@ -150,6 +150,12 @@ try{
     expect(width-out.x-out.width,`${width}`).toBeGreaterThanOrEqual(width>640?24:16);
     if(width>=900)expect(Math.abs(out.x+out.width-under.x-under.width),`${width}`).toBeLessThanOrEqual(1);
     if(width===1720)await shot("bar-1720");
+  }
+  // The way back is never squeezed to a letter or two (V21).
+  for(const width of [768,810,820,849,900]){
+    await page.setViewportSize({width,height:812});
+    expect((await page.locator("#crumbs").boundingBox()).width,`${width}`).toBeGreaterThan(200);
+    if(width===820)await shot("bar-820");
   }
   console.log("ok: the workbench on a phone ("+engine+")");
 }finally{

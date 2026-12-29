@@ -2173,7 +2173,7 @@ def test_matching_locator_alone_does_not_prove_a_feed_comparison(feed, cleared, 
 
 
 @pytest.mark.parametrize(
-    "how", ["one party", "parties taken out", "name replaced", "two alike", "never named"]
+    "how", ["one party", "parties taken out", "name replaced", "two alike", "by an accent", "never named"]
 )
 def test_a_withheld_name_kept_in_the_title_reaches_no_reader_by_any_route(
     surfaces, both_decisions, tmp_path, how
@@ -2192,6 +2192,9 @@ def test_a_withheld_name_kept_in_the_title_reaches_no_reader_by_any_route(
     if how == "two alike":
         first, gone = two_alike(), "Mariam Bello"
         then = {"record": two_alike(hidden=True), "anonymisation": "partial"}
+    elif how == "by an accent":
+        first, gone = two_alike("José Bello", "Jose Bello"), "José Bello"
+        then = {"record": two_alike("José Bello", "Jose Bello", hidden=True), "anonymisation": "partial"}
     elif how == "never named":
         nobody = first.profile.model_copy(update={"parties": ()})
         first = first.model_copy(
@@ -2221,9 +2224,9 @@ def test_a_withheld_name_kept_in_the_title_reaches_no_reader_by_any_route(
     for _run in range(3):
         collection.run(store)
         for answer in said():
-            words = answer.text.replace("q=Bello", "").replace(
-                "Maryam Bello", ""
-            )  # the other party, still named
+            words = answer.text.replace("q=Bello", "")
+            for still in ("Maryam Bello", "Jose Bello"):  # the other party, still named
+                words = words.replace(still, "")
             assert "Bello" not in words and "Mariam" not in words, answer.request.url
     # Where nobody can say whose name the title is, it stays down until the title is edited.
     assert client.get("/site/v1/sources/rw-case").status_code == (404 if how == "never named" else 200)

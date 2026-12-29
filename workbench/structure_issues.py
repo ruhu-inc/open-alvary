@@ -39,6 +39,7 @@ STRUCTURAL = {
     "contents_mostly_unmatched": ("relink_entry", "remove_link"),
     "contents_unmatched": ("relink_entry", "remove_link"),
     "contents_wrong": ("relink_entry", "remove_link"),
+    "contents_shared": ("relink_entry", "remove_link"),
     "contents_unclosed": ("mark_range", "edit_page"),
     "number_from_contents": ("relink_entry", "remove_link"),
     "repeated_provision": ("edit_page", "merge_previous", "mark_range"),

@@ -602,14 +602,16 @@ class Library:
 def whole_jpeg(path: Path) -> bool:
     """Whether a file is a JPEG from its first mark to its last, with a picture's size in it and enough
     after that to be a picture of that size: each block of it takes at least the shortest codes the file
-    itself defines, so a scan emptied out or cut to a stub is no picture (R05, F07)."""
+    itself defines, so a scan emptied out or cut to a stub is no picture (R05, F07). It has the tables its
+    picture is made with: not every browser opens one without (V14). What follows the last mark is no matter."""
     try:
-        raw = path.read_bytes().rstrip(b"\0")
+        raw = path.read_bytes()
     except OSError:
         return False
-    if not raw.startswith(b"\xff\xd8") or not raw.endswith(b"\xff\xd9"):
+    raw = raw[: raw.rfind(b"\xff\xd9") + 2]
+    if not raw.startswith(b"\xff\xd8") or len(raw) < 4:
         return False
-    at, frame, shortest = 2, None, {}
+    at, frame, shortest, scales = 2, None, {}, set()
     while at + 4 <= len(raw) and raw[at] == 0xFF:
         mark, length = raw[at + 1], int.from_bytes(raw[at + 2 : at + 4], "big")
         part = raw[at + 4 : at + 2 + length]
@@ -617,20 +619,28 @@ def whole_jpeg(path: Path) -> bool:
             if len(part) < 6 or len(part) < 6 + 3 * part[5]:
                 return False
             high, wide = int.from_bytes(part[1:3], "big"), int.from_bytes(part[3:5], "big")
-            parts = {part[i]: (part[i + 1] >> 4, part[i + 1] & 15) for i in range(6, 6 + 3 * part[5], 3)}
+            described = [part[i : i + 3] for i in range(6, 6 + 3 * part[5], 3)]
+            parts = {name: (size >> 4, size & 15) for name, size, _ in described}
+            wanted = {scale for _, _, scale in described}
             frame = (mark, high, wide, parts)
+        while mark == 0xDB and part:  # the scales the picture's figures are multiplied by
+            scales.add(part[0] & 15)
+            part = part[129 if part[0] >> 4 else 65 :]
         while mark == 0xC4 and len(part) >= 17:  # the codes: how many there are of each length, 1 to 16 bits
             counts = part[1:17]
             shortest[part[0]] = next((bits for bits, n in enumerate(counts, 1) if n), 1)
             part = part[17 + sum(counts) :]
         if mark == 0xDA:  # the picture itself follows
-            return frame is not None and len(raw) - 2 - (at + 2 + length) >= _least(frame, part, shortest)
+            if frame is None or not wanted <= scales:
+                return False
+            return len(raw) - 2 - (at + 2 + length) >= _least(frame, part, shortest)
         at += 2 + length
     return False
 
 
 def _least(frame: tuple, scan: bytes, shortest: dict[int, int]) -> int | float:
-    """The fewest bytes the first scan of a JPEG can take; infinity where it is a picture of nothing."""
+    """The fewest bytes the first scan of a JPEG can take; infinity where it is a picture of nothing, or
+    has no codes to be read by."""
     mark, high, wide, parts = frame
     if not high or not wide or not scan or len(scan) < 1 + 2 * scan[0] + 3:
         return float("inf")
@@ -642,11 +652,12 @@ def _least(frame: tuple, scan: bytes, shortest: dict[int, int]) -> int | float:
     bits = 0
     for (h, v), tables in chosen:
         blocks = -(-wide * h // (across * 8)) * -(-high * v // (down * 8))
-        codes = (shortest.get(tables >> 4, 1) if first == 0 else 0) + (
-            shortest.get(0x10 | tables & 15, 1) if last and mark in (0xC0, 0xC1) else 0
-        )
-        bits += blocks * codes
-    return max(1, bits // 8) if mark < 0xC9 else 1  # arithmetic coding has no shortest code
+        used = [tables >> 4] if first == 0 else []
+        used += [0x10 | tables & 15] if last and mark in (0xC0, 0xC1) else []
+        if mark < 0xC9 and not shortest.keys() >= set(used):
+            return float("inf")
+        bits += blocks * sum(shortest.get(table, 0) for table in used)
+    return max(1, bits // 8) if mark < 0xC9 else 0  # arithmetic coding has no shortest code
 
 
 def _from_reading(staging: Path, act_id: str, page: int, key: str) -> list[dict]:

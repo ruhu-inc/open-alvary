@@ -56,6 +56,30 @@ def test_a_page_is_not_checked_against_an_original_nobody_could_see(world, monke
     assert save(reviewer, expected=1).is_success
 
 
+def test_a_replace_leaves_no_page_checked_that_nobody_could_see(world, monkeypatch):
+    """V12."""
+    reviewer, _ = reviewed(world, "2. Citation.")
+    image = world[1].image
+
+    def put(find, words):
+        page = reviewer.get(DOCUMENT + "/pages/1").json()["latest"]["revision"]
+        body = {"find": find, "replace": words, "pages": {"1": page}}
+        return reviewer.post(DOCUMENT + "/replace", json=body).json()
+
+    assert put("prepared", "made")["to_check"] == []
+    assert reviewer.get(DOCUMENT + "/pages/1").json()["latest"]["status"] == "checked"
+
+    def gone(act_id, page):
+        raise FileNotFoundError("no page")
+
+    monkeypatch.setattr(world[1], "image", gone)
+    done = put("made", "not prepared")
+    assert done["to_check"] == [1] and [row["page"] for row in done["changed"]] == [1]
+    assert reviewer.get(DOCUMENT + "/pages/1").json()["latest"]["status"] == "edited"
+    monkeypatch.setattr(world[1], "image", image)
+    assert put("not prepared", "prepared")["to_check"] == []  # it waits to be checked already
+
+
 # --- parts of the original left out of the text (C08) ----------------------------------------------------
 
 EXPIRY = "3. All permits expire on 31 May."
@@ -192,6 +216,96 @@ def test_running_heads_are_one_question_and_picture_descriptions_none():
 def test_no_single_word_of_the_law_is_lost_unasked(was, now, said):
     """KT-LO-01, F05: any word at all, and amounts that changed places."""
     assert asked([was], [now]) == said
+
+
+@pytest.mark.parametrize("was,now,said", [
+    # Joined with a clause that keeps the very word (V04).
+    (["3. A driver shall not enter the market.", "4. A visitor shall not enter the market."],
+     ["3. A driver shall enter the market.\n4. A visitor shall not enter the market."], ["not"]),
+    (["3. A person shall pay 500 naira.", "4. A person shall pay 500 naira."],
+     ["3. A person shall pay 50 naira. 4. A person shall pay 500 naira."], ["500"]),
+    (["3. A person shall not sell the goods.", "4. A person shall not sell the goods."],
+     ["3. A person shall sell the goods. 4. A person shall not sell the goods."], ["not"]),
+    (["Party A shall not", "not later than 5 days"], ["Party A shall not", "later than 5 days"], ["not"]),
+    (["Certificate of Service", "Service Awards"], ["Certificate of Service", "Awards"], ["Service"]),
+    # What a figure is, and a word or an amount said twice (V05, KU-LO-01, KU-LO-02).
+    (["3. The limit is .5 milligrams."], ["3. The limit is 5 milligrams."], [".5"]),
+    (["3. The threshold is -12 degrees."], ["3. The threshold is 12 degrees."], ["-12"]),
+    (["3. The levy is 5% of the value."], ["3. The levy is 5 of the value."], ["5%"]),
+    (["3. The levy is 5 % of the value."], ["3. The levy is 5 of the value."], ["%"]),
+    (["3. A fine of ₦ 500 is due."], ["3. A fine of 500 is due."], ["₦"]),
+    (["3. It takes 5 – 10 days."], ["3. It takes 5 10 days."], ["–"]),
+    (["3. Penalty\n500\n500\non second conviction."], ["3. Penalty\n500\non second conviction."], ["500"]),
+    (["3. Under regulation 12, 12 months are allowed."], ["3. Under regulation 12, months are allowed."], ["12"]),
+    (["3. It shall not, not later than 5 days, end."], ["3. It shall not, later than 5 days, end."], ["not,"]),
+    (["3. See the Act, (Act 233) as amended."], ["3. See the (Act 233) as amended."], ["(Act"]),
+    (["3. A grant is voidable on notice."], ["3. A grant is void on notice."], ["voidable"]),
+    # And the same said otherwise is no loss.
+    (["3. A fee of 1,250 naira."], ["3. A fee of 1250 naira."], []),
+    (["3. A levy of 5% on ₦500."], ["3. A levy of 5 % on ₦ 500."], []),
+    (["(NO. 1) ACT, 2023"], ["(NO.1) ACT, 2023"], []),
+    (["3. The the Board — may act."], ["3. The Board may act."], []),
+])  # fmt: skip
+def test_what_stands_beside_a_loss_does_not_hide_it(was, now, said):
+    assert asked(was, now) == said
+
+
+def test_a_negative_put_beside_a_paragraph_is_not_in_it():
+    """V04: the word is on the page still, and says nothing there."""
+    page = {"page": 1, "nodes": [para("3. A person shall not sell the goods.")]}
+    unit = para("3. A person shall sell the goods.") | {"notes": ["not"]}
+    assert source_regions.left_out({"pages": [page]}, [{"page": 1, "revision": 1, "units": [unit]}])
+
+
+def test_other_readings_that_disagree_do_not_excuse_a_loss():
+    """V05: one of two readers lacks the word; the first reading and the other have it."""
+    was, now = "3. They shall not pay 100.", "3. They shall pay 100."
+    assert asked([was], [now], {"ocr": now, "second": was}) == ["not"]
+    assert asked(["3. Cyane cyane mu gihugu."], ["3. Cyane mu gihugu."], {"ocr": "3. Cyane cyane mu gihugu."})
+    assert asked([was], [now], {"ocr": now}) == [] == asked([was], [now], {"ocr": now, "second": now})
+
+
+def test_words_read_at_the_end_of_a_section_belong_in_it():
+    """V07: the machine set the subject after the sentence, and beside it as a note. Both readers have it in the
+    sentence and in the margin, so one of them does not account for the other."""
+    title = "Functions of the Board"
+    node = para(f"17. The shall be as provided in this Act. {title}") | {"notes": [title]}
+    check = "17. The functions of the Board shall be as provided in this Act.\nFunctions of the Board"
+    page = {"page": 1, "nodes": [node], "checks": {"ocr": check}}
+
+    def said(words, *notes):
+        unit = para(words) | {"notes": list(notes)}
+        return source_regions.left_out({"pages": [page]}, [{"page": 1, "revision": 1, "units": [unit]}])
+
+    whole = "17. The functions of the Board shall be as provided in this Act."
+    assert said("17. The shall be as provided in this Act.") and said(
+        "17. The shall be as provided in this Act.", title
+    )
+    assert said(whole, title) == []
+
+
+def test_an_answer_is_given_for_the_very_words_shown():
+    """V06: two long paragraphs that part at their last words, and lines whose number goes up by one."""
+    long = "This rule applies in each district to any person who applies for a licence. " * 5 + "The fee is "
+
+    def questions(*lines, first=2):
+        pages = [{"page": n, "nodes": [para(line), para("3. Law.")]} for n, line in enumerate(lines, first)]
+        saved = [{"page": p["page"], "revision": 1, "units": [para("3. Law.")]} for p in pages]
+        found = source_regions.left_out({"pages": pages}, saved)
+        assert len(found) == len(lines)
+        return found
+
+    one, two = questions(long + "100 naira.", long + "900 naira.")
+    assert one.same != two.same and "100 naira" in one.message and "900 naira" in two.message
+    huge = "word " * 2000
+    one, two = questions(huge + "100", huge + "900")
+    assert one.message != two.message and one.same != two.same and len(one.message) < 5000
+    for lines in (["Maximum penalty 500", "Maximum penalty 501", "Maximum penalty 502"], ["12", "13"],
+                  ["12 months", "13 months", "14 months"], ["1 December", "2 December", "3 December"],
+                  ["12.", "13.", "14."], ["(12)", "(13)", "(14)"], ["GAZETTE 2", "GAZETTE 3"]):  # fmt: skip
+        assert len({i.same for i in questions(*lines)}) == len(lines), lines
+    for lines in (["12", "13", "14"], ["GAZETTE 2", "GAZETTE 3", "GAZETTE 4"], ["Page 2", "Page 3"]):
+        assert len({i.same for i in questions(*lines)}) == 1, lines
 
 
 def test_another_reading_counts_only_in_the_same_place():
@@ -401,6 +515,41 @@ def test_an_original_that_is_not_the_one_retrieved_cannot_be_approved(world, mon
     assert world[0].approvals(ACT)[0]["materials"]["original_file"] == "same"
 
 
+@pytest.mark.parametrize("change", ["gone", "came", "swapped as it is signed"])
+def test_the_original_is_what_the_approver_was_told_when_it_is_signed(world, monkeypatch, tmp_path, change):
+    """V11, APP-04: there when the page was opened and gone when it was signed, or the other way round; or
+    another file put in its place between the check and the record of the approval."""
+    _, signer = reviewed(world, "2. Citation.")
+    known, whole, pdf = world[1].provenance, b"%PDF the original", tmp_path / f"{ACT}.pdf"
+    recorded = hashlib.sha256(whole).hexdigest()
+    monkeypatch.setattr(world[1], "provenance", lambda act_id: {**known(act_id), "sha256": recorded})
+    if change != "came":
+        pdf.write_bytes(whole)
+    page = signer.get(DOCUMENT).json()
+    assert page["source"]["comparable"] is (change != "came")
+    body = {
+        "expected_revision": 0, "decision": "approved", "rights_basis": "s.3(b)", "comparison": page["comparison"],
+        "materials": dict.fromkeys(page["materials"], True), "shown": shown(signer),
+    }  # fmt: skip
+    command = signer.post(DOCUMENT + "/approval/preview", json=body)
+    assert command.is_success, command.text
+    if change == "gone":
+        pdf.unlink()
+    elif change == "came":
+        pdf.write_bytes(whole)
+    else:
+        record = world[0].record_approval
+
+        def swapped(*args, **kwargs):
+            pdf.write_bytes(b"%PDF one revision")
+            return record(*args, **kwargs)
+
+        monkeypatch.setattr(world[0], "record_approval", swapped)
+    late = signer.post(DOCUMENT + "/approval", json=body | command.json())
+    assert late.status_code == 409 and "original file" in late.json()["message"], late.text
+    assert world[0].approvals(ACT) == []
+
+
 @pytest.mark.parametrize("held,recorded,said", [(False, True, "not_held"), (True, False, "no_record")])
 def test_an_approval_says_when_the_original_could_not_be_compared(
     world, monkeypatch, tmp_path, held, recorded, said
@@ -449,6 +598,9 @@ def test_a_reason_changed_while_the_approval_is_signed_does_not_contradict_it(lo
         JPEG[: JPEG.index(b"\xff\xda") + 4]
         + JPEG[-2:],  # the marks of a picture and nothing between them (F07)
         JPEG[: JPEG.index(b"\xff\xda") + 14] + JPEG[-2:],
+        # Without its scales or its codes, two browsers of three show nothing (V14).
+        JPEG[: JPEG.index(b"\xff\xdb")] + JPEG[JPEG.index(b"\xff\xdd") :],
+        JPEG[: JPEG.index(b"\xff\xc4")] + JPEG[JPEG.index(b"\xff\xda") :],
     ],
 )
 def test_a_page_image_that_cannot_be_read_is_not_an_original_seen(world, monkeypatch, tmp_path, held):
@@ -462,7 +614,7 @@ def test_a_page_image_that_cannot_be_read_is_not_an_original_seen(world, monkeyp
     refused = save(editor, resolutions={flag_id(): USE})
     assert refused.status_code == 409 and "original page cannot be shown" in refused.json()["message"]
     assert editor.get(DOCUMENT + "/pages/1/image").status_code == 404
-    (folder / "page-1.jpg").write_bytes(JPEG)
+    (folder / "page-1.jpg").write_bytes(JPEG + b"\n")  # every browser shows it, whatever follows the end
     assert save(editor, resolutions={flag_id(): USE}).is_success
 
 
@@ -594,6 +746,7 @@ def test_an_entry_called_section_opens_no_division(target):
     ("SCHEDULE 1", "FIRST SCHEDULE", False), ("DEUXIEME PARTIE", "PARTIE 2", False), ("PART XIV", "PART XVI", True),
     ("SCHEDULE A", "SCHEDULE B", True), ("SCHEDULE", "SCHEDULE", False), ("PART Il", "PART II", False),
     ("PART I", "CHAPTER II", False), ("A4.", "R4.", True), ("A4.", "A4.", False), ("SOUS-TITRE4", "SOUS-TITRE 4", False),
+    ("TITRE 1er", "TITRE PREMIER", False), ("2nd SCHEDULE", "SECOND SCHEDULE", False), ("TITRE 1er", "TITRE DEUXIEME", True),
 ])  # fmt: skip
 def test_a_divisions_number_is_the_same_however_it_is_written(listed, opened, another):
     """KT-RL-01, F15: "PART I" opened Part II, and "A4." opened "R4."."""
@@ -625,6 +778,66 @@ def test_a_numbered_entry_opens_no_schedule_and_no_subsection(target):
     law = LAW | {"id": "ug-example", "jurisdiction": "ug"}
     text = publication.build(law, [{"page": n, "units": units} for n, units in enumerate(NEW_ACT, start=1)])
     assert redirected(text, "1.", target) == ["contents_wrong"]
+
+
+@pytest.mark.parametrize(
+    "first,second", [("Forms are printed.", "Rates are set."), ("The form is A.", "It is 7 per cent.")]
+)
+@pytest.mark.parametrize("extra", [[], ["3. Appeals"]])
+def test_an_entry_under_a_schedule_opens_the_schedules_own_item(first, second, extra):
+    """V10, KU-ST-05: "1. Forms" opened section 1. Where the list and the schedule do not agree, a person is asked."""
+    lines = [
+        "ARRANGEMENT OF SECTIONS",
+        "1. Short title",
+        "2. Fees",
+        "FIRST SCHEDULE",
+        "1. Forms",
+        "2. Rates",
+        *extra,
+    ]
+    final = printed("1. This Act is the Example Act.", "2. A fee is payable.")
+    units = final[0]["units"]
+    units[:0] = [para(line) for line in lines]
+    units += [para("FIRST SCHEDULE", "heading"), para(f"1. {first}"), para(f"2. {second}")]
+    text = publication.build(LAW, final)
+    targets = [n.target for n in text.structure.nodes if n.kind == "contents_entry"]
+    asked = [i.code for i in text.issues if i.code.startswith("contents_")]
+    if first.startswith("Forms") or not extra:
+        assert targets[3:5] == ["sch_1__para_1", "sch_1__para_2"]
+        assert "contents_shared" not in asked and "contents_wrong" not in asked
+    else:
+        assert targets[3:5] == ["sec_1", "sec_2"] and "contents_shared" in asked
+
+
+def test_a_list_in_a_second_language_opens_the_text_in_that_language():
+    """KU-ST-05: both lists opened the first language's sections."""
+    lines = [
+        "ARRANGEMENT OF SECTIONS",
+        "1. Short title",
+        "2. Fees",
+        "3. Appeals",
+        "1. Kort titel",
+        "2. Gelde",
+        "3. Appelle",
+    ]
+    body = ["1. Short title: the Example Act.", "2. Fees are payable.", "3. Appeals lie to the Board.",
+            "1. Kort titel: die Voorbeeldwet.", "2. Gelde is betaalbaar.", "3. Appèlle gaan na die Raad."]  # fmt: skip
+    final = printed(*body)
+    final[0]["units"][:0] = [para(line) for line in lines]
+    text = publication.build(LAW, final)
+    raw = text.serialized.text.encode()
+    nodes = {n.locator: n for n in text.structure.nodes}
+    opens = [
+        raw[(n := nodes[e.target]).start : n.end].decode()
+        for e in nodes.values()
+        if e.kind == "contents_entry"
+    ]
+    # The last one's title is spelt otherwise, and nothing is listed below it: said, not guessed.
+    assert [words.strip() for words in opens[:5]] == body[:5]
+    assert [i.code for i in text.issues if i.code.startswith("contents_")] in (
+        ["contents_shared"],
+        ["contents_wrong"],
+    )
 
 
 def test_a_numbered_entry_opens_no_part():
@@ -701,31 +914,15 @@ TWICE = (
 )
 SAME = "Effective date\n3. This Act commences on 1 July.\nOriginal schedule.\n"
 SECOND = ("3. This Act commences on 1 July.", 2)
-LONG = "3. This Act commences on 1 July. " + "It applies to every application pending on that day. " * 4
+OTHER = "Quoted commencement\n3. This Act commences on 2 July.\nPayment instructions.\n"
 
 
-@pytest.mark.parametrize("now,there", [
-    (["New.", f"2. Fees.\n{LONG}\n4. Rules."], True),  # the whole line, unchanged
-    ([f"2. Fees.\n{LONG.replace('1 July', '2 July')}\n4. Rules."], True),  # and corrected
-    (["2. Fees.\n3. The board shall fix fees.\n4. Rules."], False),
-])  # fmt: skip
-def test_a_correction_saved_before_whole_lines_were_kept_is_still_found(now, there):
-    """R10, KR-H1-04: what was kept then ended at 120 characters."""
-    place = place_of(built(f"2. Fees.\n{LONG}\n4. Rules."), "3. This")
-    old = {key: place[key] for key in ("page", "unit", "byte", "before", "after")}
-    text = built(*now)
-    wanted = text.serialized.text.encode().index(b"3. T") if there else None
-    # As it was then: in the same unit it was saved in, or found whole wherever it moved on its page.
-    assert structure_edits._found_again(text, old) == wanted
-
-
-def test_a_line_known_by_its_beginning_alone_needs_the_line_it_stood_beside():
-    """KT-RL-02: a line of just 120 characters, saved before whole lines were kept, and a longer one now."""
-    line = "3. " + "x" * 117
-    place = place_of(built(f"2. Fees.\n{line}\n4. Rules."), "3. x")
-    old = {key: place[key] for key in ("page", "unit", "byte", "before", "after")}
-    assert structure_edits._found_again(built("New.", f"2. Other.\n{line} and more\n5. Other."), old) is None
-    assert structure_edits._found_again(built("New.", f"2. Fees.\n{line}\n4. Rules."), old) is not None
+def test_a_place_that_does_not_say_which_copy_it_was_is_asked_about_again():
+    """V03, V19: kept in an earlier form, it cannot tell copies apart, and is never guessed."""
+    for missing in ("twins", "others", "line"):
+        place = place_of(built(SAME + SAME), SECOND)
+        del place[missing]
+        assert structure_edits._found_again(built(SAME), place) is None, missing
 
 
 @pytest.mark.parametrize(
@@ -751,6 +948,15 @@ def test_a_line_known_by_its_beginning_alone_needs_the_line_it_stood_beside():
         ([SAME + SAME], SECOND, [SAME], None),
         ([SAME + SAME], SECOND, [SAME + SAME[:15] + SAME[48:]], None),
         ([SAME + SAME], SECOND, [SAME + SAME.replace("1 July", "2 July")], "3. This Act commences on 2 July."),
+        # V03: the other copy corrected, or a line beside it; and a like line that stood there all along.
+        ([SAME + SAME], SECOND, [SAME.replace("1 July", "2 July") + SAME], "3. This Act commences on 1 July."),
+        ([SAME + SAME], SECOND, [SAME.replace("Original", "Amended") + SAME], SECOND),
+        ([SAME + SAME], SECOND, ["Preamble notes.\n" + SAME + SAME], SECOND),
+        ([OTHER + SAME], "3. This Act commences on 1 July.", [OTHER + SAME[:15] + SAME[48:]], None),
+        ([OTHER + SAME], "3. This Act commences on 1 July.", [OTHER], None),
+        ([OTHER + SAME], "3. This Act commences on 1 July.", ["New.", OTHER + SAME], "3. This Act commences on 1 July."),
+        # A line corrected while both lines beside it changed too: the only one like it.
+        (["2. Fees.\n3. It comences on notice.\n4. A."], "3. It", ["2. Fee.\n3. It commences on notice.\n4. B."], "3. It"),
         # KR-H1-07: two copies, and the saved one corrected.
         (["2. A.\n3. It comences.\n4. B.\n3. It comences.\n5. C."], "3. It comences.\n5",
          ["2. A.\n3. It comences.\n4. B.\n3. It commences.\n5. C."], "3. It commences."),

@@ -314,6 +314,8 @@ class Approved:
     # Every party the machine or any saved Details ever named (Review.parties_named), for a record that
     # withholds: a name taken out of the Details is withheld too, and the Details no longer say it.
     ever_named: tuple[str, ...] = ()
+    # What its approvers said tells of nobody withheld (asked_of), in the approvals that confirmed the wording.
+    cleared: frozenset = frozenset()
 
 
 def from_workbench(
@@ -385,6 +387,7 @@ def from_workbench(
                 "confirmed": set(),
                 "has_publication_url": False,
                 "ever_named": set(),
+                "cleared": set(),
             }
             if withholds(record):
                 found["ever_named"].update(review.parties_named(act))
@@ -393,6 +396,7 @@ def from_workbench(
             confirmed = (head.get("materials") or {}).get("withheld_wording")
             if isinstance(confirmed, str):
                 found["confirmed"].add(confirmed)
+                found["cleared"].update((head.get("materials") or {}).get("withheld_cleared") or ())
             found["languages"].append(act.get("language") or record.expressions[0].language)
             if head["created_at"] > found["head"]["created_at"]:
                 found["head"] = head
@@ -424,6 +428,7 @@ def from_workbench(
                 found["has_publication_url"],
                 checked,
                 tuple(sorted(found["ever_named"])),
+                frozenset(found["cleared"]),
             )
         )
     return approved, waiting
@@ -584,10 +589,23 @@ PARTICLES = {
 }  # fmt: skip
 
 
+# One word written two ways: a company named "Limited" in the details is "Ltd" in many a title.
+SHORT_FOR = {"ltd": "limited", "corp": "corporation", "co": "company"}
+
+
 def _fold(word: str) -> str:
     """A word as names are compared: no accents (ọ is o), no case, no apostrophes."""
     plain = "".join(c for c in unicodedata.normalize("NFKD", word) if not unicodedata.combining(c))
-    return APOSTROPHES.sub("", plain.casefold())
+    plain = APOSTROPHES.sub("", plain.casefold())
+    return SHORT_FOR.get(plain, plain)
+
+
+def _spelling(text: str) -> tuple[str, ...]:
+    """A name's words with their accents: what tells "José Costa" from "Jose Costa", who may be two people."""
+    words = (
+        APOSTROPHES.sub("", m.casefold()) for m in NAME_TOKEN.findall(unicodedata.normalize("NFC", text))
+    )
+    return tuple(SHORT_FOR.get(word, word) for word in words)
 
 
 def _tokens(text: str) -> list[tuple[int, int, str]]:
@@ -629,16 +647,17 @@ def withheld_names(record, ever_named=()) -> list[str]:
     """The party names a reviewer withheld: those marked Withheld, every party when all names are, and any
     name the Details once gave and no longer do (``ever_named``): taking a name out or writing "[Withheld]"
     over it withholds it as much as the mark does (R01, KR-LK-01). A former name that is nearly a named
-    party's is withheld too: whether it was that party misspelt or somebody else cannot be told from the
-    letters ("Mariam Bello" and "Maryam Bello"), and neither spelling is lost by it (F01)."""
+    party's is withheld too, be it by an accent alone: whether it was that party misspelt or somebody else
+    cannot be told from the letters ("Mariam Bello" and "Maryam Bello", "José Costa" and "Jose Costa"), and
+    neither spelling is lost by it (F01, V01)."""
     if not withholds(record):
         return []
     named = parties_shown(record)
     parties = [p.name for p in getattr(getattr(record, "profile", None), "parties", ())]
     names = [name for name in parties if name not in named and name.strip() not in ("", NAME_WITHHELD)]
-    still = {_words_of(name) for name in named}
+    still = {_spelling(name) for name in named}
     for name in ever_named:
-        if name.strip() not in ("", NAME_WITHHELD, *names) and _words_of(name) not in still:
+        if name.strip() not in ("", NAME_WITHHELD, *names) and _spelling(name) not in still:
             names.append(name)
     return names
 
@@ -674,66 +693,139 @@ def hides_a_party(record) -> bool:
     )
 
 
-# What stands between the sides of a case's name ("A v B", "A -VS- B", "A c/ B"), and what opens one that
-# has a single side ("In re A", "Ex parte A").
-BETWEEN_SIDES = re.compile(r"\s[-–—]*\s*(?:v|vs|versus|contre|c/)\.?\s*[-–—]*\s", re.IGNORECASE)
-ONE_SIDE = re.compile(
-    r"^\s*(?:in\s+re|re|ex\s+parte|in\s+the\s+matter\s+of|matter\s+of|affaire)\b:?", re.IGNORECASE
-)
-# Where a side's names end and the court, the date or the report begins.
-NAMES_END = re.compile(r"[\[(,;\d]")
-# Words of a case's name that are nobody's: whose case it is, not who.
+# Words of a case's name that are nobody's: whose case it is, not who. Words that are also given names or
+# surnames ("Ben", "Van", "April") are not here: they are asked about.
 NOT_A_PARTY = {
-    "a", "an", "child", "children", "minor", "minors", "infant", "infants", "estate", "matter", "application",
-    "petition", "appeal", "appellant", "respondent", "claimant", "defendant", "applicant", "petitioner", "person",
-    "persons", "names", "name", "withheld", "case", "judgment", "ruling", "order", "decision", "between", "by",
-    "for", "on", "to", "with", "concerning", "regarding", "un", "une", "enfant", "les", "des", "et", "ex", "parte",
-    "affaire", "contre", "his", "her", "their", "guardian", "next", "friend", "through", "suing", "re", "no",
+    "a", "an", "child", "children", "minor", "minors", "infant", "infants", "estate", "deceased", "matter",
+    "application", "petition", "appeal", "appellant", "respondent", "claimant", "defendant", "applicant",
+    "petitioner", "person", "persons", "names", "name", "withheld", "case", "judgment", "ruling", "order",
+    "decision", "between", "by", "for", "on", "to", "with", "concerning", "regarding", "un", "une", "enfant",
+    "les", "des", "et", "ex", "parte", "affaire", "contre", "versus", "against", "his", "her", "their", "guardian",
+    "next", "friend", "through", "suing", "no", "nos", "number", "unknown", "anonymous", "other", "one", "two",
+    "three", "leave", "bail", "st", "nd", "rd", "th", "ta", "registered", "trustees", "branch", "division", "local",
+    "autre", "autres", "consorts", "monsieur", "madame", "mme", "mlle", "maitre", "sa", "sarl", "societe", "procureur",
+    "ministere", "public", "prosecutor", "prosecutions", "prosecution", "director", "inspector", "commissioner",
+    "police", "high", "supreme",
 }  # fmt: skip
+JOINING = {"v", "vs", "and", "of", "the", "in", "re", "de", "du", "la", "le", "et", "al", "mr", "mrs", "ms",
+           "miss", "dr", "hon", "sir", "prof", "otherwise"}  # fmt: skip
+# The courts' own abbreviations, as neutral citations and reports give them.
+REPORTS = {
+    "nicn", "ngsc", "ngca", "nghc", "nwlr", "lpelr", "fwlr", "lfn", "ghasc", "ghaca", "ghahc", "scglr", "glr",
+    "rwsc", "rwca", "rwhc", "rwcc", "zasca", "zacc", "zahc", "kesc", "keca", "kehc", "ugsc", "ugca", "tzca",
+}  # fmt: skip
+LETTERS_APART = re.compile(r"(?<![^\W_])(?:[^\W\d_][ \t]+){2,}[^\W\d_](?![^\W_])")
 
 
-def unaccounted(record, title: str | None, *others) -> list[str]:
-    """Words of a case's name that are no party still named and are not "[Withheld]", where a party's name is
-    withheld: they may be the very name, which the Details never gave ("[Withheld]" written over a party the
-    machine did not read, under a title nobody edited: F02). A title is always read as a case's name; a
-    citation or another name only where it is written as one."""
+def unaccounted(record, *texts) -> list[str]:
+    """Words of a case's name, or of another name it is cited by, that nothing published explains, where a
+    party's name is withheld: any of them may be the very name, which the Details never gave ("[Withheld]"
+    written over a party the machine did not read, under a title nobody edited: F02, V01). Neither where a
+    word stands nor how it is written excuses it: a number, a bracket or a small letter before a name does
+    not make it less of one. The approver says which of them tell of nobody (asked_of)."""
     if not hides_a_party(record):
         return []
     shown = parties_shown(record)
-    known = {w for name in shown for w in _words_of(name)} | PARTICLES | NOT_A_NAME | NOT_A_PARTY
+    profile, identity = record.profile, record.identity
+    court = getattr(profile, "court", None)
+    given = [getattr(court, part, None) for part in ("name", "code", "division", "seat")]
+    given += [*getattr(profile, "case_numbers", ()), *(n.printed or n.value for n in identity.numbers)]
+    known = (
+        {w for text in given if text for w in _words_of(text)} | JOINING | NOT_A_NAME | NOT_A_PARTY | REPORTS
+    )
     found: list[str] = []
-    for text, always in [(title, True), *((other, False) for other in others)]:
+    for text in texts:
         text = unicodedata.normalize("NFC", text or "").replace(NAME_WITHHELD, " ")
-        sides = BETWEEN_SIDES.split(f" {text} ")
-        if len(sides) == 1 and not always and not ONE_SIDE.match(text):
-            continue
-        # In capitals throughout, a word's own capital says nothing; else a name begins with one.
-        shouted = text == text.upper()
-        for side in sides:
-            for match in NAME_TOKEN.finditer(NAMES_END.split(ONE_SIDE.sub(" ", side), maxsplit=1)[0]):
-                word = match.group()
-                if len(word) > 1 and (shouted or word[0] != word[0].lower()) and not _forms(word) & known:
-                    found.append(word)
+        # Each party still named explains its own name once for each party that has it. What is left of a name
+        # already found whole may be another's ("Bello v Maryam Bello"); one shortened explains its words.
+        left, whole = _set_aside(text, shown)
+        partly = {w for name in shown if _words_of(name) not in whole for w in _words_of(name)}
+        for match in LETTERS_APART.finditer(left):
+            found.append(match.group())
+        for match in NAME_TOKEN.finditer(left):
+            word = re.sub(r"\d", "", match.group())
+            if len(word) > 1 and not _forms(word) & (known | partly):
+                found.append(word)
     return list(dict.fromkeys(found))
+
+
+def _set_aside(text: str, names) -> tuple[str, set]:
+    """The text without the names given, each taken out as often as it is given, and which were found."""
+    wanted = sorted((w for w in map(_words_of, names) if w), key=len, reverse=True)
+    tokens, whole, runs = _tokens(text), set(), []
+    taken: set[int] = set()
+    for words in wanted:
+        for at in range(len(tokens) - len(words) + 1):
+            span = range(at, at + len(words))
+            if taken.isdisjoint(span) and tuple(tokens[i][2] for i in span) == words:
+                taken.update(span)
+                whole.add(words)
+                runs.append((tokens[at][0], tokens[span[-1]][1]))
+                break
+    for begin, end in sorted(runs, reverse=True):
+        text = text[:begin] + " " + text[end:]
+    return text, whole
+
+
+def official_link(record) -> str | None:
+    return next((str(p.url) for p in record.publications if p.url), None)
+
+
+def asked_of(record, title, citation, summary, others) -> list[dict]:
+    """What only a person can say of a case one of whose parties is withheld: that each word nothing explains,
+    the summary as a whole, and the official link's own words tell of nobody withheld. ``id`` is what an
+    approval records of the answer; publishing refuses the record until every one is there."""
+    if not hides_a_party(record):
+        return []
+    asked = [
+        {"id": f"word:{_fold(word)}", "kind": "word", "text": word}
+        for word in unaccounted(record, title, citation, *others)
+    ]
+    if summary:
+        said = hashlib.sha256(summary.encode()).hexdigest()
+        asked.append({"id": f"summary:{said}", "kind": "summary", "text": summary})
+    link = official_link(record)
+    if link:
+        found = urlsplit(link)
+        path = " ".join(_spelt(" ".join((found.path, found.query, found.fragment))))
+        if unaccounted(record, re.sub(r"\b(?:" + "|".join(sorted(LINK_WORDS)) + r")\b", " ", path)):
+            asked.append({"id": f"link:{link}", "kind": "link", "text": link})
+    return list({item["id"]: item for item in asked}.values())
+
+
+# What an address is made of, whoever the case is about.
+LINK_WORDS = {
+    "akn", "en", "fr", "rw", "ng", "gh", "za", "ke", "judgment", "judgments", "judgement", "judgements", "case",
+    "cases", "decisions", "document", "documents", "download", "downloads", "file", "files", "pdf", "html", "htm",
+    "php", "aspx", "asp", "index", "id", "wp", "content", "uploads", "view", "details", "media", "eng", "source",
+}  # fmt: skip
 
 
 def withhold(text, names: list[str], shown=()):
     """The text with each withheld name, as a run of whole words in the same order, given as NAME_WITHHELD
     (without regard to case, accents or apostrophes). A name given otherwise (reversed, or in part) is
     left for still_named to refuse. A longer name that is ``shown`` stands ("Bello" is withheld, and "Ada
-    Bello" is not)."""
+    Bello" is not). Where one withheld and one shown differ by accents alone, only the shown one's own
+    spelling stands, and no more often than parties have it (V01)."""
     if not text:
         return text
     text = unicodedata.normalize("NFC", text)
-    wanted = [(_words_of(name), True) for name in names] + [(_words_of(name), False) for name in shown]
-    wanted = sorted((w for w in wanted if w[0]), key=lambda w: (-len(w[0]), not w[1]))
+    hidden = {w for w in map(_words_of, names) if w}
+    stands = Counter(_spelling(name) for name in shown)
+    alike = {w for w in map(_words_of, shown) if w}
+    wanted = sorted(hidden | alike, key=len, reverse=True)
     found = _tokens(text)
     runs, at = [], 0
     while at < len(found):
-        run = next((w for w in wanted if tuple(t[2] for t in found[at : at + len(w[0])]) == w[0]), None)
-        if run and run[1]:
-            runs.append((found[at][0], found[at + len(run[0]) - 1][1]))
-        at += len(run[0]) if run else 1
+        run = next((w for w in wanted if tuple(t[2] for t in found[at : at + len(w)]) == w), None)
+        if run in hidden:
+            begin, end = found[at][0], found[at + len(run) - 1][1]
+            written = _spelling(text[begin:end])
+            if run in alike and stands[written]:
+                stands[written] -= 1
+            else:
+                runs.append((begin, end))
+        at += len(run) if run else 1
     for begin, end in reversed(runs):
         text = text[:begin] + NAME_WITHHELD + text[end:]
     return text
@@ -777,8 +869,8 @@ def _spelt(text: str) -> list[str]:
 
 def published_wording(work: str, record, ever_named=()) -> dict:
     """What the catalogue will show of a record, with any withheld name given as NAME_WITHHELD: its title,
-    citation, summary and other names (aliases), and whether a word of a withheld name is still in them, or
-    a word of the case's name that no party still named explains (``unexplained``).
+    citation, summary and other names (aliases); whether a word of a withheld name is still in them or in
+    the official link; and what the approver is asked of them (``asked``: asked_of).
     The approver sees and confirms exactly this (workbench approval); publishing checks it is unchanged."""
     withheld = withheld_names(record, ever_named)
     citation = record.identity.citations[0].text if record.identity.citations else record.identity.title
@@ -791,16 +883,17 @@ def published_wording(work: str, record, ever_named=()) -> dict:
         for c in aliases(work, citation, record.identity, withheld, named)
         if c.value not in (citation,)
     ]
-    unexplained = unaccounted(record, title, citation, *others)
     return {
         "title": title,
         "citation": citation,
         "summary": summary,
         "aliases": others,
-        "unexplained": unexplained,
-        "names_left": bool(unexplained)
-        or bool(withheld)
-        and still_named([title, citation, summary, *others], withheld, named),
+        "asked": asked_of(record, title, citation, summary, others),
+        "names_left": bool(withheld)
+        and (
+            still_named([title, citation, summary, *others], withheld, named)
+            or named_in_link(official_link(record), withheld, named)
+        ),
     }
 
 
@@ -812,6 +905,19 @@ def wording_hash(work: str, record, ever_named=()) -> str | None:
     shown = published_wording(work, record, ever_named)
     words = [shown["title"], shown["citation"], shown["summary"] or "", *shown["aliases"]]
     return hashlib.sha256(json.dumps(words, ensure_ascii=False).encode()).hexdigest()
+
+
+def not_cleared(asked: list[dict], cleared) -> str | None:
+    """What of ``asked`` no approver answered, in words; None where all of it was."""
+    left = [item for item in asked if item["id"] not in cleared]
+    words = [item["text"] for item in left if item["kind"] == "word"]
+    said = [f"words that are no party still named ({', '.join(words)})"] if words else []
+    said += [
+        {"summary": "a summary", "link": "an official link"}[item["kind"]]
+        for item in left
+        if item["kind"] != "word"
+    ]
+    return " and ".join(said) or None
 
 
 def names_anyone(texts, names: list[str], links=(), shown=()) -> bool:
@@ -850,13 +956,7 @@ def catalogue_entries(item: Approved, decision: dict) -> dict:
     shown = published_wording(item.work, record, item.ever_named)
     title, citation, summary = shown["title"], shown["citation"], shown["summary"]
     cited = aliases(item.work, citation, record.identity, withheld, parties_shown(record))
-    if shown["unexplained"]:
-        raise Refused(
-            f"{item.work}: a party's name is withheld in this case, and its title or a citation has words that "
-            f"are no party still named ({', '.join(shown['unexplained'])}): name every party in the details, "
-            "marking who is withheld, or edit the title"
-        )
-    if withheld and (shown["names_left"] or named_in_link(url, withheld, parties_shown(record))):
+    if withheld and shown["names_left"]:
         raise Refused(
             f"{item.work}: names are withheld in this case, but its title, citations, summary or official link "
             "would still name a withheld party: edit them"
@@ -865,6 +965,12 @@ def catalogue_entries(item: Approved, decision: dict) -> dict:
         raise Refused(
             f"{item.work}: names are withheld in this case: approve it again, confirming its title, citation "
             "and summary as they will be published"
+        )
+    if left := not_cleared(shown["asked"], item.cleared):
+        raise Refused(
+            f"{item.work}: a party's name is withheld in this case, and it has {left}, which may tell who: name "
+            "every party in the details, marking who is withheld, or edit the title; or approve it again, "
+            "saying that they tell of nobody withheld"
         )
     languages = [e.language for e in record.expressions]
     names = ", ".join(LANGUAGES.get(code, code) for code in languages)
@@ -1423,10 +1529,15 @@ def _mask_old_aliases(corpus: Corpus, item: Approved, names: list[str], current:
     for alias in list(corpus.citations) if names or hides_a_party(item.record) else ():
         if alias.source_id == item.work and alias.id not in current:
             value = withhold(alias.value, names, named)
-            if still_named([value], names, named) or unaccounted(item.record, value):
+            if still_named([value], names, named) or _untold(item, value):
                 value = NAME_WITHHELD
             if value != alias.value:
                 _put(corpus, "citations", alias.model_copy(update={"value": value}))
+
+
+def _untold(item: Approved, *texts) -> bool:
+    """Whether a text has a word nothing explains and no approver has cleared."""
+    return any(f"word:{_fold(word)}" not in item.cleared for word in unaccounted(item.record, *texts))
 
 
 def _owned_beyond_records(rights: RightsRecord) -> bool:
@@ -3084,8 +3195,10 @@ def approval_identity(decision):
     mask = (decision.get("materials") or {}).get("withheld_wording")
     if decision.get("reading_choice"):
         fields += ("reading_choice",)
+    cleared = (decision.get("materials") or {}).get("withheld_cleared")
+    also = [cleared] if cleared else []
     return hashlib.sha256(
-        json.dumps([mask, *[decision.get(k) for k in fields]], sort_keys=True).encode()
+        json.dumps([mask, *[decision.get(k) for k in fields], *also], sort_keys=True).encode()
     ).hexdigest()
 
 
@@ -3348,8 +3461,12 @@ def still_naming(corpus: Corpus, approved: list[Approved], told=lambda works: {}
         # A record that withholds is published without details: one that shows them was published before.
         if sources[item.work].details is not None:
             found.add(item.work)
-        if unaccounted(item.record, sources[item.work].title, sources[item.work].citation):
-            found.add(item.work)  # a name its Details never gave (F02)
+        source = sources[item.work]
+        said = f"summary:{hashlib.sha256((source.summary or '').encode()).hexdigest()}"
+        if _untold(item, source.title, source.citation) or (
+            source.summary and hides_a_party(item.record) and said not in item.cleared
+        ):
+            found.add(item.work)  # a name its Details never gave (F02, V01)
         if names := no_longer_named(sources[item.work], item):
             unnamed[item.work] = names
     logged = told(set(unnamed))

@@ -190,6 +190,7 @@ import unicodedata
 from dataclasses import dataclass, field, replace
 from functools import cached_property
 
+from workbench import structure_inventory
 from workbench.serialize import Issue, Leaf, Serialized, clean, place
 from workbench.store import canonical_json
 
@@ -1445,6 +1446,7 @@ def derive(
     if rules_id in GUARDED:
         guard(builder)
     finish(builder.root, serialized.leaves)
+    structure_inventory.link_items(serialized, builder.root)
     mark_cells(builder.root, serialized.leaves, builder.issues)
     return Structure(builder.root, builder.issues, rules_id)
 
@@ -3471,6 +3473,14 @@ class ConstitutionBuilder(ActBuilder):
         return re.sub(r"\bchap_[A-Z][A-Za-z]+", lambda found: found.group(0).lower(), text)
 
 
+# What a sentence has and a title does not.
+SENTENCE_VERBS = frozenset(
+    "is are was were be been has have had shall may must will can does do applies apply means provided ends".split()
+)
+# "51. Cap. 377 LFN.", printed in the margin beside a section: a chapter or an Act cited, not a section.
+MARGIN_CITATION = re.compile(r"^\W*\d+[A-Z]?\W+(?:Cap\b|Act\b|No\b|L\.?\s?[FZ]\.?\s?N)", re.IGNORECASE)
+
+
 class NigerianConstitutionBuilder(ActBuilder):
     """Nigeria's Constitution, cited by its own sections (sec_33, chap_IV). It is the Schedule to the Act that
     promulgates it, whose sections 1 (1) and (2) are held in a notice so that sec_1 is the Constitution's. Its
@@ -3556,8 +3566,11 @@ class NigerianConstitutionBuilder(ActBuilder):
         title = re.findall(r"\w+", self.arranged.get(self.number(found), "").casefold()) if found else []
         words = re.findall(r"\w+", leaf.text.casefold())
         if title and len(words) > len(title) and words[-len(title) :] == title:
-            before = leaf.text.rstrip(" .")[: -len(self.arranged[self.number(found)])].rstrip()
-            if before.endswith((".", ";", ":", "—", "?")):  # a sentence ended, and the title begins
+            at = [m.start() for m in re.finditer(r"\w+", leaf.text)][-len(title)]
+            # A sentence ended, and the title begins; or its stop was not read, and the title is long enough to
+            # be no accident (V08).
+            ended = leaf.text[:at].rstrip().endswith((".", ";", ":", "—", "?"))
+            if ended or len(title) >= 3 and leaf.text[at].isupper():
                 self.issue(
                     "warning",
                     "title_run_on",
@@ -3569,7 +3582,8 @@ class NigerianConstitutionBuilder(ActBuilder):
     def titles_next(self, index: int, leaf: Leaf) -> bool:
         """Whether a line is the title of the section after it ("Social Objectives." over section 17): the one the
         arrangement gives that section, or, where the arrangement's own line for it was not read, a short line
-        that begins with a capital and ends the way titles do."""
+        that begins with a capital, ends the way titles do and is no sentence ("It is final.": KU-ST-01), which
+        is said for a person to check."""
         following = self.next_text(index)
         found = SECTION.match(following.text) if following is not None else None
         if (
@@ -3585,12 +3599,22 @@ class NigerianConstitutionBuilder(ActBuilder):
         words = re.findall(r"\w+", leaf.text.casefold())
         if listed := self.arranged.get(number):
             return words == re.findall(r"\w+", listed.casefold())
-        return (
+        taken = (
             0 < len(words) <= 12
             and leaf.text[:1].isupper()
             and leaf.text.rstrip().endswith(".")
             and "—" not in leaf.text
+            and SENTENCE_VERBS.isdisjoint(words)
         )
+        if taken:
+            self.issue(
+                "warning",
+                "title_assumed",
+                leaf,
+                f"“{leaf.text[:60]}” is taken for the title of section {found.group(1)}, which the arrangement does "
+                "not list: if it closes the section before, put it in that section's paragraph",
+            )
+        return taken
 
     @cached_property
     def arranged(self) -> dict[int, str]:
@@ -3617,15 +3641,16 @@ class NigerianConstitutionBuilder(ActBuilder):
             if line.role == "text"
         )
         following = next((self.number(match) for match in later if match), None)
-        if self.number(found) == self.last_section[0]:
-            before = [
-                self.number(m)
-                for n in self.root.walk()
-                if n.kind == "section" and (m := SECTION.match(n.label))
-            ]
-            skipped = len(before) > 1 and self.last_section[0] > before[-2] + 1
-            if skipped or following == self.last_section[0] + 2:
-                return False
+        before = [
+            self.number(m) for n in self.root.walk() if n.kind == "section" and (m := SECTION.match(n.label))
+        ]
+        # A number is missing just after, or just before, the last section: this line is that section, its own
+        # number misread, whatever it was read as (V09). A citation in the margin is not ("51. Cap. 377 LFN.").
+        skipped = (
+            len(before) > 1 and before[-2] < self.last_section[0] - 1 and self.number(found) > before[-2]
+        )
+        if not MARGIN_CITATION.match(leaf.text) and (skipped or following == self.last_section[0] + 2):
+            return False
         return following is None or following > self.last_section[0]
 
     @staticmethod
