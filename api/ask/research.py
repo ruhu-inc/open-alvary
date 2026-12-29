@@ -12,9 +12,11 @@ from collections import Counter
 from concurrent.futures import Executor
 
 from api.ask.library import JURISDICTIONS, Law, Library, LibraryError, Passage, whole
-from api.ask.model import Model, Spend
+from api.ask.model import Model, ModelError, Spend
 
-MAX_PASSAGES, MAX_LAWS = 16, 5
+MAX_PASSAGES, MAX_LAWS = 22, 5
+PICKS = 2  # how many times the choice of what to read is made; a section either one chooses is read
+SHORT_LAW = 10_000  # characters: a law no longer than this is read whole once any of it is chosen
 NAMED_LAWS, INSIDE = 3, 8  # laws added for their titles; sections added from the laws' own words
 MAX_CHARS = 36_000  # about 11,000 tokens of law for the writer to read
 FOLLOWED, FOLLOWED_CHARS = 4, 3000  # sections read because one chosen refers to them, and the longest of them
@@ -204,8 +206,33 @@ def referred(chosen: list[Passage], lists: dict[str, list[Passage]]) -> list[Pas
     return out
 
 
-def pick(model, spend, question, found, lists, sure, extra=()) -> tuple[list[Passage], list[str]]:
-    """What to read, chosen from the passages found and the found laws' own lists of sections."""
+def together(picks: list[list[Passage]]) -> list[Passage]:
+    """All that was chosen, what more of the picks agree on first, then by the best place any gave it: a size
+    limit takes from the end."""
+    votes, place, by_key = Counter(), {}, {}
+    for chosen in picks:
+        for i, p in enumerate({p.key: p for p in chosen}.values()):
+            votes[p.key] += 1
+            place[p.key] = min(i, place.get(p.key, i))
+            by_key.setdefault(p.key, p)
+    return [by_key[k] for k in sorted(by_key, key=lambda k: (-votes[k], place[k]))]
+
+
+def rest_of_short(chosen: list[Passage], lists: dict[str, list[Passage]]) -> list[Passage]:
+    """The other sections of the short laws chosen from: a circular of three pages is read, not picked over."""
+    held, out = {p.key for p in chosen}, []
+    for law in dict.fromkeys(p.source_id for p in chosen):
+        parts = lists.get(law, [])
+        if sum(len(p.text) for p in parts) <= SHORT_LAW:
+            out += [p for p in parts if p.key not in held]
+    return out
+
+
+def pick(
+    model, spend, question, found, lists, sure, extra=(), *, pool: Executor
+) -> tuple[list[Passage], list[str]]:
+    """What to read, chosen from the passages found and the found laws' own lists of sections. The same choice
+    is made more than once, side by side: one alone now and then passes over a section it takes the next time."""
     shown = {letters(i): p for i, p in enumerate(found.values())}
     body = [f"Question: {question}", "", "Passages found:"]
     body += [f"[{k}] {p.citation} · {p.heading}\n{(p.matched or p.text)[:600]}" for k, p in shown.items()]
@@ -227,18 +254,35 @@ def pick(model, spend, question, found, lists, sure, extra=()) -> tuple[list[Pas
             body.append(
                 f"{name} {p.locator.replace('sec_', 's. ').replace('art_', 'art. ')} {p.heading[:140]}{mark}"
             )
-    got = model.call(spend, PICK, "\n".join(body), PICK_TOOL, effort="medium")
-    if not got:  # the finder gave nothing usable: the search's own order stands
-        return list(found.values())[:8], []
-    # Letters and labels are taken from either list: the model now and then puts one among the other.
-    said = [n.strip("[] ") for n in [*(got.get("keep") or []), *(got.get("add") or [])] if isinstance(n, str)]
-    kept = [shown[k.upper()] for k in said if k.upper() in shown]
-    # A label is often followed by the words that stood after it in the list: "1/121 s. 121 Prohibition of...".
-    more = [listed[n.split()[0]] for n in said if n and n.split()[0] in listed]
-    again = [q for q in got.get("search_again") or [] if isinstance(q, str) and q.strip()][:3]
+    asked = "\n".join(body)
+    waiting = [pool.submit(model.call, spend, PICK, asked, PICK_TOOL, effort="medium") for _ in range(PICKS)]
+    picks, again, failed = [], [], None
+    for w in waiting:
+        try:
+            got = w.result()
+        except ModelError as e:  # the other choice stands
+            failed = e
+            continue
+        if not got:
+            continue
+        # Letters and labels are taken from either list: the model now and then puts one among the other.
+        said = [
+            n.strip("[] ") for n in [*(got.get("keep") or []), *(got.get("add") or [])] if isinstance(n, str)
+        ]
+        kept = [shown[k.upper()] for k in said if k.upper() in shown]
+        # A label is often followed by the words that stood after it in the list: "1/121 s. 121 Prohibition of...".
+        more = [listed[n.split()[0]] for n in said if n and n.split()[0] in listed]
+        picks.append([*kept, *more])
+        again += [q for q in got.get("search_again") or [] if isinstance(q, str) and q.strip()]
+    if not picks:
+        if failed:
+            raise failed
+        return list(found.values())[:8], []  # the finder gave nothing usable: the search's own order stands
+    chosen = together(picks)
     # The best results of the user's own words are kept last even when passed over, so a size limit drops them first.
-    rest = [p for p in sure if kept or more]
-    return list({p.key: p for p in [*kept, *more, *referred(kept + more, lists), *rest]}.values()), again
+    rest = [p for p in sure if chosen]
+    out = [*chosen, *referred(chosen, lists), *rest_of_short(chosen, lists), *rest]
+    return list({p.key: p for p in out}.values()), list(dict.fromkeys(again))[:3]
 
 
 def weigh(found: dict) -> list[str]:
@@ -351,7 +395,7 @@ def research(
     yield "step", f"Reading {laws[0]}" + (f" and {len(laws) - 1} more" if len(laws) > 1 else "")
     sure = [p for p in own if "__def_" not in p.locator][:3]
     asked = before + question
-    chosen, again = pick(model, spend, asked, found, lists, sure, extra)
+    chosen, again = pick(model, spend, asked, found, lists, sure, extra, pool=pool)
     if again:
         yield "step", "Looking for what is still missing"
         again = [unplaced(q, jurisdiction) for q in again]
@@ -359,6 +403,6 @@ def research(
         fresh = {i: p for i, p in new.items() if i not in found}
         if fresh:
             both = {p.key: p for p in [*chosen, *fresh.values()]}
-            second, _ = pick(model, spend, asked, both, lists, (), extra)
+            second, _ = pick(model, spend, asked, both, lists, (), extra, pool=pool)
             chosen = list({p.key: p for p in [*second, *chosen]}.values()) if second else chosen
     yield "found", fit(chosen)

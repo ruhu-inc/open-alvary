@@ -197,8 +197,9 @@ def test_an_answer_tells_the_writer_of_the_change_and_sends_the_sources_before_t
     kinds = [e["type"] for e in events]
     assert kinds[0] == "step" and kinds.index("sources") < kinds.index("text") and kinds[-1] == "done"
     items = next(e for e in events if e["type"] == "sources")["items"]
-    assert [i["source_id"] for i in items] == ["old", "new"] and items[0]["changes"][0]["by"].startswith(NEW)
-    assert f"LATER CHANGE: Amended by {NEW}, sec_2 (passage [2])" in model.asked
+    assert [i["anchor_id"] for i in items] == ["old:sec_7", "old:sec_8", "new:sec_2"]
+    assert items[0]["changes"][0]["by"].startswith(NEW)
+    assert f"LATER CHANGE: Amended by {NEW}, sec_2 (passage [3])" in model.asked
     assert events[-1]["cited"] == [2] and events[-1]["status"] == "ok"
 
 
@@ -512,12 +513,13 @@ def test_a_search_does_not_name_the_country():
     assert research.unplaced("Nigeria", "ng") == "Nigeria"
 
 
-def test_a_section_is_chosen_by_its_own_number_and_not_by_its_line():
+def test_a_section_is_chosen_by_its_own_number_and_not_by_its_line(monkeypatch):
     """The first section is printed after a long one cut in portions, so no line has its section's number."""
     long = passage("old", "sec_1", OLD, "\n".join(["Words of the law. " * 20] * 40), "Interpretation")
     rest = [passage("old", f"sec_{n}", OLD, f"Rule {n}.", f"Heading {n}") for n in range(2, 9)]
     other = [passage("new", f"sec_{n}", NEW, f"New rule {n}.") for n in range(1, 9)]
     lists = {"old": texts.portions(long) + rest, "new": other}
+    monkeypatch.setattr(research, "SHORT_LAW", 0)  # only what was chosen
     model, seen = MagicMock(), {}
 
     def call(spend, system, asked, tool, effort):
@@ -530,13 +532,43 @@ def test_a_section_is_chosen_by_its_own_number_and_not_by_its_line():
 
     model.call = call
     found = {p.key: p for p in (rest[0], other[0])}
-    chosen, _ = research.pick(model, Spend(), "?", found, lists, [])
+    with ThreadPoolExecutor(2) as pool:
+        chosen, _ = research.pick(model, Spend(), "?", found, lists, [], pool=pool)
     assert [(p.source_id, p.locator, p.part) for p in chosen] == [
         ("old", "sec_7", 0),
         ("new", "sec_7", 0),
         ("old", "sec_1", 2),
     ]
     assert "1/7 s. 7 Heading 7" in seen["asked"] and "2/7 s. 7" in seen["asked"]
+
+
+def test_a_section_either_choice_takes_is_read_and_one_choice_may_fail():
+    parts = [passage("old", f"sec_{n}", OLD, "Words of the law. " * 100, f"Heading {n}") for n in range(1, 9)]
+    found, model = {parts[0].key: parts[0]}, MagicMock()
+
+    def chosen(*answers):
+        model.call.side_effect = answers
+        with ThreadPoolExecutor(1) as pool:
+            got, again = research.pick(model, Spend(), "?", found, {"old": parts}, [], pool=pool)
+        return [p.locator for p in got], again
+
+    one = {"keep": ["A"], "add": ["1/3", "1/5"], "search_again": ["fees"]}
+    two = {"keep": [], "add": ["1/5", "1/7"], "search_again": ["fees", "fines"]}
+    # What both chose comes first, so a size limit takes it last.
+    assert chosen(one, two) == (["sec_5", "sec_1", "sec_3", "sec_7"], ["fees", "fines"])
+    down = provider.ModelError("status 500")
+    assert chosen(down, two) == chosen(two, {}) == (["sec_5", "sec_7"], ["fees", "fines"])
+    assert chosen({}, {}) == (["sec_1"], [])
+    with pytest.raises(provider.ModelError):
+        chosen(down, down)
+
+
+def test_a_short_law_is_read_whole_once_any_of_it_is_chosen():
+    short = [passage("old", f"sec_{n}", OLD, f"Rule {n}.") for n in range(1, 5)]
+    long = [passage("new", f"sec_{n}", NEW, "Words of the law. " * 200) for n in range(1, 5)]
+    lists = {"old": short, "new": long}
+    assert research.rest_of_short([short[1], long[1]], lists) == [short[0], short[2], short[3]]
+    assert research.rest_of_short([long[1]], lists) == []
 
 
 def test_a_law_is_found_by_its_title_only_when_the_title_has_the_telling_words():
