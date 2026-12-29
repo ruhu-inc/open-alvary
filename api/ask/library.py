@@ -34,6 +34,7 @@ KEEP_READ_SECONDS = 60  # its own database is near enough to ask again
 READS_AT_ONCE = 4
 KEEP_WEIGHT, NODE_WEIGHT = 96 * 1024 * 1024, 1600  # bytes, about; a part of a text weighs so much
 KEEP_ITEMS = 400
+MOST_TITLES, PAGE = 1000, 100  # laws whose titles are listed for the model: about 20,000 tokens at the most
 TOO_LONG, PORTION = 8000, 5000  # characters: a longer section is read in portions of about so much
 # One address may run about four of the live site's text searches at a time, and is refused past that. A
 # question makes ten or more: they wait here for their turn, first come first served.
@@ -224,6 +225,11 @@ class Library:
         got = self._found(query[:200], jurisdiction)
         return [law_of(x) for x in (got or {}).get("items") or []]
 
+    def titles(self, jurisdiction: str) -> list[Law]:
+        """Every law held with its text, by title. Empty when they cannot be listed, or are too many to list:
+        a part of the list would be taken for all of it."""
+        return []
+
     def law(self, source_id: str) -> Law | None:
         got = self._record("", source_id)
         return law_of(got) if got else None
@@ -237,10 +243,15 @@ class Library:
             return []
         law = self.law(source_id)
         title, raw, out = law.title if law else source_id, got["canonical_text"].encode(), []
+        # A paragraph outside every section comes without an address of its own: it cannot be cited.
+        nodes = [n for n in got["nodes"] if "id" in n and n["kind"] in KINDS]
+        # A letter or circular with no numbered part is one provision, the whole of it.
+        nodes = nodes or [
+            n | {"heading": title} for n in got["nodes"] if "id" in n and n["kind"] == "document"
+        ]
         inside = -1  # a section within a schedule already listed is part of it
-        for n in got["nodes"]:
-            # A paragraph outside every section comes without an address of its own: it cannot be cited.
-            if "id" not in n or n["kind"] not in KINDS or n["end_byte"] <= inside:
+        for n in nodes:
+            if n["end_byte"] <= inside:
                 continue
             inside = n["end_byte"]
             words = raw[n["start_byte"] : n["end_byte"]].decode(errors="ignore").strip()
@@ -443,6 +454,24 @@ class StoreLibrary(Library):
             return {"items": [x.model_dump(mode="json") for x in page.items]}
 
         return self._read(("found", query, jurisdiction), ask)
+
+    def titles(self, jurisdiction: str) -> list[Law]:
+        def ask(c):
+            items, total = [], 1
+            for start in range(0, MOST_TITLES, PAGE):
+                if start < total:
+                    page, _ = c.browse(
+                        filters={"jurisdiction": jurisdiction, "access": "open"},
+                        sort="title",
+                        limit=PAGE,
+                        offset=start,
+                    )
+                    total = page.total
+                    items += [x.model_dump(mode="json") for x in page.items]
+            return {"items": items if total <= MOST_TITLES else []}
+
+        got = self._read(("titles", jurisdiction), ask)
+        return [x for x in map(law_of, (got or {}).get("items") or []) if x.has_text]
 
     def _record(self, part: str, source_id: str) -> dict | None:
         ask = {

@@ -470,6 +470,27 @@ def test_a_paragraph_without_an_address_is_passed_over():
     assert only.anchor_id == "n1" and only.text == "Every fee is paid."
 
 
+def test_a_circular_with_no_numbered_part_is_read_as_one_provision():
+    words = "To all banks.\nThe daily limit is N50,000.\nPlease comply."
+    nodes = [
+        {"id": "d1", "kind": "document", "locator": "document", "start_byte": 0, "end_byte": len(words)},
+        {"id": "t1", "kind": "table", "locator": "document__table_1", "start_byte": 14, "end_byte": 41},
+    ]
+    record = {"text": {"language": "en"}, "canonical_text": words, "nodes": nodes}
+    library = SiteLibrary("https://x.test", MagicMock())
+    library._site = lambda path, *_: (
+        record if path.endswith("/text") else {"id": "a", "title": "Daily Limits"}
+    )
+    [only] = library.sections("a")
+    assert (only.anchor_id, only.text, only.heading) == ("d1", words, "Daily Limits")
+    assert only.citation == "Daily Limits"
+    piece = only.but(anchor_id="t1", locator="document__table_1", text="The daily limit is N50,000.")
+    assert texts.whole(piece, [only]).text == words
+    # A law with numbered parts is still read by them alone.
+    nodes.append({"id": "s1", "kind": "section", "locator": "sec_1", "start_byte": 14, "end_byte": 41})
+    assert [p.anchor_id for p in library.sections("a")] == ["s1"]
+
+
 # ---------- whole sections, long ones, and copies that leave changes out ----------
 def test_a_piece_found_by_a_search_is_read_as_the_whole_section():
     library, model = Library(), Model()
@@ -593,6 +614,42 @@ def test_a_law_is_found_by_its_title_only_when_the_title_has_the_telling_words()
         library.fail = "down"
         library.catalogue = lambda query, jurisdiction: library._ok()
         assert ids("Supreme Court Act") == []
+
+
+def test_the_model_chooses_from_the_titles_held_when_they_can_be_listed():
+    """The words of the question are in neither the law's title nor what the search found."""
+    library, model, seen = Library(), Model(), []
+    library.held["seizure"] = [passage("seizure", "sec_3", "Seizures Act", "No execution without consent.")]
+    library.laws["seizure"] = Law("seizure", "Seizures Act", 2018, "repealed", "", None, True)
+
+    def call(spend, system, asked, tool, effort):
+        seen.append((asked, tool))
+        if tool["name"] == "searches":
+            return {"queries": ["vehicles"], "rewords": "no", "laws": laws}
+        return {"keep": [], "add": ["2/3"] if "of Seizures Act:" in asked else ["1/7"], "search_again": []}
+
+    model.call = call
+
+    def read(titles):
+        seen.clear()
+        library.titles = titles
+        events = list(answer(library, model, Spend(), "Can its vehicles be taken?", [], "ng"))
+        return [i["source_id"] for i in next(e for e in events if e["type"] == "sources")["items"]]
+
+    laws = [3, 9, 0, True, "Seizures Act"]
+    assert "seizure" in read(lambda where: list(library.laws.values()))
+    asked, tool = seen[0]
+    assert asked.startswith(f"Laws held:\n1. {OLD}\n") and "3. Seizures Act (no longer in force)\n" in asked
+    assert tool["parameters"]["properties"]["laws"]["items"] == {"type": "integer"}
+
+    # When they cannot be listed the model is asked for names, as before.
+    def fails(where):
+        raise LibraryError("busy")
+
+    laws = ["Seizures Act"]
+    for titles in (lambda where: [], fails):
+        assert "seizure" in read(titles)
+        assert seen[0][0].startswith("Question:") and seen[0][1] is research.PLAN_TOOL
 
 
 def test_a_section_with_a_heading_that_hides_it_is_found_by_its_own_words():

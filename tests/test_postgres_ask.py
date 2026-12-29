@@ -55,6 +55,18 @@ def test_a_record_that_is_unknown_or_withdrawn_is_not_there(store, monkeypatch):
     assert own.sections(WORK) == [] and own.search("repaid from salary", "ng") == []
 
 
+def test_the_titles_held_are_those_published_with_their_text_or_none_when_too_many(store, monkeypatch):
+    publish_act(store, UNITS)
+    own = StoreLibrary(store)
+    assert [x.id for x in own.titles("ng")] == [WORK] and own.titles("rw") == []
+    own._kept.seconds = -1
+    monkeypatch.setattr(reading, "MOST_TITLES", 0)
+    assert own.titles("ng") == []
+    monkeypatch.undo()
+    withdraw(store)
+    assert own.titles("ng") == []
+
+
 def test_it_takes_no_more_than_its_share_of_connections(store):
     publish_act(store, UNITS)
     own, lock, held, most = StoreLibrary(store), threading.Lock(), [0], [0]

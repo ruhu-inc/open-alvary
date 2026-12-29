@@ -76,6 +76,24 @@ PICK_TOOL = {
     },
 }  # fmt: skip
 
+# When the titles of every law held can be listed, the model chooses from them instead of guessing at names: a
+# short circular is crowded out of a search by the long Acts, and a title need not have a question's words.
+LISTED = (
+    PLAN[: PLAN.index("laws: up to 3")]
+    + """laws: the numbers of up to 3 laws from the list of those held, the likeliest to settle the question first. Go by what a law of that
+title would govern, not by words it shares with the question; match an agency's initials to its full name. Prefer one in force;
+choose one that is no longer in force when the question is about the past, or when no other title covers it. None if no title fits: a law
+not listed is not held."""
+)
+LISTED_TOOL = PLAN_TOOL | {
+    "parameters": PLAN_TOOL["parameters"]
+    | {
+        "properties": PLAN_TOOL["parameters"]["properties"]
+        | {"laws": {"type": "array", "items": {"type": "integer"}, "maxItems": 3}}
+    }
+}
+OVER = {"repealed", "superseded", "expired", "historical"}
+
 
 def letters(n: int) -> str:
     return chr(65 + n) if n < 26 else chr(64 + n // 26) + chr(65 + n % 26)
@@ -357,7 +375,20 @@ def research(
         return [[whole(p, lists.get(p.source_id, [])) for p in r] for r in rounds]
 
     first = pool.submit(search, " ".join([*earlier[-1:], question]), jurisdiction)
-    plan = model.call(spend, PLAN, before + "Question: " + question, PLAN_TOOL, effort="low")
+    try:
+        held_laws = library.titles(jurisdiction) if NAMED_LAWS else []
+    except LibraryError:
+        held_laws = []
+    if held_laws:
+        # The list comes first, the same for every question, so that the provider need not read it anew.
+        lines = [
+            f"{n}. {x.title}{' (no longer in force)' if x.status in OVER else ''}"
+            for n, x in enumerate(held_laws, 1)
+        ]
+        asked = "\n".join(["Laws held:", *lines, "", before + "Question: " + question])
+        plan = model.call(spend, LISTED, asked, LISTED_TOOL, effort="low")
+    else:
+        plan = model.call(spend, PLAN, before + "Question: " + question, PLAN_TOOL, effort="low")
     if earlier and plan.get("rewords") in ("last_answer", "whole_conversation"):
         held = last(plan["rewords"] == "whole_conversation" or bool(EVERYTHING.search(question)))
         if held:
@@ -370,12 +401,16 @@ def research(
         own = first.result()
     except LibraryError:
         own = []
-    names = [n for n in plan.get("laws") or [] if isinstance(n, str) and n.strip()][:3] if NAMED_LAWS else []
+    said = plan.get("laws") or []
+    names = [n for n in said if isinstance(n, str) and n.strip()][:3] if NAMED_LAWS else []
+    listed = [held_laws[n - 1] for n in said if type(n) is int and 0 < n <= len(held_laws)][:NAMED_LAWS]
     rounds = [own, *run_searches(library, queries or [question], jurisdiction, pool, search)]
     own, *rounds = completed(rounds)
     found = merge([own, *rounds])
     extra = [
-        law.id for law in named(library, names, jurisdiction, pool) if law.id not in weigh(found)[:MAX_LAWS]
+        law.id
+        for law in listed or named(library, names, jurisdiction, pool)
+        if law.id not in weigh(found)[:MAX_LAWS]
     ]
     unread = [x for x in extra if x not in lists]
     ahead(unread)
