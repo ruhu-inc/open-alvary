@@ -1590,7 +1590,10 @@ function textCheckCard(actId, text, approved = false) {
   const say = (issue, same = [issue]) => {
     // Approved before this was asked: the approval stands on what it signed, so there is nothing to press.
     if (approved) return el("span", { class: "muted", text: "To answer at the next approval." });
-    const why = el("select", { "aria-label": `Why “${issue.words.replace(/^[^“]*“|”$/g, "").slice(0, 80)}” is not in the text` },
+    // Named by its page and by how the words begin and end, where two long ones most often part.
+    const lost = issue.words.replace(/^[^“]*“|”[^”]*$/g, "");
+    const short = lost.length <= 120 ? lost : `${lost.slice(0, 60).replace(/\S*$/, "")}… ${lost.slice(-60).replace(/^\S*\s/, "")}`;
+    const why = el("select", { "aria-label": `Why “${short}” ${issue.page ? `on page ${issue.page} ` : ""}is not in the text` },
       el("option", { value: "", text: "Why is it not in the text?" }),
       Object.entries(text.left_out_reasons || {}).map(([value, label]) => el("option", { value, text: label })));
     const button = mark(issue, true, () => why.value, same);

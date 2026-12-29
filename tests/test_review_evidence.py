@@ -141,11 +141,11 @@ def listed(client):
     return next(d for d in client.get("/api/documents").json()["documents"] if d["id"] == act)
 
 
-def asked(was, now, checks=None, kind="paragraph"):
+def asked(was, now, checks=None, kind="paragraph", language="en"):
     """What review is asked about one page, read as ``was`` and saved as ``now``."""
     page = {"page": 1, "nodes": [para(words) | {"kind": kind} for words in was], "checks": checks or {}}
     saved = [{"page": 1, "revision": 1, "units": [para(words) for words in now]}]
-    found = source_regions.left_out({"pages": [page]}, saved)
+    found = source_regions.left_out({"pages": [page]}, saved, language)
     return [i.message.removeprefix(source_regions.SAID).split("”")[0][1:] for i in found]
 
 
@@ -186,7 +186,7 @@ def test_words_said_twice_and_left_once_are_lost_and_words_moved_are_not():
 
 def test_running_heads_are_one_question_and_picture_descriptions_none():
     """KR-H1-03, LO-02: the machine calling the same line furniture on another page says nothing of this one."""
-    head = lambda n, kind: {"kind": kind, "text": f"FEDERAL GAZETTE {n}"}  # noqa: E731
+    head = lambda n, kind: {"kind": kind, "text": "FEDERAL GAZETTE"}  # noqa: E731
     kinds = ["paragraph", "paragraph", "furniture"]
     pages = [
         {"page": n, "nodes": [head(n, kind), para(f"{n}. Words of law.")]} for n, kind in enumerate(kinds, 1)
@@ -284,6 +284,63 @@ def test_words_read_at_the_end_of_a_section_belong_in_it():
     assert said(whole, title) == []
 
 
+def test_a_phrase_the_page_says_twice_is_lost_when_both_are_taken_out():
+    """D04: the Electricity Act, section 17. The subject stood after the sentence and beside it. With both gone the
+    run compared was the two together, which no reading has side by side, and nothing was asked."""
+    title = "Functions of the ISO"
+    said = "17. The shall be as provided under section 67 of this Act."
+    before = para("16. The ISO shall keep a register of the functions of the ISO staff.")
+    node = para(f"{said} {title}") | {"notes": [title.lower()]}
+    whole = "17. The functions of the ISO shall be as provided under section 67 of this Act."
+    text = f"{before['text']} {whole}"
+    checks = {"mineru": f"functions of the ISO {text}", "azure": f"{text} Functions of the ISO"}
+
+    def lost(words, *notes, checks=checks):
+        page = {"page": 1, "nodes": [before, node], "checks": checks}
+        units = [before, para(words) | {"notes": list(notes)}]
+        return source_regions.left_out({"pages": [page]}, [{"page": 1, "revision": 1, "units": units}])
+
+    for name in checks:  # either reading was enough to hide it
+        assert lost(said, checks={name: checks[name]}), name
+    assert lost(said) and lost(said, title) and lost(whole, title) == []
+
+
+@pytest.mark.parametrize("was,now,said", [
+    # D05: a word joined by a dash, a sign apart from its figure, any currency or sign of arithmetic.
+    ("3. The licence is not-transferable.", "3. The licence is transferable.", ["not-transferable."]),
+    ("3. An applicant is NOT—eligible for it.", "3. An applicant is eligible for it.", ["NOT—eligible"]),
+    ("3. It shall-not lapse.", "3. It shall lapse.", ["shall-not"]),
+    ("3. The threshold is − 12 degrees.", "3. The threshold is 12 degrees.", ["−"]),
+    ("3. The limit is ≠12 degrees.", "3. The limit is 12 degrees.", ["≠12"]),
+    ("3. The limit is ≈ 12 degrees.", "3. The limit is 12 degrees.", ["≈"]),
+    ("3. The fee is ₹500 today.", "3. The fee is 500 today.", ["₹500"]),
+    ("3. The fee is ₿ 500 today.", "3. The fee is 500 today.", ["₿"]),
+    ("3. A fee and / or a fine.", "3. A fee and or a fine.", ["/"]),
+    ("3. Smith & Sons.", "3. Smith Sons.", ["&"]),
+    # The same said another way is no loss.
+    ("3. The licence is not-transferable.", "3. The licence is not transferable.", []),
+    ("3. The regis-ter of co-owners.", "3. The register of coowners.", []),
+    ("3. It is −12 degrees and ₦ 500.", "3. It is - 12 degrees and ₦500.", []),
+    ("3. Smith & Sons.", "3. Smith and Sons.", []),
+    ("3. The fee is ~500 | today.", "3. The fee is 500 today.", []),
+])  # fmt: skip
+def test_a_sign_or_a_joined_word_that_changes_the_law_is_asked_about(was, now, said):
+    assert asked([was], [now]) == said
+
+
+@pytest.mark.parametrize("was,now,english", [
+    ("3. Le taux est de 1,250 %.", "3. Le taux est de 1250 %.", False),
+    ("3. Le taux est de 0,125 %.", "3. Le taux est de 0125 %.", True),
+    ("3. A sum of 12,000,000.", "3. A sum of 12000000.", False),
+    ("3. A sum of 12,5000.", "3. A sum of 125000.", True),
+    ("3. A sum of 1,250.", "3. A sum of 1,205.", True),
+])  # fmt: skip
+def test_a_comma_parts_thousands_in_english_only(was, now, english):
+    """D05: in a French text it is the decimal point. Where no language is recorded nobody can tell."""
+    assert bool(asked([was], [now], language="en")) is english
+    assert asked([was], [now], language="fr") and asked([was], [now], language=None)
+
+
 def test_an_answer_is_given_for_the_very_words_shown():
     """V06: two long paragraphs that part at their last words, and lines whose number goes up by one."""
     long = "This rule applies in each district to any person who applies for a licence. " * 5 + "The fee is "
@@ -302,10 +359,17 @@ def test_an_answer_is_given_for_the_very_words_shown():
     assert one.message != two.message and one.same != two.same and len(one.message) < 5000
     for lines in (["Maximum penalty 500", "Maximum penalty 501", "Maximum penalty 502"], ["12", "13"],
                   ["12 months", "13 months", "14 months"], ["1 December", "2 December", "3 December"],
-                  ["12.", "13.", "14."], ["(12)", "(13)", "(14)"], ["GAZETTE 2", "GAZETTE 3"]):  # fmt: skip
+                  ["12.", "13.", "14."], ["(12)", "(13)", "(14)"], ["GAZETTE 2", "GAZETTE 3"],
+                  # D06: a number that goes up with the pages is still another number.
+                  ["Tax payable 500", "Tax payable 501", "Tax payable 502"], ["12", "13", "14"],
+                  ["See section 500", "See section 501", "See section 502"], ["1/27", "2/27", "3/27"],
+                  ["Expires in 2024", "Expires in 2025", "Expires in 2026"],
+                  ["500 persons elected", "501 persons elected", "502 persons elected"]):  # fmt: skip
         assert len({i.same for i in questions(*lines)}) == len(lines), lines
-    for lines in (["12", "13", "14"], ["GAZETTE 2", "GAZETTE 3", "GAZETTE 4"], ["Page 2", "Page 3"]):
+    # A line that is nothing but the number of its own page is one with the others.
+    for lines in (["Page 2", "Page 3"], ["- Page 7 of 9 -", "- Page 8 of 9 -"]):
         assert len({i.same for i in questions(*lines)}) == 1, lines
+    assert len({i.same for i in questions("1/3", "2 of 3", "3/3", first=1)}) == 1
 
 
 def test_another_reading_counts_only_in_the_same_place():
@@ -339,7 +403,8 @@ def test_an_item_number_read_twice_is_no_loss_and_a_note_lifted_out_has_moved():
 
 
 @pytest.mark.parametrize("one,other,alike", [
-    ("GAZETTE 2", "GAZETTE 3", True),
+    ("GAZETTE 2", "GAZETTE 3", False),
+    ("Page 2", "Page 3", True),
     ("5. Repealed.", "6. Repealed.", False),
     ("Section 5", "Section 6", False),
     ("Maximum penalty 2", "Maximum penalty 500", False),
@@ -348,8 +413,7 @@ def test_an_item_number_read_twice_is_no_loss_and_a_note_lifted_out_has_moved():
 def test_only_a_page_number_may_differ_within_one_question(one, other, alike):
     """F06."""
     same = source_regions.running_head
-    assert (same(one, 2, True) == same(other, 3, True)) is alike
-    assert same("Pay 2", 2, False) != same("Pay 3", 3, False)  # not at the head or the foot of the page
+    assert (same(one, 2, 9) == same(other, 3, 9)) is alike
 
 
 def test_a_lost_page_typed_again_is_compared_in_order():
@@ -395,7 +459,7 @@ def test_one_running_head_is_answered_once_and_lost_words_one_by_one(world, tmp_
     first = deepcopy(read["pages"][1])
     read["pages"] = [read["pages"][0]]
     for n in range(2, 6):
-        nodes = [node(f"GAZETTE {n}", page=n), node(f"{n}. It shall not run.", page=n)]
+        nodes = [node("FEDERAL GAZETTE", page=n), node(f"{n}. It shall not run.", page=n)]
         read["pages"].append({**first, "page": n, "nodes": nodes})
     (tmp_path / f"{ACT}.reading.json").write_text(json.dumps(read))
     editor = signed_in(world, "reviewer@example.org")
