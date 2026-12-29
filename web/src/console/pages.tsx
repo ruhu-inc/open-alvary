@@ -507,7 +507,7 @@ export function AccessPage({ me, org, refresh, projects }: PageProps) {
             {subscription.collection_method === "send_invoice" ? (
               <>
                 <b>Your invoice is past due.</b> Your plan stays active for now. Pay it from the link Stripe sent, or
-                under Manage billing; if it stays unpaid for 30 days, the plan ends and Starter applies again.
+                under Manage billing; if it is still unpaid 7 days after it was due, the plan ends and Starter applies again.
               </>
             ) : (
               <>
@@ -1083,7 +1083,7 @@ function UpgradeDialog({
     return (
       <Dialog title="Invoice sent" onClose={onClose}>
         <p>
-          We've sent the invoice for Team, billed annually, to {billing.billing_email}. It's payable within 30 days.
+          We've sent the invoice for Team, billed annually, to {billing.billing_email}. It's payable within 14 days.
           Your organisation moves to Team as soon as it's paid; until then it stays on Starter.
         </p>
         {sent.invoice_url ? (
@@ -1129,7 +1129,7 @@ function UpgradeDialog({
                 <input type="radio" name="pay" checked={pay === "invoice"} onChange={() => setPay("invoice")} />
                 <span>
                   Invoice
-                  <small>Bank transfer within 30 days</small>
+                  <small>Bank transfer within 14 days</small>
                 </span>
               </label>
             </div>
@@ -1206,7 +1206,7 @@ function UpgradeDialog({
           <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
           <span>
             {invoice
-              ? `I'm ordering ${plan.name}, billed annually, at the price above: the invoice is binding and payable within 30 days. `
+              ? `I'm ordering ${plan.name}, billed annually, at the price above: the invoice is binding and payable within 14 days. `
               : `I agree to pay the price above for ${plan.name}, billed ${billed} until I cancel. `}
             I agree to the{" "}
             <External href="/terms" icon={false}>

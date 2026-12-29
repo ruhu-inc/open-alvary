@@ -65,6 +65,10 @@ PRICE_ENV = {
     ("team", "month"): "STRIPE_PRICE_TEAM_MONTHLY",
     ("team", "year"): "STRIPE_PRICE_TEAM_ANNUAL",
 }
+# An annual invoice: days to pay it, and days past due after which the plan ends (paid plan terms, "Payments that
+# fail, and invoices"). Stripe's own setting for the second is 30 days at the least, and is every product's.
+INVOICE_DUE_DAYS = 14
+OVERDUE_ENDS_DAYS = 7
 # A subscription that counts against a new checkout (stripe-billing §5, Preconditions).
 SUBSCRIBED = ("active", "past_due", "unpaid", "incomplete", "trialing")
 # One that may still charge: cancelled before its organisation is deleted.
@@ -682,7 +686,7 @@ class Billing:
         return {"url": session["url"]}
 
     def request_invoice(self, person_id: str, organisation_id: str, data: dict, *, context=None) -> dict:
-        """Team, annually, by bank transfer: a Net-30 invoice. The organisation stays on Starter until it is paid."""
+        """Team, annually, by bank transfer: an invoice due in 14 days. The organisation stays on Starter until it is paid."""
         client = self._stripe()
         nonce, terms = self._common(data)
         legal_name = " ".join(str(data.get("legal_name") or "").split())
@@ -753,7 +757,7 @@ class Billing:
                         "customer": customer_id,
                         "items": [{"price": price["id"], "quantity": 1}],
                         "collection_method": "send_invoice",
-                        "days_until_due": 30,
+                        "days_until_due": INVOICE_DUE_DAYS,
                         "automatic_tax": {"enabled": True},
                         "metadata": metadata,
                         "expand": ["latest_invoice"],
@@ -954,6 +958,21 @@ class Billing:
         except StripeError as error:
             if error.unreachable or error.code != "resource_missing":
                 raise
+
+    def _end_overdue(self, client: StripeClient, subscription: str, invoice: str) -> None:
+        """End a plan whose invoice was never paid. The subscription first: voiding its invoice first would
+        make it active again, unpaid, if the cancelling then failed. An invoice left open is only told of,
+        and a payment of it is too (paid_after_cancel)."""
+        try:
+            client.request("DELETE", f"/subscriptions/{subscription}")
+        except StripeError as error:
+            if error.unreachable or error.code != "resource_missing":
+                raise
+        try:
+            client.post(f"/invoices/{invoice}/void")
+        except StripeError as error:
+            log.warning("reconcile: an ended plan's invoice stays open: %s", error.status)
+            self.alert("overdue_invoice_left_open", {"subscription": subscription, "invoice": invoice})
 
     # ---------- webhooks ----------
     def handle_webhook(self, raw: bytes, signature: str) -> tuple[int, dict]:
@@ -1475,10 +1494,11 @@ class Billing:
         return Outcome("granted")
 
     # ---------- the daily reconciliation (stripe-billing §2) ----------
-    def reconcile(self) -> dict:
+    def reconcile(self, now: float | None = None) -> dict:
         """Run as open_alvary_jobs. Each subscription's change is its own short transaction; Stripe is
         called outside them. Ends access Stripe has ended, records subscriptions found only in Stripe,
-        cancels a deleted organisation's live subscription and duplicates, alerts on what it does not
+        cancels a deleted organisation's live subscription and duplicates, ends a plan whose invoice is
+        OVERDUE_ENDS_DAYS past due, alerts on what it does not
         expect, and settles every organisation's seat grace."""
         done = {"checked": 0, "ended": 0, "recorded": 0, "cancelled": 0, "alerts": 0, "graces": 0}
         actor = ("system", "stripe:reconcile")
@@ -1521,6 +1541,8 @@ class Billing:
                 except StripeError as error:
                     log.warning("reconcile: Stripe failed listing a customer: %s", error.status)
             paid_here = {row["stripe_subscription_id"] for row in local if row["invoice_paid"]}
+            ours = {row["stripe_subscription_id"] for row in local}
+            overdue_since = (time.time() if now is None else now) - OVERDUE_ENDS_DAYS * 86400
             for _, subscription in sorted(seen.items()):
                 done["checked"] += 1
                 # An invoice subscription is active before its invoice is paid: whether one not known paid
@@ -1536,6 +1558,24 @@ class Billing:
                         subscription = {**subscription, "_paid": invoice.get("status") == "paid"}
                     except StripeError as error:
                         log.warning("reconcile: Stripe failed for an invoice: %s", error.status)
+                elif (
+                    subscription.get("collection_method") == "send_invoice"
+                    and subscription.get("status") == "past_due"
+                    and subscription["id"] in ours
+                    and _id(subscription.get("latest_invoice"))
+                ):
+                    try:
+                        invoice = client.get(f"/invoices/{_id(subscription['latest_invoice'])}")
+                        if (
+                            invoice.get("status") == "open"
+                            and 0 < (invoice.get("due_date") or 0) <= overdue_since
+                        ):
+                            self._end_overdue(client, subscription["id"], invoice["id"])
+                            subscription = {**subscription, "status": "canceled"}
+                            done["cancelled"] += 1
+                            self.alert("overdue_plan_ended", {"subscription": subscription["id"]})
+                    except StripeError as error:
+                        log.warning("reconcile: an overdue plan is tried again tomorrow: %s", error.status)
                 result = self._reconcile_one(subscription, actor)
                 for name in ("ended", "recorded", "alerts"):
                     done[name] += result.get(name, 0)

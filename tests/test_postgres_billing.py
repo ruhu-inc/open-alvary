@@ -223,7 +223,7 @@ def test_an_annual_invoice_paid_after_its_due_date_activates_team_and_one_paid_a
     )
     sub = next(iter(stripe.subscriptions.values()))
     assert sub["collection_method"] == "send_invoice"
-    # Day 31: the subscription is past_due when the transfer arrives.
+    # Day 15: the subscription is past_due when the transfer arrives.
     sub["status"] = "past_due"
     send(billing, "customer.subscription.updated", sub)
     invoice = stripe.invoices[sub["latest_invoice"]]
@@ -832,6 +832,46 @@ def test_the_reconciliation_tells_the_operator_what_only_a_webhook_can_put_right
         ("reconcile_paid_without_access", unseen["id"]),
         ("reconcile_paid_without_access", paid["id"]),
     }
+
+
+def test_a_plan_whose_invoice_is_seven_days_overdue_ends_and_one_less_overdue_or_paid_does_not(world):
+    accounts, billing, stripe, alerts = world
+    due, day = 1_800_000_000, 86400
+
+    def renewal(name, status="open"):
+        """Team by invoice, paid for its first year, whose renewal invoice is now past due."""
+        owner, organisation = person(accounts, name)
+        annual_invoice(billing, owner, organisation, nonce=name[0] * 20)
+        sub = [s for s in stripe.subscriptions.values() if s["collection_method"] == "send_invoice"][-1]
+        invoice = stripe.invoices[sub["latest_invoice"]]
+        invoice["status"] = "paid"
+        assert send(billing, "invoice.paid", invoice)[1]["outcome"] == "granted"
+        invoice.update(status=status, due_date=due)
+        sub["status"] = "past_due"
+        send(billing, "customer.subscription.updated", sub)
+        return organisation, sub, invoice
+
+    unpaid, sub, invoice = renewal("amina")
+    paid, paid_sub, _ = renewal("bola", "paid")  # its webhook is on the way
+    alerts.clear()
+    assert billing.reconcile(now=due + 7 * day - 1)["cancelled"] == 0
+    assert accounts.access(unpaid)["tier"]["id"] == "team"
+
+    stripe.calls.clear()
+    done = billing.reconcile(now=due + 7 * day)
+    assert done["cancelled"] == 1 and done["ended"] == 1
+    # The subscription first: voiding the invoice first could leave an unpaid plan active.
+    assert [(m, p) for m, p, _ in stripe.calls if m in ("POST", "DELETE")] == [
+        ("DELETE", f"/subscriptions/{sub['id']}"),
+        ("POST", f"/invoices/{invoice['id']}/void"),
+    ]
+    assert accounts.access(unpaid)["starter"] and accounts.access(paid)["tier"]["id"] == "team"
+    assert [a for a in alerts if a[0] == "overdue_plan_ended"] == [
+        ("overdue_plan_ended", {"subscription": sub["id"]})
+    ]
+    # Once: the next day finds nothing to end.
+    assert billing.reconcile(now=due + 8 * day)["cancelled"] == 0
+    assert stripe.subscriptions[paid_sub["id"]]["status"] == "past_due"
 
 
 def test_an_invoice_request_that_stopped_part_way_is_finished_by_its_retry(world):

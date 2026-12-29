@@ -286,7 +286,8 @@ export function PlanTerms() {
         <p>
           If a card payment fails, Stripe tries again over the next week. If it still fails,
           the plan ends and your organisation moves to Starter. An invoice for a year of Team is due
-          within 30 days, and the plan starts when it is paid.
+          within 14 days, and the plan starts when it is paid. If the invoice for a renewal is still unpaid 7
+          days after it was due, the plan ends and your organisation moves to Starter.
         </p>
       </section>
       <section>
