@@ -50,3 +50,5 @@ DELIVERIES_PER_RUN = 100
 # and one organisation cannot spend the whole of every run.
 DELIVERIES_PER_ORGANISATION = 50
 BUDGET = 150.0  # seconds one run may spend on deliveries
+# And at most this much of that time on one organisation's: its endpoints may all be silent (KR-ORG-03).
+ORGANISATION_SECONDS = 50.0

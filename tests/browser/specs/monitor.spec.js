@@ -325,3 +325,33 @@ test("the inbox fits a phone", async ({ page }) => {
   await page.setViewportSize({ width: 1200, height: 900 });
   await page.screenshot({ path: test.info().outputPath("inbox-1200.png") });
 });
+
+test("a delivery from another member's private monitor says how it went, and nothing of what it was", async ({ page }) => {
+  const endpoint = {
+    id: "hook", url: "https://hooks.example.test/open-alvary", state: "active", watch_ids: ["one"], private_watches: 1,
+    signing_keys: [], failure: { consecutive_failures: 0, first_failure_at: null, last_error: null },
+    last_delivery: null, created_at: "2026-12-01T00:00:00Z", verified_at: "2026-12-01T00:00:00Z",
+  };
+  const delivery = {
+    state: "delivered", attempts: 1, last_status: 200, last_error: null, replay_of: null,
+    created_at: "2026-12-01T00:00:00Z", next_attempt_at: "2026-12-01T00:00:00Z",
+  };
+  await listMonitors(page, [{ id: "one", name: "Banking", type: defaults }], [], {
+    webhooks: { endpoints: [endpoint], limit: 5, used: 1 },
+    deliveries: { deliveries: [
+      { ...delivery, id: "dlv_mine", event_id: "evt_1", event_type: "metadata_corrected" },
+      { ...delivery, id: "dlv_theirs", event_id: null, event_type: null, private: true },
+    ] },
+  });
+  await page.getByRole("link", { name: "Webhooks" }).first().click();
+  await page.getByRole("button", { name: /Deliveries/ }).click();
+  const dialog = page.getByRole("dialog"), row = (id) => dialog.getByRole("row").filter({ hasText: id });
+  await expect(row("dlv_theirs")).toContainText("From another member’s private monitor");
+  await expect(row("dlv_theirs")).toContainText("HTTP 200");
+  await expect(row("dlv_theirs").getByRole("button")).toHaveCount(0);
+  await expect(row("dlv_mine").getByRole("button", { name: "Replay" })).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath("deliveries-1280.png") });
+  await page.setViewportSize({ width: 375, height: 812 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: test.info().outputPath("deliveries-375.png") });
+});

@@ -50,6 +50,7 @@ from changes.limits import (
     FAILING_AFTER,
     MAX_ANSWER,
     MAX_BODY,
+    ORGANISATION_SECONDS,
     OVERLAP,
     PAUSE_AFTER,
     REPLAYS_PER_HOUR,
@@ -393,6 +394,10 @@ REFERENCE_CONSENT = (
     " monitor's references to this address. It applies to this monitor and this address as they are now:"
     " editing the monitor, changing the address, or detaching the monitor ends it, and it is asked again."
 )
+PRIVATE_DELIVERY = (
+    "This was sent for a private monitor of another member, or one since deleted. Only the member whose"
+    " monitor it is can replay it."
+)
 PAUSED = (
     "Changes from a monitor that leaves out withdrawals are not sent to this endpoint. Add “Withdrawn”"
     " to that monitor's kinds of change, or choose another monitor here. Nothing else changed."
@@ -605,34 +610,36 @@ class Webhooks:
             "verification": verification["result"],
         }
 
-    def _attach(self, conn, person_id, endpoint_id, watches):
+    def _attach(self, conn, person_id, endpoint_id, watches) -> bool:
         """Attach these monitors and no others, of those this person can see: another member's private
         monitor on the endpoint is not theirs to take off, or to be told of. One that stays attached keeps its row, and with it its
         consent and its generation; one detached and attached again is a new attachment, without consent.
-        One paused at the cutover is attached anew, as choosing it again always did."""
+        One paused at the cutover is attached anew, as choosing it again always did. Says whether anything
+        changed: the endpoint's revision then moves on (F19)."""
         table = self._t(conn, "webhook_endpoint_watch")
-        conn.execute(
+        changed = conn.execute(
             text(
                 f"DELETE FROM {table} WHERE endpoint_id = :e AND (watch_id <> ALL(:keep) OR paused_at IS NOT NULL)"
                 f" AND watch_id IN (SELECT id FROM {self._t(conn, 'watch')} WHERE owner_person_id = :p"
                 " OR visibility = 'organisation')"
             ),
             {"e": endpoint_id, "keep": list(watches), "p": person_id},
-        )
+        ).rowcount
         for watch_id in watches:
-            conn.execute(
+            changed += conn.execute(
                 text(
                     f"INSERT INTO {table} (endpoint_id, watch_id) VALUES (:e, :w)"
                     " ON CONFLICT (endpoint_id, watch_id) DO NOTHING"
                 ),
                 {"e": endpoint_id, "w": watch_id},
-            )
+            ).rowcount
+        return bool(changed)
 
-    def _consent(self, conn, person_id, organisation_id, row, wanted) -> None:
+    def _consent(self, conn, person_id, organisation_id, row, wanted) -> bool:
         """Allow these attached monitors' reviewed references to this address, and no others'. A consent
         that stands is left as it is; one given now is bound to the address and the monitor as they are,
         under a generation of its own; one taken back gets a new generation too, so nothing queued under
-        it is sent if it is given again."""
+        it is sent if it is given again. Says whether anything changed (F19)."""
         if not isinstance(wanted, list) or not all(isinstance(w, str) for w in wanted) or len(wanted) > 50:
             raise AccountError(
                 "invalid_input", 400, "Choose the monitors whose references this endpoint receives."
@@ -655,8 +662,10 @@ class Webhooks:
         if not all(set((attached[w].filters or {}).get("type") or ()) & set(OPT_IN) for w in wanted):
             raise AccountError("references_not_listed", 409, REFERENCES_NOT_LISTED)
         standing = {watch for watch, _ in _consents(conn, self.accounts, row["id"])}
+        changed = False
         for watch_id, held in attached.items():
             if watch_id in wanted and watch_id not in standing:
+                changed = True
                 conn.execute(
                     text(
                         f"UPDATE {table} SET allow_reference_events = true, consent_generation = DEFAULT,"
@@ -669,8 +678,10 @@ class Webhooks:
             # A colleague's private monitor is not shown to this person, so its consent is not theirs to
             # take back by leaving it out (KR-ORG-01).
             elif watch_id not in wanted and held.allow_reference_events and held.mine:
+                changed = True
                 conn.execute(text(_WITHDRAW_CONSENT.format(table=table) + " AND watch_id = :w"),
                              {"e": row["id"], "w": watch_id})  # fmt: skip
+        return changed
 
     def update(self, person_id, organisation_id, endpoint_id, data, context=None) -> dict:
         reverify = False
@@ -680,7 +691,7 @@ class Webhooks:
                 raise AccountError(
                     "revision_conflict", 409, "This endpoint changed meanwhile. Reload and try again."
                 )
-            changes = {}
+            changes, moved_on = {}, False
             if "url" in data:
                 try:
                     url = check_url(data["url"])
@@ -700,21 +711,20 @@ class Webhooks:
             if "description" in data:
                 changes["description"] = " ".join(str(data["description"] or "").split())[:200] or None
             if "watch_ids" in data:
-                self._attach(
-                    conn,
-                    person_id,
-                    endpoint_id,
-                    self._watch_ids(conn, person_id, organisation_id, data["watch_ids"]),
-                )
+                chosen = self._watch_ids(conn, person_id, organisation_id, data["watch_ids"])
+                moved_on = self._attach(conn, person_id, endpoint_id, chosen)
             if "reference_watch_ids" in data:
-                self._consent(conn, person_id, organisation_id, row, data["reference_watch_ids"])
-            if changes:
-                assignments = ", ".join(f"{k} = :{k}" for k in changes)
+                consent = self._consent(conn, person_id, organisation_id, row, data["reference_watch_ids"])
+                moved_on = consent or moved_on
+            # What it receives and may be sent is part of it: a tab opened before may not write over that,
+            # or delete it, unseen (F19).
+            if changes or moved_on:
+                assignments = "".join(f"{k} = :{k}, " for k in changes)
                 moved = ", url_revision = url_revision + 1" if "url" in changes else ""
                 conn.execute(
                     text(
-                        f"UPDATE {self._t(conn, 'webhook_endpoint')} SET {assignments}{moved},"
-                        " revision = revision + 1, updated_at = statement_timestamp() WHERE id = :id"
+                        f"UPDATE {self._t(conn, 'webhook_endpoint')} SET {assignments}revision = revision + 1{moved}"
+                        ", updated_at = statement_timestamp() WHERE id = :id"
                     ),
                     changes | {"id": endpoint_id},
                 )
@@ -932,13 +942,27 @@ class Webhooks:
             rows = conn.execute(
                 text(
                     f"SELECT d.id, d.event_id, d.event_revision, d.state, d.attempts, d.last_status, d.last_error,"
-                    f" d.replay_of, d.created_at, d.finished_at, d.next_attempt_at, e.event_type"
+                    f" d.replay_of, d.created_at, d.finished_at, d.next_attempt_at, e.event_type, {self._seen(conn)} AS seen"
                     f" FROM {self._t(conn, 'webhook_delivery')} d LEFT JOIN {events} e ON e.event_id = d.event_id"
                     " AND e.event_revision = d.event_revision WHERE d.endpoint_id = :e ORDER BY d.created_at DESC LIMIT 50"
                 ),
-                {"e": endpoint_id},
+                {"e": endpoint_id, "p": person_id},
             ).mappings()
-            return {"deliveries": [dict(r) | {"event_id": str(r["event_id"])} for r in rows]}
+            shown = [dict(r) | {"event_id": str(r["event_id"])} for r in rows]
+            for r in shown:
+                # What a colleague's private monitor matched is not this person's to know: that something
+                # was sent, and how it went, is (F14).
+                r["private"] = not r.pop("seen")
+                if r["private"]:
+                    r |= {"event_id": None, "event_revision": None, "event_type": None}
+            return {"deliveries": shown}
+
+    def _seen(self, conn) -> str:
+        """Whether the person asking (:p) can see one of the monitors a delivery (d) is from."""
+        return (
+            f"EXISTS (SELECT 1 FROM {self._t(conn, 'watch')} w WHERE w.id = ANY(d.watch_ids)"
+            " AND (w.owner_person_id = :p OR w.visibility = 'organisation'))"
+        )
 
     def replay(self, person_id, organisation_id, endpoint_id, delivery_id) -> dict:
         """A new delivery of the same event; current eligibility applies when it is sent."""
@@ -949,15 +973,18 @@ class Webhooks:
             original = (
                 conn.execute(
                     text(
-                        f"SELECT * FROM {self._t(conn, 'webhook_delivery')} WHERE id = :d AND endpoint_id = :e"
+                        f"SELECT d.*, {self._seen(conn)} AS seen FROM {self._t(conn, 'webhook_delivery')} d"
+                        " WHERE d.id = :d AND d.endpoint_id = :e"
                     ),
-                    {"d": delivery_id, "e": endpoint_id},
+                    {"d": delivery_id, "e": endpoint_id, "p": person_id},
                 )
                 .mappings()
                 .first()
             )
             if original is None:
                 raise AccountError("not_found", 404, "No such delivery.")
+            if not original["seen"]:
+                raise AccountError("role_forbidden", 403, PRIVATE_DELIVERY)
             self._limited(
                 conn, row, "replay_window_start", "replays", REPLAYS_PER_HOUR, "Up to 10 replays an hour."
             )
@@ -1201,7 +1228,8 @@ def deliver(
                     f" AND o.state IN {MONITORING} ORDER BY q.turn, d.next_attempt_at, d.id"
                     " LIMIT :n FOR UPDATE OF d SKIP LOCKED), leased AS ("
                     f"UPDATE {table} t SET next_attempt_at = :lease FROM due WHERE t.id = due.id"
-                    " RETURNING t.id, due.turn, due.at) SELECT id FROM leased ORDER BY turn, at, id"
+                    " RETURNING t.id, t.endpoint_id, due.turn, due.at) SELECT l.id, l.at, e.organisation_id FROM leased l"
+                    f" JOIN {accounts._t(conn, 'webhook_endpoint')} e ON e.id = l.endpoint_id ORDER BY turn, at, l.id"
                 ),
                 {
                     "now": now,
@@ -1210,14 +1238,20 @@ def deliver(
                     "share": DELIVERIES_PER_ORGANISATION,
                 },
             )
-            .scalars()
-            .all()
-        )
-    for at, delivery_id in enumerate(claimed):
-        if clock() - started > budget - TIMEOUT:
-            _release(accounts, claimed[at:], now)
-            counts["deferred"] = counts.get("deferred", 0) + len(claimed) - at
+        ).all()
+    waiting, spent, last = [], {}, None
+    for at, (delivery_id, _, organisation) in enumerate(claimed):
+        tick = clock()
+        if last is not None:  # what the one before took, of its organisation's time
+            spent[last[0]] = spent.get(last[0], 0) + tick - last[1]
+        last = None
+        if tick - started > budget - TIMEOUT:
+            waiting += claimed[at:]
             break
+        if spent.get(organisation, 0) >= ORGANISATION_SECONDS:
+            waiting.append(claimed[at])
+            continue
+        last = (organisation, tick)
         try:
             result = _attempt(accounts, hooks, mailer, base, delivery_id, now)
         except Exception as exc:
@@ -1226,25 +1260,26 @@ def deliver(
             log.exception("Delivery %s failed in the worker", delivery_id)
             result = _attempt_failed(accounts, delivery_id, now)
         counts[result] = counts.get(result, 0) + 1
+    if waiting:
+        _release(accounts, waiting, now)
+        counts["deferred"] = counts.get("deferred", 0) + len(waiting)
     return counts
 
 
-def _release(accounts, delivery_ids: list[str], now) -> None:
-    """Deliveries claimed but not reached in this run: due again at once, for the next run, in the order
-    they were to be sent (KR-ORG-04): each a microsecond after the one before it, all of them past."""
+def _release(accounts, waiting, now) -> None:
+    """Deliveries claimed but not reached in this run: due again when they were, so the next run takes them
+    in the same order, among those this run did not claim too (KR-ORG-04, KT-AP-02b)."""
     with accounts.engine.begin() as conn:
         accounts._require_instance(conn)
         conn.execute(
             text(
-                f"UPDATE {accounts._t(conn, 'webhook_delivery')} t SET next_attempt_at = CAST(:now AS timestamptz)"
-                " - (:n - o.place) * interval '1 microsecond'"
-                " FROM unnest(CAST(:ids AS text[])) WITH ORDINALITY AS o(id, place)"
+                f"UPDATE {accounts._t(conn, 'webhook_delivery')} t SET next_attempt_at = o.due"
+                " FROM unnest(CAST(:ids AS text[]), CAST(:due AS timestamptz[])) AS o(id, due)"
                 " WHERE t.id = o.id AND t.state = 'pending' AND t.next_attempt_at=:lease"
             ),
             {
-                "now": now,
-                "ids": delivery_ids,
-                "n": len(delivery_ids),
+                "ids": [w.id for w in waiting],
+                "due": [w.at for w in waiting],
                 "lease": now + timedelta(minutes=15),
             },
         )

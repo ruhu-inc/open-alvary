@@ -31,8 +31,9 @@ type Listing = { endpoints: Endpoint[]; limit: number; used: number };
 type Monitor = { id: string; name: string };
 type Delivery = {
   id: string;
-  event_id: string;
+  event_id: string | null;
   event_type: string | null;
+  private?: boolean; // from another member's private monitor: how it went is shown, what it was is not
   state: string;
   attempts: number;
   last_status: number | null;
@@ -535,25 +536,27 @@ function Deliveries({ org, endpoint, onClose }: { org: string; endpoint: Endpoin
                       {when(d.created_at, true)}
                       <small className="mono">{d.id}</small>
                     </td>
-                    <td>{d.event_type ?? "change"}{d.replay_of ? <small>Replay</small> : null}</td>
+                    <td>{d.private ? "From another member’s private monitor" : (d.event_type ?? "change")}{d.replay_of ? <small>Replay</small> : null}</td>
                     <td>
                       {d.state}
                       {d.attempts ? ` · ${d.attempts} ${d.attempts === 1 ? "attempt" : "attempts"}` : ""}
                       {d.last_error ? <small>{d.last_error}</small> : d.last_status ? <small>HTTP {d.last_status}</small> : null}
                     </td>
                     <td className="actions">
-                      <button
-                        className="link"
-                        type="button"
-                        onClick={() =>
-                          api(`/organisations/${org}/webhooks/${endpoint.id}/deliveries/${d.id}/replay`, { method: "POST" }).then(
-                            () => list.reload(),
-                            setError,
-                          )
-                        }
-                      >
-                        <RotateCcw size={14} aria-hidden="true" /> Replay
-                      </button>
+                      {d.private ? null : (
+                        <button
+                          className="link"
+                          type="button"
+                          onClick={() =>
+                            api(`/organisations/${org}/webhooks/${endpoint.id}/deliveries/${d.id}/replay`, { method: "POST" }).then(
+                              () => list.reload(),
+                              setError,
+                            )
+                          }
+                        >
+                          <RotateCcw size={14} aria-hidden="true" /> Replay
+                        </button>
+                      )}
                     </td>
                   </tr>
                 ))}

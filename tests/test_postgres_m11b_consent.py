@@ -350,6 +350,55 @@ def test_a_colleagues_private_monitor_keeps_its_consent_when_another_member_save
     assert hooks.get(owner, organisation, endpoint)["reference_watch_ids"] == [first]
 
 
+def test_what_an_endpoint_receives_is_part_of_what_an_old_tab_may_not_overwrite(two):
+    """F19: a consent, and which monitors are attached, changed and the revision did not."""
+    (store, accounts, hooks, receiver, owner, organisation), _, endpoint, first, second = two
+
+    def update(revision, **data):
+        return hooks.update(owner, organisation, endpoint, data | {"revision": revision})["revision"]
+
+    opened = hooks.get(owner, organisation, endpoint)["revision"]
+    after = update(opened, reference_watch_ids=[first])
+    assert after == opened + 1
+    for stale in ({"reference_watch_ids": [second]}, {"watch_ids": [first]}, {"description": "Old"}):
+        with pytest.raises(AccountError) as refused:
+            update(opened, **stale)
+        assert refused.value.code == "revision_conflict"
+    detached = update(after, watch_ids=[first])
+    assert detached == after + 1
+    with pytest.raises(AccountError) as refused:
+        hooks.delete(owner, organisation, endpoint, revision=after)
+    assert refused.value.code == "revision_conflict"
+    assert update(detached, watch_ids=[first], reference_watch_ids=[first]) == detached  # nothing changed
+    assert update(detached, reference_watch_ids=[]) == detached + 1  # and taking consent back is a change
+    assert hooks.get(owner, organisation, endpoint)["reference_watch_ids"] == []
+
+
+def test_what_a_private_monitor_matched_is_not_shown_to_another_member(two):
+    """F14, KR-ORG-02: the deliveries named the event, and any manager could have it sent again."""
+    (store, accounts, hooks, receiver, owner, organisation), _, endpoint, first, second = two
+    plan(accounts, organisation, "team")
+    member = colleague(accounts, owner, organisation)
+    change(store, "An ordinary change.")
+    worker.match(accounts)
+    assert deliver(accounts, hooks, Mailer(), BASE)["delivered"] == 1
+    [mine] = hooks.deliveries(owner, organisation, endpoint)["deliveries"]
+    [theirs] = hooks.deliveries(member, organisation, endpoint)["deliveries"]
+    assert not mine["private"] and mine["event_id"] and mine["event_type"]
+    assert theirs["private"] and theirs["state"] == "delivered" and theirs["id"] == mine["id"]
+    assert (theirs["event_id"], theirs["event_revision"], theirs["event_type"]) == (None, None, None)
+    with pytest.raises(AccountError) as refused:
+        hooks.replay(member, organisation, endpoint, theirs["id"])
+    assert refused.value.code == "role_forbidden" and "private monitor" in str(refused.value)
+    with accounts.engine.begin() as conn:  # one of the monitors it is from is everyone's: so is the event
+        conn.execute(
+            text(f"UPDATE {accounts._t(conn, 'watch')} SET visibility = 'organisation' WHERE id = :w"),
+            {"w": second},
+        )
+    [shown] = hooks.deliveries(member, organisation, endpoint)["deliveries"]
+    assert shown["event_id"] == mine["event_id"] and hooks.replay(member, organisation, endpoint, shown["id"])
+
+
 def test_a_replay_is_sent_only_under_the_consent_the_first_delivery_had(two):
     (store, accounts, hooks, receiver, owner, organisation), watches, endpoint, first, second = two
     allow(two, first)

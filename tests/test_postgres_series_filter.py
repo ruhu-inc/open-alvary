@@ -6,6 +6,7 @@ The series, records and publications here are made up."""
 
 import json
 import random
+import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -36,6 +37,7 @@ from accounts.store import AccountError
 from api.main import create_app
 from api.service import create_service
 from changes import digests, series, webhooks, worker
+from changes.feed import Feed, Filters, Tokens
 from changes.watches import SERIES_GONE
 
 pytestmark = pytest.mark.postgres
@@ -326,6 +328,102 @@ def test_many_filters_select_the_same_changes_as_served_in_the_feed_and_in_monit
         assert matched[watch] == served, values
         sizes.add(len(served))
     assert {0, 1} < sizes and max(sizes) >= 4  # they did tell the changes apart
+
+
+def test_ten_thousand_changes_as_projected_are_matched_as_served(followed, monkeypatch):
+    """M11-T11 whole (F20): ten thousand changes, each one projected as readers see it, under filters that
+    join every dimension at once, the authority before and after among them. Each is a copy of a change that
+    was really published here, of a record since corrected, withdrawn or held, with its own authority, language
+    and words."""
+    store, _, accounts, watches, works = followed
+    owner, organisation = person(accounts, "amina")
+    monkeypatch.setattr("changes.watches.plan_limits", lambda _: {"watches": 500, "digest": "daily"})
+    one, two, three, four = works
+    everywhere = [appearance(1, one), appearance(2, two, OLD), appearance(3, three), appearance(4, one, OLD)]
+    run(store, export(*everywhere, series=register()))
+    with accounts.engine.connect() as conn:
+        reader = Feed(conn, None)
+        issuers = sorted(a["id"] for places in reader.authorities().values() for a in places)[:3]
+    assert len(issuers) > 1
+    languages = sorted(language.id for language in store.load().languages)[:2]
+    choices = {
+        "collection": [GAZETTE, OLD], "jurisdiction": ["ng"], "work": works, "class": ["act", "judgment"],
+        "type": ["metadata_corrected", "withdrawal", "rights_changed"], "language": languages,
+        "issuer": issuers, "q": ["harbour", "water", "corrected"],
+    }  # fmt: skip
+    rng = random.Random(20)
+    begun, tokens = {}, Tokens({"made-up": b"x" * 32}, "made-up")
+    for n in range(24):
+        chosen = sorted(choices) if n < 3 else rng.sample(sorted(choices), rng.randrange(1, 5))
+        values = {
+            k: rng.sample(choices[k], rng.randrange(1, len(choices[k]) + 1)) for k in chosen if k != "q"
+        }
+        if "q" in chosen:
+            values["q"] = rng.choice(choices["q"])
+        values = values if len(values) > 1 or "q" not in values else values | {"jurisdiction": ["ng"]}
+        watch = watches.create(owner, organisation, {"name": f"m{n}", "filters": values})["id"]
+        filters = Filters.parse({k: v if isinstance(v, list) else [v] for k, v in values.items()})
+        with accounts.engine.connect() as conn:
+            begun[watch] = filters, Feed(conn, tokens).page(filters, start_now=True)["resume_token"]
+    for work in works:
+        edit(store, summary(work, "Harbour dues, corrected."))
+    edit(store, public(four, False))
+    run(store, export(*everywhere, series=register()), held={three: "names_withheld"})
+    with store.engine.begin() as conn:
+        t = {n: accounts.namespace.qualified(conn, "changes", n) for n in ("change_event", "change_event_series", "change_event_series_support")}  # fmt: skip
+        after = conn.scalar(text(f"SELECT min(start_revision) FROM {accounts._t(conn, 'watch')}"))
+        real = list(
+            conn.execute(
+                text(f"SELECT * FROM {t['change_event']} WHERE publication_revision > :r"), {"r": after}
+            ).mappings()
+        )
+        names = [c for c in real[0] if c not in ("committed_at", "series_writer")]
+        kept = ("legal_effective", "payload")
+        columns = ", ".join(f"CAST(:{c} AS jsonb)" if c in kept else f":{c}" for c in names)
+        made, copies, at = [], [], max(r["publication_revision"] for r in real) + 1  # one publication
+        for n in range(10_000):
+            base, event_id = rng.choice(real), uuid.UUID(int=rng.getrandbits(128), version=4)
+            payload = dict(base["payload"])
+            if "summary" in payload:
+                payload["summary"] = rng.choice(["Harbour dues.", "Water rates, corrected.", "Nothing much."])
+            own = {
+                "event_id": event_id, "logical_event_key": f"made-up-{n}", "language": rng.choice([*languages, None]),
+                "issuer_id": rng.choice([*issuers, None]), "prev_issuer_id": rng.choice([*issuers, None]),
+                "payload": json.dumps(payload), "legal_effective": base["legal_effective"] and json.dumps(base["legal_effective"]),
+                "supersedes_event_id": None, "supersedes_revision": None, "event_revision": 1,
+                "publication_revision": at,
+            }  # fmt: skip
+            made.append({c: base[c] for c in names} | own)
+            copies.append({"new": event_id, "old": base["event_id"], "v": base["event_revision"]})
+        conn.execute(text(f"INSERT INTO {t['change_event']} ({', '.join(names)}) VALUES ({columns})"), made)
+        for table, more in (
+            ("change_event_series", "series_id, role, publication_revision"),
+            ("change_event_series_support", "series_id, occurrence_id, occurrence_revision"),
+        ):
+            told = more.replace("publication_revision", str(at))
+            conn.execute(
+                text(
+                    f"INSERT INTO {t[table]} (event_id, event_revision, {more}) SELECT :new, 1, {told}"
+                    f" FROM {t[table]} WHERE event_id = :old AND event_revision = :v"
+                ),
+                copies,
+            )
+    while worker.match(accounts):
+        pass
+    sizes = []
+    with accounts.engine.connect() as conn:
+        matched = {watch: set() for watch in begun}
+        for row in conn.execute(text(f"SELECT watch_id, event_id FROM {accounts._t(conn, 'inbox_item')}")):
+            matched[row.watch_id].add(str(row.event_id))
+        for watch, (filters, start) in begun.items():
+            served, where = set(), {"resume": start}
+            while where:
+                answer = Feed(conn, tokens).page(filters, 1000, **where)
+                served |= {e["event_id"] for e in answer["events"]}
+                where = {"cursor": answer["next_cursor"]} if answer.get("next_cursor") else None
+            assert matched[watch] == served, filters
+            sizes.append(len(served))
+    assert max(sizes) > 1000 and len(set(sizes)) > 8, sizes  # and they told the changes apart
 
 
 def test_what_may_no_longer_be_told_is_not_served_matched_shown_or_sent(followed):

@@ -481,7 +481,7 @@ def test_deliveries_not_reached_within_the_time_budget_wait_for_the_next_run(wor
     assert counts["delivered"] == 1 and counts["deferred"] == 2
     waiting = [d for d in deliveries(accounts) if d["state"] == "pending"]
     assert len(waiting) == 2 and all(d["attempts"] == 0 for d in waiting)
-    assert all(timedelta(0) <= now - d["next_attempt_at"] < timedelta(milliseconds=1) for d in waiting)
+    assert all(d["next_attempt_at"] == d["created_at"] for d in waiting)  # due when they were
     assert deliver(accounts, hooks, Mailer(), BASE, now=now)["delivered"] == 2
 
 
@@ -498,6 +498,37 @@ def test_deliveries_put_back_keep_their_order(world):
         ticks = iter([0.0, 0.0, 0.0, *[200.0] * 9])  # two sent, and the rest put back
         deliver(accounts, hooks, Mailer(), BASE, now=now, budget=100.0, clock=lambda: next(ticks))  # noqa: B023
     assert [p["event"]["event_id"] for p, _ in receiver.deliveries()] == queued and len(queued) == 8
+
+
+def test_deliveries_put_back_go_before_those_beyond_the_share(world, monkeypatch):
+    """KT-AP-02b: those a run had not claimed were older, and went first."""
+    endpoint_with_monitor(world)
+    store, accounts, hooks, receiver, owner, organisation = world
+    monkeypatch.setattr(webhooks, "DELIVERIES_PER_ORGANISATION", 3)
+    for n in range(6):
+        change(store, f"Change {n}.")
+        worker.match(accounts)
+    queued = [str(d["event_id"]) for d in sorted(deliveries(accounts), key=lambda d: d["created_at"])]
+    now = datetime.now(UTC) + timedelta(seconds=1)
+    ticks = iter([0.0, 0.0, *[200.0] * 9])  # one sent, two put back
+    deliver(accounts, hooks, Mailer(), BASE, now=now, budget=100.0, clock=lambda: next(ticks))
+    for _ in range(3):
+        deliver(accounts, hooks, Mailer(), BASE, now=now)
+    assert [p["event"]["event_id"] for p, _ in receiver.deliveries()] == queued and len(queued) == 6
+
+
+def test_silent_endpoints_use_only_their_organisations_share_of_a_run(world):
+    """KR-ORG-03: 50 deliveries of ten seconds each took three runs' whole time."""
+    endpoint_with_monitor(world)
+    store, accounts, hooks, receiver, owner, organisation = world
+    for n in range(8):
+        change(store, f"Change {n}.")
+        worker.match(accounts)
+    seconds = iter(range(0, 1000, 10))  # each delivery takes ten
+    now = datetime.now(UTC) + timedelta(seconds=1)
+    counts = deliver(accounts, hooks, Mailer(), BASE, now=now, clock=lambda: next(seconds))
+    assert counts["delivered"] == webhooks.ORGANISATION_SECONDS / 10 and counts["deferred"] == 3
+    assert deliver(accounts, hooks, Mailer(), BASE, now=now)["delivered"] == 3
 
 
 @pytest.mark.parametrize("failure", [RuntimeError("mail down"), AccountError("not_found", 404, "Gone")])
