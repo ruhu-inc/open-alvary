@@ -2563,6 +2563,112 @@ def test_a_name_the_details_never_gave_waits_for_a_person_wherever_it_stands(
         assert public_records(store) == ["rw-case"]
 
 
+def one_named(shown, **given):
+    """A judgment with one party written over with "[Withheld]", whom nothing ever named, and one shown."""
+    record = named_judgment(True, party=publish.NAME_WITHHELD, **given)
+    hidden, other = record.profile.parties
+    parties = {"parties": (hidden, other.model_copy(update={"name": shown}))}
+    return record.model_copy(update={"profile": record.profile.model_copy(update=parties)})
+
+
+def numbered(record, number):
+    profile = record.profile.model_copy(update={"case_numbers": (number,)})
+    return record.model_copy(update={"profile": profile})
+
+
+@pytest.mark.parametrize(
+    ("shown", "title", "number", "words"),
+    [
+        # D01: the party still named, spelt another way, in another order, on two sides or in part.
+        ("José Costa", "Jose Costa v [Withheld]", None, ["Jose", "Costa"]),
+        ("Jose Costa", "José Costa v [Withheld]", None, ["José", "Costa"]),
+        ("Gross", "Groß v [Withheld]", None, ["Groß"]),
+        ("Maryam Bello", "Bello v Maryam", None, ["Bello", "Maryam"]),
+        ("Maryam Bello", "Maryam v Bello", None, ["Maryam", "Bello"]),
+        ("Maryam Bello", "Maryam, Bello & Anor v [Withheld]", None, ["Maryam", "Bello"]),
+        ("Maryam Bello", "Bello v [Withheld]", None, ["Bello"]),
+        ("Maryam Bello", "Maryam [Withheld] Bello", None, ["Maryam", "Bello"]),
+        # NM-01: a case number is typed by hand, and explains no name in it.
+        ("The State", "Amina Bello v The State", "Amina Bello [2026] NICN 9", ["Amina", "Bello"]),
+        ("The State", "Ada Bello v The State SC/12/2026", "Ada Bello v State SC/12/2026", ["Ada", "Bello"]),
+        # A name that only looks like a word that is nobody's, and one of a single character.
+        ("The State", "Lê v The State", None, ["Lê"]),
+        ("The State", "O'State v The State", None, ["O'State"]),
+        ("The State", "王 v The State", None, ["王"]),
+        # Sound captions raise nothing: a party whole, in any case, and the registry's own number.
+        ("Maryam Bello", "MARYAM BELLO v [Withheld]", None, []),
+        ("Zenith Savings-Loans Ltd.", "[Withheld] v Zenith Savings & Loans Limited", None, []),
+        ("The State", "[Withheld] v The State (NICN/ABJ/12/2026)", "NICN/ABJ/12/2026", []),
+        ("Société Exemple SA", "Affaire [Withheld] c/ l'État et Société Exemple SA", None, []),
+    ],
+)
+def test_only_a_whole_name_as_it_is_spelt_explains_a_word(shown, title, number, words):
+    """D01, NM-01: whatever else may tell who is withheld is asked about."""
+    record = one_named(shown, title=title)
+    record = numbered(record, number) if number else record
+    asked = [i["text"] for i in publish.published_wording("rw-case", record)["asked"] if i["kind"] == "word"]
+    assert asked == words
+
+
+def test_one_answer_never_covers_another_spelling():
+    """D03: "word:jose" answered for both, and the screen showed one of them."""
+    record = one_named(
+        "The State", title="José Costa and JOSE COSTA v The State", also_known_as=("Káno case",)
+    )
+    asked = publish.published_wording("rw-case", record)["asked"]
+    assert [(i["id"], i["text"]) for i in asked] == [
+        ("word:josé", "José"), ("word:costa", "Costa"), ("word:jose", "JOSE"), ("word:káno", "Káno"),
+    ]  # fmt: skip
+    old = ["word:josé", "word:costa", "word:jose", "word:kano"]  # an answer about "Kano"
+    assert "Káno" in publish.not_cleared(asked, old)
+
+
+NAMES_IN_LINKS = [
+    ("José Costa", "Jose Costa", "jos%C3%A9-costa.pdf"),
+    ("José Costa", "Jose Costa", "jos%25C3%25A9-costa.pdf"),
+    ("José Costa", "Jose Costa", "jos%E9-costa.pdf"),
+    ("王明", "Example Services Limited", "%E7%8E%8B%E6%98%8E.pdf"),
+    ("Мария Иванова", "Example Services Limited", "%D0%9C%D0%B0%D1%80%D0%B8%D1%8F-%D0%98%D0%B2%D0%B0%D0%BD%D0%BE%D0%B2%D0%B0.pdf"),
+    ("محمد علي", "Example Services Limited", "?case=%D9%85%D8%AD%D9%85%D8%AF+%D8%B9%D9%84%D9%8A"),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("hidden", "shown", "end"), NAMES_IN_LINKS)
+def test_a_withheld_name_in_a_link_is_found_in_any_script(
+    both_decisions, store, tmp_path, hidden, shown, end
+):
+    """D02: the letters outside ASCII were dropped, and the link came back after the first run."""
+    url = f"https://www.judiciary.gov.rw/{end}"
+    collection = Collection(tmp_path)
+    record = two_alike(hidden, shown)
+    pub = record.publications[0].model_copy(update={"url": url})
+    collection.add("rw-case", "rw-case", record=record.model_copy(update={"publications": (pub,)}))
+    collection.run(store)
+    assert public_records(store) == ["rw-case"]
+    withheld = two_alike(hidden, shown, hidden=True).model_copy(update={"publications": (pub,)})
+    collection.docs["rw-case"].update(record=withheld, anonymisation="partial")
+    for _run in range(4):
+        collection.run(store)
+        assert public_records(store) == []
+    # First published with nobody ever named: the approver is asked about the link.
+    asked = publish.published_wording("rw-case", withheld)["asked"]
+    assert {"id": f"link:{url}", "kind": "link", "text": url} in asked
+
+
+def test_a_link_with_a_named_partys_slug_is_asked_about_and_one_with_no_name_is_not():
+    """D02: a slug has no accents, so "jose-costa" may be either of the two."""
+
+    def asked(end):
+        record = one_named(
+            "Jose Costa", title="[Withheld] v Jose Costa", url=f"https://judiciary.gov.rw/{end}"
+        )
+        return [item["kind"] for item in publish.published_wording("rw-case", record)["asked"]]
+
+    assert asked("jose-costa.pdf") == ["link"]
+    for end in ("akn/rw/judgment/2026/9", "wp-content/uploads/2026/03/judgment-9.pdf", "view.php?id=12"):
+        assert asked(end) == []
+
+
 @pytest.mark.parametrize("first,second", [("José Costa", "Jose Costa"), ("Jose Costa", "José Costa")])
 @pytest.mark.parametrize("title", [None, "JOSE COSTA v JOSE COSTA"])
 def test_two_people_whose_names_differ_by_an_accent_are_two_people(

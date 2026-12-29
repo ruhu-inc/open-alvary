@@ -600,12 +600,15 @@ def _fold(word: str) -> str:
     return SHORT_FOR.get(plain, plain)
 
 
+def _spelt_as(word: str) -> str:
+    """One word as it is spelt, whatever its case: "José" is not "Jose", nor "Groß" "Gross"."""
+    plain = APOSTROPHES.sub("'", unicodedata.normalize("NFC", word).lower())
+    return SHORT_FOR.get(plain, plain)
+
+
 def _spelling(text: str) -> tuple[str, ...]:
-    """A name's words with their accents: what tells "José Costa" from "Jose Costa", who may be two people."""
-    words = (
-        APOSTROPHES.sub("", m.casefold()) for m in NAME_TOKEN.findall(unicodedata.normalize("NFC", text))
-    )
-    return tuple(SHORT_FOR.get(word, word) for word in words)
+    """A name's words as they are spelt: what tells "José Costa" from "Jose Costa", who may be two people."""
+    return tuple(map(_spelt_as, NAME_TOKEN.findall(unicodedata.normalize("NFC", text))))
 
 
 def _tokens(text: str) -> list[tuple[int, int, str]]:
@@ -702,9 +705,9 @@ NOT_A_PARTY = {
     "decision", "between", "by", "for", "on", "to", "with", "concerning", "regarding", "un", "une", "enfant",
     "les", "des", "et", "ex", "parte", "affaire", "contre", "versus", "against", "his", "her", "their", "guardian",
     "next", "friend", "through", "suing", "no", "nos", "number", "unknown", "anonymous", "other", "one", "two",
-    "three", "leave", "bail", "st", "nd", "rd", "th", "ta", "registered", "trustees", "branch", "division", "local",
-    "autre", "autres", "consorts", "monsieur", "madame", "mme", "mlle", "maitre", "sa", "sarl", "societe", "procureur",
-    "ministere", "public", "prosecutor", "prosecutions", "prosecution", "director", "inspector", "commissioner",
+    "three", "leave", "bail", "st", "nd", "rd", "th", "er", "ème", "eme", "ta", "registered", "trustees", "branch", "division", "local",
+    "autre", "autres", "consorts", "monsieur", "madame", "mme", "mlle", "maitre", "maître", "sa", "sarl", "societe",
+    "société", "procureur", "ministere", "ministère", "etat", "état", "public", "prosecutor", "prosecutions", "prosecution", "director", "inspector", "commissioner",
     "police", "high", "supreme",
 }  # fmt: skip
 JOINING = {"v", "vs", "and", "of", "the", "in", "re", "de", "du", "la", "le", "et", "al", "mr", "mrs", "ms",
@@ -714,57 +717,85 @@ REPORTS = {
     "nicn", "ngsc", "ngca", "nghc", "nwlr", "lpelr", "fwlr", "lfn", "ghasc", "ghaca", "ghahc", "scglr", "glr",
     "rwsc", "rwca", "rwhc", "rwcc", "zasca", "zacc", "zahc", "kesc", "keca", "kehc", "ugsc", "ugca", "tzca",
 }  # fmt: skip
+# What a court's registry writes in a case number. A number is typed by hand and may hold a name ("Ada Bello
+# [2026] NICN 9"), so it explains none of its own words: a code that is not here is asked about (D01, NM-01).
+REGISTRY = {
+    "sc", "ca", "hc", "fhc", "fct", "cs", "cv", "cr", "lag", "abj", "ibd", "phc", "suit", "rs", "rc", "rp", "rad",
+    "rcom", "rsoc", "rca", "rpa", "injust",
+}  # fmt: skip
 LETTERS_APART = re.compile(r"(?<![^\W_])(?:[^\W\d_][ \t]+){2,}[^\W\d_](?![^\W_])")
 
 
-def unaccounted(record, *texts) -> list[str]:
+def _explained(word: str, known: set[str]) -> bool:
+    """Whether a word is one of ``known`` as it is spelt, or is made of such words ("l'affaire", "State's")."""
+    spelt = _spelt_as(word)
+    parts = spelt.split("'")
+    return spelt in known or (len(parts) > 1 and all(part in known or part in ELIDED for part in parts))
+
+
+ELIDED = {"l", "d", "s", "n", "j", "c", "qu"}
+
+
+def _initial(word: str) -> bool:
+    """One letter of an alphabet that has capitals. A single character of another script may be a whole name."""
+    return len(word) == 1 and word.lower() != word.upper()
+
+
+def unaccounted(record, *texts, shown=None) -> list[str]:
     """Words of a case's name, or of another name it is cited by, that nothing published explains, where a
     party's name is withheld: any of them may be the very name, which the Details never gave ("[Withheld]"
     written over a party the machine did not read, under a title nobody edited: F02, V01). Neither where a
     word stands nor how it is written excuses it: a number, a bracket or a small letter before a name does
-    not make it less of one. The approver says which of them tell of nobody (asked_of)."""
+    not make it less of one. A party still named explains its whole name, as it is spelt, once: a part of it,
+    its words in another order or another spelling may be somebody else (D01). The approver says which of the
+    words tell of nobody (asked_of)."""
     if not hides_a_party(record):
         return []
-    shown = parties_shown(record)
-    profile, identity = record.profile, record.identity
-    court = getattr(profile, "court", None)
+    shown = parties_shown(record) if shown is None else shown
+    court = getattr(record.profile, "court", None)
     given = [getattr(court, part, None) for part in ("name", "code", "division", "seat")]
-    given += [*getattr(profile, "case_numbers", ()), *(n.printed or n.value for n in identity.numbers)]
-    known = (
-        {w for text in given if text for w in _words_of(text)} | JOINING | NOT_A_NAME | NOT_A_PARTY | REPORTS
-    )
+    known = {w for text in given if text for w in _spelling(text)}
+    known |= JOINING | NOT_A_NAME | NOT_A_PARTY | REPORTS | REGISTRY
     found: list[str] = []
     for text in texts:
-        text = unicodedata.normalize("NFC", text or "").replace(NAME_WITHHELD, " ")
-        # Each party still named explains its own name once for each party that has it. What is left of a name
-        # already found whole may be another's ("Bello v Maryam Bello"); one shortened explains its words.
-        left, whole = _set_aside(text, shown)
-        partly = {w for name in shown if _words_of(name) not in whole for w in _words_of(name)}
-        for match in LETTERS_APART.finditer(left):
-            found.append(match.group())
+        left = _set_aside(unicodedata.normalize("NFC", text or "").replace(NAME_WITHHELD, " | "), shown)
+        found += [match.group() for match in LETTERS_APART.finditer(left)]
         for match in NAME_TOKEN.finditer(left):
             word = re.sub(r"\d", "", match.group())
-            if len(word) > 1 and not _forms(word) & (known | partly):
+            if word and not _initial(word) and not _explained(word, known):
                 found.append(word)
-    return list(dict.fromkeys(found))
+    once: dict[str, str] = {}
+    for word in found:
+        once.setdefault(_spelt_as(word), word)
+    return list(once.values())
 
 
-def _set_aside(text: str, names) -> tuple[str, set]:
-    """The text without the names given, each taken out as often as it is given, and which were found."""
-    wanted = sorted((w for w in map(_words_of, names) if w), key=len, reverse=True)
-    tokens, whole, runs = _tokens(text), set(), []
-    taken: set[int] = set()
-    for words in wanted:
-        for at in range(len(tokens) - len(words) + 1):
-            span = range(at, at + len(words))
-            if taken.isdisjoint(span) and tuple(tokens[i][2] for i in span) == words:
-                taken.update(span)
-                whole.add(words)
-                runs.append((tokens[at][0], tokens[span[-1]][1]))
+# What may stand between two words of one name. Anything else ends it: "Ada v Bello" and "Ada, Bello" are two.
+WITHIN = re.compile(r"[\s.&-]*")
+
+
+def _set_aside(text: str, names) -> str:
+    """The text without the names given, each taken out once, whole and as it is spelt."""
+    tokens = [(m.start(), m.end(), _spelt_as(m.group())) for m in NAME_TOKEN.finditer(text)]
+    runs, taken = [], set()
+    for name in sorted(names, key=lambda name: len(_spelling(name)), reverse=True):
+        name = unicodedata.normalize("NFC", name)
+        words, own = _spelling(name), [(m.start(), m.end()) for m in NAME_TOKEN.finditer(name)]
+        gaps = [name[one[1] : two[0]] for one, two in zip(own, own[1:], strict=False)]
+        for at in range(len(tokens) - len(words) + 1 if words else 0):
+            span = tokens[at : at + len(words)]
+            between = [text[one[1] : two[0]] for one, two in zip(span, span[1:], strict=False)]
+            if (
+                taken.isdisjoint(range(at, at + len(words)))
+                and tuple(token[2] for token in span) == words
+                and all(gap == own or WITHIN.fullmatch(gap) for gap, own in zip(between, gaps, strict=True))
+            ):
+                taken.update(range(at, at + len(words)))
+                runs.append((span[0][0], span[-1][1]))
                 break
     for begin, end in sorted(runs, reverse=True):
-        text = text[:begin] + " " + text[end:]
-    return text, whole
+        text = text[:begin] + " | " + text[end:]
+    return text
 
 
 def official_link(record) -> str | None:
@@ -774,11 +805,13 @@ def official_link(record) -> str | None:
 def asked_of(record, title, citation, summary, others) -> list[dict]:
     """What only a person can say of a case one of whose parties is withheld: that each word nothing explains,
     the summary as a whole, and the official link's own words tell of nobody withheld. ``id`` is what an
-    approval records of the answer; publishing refuses the record until every one is there."""
+    approval records of the answer; publishing refuses the record until every one is there. A word is answered for
+    as it is spelt, so that one answer never covers another person's name (D03); and a link, where a name has
+    lost its accents, for any name in it, a named party's too (D02)."""
     if not hides_a_party(record):
         return []
     asked = [
-        {"id": f"word:{_fold(word)}", "kind": "word", "text": word}
+        {"id": f"word:{_spelt_as(word)}", "kind": "word", "text": word}
         for word in unaccounted(record, title, citation, *others)
     ]
     if summary:
@@ -786,9 +819,8 @@ def asked_of(record, title, citation, summary, others) -> list[dict]:
         asked.append({"id": f"summary:{said}", "kind": "summary", "text": summary})
     link = official_link(record)
     if link:
-        found = urlsplit(link)
-        path = " ".join(_spelt(" ".join((found.path, found.query, found.fragment))))
-        if unaccounted(record, re.sub(r"\b(?:" + "|".join(sorted(LINK_WORDS)) + r")\b", " ", path)):
+        path = " | ".join(word for word in _link_words(link) if word not in LINK_WORDS)
+        if unaccounted(record, path, shown=()):
             asked.append({"id": f"link:{link}", "kind": "link", "text": link})
     return list({item["id"]: item for item in asked}.values())
 
@@ -845,26 +877,48 @@ def still_named(texts, names: list[str], shown=()) -> bool:
 
 def named_in_link(link: str | None, names: list[str], shown=()) -> bool:
     """Whether a link's path, query or fragment names a withheld party, however it spells the name there:
-    a slug, an encoded space, another case, no accents. Its host is the publisher's, never a party's. A link
-    cannot be edited, so a word that a party still named has too ("example-services") tells of nobody else."""
+    a slug, an encoded space, another case, another script, no accents. Its host is the publisher's, never a
+    party's. A link cannot be edited, so a word that a party still named has too ("example-services") is no proof
+    of anybody else, unless it is spelt as only the withheld name is ("josé", beside "Jose"). The approver is
+    asked about it all the same (asked_of)."""
     if not link or not names:
         return False
-    found = urlsplit(link)
-    joined = f" {' '.join(_spelt(' '.join((found.path, found.query, found.fragment))))} "
-    for spelt in filter(None, map(_spelt, shown)):  # a party still named, as in still_named
+    words = _link_words(link)
+    shown_as, hidden_as = ({w for name in some for w in _spelling(name)} for some in (shown, names))
+    if any(word in hidden_as - shown_as and _fold(word) != word for word in words):
+        return True
+    joined = f" {' '.join(map(_fold, words))} "
+    for spelt in filter(None, map(_slugged, shown)):  # a party still named, as in still_named
         joined = joined.replace(f" {' '.join(spelt)} ", " ")
-    public = {w for name in shown for w in _spelt(name)}
+    public = {w for name in shown for w in _slugged(name)}
     if any(
-        set(spelt) - public and f" {' '.join(spelt)} " in joined for spelt in (_spelt(name) for name in names)
+        set(spelt) - public and f" {' '.join(spelt)} " in joined
+        for spelt in (_slugged(name) for name in names)
     ):
         return True
     words = name_words(names) - name_words(list(shown))
     return any(w in words for w in joined.split())
 
 
-def _spelt(text: str) -> list[str]:
-    plain = _fold(unquote_plus(text)).encode("ascii", "ignore").decode()
-    return re.findall(r"[a-z0-9]+", plain)
+def _slugged(name: str) -> list[str]:
+    """A name's words as an address has them: without accents or apostrophes, parted at every other mark."""
+    return re.findall(r"[^\W_]+", _fold(name))
+
+
+def _link_words(link: str) -> list[str]:
+    """The words of an address after its host, as they are spelt there, decoded as often as they were encoded."""
+    found = urlsplit(link)
+    text = " ".join((found.path, found.query, found.fragment))
+    for _ in range(5):
+        try:
+            plain = unquote_plus(text, errors="strict")
+        except UnicodeDecodeError:
+            plain = unquote_plus(text, encoding="latin-1")
+        if plain == text:
+            break
+        text = plain
+    text = APOSTROPHES.sub("", unicodedata.normalize("NFC", text).lower())
+    return re.findall(r"[^\W_]+", text)
 
 
 def published_wording(work: str, record, ever_named=()) -> dict:
