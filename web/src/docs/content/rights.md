@@ -3,11 +3,11 @@ title: Rights and reuse
 description: What you may do with the catalogue and with each law's text.
 ---
 
-Two things have separate rights: the **catalogue** that Open Alvary writes, and the **legal texts** it points to.
+Two things have separate rights: the **catalogue** that OpenAlvary writes, and the **legal texts** it points to.
 
 ## The catalogue
 
-The catalogue details that Open Alvary contributors write, such as summaries, notes and coverage descriptions, are published under [Creative Commons Attribution 4.0](https://creativecommons.org/licenses/by/4.0/). Credit "Open Alvary contributors", link to the licence, and say if you changed anything. The licence never covers the legal texts themselves.
+The catalogue details that OpenAlvary contributors write, such as summaries, notes and coverage descriptions, are published under [Creative Commons Attribution 4.0](https://creativecommons.org/licenses/by/4.0/). Credit "OpenAlvary contributors", link to the licence, and say if you changed anything. The licence never covers the legal texts themselves.
 
 ## The legal texts
 

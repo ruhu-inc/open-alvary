@@ -69,7 +69,7 @@ class Assistant:
 
     @classmethod
     def from_environment(cls, catalogue) -> Assistant | None:
-        """Reads ``catalogue``, the service's own, unless ALVARY_ASK_LIBRARY names an Open Alvary to read."""
+        """Reads ``catalogue``, the service's own, unless ALVARY_ASK_LIBRARY names an OpenAlvary to read."""
         key = os.getenv("OPENAI_API_KEY")
         if os.getenv("ALVARY_ASK") != "1" or not key:
             return None

@@ -159,7 +159,7 @@ Added files:
   runs, otherwise Gemini in the cloud on the site's free Firebase project, behind App Check
   (reCAPTCHA Enterprise, loaded only then). Only an example's own text, never a typed question, and
   only after the visitor agrees and the server says the region allows Google's free tier
-  (`/agents/cloud-example`). The engine's `runTurn(text, { hybridExample: true })` selects it. When Open Alvary
+  (`/agents/cloud-example`). The engine's `runTurn(text, { hybridExample: true })` selects it. When OpenAlvary
   asks a connection to wait 15 seconds or less, the call waits (shown on the page) and is
   made again, at most twice; a longer wait is reported to the visitor.
 - `trusted-types.js` holds the runtime's one Trusted Types policy, `agentify-website`. It

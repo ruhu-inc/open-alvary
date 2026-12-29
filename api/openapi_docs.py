@@ -321,7 +321,7 @@ OPERATIONS: dict[str, dict] = {
         "parameters": {
             "q": "The question or words, 1 to 2,000 characters. It may be a citation (`NDPA s. 24(1)(a)`, "
             "`section 24 of the Nigeria Data Protection Act`, `Part V of the NDPA`), a page of one law "
-            "(`page 18 of the NDPA`), or an address: an Open Alvary page or API address of a record or part, "
+            "(`page 18 of the NDPA`), or an address: an OpenAlvary page or API address of a record or part, "
             "or a text's official address. A pinpoint alone (`s. 24`) is read within `source_id`.",
             "jurisdiction": "Jurisdiction IDs, such as `ng`. Repeat for several, up to 10; with two or more, "
             "results alternate between them. A jurisdiction outside a paid plan answers at the Starter rate; "
@@ -576,7 +576,7 @@ OPERATIONS: dict[str, dict] = {
         "tag": "Changes",
         "summary": "Get change coverage",
         "description": "When recording changes began, how far back they can be replayed, and what is "
-        "held for each jurisdiction. Changes cover what Open Alvary holds, not every change in a "
+        "held for each jurisdiction. Changes cover what OpenAlvary holds, not every change in a "
         "country's law.",
         "errors": {},
         "answer": "ChangeCoverage",
@@ -687,9 +687,9 @@ SCHEMAS: dict[str, dict] = {
             "observed_at": NULL_S
             | {
                 "format": "date-time",
-                "description": "When Open Alvary saw at the official source what the change announces. For "
+                "description": "When OpenAlvary saw at the official source what the change announces. For "
                 "`text_version_published`: when the official file the text was read from was retrieved. Null "
-                "for every other kind of change, which is Open Alvary's own (cataloguing, a review, a correction, "
+                "for every other kind of change, which is OpenAlvary's own (cataloguing, a review, a correction, "
                 "a rights decision or a withdrawal) and is seen nowhere else, and for texts announced before it "
                 "was recorded.",
             },
@@ -1002,7 +1002,7 @@ FIELDS: dict[str, dict[str, str]] = {
     },
     "EvidenceQuery": {
         "text": "The question, with spacing normalised.",
-        "routes": "The routes taken, in order: `link` (the query is an Open Alvary or official address), "
+        "routes": "The routes taken, in order: `link` (the query is an OpenAlvary or official address), "
         "`citation`, `page` (a page of one law's official file), `instrument`, `definition`, `topic`, and the "
         "modifiers `historical` and `comparative`.",
         "filters": "The filters applied, as given or as your plan set them; `scope` when asked for (the "
@@ -1208,7 +1208,7 @@ FIELDS: dict[str, dict[str, str]] = {
         "the courts of each member state.",
         "members": "True when the relation covers the courts of each member state while it is a member.",
         "matter": "The subject matter it is limited to, by its ID in `matters`. Absent: any matter.",
-        "relation": "What Open Alvary answers: the recorded relation once it has its own doctrinal review and "
+        "relation": "What OpenAlvary answers: the recorded relation once it has its own doctrinal review and "
         "the courts it names have theirs (and, for `binding` and `persuasive`, once the precedent rule has its "
         "own), `unknown` until then.",
         "recorded": "The relation the register records, in its source's terms: `binding` (precedent binds), "
@@ -2173,7 +2173,7 @@ def describe(generated: dict) -> dict:
     # Absolute, so a client generated from a downloaded copy calls the API, not the place it was saved.
     spec["servers"] = [{"url": "https://api.open.alvary.ai/api/v1", "description": "The REST API"}]
     spec["info"]["contact"] = {
-        "name": "Open Alvary",
+        "name": "OpenAlvary",
         "email": "hello@ruhu.ai",
         "url": "https://open.alvary.ai/docs",
     }

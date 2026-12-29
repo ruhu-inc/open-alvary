@@ -1,4 +1,4 @@
-"""The Open Alvary mark: an arrowhead, drawn as an outline.
+"""The OpenAlvary mark: an arrowhead, drawn as an outline.
 
 The mark is three shapes on a 64-unit square: a kite over two legs, split by a V-shaped gap. An
 outline is drawn inside each shape, so it keeps the mark's outer edge and gaps at every line weight.
@@ -68,7 +68,7 @@ def main():
         f'  <rect x="0" y="600" width="1200" height="30" fill="{GREEN}"/>\n'
         f"  {outline(2.4, GREEN, 'translate(80,70) scale(1.5)')}\n"
         f'  <text x="192" y="136" fill="{GREEN}" font-family="Helvetica Neue, Arial, sans-serif" '
-        'font-weight="500" font-size="44">open alvary</text>\n'
+        'font-weight="500" font-size="44">openalvary</text>\n'
         '  <text x="80" y="300" fill="#22372f" font-family="Georgia, serif" font-size="84">A shared foundation</text>\n'
         '  <text x="80" y="400" fill="#22372f" font-family="Georgia, serif" font-size="84">'
         'for <tspan fill="#5f7d6c">African law.</tspan></text>\n'

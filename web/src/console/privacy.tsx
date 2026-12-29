@@ -36,7 +36,7 @@ export function YourData({ me }: { me: Me }) {
   return (
     <div className="card">
       <p>
-        Download what Open Alvary holds about you, or delete your account. See the{" "}
+        Download what OpenAlvary holds about you, or delete your account. See the{" "}
         <a href="/privacy" target="_blank" rel="noopener noreferrer">
           privacy notice
         </a>{" "}

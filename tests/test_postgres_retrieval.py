@@ -313,7 +313,7 @@ def test_citations_as_people_write_them_pages_and_addresses_find_their_parts(sto
     assert (
         alone["query"]["routes"][0] == "citation" and alone["evidence"][0]["anchor_id"] == nodes["sec_3"].id
     )
-    # Addresses: an Open Alvary page at a part, an API anchor, and the text's official address.
+    # Addresses: an OpenAlvary page at a part, an API anchor, and the text's official address.
     for address in (
         f"https://open.alvary.ai/sources/{LOANS_WORK}#{nodes['sec_3'].id}",
         f"https://api.open.alvary.ai/api/v1/anchors/{nodes['sec_3'].id}",

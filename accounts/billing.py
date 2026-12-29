@@ -301,7 +301,7 @@ def _countries(metadata: dict[str, Any]) -> list[str]:
 
 @dataclass
 class Plan:
-    """A subscription as Open Alvary records it."""
+    """A subscription as OpenAlvary records it."""
 
     id: str
     organisation_id: str | None
@@ -455,7 +455,7 @@ class Billing:
             raise AccountError(
                 "has_grant",
                 409,
-                "Your current plan was arranged with Open Alvary. To pay for a plan instead, first choose"
+                "Your current plan was arranged with OpenAlvary. To pay for a plan instead, first choose"
                 " Go back to Starter, or contact us to change it.",
             )
         if current and current["source"] == "payment":

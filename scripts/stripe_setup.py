@@ -8,7 +8,7 @@ notifies. Run it with the account's own key; run it again at any time, for it ch
                                                           Secret Manager (stripe-secret-key, stripe-webhook-secret,
                                                           stripe-portal-config-id)
 
-The account is Ruhu, Inc.'s and may hold other products: everything made here is named and marked as Open Alvary's,
+The account is Ruhu, Inc.'s and may hold other products: everything made here is named and marked as OpenAlvary's,
 and nothing else is touched.
 
 The key is asked for without showing it, or read from STRIPE_SECRET_KEY, or with --keychain NAME from this Mac's
@@ -42,7 +42,7 @@ EVENTS = [
     "customer.subscription.updated", "customer.subscription.deleted",
     "charge.refunded", "charge.dispute.created",
 ]  # fmt: skip
-DESCRIPTOR = "OPEN ALVARY"  # on card statements, where the account's own name would be Ruhu's
+DESCRIPTOR = "OPENALVARY"  # on card statements, where the account's own name would be Ruhu's
 OURS = {**APP, "part": "console"}
 BY_HAND = """Set these yourself in Stripe's dashboard; its API does not offer them:
   - Billing, failed payments: when every retry has failed, cancel the subscription.
@@ -121,7 +121,7 @@ class Setup:
                 "/products",
                 {
                     "id": PRODUCTS[tier],
-                    "name": f"Open Alvary {plan['name']}",
+                    "name": f"OpenAlvary {plan['name']}",
                     "statement_descriptor": DESCRIPTOR,
                     "metadata": {**APP, "tier_id": tier},
                 },
@@ -218,7 +218,7 @@ class Setup:
                 "url": url,
                 "enabled_events": EVENTS,
                 "api_version": STRIPE_VERSION,
-                "description": "Open Alvary console billing",
+                "description": "OpenAlvary console billing",
                 "metadata": APP,
             },
         )

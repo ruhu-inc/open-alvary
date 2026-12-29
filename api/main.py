@@ -44,7 +44,7 @@ def create_app(
     """The legacy anonymous API, unchanged until activation B (MAC-02). With ``downloads_path``, its
     release-file route redirects (308) to the website's public downloads instead of serving them."""
     app = FastAPI(
-        title="Open Alvary",
+        title="OpenAlvary",
         version="0.1.0",
         description="Read-only, rights-filtered legal corpus. Metadata is not permission to reuse linked text.",
     )

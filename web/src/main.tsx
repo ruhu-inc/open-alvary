@@ -189,7 +189,7 @@ class PageBoundary extends React.Component<
 
 function NotFound({ record = false }: { record?: boolean }) {
   useEffect(() => {
-    document.title = (record ? "Record not found" : "Page not found") + " · Open Alvary";
+    document.title = (record ? "Record not found" : "Page not found") + " · OpenAlvary";
   }, [record]);
   return (
     <div className="page not-found">
@@ -274,9 +274,9 @@ function App() {
       ["/security", "Security"],
     ].find(([url]) => url === pathname)?.[1];
     // Record pages and the not-found page name themselves.
-    if (title) document.title = `${title} · Open Alvary`;
+    if (title) document.title = `${title} · OpenAlvary`;
     else if (pathname === "/")
-      document.title = "Open Alvary · A shared foundation for African law";
+      document.title = "OpenAlvary · A shared foundation for African law";
     document
       .querySelector('link[rel="canonical"]')
       ?.setAttribute("href", location.origin + pathname);
@@ -598,7 +598,7 @@ function Browse({ route }: { route: string }) {
 // The record's own title and description in the browser and in search results.
 function RecordTitle({ source: s }: { source: Source }) {
   useEffect(() => {
-    document.title = `${s.title} · Open Alvary`;
+    document.title = `${s.title} · OpenAlvary`;
     document
       .querySelector('meta[name="description"]')
       ?.setAttribute("content", s.summary || `${typeLabel(s.document_type)}: ${s.citation}`);
@@ -622,7 +622,7 @@ function Reader({ id }: { id: string }) {
   // Until the record is shown, the tab does not keep the previous page's title.
   useEffect(() => {
     if (!source.data && source.status !== 404)
-      document.title = (source.error ? "Record unavailable" : "Loading the record") + " · Open Alvary";
+      document.title = (source.error ? "Record unavailable" : "Loading the record") + " · OpenAlvary";
   }, [source.data, source.error, source.status]);
   // A record merged into another shows that one, at its own address (D2, 2026-12-06).
   useEffect(() => {
@@ -674,7 +674,7 @@ function Reader({ id }: { id: string }) {
                   <TextReportHint />
                 </div>
                 <p className="copy-note">
-                  A copy of the official text, checked against the official copy. Open Alvary is not its
+                  A copy of the official text, checked against the official copy. OpenAlvary is not its
                   publisher: the{" "}
                   <a href={s.canonical_url} target="_blank" rel="noreferrer">
                     official copy
@@ -1207,7 +1207,7 @@ function Developers() {
           <dt>What it covers</dt>
           <dd>
             <code>https://open.alvary.ai/api/change-coverage</code>: when recording began and what is
-            held for each country. Changes cover what Open Alvary holds, not
+            held for each country. Changes cover what OpenAlvary holds, not
             every change in a country's law.
           </dd>
         </dl>
@@ -1252,7 +1252,7 @@ function About() {
         label="THE PROJECT & THE PEOPLE"
         title="A public foundation, built in the open."
       >
-        Open Alvary is building reusable legal-data infrastructure for African
+        OpenAlvary is building reusable legal-data infrastructure for African
         jurisdictions, each added as its sources are verified. This is an early
         catalogue preview.
       </PageTitle>
@@ -1332,7 +1332,7 @@ function About() {
           <p>
             <b>Original catalogue metadata:</b>{" "}
             {project.metadata_licence === "CC-BY-4.0"
-              ? "CC BY 4.0. Attribute Open Alvary contributors, link to the licence and indicate changes. This does not licence any linked source text."
+              ? "CC BY 4.0. Attribute OpenAlvary contributors, link to the licence and indicate changes. This does not licence any linked source text."
               : "A data licence is awaiting owner approval. No blanket open-data licence is asserted."}
           </p>
           <p>

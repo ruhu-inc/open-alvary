@@ -111,7 +111,7 @@ def test_signer_and_verify_receipt_lifecycle(signer: ReceiptSigner):
             "newer_text": None,
         },
         "status": "not_in_catalogue",
-        "statement": "Open Alvary's catalogue does not hold a public record matching this citation.",
+        "statement": "OpenAlvary's catalogue does not hold a public record matching this citation.",
     }
     sig = signer.sign(receipt_body)
     assert "=" not in sig

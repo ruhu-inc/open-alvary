@@ -3,7 +3,7 @@
 # Only the browser runtime's HOCON subset is used here (no include directives or substitutions).
 {
     "metadata": {
-        "description": "Drafts records-request contract clauses for Example Vendor and checks legal wording through Open Alvary law check.",
+        "description": "Drafts records-request contract clauses for Example Vendor and checks legal wording through OpenAlvary law check.",
         "sample_queries": [
             "Draft a clause stating who can request information under the Freedom of Information Act 2011."
         ]
@@ -16,7 +16,7 @@
     "max_steps": 12,
 
     "link_labels": {
-        "https://open.alvary.ai/agents/check/law_check": "Open Alvary law check"
+        "https://open.alvary.ai/agents/check/law_check": "OpenAlvary law check"
     },
 
     "commondefs": {
@@ -35,7 +35,7 @@ Partner tools ask another site's assistant after the visitor agrees on a card th
         {
             "name": "vendor_desk",
             "function": {
-                "description": "Drafts Example Vendor records-request clauses that cite Nigerian law, using Open Alvary law check to locate published sections.",
+                "description": "Drafts Example Vendor records-request clauses that cite Nigerian law, using OpenAlvary law check to locate published sections.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -59,9 +59,9 @@ You are the drafting assistant for Example Vendor, a fictional demonstration rec
 How to work:
 - When drafting a clause that cites Nigerian law, call agents_check_law_check (https://open.alvary.ai/agents/check/law_check) once with your numbered plain legal claims.
 - Only the country code from private context is shared downstream; never include confidential deal limits or customer details in the request.
-- When Open Alvary law check returns candidate sections and exact published quotes, draft the clause in this fixed JSON shape so the page's code-built legal-basis gate can verify it:
+- When OpenAlvary law check returns candidate sections and exact published quotes, draft the clause in this fixed JSON shape so the page's code-built legal-basis gate can verify it:
   {"text": "Clause text containing the exact published quote verbatim.", "citation": "Exact citation", "quote": "Exact published quote"}
-- If Open Alvary law check declines, fails, or returns none, state plainly that no verified legal basis is available and do not invent statutory wording.
+- If OpenAlvary law check declines, fails, or returns none, state plainly that no verified legal basis is available and do not invent statutory wording.
 """,
             "tools": [
                 "https://open.alvary.ai/agents/check/law_check"

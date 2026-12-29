@@ -76,7 +76,7 @@ def write_release(
             files[name] = {"sha256": sha256(path.read_bytes()).hexdigest()}
         readme = stage / "README.md"
         readme.write_text(
-            f"# Open Alvary {release_id} / {jurisdiction}\n\n"
+            f"# OpenAlvary {release_id} / {jurisdiction}\n\n"
             f"Mode: {'metadata-only' if metadata_only else 'rights-filtered corpus'}.\n\n"
             "Only versions passing the rights and content gates appear. Empty text files are intentional.\n"
             "Catalogue metadata does not grant rights to linked documents. See each rights record.\n"

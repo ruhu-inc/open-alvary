@@ -53,7 +53,7 @@ def verify(base_url):
     with httpx.Client(base_url=base_url.rstrip("/"), timeout=15, follow_redirects=True) as client:
         home = client.get("/")
         home.raise_for_status()
-        assert "Open Alvary" in home.text, "Homepage is missing project identity"
+        assert "Alvary" in home.text, "Homepage is missing project identity"
         for response in [home, client.get("/api/healthz")]:
             for header in SECURITY_HEADERS:
                 assert header in response.headers, f"{response.url.path} lacks {header}"

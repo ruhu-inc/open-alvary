@@ -1,11 +1,11 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "Open Alvary API",
-    "description": "Read-only access to the published Open Alvary corpus for organisations with access. Send an API key or access token as `Authorization: Bearer <credential>`.",
+    "title": "OpenAlvary API",
+    "description": "Read-only access to the published OpenAlvary corpus for organisations with access. Send an API key or access token as `Authorization: Bearer <credential>`.",
     "version": "1.0.0",
     "contact": {
-      "name": "Open Alvary",
+      "name": "OpenAlvary",
       "email": "hello@ruhu.ai",
       "url": "https://open.alvary.ai/docs"
     }
@@ -1356,7 +1356,7 @@
             }
           }
         },
-        "description": "When recording changes began, how far back they can be replayed, and what is held for each jurisdiction. Changes cover what Open Alvary holds, not every change in a country's law.",
+        "description": "When recording changes began, how far back they can be replayed, and what is held for each jurisdiction. Changes cover what OpenAlvary holds, not every change in a country's law.",
         "tags": [
           "Changes"
         ]
@@ -4587,7 +4587,7 @@
               "maxLength": 2000,
               "title": "Q"
             },
-            "description": "The question or words, 1 to 2,000 characters. It may be a citation (`NDPA s. 24(1)(a)`, `section 24 of the Nigeria Data Protection Act`, `Part V of the NDPA`), a page of one law (`page 18 of the NDPA`), or an address: an Open Alvary page or API address of a record or part, or a text's official address. A pinpoint alone (`s. 24`) is read within `source_id`."
+            "description": "The question or words, 1 to 2,000 characters. It may be a citation (`NDPA s. 24(1)(a)`, `section 24 of the Nigeria Data Protection Act`, `Part V of the NDPA`), a page of one law (`page 18 of the NDPA`), or an address: an OpenAlvary page or API address of a record or part, or a text's official address. A pinpoint alone (`s. 24`) is read within `source_id`."
           },
           {
             "name": "jurisdiction",
@@ -8611,7 +8611,7 @@
               "unknown"
             ],
             "title": "Relation",
-            "description": "What Open Alvary answers: the recorded relation once it has its own doctrinal review and the courts it names have theirs (and, for `binding` and `persuasive`, once the precedent rule has its own), `unknown` until then."
+            "description": "What OpenAlvary answers: the recorded relation once it has its own doctrinal review and the courts it names have theirs (and, for `binding` and `persuasive`, once the precedent rule has its own), `unknown` until then."
           },
           "recorded": {
             "type": "string",
@@ -9809,7 +9809,7 @@
             },
             "type": "array",
             "title": "Routes",
-            "description": "The routes taken, in order: `link` (the query is an Open Alvary or official address), `citation`, `page` (a page of one law's official file), `instrument`, `definition`, `topic`, and the modifiers `historical` and `comparative`."
+            "description": "The routes taken, in order: `link` (the query is an OpenAlvary or official address), `citation`, `page` (a page of one law's official file), `instrument`, `definition`, `topic`, and the modifiers `historical` and `comparative`."
           },
           "filters": {
             "additionalProperties": true,
@@ -14723,7 +14723,7 @@
               "null"
             ],
             "format": "date-time",
-            "description": "When Open Alvary saw at the official source what the change announces. For `text_version_published`: when the official file the text was read from was retrieved. Null for every other kind of change, which is Open Alvary's own (cataloguing, a review, a correction, a rights decision or a withdrawal) and is seen nowhere else, and for texts announced before it was recorded."
+            "description": "When OpenAlvary saw at the official source what the change announces. For `text_version_published`: when the official file the text was read from was retrieved. Null for every other kind of change, which is OpenAlvary's own (cataloguing, a review, a correction, a rights decision or a withdrawal) and is seen nowhere else, and for texts announced before it was recorded."
           },
           "publisher_published_at": {
             "type": [

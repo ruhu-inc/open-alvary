@@ -734,7 +734,7 @@
       "index_built_at": "2026-10-21T08:08:24.752142+01:00",
       "notices": []
     },
-    "note": "An illustration: an invented Act, published in a scratch copy of the catalogue, not a law Open Alvary holds. Your answers hold the texts published for your request."
+    "note": "An illustration: an invented Act, published in a scratch copy of the catalogue, not a law OpenAlvary holds. Your answers hold the texts published for your request."
   },
   "retrieve_evidence": {
     "path": {},
@@ -987,7 +987,7 @@
         "budget": 49152
       }
     },
-    "note": "An illustration: an invented Act, published in a scratch copy of the catalogue, not a law Open Alvary holds. Your answers hold the texts published for your request. Shortened to its first two units."
+    "note": "An illustration: an invented Act, published in a scratch copy of the catalogue, not a law OpenAlvary holds. Your answers hold the texts published for your request. Shortened to its first two units."
   },
   "check_currentness": {
     "path": {},
@@ -1059,7 +1059,7 @@
         }
       ]
     },
-    "note": "An illustration: an invented Act, published in a scratch copy of the catalogue, not a law Open Alvary holds. Your answers hold the texts published for your request."
+    "note": "An illustration: an invented Act, published in a scratch copy of the catalogue, not a law OpenAlvary holds. Your answers hold the texts published for your request."
   },
   "get_expressions": {
     "path": {},
@@ -1083,7 +1083,7 @@
         }
       ]
     },
-    "note": "An illustration: an invented Act, published in a scratch copy of the catalogue, not a law Open Alvary holds. Your answers hold the texts published for your request."
+    "note": "An illustration: an invented Act, published in a scratch copy of the catalogue, not a law OpenAlvary holds. Your answers hold the texts published for your request."
   },
   "get_version_text": {
     "path": {},
@@ -1159,7 +1159,7 @@
       ],
       "next_cursor": null
     },
-    "note": "An illustration: an invented Act, published in a scratch copy of the catalogue, not a law Open Alvary holds. Your answers hold the texts published for your request. Shortened to its first parts."
+    "note": "An illustration: an invented Act, published in a scratch copy of the catalogue, not a law OpenAlvary holds. Your answers hold the texts published for your request. Shortened to its first parts."
   },
   "get_anchor": {
     "path": {},
@@ -1187,7 +1187,7 @@
       "attribution_text": null,
       "text": "Reporting a breach\n\n3. (1) A data controller shall report a personal data breach to the Commission within 72 hours of becoming aware of it.\n\n(2) Where the breach is likely to harm data subjects, the data controller shall also inform them without delay."
     },
-    "note": "An illustration: an invented Act, published in a scratch copy of the catalogue, not a law Open Alvary holds. Your answers hold the texts published for your request."
+    "note": "An illustration: an invented Act, published in a scratch copy of the catalogue, not a law OpenAlvary holds. Your answers hold the texts published for your request."
   },
   "get_rights_history": {
     "path": {
@@ -1589,7 +1589,7 @@
           "known_gaps": null
         }
       ],
-      "notice": "Changes to what Open Alvary holds, not every change in a country's law."
+      "notice": "Changes to what OpenAlvary holds, not every change in a country's law."
     }
   },
   "mcp:search_catalogue": {

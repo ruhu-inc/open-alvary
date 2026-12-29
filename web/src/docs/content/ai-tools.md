@@ -1,9 +1,9 @@
 ---
 title: Connect AI tools
-description: Connect Claude, Claude Code, Codex or Antigravity to the Open Alvary catalogue over MCP, with no API key.
+description: Connect Claude, Claude Code, Codex or Antigravity to the OpenAlvary catalogue over MCP, with no API key.
 ---
 
-AI tools that speak MCP (the Model Context Protocol) can search and read the published Open Alvary catalogue for you. You add Open Alvary to the tool once, sign in in your browser, and approve it for your organisation; after that, ask questions in your own words and the tool calls Open Alvary when it needs to.
+AI tools that speak MCP (the Model Context Protocol) can search and read the published OpenAlvary catalogue for you. You add OpenAlvary to the tool once, sign in in your browser, and approve it for your organisation; after that, ask questions in your own words and the tool calls OpenAlvary when it needs to.
 
 For a plain-English setup guide, see [Connect AI tools](/connect).
 
@@ -15,7 +15,7 @@ For a plain-English setup guide, see [Connect AI tools](/connect).
 | What the tool can do | Read the published catalogue, cleared full texts and changes, within your organisation's plan |
 | What it can't do | Change anything, see your API keys, or act for another organisation |
 
-You need an Open Alvary account with active access (the free Starter plan is enough) and the role of owner, admin or member in the organisation. Create your free Starter account in the [console](/console) before connecting an AI tool.
+You need an OpenAlvary account with active access (the free Starter plan is enough) and the role of owner, admin or member in the organisation. Create your free Starter account in the [console](/console) before connecting an AI tool.
 
 ## Supported AI tools
 
@@ -27,7 +27,7 @@ For agent workflows in Claude Code, Codex and Antigravity, the public plugin and
 
 ## Approve the tool
 
-The tool opens the Open Alvary approval page. Check the badge: **Verified publisher** means Open Alvary has checked who makes the app. Be careful with an **Unverified app** you didn't start yourself.
+The tool opens the OpenAlvary approval page. Check the badge: **Verified publisher** means OpenAlvary has checked who makes the app. Be careful with an **Unverified app** you didn't start yourself.
 
 ![The approval page: Claude wants to connect, a Verified publisher badge, the organisation and Approve](/guide/consent.webp)
 
@@ -73,11 +73,11 @@ The tool has fourteen read-only [tools](/docs/api/mcp) and picks them itself. Fo
 - "What does section 1(2) of the FOI Act 2011 say, exactly?"
 - "Is Nigeria's Investments and Securities Act 2007 still in force? If not, what replaced it?"
 - "Has any section of the Cybercrimes Act 2015 been amended since it was published? Which ones?"
-- "List the Nigerian acts in the Open Alvary catalogue, with their citations."
-- "What changed in the Open Alvary catalogue for Nigeria recently?"
+- "List the Nigerian acts in the OpenAlvary catalogue, with their citations."
+- "What changed in the OpenAlvary catalogue for Nigeria recently?"
 - "How many records does the catalogue hold for Nigeria, and how many have a cleared text?"
 
-Records without a published text return catalogue metadata, rights status and links to the official source rather than searchable full text. Zero results means Open Alvary does not hold or publish the text within your plan's active jurisdictions, never that a law does not exist. The AI tool writes its own summaries and does not give legal advice; the official published copy always prevails.
+Records without a published text return catalogue metadata, rights status and links to the official source rather than searchable full text. Zero results means OpenAlvary does not hold or publish the text within your plan's active jurisdictions, never that a law does not exist. The AI tool writes its own summaries and does not give legal advice; the official published copy always prevails.
 
 ## Manage connected tools
 

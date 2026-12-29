@@ -479,7 +479,7 @@ def create_site_app(
                 try:
                     service.source(report["changed_by"])
                 except SourceUnavailable:
-                    raise Refused("invalid", "That law is not on Open Alvary.") from None
+                    raise Refused("invalid", "That law is not on OpenAlvary.") from None
             if report["text_id"] is not None:
                 answer = service.reading(source_id, version_id=report["text_id"])
                 if in_text(report, answer):

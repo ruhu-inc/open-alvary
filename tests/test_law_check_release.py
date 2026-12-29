@@ -21,7 +21,7 @@ def _law_check_plan() -> dict:
 
 
 def test_the_plan_covers_every_published_text():
-    """Owner, 2026-11-27: Law check works for every text Open Alvary publishes, as a lasting feature of the
+    """Owner, 2026-11-27: Law check works for every text OpenAlvary publishes, as a lasting feature of the
     site. The plan names no record list (`source_ids`), so the keyed MCP serves Law check whatever the
     public site serves; records.json holds only the page's worked examples."""
     assert "source_ids" not in _law_check_plan()["allowance"]

@@ -1,4 +1,4 @@
-"""The reranker (RSV-05, RET-02): an open-weight cross-encoder served by Open Alvary scores at most 50 fused
+"""The reranker (RSV-05, RET-02): an open-weight cross-encoder served by OpenAlvary scores at most 50 fused
 candidates against the query; its order then replaces the fused order among them. Configured by
 OPEN_ALVARY_RERANKER_URL (a text-embeddings-inference compatible /rerank endpoint) and
 OPEN_ALVARY_RERANKER_PROFILE (the pinned model and revision it serves, reported in each pack). Without

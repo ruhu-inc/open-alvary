@@ -1,5 +1,5 @@
 // Approving an app (MAC-07): the sign-in service sends people here when Claude, ChatGPT or another
-// tool asks to read Open Alvary for them. The page names the app and how far it is known, says
+// tool asks to read OpenAlvary for them. The page names the app and how far it is known, says
 // where it returns, and asks which organisation, and which of its projects, the connection is for. An
 // app holds one connection per person: approving it for another organisation, project or resource
 // moves it there.
@@ -68,7 +68,7 @@ export function Consent() {
     if (session) setProject(firstProject(session, id));
   }
   useEffect(() => {
-    document.title = "Approve an app · Open Alvary";
+    document.title = "Approve an app · OpenAlvary";
     call<Session>("/session?session_token=" + encodeURIComponent(token)).then(
       (data) => {
         setSession(data);
@@ -116,7 +116,7 @@ export function Consent() {
     <div className="solo">
       <main className="solo-card wide" id="main" tabIndex={-1}>
         <Mark size={36} />
-        <h1>{client.name} wants to connect to Open Alvary</h1>
+        <h1>{client.name} wants to connect to OpenAlvary</h1>
         <div className="row">
           {client.label === "verified_publisher" ? (
             <Pill tone="good">Verified publisher · {client.publisher}</Pill>
@@ -132,14 +132,14 @@ export function Consent() {
         ) : null}
         <div className="card tint">
           <b>It will be able to</b>
-          <span>Read the published Open Alvary corpus within your organisation's access.</span>
+          <span>Read the published OpenAlvary corpus within your organisation's access.</span>
           <span className="fine">It can't change anything, see your keys or act for other organisations.</span>
         </div>
         {!session.account || session.policies_pending ? (
           <div className="callout">
             {session.account
               ? "Our terms have changed. Accept them in the console first, then connect again."
-              : "You don't have an Open Alvary account yet. Create one in the console and get access, then connect again."}{" "}
+              : "You don't have an OpenAlvary account yet. Create one in the console and get access, then connect again."}{" "}
             <a href="/console" target="_blank" rel="noreferrer">
               Open the console
             </a>

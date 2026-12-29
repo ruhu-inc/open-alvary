@@ -537,7 +537,7 @@ export default function DocsSite({ path }: { path: string }) {
     }
   }, [path]);
   useEffect(() => {
-    document.title = page ? `${page.title} · Open Alvary docs` : "Page not found · Open Alvary docs";
+    document.title = page ? `${page.title} · OpenAlvary docs` : "Page not found · OpenAlvary docs";
     setMenu(false);
     scrollToAnchor();
   }, [slug]);

@@ -2,7 +2,7 @@
 new terms.
 
 Sent through Resend's HTTP API from Ruhu, Inc.'s verified domain (ALVARY_MAIL_FROM, by default
-"Open Alvary <no-reply@ruhu.ai>"), with RESEND_API_KEY from Secret Manager. Without a
+"OpenAlvary <no-reply@ruhu.ai>"), with RESEND_API_KEY from Secret Manager. Without a
 key, messages are only logged (local trials, tests). Mail never decides an outcome: the change is
 already committed, a failed send is logged and retried a few times, and nothing waits for it, so
 delivery timing cannot reveal whether an address has an account (ACS-02).
@@ -56,7 +56,7 @@ class Mailer:
     def from_environment(cls) -> "Mailer":
         return cls(
             os.getenv("RESEND_API_KEY") or None,
-            os.getenv("ALVARY_MAIL_FROM", "Open Alvary <no-reply@ruhu.ai>"),
+            os.getenv("ALVARY_MAIL_FROM", "OpenAlvary <no-reply@ruhu.ai>"),
             os.getenv("ALVARY_MAIL_REPLY_TO", "hello@ruhu.ai"),
         )
 
@@ -99,7 +99,7 @@ def html(text: str) -> str:
     )
 
 
-SIGN_OFF = "Open Alvary\nOperated by Ruhu, Inc. · https://open.alvary.ai"
+SIGN_OFF = "OpenAlvary\nOperated by Ruhu, Inc. · https://open.alvary.ai"
 
 
 def _name(value: str | None, otherwise: str) -> str:
@@ -116,20 +116,20 @@ def invitation(to: str, organisation: str, inviter: str, role: str, base: str) -
     organisation = _name(organisation, "an organisation")
     return Message(
         to,
-        f"You're invited to {organisation} on Open Alvary",
-        f"{_name(inviter, 'Someone')} invited you to join {organisation} on Open Alvary as {role}.\n\n"
+        f"You're invited to {organisation} on OpenAlvary",
+        f"{_name(inviter, 'Someone')} invited you to join {organisation} on OpenAlvary as {role}.\n\n"
         f"To accept, sign in at {base}/console with this email address ({to}). The invitation is on the "
         "overview page and expires in 7 days.\n\n"
-        "If you weren't expecting this, you can ignore it. Open Alvary doesn't check the names people give "
+        "If you weren't expecting this, you can ignore it. OpenAlvary doesn't check the names people give "
         "themselves or their organisations.\n\n" + SIGN_OFF,
     )
 
 
 def request_received(to: str, organisation: str, base: str, plan: str | None = None) -> Message:
-    asked = f"the {plan} plan" if plan else "more access to the Open Alvary API and MCP"
+    asked = f"the {plan} plan" if plan else "more access to the OpenAlvary API and MCP"
     return Message(
         to,
-        "We received your Open Alvary request",
+        "We received your OpenAlvary request",
         f"Thank you. We received the request for {_name(organisation, 'your organisation')} to move to "
         f"{asked}.\n\n"
         f"We'll email you when it's decided, or if we need more information. You can follow it under Plan "
@@ -145,7 +145,7 @@ def request_for_operator(
     organisation = _name(organisation, "An organisation")
     return Message(
         to,
-        f"New Open Alvary access request: {organisation}",
+        f"New OpenAlvary access request: {organisation}",
         f"{organisation} asked for {kind}. List open requests with:\n\n"
         "python -m accounts.operator --operator <you> requests\n\n" + SIGN_OFF,
     )
@@ -155,7 +155,7 @@ def registration_for_operator(to: str, kind: str, country: str | None) -> Messag
     """Its type and country only, chosen from lists: no name or address goes through the mail service."""
     return Message(
         to,
-        "New Open Alvary registration",
+        "New OpenAlvary registration",
         f"A new organisation registered.\n\nType: {kind.replace('_', ' ')}\n"
         f"Country: {country.upper() if country else 'not given'}\n\n"
         "Who it is and who owns it are on the Access page of the review workbench.\n\n" + SIGN_OFF,
@@ -167,7 +167,7 @@ def access_granted(to: str, organisation: str, until: str | None, base: str) -> 
     return Message(
         to,
         f"Access granted for {_name(organisation, 'your organisation')}",
-        f"{_name(organisation, 'Your organisation')} now has access to the Open Alvary API and MCP{period}.\n\n"
+        f"{_name(organisation, 'Your organisation')} now has access to the OpenAlvary API and MCP{period}.\n\n"
         f"Next: create an API key or connect Claude, "
         f"ChatGPT or Codex at {base}/console.\n\n" + SIGN_OFF,
     )
@@ -177,7 +177,7 @@ def access_declined(to: str, organisation: str, reason: str, renewable: str, bas
     organisation = _name(organisation, "your organisation")
     return Message(
         to,
-        f"Your Open Alvary access request for {organisation}",
+        f"Your OpenAlvary access request for {organisation}",
         f"We can't grant access for {organisation} at this time.\n\nReason: {reason}\n\n"
         f"You can ask again after {renewable}, or sooner if you have new information, at "
         f"{base}/console/access.\n\n" + SIGN_OFF,
@@ -198,7 +198,7 @@ def access_revoked(to: str, organisation: str, base: str) -> Message:
     return Message(
         to,
         f"Access ended for {_name(organisation, 'your organisation')}",
-        f"{_name(organisation, 'Your organisation')}'s access to the Open Alvary API and MCP has ended. Keys and connected apps are "
+        f"{_name(organisation, 'Your organisation')}'s access to the OpenAlvary API and MCP has ended. Keys and connected apps are "
         f"kept, and work again if access is granted later.\n\nQuestions or an appeal: reply to this email. "
         f"Details at {base}/console/access.\n\n" + SIGN_OFF,
     )
@@ -209,13 +209,13 @@ def terms_notice(to: str, version: str, effective, changes: str, base: str) -> M
     when = f"{effective.day} {effective:%B %Y}"
     return Message(
         to,
-        f"Open Alvary's terms change on {when}",
-        f"We have published version {version} of the Open Alvary terms of service, acceptable use policy "
+        f"OpenAlvary's terms change on {when}",
+        f"We have published version {version} of the OpenAlvary terms of service, acceptable use policy "
         f"and privacy notice. It takes effect on {when}.\n\nWhat changes:\n\n{changes}\n\n"
         f"Read them at {base}/terms, {base}/acceptable-use and {base}/privacy. Using your organisation's "
         f"keys or connected apps after {when} counts as accepting them, and the console asks you to accept "
         "them at your next sign-in. If you don't accept them, you can close your account in the console.\n\n"
-        "You receive this because you own an organisation on Open Alvary. Questions: reply to this email.\n\n"
+        "You receive this because you own an organisation on OpenAlvary. Questions: reply to this email.\n\n"
         + SIGN_OFF,
     )
 
@@ -226,7 +226,7 @@ def sign_in_changed(to: str, added: bool, method: str, base: str) -> Message:
     return Message(
         to,
         f"A sign-in method was {'added' if added else 'removed'}",
-        f"{what} was {change} your Open Alvary account.\n\nIf this wasn't you, sign in at {base}/console, "
+        f"{what} was {change} your OpenAlvary account.\n\nIf this wasn't you, sign in at {base}/console, "
         "review Security, sign out everywhere, and tell us by replying to this email.\n\n" + SIGN_OFF,
     )
 
@@ -243,7 +243,7 @@ def digest(
     no tracking. ``groups`` holds (watch name, events, link to stop this watch's email)."""
     count = sum(len(events) for _, events, _ in groups) + extra
     noun = "change" if count == 1 else "changes"
-    subject = f"Open Alvary: {count} {noun} for your monitors" + (" this week" if cadence == "weekly" else "")
+    subject = f"OpenAlvary: {count} {noun} for your monitors" + (" this week" if cadence == "weekly" else "")
     parts = [f"Here is what changed in the catalogue for your monitors ({cadence} digest)."]
     for name, events, stop in groups:
         lines = [name]
@@ -266,7 +266,7 @@ def digest(
         parts.append(f"And {extra} more in your inbox.")
     parts.append(
         f"See everything in your inbox: {base}/console/monitor\n"
-        "These are changes to what Open Alvary holds, not every change in a country's law."
+        "These are changes to what OpenAlvary holds, not every change in a country's law."
     )
     parts.append(f"Stop all digest emails: {stop_all}")
     return Message(
@@ -297,8 +297,8 @@ def account_deleted(to: str, organisations: list[str], base: str) -> Message:
     )
     return Message(
         to,
-        "Your Open Alvary account was deleted",
-        "Your Open Alvary account was deleted. Your keys and connected apps stopped working at once, and"
+        "Your OpenAlvary account was deleted",
+        "Your OpenAlvary account was deleted. Your keys and connected apps stopped working at once, and"
         f" your monitors and email settings were removed.{deleted}\n\n"
         "Your profile and sign-in details are removed completely within 30 days. Entries in your former"
         " organisations' audit logs stay, without your name.\n\n"
@@ -311,7 +311,7 @@ def webhook_stopped(to: str, organisation: str, url: str, state: str, why: str, 
     return Message(
         to,
         f"A webhook endpoint was {action} for {_name(organisation, 'your organisation')}",
-        f"The webhook endpoint {url} {why}, so Open Alvary {action} it. Matches are kept in the console "
+        f"The webhook endpoint {url} {why}, so OpenAlvary {action} it. Matches are kept in the console "
         f"inbox. Fix the endpoint, then verify it again under Webhooks at {base}/console/webhooks.\n\n"
         + SIGN_OFF,
     )
@@ -339,7 +339,7 @@ def billing_alert(to: str, what: str, details: dict) -> Message:
     lines = "\n".join(f"{key}: {value}" for key, value in sorted(details.items()) if value is not None)
     return Message(
         to,
-        f"Open Alvary billing needs a look: {what.replace('_', ' ')}",
+        f"OpenAlvary billing needs a look: {what.replace('_', ' ')}",
         f"Stripe billing recorded something to check.\n\n{lines}\n\n"
         "Look the subscription up in the Stripe dashboard; refunds and cancellations are made there.\n\n"
         + SIGN_OFF,

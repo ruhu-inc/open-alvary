@@ -151,7 +151,7 @@ def test_everything_made_is_marked_as_ours_and_named_on_card_statements():
     setup(stripe)[0].run()
     for things in stripe.kept.values():
         assert things and all(t["metadata"]["app"] == "open-alvary" for t in things.values())
-    assert {p["statement_descriptor"] for p in stripe.kept["products"].values()} == {"OPEN ALVARY"}
+    assert {p["statement_descriptor"] for p in stripe.kept["products"].values()} == {"OPENALVARY"}
 
 
 def test_another_products_portal_settings_are_left_alone():

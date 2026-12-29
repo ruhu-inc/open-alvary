@@ -44,7 +44,7 @@ def create_admin_app(accounts: Accounts, *, trusted_proxies: int = 0, failed_key
     async def account_error(request: Request, exc: AccountError):
         headers = {}
         if exc.status == 401:
-            headers["WWW-Authenticate"] = 'Bearer realm="Open Alvary management API"'
+            headers["WWW-Authenticate"] = 'Bearer realm="OpenAlvary management API"'
         if exc.retry_after is not None:
             headers["Retry-After"] = str(exc.retry_after)
         return error(request, exc.status, exc.code, exc.message, headers)

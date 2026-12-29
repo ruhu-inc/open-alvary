@@ -1,4 +1,4 @@
-// Public onboarding page for connecting AI tools to Open Alvary (/connect).
+// Public onboarding page for connecting AI tools to OpenAlvary (/connect).
 // Readable without signing in; host options and commands come from web/src/ai-hosts.ts.
 
 import React, { useEffect, useId, useRef, useState } from "react";
@@ -115,8 +115,8 @@ function HostPicker({ hosts }: { hosts: AiHost[] }) {
       <div className="connect-picker-head">
         <h2 id="choose-host">Choose your AI tool</h2>
         <p>
-          Pick a supported tool below to copy the Open Alvary MCP address or install command. No
-          API key is needed: the tool opens Open Alvary in your browser so you can approve access
+          Pick a supported tool below to copy the OpenAlvary MCP address or install command. No
+          API key is needed: the tool opens OpenAlvary in your browser so you can approve access
           for your organisation.
         </p>
       </div>
@@ -178,7 +178,7 @@ function HostPicker({ hosts }: { hosts: AiHost[] }) {
         {active.pluginRepoUrl ? (
           <p className="connect-plugin-link">
             <a href={active.pluginRepoUrl} target="_blank" rel="noreferrer" className="text-link">
-              View the Open Alvary plugin and agent skills on GitHub{" "}
+              View the OpenAlvary plugin and agent skills on GitHub{" "}
               <ArrowUpRight size={15} aria-hidden="true" />
             </a>
           </p>
@@ -194,10 +194,10 @@ export function ConnectPage() {
     <div className="page connect-page">
       <PageTitle
         label="AI INTEGRATIONS"
-        title="Connect Open Alvary to your AI tools."
+        title="Connect OpenAlvary to your AI tools."
       >
         Ask questions about African legislation, treaties, regulations and court judgments inside
-        your AI assistant, backed by Open Alvary's published catalogue and cleared full texts.
+        your AI assistant, backed by OpenAlvary's published catalogue and cleared full texts.
         Read-only access; no API key required for supported tools.
       </PageTitle>
 
@@ -213,7 +213,7 @@ export function ConnectPage() {
             terms accepted before connecting an AI tool.
           </li>
           <li>
-            <b>Connect your AI tool below.</b> Add Open Alvary, sign in when your browser opens,
+            <b>Connect your AI tool below.</b> Add OpenAlvary, sign in when your browser opens,
             choose your organisation, and approve the read-only connection.
           </li>
         </ol>
@@ -244,7 +244,7 @@ export function ConnectPage() {
 
       <div className="two-columns connect-boundaries">
         <section>
-          <h2>What Open Alvary can answer</h2>
+          <h2>What OpenAlvary can answer</h2>
           <ul className="connect-list">
             <li>
               Search catalogued legislation, regulations, treaties and court judgments across
@@ -274,7 +274,7 @@ export function ConnectPage() {
               links to the official source — not searchable full text.
             </li>
             <li>
-              Zero results means Open Alvary does not hold or publish the text within your
+              Zero results means OpenAlvary does not hold or publish the text within your
               plan&rsquo;s active jurisdictions, never that a law does not exist.
             </li>
             <li>
@@ -289,7 +289,7 @@ export function ConnectPage() {
               target="_blank"
               rel="noreferrer"
             >
-              Open Alvary agent skills on GitHub <ArrowUpRight size={16} aria-hidden="true" />
+              OpenAlvary agent skills on GitHub <ArrowUpRight size={16} aria-hidden="true" />
             </a>
           </p>
         </section>

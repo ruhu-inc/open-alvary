@@ -1,4 +1,4 @@
-"""The check operation (RSV-08): before an answer that cites Open Alvary leaves a client, it confirms
+"""The check operation (RSV-08): before an answer that cites OpenAlvary leaves a client, it confirms
 each cited part is still public with the same bytes, says when a newer text of the same expression
 exists (with the same locator's anchor there), and gives the part's currentness at a date; asked with a
 jurisdiction, also whether the record binds there on that date (api.applicable: bound, not_bound or

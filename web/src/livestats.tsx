@@ -161,7 +161,7 @@ export function LiveStatsBlock() {
       ? Math.floor((u.searches_answered / u.searches) * 100)
       : null;
   return (
-    <section className="live-stats" aria-label="Open Alvary in numbers">
+    <section className="live-stats" aria-label="OpenAlvary in numbers">
       <div className="live-row live-catalogue">
         <h2>In the catalogue</h2>
         <Cell label="Verified texts" value={known(c?.verified_texts)} to="/browse?access=open">

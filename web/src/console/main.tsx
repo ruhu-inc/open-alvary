@@ -81,7 +81,7 @@ function usePath() {
     return () => window.removeEventListener("popstate", update);
   }, []);
   useEffect(() => {
-    document.title = `${TITLES[at.path] ?? "Console"} · Open Alvary`;
+    document.title = `${TITLES[at.path] ?? "Console"} · OpenAlvary`;
   }, [at.path]);
   useEffect(() => {
     // Settings takes the focus itself.
@@ -266,7 +266,7 @@ function Shell({ me, path, page: shown, refresh }: { me: Me; path: string; page:
             </External>
             <External href="/" className="foot-link">
               <Globe size={17} strokeWidth={1.8} aria-hidden="true" />
-              Open Alvary website
+              OpenAlvary website
             </External>
             <AccountMenu
               me={me}
@@ -560,7 +560,7 @@ function SignIn() {
     <div className="solo">
       <main className="solo-card" id="main" tabIndex={-1}>
         <Mark size={40} />
-        <h1>{known?.email ? "Welcome back" : "Sign in to Open Alvary"}</h1>
+        <h1>{known?.email ? "Welcome back" : "Sign in to OpenAlvary"}</h1>
         <p className="fine">{returnTo === "/ask" ? "To ask questions of the published law." : "For API and MCP access."} Reading the corpus on the website needs no account.</p>
         {error ? (
           <div className="callout bad" role="alert">
@@ -653,7 +653,7 @@ function Welcome({ me, onDone }: { me: Me; onDone: () => void }) {
     <div className="solo">
       <main className="solo-card wide" id="main" tabIndex={-1}>
         <Mark size={40} />
-        <h1>{firstTime ? "Welcome to Open Alvary" : "Our terms have changed"}</h1>
+        <h1>{firstTime ? "Welcome to OpenAlvary" : "Our terms have changed"}</h1>
         <p className="fine">
           {firstTime ? "A few details before you start. You can change them later." : "Review and accept them to continue."}
         </p>

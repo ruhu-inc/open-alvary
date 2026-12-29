@@ -1,5 +1,5 @@
 {
-  "brand": "Open Alvary law check",
+  "brand": "OpenAlvary law check",
   "theme": {
     "primary": "#1a1a1a"
   },
@@ -8,7 +8,7 @@
       "name": "law_desk",
       "front_man": "law_desk",
       "hocon": "./law_desk.network.json",
-      "description": "Checks what an agent says the law says against the texts Open Alvary publishes, and returns a signed receipt.",
+      "description": "Checks what an agent says the law says against the texts OpenAlvary publishes, and returns a signed receipt.",
       "tags": [
         "agentified-website"
       ],

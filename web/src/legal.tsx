@@ -12,7 +12,7 @@ export const LEGAL_VERSION = "2026-12-29";
 // logs and the Referrer-Policy in the privacy notice; keeping copies in the acceptable use policy)
 // approved on 2026-10-21; version 2026-10-22 (serving your own users, what you send us, notice of
 // changes to the terms and to limits, the scope of a suspension; searches in the acceptable use policy)
-// approved on 2026-10-22; version 2026-10-27 (Open Alvary is not the publisher of the corpus: its copies,
+// approved on 2026-10-22; version 2026-10-27 (OpenAlvary is not the publisher of the corpus: its copies,
 // each checked against the official copy, link to it, and the official copy prevails; the owner's own
 // words) approved on 2026-10-27; version 2026-11-02 (the website's daily totals in the privacy notice and
 // the acceptable use policy) approved on 2026-11-02; version 2026-11-03 (the estimate of different visitors
@@ -67,7 +67,7 @@ export function Terms() {
       <section>
         <h2>1. Who we are</h2>
         <p>
-          Open Alvary is operated by {OPERATOR}, a Delaware company whose registered address is {ADDRESS}
+          OpenAlvary is operated by {OPERATOR}, a Delaware company whose registered address is {ADDRESS}
           ("we", "us"). These terms are an agreement between us and you,
           the person creating or using a developer account, and, where you act for an organisation, that
           organisation too.
@@ -103,7 +103,7 @@ export function Terms() {
           we must act sooner to protect the service, and then we say why.
         </p>
         <p>
-          There are no charges while Open Alvary is in its pilot. Before any paid plan applies to you, we will
+          There are no charges while OpenAlvary is in its pilot. Before any paid plan applies to you, we will
           tell you its price and ask you to agree to it.
         </p>
       </section>
@@ -133,20 +133,20 @@ export function Terms() {
           others.
         </p>
         <p>
-          Open Alvary is not the publisher of the laws, regulations and judgments in the corpus. They are
+          OpenAlvary is not the publisher of the laws, regulations and judgments in the corpus. They are
           published by the bodies that issue them, such as a country’s Official Gazette, its parliament or its
-          courts. Open Alvary makes copies of those official texts available, each checked against the
+          courts. OpenAlvary makes copies of those official texts available, each checked against the
           official copy, and every record links to the official copy at its publisher. Where a copy here
           differs from the official copy, the official copy prevails.
         </p>
         <p>
-          Open Alvary is a source of legal information, not legal advice. Coverage is incomplete, and a record
+          OpenAlvary is a source of legal information, not legal advice. Coverage is incomplete, and a record
           may not reflect the latest amendment. The official source prevails; check it before relying on any
           text.
         </p>
         <p>
-          <b>Law check receipts.</b> A Law check receipt is Open Alvary's signed record of one check: which
-          words were looked for in a named section of a text Open Alvary publishes, and what Open Alvary's
+          <b>Law check receipts.</b> A Law check receipt is OpenAlvary's signed record of one check: which
+          words were looked for in a named section of a text OpenAlvary publishes, and what OpenAlvary's
           record listed about that text on the date checked. A receipt is provided as is with no warranty, is
           not legal advice, and does not certify compliance, validity, or that a law is in force. If you keep
           or display a receipt and a later re-check finds that no published text is available for it, stop
@@ -298,7 +298,7 @@ export function AcceptableUse() {
   return (
     <div className="page legal">
       <PageTitle label="ACCEPTABLE USE" title="Acceptable use policy.">
-        What you may not do with Open Alvary's developer services. It is part of the terms of service.
+        What you may not do with OpenAlvary's developer services. It is part of the terms of service.
       </PageTitle>
       <Status />
       <section>
@@ -315,7 +315,7 @@ export function AcceptableUse() {
         <h2>Respect the corpus and the people in it</h2>
         <ul>
           <li>Follow each record's rights status and conditions, including attribution.</li>
-          <li>Don't present Open Alvary's records as official publications, or remove notices that say where a text comes from.</li>
+          <li>Don't present OpenAlvary's records as official publications, or remove notices that say where a text comes from.</li>
           <li>Don't use the services to identify, profile or target individuals named in legal texts.</li>
           <li>Don't send us confidential client or case information in access requests or support messages.</li>
         </ul>
@@ -339,9 +339,9 @@ export function AcceptableUse() {
       <section>
         <h2>Law check</h2>
         <p>
-          Law check (at open.alvary.ai/agents/ and open.alvary.ai/agents/mcp) is Open Alvary's own public
+          Law check (at open.alvary.ai/agents/ and open.alvary.ai/agents/mcp) is OpenAlvary's own public
           service. It offers read-only tools (catalogue search, citation resolution, passage retrieval,
-          section reading, and quote checking with signed receipts, for one quote or a few at once) over Open Alvary's published Law check
+          section reading, and quote checking with signed receipts, for one quote or a few at once) over OpenAlvary's published Law check
           record list without requiring a developer key, subject to per-visitor and service limits. Do not
           send developer API keys or Authorization headers to Law check's public endpoint.
         </p>
@@ -377,14 +377,14 @@ export function Privacy() {
   return (
     <div className="page legal">
       <PageTitle label="PRIVACY" title="Privacy notice.">
-        What Open Alvary collects, why, for how long, and your choices. Reading the website needs no account and
+        What OpenAlvary collects, why, for how long, and your choices. Reading the website needs no account and
         sets no tracking.
       </PageTitle>
       <Status />
       <section>
         <h2>Who is responsible</h2>
         <p>
-          {OPERATOR} operates Open Alvary and decides how personal information is used for it. Write to us
+          {OPERATOR} operates OpenAlvary and decides how personal information is used for it. Write to us
           about privacy at <Email address={PRIVACY_EMAIL} />, or by post to {OPERATOR}, {ADDRESS}.
         </p>
       </section>
@@ -403,7 +403,7 @@ export function Privacy() {
           connection information such as IP addresses to deliver pages,
           limit abuse and keep operational logs for up to 30 days. Those logs never hold what you search for:
           a request whose address carries a search, or anything else after a question mark, is left out of
-          them. Our pages also ask your browser to tell other sites at most that you came from Open Alvary,
+          them. Our pages also ask your browser to tell other sites at most that you came from OpenAlvary,
           never which page or search. Please don't put personal or confidential information in searches.
         </p>
         <p>
@@ -419,14 +419,14 @@ export function Privacy() {
         <h2>Law check</h2>
         <p>
           When you use Law check at open.alvary.ai/agents/, any AI provider key you enter stays in your
-          browser's storage and is sent only to the AI provider you choose; Open Alvary never receives it.
+          browser's storage and is sent only to the AI provider you choose; OpenAlvary never receives it.
           If you choose Gemini Nano on this computer, in Chrome on a desktop computer, the answer is written
           by a model that runs in your own browser, and your question is not sent to Google or to any AI
           provider (Chrome downloads the model from Google once, under Google's terms).
         </p>
         <p>
           On a computer that cannot run Gemini Nano, Law check's example questions can be answered by Gemini in
-          Google's cloud, through Open Alvary's free Firebase project, if you choose that for an example. Only
+          Google's cloud, through OpenAlvary's free Firebase project, if you choose that for an example. Only
           the example question and the published law it quotes are sent to Google, under the terms of Google's
           free service, which let Google use them to improve its products. Before such a request, Google's
           reCAPTCHA checks that it comes from this page; reCAPTCHA is subject to Google's Privacy Policy and Terms
@@ -435,7 +435,7 @@ export function Privacy() {
           it. Questions you type are never sent this way.
         </p>
         <p>
-          To find and check the law, Ask AI sends Open Alvary the words of your question, or search words the
+          To find and check the law, Ask AI sends OpenAlvary the words of your question, or search words the
           AI model draws from it, and each quotation in the answer with its citation. A quote check you make
           yourself sends the citation, quoted words, and any optional reading sentence. We use these solely to
           answer that search or check; we do not log or store your questions, search words, claims, quotes,
@@ -473,7 +473,7 @@ export function Privacy() {
           <li>your organisations, roles and invitations, and the access requests you make, to run access;</li>
           <li>
             what best describes you and the country you mainly work in, if you choose to say (for example legal
-            aid organisation, Nigeria), to understand who Open Alvary serves and to report it as totals, never by
+            aid organisation, Nigeria), to understand who OpenAlvary serves and to report it as totals, never by
             name;
           </li>
           <li>the versions of these documents you accepted, and when;</li>

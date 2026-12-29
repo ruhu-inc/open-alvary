@@ -572,7 +572,7 @@ def test_the_operator_hears_of_each_new_organisation_without_who_it_is(console):
     browser = client(create_console_app(accounts, app_provider(fake), mailer=mailer))
     _, headers, _ = onboard(browser, fake)
     [welcomed] = mailer.sent
-    assert welcomed.to == "hello@ruhu.ai" and welcomed.subject == "New Open Alvary registration"
+    assert welcomed.to == "hello@ruhu.ai" and welcomed.subject == "New OpenAlvary registration"
     assert "Type: individual" in welcomed.text and "Country: not given" in welcomed.text
     assert "Amina" not in welcomed.text and "amina@example.org" not in welcomed.text
     # Welcoming again makes nothing, so it tells nobody.
@@ -644,7 +644,7 @@ def test_invitations_and_access_requests_send_mail_after_the_change(console):
     )
     assert requested.status_code == 201
     received, operator = mailer.sent[1:]
-    assert received.to == "contact@example.org" and received.subject == "We received your Open Alvary request"
+    assert received.to == "contact@example.org" and received.subject == "We received your OpenAlvary request"
     assert operator.to == "hello@ruhu.ai" and "free or reduced" in operator.text
     assert accounts.notice_recipients(organisation)["to"] == [
         "amina@example.org"
@@ -1481,7 +1481,7 @@ def test_an_organisation_name_that_looks_like_a_link_stays_out_of_mail_to_others
     invitation, received, operator = mailer.sent
     for message in (invitation, received, operator):
         assert "refund-now" not in message.subject + message.text and "www.x" not in message.text
-    assert "Someone invited you to join an organisation on Open Alvary" in invitation.text
+    assert "Someone invited you to join an organisation on OpenAlvary" in invitation.text
     assert "the request for your organisation" in received.text
     assert browser.get(f"/api/v1/organisations/{organisation}").json()["name"].startswith("Claim")
 

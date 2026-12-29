@@ -199,5 +199,5 @@ def test_the_console_deletes_only_with_the_email_typed_and_sends_a_confirmation(
     me = browser.get("/api/v1/me").json()["person"]["email"]
     gone = browser.post("/api/v1/me/delete", json={"confirm": me.upper()}, headers=headers)
     assert gone.status_code == 200 and "oa_console=" in gone.headers.get("set-cookie", "")
-    assert mailer.sent[-1].subject == "Your Open Alvary account was deleted"
+    assert mailer.sent[-1].subject == "Your OpenAlvary account was deleted"
     assert browser.get("/api/v1/me").status_code == 401

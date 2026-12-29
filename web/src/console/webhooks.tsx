@@ -93,7 +93,7 @@ export function WebhooksPage({ org }: PageProps) {
     <>
       <Heading
         title="Webhooks"
-        description="Send your monitors' matches to your own HTTPS endpoint, signed so you can check each one came from Open Alvary."
+        description="Send your monitors' matches to your own HTTPS endpoint, signed so you can check each one came from OpenAlvary."
         action={
           <button className="btn" type="button" disabled={used >= limit} onClick={() => setAdding(true)}>
             <Plus size={16} aria-hidden="true" /> Add endpoint

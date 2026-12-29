@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://open.alvary.ai/schemas/oa-receipt-1.schema.json",
-  "title": "Open Alvary Law check receipt envelope (oa-receipt-1)",
-  "description": "Schema for an Open Alvary Law check signed receipt and its accompanying claim envelope.",
+  "title": "OpenAlvary Law check receipt envelope (oa-receipt-1)",
+  "description": "Schema for an OpenAlvary Law check signed receipt and its accompanying claim envelope.",
   "type": "object",
   "additionalProperties": false,
   "required": ["receipt", "claim"],

@@ -1,5 +1,5 @@
 /**
- * Open Alvary Law check receipt verifier (oa-receipt-1 and oa-receipt-2).
+ * OpenAlvary Law check receipt verifier (oa-receipt-1 and oa-receipt-2).
  *
  * Zero-dependency ES module for browsers and Node 20+ (Web Crypto).
  * License: MIT — Copyright (c) 2026 Ruhu, Inc.
@@ -38,7 +38,7 @@ const STATUS_SUMMARIES = Object.freeze({
   does_not_bind:
     "Recorded as not binding in the requested jurisdiction.",
   not_in_catalogue:
-    "Law is not in Open Alvary's catalogue.",
+    "Law is not in OpenAlvary's catalogue.",
   no_part_named:
     "No specific section was named.",
   text_not_available:
@@ -154,7 +154,7 @@ export async function claimDigest(claim) {
 }
 
 /**
- * Fetch the Open Alvary receipt JWKS document.
+ * Fetch the OpenAlvary receipt JWKS document.
  *
  * @param {string} [url]
  * @param {typeof fetch} [fetchImpl]
@@ -186,7 +186,7 @@ function fail(reason, summary, status = null, ageDays = null) {
 }
 
 /**
- * Verify an Open Alvary receipt against a JWKS key set and optional claim object.
+ * Verify an OpenAlvary receipt against a JWKS key set and optional claim object.
  * Always returns a structured result object `{ ok, status, reason, ageDays, summary }`,
  * never a bare boolean.
  *
@@ -251,7 +251,7 @@ export async function verifyReceipt(receipt, jwks, options = {}) {
 
   const jwk = jwks.keys.find((k) => k && k.kid === keyInfo.kid);
   if (!jwk) {
-    return fail("unknown_key", `Signing key ${keyInfo.kid} is not in Open Alvary's key list.`, null, ageDays);
+    return fail("unknown_key", `Signing key ${keyInfo.kid} is not in OpenAlvary's key list.`, null, ageDays);
   }
 
   // Any value but null (or no entry) means the key was withdrawn, an empty string included: the

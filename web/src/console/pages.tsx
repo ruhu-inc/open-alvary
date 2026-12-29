@@ -444,7 +444,7 @@ export function AccessPage({ me, org, refresh, projects }: PageProps) {
       if (data.source === "manual" || data.source === "waiver") {
         return (
           <span className="fine">
-            Your current plan was arranged with Open Alvary. To pay for {plan.name} instead, first go back to Starter, or
+            Your current plan was arranged with OpenAlvary. To pay for {plan.name} instead, first go back to Starter, or
             write to hello@ruhu.ai.
           </span>
         );
@@ -2273,7 +2273,7 @@ export function Connect({ org }: PageProps) {
       <Heading
         title="Connect an app"
         org={org}
-        description="Apps sign in with your Open Alvary account and act for one organisation. You approve each one, and can disconnect it any time."
+        description="Apps sign in with your OpenAlvary account and act for one organisation. You approve each one, and can disconnect it any time."
       />
       {org.access.state !== "active" ? <NeedsAccess what="Connected apps" org={org} /> : null}
       <CountryNotice org={org} />
@@ -2333,7 +2333,7 @@ export function Connect({ org }: PageProps) {
               <p className="fine">{current.consentNote}</p>
               {current.pluginRepoUrl ? (
                 <p className="fine">
-                  <External href={current.pluginRepoUrl}>Open Alvary plugin and agent skills on GitHub</External>
+                  <External href={current.pluginRepoUrl}>OpenAlvary plugin and agent skills on GitHub</External>
                 </p>
               ) : null}
             </>
@@ -3422,7 +3422,7 @@ export function Profile({ me, refresh }: { me: Me; refresh: () => void }) {
   const [saved, setSaved] = useState(false);
   return (
     <>
-      <Heading title="Profile" description="Your name, and what you use Open Alvary for." />
+      <Heading title="Profile" description="Your name, and what you use OpenAlvary for." />
       <Problem error={error} onDismiss={() => setError(null)} />
       <form
         className="card form"

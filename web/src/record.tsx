@@ -255,8 +255,8 @@ export function TextStatus({ source: s }: { source: Source }) {
         </h2>
         <p>
           {linkOnly
-            ? "Its rights allow Open Alvary to link to it, not to republish it. Read it at the official source."
-            : "Being published by the government does not, by itself, give permission to republish a text. Open Alvary adds a text only after its rights and its content have been reviewed. This record is part-way there:"}
+            ? "Its rights allow OpenAlvary to link to it, not to republish it. Read it at the official source."
+            : "Being published by the government does not, by itself, give permission to republish a text. OpenAlvary adds a text only after its rights and its content have been reviewed. This record is part-way there:"}
         </p>
         {linkOnly ? null : (
           <ol className="text-steps">

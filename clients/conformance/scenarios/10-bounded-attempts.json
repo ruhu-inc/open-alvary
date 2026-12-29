@@ -1,7 +1,7 @@
 {
   "name": "never more than three attempts",
   "covers": [
-    "A request is sent at most three times, whatever Open Alvary answers, and never in a loop.",
+    "A request is sent at most three times, whatever OpenAlvary answers, and never in a loop.",
     "Three 503s mean out of reach; three 429s are a refusal (rate_limited), not an outage."
   ],
   "start": "2026-10-19T09:00:00+00:00",

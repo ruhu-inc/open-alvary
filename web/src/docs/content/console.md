@@ -104,7 +104,7 @@ The list shows each key's visible part, its type, who made it, when it was made,
 
 ## Connect an AI tool {#apps}
 
-AI tools that speak MCP sign in with your Open Alvary account and read the corpus for one organisation. You approve each one, and can disconnect it any time. Open **Connected apps** and choose **Connect an app**.
+AI tools that speak MCP sign in with your OpenAlvary account and read the corpus for one organisation. You approve each one, and can disconnect it any time. Open **Connected apps** and choose **Connect an app**.
 
 ![The Connected apps page with no apps yet and the Connect an app button](/guide/apps.webp)
 
@@ -113,7 +113,7 @@ AI tools that speak MCP sign in with your Open Alvary account and read the corpu
 - {1} Choose the tab for your tool.
 - {2} Copy the address, `https://api.open.alvary.ai/mcp`.
 
-In Claude, open **Settings → Plugins → Browse plugins** (or **Customize → Connectors**), choose **Add custom connector**, paste the address and add it. Then choose **Connect**: Claude sends you to Open Alvary to sign in and approve.
+In Claude, open **Settings → Plugins → Browse plugins** (or **Customize → Connectors**), choose **Add custom connector**, paste the address and add it. Then choose **Connect**: Claude sends you to OpenAlvary to sign in and approve.
 
 ![Connect an app, Claude tab: the steps and the MCP address with a Copy button](/guide/connect-claude.webp)
 
@@ -196,7 +196,7 @@ Every digest email has a link to stop it, without signing in.
 
 ## Webhooks {#webhooks}
 
-On every plan except Starter, webhooks send your monitors' matches to your own HTTPS endpoint as they happen, signed so you can check each one came from Open Alvary. Create a monitor first, then open **Webhooks** and choose **Add endpoint**. The [webhooks guide](/docs/webhooks) has the code to receive them.
+On every plan except Starter, webhooks send your monitors' matches to your own HTTPS endpoint as they happen, signed so you can check each one came from OpenAlvary. Create a monitor first, then open **Webhooks** and choose **Add endpoint**. The [webhooks guide](/docs/webhooks) has the code to receive them.
 
 ![The Webhooks page with no endpoints and Add endpoint](/guide/webhooks-empty.webp)
 
@@ -245,7 +245,7 @@ Below that you can add a sign-in method (Google or an email code), and see and e
 
 Under **Your data**:
 
-- {1} **Download my data**: everything Open Alvary holds about you.
+- {1} **Download my data**: everything OpenAlvary holds about you.
 - {2} **Delete my account**. The console first tells you what follows: your keys and connected apps stop, and an organisation where you are the only member is deleted with it.
 
 ![Your data in Settings: Download my data and Delete my account](/guide/your-data.webp)

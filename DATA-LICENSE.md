@@ -2,11 +2,11 @@
 
 Status: approved
 
-The original catalogue metadata authored by Open Alvary contributors is licensed
+The original catalogue metadata authored by OpenAlvary contributors is licensed
 under Creative Commons Attribution 4.0 International (CC BY 4.0):
 https://creativecommons.org/licenses/by/4.0/
 
-Attribute Open Alvary contributors, link to the licence, and indicate changes.
+Attribute OpenAlvary contributors, link to the licence, and indicate changes.
 The scope covers original catalogue notes and project-authored bibliographic,
 coverage and release descriptions to the extent they are protected by applicable rights.
 

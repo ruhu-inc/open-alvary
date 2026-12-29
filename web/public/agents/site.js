@@ -395,7 +395,7 @@ function verificationErrorMessage(reason) {
     case "issued_in_future":
       return "This receipt is dated later than this device's clock. Check the clock, then try again.";
     case "unknown_key":
-      return "This receipt was signed with a key Open Alvary does not list. Do not rely on it.";
+      return "This receipt was signed with a key OpenAlvary does not list. Do not rely on it.";
     case "key_not_yet_valid":
     case "key_expired":
       return "This receipt is dated outside the time its signing key was in use. Do not rely on it.";
@@ -533,8 +533,8 @@ export function statusLineForEvent(event) {
       return "Working on your question…";
     case "tool.started":
     case "tool.progress":
-      // A wait for Open Alvary's limit (runtime/device-pipeline.js), in the runtime's own words.
-      if (event.type === "tool.progress" && /^Waiting \d+ seconds? for Open Alvary/.test(String(event.message || ""))) {
+      // A wait for OpenAlvary's limit (runtime/device-pipeline.js), in the runtime's own words.
+      if (event.type === "tool.progress" && /^Waiting \d+ seconds? for OpenAlvary/.test(String(event.message || ""))) {
         return String(event.message);
       }
       if (name.includes("check_claim")) return "Checking a quote against the published text…";
@@ -559,7 +559,7 @@ export function statusLineForEvent(event) {
   }
 }
 
-// The agents and tools of Open Alvary's own two networks, with the words the page uses for
+// The agents and tools of OpenAlvary's own two networks, with the words the page uses for
 // them. Only these names are ever shown: any other name comes from outside and is not.
 const KNOWN_AGENTS = {
   law_desk: "Law desk",
@@ -573,7 +573,7 @@ const KNOWN_TOOLS = {
   resolve_citation: "looked up the section cited (resolve_citation)",
   get_anchor: "read the section's exact words (get_anchor)",
   retrieve_evidence: "found matching passages (retrieve_evidence)",
-  check_claim: "sent a quote to Open Alvary's check, where code compares the words and signs a receipt (check_claim)",
+  check_claim: "sent a quote to OpenAlvary's check, where code compares the words and signs a receipt (check_claim)",
   website_open_section: "added a link to the section on this page",
   website_show_receipt: "pointed to a result card on this page",
 };
@@ -588,7 +588,7 @@ function knownTool(name) {
 
 /**
  * One line for the list of steps under an AI answer, or "" for an event that is not a step.
- * Names come only from Open Alvary's own networks (KNOWN_AGENTS, KNOWN_TOOLS); anything else
+ * Names come only from OpenAlvary's own networks (KNOWN_AGENTS, KNOWN_TOOLS); anything else
  * is described without its name, so no model or peer text reaches the page.
  */
 export function stepLineForEvent(event) {
@@ -643,9 +643,9 @@ function quotedPassages(block) {
 }
 
 const QUOTE_MARKS = {
-  found: "Open Alvary found these words in the published text",
-  missing: "Open Alvary did not find these words in the published text",
-  unchecked: "Open Alvary did not check these words",
+  found: "OpenAlvary found these words in the published text",
+  missing: "OpenAlvary did not find these words in the published text",
+  unchecked: "OpenAlvary did not check these words",
 };
 
 /**
@@ -924,7 +924,7 @@ class LawCheckController {
       note.textContent = quote
         ? "No AI is used for this check."
         : this.hasProviderKey
-          ? `Answers come from ${this.providerName || "your AI provider"}. Open Alvary checks each quote.`
+          ? `Answers come from ${this.providerName || "your AI provider"}. OpenAlvary checks each quote.`
           : this.deviceOffered
             ? "Asking a question needs your own AI key, or Gemini Nano on this computer: open AI key settings."
             : "Asking a question needs your own AI key.";
@@ -1048,7 +1048,7 @@ class LawCheckController {
   }
 
   async _countPublished() {
-    // Law check covers every text Open Alvary publishes (owner, 2026-11-27); the line says how many,
+    // Law check covers every text OpenAlvary publishes (owner, 2026-11-27); the line says how many,
     // from the site's own live count, and names no number when that count cannot be read.
     const summary = document.getElementById("coverage-summary");
     if (!summary) return;
@@ -1179,7 +1179,7 @@ class LawCheckController {
           const seen = new Set([...datalist.options].map((o) => o.value.split(",")[0].trim().toLowerCase()));
           for (const item of items) {
             const title = typeof item?.title === "string" ? item.title.trim() : "";
-            // Only a text Open Alvary publishes can be checked, so a record without one is not suggested.
+            // Only a text OpenAlvary publishes can be checked, so a record without one is not suggested.
             if (!title || item?.has_full_text !== true) continue;
             if (!this.lawInfo.has(title.toLowerCase())) {
               this.lawInfo.set(title.toLowerCase(), { jurisdiction: item.jurisdiction_id });
@@ -1779,7 +1779,7 @@ class LawCheckController {
       try {
         if (info.connect === "openrouter") {
           const { OpenRouterConnect } = await import("./runtime/openrouter-connect.js");
-          await OpenRouterConnect.connect(OpenRouterConnect.keyLabel("Open Alvary Law check"), report);
+          await OpenRouterConnect.connect(OpenRouterConnect.keyLabel("OpenAlvary Law check"), report);
         } else if (info.connect === "otari") {
           const { OtariConnect } = await import("./runtime/otari-connect.js");
           await OtariConnect.connect(report);
@@ -1911,7 +1911,7 @@ class LawCheckController {
       onDeviceBox.hidden = false;
       const hasKey = Boolean(profile?.key && profile?.router);
       if (this.usingDevice) {
-        onDeviceText.textContent = "Ask AI answers with Gemini Nano on this computer: free, no key, and your question stays here. Only searches and quotations go to Open Alvary.";
+        onDeviceText.textContent = "Ask AI answers with Gemini Nano on this computer: free, no key, and your question stays here. Only searches and quotations go to OpenAlvary.";
         onDeviceBtn.hidden = !hasKey;
         onDeviceBtn.textContent = "Use my saved key instead";
         if (!hasKey) onDeviceHint.textContent = "To use a provider instead, choose one below and save its key.";
@@ -2342,12 +2342,12 @@ class LawCheckController {
     caption.className = "lc-msg-caption";
     caption.textContent =
       entry.source === "agent"
-        ? "Checked by Open Alvary, on a section the AI named"
+        ? "Checked by OpenAlvary, on a section the AI named"
         : entry.source === "yours"
-          ? "Your quote, checked by Open Alvary on the section the AI found"
+          ? "Your quote, checked by OpenAlvary on the section the AI found"
           : entry.source === "recheck"
-          ? "Saved proof, checked by Open Alvary"
-          : "Checked by Open Alvary. No AI was used.";
+          ? "Saved proof, checked by OpenAlvary"
+          : "Checked by OpenAlvary. No AI was used.";
     const card = document.createElement("oa-receipt");
     if (this.panelWide?.matches) card.setAttribute("panel", "");
     card.setData({
@@ -2561,7 +2561,7 @@ class LawCheckController {
 
     const jwks = await this._ensureJwks();
     if (!jwks) {
-      this._appendNotice("Could not load Open Alvary's key list to check the signature. Try again.", "amber", {
+      this._appendNotice("Could not load OpenAlvary's key list to check the signature. Try again.", "amber", {
         retryFn: () => this._verifyProofText(raw, label),
       });
       return;
@@ -2708,7 +2708,7 @@ class LawCheckController {
       const jwks = await this._ensureJwks();
       if (!jwks) {
         status.remove();
-        this._appendNotice("Could not load Open Alvary's key list to check the signature. Try again.", "amber", retry);
+        this._appendNotice("Could not load OpenAlvary's key list to check the signature. Try again.", "amber", retry);
         return null;
       }
 
@@ -2807,9 +2807,9 @@ class LawCheckController {
   }
 
   _appendUnavailableNotice() {
-    // Law check covers every published text, so this means Open Alvary has no published text of it.
+    // Law check covers every published text, so this means OpenAlvary has no published text of it.
     this._appendNotice(
-      "Open Alvary does not publish this text, or this part of it. Check the law's name and the section, or look the law up among the published texts.",
+      "OpenAlvary does not publish this text, or this part of it. Check the law's name and the section, or look the law up among the published texts.",
       "grey",
       { actions: [{ label: "Browse published texts", onClick: () => window.open("/browse", "_blank", "noopener") }] },
     );
@@ -3081,7 +3081,7 @@ class LawCheckController {
   async _handleInterceptedAgentReceipt(envelope, args) {
     const jwks = await this._ensureJwks();
     if (!jwks) {
-      this._appendNotice("Could not load Open Alvary's key list to check the signature. Try again.", "amber");
+      this._appendNotice("Could not load OpenAlvary's key list to check the signature. Try again.", "amber");
       if (this.activeAgentTurn) this.activeAgentTurn.failed += 1;
       return;
     }

@@ -494,7 +494,7 @@ def test_no_answer_lets_a_page_address_such_as_a_search_reach_another_site(catal
     address holds its ?q=), refusals and failures included (owner, 2026-10-21)."""
     store.save(catalogue)
     (tmp_path / "web").mkdir()
-    (tmp_path / "web" / "index.html").write_text("<h1>Open Alvary</h1>")
+    (tmp_path / "web" / "index.html").write_text("<h1>OpenAlvary</h1>")
     app = create_service(store, tmp_path, frontend=tmp_path / "web")
 
     @app.get("/failing")
@@ -529,7 +529,7 @@ def test_an_address_that_is_no_page_is_not_found_and_the_api_host_sends_pages_to
     API's host too, and the sitemap left out the terms pages."""
     store.save(catalogue)
     (tmp_path / "web").mkdir()
-    (tmp_path / "web" / "index.html").write_text("<h1>Open Alvary</h1>")
+    (tmp_path / "web" / "index.html").write_text("<h1>OpenAlvary</h1>")
     monkeypatch.setenv("PUBLIC_DOMAIN", "open.example.org")
     monkeypatch.setenv("ALVARY_API_ORIGIN", "https://api.example.org")
     client = TestClient(create_service(store, tmp_path, frontend=tmp_path / "web"))
@@ -538,7 +538,7 @@ def test_an_address_that_is_no_page_is_not_found_and_the_api_host_sends_pages_to
         assert client.get(path).status_code == 200, path
     for path in ["/no-such-page", "/search", f"/sources/{SOURCE}/more", "/browse/x", "/.git/config"]:
         missing = client.get(path)
-        assert missing.status_code == 404 and missing.text == "<h1>Open Alvary</h1>", path  # it says so
+        assert missing.status_code == 404 and missing.text == "<h1>OpenAlvary</h1>", path  # it says so
     moved = client.get("/browse?q=land", headers={"host": "api.example.org"}, follow_redirects=False)
     assert moved.status_code == 308 and moved.headers["location"] == "https://open.example.org/browse?q=land"
     assert (
@@ -557,9 +557,9 @@ def test_an_address_that_is_no_page_is_not_found_and_the_api_host_sends_pages_to
 def test_the_built_website_is_served_beside_the_data(catalogue, store, tmp_path):
     store.save(catalogue)
     (tmp_path / "web").mkdir()
-    (tmp_path / "web" / "index.html").write_text("<h1>Open Alvary</h1>")
+    (tmp_path / "web" / "index.html").write_text("<h1>OpenAlvary</h1>")
     client = TestClient(create_service(store, tmp_path, frontend=tmp_path / "web"))
-    assert client.get("/").text == "<h1>Open Alvary</h1>"
+    assert client.get("/").text == "<h1>OpenAlvary</h1>"
     assert client.get("/site/v1/sources").status_code == 200
 
 
@@ -821,12 +821,12 @@ def test_connect_page_serves_200_and_docs_mcp_redirects_308_to_ai_tools(
 ):
     store.save(catalogue)
     (tmp_path / "web").mkdir()
-    (tmp_path / "web" / "index.html").write_text("<h1>Open Alvary</h1>")
+    (tmp_path / "web" / "index.html").write_text("<h1>OpenAlvary</h1>")
     monkeypatch.delenv("PUBLIC_DOMAIN", raising=False)
     monkeypatch.delenv("ALVARY_SITE_ORIGIN", raising=False)
     client = TestClient(create_service(store, tmp_path, frontend=tmp_path / "web"))
     connect = client.get("/connect")
-    assert connect.status_code == 200 and connect.text == "<h1>Open Alvary</h1>"
+    assert connect.status_code == 200 and connect.text == "<h1>OpenAlvary</h1>"
     assert "/connect</loc>" in client.get("/sitemap.xml").text
     for path in ("/docs/mcp", "/docs/mcp/"):
         moved = client.get(path, follow_redirects=False)

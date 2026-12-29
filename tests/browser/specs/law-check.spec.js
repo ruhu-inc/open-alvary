@@ -70,7 +70,7 @@ test.describe("checking a quote, with no AI and no key", () => {
 
     await expect(bands(page).first()).toContainText("Quoted words found · status not confirmed");
     await expect(page.locator("oa-receipt .band").first()).toHaveAttribute("data-look", "amber");
-    await expect(page.locator(".lc-msg-caption").first()).toHaveText("Checked by Open Alvary. No AI was used.");
+    await expect(page.locator(".lc-msg-caption").first()).toHaveText("Checked by OpenAlvary. No AI was used.");
     await expect(page.locator("oa-receipt .published-block mark").first()).toContainText("the right of any person");
     await expect(page.locator("#welcome")).toBeHidden();
 
@@ -100,7 +100,7 @@ test.describe("checking a quote, with no AI and no key", () => {
     await page.goto("/agents/#ask");
     await ask(page, `${CITATION}: "${TRUE_QUOTE}"`);
     await expect(bands(page).first()).toContainText("Quoted words found");
-    await expect(page.locator(".lc-msg-caption").first()).toHaveText("Checked by Open Alvary. No AI was used.");
+    await expect(page.locator(".lc-msg-caption").first()).toHaveText("Checked by OpenAlvary. No AI was used.");
   });
 
   test("a law that is not covered gets a grey card, never a guess", async ({ page }) => {
@@ -362,7 +362,7 @@ test.describe("saved proofs", () => {
     expect(proof.receipt.schema_version).toBe("oa-receipt-1");
 
     await page.locator("#proof-file").setInputFiles(saved);
-    await expect(page.locator(".lc-msg-caption").last()).toHaveText("Saved proof, checked by Open Alvary");
+    await expect(page.locator(".lc-msg-caption").last()).toHaveText("Saved proof, checked by OpenAlvary");
     await expect(page.locator(".lc-msg-note").last()).toContainText("The saved proof is genuine");
     await expect(page.locator(".lc-msg-note").last()).toContainText("Same words, same record");
     await expect(bands(page)).toHaveCount(2);
@@ -522,7 +522,7 @@ test.describe("asking the AI, on the challenge runtime with a scripted model", (
     await expect(answer).toHaveCount(1);
     await expect(bands(page)).toHaveCount(1);
     await expect(bands(page).first()).toContainText("Quoted words found");
-    await expect(page.locator(".lc-msg-caption").first()).toHaveText("Checked by Open Alvary, on a section the AI named");
+    await expect(page.locator(".lc-msg-caption").first()).toHaveText("Checked by OpenAlvary, on a section the AI named");
     await expect(page.locator("oa-receipt .ai-suggested").first()).toBeVisible();
     await expect(page.locator("oa-receipt [data-ref='quote-label']").first()).toHaveText("Quote sent (the AI's)");
 
@@ -544,7 +544,7 @@ test.describe("asking the AI, on the challenge runtime with a scripted model", (
       "This answer: 1 quote checked, 1 found, 0 not found. Sentences without a result card were not checked.",
     );
     await expect(page.locator("#agents-disclosure")).toBeVisible();
-    // Under the answer, the agents' steps in order, named from Open Alvary's own network file.
+    // Under the answer, the agents' steps in order, named from OpenAlvary's own network file.
     const steps = answer.locator(".lc-steps");
     await expect(steps.locator("summary")).toContainText(/How the agents worked: \d+ steps?/);
     await steps.locator("summary").click();
@@ -749,11 +749,11 @@ test.describe("what a person testing the page found (2026-11-28)", () => {
     await expect(page.locator(".lc-msg-note").last()).toHaveText(/This file is not a Law check proof/);
   });
 
-  test("each quoted passage of an answer says whether Open Alvary found it", async ({ page }) => {
+  test("each quoted passage of an answer says whether OpenAlvary found it", async ({ page }) => {
     await useScriptedProvider(page);
     await ask(page, "What does section 1(1) of the Freedom of Information Act 2011 say?");
     await expect(page.locator(".lc-msg-ai")).toHaveCount(1);
-    await expect(page.locator(".lc-msg-ai .lc-quote-found")).toContainText("Open Alvary found these words");
+    await expect(page.locator(".lc-msg-ai .lc-quote-found")).toContainText("OpenAlvary found these words");
 
     await ask(page, "What does section 1(1) say? [altered]");
     await expect(page.locator(".lc-msg-ai")).toHaveCount(2);
@@ -826,7 +826,7 @@ test.describe("when the AI provider has a bad moment (2026-11-28)", () => {
     await ask(page, `Is this what section 1(1) says? "${ALTERED_QUOTE}"`);
     await expect(page.locator(".lc-msg-ai")).toHaveCount(1);
     await expect(bands(page)).toHaveCount(2);
-    await expect(page.locator(".lc-msg-caption").nth(1)).toHaveText("Your quote, checked by Open Alvary on the section the AI found");
+    await expect(page.locator(".lc-msg-caption").nth(1)).toHaveText("Your quote, checked by OpenAlvary on the section the AI found");
     await expect(bands(page).nth(1)).toContainText("Quoted words not found");
     await expect(page.locator("oa-receipt [data-ref='quote-label']").nth(1)).toHaveText("Quote sent (yours)");
     // The AI's own count stays about the AI's quotes.

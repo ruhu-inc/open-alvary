@@ -542,7 +542,7 @@ function ChangedBy({
         type="search"
         value={q}
         onChange={(event) => setQ(event.target.value)}
-        placeholder="Search Open Alvary"
+        placeholder="Search OpenAlvary"
         autoComplete="off"
       />
       {found.length ? (
@@ -567,7 +567,7 @@ function ChangedBy({
         </ul>
       ) : null}
       <p className="report-note">
-        If it isn't on Open Alvary, just send. Only the chosen record goes with
+        If it isn't on OpenAlvary, just send. Only the chosen record goes with
         the report, never what you typed.
       </p>
     </div>

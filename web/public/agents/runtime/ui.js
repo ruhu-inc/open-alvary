@@ -1154,7 +1154,7 @@ export function mountApp(root, { engine, trace, manifest, connect = null }) {
     deviceModelStatus().then((status) => {
       if (engine.onDeviceLLM) {
         onDeviceEl.hidden = false;
-        textEl.textContent = "This chat answers with Gemini Nano on this computer: free, no key, and your question stays here. Only searches and quotations go to Open Alvary.";
+        textEl.textContent = "This chat answers with Gemini Nano on this computer: free, no key, and your question stays here. Only searches and quotations go to OpenAlvary.";
         useBtn.textContent = "Use my own key instead";
         useBtn.addEventListener("click", () => {
           saveTabByokSetup(null);

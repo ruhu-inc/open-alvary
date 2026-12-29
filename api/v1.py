@@ -113,10 +113,10 @@ def create_v1_app(
     """``credentials`` describes the credential the gate checked (accounts.store.Accounts.credential),
     for GET /key."""
     app = FastAPI(
-        title="Open Alvary API",
+        title="OpenAlvary API",
         version="1.0.0",
         description=(
-            "Read-only access to the published Open Alvary corpus for organisations with access. "
+            "Read-only access to the published OpenAlvary corpus for organisations with access. "
             "Send an API key or access token as `Authorization: Bearer <credential>`."
         ),
         docs_url=None,

@@ -118,7 +118,7 @@ export function ChangesPage({ route }: { route: string }) {
     <div className="page">
       <PageTitle label="CHANGES" title="What changed in the catalogue.">
         Records added, corrected or withdrawn, and texts published, newest first. These are changes to
-        what Open Alvary holds, not every change in a country's law.
+        what OpenAlvary holds, not every change in a country's law.
       </PageTitle>
       <div className="change-coverage info-panel">
         <History size={18} aria-hidden="true" />

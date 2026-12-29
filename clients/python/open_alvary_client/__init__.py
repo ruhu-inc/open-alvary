@@ -1,6 +1,6 @@
-"""Reference Python client for Open Alvary's retrieval service, implementing the client contract
+"""Reference Python client for OpenAlvary's retrieval service, implementing the client contract
 RSV-09: evidence and packs cached for the client's own users, kept honest by the change feed, the
-check operation before reuse, labelled answers from the cache when Open Alvary cannot be reached, and
+check operation before reuse, labelled answers from the cache when OpenAlvary cannot be reached, and
 bounded retries. Reference code, not an official SDK."""
 
 from .cache import Cache, MemoryCache, SQLiteCache

@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>Law check · Open Alvary</title>
-  <meta name="description" content="Checks quoted words against the legal texts Open Alvary publishes and returns a signed receipt." />
+  <title>Law check · OpenAlvary</title>
+  <meta name="description" content="Checks quoted words against the legal texts OpenAlvary publishes and returns a signed receipt." />
   <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
   <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png" />
   <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
@@ -64,7 +64,7 @@
         <div class="lc-chat-title">
           <h1>Law check</h1>
           <p class="lc-lead">
-            Checks quoted words against the legal texts Open Alvary publishes.
+            Checks quoted words against the legal texts OpenAlvary publishes.
             <span id="coverage-summary">Laws and judgments from every country it covers.</span>
             Information, not legal advice.
           </p>
@@ -82,7 +82,7 @@
         <summary>What is checked?</summary>
         <div class="lc-what-checked">
           <p>
-            A receipt is Open Alvary's signed record of one check: which words were looked for,
+            A receipt is OpenAlvary's signed record of one check: which words were looked for,
             in which section, and what was found.
           </p>
           <div class="lc-checked-table-wrap">
@@ -95,11 +95,11 @@
               </thead>
               <tbody>
                 <tr>
-                  <td>The quoted words are in the named section of the text Open Alvary publishes, with the words around them</td>
+                  <td>The quoted words are in the named section of the text OpenAlvary publishes, with the words around them</td>
                   <td>That the AI's sentence means what the section means</td>
                 </tr>
                 <tr>
-                  <td>What Open Alvary's record lists about status on a date, and what that rests on</td>
+                  <td>What OpenAlvary's record lists about status on a date, and what that rests on</td>
                   <td>That the section is in fact in force, where the record is silent or wrong</td>
                 </tr>
                 <tr>
@@ -107,7 +107,7 @@
                   <td>That the law applies to a person's situation</td>
                 </tr>
                 <tr>
-                  <td>That the receipt came from Open Alvary and was not altered</td>
+                  <td>That the receipt came from OpenAlvary and was not altered</td>
                   <td>Anything about compliance, validity or rights</td>
                 </tr>
               </tbody>
@@ -130,7 +130,7 @@
         <h2 id="thread-heading" class="sr-only">Conversation</h2>
 
         <div class="lc-welcome" id="welcome">
-          <p class="lc-welcome-title">Check a legal quote against Open Alvary's published text</p>
+          <p class="lc-welcome-title">Check a legal quote against OpenAlvary's published text</p>
           <p class="lc-welcome-sub">
             Name a law and its section, paste the exact words, and get a signed check that this browser
             verifies. No AI or key is needed. You can also ask questions, with your own AI key or, in Chrome
@@ -154,11 +154,11 @@
             <p>Ask AI is three agents that run in your browser, on the AI provider and key you choose:</p>
             <ol class="lc-agents-roles">
               <li><strong>Law desk</strong> talks with you and writes the answer.</li>
-              <li><strong>Finder</strong> searches the published laws and copies the exact words, using Open Alvary's tools.</li>
-              <li><strong>Verifier</strong> sends each quote to Open Alvary's check. Code on Open Alvary's server, not an AI, compares the words and signs a receipt.</li>
+              <li><strong>Finder</strong> searches the published laws and copies the exact words, using OpenAlvary's tools.</li>
+              <li><strong>Verifier</strong> sends each quote to OpenAlvary's check. Code on OpenAlvary's server, not an AI, compares the words and signs a receipt.</li>
             </ol>
             <p>Each answer lists the steps the agents took. Their instructions are public, like a page's source:
-              <a href="./law_desk.network.json">law_desk</a>. Other agent sites can call Open Alvary's
+              <a href="./law_desk.network.json">law_desk</a>. Other agent sites can call OpenAlvary's
               <a href="./check/law_check.network.json">law_check</a> network by its address,
               <code>https://open.alvary.ai/agents/check/law_check</code>, and it runs on their visitor's own key.</p>
             <p>Ask AI works best with a model that calls tools well. Qwen3.8 Flash on Otari is suggested. Checking a quote needs no AI at all.</p>
@@ -265,7 +265,7 @@
         <button type="button" class="lc-dialog-close" id="provider-dialog-close" aria-label="Close">×</button>
       </div>
       <p class="lc-dialog-sub">
-        Your API key is stored only in this browser and sent directly to your chosen provider. Open Alvary never receives it.
+        Your API key is stored only in this browser and sent directly to your chosen provider. OpenAlvary never receives it.
       </p>
 
       <div class="lc-connect lc-on-device" id="on-device" hidden>

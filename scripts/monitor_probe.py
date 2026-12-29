@@ -16,7 +16,7 @@ def probe(base_url: str, timeout: float, transport=None) -> tuple[bool, str]:
             base_url=base_url.rstrip("/"), timeout=timeout, follow_redirects=True, transport=transport
         ) as client:
             home = client.get("/")
-            if home.status_code != 200 or "Open Alvary" not in home.text:
+            if home.status_code != 200 or "Alvary" not in home.text:
                 return False, f"homepage status {home.status_code}"
             ready = client.get("/healthz")
             if ready.status_code != 200 or ready.json() != {"status": "ok"}:
