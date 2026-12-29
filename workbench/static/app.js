@@ -1215,7 +1215,7 @@ async function actView(actId) {
     detailsSummary(actId, ready, act),
     editorialSummary(actId),
     act.type === "judgment" || act.type === "ruling" ? citationsSummary(actId) : null,
-    textCheckCard(actId, data.text_check),
+    textCheckCard(actId, data.text_check, data.approved),
     act.text_held ? null : sourceCard(actId),
     // From structure.js. The document still opens if that script did not load.
     act.text_held || typeof boundaryCard !== "function" ? null : boundaryCard(actId, data),
@@ -1389,7 +1389,8 @@ function approvalChecklist(actId, data, current, head) {
       !text.rules ? "No structure rules for this kind of document: it cannot be approved until they are written"
         : text.errors.length ? `${text.errors.length} problem${text.errors.length === 1 ? "" : "s"} in the text's structure to fix` : `Text and structure: ${describeCounts(text.counts)}`,
       text.errors.length ? toText("See them") : toLookAt ? toText(`${toLookAt} to look at`) : lookedAt ? `${plural(lookedAt, "warning", "warnings")} looked at` : null) : null,
-    text && text.warnings.some((w) => w.code === "left_out") ? step(!(ready.left_out || []).length,
+    current && (ready.left_out || []).length ? step(false, `Approved before ${plural(ready.left_out.length, "part", "parts")} left out of the text ${ready.left_out.length === 1 ? "was" : "were"} asked about: to answer at the next approval`, toText("See them"), "warn")
+      : text && text.warnings.some((w) => w.code === "left_out") ? step(!(ready.left_out || []).length,
       (ready.left_out || []).length ? `${plural(ready.left_out.length, "part", "parts")} of the original left out of the text: say why, or put ${ready.left_out.length === 1 ? "it" : "them"} back` : "Every part left out of the text has a reason",
       (ready.left_out || []).length ? toText("See them") : null) : null,
     detailsStep(),
@@ -1564,7 +1565,7 @@ function sinceApprovalCard(actId) {
   return card;
 }
 
-function textCheckCard(actId, text) {
+function textCheckCard(actId, text, approved = false) {
   if (!text) return null;
   const page = (n) => (n ? el("a", { href: `#/doc/${encodeURIComponent(actId)}/page/${n}`, text: `page ${n}` }) : null);
   const canMark = app.me.roles.includes("reviewer") || app.me.roles.includes("approver");
@@ -1573,6 +1574,8 @@ function textCheckCard(actId, text) {
   // Words of the original that review left out need a reason, not a look: approval waits for each (C08).
   // The same line left out of many pages (a running head) is asked about once, and answered for them all.
   const say = (issue, same = [issue]) => {
+    // Approved before this was asked: the approval stands on what it signed, so there is nothing to press.
+    if (approved) return el("span", { class: "muted", text: "To answer at the next approval." });
     const why = el("select", { "aria-label": `Why “${issue.words.replace(/^[^“]*“|”$/g, "").slice(0, 80)}” is not in the text` },
       el("option", { value: "", text: "Why is it not in the text?" }),
       Object.entries(text.left_out_reasons || {}).map(([value, label]) => el("option", { value, text: label })));
@@ -1937,12 +1940,13 @@ function approvalPanel(actId, data, current) {
   if (!ready.details.confirmed) blockers.append(el("li", {}, "Document details ", el("a", { href: `#/doc/${encodeURIComponent(actId)}/details`, text: ready.details.status ? "not yet confirmed" : "not yet reviewed" })));
   if (ready.details.confirmed && ready.details.record_problem) blockers.append(el("li", {}, `Document details do not make a valid record (${ready.details.record_problem}): `, el("a", { href: `#/doc/${encodeURIComponent(actId)}/details`, text: "review the details" })));
   if (ready.text && ready.text.errors) blockers.append(el("li", { text: `${ready.text.errors} problem${ready.text.errors === 1 ? "" : "s"} in the text's structure: see Text and structure above` }));
+  if (!current && (ready.left_out || []).length) blockers.append(el("li", { text: `${plural(ready.left_out.length, "part", "parts")} of the original left out of the text without a reason: see Text and structure above` }));
   if (ready.status_pending) blockers.append(el("li", {}, `${ready.status_pending_message || "Legal status: research pending."} `, el("a", { href: `#/doc/${encodeURIComponent(actId)}/changes`, text: "Status and changes" })));
   if(data.structure_tasks)blockers.append(el("li",{text:"Open structure tasks require a second reviewer. The existing publication decision is unchanged."}));
   // What was just recorded here stays on the page, where it was done, until the person leaves it.
   if (approvalSaid?.address === address) panel.append(el("p", { class: "notice", role: "status", text: approvalSaid.text }));
   approvalSaid = null;
-  if (current && ready.ready) panel.append(el("p", {}, pill(data.publication_problem ? "medium" : "ok", "Approved"), ` as it stands, ${stamp(data.approvals[0].created_at)}.`));
+  if (current && (ready.ready || !blockers.childElementCount)) panel.append(el("p", {}, pill(data.publication_problem ? "medium" : "ok", "Approved"), ` as it stands, ${stamp(data.approvals[0].created_at)}.`));
   else panel.append(ready.ready && !data.structure_tasks ? el("p", {}, data.publication_problem ? pill("medium", "Ready for approval, not for publishing") : pill("ok", "Ready for approval")) : el("div", {}, el("p", { text: "Before approval:" }), blockers));
   if (data.publication_problem) {
     panel.append(el("p", {

@@ -145,9 +145,12 @@ def install(app: FastAPI, store, library, review, *, siblings, evict) -> None:
         else:
             reason = None
         if warning.code == source_regions.LEFT_OUT and now["approved"]:
+            given = (store.warning_looks(act_id).get(key) or {}).get("looked")
             raise HTTPException(
                 409,
-                "The approval rests on the reasons given for what was left out. Revoke it before you change one.",
+                "The approval rests on the reasons given for what was left out. Revoke it before you change one."
+                if given
+                else "This document was approved before these words were asked about. Say why at its next approval.",
             )
         chosen = [(key, warning)]
         if body.get("like") is True and warning.code == source_regions.LEFT_OUT:

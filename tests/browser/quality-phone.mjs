@@ -23,6 +23,7 @@ try{
     message:"m",words:`Not in the text: “MADE-UP GAZETTE ${n}”`});
   const alone={code:"left_out",severity:"warning",page:2,key:"alone",like:null,looked:null,message:"m",
     words:"Not in the text: “The image shows a coat of arms with an eagle.”"};
+  let approved=false;
   await page.route(url=>url.pathname===`/api/documents/${ACT}`,async route=>{
     if(route.request().method()!=="GET")return route.continue();
     const answer=await route.fetch(), json=await answer.json();
@@ -30,6 +31,9 @@ try{
     json.text_check.left_out_reasons={
       not_printed:"Nothing like it is printed there: the machine misread the page",
       not_law:"It is printed, but is no part of the law: a stamp, a header, a handwritten mark"};
+    json.approved=approved;
+    if(approved)json.publication_problem=null;
+    json.readiness={...json.readiness,ready:false,left_out:[1,2,2,3]};
     await route.fulfill({response:answer,json});
   });
   let sent=[];
@@ -60,6 +64,21 @@ try{
   await one.getByRole("button",{name:/^Save the reason: /}).click();
   await expect.poll(()=>sent.length).toBe(2);
   expect(sent[1]).toEqual({key:"alone",looked:true,reason:"not_printed"});
+
+  // Approved before the question was asked: a note, and nothing to press that would be refused.
+  await expect(one.locator("select")).toHaveValue(""); await page.waitForLoadState("networkidle");
+  approved=true;
+  await page.reload();
+  const card=page.locator("#text-check");
+  await expect(card.getByText("To answer at the next approval.")).toHaveCount(2);
+  await expect(card.locator(".left-out-reason, select")).toHaveCount(0);
+  await expect(card.getByRole("button",{name:/Save the reason/})).toHaveCount(0);
+  const steps=page.getByRole("list",{name:"Steps to approval"});
+  await expect(steps).toContainText("Approved before 4 parts left out of the text were asked about: to answer at the next approval");
+  await expect(steps.locator("li").last()).toHaveText(/Approved$/);
+  await expect(page.getByText(/ as it stands, /)).toBeVisible();
+  await expect(page.getByText("Before approval:")).toHaveCount(0);
+  await fits(); await shot("approved");
 
   // Show brings the paragraph to where it can be read: between the bars that stay on the screen.
   await page.route(`**/api/documents/${ACT}/pages/1`,async route=>{

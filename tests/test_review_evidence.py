@@ -7,7 +7,7 @@ import json
 from copy import deepcopy
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from test_structure_issues import act as printed
 from test_workbench import (
     ACT,
@@ -26,7 +26,7 @@ from test_workbench import world as world  # noqa: F401
 
 from ingestion import render
 from workbench import content, publication, source_regions, structure_edits, structure_inventory
-from workbench.store import source_manifest
+from workbench.store import source_manifest, warning_look
 
 DOCUMENT = f"/api/documents/{ACT}"
 LAW = {"id": "ng-example", "jurisdiction": "ng", "type": "act", "language": "en"}
@@ -230,6 +230,22 @@ def test_an_approval_signs_the_reasons_and_they_stand_while_it_does(longer):
     assert say("elsewhere").status_code == say(None, looked=False).status_code == 409
     now = signer.get(DOCUMENT).json()
     assert now["approved"] and now["readiness"]["left_out"] == []
+
+
+def test_a_document_approved_before_the_question_is_not_told_to_revoke(longer):
+    """Approved before left-out words were asked about: the approval stands, and the refusal says when to answer."""
+    editor, signer = reviewed(longer, "2. Citation.")
+    [warning] = left(editor)
+    body = {"key": warning["key"], "looked": True, "reason": "not_law"}
+    assert editor.post(DOCUMENT + "/warnings", json=body).is_success
+    assert approve(signer).is_success
+    with longer[0].engine.begin() as db:  # as a database from before the question has it
+        db.execute(delete(warning_look))
+    now = signer.get(DOCUMENT).json()
+    assert now["approved"] and len(now["readiness"]["left_out"]) == 1
+    refused = editor.post(DOCUMENT + "/warnings", json=body)
+    assert refused.status_code == 409 and "Say why at its next approval" in refused.json()["message"]
+    assert "Revoke" not in refused.json()["message"]
 
 
 @pytest.mark.parametrize("turn", range(1, 7))
