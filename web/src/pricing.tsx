@@ -4,6 +4,7 @@
 import { Fragment, type ReactNode, useEffect, useState } from "react";
 import { ArrowUpRight, Check, Minus, Plus } from "lucide-react";
 import { askState } from "./ask";
+import { Link } from "./site";
 import plansJson from "./docs/data/plans.json";
 import "./pricing.css";
 
@@ -287,7 +288,8 @@ export function PricingPage() {
         </a>
       </div>
       <p className="price-fine">
-        Prices are in US dollars, before any tax. A jurisdiction is a country whose law you read, not where you are based.
+        Prices are in US dollars, before any tax. A jurisdiction is a country whose law you read, not where you are based.{" "}
+        Buying a plan follows the <Link to="/plan-terms">paid plan terms</Link>.
       </p>
 
       {ask ? (

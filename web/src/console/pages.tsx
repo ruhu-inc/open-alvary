@@ -1204,6 +1204,10 @@ function UpgradeDialog({
             I agree to the{" "}
             <External href="/terms" icon={false}>
               terms of service
+            </External>{" "}
+            and the{" "}
+            <External href="/plan-terms" icon={false}>
+              paid plan terms
             </External>
             .
           </span>

@@ -28,6 +28,10 @@ locals {
       ALVARY_CONSOLE_CLIENT_ID = var.console_client_id
       ALVARY_CONSOLE_BASE_URL  = "https://${var.public_domain}"
     } : {},
+    var.ask_enabled ? {
+      ALVARY_ASK               = "1"
+      ALVARY_ASK_DAILY_DOLLARS = tostring(var.ask_daily_dollars)
+    } : {},
     contains(var.optional_secrets, "agents-admission-config") ? {
       ALVARY_AGENTS_ADMISSION_CONFIG = "/secrets/agents-admission/config.json"
     } : {},
@@ -63,6 +67,8 @@ locals {
     "stripe-secret-key"       = "STRIPE_SECRET_KEY"
     "stripe-webhook-secret"   = "STRIPE_WEBHOOK_SECRET"
     "stripe-portal-config-id" = "STRIPE_PORTAL_CONFIG_ID"
+    # The assistant (api/ask) writes with OpenAI: it is on only with this key and ask_enabled.
+    "openai-api-key" = "OPENAI_API_KEY"
   }
 
   # The admission configurations are read as files: one secret volume each (Cloud Run mounts one

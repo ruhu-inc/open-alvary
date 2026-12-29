@@ -537,6 +537,7 @@ STATIC_PAGES = (
     "/about",
     "/privacy",
     "/terms",
+    "/plan-terms",
     "/acceptable-use",
     "/security",
 )

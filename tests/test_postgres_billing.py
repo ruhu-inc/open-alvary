@@ -319,13 +319,21 @@ def test_the_same_checkout_request_twice_gives_the_same_session_and_each_purchas
     assert second != first and [s["status"] for s in stripe.sessions.values()] == ["expired", "open"]
     terms = policies.CURRENT["terms"]
     assert [a["summary"] for a in actions(accounts, organisation, "billing.price_agreed")] == [
-        {"tier_id": "team", "interval": "month", "amount": 39900, "currency": "usd", "terms_version": terms},
+        {
+            "tier_id": "team",
+            "interval": "month",
+            "amount": 39900,
+            "currency": "usd",
+            "terms_version": terms,
+            "plan_terms_version": policies.PLAN_TERMS,
+        },
         {
             "tier_id": "developer",
             "interval": "month",
             "amount": 4900,
             "currency": "usd",
             "terms_version": terms,
+            "plan_terms_version": policies.PLAN_TERMS,
         },
     ]
     accepted = sql(

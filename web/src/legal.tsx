@@ -5,7 +5,7 @@
 import React from "react";
 import { Link, PageTitle } from "./site";
 
-export const LEGAL_VERSION = "2026-12-06";
+export const LEGAL_VERSION = "2026-12-29";
 // Approved by the owner on 2026-10-16 (terms, acceptable use, privacy, and the security page's
 // disclosure terms); version 2026-10-18 (data a day in the terms, no request logs for the API and MCP
 // in the privacy notice) approved on 2026-10-18; version 2026-10-21 (no query strings in website request
@@ -24,20 +24,23 @@ export const LEGAL_VERSION = "2026-12-06";
 // questions answered by Gemini in Google's cloud, with reCAPTCHA, outside the EEA, UK and Switzerland,
 // in the privacy notice) approved on 2026-11-29; version 2026-12-06 (reader reports, citation copies counted,
 // and what best describes a developer and where they work, in the privacy notice; wording approved by the
-// owner on 2026-12-05, dated the day it took effect). A new version starts as a draft again: set this to false
-// until it is approved.
-const APPROVED = true;
+// owner on 2026-12-05, dated the day it took effect); version 2026-12-29 (Ask and OpenAI, and payments by Stripe,
+// in the privacy notice; the paid plan terms are new) waits for the owner. A new version starts as a draft again:
+// set this to false until it is approved.
+const APPROVED = false;
+// The paid plan terms' own version: accounts/policies.py, PLAN_TERMS.
+export const PLAN_TERMS_VERSION = "2026-12-29";
 const TO_CONFIRM: string[] = [];
 const OPERATOR = "Ruhu, Inc.";
 const ADDRESS = "1111B South Governors Ave, STE 52865, Dover, DE 19904, United States";
 
-export function Status() {
+export function Status({ version = LEGAL_VERSION, effect = "In effect for developer accounts." }) {
   return (
     <div className="legal-status" role="note">
       <p>
-        <b>Version {LEGAL_VERSION}.</b>{" "}
+        <b>Version {version}.</b>{" "}
         {APPROVED
-          ? "In effect for developer accounts."
+          ? effect
           : "Draft for review: not yet in effect. Developer accounts open once it is final."}
       </p>
       {!APPROVED && TO_CONFIRM.length ? <p>Still to confirm: {TO_CONFIRM.join("; ")}.</p> : null}
@@ -212,6 +215,85 @@ export function Terms() {
   );
 }
 
+export function PlanTerms() {
+  return (
+    <div className="page legal">
+      <PageTitle label="PLANS" title="Paid plan terms.">
+        What you agree to when your organisation buys Pro, Small team or Team. They add to the{" "}
+        <Link to="/terms">terms of service</Link>.
+      </PageTitle>
+      <Status version={PLAN_TERMS_VERSION} effect="In effect for organisations that buy a plan." />
+      <section>
+        <h2>What you pay for</h2>
+        <p>
+          A plan pays for the service: the infrastructure, computing and AI behind the API, MCP server, console
+          and assistant. It does not buy the law, which stays free for everyone to read and search on this
+          website. The free pilot ends for your organisation when it buys a plan.
+        </p>
+      </section>
+      <section>
+        <h2>Price and tax</h2>
+        <p>
+          You pay the price shown when you agree, in US dollars, in advance for each month or year. Prices don't
+          include tax. Any VAT, GST or sales tax due for your billing address is added and shown before you
+          pay, or on the invoice.
+        </p>
+      </section>
+      <section>
+        <h2>Renewal and cancelling</h2>
+        <p>
+          A plan renews each month or year, at the same price, until you cancel. An owner can cancel at any time
+          in the console, under Plan and limits. You keep the plan to the end of the period you paid for; then
+          your organisation moves to Starter and its limits.
+        </p>
+        <p>
+          We email you at least 30 days before a price changes. The new price applies from your next renewal
+          after that, and you can cancel first.
+        </p>
+      </section>
+      <section>
+        <h2>Changing plan</h2>
+        <p>
+          A move to a larger plan starts at once, and you pay the difference for the rest of the period. A move
+          to a smaller plan, or from yearly to monthly, starts when the period you paid for ends.
+        </p>
+      </section>
+      <section>
+        <h2>Limits and AI usage</h2>
+        <p>
+          Each plan's limits are on the <Link to="/pricing">pricing page</Link>. When you reach one, the service
+          pauses or refuses the request; we never charge extra for use. AI usage starts again on the first of each
+          month, and what is left does not carry over.
+        </p>
+      </section>
+      <section>
+        <h2>Refunds</h2>
+        <p>
+          We don't refund part of a period, except where the law gives you that right. If you were charged by
+          mistake or twice, tell us within 14 days and we will refund it. If we end your plan without you having
+          broken the terms, we refund the time you had left.
+        </p>
+      </section>
+      <section>
+        <h2>Payments that fail, and invoices</h2>
+        <p>
+          If a card payment fails, Stripe tries again over the next few weeks. If it still fails,
+          the plan ends and your organisation moves to Starter. An invoice for a year of Team is due
+          within 30 days, and the plan starts when it is paid.
+        </p>
+      </section>
+      <section>
+        <h2>Questions about a payment</h2>
+        <p>
+          Write to <Email address="hello@ruhu.ai" /> about any charge, and please do so before disputing it with
+          your bank. Stripe takes the payment for {OPERATOR}; the <Link to="/privacy">privacy notice</Link> says
+          what it receives.
+        </p>
+      </section>
+    </div>
+  );
+}
+
 export function AcceptableUse() {
   return (
     <div className="page legal">
@@ -363,6 +445,26 @@ export function Privacy() {
           browser tab's session storage and are cleared when you close the tab.
         </p>
       </section>
+      <section id="ask">
+        <h2>Ask</h2>
+        <p>
+          Ask, our research assistant, is for people with an account and uses models made by OpenAI. When you
+          send a message, we send OpenAI your question, the last few messages of the same conversation and
+          passages from published laws, to find the law and write the answer. We don't add your name, email
+          address or organisation. Please leave names and private details out of what you ask.
+        </p>
+        <p>
+          We don't keep your questions or the answers, and we don't use them to train anything. The conversation
+          stays in your browser tab and goes when you close it. OpenAI doesn't use them to train its
+          models unless a customer opts in, which we have not. It keeps records to detect abuse for up to 30
+          days, or longer if the law requires it.
+        </p>
+        <p>
+          We keep, for each person and organisation, how many messages were answered each day and what they cost
+          us, to apply your plan's monthly AI usage. An organisation's owners and admins can see how much of
+          it each member used, never what anyone asked.
+        </p>
+      </section>
       <section>
         <h2>Developer accounts</h2>
         <p>If you create an account for the API or MCP, we process:</p>
@@ -388,7 +490,12 @@ export function Privacy() {
             keywords), their matches and which you have read, and your digest settings (time zone, time, day),
             to send you what you asked for. What you follow can show what you are working on: we keep it out of
             logs, analytics and exports, never use it to train anything, and only you (or your organisation,
-            for a monitor you share) can see it.
+            for a monitor you share) can see it;
+          </li>
+          <li>
+            if you buy a plan: the billing email, the plan, its price and dates, and whether it is paid, to give
+            your organisation what it paid for. Stripe collects the card and billing details on its own pages; we
+            never see or store card numbers.
           </li>
         </ul>
         <p>
@@ -406,6 +513,12 @@ export function Privacy() {
             Resend sends our emails, including sign-in codes, from Ireland, and keeps its records of those emails
             in the United States.
           </li>
+          <li>OpenAI, a United States company, provides the models that find the law and write the answers in Ask.</li>
+          <li>
+            Stripe takes payments for paid plans, works out tax and sends invoices, in the United States and other
+            countries. It also uses payment details under its own privacy policy, to prevent fraud and meet the
+            law.
+          </li>
         </ul>
         <p>
           They act on our instructions under contracts that protect your information, including where it is held
@@ -420,10 +533,14 @@ export function Privacy() {
           <li>Organisations, memberships and invitations: while the organisation exists.</li>
           <li>Access requests and decisions: while the organisation exists and two years after.</li>
           <li>Key and app records: one year after they are revoked.</li>
-          <li>Usage totals and the audit log: two years.</li>
+          <li>Usage totals, including AI usage, and the audit log: two years.</li>
           <li>
             Monitors and their filters: while the monitor exists, removed at once when you delete it. Matches: 400
             days. Records of digests sent: 30 days.
+          </li>
+          <li>
+            Payments: we remove the billing email when the organisation is deleted. Stripe keeps payment and invoice
+            records for as long as the law requires.
           </li>
           <li>Website totals: kept, since they hold nothing about any one person.</li>
           <li>Reports of a problem with a record: 90 days after a reviewer closes them.</li>

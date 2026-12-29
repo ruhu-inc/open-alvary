@@ -24,7 +24,7 @@ import "@fontsource/dm-sans/latin-500.css";
 import "@fontsource/dm-sans/latin-600.css";
 import "@fontsource/libre-caslon-display/latin-400.css";
 import "./style.css";
-import { AcceptableUse, Privacy, Terms } from "./legal";
+import { AcceptableUse, PlanTerms, Privacy, Terms } from "./legal";
 import { Security } from "./security";
 import { ConnectPage } from "./connect";
 import { AskPage } from "./ask";
@@ -269,6 +269,7 @@ function App() {
       ["/about", "About & contribute"],
       ["/privacy", "Privacy"],
       ["/terms", "Terms of service"],
+      ["/plan-terms", "Paid plan terms"],
       ["/acceptable-use", "Acceptable use"],
       ["/security", "Security"],
     ].find(([url]) => url === pathname)?.[1];
@@ -322,6 +323,8 @@ function App() {
             <Privacy />
           ) : pathname === "/terms" ? (
             <Terms />
+          ) : pathname === "/plan-terms" ? (
+            <PlanTerms />
           ) : pathname === "/acceptable-use" ? (
             <AcceptableUse />
           ) : pathname === "/security" ? (

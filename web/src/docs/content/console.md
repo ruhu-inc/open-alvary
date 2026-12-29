@@ -49,11 +49,13 @@ Every new organisation starts on **Starter**: free, with no card, and ready at o
 Choose your name at the bottom left of the console, then **Plan and limits**.
 
 - {1} Your current plan and its limits.
-- {2} **Request upgrade** on Pro, Small team or Team. For Enterprise, choose **Contact us**.
+- {2} **Upgrade** or **Request upgrade** on Pro, Small team or Team. For Enterprise, choose **Contact us**.
 
 ![Plan and limits: the current plan, Starter, and cards for Pro, Team and Enterprise](/guide/plans.webp)
 
-The request form asks how you will use the corpus. Only owners can request a plan.
+**Upgrade** is there when paying online is open. Choose your jurisdictions, and monthly or yearly; read the price and the [paid plan terms](/plan-terms); then pay by card on Stripe's page. The plan starts once the payment is confirmed. **Manage billing** then has your invoices, your card, changing plan and cancelling. Only owners can do this.
+
+Until paying online is open, **Request upgrade** opens a form that asks how you will use the corpus. Only owners can request a plan.
 
 - {1} What you are building. Don't include confidential client or case details.
 - {2} The jurisdictions you need most. Pro includes 1 of your choice, Small team 3 and Team 5; other jurisdictions still answer, at the Starter rate.
@@ -62,7 +64,7 @@ The request form asks how you will use the corpus. Only owners can request a pla
 
 ![The upgrade request form: how you will use it, jurisdiction, expected requests a day and Send request](/guide/plan-request.webp)
 
-Your request shows as **Being reviewed**, and we reply by email. Paying online is coming; until then, we confirm each upgrade by email. You can withdraw the request while it is open.
+Your request shows as **Being reviewed**, and we reply by email. You can withdraw the request while it is open.
 
 ![The plan page with the request for Pro marked Being reviewed](/guide/plan-requested.webp)
 

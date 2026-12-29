@@ -4,15 +4,31 @@ NOTICE_DAYS before a new version takes effect (terms of service, "Changes"), wit
 python -m accounts.operator --operator <you> terms-notice VERSION --effective DATE --reason R."""
 
 CURRENT = {
-    "terms": "2026-12-06",
-    "acceptable_use": "2026-12-06",
-    "privacy": "2026-12-06",
+    "terms": "2026-12-29",
+    "acceptable_use": "2026-12-29",
+    "privacy": "2026-12-29",
 }
 PATHS = {"terms": "/terms", "acceptable_use": "/acceptable-use", "privacy": "/privacy"}
 NOTICE_DAYS = 30
+# The terms added for an organisation that buys a plan (/plan-terms): agreed to with the price, before paying, and
+# recorded with it (accounts.billing). Nobody else accepts them, so they are not among CURRENT.
+PLAN_TERMS = "2026-12-29"
 
 # What each version changes, as the owner approved it, for the notice emailed to owners.
 CHANGES = {
+    "2026-12-29": (
+        "- Privacy notice: Ask, a research assistant for people with an account, uses OpenAI's models. When you ask"
+        " something, your question, the last few messages of that conversation and passages from published laws are"
+        " sent to OpenAI to find the law and write the answer; we don't add your name, email address or organisation."
+        " We don't keep your questions or the answers. OpenAI doesn't use them to train its models unless a"
+        " customer opts in, which we have not, and keeps records to detect abuse for up to 30 days, or longer if the"
+        " law requires it. We keep how many messages each person had answered each day and what they cost us, for two"
+        " years, to apply your plan's monthly AI usage.\n"
+        "- Privacy notice: Stripe takes payments for paid plans. It receives the card and billing details; we never"
+        " see or store card numbers.\n"
+        "- The terms of service and the acceptable use policy themselves have not changed. Buying a plan has short"
+        " terms of its own, which you see with the price."
+    ),
     "2026-12-06": (
         "- Privacy notice: readers of the website can report a problem with a record. We keep the reason they"
         " pick and, if they chose a part of the text, the words and where they are; the words must come from"

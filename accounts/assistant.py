@@ -81,6 +81,16 @@ class Allowance:
         )
         return standing(allowance(access), int(used), today)
 
+    def spent_today(self) -> float:
+        """What every organisation's answers cost today, in dollars: the day's stop is one for the whole service,
+        however many copies of it run. An answer that failed is not here; the copy that wrote it counts it."""
+        with self.accounts.engine.connect() as conn:
+            table = self.accounts._t(conn, "ask_usage_day")
+            used = conn.scalar(
+                text(f"SELECT coalesce(sum(cost_micros), 0) FROM {table} WHERE day = :d"), {"d": self.today()}
+            )
+        return int(used) / 1_000_000
+
     def of_person(self, person_id: str) -> list[dict]:
         """The person's organisations and what each has left: any may be asked on behalf of."""
         found = self.accounts.organisations(person_id)

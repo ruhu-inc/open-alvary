@@ -27,6 +27,7 @@
 .price-enterprise { margin-top: 16px; border: 1px solid var(--line); border-radius: 5px; background: #fff; padding: 24px 26px; display: flex; justify-content: space-between; align-items: center; gap: 24px; flex-wrap: wrap; }
 .price-enterprise p { margin: 6px 0 0; font-size: 14.5px; color: #3a3a3a; max-width: 760px; line-height: 1.6; }
 .price-fine { font-size: 13px; margin: 20px 0 0; line-height: 1.6; }
+.price-fine a { text-decoration: underline; text-underline-offset: 2px; }
 
 .price-usage, .price-compare, .price-faq { margin-top: 136px; }
 .price-usage h2, .price-compare h2, .price-faq h2 { font-family: var(--serif); font-weight: 400; font-size: 40px; line-height: 1.15; margin: 0; letter-spacing: -0.5px; }

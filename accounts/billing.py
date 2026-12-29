@@ -579,6 +579,7 @@ class Billing:
                 "amount": price.get("unit_amount"),
                 "currency": price.get("currency"),
                 "terms_version": terms,
+                "plan_terms_version": policies.PLAN_TERMS,
             },
             context=context,
         )
