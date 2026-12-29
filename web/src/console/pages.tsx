@@ -511,7 +511,7 @@ export function AccessPage({ me, org, refresh, projects }: PageProps) {
               </>
             ) : (
               <>
-                <b>Your last payment didn't go through.</b> Stripe will try again over the next few weeks, and your plan
+                <b>Your last payment didn't go through.</b> Stripe will try again over the next two weeks, and your plan
                 stays active meanwhile. {owner ? "Update your card under Manage billing so the plan doesn't end." : "An owner can update the card."}
               </>
             )}
@@ -636,6 +636,13 @@ export function AccessPage({ me, org, refresh, projects }: PageProps) {
         <h2 id="plans-title" className="section-title">
           Plans
         </h2>
+        {paid && owner && stripe.enabled ? (
+          <p className="fine">
+            A larger plan, or yearly billing, starts at once: what you haven't used counts towards it, and anything left
+            over is credit for your next payments. A smaller plan, or going from yearly to monthly on the same plan,
+            starts when the period you paid for ends.
+          </p>
+        ) : null}
         <div className="plans">
           {published
             .filter((plan) => plan.listing.action !== "apply")

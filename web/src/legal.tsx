@@ -25,9 +25,10 @@ export const LEGAL_VERSION = "2026-12-29";
 // in the privacy notice) approved on 2026-11-29; version 2026-12-06 (reader reports, citation copies counted,
 // and what best describes a developer and where they work, in the privacy notice; wording approved by the
 // owner on 2026-12-05, dated the day it took effect); version 2026-12-29 (Ask and OpenAI, and payments by Stripe,
-// in the privacy notice; the paid plan terms are new) waits for the owner. A new version starts as a draft again:
-// set this to false until it is approved.
-const APPROVED = false;
+// in the privacy notice; the paid plan terms are new) approved on 2026-12-29, its lines on changing plan and on
+// card retries corrected the same night. A new version starts as a draft again: set this to false until it is
+// approved.
+const APPROVED = true;
 // The paid plan terms' own version: accounts/policies.py, PLAN_TERMS.
 export const PLAN_TERMS_VERSION = "2026-12-29";
 const TO_CONFIRM: string[] = [];
@@ -254,8 +255,9 @@ export function PlanTerms() {
       <section>
         <h2>Changing plan</h2>
         <p>
-          A move to a larger plan starts at once, and you pay the difference for the rest of the period. A move
-          to a smaller plan, or from yearly to monthly, starts when the period you paid for ends.
+          A move to a larger plan, or from monthly to yearly, starts at once. What you have paid and not used counts
+          towards it: you pay the difference, and anything left over is credit for your next payments. A move to
+          a smaller plan, or from yearly to monthly on the same plan, starts when the period you paid for ends.
         </p>
       </section>
       <section>
@@ -277,7 +279,7 @@ export function PlanTerms() {
       <section>
         <h2>Payments that fail, and invoices</h2>
         <p>
-          If a card payment fails, Stripe tries again over the next few weeks. If it still fails,
+          If a card payment fails, Stripe tries again over the next two weeks. If it still fails,
           the plan ends and your organisation moves to Starter. An invoice for a year of Team is due
           within 30 days, and the plan starts when it is paid.
         </p>

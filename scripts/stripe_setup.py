@@ -45,7 +45,7 @@ EVENTS = [
 DESCRIPTOR = "OPENALVARY"  # on card statements, where the account's own name would be Ruhu's
 OURS = {**APP, "part": "console"}
 BY_HAND = """Set these yourself in Stripe's dashboard; its API does not offer them:
-  - Billing, failed payments: when every retry has failed, cancel the subscription.
+  - Billing, failed payments: up to 8 retries within 2 weeks, as the paid plan terms say; then cancel the subscription.
   - Billing, overdue invoices: 30 days past due, cancel the subscription.
   - Tax: your head office address and default tax category, and a registration wherever you must collect tax."""
 
@@ -60,7 +60,8 @@ def plans() -> dict[str, dict]:
 
 def portal_settings(prices: dict[tuple[str, str], str], site: str) -> dict:
     """What an owner may do on Stripe's pages: a larger plan is charged for at once, a smaller one and leaving take
-    effect when the period paid for ends (stripe-billing §7.2)."""
+    effect when the period paid for ends (stripe-billing §7.2). Stripe compares prices by the month, and a dearer
+    plan starts at once even from yearly to monthly: what is unused is kept as credit (seen in the sandbox)."""
     return {
         "business_profile": {"privacy_policy_url": f"{site}/privacy", "terms_of_service_url": f"{site}/plan-terms"},
         "default_return_url": f"{site}/console/access",
