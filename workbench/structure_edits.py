@@ -1,5 +1,6 @@
 """Reviewed boundaries on immutable canonical bytes. Structural operations never edit page units."""
 
+import hashlib
 import hmac
 import json
 import os
@@ -265,12 +266,14 @@ def _offset(base, op):
 
 
 def _boundary_evidence(base, at):
-    """Exact source unit plus surrounding UTF-8 bytes, without inferring scan coordinates; and what tells the
-    line apart from every other on its page, as the page was then: how many copies of it there were and which
-    this was, how many of those stood between the very same lines and which this was (its twins: F03), and the
-    lines that already said nearly the same (V03)."""
+    """Exact source unit plus surrounding UTF-8 bytes, without inferring scan coordinates; and what makes the
+    place certain when the page is read again (_found_again): its whole line and the lines beside it, how many
+    copies of it the page had and how many of those stood between the very same lines (its twins: F03), the lines
+    that said nearly the same (V03), and all of the page before and after it."""
     raw = base.serialized.text.encode()
     leaf = next(leaf for leaf in base.serialized.leaves if leaf.start <= at < leaf.end)
+    lines = _printed_lines(base, leaf.page)
+    here = max((n for n, (start, _line) in enumerate(lines) if start <= at), default=None)
     place = {
         "page": leaf.page,
         "unit": leaf.unit,
@@ -278,18 +281,24 @@ def _boundary_evidence(base, at):
         "before": raw[:at].decode()[-120:],
         "unit_line": raw[leaf.start : at].count(b"\n") + 1,
         "after": raw[at : leaf.end].decode()[:120],
-        # The whole line it opens: "Section 1" is not "Section 10" (KF-H1-01, -02).
-        "line": raw[at : leaf.end].decode().split("\n", 1)[0],
     }
-    copies = _lines_like(base, place)
-    twins = [n for n in copies if False not in _beside_the_same(raw, n, place)]
-    return place | {
-        "copies": len(copies),
-        "copy": copies.index(at) if at in copies else 0,
-        "twins": len(twins),
-        "twin": twins.index(at) if at in twins else 0,
-        "others": sorted({line for _at, line in _nearly_alike(base, place)}),
-    }
+    if here is None:
+        return place
+    start, printed = lines[here]
+    beside = _beside(lines, here)
+    copies = [n for n, (_at, line) in enumerate(lines) if line == printed]
+    return (
+        place
+        | beside
+        | {
+            # The whole line: "Section 1" is not "Section 10" (KF-H1-01, -02).
+            "printed": printed,
+            "into": at - start,  # how far into it the place is, in bytes
+            "copies": len(copies),
+            "twins": sum(_between_the_same(_beside(lines, n), beside) for n in copies),
+            "others": sorted({line for _at, line in lines if _alike(line, printed)}),
+        }
+    )
 
 
 def _placed(op):
@@ -301,95 +310,93 @@ def places(base, operations):
     return [_boundary_evidence(base, _offset(base, op)) if _placed(op) else None for op in operations]
 
 
-CORRECTED_LINE = (
-    0.75  # how much of a line, after its number, must be the same for it to be that line corrected
-)
+ALIKE = 0.75  # how much of two lines, after the first word of each, is the same where one may be the other
 
 
-def _opens_a_line(place):
-    return not place["before"] or place["before"].endswith("\n")
-
-
-def _lines_like(base, place):
-    """Every place on the page where the saved line is printed whole, in order."""
-    raw, line = base.serialized.text.encode(), place["line"].encode()
-    found = []
+def _printed_lines(base, page):
+    """The lines of a page that have words, in order: (where each begins, its words)."""
+    raw, found = base.serialized.text.encode(), []
     for leaf in base.serialized.leaves:
-        at = raw.find(line, leaf.start, leaf.end) if leaf.page == place["page"] and line else -1
-        while at >= 0:
-            begins = not _opens_a_line(place) or at == leaf.start or raw[at - 1 : at] == b"\n"
-            if begins and (at + len(line) == leaf.end or raw[at + len(line) :][:1] == b"\n"):
-                found.append(at)
-            at = raw.find(line, at + 1, leaf.end)
-    return found
-
-
-def _nearly_alike(base, place):
-    """The lines of the same unit that open with the saved line's number and say nearly the same: it, corrected
-    (KR-H1-07), or another provision. The number alone is no evidence: another may have taken it."""
-    raw, said = base.serialized.text.encode(), place["line"].split(None, 1)
-    if len(said) < 2 or not _opens_a_line(place):
-        return []
-    found = []
-    for leaf in base.serialized.leaves:
-        if (leaf.page, leaf.unit) != (place["page"], place["unit"]):
-            continue
         at = leaf.start
-        for line in raw[leaf.start : leaf.end].split(b"\n"):
-            text = line.decode()
-            words = text.split(None, 1)
-            if text != place["line"] and len(words) == 2 and words[0] == said[0]:
-                if SequenceMatcher(None, words[1], said[1], autojunk=False).ratio() >= CORRECTED_LINE:
-                    found.append((at, text))
+        for line in raw[leaf.start : leaf.end].split(b"\n") if leaf.page == page else ():
+            if line.strip():
+                found.append((at, line.decode()))
             at += len(line) + 1
     return found
 
 
-def _neighbours(before, after):
-    """The nearest printed line before a place, and the nearest after its own line."""
-    earlier = [part for part in before.split("\n") if part.strip()]
-    later = [part for part in after.split("\n")[1:] if part.strip()]
-    return earlier[-1:] or None, later[:1] or None
+def _beside(lines, n):
+    """The lines a line stands between, and all of the page on each side of it ("" where there is none)."""
+    earlier, later = [line for _at, line in lines[:n]], [line for _at, line in lines[n + 1 :]]
+    whole = [
+        hashlib.sha256("\n".join(side).encode()).hexdigest() if side else "" for side in (earlier, later)
+    ]
+    return {
+        "above": earlier[-1] if earlier else "",
+        "below": later[0] if later else "",
+        "earlier": whole[0],
+        "later": whole[1],
+    }
 
 
-def _beside_the_same(raw, at, place):
-    """On which sides a line stands beside the line it stood beside when the place was saved: (before, after).
-    None for a side of which nothing was kept to compare."""
-    then = _neighbours(place["before"], place["after"])
-    now = _neighbours(raw[:at].decode()[-480:], raw[at:].decode()[: len(place["line"]) + 480])
-    # What was kept of each side is cut at 120 characters, so a long line is compared by what was kept.
-    before = None if then[0] is None else bool(now[0] and now[0][0].endswith(then[0][0]))
-    after = None if then[1] is None else bool(now[1] and now[1][0].startswith(then[1][0]))
-    return before, after
+def _between_the_same(one, other):
+    return (one["above"], one["below"]) == (other["above"], other["below"])
+
+
+def _alike(line, other):
+    """Whether two different lines say nearly the same, whatever number each begins with: one may be the other
+    corrected or renumbered, or another provision."""
+    one, two = (words.split(None, 1) for words in (line, other))
+    if line == other or len(one) < 2 or len(two) < 2:
+        return False
+    match = SequenceMatcher(None, one[1], two[1], autojunk=False)
+    return match.quick_ratio() >= ALIKE and match.ratio() >= ALIKE
+
+
+KEPT = {"printed", "into", "copies", "twins", "others", "above", "below", "earlier", "later"}
 
 
 def _found_again(base, place):
-    """Where the words of a saved place now stand, on its own page. None where they are gone, or stand where
-    nothing says they are the same ones: a place is never guessed (C03, KF-H1-01, KF-H1-02)."""
-    if (
-        not {"line", "copies", "copy", "twins", "twin", "others"} <= place.keys()
-    ):  # kept by an earlier form of this record, which does not tell copies apart
+    """Where the line of a saved place now stands, on its own page, if that is certain; else None, and the
+    correction is reported lost. A place is never guessed (C03, D07). It is certain where
+
+    - the line is the only one of its kind, then and now: no copy of it, and none that says nearly the same;
+    - or it stands between the very two lines it stood between, itself or corrected, and so do as many as did
+      then; where that was more than one, all of the page before it or after it is as it was too;
+    - or no copy of it is gone, and all of the page before this one or after it is as it was.
+    """
+    if not KEPT <= place.keys():  # kept by an earlier form of this record, which does not tell copies apart
         return None
-    raw = base.serialized.text.encode()
-    copies = _lines_like(base, place)
-    if len(copies) == place["copies"] == 1:
-        return copies[0]
-    # A line that says nearly the same is this one corrected, or its copy, unless it stood there already.
-    corrected = [at for at, line in _nearly_alike(base, place) if line not in place["others"]]
-    sides = {at: _beside_the_same(raw, at, place) for at in [*copies, *corrected]}
-    # Between the very lines it stood between: as many as there were, corrected or not, and it is the one in
-    # its own turn. One side is not enough: "Effective date" may stand above both copies (R02).
-    between = sorted(at for at, side in sides.items() if True in side and False not in side)
-    if between and len(between) == place["twins"]:
-        return between[place["twin"]]
-    if len(copies) == place["copies"]:
-        # No copy came or went, so their order tells, if a line beside it says so too and no other's do better.
-        own = copies[place["copy"]]
-        better = [at for at in copies if at != own and sides[at].count(True) > sides[own].count(True)]
-        return own if True in sides[own] and not better else None
-    if copies:
-        return None
-    return corrected[0] if len(corrected) == 1 else None
+    lines, printed = _printed_lines(base, place["page"]), place["printed"]
+    copies = [n for n, (_at, line) in enumerate(lines) if line == printed]
+    alike = [n for n, (_at, line) in enumerate(lines) if _alike(line, printed)]
+    beside = {n: _beside(lines, n) for n in (*copies, *alike)}
+
+    def as_it_was(n):
+        return any(place[side] and beside[n][side] == place[side] for side in ("earlier", "later"))
+
+    def at(n):
+        return lines[n][0] + place["into"]
+
+    if len(copies) == place["copies"] == 1 and not alike and not place["others"]:
+        return at(copies[0])
+    # A line that says nearly the same is this one corrected only where a copy of this one is gone, the number is
+    # the same, and it did not stand there already.
+    corrected = [
+        n
+        for n in alike
+        if len(copies) < place["copies"]
+        and not place["into"]
+        and lines[n][1].split(None, 1)[0] == printed.split(None, 1)[0]
+        and lines[n][1] not in place["others"]
+    ]
+    between = [n for n in (*copies, *corrected) if _between_the_same(beside[n], place)]
+    if len(between) == place["twins"] == 1:
+        return at(between[0])
+    sure = [n for n in between if as_it_was(n)] if len(between) == place["twins"] else []
+    if not sure and len(copies) >= place["copies"]:
+        sure = [n for n in copies if as_it_was(n)]
+    return at(sure[0]) if len(sure) == 1 else None
 
 
 def carried(base, row):

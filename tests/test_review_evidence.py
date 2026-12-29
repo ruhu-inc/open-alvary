@@ -978,12 +978,14 @@ TWICE = (
 )
 SAME = "Effective date\n3. This Act commences on 1 July.\nOriginal schedule.\n"
 SECOND = ("3. This Act commences on 1 July.", 2)
+FIRST = J1 = "3. This Act commences on 1 July."
+J2 = "3. This Act commences on 2 July."
 OTHER = "Quoted commencement\n3. This Act commences on 2 July.\nPayment instructions.\n"
 
 
 def test_a_place_that_does_not_say_which_copy_it_was_is_asked_about_again():
     """V03, V19: kept in an earlier form, it cannot tell copies apart, and is never guessed."""
-    for missing in ("twins", "others", "line"):
+    for missing in ("twins", "others", "printed", "earlier"):
         place = place_of(built(SAME + SAME), SECOND)
         del place[missing]
         assert structure_edits._found_again(built(SAME), place) is None, missing
@@ -1019,8 +1021,23 @@ def test_a_place_that_does_not_say_which_copy_it_was_is_asked_about_again():
         ([OTHER + SAME], "3. This Act commences on 1 July.", [OTHER + SAME[:15] + SAME[48:]], None),
         ([OTHER + SAME], "3. This Act commences on 1 July.", [OTHER], None),
         ([OTHER + SAME], "3. This Act commences on 1 July.", ["New.", OTHER + SAME], "3. This Act commences on 1 July."),
-        # A line corrected while both lines beside it changed too: the only one like it.
-        (["2. Fees.\n3. It comences on notice.\n4. A."], "3. It", ["2. Fee.\n3. It commences on notice.\n4. B."], "3. It"),
+        # A line corrected while a line beside it changed too: nothing is left to know it by (D07).
+        (["2. Fees.\n3. It comences on notice.\n4. A."], "3. It", ["2. Fee.\n3. It commences on notice.\n4. A."], None),
+        (["2. Fees.\n3. It comences on notice.\n4. A."], "3. It", ["2. Fees.\n3. It commences on notice.\n4. A."], "3. It"),
+        # D07: the line gone, and one like it corrected or renumbered, or two that say nearly the same changed about.
+        ([OTHER + SAME], FIRST, [OTHER.replace("2 July", "3 July")], None),
+        ([OTHER + SAME], FIRST, [OTHER.replace("2 July", "1 July")], None),
+        ([SAME + SAME], SECOND, [SAME.replace("1 July", "2 July")], None),
+        ([SAME + SAME], FIRST, [SAME.replace("1 July", "2 July")], None),
+        (["3. The fee is due.\n4. The fee is due."], "3. The", ["3. The fee is due."], None),
+        (["4. Fees.\n4. Fees.", J2, J1 + "\nPayment instructions.\n" + J2], J2,
+         ["4. Fees.\n4. Fees.", J1 + "\nPayment instructions.\n" + J2, J2], None),
+        ([J2 + "\n" + J2 + "\n5. A."], J2, [J1 + "\n" + J2 + "\n" + J2 + "\n5. A."], J2),
+        (["Effective date\n" + J2 + "\nPayment."], J2, ["Effective date\n" + J1 + "\n" + J2 + "\nPayment."], J2),
+        (["Intro.\n" + J1 + "\nMiddle.\n" + J2 + "\nEnd."], J1, ["Intro.\n" + J2 + "\nMiddle.\n" + J1 + "\nEnd."], None),
+        # A place inside a line is found by the whole line.
+        (["Intro.\nIt ends. 3. This Act runs.\n4. A."], "3. This", ["New.\nIt ends. 3. This Act runs.\n4. A."], "3. This"),
+        (["Intro.\nIt ends. 3. This Act runs.\n4. A."], "3. This", ["Intro.\nIt lasts. 3. This Act runs.\n4. A."], None),
         # KR-H1-07: two copies, and the saved one corrected.
         (["2. A.\n3. It comences.\n4. B.\n3. It comences.\n5. C."], "3. It comences.\n5",
          ["2. A.\n3. It comences.\n4. B.\n3. It commences.\n5. C."], "3. It commences."),
