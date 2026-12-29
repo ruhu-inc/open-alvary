@@ -14,6 +14,11 @@ try{
   await page.route("**/*",route=>route.request().url().startsWith(origin+"/")?route.continue():route.abort());
   await page.route("**/pages/*/image",route=>route.fulfill({contentType:"image/svg+xml",
     body:'<svg xmlns="http://www.w3.org/2000/svg" width="600" height="900"><text y="80">1. Accounts</text></svg>'}));
+  // The sign-in page writes the name as one word, in the bar and on the page.
+  await page.goto(origin+"/");
+  await expect(page.locator(".brand-name")).toHaveText(["OpenAlvary","OpenAlvary"]);
+  if(shots)await page.screenshot({path:`${shots}/phone-signin-${engine}.png`});
+  await page.goto("about:blank");
   expect((await page.request.post(origin+"/auth/dev",{data:{email:"reviewer@example.org"}})).status()).toBe(200);
   const shot=name=>shots?page.screenshot({path:`${shots}/phone-${name}-${engine}.png`}):null;
   const fits=async()=>expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
@@ -138,6 +143,7 @@ try{
   // Sign out is never at the very edge, and on a wide screen it ends where the page under it ends.
   await page.goto(`${origin}/#/doc/${ACT}`);
   await page.locator("main .card").first().waitFor();
+  await expect(page.locator(".brand-name")).toHaveText(["Open Alvary"]);
   for(const width of [375,900,1280,1720,2200]){
     await page.setViewportSize({width,height:812});
     const out=await page.getByRole("button",{name:"Sign out"}).boundingBox(), under=await page.locator("main .card").first().boundingBox();

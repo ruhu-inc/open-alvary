@@ -545,6 +545,7 @@ async function loadMe() {
   if (!result.ok) return result.data || {};
   app.me = result.data;
   app.csrf = result.data.csrf;
+  barName("Open Alvary");
   ownTabLabel(result.data.email);
   const who = document.getElementById("who");
   who.replaceChildren(
@@ -660,17 +661,25 @@ function brandMark(size = 36) {
   return svg;
 }
 
+// The bar's name: joined on the sign-in page, as the name on that page is (the owner, 2026-12-29).
+const SIGN_IN_NAME = "OpenAlvary";
+function barName(name) {
+  const shown = document.querySelector(".bar .brand-name");
+  if (shown) shown.textContent = name;
+}
+
 async function showSignIn(info) {
   ++app.turn; // nothing still on its way draws over this page
   stopClaimHeartbeat(); // signed out: no lease is renewed behind the sign-in page
   info = info || (await api("/api/me")).data || {};
   document.getElementById("who").replaceChildren();
   setCrumbs("");
-  document.title = "Sign in · Open Alvary Review";
+  barName(SIGN_IN_NAME);
+  document.title = `Sign in · ${SIGN_IN_NAME} Review`;
   const query = new URLSearchParams(location.search);
   const problem = SIGNIN_ERRORS[query.get("signin")];
   const panel = el("div", { class: "signin-panel" },
-    el("div", { class: "signin-brand" }, brandMark(36), el("span", { class: "brand-name", text: "Open Alvary" })),
+    el("div", { class: "signin-brand" }, brandMark(36), el("span", { class: "brand-name", text: SIGN_IN_NAME })),
     el("h1", { text: "Review workbench" }),
     el("p", { class: "muted", text: "Check machine readings of legal documents against the original, correct them, and approve them for publication." }),
     problem ? el("p", { class: "signin-error", role: "alert", text: problem }) : null,
