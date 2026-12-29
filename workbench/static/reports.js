@@ -72,11 +72,12 @@ async function readerReportView(sourceId) {
   setCrumbs(el("a", { href: "#/reports", text: "Reader reports" }), result.ok ? result.data.title : sourceId);
   if (!result.ok) return main(el("div", { class: "card" }, el("p", { text: message(result) }), el("p", {}, el("a", { href: "#/reports", text: "Back to the reports" }))));
   const record = result.data;
-  const close = async (spot, state, buttons) => {
-    buttons.forEach((b) => { b.disabled = true; });
-    const done = await api("/api/reader-reports/close", { method: "POST", body: { ids: spot.ids, state } });
+  const close = async (spot, state, buttons, text) => {
+    const open = buttons.filter((b) => !b.disabled);
+    open.forEach((b) => { b.disabled = true; });
+    const done = await api("/api/reader-reports/close", { method: "POST", body: { ids: spot.ids, state, ...(state === "fixed" && text ? { text } : {}) } });
     if (!done.ok) {
-      buttons.forEach((b) => { b.disabled = false; });
+      open.forEach((b) => { b.disabled = false; });
       return toast(message(done));
     }
     toast(state === "spam" ? "Dismissed as spam." : "Closed.");
@@ -92,6 +93,9 @@ async function readerReportView(sourceId) {
     record.spots.map((spot) => {
       const buttons = [];
       const where = spot.where || {};
+      const choices = spot.destination.choices || [];
+      const heading = `fix-${spot.ids[0]}`;
+      let chosen = null;
       const open = where.document
         ? el("a", { class: "link-button", href: `#/doc/${encodeURIComponent(where.document)}${where.page ? `/page/${where.page}?reported=${encodeURIComponent(spot.quote || "")}` : ""}`,
             text: where.page ? `Open page ${where.page} at these words` : "Open the document" })
@@ -102,12 +106,17 @@ async function readerReportView(sourceId) {
         where.found === false ? el("p", {}, pill("ok", "No longer in the reviewed text: likely fixed already")) : "",
         spot.changed_by.length ? el("p", { class: "small" }, "Law that changed it, as the reader chose: ", spot.changed_by.join(", ")) : "",
         // "Fixed" is about what readers have: it waits until the approved correction is public.
-        el("p", { class: "small", id: `fix-${spot.ids[0]}` }, spot.destination.verified ? pill("ok", "Correction public") : pill("medium", "Not public yet"), " ", spot.destination.words, " ",
+        el("p", { class: "small", id: heading }, spot.destination.verified ? pill("ok", "Correction public") : choices.length ? pill("medium", "Your choice") : pill("medium", "Not public yet"), " ", spot.destination.words, " ",
           spot.destination.href ? el("a", { href: spot.destination.href, target: "_blank", rel: "noopener", text: "See it as readers do ↗" }) : ""),
+        choices.length ? el("fieldset", { class: "reported-choices", "aria-describedby": heading },
+          el("legend", { class: "small", text: "Which text has the correction?" }),
+          choices.map((one) => el("div", {},
+            el("label", {}, el("input", { type: "radio", name: heading, value: one.text, on: { change: () => { chosen = one.text; buttons[0].disabled = false; } } }), " ",
+              one.language ? `${one.language.toUpperCase()} text, approval ${one.approval}` : `${one.words}, approval ${one.approval}`), " ",
+            one.href ? el("a", { class: "small", href: one.href, target: "_blank", rel: "noopener", text: "See it as readers do ↗" }) : ""))) : "",
         el("div", { class: "reported-actions" }, open, ...CLOSE_AS.map(([state, label]) => {
           const waits = state === "fixed" && !spot.destination.verified;
-          const button = el("button", { class: state === "spam" ? "muted" : "", text: label, disabled: waits, "aria-describedby": waits ? `fix-${spot.ids[0]}` : null, on: { click: () => close(spot, state, buttons) } });
-          if (waits) return button; // not among those a failed close enables again
+          const button = el("button", { class: state === "spam" ? "muted" : "", text: label, disabled: waits, "aria-describedby": waits ? heading : null, on: { click: () => close(spot, state, buttons, chosen) } });
           buttons.push(button);
           return button;
         })));

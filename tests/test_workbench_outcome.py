@@ -1,6 +1,7 @@
 """E4 and P6.2: approval, public version, last run, next action and who does it, each told apart."""
 
 import json
+from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from threading import Thread
 
@@ -66,8 +67,13 @@ def test_nothing_is_called_public_that_no_run_confirmed(was, words):
     assert words in facts("next_run", was=was)["public"]["words"]
 
 
-def text(version="ver_1", content=HASH):
-    return 200, {"text": {"id": version, "content_hash": content}}
+WORDS = "1. A person may apply."
+SENT = sha256(WORDS.encode()).hexdigest()
+
+
+def text(version="ver_1", content=SENT, words=WORDS):
+    said = {"id": version, "content_hash": content, "language": "en"}
+    return 200, {"text": said, "nodes": [], "canonical_text": words}
 
 
 @pytest.mark.parametrize(
@@ -84,7 +90,14 @@ def text(version="ver_1", content=HASH):
         ((200, {"text": ["unavailable"]}), "unconfirmed"),
         ((200, {**text()[1], "nodes": 5}), "unconfirmed"),
         ((200, {**text()[1], "nodes": ["x"]}), "unconfirmed"),
-        ((200, {"text": {**text()[1]["text"], "language": 5}}), "unconfirmed"),
+        ((200, {**text()[1], "text": {**text()[1]["text"], "language": 5}}), "unconfirmed"),
+        # V16: no words, or other words than the ones whose hash it gives. V17: a part named by a list.
+        (text(words=""), "unconfirmed"),
+        (text(words="A different reading entirely."), "unconfirmed"),
+        ((200, {k: v for k, v in text()[1].items() if k != "canonical_text"}), "unconfirmed"),
+        ((200, {**text()[1], "text": {"id": "ver_1", "content_hash": SENT}}), "unconfirmed"),
+        ((200, {**text()[1], "nodes": [{"locator": ["art_2"]}]}), "unconfirmed"),
+        ((200, {**text()[1], "nodes": [{"kind": 5}]}), "unconfirmed"),
         (OSError("down"), "unconfirmed"),
         (ValueError("not JSON"), "unconfirmed"),
     ],
@@ -99,7 +112,7 @@ def test_only_the_public_site_itself_confirms_what_readers_are_sent(monkeypatch,
             raise answer
         return answer
 
-    said = outcome.served("a/b", status(), {2: HASH}, get)
+    said = outcome.served("a/b", status(), {2: SENT}, get)
     assert said["state"] == state
     assert asked == ["https://public.example/site/v1/sources/a%2Fb/text?version=ver_1"]
 
@@ -115,7 +128,7 @@ def test_the_details_are_confirmed_only_by_an_answer_that_names_the_record(monke
 @pytest.mark.parametrize("sent", ["redirect", "list", "cut short", "not http"])
 def test_an_answer_that_is_not_the_sites_own_is_unconfirmed_and_never_an_error(monkeypatch, sent):
     """KR-AP-05: another address's answer is not the site's, and a broken one is no fault of the workbench."""
-    body = json.dumps({"text": {"id": "ver_1", "content_hash": HASH}}).encode()
+    body = json.dumps(text()[1]).encode()
 
     class Site(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -139,7 +152,7 @@ def test_an_answer_that_is_not_the_sites_own_is_unconfirmed_and_never_an_error(m
     Thread(target=server.serve_forever, daemon=True).start()
     monkeypatch.setenv(outcome.SITE, f"http://127.0.0.1:{server.server_port}")
     try:
-        assert outcome.served("a", status(), {2: HASH})["state"] == "unconfirmed"
+        assert outcome.served("a", status(), {2: SENT})["state"] == "unconfirmed"
     finally:
         server.shutdown()
         server.server_close()

@@ -8,7 +8,9 @@ The section finds the page of the review document where a report's words are, an
 longer in the reviewed text (likely fixed already). Closing a spot marks its reports fixed, nothing wrong
 or spam, with who closed them; nothing public changes because of a report. "Fixed" is a statement about what
 readers have, so it needs a destination: the document in the reported language, whose present approval is the
-one the public site itself answers with now, at a part that is there. The audit trail keeps which it was.
+one the public site itself answers with now, at a part that is there. Where that leaves more than one text it
+may be, or a report that came after the approval, the person closing it chooses the text. The audit trail keeps
+which it was, and whether it was chosen.
 """
 
 from collections import Counter
@@ -73,34 +75,56 @@ def opens_at(anchor: str | None, sent: list[dict]) -> str | None:
     return anchor or None
 
 
-def corrected_in(spot: dict, sent: list[dict], revision: int) -> tuple[list[dict], str | None]:
-    """The text readers now have in place of the one a report was made on, and why there is none. It is of
-    the present approval, in the language reported (R07, F12); the very text reported where that is still
-    sent (KT-AP-01), else the one that took its place, where only one can have."""
-    said = _primary(spot["language"])
+def answered_by(spot: dict, sent: list[dict]) -> tuple[list[dict], str]:
+    """The texts readers now have that may be the corrected one, and why it is not known to be one of them.
+    One text and no reason: it is that one. ``sent`` is every text the site sends of the work, each with the
+    approval it is of (``approval``), the document's present one (``head``) and when that was signed.
+
+    It is the very text reported where that is still sent (KT-AP-01), signed since the report (APP-01); else
+    the one that took its place in the language reported (R07, F12). Where only a person can tell which text
+    has the correction, they choose it (V18, APP-02, APP-03)."""
     same = [a for a in sent if a["text"].get("id") == spot["text_id"]] if spot["text_id"] else []
+    said = _primary(spot["language"]) or _primary(same[0]["text"].get("language") if same else None)
     if same:
-        said = said or _primary(same[0]["text"].get("language"))
-    found = same or sent
-    if said:
-        found = [a for a in found if _primary(a["text"].get("language")) == said]
+        now = [a for a in same if a["approval"] == a["head"]]
+        if not now:
+            return [], (
+                f"Readers are still sent the text it was reported on, from approval {same[0]['approval']}."
+            )
+        if spot["received_at"] >= now[0]["signed"]:
+            return [], (
+                f"The report came after approval {now[0]['head']}, on the very text it approved: nothing in it "
+                "has changed since."
+            )
+        return now, ""
+    found = [a for a in sent if not said or _primary(a["text"].get("language")) == said]
     if not found:
         return [], (
             f"This was reported on the {said.upper()} text, and readers are sent none in that language: "
             "nothing shows that they have the correction."
         )
-    now = [a for a in found if a["approval"] == revision]
+    now = [a for a in found if a["approval"] == a["head"]]
     if not now:
         return (
             [],
-            f"Readers are still sent the text it was reported on, from approval {found[0]['approval']}.",
+            f"Readers are still sent a text from before the correction, of approval {found[0]['approval']}.",
+        )
+    if spot["text_id"] and not said:
+        return now, (
+            "The text it was reported on is no longer sent, and the report does not say its language. "
+            "Choose the text that has the correction."
         )
     if len(now) > 1:
-        return [], (
-            f"Readers are sent {len(now)} texts it may be about, and the one reported is not among them: "
-            "nothing shows which has the correction."
+        return (
+            now,
+            f"Readers are sent {len(now)} texts it may be about. Choose the one that has the correction.",
         )
-    return now, None
+    if not spot["text_id"] and spot["received_at"] >= now[0]["signed"]:
+        return now, (
+            f"The report came after approval {now[0]['head']} was signed. Choose the text if readers were sent "
+            "it only since."
+        )
+    return now, ""
 
 
 def install(app: FastAPI, store: Store, library, admin: AccessAdmin | None, review) -> None:
@@ -201,26 +225,14 @@ def install(app: FastAPI, store: Store, library, admin: AccessAdmin | None, revi
                     return {"document": document["id"], "page": page["page"], "found": True}
         return {"document": candidates[0]["id"] if candidates else None, "page": None, "found": False}
 
-    def destination(source_id: str, spot: dict, document_id: str | None) -> dict:
-        """Whether readers have the document as it is now approved, which is what "fixed" says of a spot."""
-        document = next((d for d in documents_of(source_id) if d["id"] == document_id), None)
-        if document is None:
-            return {"verified": False, "words": "No review document is published as this record."}
-        said, own = spot["language"], document.get("language")
-        if said and own and _primary(said) != _primary(own):
-            return {
-                "verified": False,
-                "document": document["id"],
-                "words": f"This was reported on the {said.upper()} text, and only the {own.upper()} one is here: "
-                "nothing shows that readers have the correction in that language.",
-            }
+    def standing(source_id: str, document: dict, part: str) -> dict:
+        """What readers have of one document: the texts the site sends of it, or in ``words`` why nothing
+        shows that they have it as it is now approved."""
         approvals = store.approvals(document["id"])
         head = approvals[0] if approvals else None
         status = store.publication_statuses().get(document["id"])
         public = outcome.public(status)
-        # Words are fixed by a public text; the title, status and other details by a public record.
-        part = "record" if spot["scope"] == "record" and spot["reason"] not in OF_THE_TEXT else "text"
-        out = {"verified": False, "document": document["id"], "approval": (head or {}).get("revision")}
+        out = {"document": document, "head": (head or {}).get("revision"), "sent": [], "words": None}
         if not review.approved(document):
             waits = outcome.approval(head, False, False)["words"]
             return out | {"words": f"{waits}. Readers do not have the correction yet."}
@@ -234,20 +246,79 @@ def install(app: FastAPI, store: Store, library, admin: AccessAdmin | None, revi
         # Only the public site can say what readers have now: what an earlier run left is no proof (C19).
         if now["state"] != "served" and not (part == "record" and now["state"] == "details"):
             return out | {"words": f"{now['words']}. {now.get('why', '')}".strip()}
-        if part == "text":
-            sent, why = corrected_in(spot, sent, head["revision"])
-            if why:
-                return out | {"words": why}
-        at = opens_at(spot["anchor"], sent)
-        moved = "" if at == (spot["anchor"] or None) else (
-            " The part reported is no longer in it, so the link opens "
-            + ("the part around it." if at else "the whole text.")
-        )  # fmt: skip
-        return out | {
-            "verified": True,
-            "words": f"Approval {head['revision']} is public, confirmed by the public site.{moved}",
-            "href": outcome.address(source_id, at),
-        }
+        signed = {"head": head["revision"], "signed": head["created_at"], "document": document["id"]}
+        return out | {"sent": [answer | signed for answer in sent], "signed": head["created_at"]}
+
+    def destination(source_id: str, spot: dict, first: str | None, chosen: str | None = None) -> dict:
+        """Whether readers have the correction, which is what "fixed" says of a spot: which text it is, or the
+        ones a person may choose from (``choices``). ``first`` is the document the words were found in."""
+        documents = sorted(documents_of(source_id), key=lambda d: d["id"] != first)
+        if not documents:
+            return {"verified": False, "words": "No review document is published as this record."}
+        # Words are fixed by a public text; the title, status and other details by a public record.
+        part = "record" if spot["scope"] == "record" and spot["reason"] not in OF_THE_TEXT else "text"
+        said = _primary(spot["language"])
+        there = [standing(source_id, document, part) for document in documents]
+        ready = [one for one in there if not one["words"]]
+
+        def shown(answer: dict) -> dict:
+            at = opens_at(spot["anchor"], [answer])
+            moved = "" if at == (spot["anchor"] or None) else (
+                " The part reported is no longer in it, so the link opens "
+                + ("the part around it." if at else "the whole text.")
+            )  # fmt: skip
+            return {
+                "document": answer["document"],
+                "approval": answer["head"],
+                "text": answer["text"]["id"],
+                "language": answer["text"].get("language"),
+                "words": f"Approval {answer['head']} is public, confirmed by the public site.{moved}",
+                "href": outcome.address(source_id, at, answer["text"]),
+            }
+
+        if part == "record" and ready:
+            one = ready[0]
+            out = {
+                "document": one["document"]["id"],
+                "approval": one["head"],
+                "href": outcome.address(source_id),
+            }
+            if spot["received_at"] >= one["signed"] and chosen != one["document"]["id"]:
+                why = (
+                    f"The report came after approval {one['head']} was signed. Confirm it if readers were sent "
+                    "the corrected details only since."
+                )
+                choice = out | {
+                    "text": one["document"]["id"],
+                    "language": None,
+                    "words": "The details as they are now",
+                }
+                return out | {"verified": False, "words": why, "choices": [choice]}
+            words = f"Approval {one['head']} is public, confirmed by the public site."
+            return out | {"verified": True, "words": words}
+        found, why = (
+            answered_by(spot, [answer for one in ready for answer in one["sent"]]) if ready else ([], "")
+        )
+        picked = [answer for answer in found if answer["text"]["id"] == chosen]
+        if picked or found and not why:
+            return shown((picked or found)[0]) | {"verified": True}
+        if found:
+            return {"verified": False, "words": why, "choices": [shown(answer) for answer in found]}
+        # The document in the language reported says best what it waits for.
+        own = [one for one in there if not said or _primary(one["document"].get("language")) in ("", said)]
+        waits = next((one for one in own if one["words"]), None)
+        if waits is None and ready:
+            return {"verified": False, "document": (own or ready)[0]["document"]["id"], "words": why}
+        waits = waits or there[0]
+        words = waits["words"]
+        if not own:
+            others = ", ".join(sorted({_primary(d.get("language")).upper() for d in documents}))
+            words = (
+                f"This was reported on the {said.upper()} text, and only {others} is here: nothing shows that "
+                "readers have the correction in that language."
+            )
+        out = {"verified": False, "document": waits["document"]["id"], "approval": waits["head"]}
+        return out | {"words": words}
 
     @app.get("/api/reader-reports")
     def listed(request: Request):
@@ -283,25 +354,31 @@ def install(app: FastAPI, store: Store, library, admin: AccessAdmin | None, revi
         documents = documents_of(source_id)
         for spot in record["spots"]:
             spot["where"] = locate(spot, documents)
-            spot["destination"] = destination(source_id, spot, spot["where"]["document"])
+            dated = spot | {"received_at": datetime.fromisoformat(spot["last"])}
+            spot["destination"] = destination(source_id, dated, spot["where"]["document"])
+            if not spot["quote"]:  # no words to find it by: the document whose text answers it
+                spot["where"]["document"] = spot["destination"].get("document") or spot["where"]["document"]
         return record
 
     @app.post("/api/reader-reports/close")
     def close(request: Request, body: dict):
         who = operator(request, write=True)
-        ids, state = body.get("ids"), body.get("state")
+        ids, state, chosen = body.get("ids"), body.get("state"), body.get("text")
         if state not in CLOSED:
             raise HTTPException(422, "state must be fixed, nothing_wrong or spam")
         if not isinstance(ids, list) or not 1 <= len(ids) <= 1000 or not all(isinstance(i, int) for i in ids):
             raise HTTPException(422, "ids must list the reports to close")
+        if chosen is not None and not isinstance(chosen, str):
+            raise HTTPException(422, "text must name the text that has the correction")
         went = None
         if state == "fixed":
             named = [row for row in open_rows() if row["id"] in set(ids)]
             if len({(row["source_id"], spot_of(row)) for row in named}) > 1:
                 raise HTTPException(422, "Close one place at a time as fixed.")
             if named:
-                where = locate(named[0], documents_of(named[0]["source_id"]))
-                went = destination(named[0]["source_id"], named[0], where["document"])
+                spot = named[0] | {"received_at": max(row["received_at"] for row in named)}
+                where = locate(spot, documents_of(spot["source_id"]))
+                went = destination(spot["source_id"], spot, where["document"], chosen)
                 if not went["verified"]:
                     raise HTTPException(409, f"Not closed as fixed. {went['words']}")
         with admin.accounts.engine.begin() as connection:
@@ -322,6 +399,7 @@ def install(app: FastAPI, store: Store, library, admin: AccessAdmin | None, revi
                     "ids": ids,
                     "state": state,
                     "approval": (went or {}).get("approval"),
+                    "chosen": bool(chosen and went),
                     "destination": (went or {}).get("href"),
                 },
             )

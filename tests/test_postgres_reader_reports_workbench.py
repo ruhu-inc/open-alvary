@@ -5,6 +5,9 @@ document where the words are, and close each spot on its own; nobody else sees t
 "What best describes you?" and "Which country do you mainly work in?" are kept only as they chose, shown in
 Access, counted as totals, exported with their data and refused when not from the lists."""
 
+from datetime import UTC, datetime
+from hashlib import sha256
+
 import pytest
 from fastapi.testclient import TestClient
 from test_postgres import pg_engine as pg_engine
@@ -104,11 +107,43 @@ def test_reviewers_see_reports_by_spot_find_the_page_and_close_each_spot(bench):
     assert reviewer.get(f"/api/reader-reports/{WORK}").json()["reports"] == 2
 
 
+LATER = datetime(2100, 1, 1, tzinfo=UTC)
+EARLIER = datetime(2001, 1, 1, tzinfo=UTC)
+
+
+def reading(revision):
+    return f"The words of approval {revision}."
+
+
+def signed(revision, when=LATER):
+    """An approval, signed after any report the test records unless it says otherwise."""
+    digest = sha256(reading(revision).encode()).hexdigest()
+    return {"revision": revision, "decision": "approved", "text_sha256": digest, "created_at": when}
+
+
+def text_of(version, language, locator="art_9", revision=2):
+    said = {"id": version, "content_hash": signed(revision)["text_sha256"], "language": language}
+    nodes = [{"id": "n1", "kind": "article", "locator": locator}]
+    return {"text": said, "canonical_text": reading(revision), "nodes": nodes}
+
+
+def page(language, version):
+    return f"https://public.example/sources/{WORK}?lang={language}&version={version}"
+
+
 def test_a_spot_closes_as_fixed_only_when_the_approved_correction_is_public(bench, monkeypatch):
     _, app, reports = bench
     store, document = app.state.store, DOCS[0]["id"]
     reports.record(
-        WORK, {"scope": "quote", "reason": "words_wrong", "text_id": "t-1", "quote": "forty days"}, "aa" * 16
+        WORK,
+        {
+            "scope": "quote",
+            "reason": "words_wrong",
+            "text_id": "t-1",
+            "language": "en",
+            "quote": "forty days",
+        },
+        "aa" * 16,
     )
     reviewer = browser(app, "reviewer@example.org")
     spot = reviewer.get(f"/api/reader-reports/{WORK}").json()["spots"][0]
@@ -117,7 +152,7 @@ def test_a_spot_closes_as_fixed_only_when_the_approved_correction_is_public(benc
     refused = reviewer.post("/api/reader-reports/close", json=fixed)
     assert refused.status_code == 409 and "Readers do not have the correction" in refused.json()["message"]
 
-    head = {"revision": 2, "decision": "approved", "text_sha256": "a" * 64}
+    head = signed(2)
     monkeypatch.setattr(store, "approvals", lambda _: [head])
     monkeypatch.setattr("workbench.review.Review.approved", lambda *_: True)
     public = {"details": "public", "text": "public", "reason": "", "publication_evidence": {}}
@@ -139,12 +174,12 @@ def test_a_spot_closes_as_fixed_only_when_the_approved_correction_is_public(benc
     assert reviewer.post("/api/reader-reports/close", json=fixed).status_code == 409
 
     def served(*_, sent, **__):
-        sent.append({"text": {"id": "ver_1", "language": "en"}, "nodes": [], "approval": 2})
+        sent.append(text_of("ver_1", "en") | {"approval": 2})
         return {"state": "served"}
 
     monkeypatch.setattr("workbench.reader_reports.outcome.served", served)
     spot = reviewer.get(f"/api/reader-reports/{WORK}").json()["spots"][0]
-    assert spot["destination"]["href"] == f"https://public.example/sources/{WORK}"
+    assert spot["destination"]["href"] == page("en", "ver_1")
     assert reviewer.post("/api/reader-reports/close", json=fixed).json() == {"closed": 1}
     [event] = [e for e in store.events() if e["action"] == "reader_reports_closed"]
     assert event["act_id"] == document and event["detail"]["approval"] == 2
@@ -159,7 +194,7 @@ def test_a_spot_is_fixed_only_as_the_public_site_answers_in_its_language_at_a_pa
     spot = {"scope": "part", "reason": "words_wrong", "text_id": "t-1"}
     reports.record(WORK, {**spot, "language": "en", "anchor": "article-2-para-1"}, "aa" * 16)
     reports.record(WORK, {**spot, "language": "fr", "anchor": "article-3"}, "bb" * 16)
-    head = {"revision": 2, "decision": "approved", "text_sha256": "a" * 64}
+    head = signed(2)
     monkeypatch.setattr(store, "approvals", lambda _: [head])
     monkeypatch.setattr("workbench.review.Review.approved", lambda *_: True)
     proof = {"record": {"revision": 2}, "versions": {"ver_1": {"revision": 2}}}
@@ -178,18 +213,18 @@ def test_a_spot_is_fixed_only_as_the_public_site_answers_in_its_language_at_a_pa
     assert refused.status_code == 409
 
     monkeypatch.setenv("ALVARY_PUBLIC_SITE_URL", "https://public.example")
-    parts = [{"id": "n1", "kind": "article", "locator": "art_2"}]
-    answer = {"text": {"id": "ver_1", "content_hash": "a" * 64, "language": "en"}, "nodes": parts}
+    answer = text_of("ver_1", "en", "art_2")
+    parts = answer["nodes"]
     monkeypatch.setattr("workbench.outcome._get", lambda url: (200, answer))
     now = spots()
     assert now["en"]["destination"]["verified"] is True
-    assert now["en"]["destination"]["href"] == f"https://public.example/sources/{WORK}#article-2"
+    assert now["en"]["destination"]["href"] == page("en", "ver_1") + "#article-2"
     assert "no longer in it" in now["en"]["destination"]["words"]
     assert now["fr"]["destination"]["verified"] is False and "FR text" in now["fr"]["destination"]["words"]
     refused = reviewer.post("/api/reader-reports/close", json={"ids": now["fr"]["ids"], "state": "fixed"})
     assert refused.status_code == 409
     parts[0]["locator"] = "art_9"  # the whole article went: the link opens the text, not a missing place
-    assert spots()["en"]["destination"]["href"] == f"https://public.example/sources/{WORK}"
+    assert spots()["en"]["destination"]["href"] == page("en", "ver_1")
 
 
 def test_a_report_closes_only_on_a_public_text_in_its_own_language(bench, monkeypatch):
@@ -205,17 +240,14 @@ def test_a_report_closes_only_on_a_public_text_in_its_own_language(bench, monkey
     reports.record(WORK, {**quote, "language": "en", "anchor": "article-9"}, "aa" * 16)
     reports.record(WORK, {**quote, "language": "fr", "anchor": "article-9"}, "bb" * 16)
     reports.record(WORK, {"scope": "record", "reason": "text_missing"}, "cc" * 16)
-    head = {"revision": 2, "decision": "approved", "text_sha256": "a" * 64}
+    head = signed(2)
     monkeypatch.setattr(store, "approvals", lambda _: [head])
     monkeypatch.setattr("workbench.review.Review.approved", lambda *_: True)
     proof = {"record": {"revision": 2}, "versions": {"ver_1": {"revision": 2}}}
     row = {"details": "public", "text": "public", "reason": "", "publication_evidence": proof}
     monkeypatch.setattr(store, "publication_statuses", lambda: {document: row})
     monkeypatch.setenv("ALVARY_PUBLIC_SITE_URL", "https://public.example")
-    answer = {
-        "text": {"id": "ver_1", "content_hash": "a" * 64, "language": "en"},
-        "nodes": [{"id": "n1", "kind": "article", "locator": "art_2"}],
-    }
+    answer = text_of("ver_1", "en", "art_2")
     monkeypatch.setattr("workbench.outcome._get", lambda url: (200, answer))
     reviewer = browser(app, "reviewer@example.org")
 
@@ -246,7 +278,7 @@ def test_a_report_closes_on_the_very_text_it_was_made_on(bench, monkeypatch):
     reports.record(WORK, {**quote, "language": "fr", "text_id": "ver_fr"}, "bb" * 16)
     reports.record(WORK, {**quote, "language": "en", "text_id": "ver_0"}, "cc" * 16)
     reports.record(WORK, {"scope": "record", "reason": "different_law"}, "dd" * 16)
-    rows = [{"revision": n, "decision": "approved", "text_sha256": c * 64} for n, c in ((2, "a"), (1, "b"))]
+    rows = [signed(2), signed(1)]
     monkeypatch.setattr(store, "approvals", lambda _: rows)
     monkeypatch.setattr("workbench.review.Review.approved", lambda *_: True)
     made = {"ver_1": (2, "en", "art_2"), "ver_2": (2, "en", "art_9"), "ver_fr": (1, "fr", "art_9")}
@@ -260,10 +292,7 @@ def test_a_report_closes_on_the_very_text_it_was_made_on(bench, monkeypatch):
             return 200, {"id": WORK, "versions": []}
         version = url.rpartition("=")[2]
         revision, language, locator = made[version]
-        return 200, {
-            "text": {"id": version, "content_hash": "ba"[revision - 1] * 64, "language": language},
-            "nodes": [{"id": "n1", "kind": "article", "locator": locator}],
-        }
+        return 200, text_of(version, language, locator, revision)
 
     monkeypatch.setattr("workbench.outcome._get", get)
     reviewer = browser(app, "reviewer@example.org")
@@ -274,7 +303,7 @@ def test_a_report_closes_on_the_very_text_it_was_made_on(bench, monkeypatch):
 
     now = spots()
     # Its own text no longer has the part: the link opens that text, never the other edition's part.
-    assert now["ver_1"]["destination"]["href"] == f"https://public.example/sources/{WORK}"
+    assert now["ver_1"]["destination"]["href"] == page("en", "ver_1")
     assert "from approval 1" in now["ver_fr"]["destination"]["words"]
     assert "2 texts it may be about" in now["ver_0"]["destination"]["words"]
 
@@ -285,6 +314,106 @@ def test_a_report_closes_on_the_very_text_it_was_made_on(bench, monkeypatch):
     assert [close(key) for key in ("ver_fr", "ver_0", "ver_1")] == [409, 409, 200]
     row.update(text="withdrawn", publication_evidence={"record": {"revision": 2}, "versions": {}})
     assert close("different_law") == 409
+
+
+@pytest.fixture
+def editions(bench, monkeypatch):
+    """A work of two documents, "en" and "fr" in that order, and what readers have of each: ``public`` maps a
+    document to (language, version, approval revision, when it was signed). A document not in it waits."""
+    _, app, reports = bench
+    store, public = app.state.store, {}
+    first = DOCS[0]
+    both = [
+        {**first, "id": f"{WORK}-{n}", "work": WORK, "language": code} for n, code in ((1, "en"), (2, "fr"))
+    ]
+    monkeypatch.setattr(_MiniLibrary, "documents", lambda _: [dict(d) for d in both])
+    monkeypatch.setattr(store, "approvals", lambda d: [signed(*public[d][2:])] if d in public else [])
+    monkeypatch.setattr("workbench.review.Review.approved", lambda _, d, *__: d["id"] in public)
+
+    def statuses():
+        return {
+            d: {"details": "public", "text": "public", "reason": "",
+                "publication_evidence": {"record": {"revision": n}, "versions": {version: {"revision": n}}}}
+            for d, (_, version, n, _) in public.items()
+        }  # fmt: skip
+
+    def get(url):
+        version = url.rpartition("version=")[2]
+        return 200, next(text_of(v, code, "art_9", n) for code, v, n, _ in public.values() if v == version)
+
+    monkeypatch.setattr(store, "publication_statuses", statuses)
+    monkeypatch.setenv("ALVARY_PUBLIC_SITE_URL", "https://public.example")
+    monkeypatch.setattr("workbench.outcome._get", get)
+    reviewer = browser(app, "reviewer@example.org")
+
+    def spot():
+        return reviewer.get(f"/api/reader-reports/{WORK}").json()["spots"][0]
+
+    def close(**chosen):
+        body = {"ids": spot()["ids"], "state": "fixed", **chosen}
+        return reviewer.post("/api/reader-reports/close", json=body)
+
+    return public, both, reports, spot, close, store
+
+
+@pytest.mark.parametrize("order", [("en", "fr"), ("fr", "en")])
+def test_a_missing_text_is_answered_by_the_document_that_is_public_whatever_its_id(editions, order):
+    """V18."""
+    public, both, reports, spot, close, _ = editions
+    for document, code in zip(both, order, strict=True):
+        document["language"] = code
+    french = next(d["id"] for d in both if d["language"] == "fr")
+    reports.record(WORK, {"scope": "record", "reason": "text_missing"}, "aa" * 16)
+    assert close().status_code == 409
+    public[french] = ("fr", "ver_fr", 2, LATER)
+    now = spot()
+    assert now["destination"]["href"] == page("fr", "ver_fr") and now["where"]["document"] == french
+    assert close().json() == {"closed": 1}
+
+
+def test_a_person_chooses_where_several_texts_may_be_the_corrected_one(editions):
+    """APP-03, V18."""
+    public, both, reports, spot, close, store = editions
+    reports.record(WORK, {"scope": "record", "reason": "different_law"}, "aa" * 16)
+    public[both[0]["id"]] = ("en", "ver_en", 2, LATER)
+    public[both[1]["id"]] = ("fr", "ver_fr", 2, LATER)
+    now = spot()["destination"]
+    assert not now["verified"] and [c["href"] for c in now["choices"]] == [
+        page("en", "ver_en"),
+        page("fr", "ver_fr"),
+    ]
+    assert close().status_code == close(text="ver_other").status_code == 409
+    assert close(text=["ver_fr"]).status_code == 422
+    assert close(text="ver_fr").json() == {"closed": 1}
+    [event] = [e for e in store.events() if e["action"] == "reader_reports_closed"]
+    assert event["act_id"] == both[1]["id"] and event["detail"]["chosen"] is True
+
+
+def test_a_report_later_than_the_approval_is_not_closed_by_it(editions):
+    """APP-01: on the very text approved nothing has changed; of the whole record a person says so."""
+    public, both, reports, spot, close, _ = editions
+    quote = {"scope": "quote", "reason": "words_wrong", "quote": "forty days", "language": "en"}
+    reports.record(WORK, {**quote, "text_id": "ver_en"}, "aa" * 16)
+    public[both[0]["id"]] = ("en", "ver_en", 2, EARLIER)
+    refused = close(text="ver_en")
+    assert refused.status_code == 409 and "came after approval 2" in refused.json()["message"]
+    assert "choices" not in spot()["destination"]
+    public[both[0]["id"]] = ("en", "ver_new", 2, EARLIER)  # signed before, published since: another text
+    assert close().json() == {"closed": 1}
+    for reason, chosen in (("text_missing", "ver_new"), ("details_wrong", both[0]["id"])):
+        reports.record(WORK, {"scope": "record", "reason": reason}, "aa" * 16)
+        assert close().status_code == 409
+        assert close(text=chosen).json() == {"closed": 1}
+
+
+def test_a_report_of_a_text_no_longer_sent_that_names_no_language_waits_for_a_choice(editions):
+    """APP-02: a French text's report closed on the English one."""
+    public, both, reports, spot, close, _ = editions
+    quote = {"scope": "quote", "reason": "words_wrong", "quote": "forty days", "text_id": "ver_gone"}
+    reports.record(WORK, quote, "aa" * 16)
+    public[both[0]["id"]] = ("en", "ver_en", 2, LATER)
+    assert close().status_code == 409 and "does not say its language" in spot()["destination"]["words"]
+    assert close(text="ver_en").json() == {"closed": 1}
 
 
 def test_words_no_longer_in_the_reviewed_text_are_said_to_be_fixed_already(bench):

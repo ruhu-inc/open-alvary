@@ -12,7 +12,8 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable
 from datetime import datetime
-from urllib.parse import quote
+from hashlib import sha256
+from urllib.parse import quote, urlencode
 
 SITE = "ALVARY_PUBLIC_SITE_URL"  # the public website's address, where this workbench may ask it
 WAIT = 5  # seconds
@@ -139,10 +140,16 @@ def asked() -> bool:
     return bool(os.environ.get(SITE))
 
 
-def address(work: str, anchor: str | None = None) -> str | None:
-    """The record's page on the public site, at one of its parts."""
+def address(work: str, anchor: str | None = None, text: dict | None = None) -> str | None:
+    """The record's page on the public site, at one of its parts: of the very text named, for the page opens
+    another language otherwise (V15)."""
     site = os.environ.get(SITE, "").rstrip("/")
-    return f"{site}/sources/{quote(work, safe='')}{f'#{quote(anchor)}' if anchor else ''}" if site else None
+    if not site:
+        return None
+    named = {"lang": (text or {}).get("language"), "version": (text or {}).get("id")}
+    query = urlencode({name: value for name, value in named.items() if value})
+    at = f"#{quote(anchor)}" if anchor else ""
+    return f"{site}/sources/{quote(work, safe='')}{f'?{query}' if query else ''}{at}"
 
 
 class _Here(urllib.request.HTTPRedirectHandler):
@@ -168,13 +175,22 @@ def _get(url: str) -> tuple[int, dict]:
 
 def _a_text(answer: dict) -> bool:
     """Whether an answer has the shape of a text the site sends: anything else is no answer, never an error
-    here (F13)."""
-    text, nodes = answer.get("text"), answer.get("nodes") or []
+    here (F13, V17). It has words, and they are the ones whose hash it gives (V16)."""
+    text, nodes, words = answer.get("text"), answer.get("nodes"), answer.get("canonical_text")
     return (
         isinstance(text, dict)
-        and isinstance(text.get("language") or "", str)
+        and "language" in text
+        and isinstance(text["language"] or "", str)
+        and isinstance(words, str)
+        and bool(words.strip())
+        and sha256(words.encode()).hexdigest() == text.get("content_hash")
         and isinstance(nodes, list)
-        and all(isinstance(node, dict) for node in nodes)
+        and all(
+            isinstance(node, dict)
+            and isinstance(node.get("locator") or "", str)
+            and isinstance(node.get("kind") or "", str)
+            for node in nodes
+        )
     )
 
 
