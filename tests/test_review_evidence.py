@@ -169,9 +169,74 @@ def test_every_loss_that_changes_the_law_is_asked_about(was, now, said):
 
 
 def test_a_change_another_reading_of_the_page_has_is_a_correction():
-    was, now = "3. A fine of 500 naira is payable.", "3. A fine of 50 naira is payable."
-    assert asked([was], [now], {"ocr": "Fees\n3. A fine of 50 naira is payable. 4. Rules."}) == []
-    assert asked([was], [now], {"ocr": "Fees 50\n3. A fine of 500 naira is payable."}) == ["500"]
+    was, now = "3. A fine is payable to the Rogistry clerks.", "3. A fine is payable to the clerks."
+    assert asked([was], [now], {"ocr": f"Fees\n{now} 4. Rules."}) == []
+    assert asked([was], [now], {"ocr": f"Fees\n{was}"}) == ["Rogistry"]
+
+
+@pytest.mark.parametrize("was,now", [
+    ("3. It shall not apply to children.", "3. It shall apply to children."),
+    ("3. The rate is 12 per cent.", "3. The rate is per cent."),
+    ("3. The rate is 12 per cent.", "3. The rate is 1 per cent."),
+    ("3. An instrument referred to in subsection (1) must be in writing.",
+     "3. An instrument referred to in subsection must be in writing."),
+    ("3. The fee is US$ 500.", "3. The fee is US 500."),
+])  # fmt: skip
+def test_no_other_reading_excuses_a_lost_figure_sign_or_negative(was, now):
+    """E06: the only other reading had missed the same word."""
+    assert asked([was], [now], {"ocr": now}) and asked([was], [now])
+
+
+def test_what_a_person_took_from_another_reading_is_not_asked_again():
+    flag = {"severity": "high", "kind": "changed", "primary": "section 198", "tokens": [4, 5],
+            "checks": {"mineru": "section 199"}, "readers_disagreeing": ["mineru"]}  # fmt: skip
+    was, now = "3. Accounts under section 198 and 198.", "3. Accounts under section 199 and 198."
+    page = {"page": 1, "nodes": [para(was)], "flags": [flag], "checks": {"mineru": now}}
+
+    def left(now, **answer):
+        said = {content.flag_id(1, flag): answer} if answer else {}
+        saved = {"page": 1, "revision": 1, "units": [para(now)], "resolutions": said}
+        return len(source_regions.left_out({"pages": [page]}, [saved], "en"))
+
+    took = {"decision": "use_check", "reader": "mineru"}
+    assert left(now) == 1 and left(now, **took) == 0
+    assert left("3. Accounts under section 19 and 198.", **took) == 1  # not what was taken
+    assert left("3. Accounts under section 199 and 199.", **took) == 1  # one answer, one change
+    assert left(now, decision="keep") == 1  # E06: kept, and then taken out
+
+
+@pytest.mark.parametrize("was,now", [
+    # E04: a number's brackets.
+    ("3. See regulation 2(1) of this Act.", "3. See regulation 21 of this Act."),
+    ("3. It applies under section 9(2).", "3. It applies under section 92."),
+    ("3. Subject to section 5 (1) (b) of this Act.", "3. Subject to section 51(b) of this Act."),
+    ("3. Subject to section 29(1)(b).", "3. Subject to section 291b."),
+    # E05: a sign that touches a word, or a figure on one side only.
+    ("3. Contribute US$ 500.", "3. Contribute US 500."),
+    ("3. The ratio is 1: 10.", "3. The ratio is 1 10."),
+    ("3. The ratio is 1 :10.", "3. The ratio is 1 10."),
+    ("3. The term is 12- 24 months.", "3. The term is 12 24 months."),
+    ("3. Le taux est de ,5 %.", "3. Le taux est de 5 %."),
+    ("3. The licence is nottransferable.", "3. The licence is transferable."),
+    ("3. The licence is not/transferable.", "3. The licence is transferable."),
+])  # fmt: skip
+def test_what_says_what_a_figure_is_is_never_lost_unasked(was, now):
+    for language in ("en", "fr", None):
+        assert asked([was], [now], language=language), language
+        assert asked([was], [was.replace("  ", " ")], language=language) == []
+
+
+@pytest.mark.parametrize("was,now", [
+    ("3. Section 5 (1) (b) applies.", "3. Section 5(1)(b) applies."),
+    ("3. Pay US$ 500.", "3. Pay US$500."),
+    ("3. Pay US$ 500.", "3. Pay US $500."),
+    ("3. From 12- 24 months.", "3. From 12 - 24 months."),
+    ("3. The ratio is 1: 10.", "3. The ratio is 1:10."),
+    ("3. In 2024: members, 5, and (see above) others.", "3. In 2024, members 5 and see above others."),
+    ("(l) returns", "(1) returns"),
+])  # fmt: skip
+def test_the_same_figure_written_otherwise_is_no_loss(was, now):
+    assert asked([was], [now]) == []
 
 
 def test_words_said_twice_and_left_once_are_lost_and_words_moved_are_not():
@@ -262,7 +327,7 @@ def test_other_readings_that_disagree_do_not_excuse_a_loss():
     was, now = "3. They shall not pay 100.", "3. They shall pay 100."
     assert asked([was], [now], {"ocr": now, "second": was}) == ["not"]
     assert asked(["3. Cyane cyane mu gihugu."], ["3. Cyane mu gihugu."], {"ocr": "3. Cyane cyane mu gihugu."})
-    assert asked([was], [now], {"ocr": now}) == [] == asked([was], [now], {"ocr": now, "second": now})
+    assert asked([was], [now], {"ocr": now, "second": now}) == ["not"]  # nor do two that lack it (E06)
 
 
 def test_words_read_at_the_end_of_a_section_belong_in_it():
@@ -370,6 +435,26 @@ def test_an_answer_is_given_for_the_very_words_shown():
     for lines in (["Page 2", "Page 3"], ["- Page 7 of 9 -", "- Page 8 of 9 -"]):
         assert len({i.same for i in questions(*lines)}) == 1, lines
     assert len({i.same for i in questions("1/3", "2 of 3", "3/3", first=1)}) == 1
+
+
+def test_the_pages_own_number_is_one_question_however_the_line_gives_it():
+    """KW-LR-05: a bare number at the foot of 40 pages was 40 questions."""
+
+    def questions(line, pages=40, first=1):
+        read = [{"page": n, "nodes": [para(line(n)), para("3. Law.")]} for n in range(first, first + pages)]
+        saved = [{"page": p["page"], "revision": 1, "units": [para("3. Law.")]} for p in read]
+        found = source_regions.left_out({"pages": read}, saved)
+        assert len(found) == pages  # each is still shown, and answered with the others
+        return len({issue.same for issue in found})
+
+    for line in (lambda n: f"{n}", lambda n: f"- {n} -", lambda n: f"{n + 311}", lambda n: f"Page {n + 4}",
+                 lambda n: f"Act No. 5 of 2024  {n}", lambda n: f"A {n + 120} Gazette 2024",
+                 lambda n: f"Gakenke District Land Use Plan 2024-2034 {n}"):  # fmt: skip
+        assert questions(line) == 1, line(1)
+    for line in (lambda n: f"Tax payable {n + 500}", lambda n: f"Section {n}", lambda n: f"{n}. Repealed.",
+                 lambda n: f"₦{n}", lambda n: f"{n}%", lambda n: f"Page {n * 10}%",
+                 lambda n: f"{n * 7}", lambda n: f"{n} months"):  # fmt: skip
+        assert questions(line) == 40, line(1)
 
 
 def test_another_reading_counts_only_in_the_same_place():

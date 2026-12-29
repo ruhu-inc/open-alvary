@@ -712,7 +712,9 @@ def asked_of(record, title, citation, summary, others) -> list[dict]:
         return []
     asked = [("title", title), ("citation", citation), ("summary", summary), *(("name", o) for o in others)]
     items = [
-        {"id": told_id(text), "kind": kind, "text": text} for kind, text in asked if text and text != NAME_WITHHELD
+        {"id": told_id(text), "kind": kind, "text": text}
+        for kind, text in asked
+        if text and text != NAME_WITHHELD
     ]
     if link := official_link(record):
         items.append({"id": f"link:{link}", "kind": "link", "text": link})

@@ -1226,6 +1226,8 @@ def final_pages(reading: dict, latest: dict[int, dict]) -> list[dict]:
                 "page": page["page"],
                 "units": revision["units"] if revision else units_from(page),
                 "revision": revision["revision"] if revision else 0,
+                # What was said of the flags, so that nobody is asked again of what they answered.
+                "resolutions": revision.get("resolutions") if revision else None,
             }
         )
     return pages

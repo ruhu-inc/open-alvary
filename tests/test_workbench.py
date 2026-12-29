@@ -399,7 +399,7 @@ def test_approval_waits_for_every_page_and_high_flag_and_binds_the_content(world
         approver,
         expected=2,
         units=[{"kind": "paragraph", "text": "1. Accounts prepared under section 199 of this Act!"}],
-        resolutions={flag_id(): {"decision": "edited"}},
+        resolutions={flag_id(): {"decision": "use_check", "reader": "mineru"}},
     )
     assert (
         approver.get(f"/api/documents/{ACT}/export").json()["approved"] is False

@@ -200,12 +200,13 @@ WEIGHTY = {
 }  # fmt: skip
 LIST_MARK = re.compile(r"(?:\([a-z0-9]{1,5}\))+|[a-z0-9]{1,3}\)", re.IGNORECASE)
 ROMAN = re.compile(r"[ivxlcdm]{2,}")
-TURNED = re.compile(r"(?:non|un|in|im|il|ir|dis|mis)-?|\w+-")  # a beginning that turns a word round
+TURNED = re.compile(r"(?:not|non|un|in|im|il|ir|dis|mis)[-/]?|\w+[-/]")  # a beginning that turns a word round
 ALIKE, NEARLY = 0.75, 0.5  # how much of two words is one: a word respelt, and one a scan may have garbled
 SAME_GLYPH = str.maketrans("lio|", "1101")  # what a scan cannot tell apart
 
 
 DASHES = str.maketrans("‐‑‒–—−", "------")
+JOINED = re.compile(r"(?<=[^\W\d])[-/]+(?=[^\W\d])")  # "not-transferable", "not/transferable"
 HYPHEN = re.compile(r"(?<=[^\W\d])-+(?=[^\W\d])")  # between letters, where a line's end or a scan leaves one
 THOUSANDS = re.compile(r"(?<![\d.,])[1-9]\d{0,2}(?:,\d{3})+(?![\d,])")
 
@@ -243,6 +244,44 @@ def _bare(word: str) -> str:
     return re.sub(r"(?<=\d)\s(?=\d{3})", "", core)
 
 
+BRACKETED = re.compile(r"\(\s*([^\W_]{1,5})\s*\)")
+BETWEEN = re.compile(r"(?<=[\d)])\s*([:/-])\s*(?=[(\d])")
+BEFORE = re.compile(r"(?<![\w.,)])([.,])(?=\d)")
+
+
+def _marks(words: list[str], first: int, last: int) -> Counter:
+    """What stands beside the figures of some words of a line and says what they are: a number's brackets, a
+    sign of money or measure, what parts two figures, and a decimal point before one. They are counted as they
+    are written, before words are compared bare: "2(1)" is not "21", "US$" not "US", nor "12- 24" "12 24" (E04,
+    E05). A scan's own confusions ("(1)" and "(l)") are one mark."""
+    said = " ".join(words[first:last]).translate(DASHES)
+    beside = " ".join(words[max(0, first - 1) : last + 1]).translate(DASHES)
+    found = Counter(c for c in said if _measure(c))
+    for inside in BRACKETED.findall(said):
+        mark = inside.casefold()
+        if len(mark) == 1 or ROMAN.fullmatch(mark) or any(c.isdigit() for c in mark):
+            found[f"({mark.translate(SAME_GLYPH)})"] += 1
+    found.update(BETWEEN.findall(beside))
+    found.update(BEFORE.findall(said))
+    return found
+
+
+def _marks_changed(
+    said: list[str], now: list[str], a: int, b: int, c: int
+) -> list[tuple[int, int, int, int]]:
+    """The words of an unchanged run that are the same bare, and have lost such a mark: each as (its place in the
+    original, one past it, its place now, one past it). One that only passed to the word beside is there."""
+    out = []
+    for k in range(b - a):
+        x, y = a + k, c + k
+        if said[x] == now[y] or not _marks(said, x, x + 1) - _marks(now, y, y + 1):
+            continue
+        near = _marks(said, max(0, x - 1), x + 2) - _marks(now, max(0, y - 1), y + 2)
+        if near:
+            out.append((x, x + 1, y, y + 1))
+    return out
+
+
 def _bares(words: list[str]) -> list[str]:
     """Each word bare. A dash or a stroke by itself is a mark of the page, but between two figures it is
     part of what they say ("5 – 10 days"), a dash before a figure may be its sign ("− 12": D05), and a stroke
@@ -272,18 +311,26 @@ def _telling(word: str) -> bool:
 
 def _weighed(words: list[str]) -> Counter:
     """The words that weigh among these, and those a dash joins to another: the "not" of "not-transferable"."""
-    parts = (part for word in words for part in ([word] if _telling(word) else HYPHEN.split(word)))
+    parts = (part for word in words for part in ([word] if _telling(word) else JOINED.split(word)))
     return Counter(filter(_telling, parts))
 
 
-def _respelt(gone: list[str], new: list[str], page_words: Counter, language: str | None = None) -> bool:
+def _respelt(
+    gone: list[str], new: list[str], page_words: Counter, language: str | None = None, same_marks=False
+) -> bool:
     """Whether the words now in a place are those that were there, read again: the same letters otherwise
     parted, a mark a scan cannot tell from another ("(1)" and "(l)"), or a word spelt nearly alike that weighs
     nothing by itself. "Lawful" is not "unlawful" respelt, nor "50" "500". A comma parts thousands in English
-    ("12,000"); in French it is the decimal point, and where no language is recorded it may be (D05)."""
+    ("12,000"); in French it is the decimal point, and where no language is recorded it may be (D05). ``same_marks``:
+    the signs beside their figures are all there, so where a space stands says nothing ("US$ 500", "US$500")."""
     if language == "en":
         gone, new = ([THOUSANDS.sub(_whole_number, word) for word in words] for words in (gone, new))
     was, now = (HYPHEN.sub("", re.sub(r"[()]", "", "".join(words))) for words in (gone, new))
+    if same_marks:
+        was, now = (
+            re.sub(r"(?<=\d)[:/-](?=\d)", "", "".join(c for c in said if not _measure(c)))
+            for said in (was, now)
+        )
     if was == now or was.translate(SAME_GLYPH) == now.translate(SAME_GLYPH):
         return True
     if not now or _weighed(gone) != _weighed(new):
@@ -312,8 +359,9 @@ def _whole_number(found: re.Match) -> str:
 class _Page:
     """One page's words as the machine read them and as they now stand, and what other readers made of it."""
 
-    def __init__(self, source, units, parts: list[list[str]], checks: list, language: str | None):
+    def __init__(self, source, units, parts: list[list[str]], checks: list, language: str | None, chosen=()):
         self.source, self.units, self.language = source, units, language
+        self.chosen = list(chosen)  # (what the machine read, what a person took from another reading instead)
         self.words = Counter(word for words in source for word in _bares(words))
         # Words now on the page that no part of the original accounts for: where something moved may be.
         self.whole_parts = [_bares(words) for words in parts]
@@ -325,6 +373,16 @@ class _Page:
             self.starts.append(at)
             at += len(words)
         self._maps: list[dict[int, int]] | None = None
+
+    def was_chosen(self, gone: list[str], new: list[str]) -> bool:
+        """Whether a person answered a flag about these very words by taking the other reading of them: they are
+        not asked again. Each such answer accounts for one change."""
+        for one in self.chosen:
+            read, taken = one
+            if _times(gone, read) and (_times(new, taken) if new else not _times(gone, taken)):
+                self.chosen.remove(one)
+                return True
+        return False
 
     def also_read(self, first: int, last: int, now: list[str]) -> bool:
         """Whether another reading of the page has ``now`` in the very place of the words first to last (of the
@@ -393,20 +451,34 @@ def _dropped(
     said: list[str], now: list[str], page: _Page | None, start: int = 0, language: str | None = None
 ) -> list[tuple[str, str]]:
     """The runs of a part's words that review took out, or put others in the place of: every one, however
-    short (R03, F05), but words respelt, words another reading of the page has as review left them, a word
+    short (R03, F05), but words respelt, words another reading of the page has as review left them where
+    they weigh nothing by themselves, a word
     printed or read twice running, and words that have moved."""
     here, there = _bares(said), _bares(now)
-    runs = []
+    runs, places = [], []
     for how, a, b, c, d in SequenceMatcher(None, here, there, autojunk=False).get_opcodes():
+        if how == "equal":
+            places += [(*place, True) for place in _marks_changed(said, now, a, b, c)]
+        elif how != "insert":
+            places.append((a, b, c, d, False))
+    for a, b, c, d, only_marks in places:
         gone, new = [w for w in here[a:b] if w], [w for w in there[c:d] if w]
-        if how not in ("delete", "replace") or not gone:
+        if not gone:
             continue
-        if _respelt(gone, new, page.words if page else Counter(), page.language if page else language):
+        unmarked = only_marks or bool(_marks(said, a, b) - _marks(now, c, d))
+        beside = (_marks(said, max(0, a - 1), b + 1), _marks(now, max(0, c - 1), d + 1))
+        words, spoken = (page.words, page.language) if page else (Counter(), language)
+        if not unmarked and _respelt(gone, new, words, spoken, beside[0] == beside[1]):
+            continue
+        if page and page.was_chosen(gone, new):
             continue
         twice = _doubled(said, here, a, b) and not (page and page.printed_twice(gone))
         if not new and (twice or page and page.moved(gone, there, a == 0)):
             continue
-        if page and page.also_read(start + a, start + b, there[c:d]):
+        # Another reading may have missed the very word that is lost: it excuses no figure, no sign and no word
+        # that turns or bounds a sentence (E06). A person says so, by answering the flag or this question.
+        weighs = unmarked or bool(_weighed(gone) - _weighed(new))
+        if page and not weighs and page.also_read(start + a, start + b, there[c:d]):
             continue
         near = (
             f"after “{' '.join(said[max(0, a - 4) : a])}”" if a else f"before “{' '.join(said[b : b + 4])}”"
@@ -442,19 +514,65 @@ def _furniture(node: dict) -> str:
     return clean(str(node.get("text") or ""))
 
 
-SAYS_PAGE = re.compile(r"\W*page\s+\d{1,4}(?:\s*(?:of|sur|/)\s*\d{1,4})?\W*")
+SAYS_PAGE = re.compile(r"\W*page\s+\d{1,4}(?:\s*(?:of|sur|/)\s*\d{1,4})?[^\w%‰]*")
 OF_PAGES = re.compile(r"\W*(\d{1,4})\s*(?:of|sur|/)\s*(\d{1,4})\W*")
+FIGURE = re.compile(r"\d+")
+# A line of the law or a sum, not one that runs over the pages.
+SAYS_LAW = re.compile(
+    r"\b(?:sections?|regulations?|rules?|articles?|paragraphs?|parts?|chapters?|schedules?|items?|forms?|tables?|"
+    r"ingingo|umutwe|chapitre|titre|annexe?s?|fees?|fine|tax|sum|penalty|rate|payable|months?|days?|years?)\b|"
+    r"[#\d][.)]\s+\w"
+)
+ALONE, WITH_WORDS = (
+    5,
+    8,
+)  # pages on which a number goes up with the page before it is known for the page's own
 
 
-def running_head(words: str, page: int, pages: int) -> str:
+def _numbered(words: str, page: int):
+    """What each number of a short line would be if it were the page's own: (the line without it, how far it is
+    ahead of the page). One number of a line at most is; the others are the same on every page."""
+    said = " ".join(words.casefold().split())
+    if len(said) > 120:
+        return
+    for found in FIGURE.finditer(said):
+        if len(found[0]) <= 4:
+            yield f"{said[: found.start()]}#{said[found.end() :]}", int(found[0]) - page
+
+
+class Running:
+    """The lines of a document that carry its pages' own numbers, as they were read: the same line on many pages,
+    its number as far ahead of the page on every one (KW-LR-05). "Tax payable 500" and "501" are two sums."""
+
+    def __init__(self, reading: dict):
+        self.reading, self._seen = reading, None
+
+    def own(self, words: str, page: int) -> str | None:
+        if self._seen is None:
+            self._seen = {}
+            for one in self.reading["pages"]:
+                for node in one["nodes"]:
+                    for key in _numbered(_furniture(node), one["page"]):
+                        self._seen.setdefault(key, set()).add(one["page"])
+        for line, ahead in _numbered(words, page):
+            alone = not re.search(r"\w", line) and not any(map(_measure, line))
+            pages = len(self._seen.get((line, ahead), ()))
+            if alone and (ahead == 0 or pages >= ALONE):
+                return "#page"
+            if pages >= WITH_WORDS and not SAYS_LAW.search(line) and not any(map(_measure, line)):
+                return line
+        return None
+
+
+def running_head(words: str, page: int, pages: int, running: Running | None = None) -> str:
     """What a line left out shares with the same line on other pages, so that it is asked about once: its very
-    words. Two lines with different numbers are two questions, however they run on from page to page: "Tax
-    payable 500", "501" and "502" are three sums (F06, D06). Only a line that is nothing but the number of its
-    own page, and says so ("Page 3", "3 of 16"), is one with the same mark of the others."""
+    words, but for the number of the page itself. Any other lines with different numbers are two questions,
+    however they run on: "Tax payable 500", "501" and "502" are three sums (F06, D06)."""
     said = " ".join(words.casefold().split())
     counted = OF_PAGES.fullmatch(said)
-    own = counted and (int(counted[1]), int(counted[2])) == (page, pages)
-    return "#page" if own or SAYS_PAGE.fullmatch(said) else said
+    if SAYS_PAGE.fullmatch(said) or counted and (int(counted[1]), int(counted[2])) == (page, pages):
+        return "#page"
+    return running and running.own(words, page) or said
 
 
 def _lost(page: dict) -> str:
@@ -546,6 +664,20 @@ def _shown(words: str) -> str:
     return f"{words[: SHOWN // 2]} […{len(words) - SHOWN} more characters, {mark}…] {words[-SHOWN // 2 :]}"
 
 
+def _chosen(page: dict, now: dict) -> list[tuple[list[str], list[str]]]:
+    """What a person said of the flags of a page as it now stands by taking another reader's words: (the words
+    first read, the words taken)."""
+    answers = content.standing(page, now.get("resolutions")) if now.get("resolutions") else {}
+    out = []
+    for flag in content.page_flags(page) if answers else ():
+        answer = answers.get(flag["id"]) or {}
+        taken = (flag.get("checks") or {}).get(answer.get("reader"))
+        if answer.get("decision") == "use_check" and isinstance(taken, str):
+            read = str(flag.get("primary") or "").split()
+            out.append(tuple([w for w in _bares(words) if w] for words in (read, taken.split())))
+    return out
+
+
 def _outcomes(page: dict, now: dict, language: str | None = None) -> list[dict]:
     """What became of each region of one page: its outcome, the units it is in and its own words in them."""
     nodes = page["nodes"]
@@ -570,7 +702,9 @@ def _outcomes(page: dict, now: dict, language: str | None = None) -> list[dict]:
     checks = [
         _bares(words.split()) for words in (page.get("checks") or {}).values() if isinstance(words, str)
     ]
-    whole = _Page(left_source, units, [part for own in parts for part in own], checks, language)
+    whole = _Page(
+        left_source, units, [part for own in parts for part in own], checks, language, _chosen(page, now)
+    )
     kept_words = {place for places in moved.values() for place in places}
     for unit, words in enumerate(units):
         run: list[str] = []
@@ -655,7 +789,7 @@ def left_out(reading: dict, final: list[dict], language: str | None = None) -> l
     """Words read from the original that review took out, one issue for each part: a person says why each is
     not in the text, or puts it back, before the document can be approved (C08). ``language``: the document's."""
     found: list[Issue] = []
-    pages = len(reading["pages"])
+    pages, running = len(reading["pages"]), Running(reading)
     for page, now in zip(reading["pages"], final, strict=True):
         if not now.get("revision") or _as_read(page, now):
             continue
@@ -667,7 +801,9 @@ def left_out(reading: dict, final: list[dict], language: str | None = None) -> l
                     near = f" ({lost['near']})" if "near" in lost else ""
                     message = f"{SAID}“{lost['words']}”{near}"
                     # One line on many pages is one question; words lost from within a part are each their own.
-                    same = None if "near" in lost else running_head(lost["words"], now["page"], pages)
+                    same = (
+                        None if "near" in lost else running_head(lost["words"], now["page"], pages, running)
+                    )
                     found.append(Issue("warning", LEFT_OUT, now["page"], None, message, same))
     return found
 

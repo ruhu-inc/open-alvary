@@ -2532,7 +2532,9 @@ def test_every_text_of_a_record_that_withholds_is_asked_about_whatever_is_in_it(
     more = one_named(
         "Example Services Limited", title=title, summary="A made-up case.", also_known_as=("The case", "It")
     )
-    cited = more.identity.model_copy(update={"citations": (RecordCitation(kind="other", text="Coram X, [2026] 9"),)})
+    cited = more.identity.model_copy(
+        update={"citations": (RecordCitation(kind="other", text="Coram X, [2026] 9"),)}
+    )
     more = more.model_copy(update={"identity": cited})
     kinds = the_kinds(more)
     assert set(kinds) == {"title", "citation", "summary", "name", "link"} and kinds[0] == "title"
@@ -2560,7 +2562,9 @@ def test_an_answer_is_about_those_very_characters():
 def test_an_answered_record_stays_public_night_after_night(both_decisions, store, tmp_path, name):
     """KW-NM-01: an answered word with an accent took the record down every other night."""
     collection = Collection(tmp_path)
-    record = one_named("Example Services Limited", title=f"[Withheld] v {name} Limited", summary=f"On {name}.")
+    record = one_named(
+        "Example Services Limited", title=f"[Withheld] v {name} Limited", summary=f"On {name}."
+    )
     collection.add("rw-case", "rw-case", record=record, anonymisation="partial")
     for run in range(4):
         collection.run(store)
@@ -2759,7 +2763,13 @@ def test_an_official_link_naming_someone_withheld_is_refused_however_it_spells_t
         confirmed = frozenset({publish.wording_hash("rw-case", record)})
         return publish.catalogue_entries(
             publish.Approved(
-                "rw-case", record, ["en"], "A", datetime.now(UTC), confirmed, cleared=answered("rw-case", record)
+                "rw-case",
+                record,
+                ["en"],
+                "A",
+                datetime.now(UTC),
+                confirmed,
+                cleared=answered("rw-case", record),
             ),
             decision,
         )
