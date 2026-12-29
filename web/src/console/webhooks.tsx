@@ -96,6 +96,8 @@ export function WebhooksPage({ org }: PageProps) {
       listing.reload();
     } catch (e) {
       setError(e);
+      // It changed meanwhile: show it as it is now, so that what is confirmed next is what is there.
+      if (e instanceof ApiError && e.code === "revision_conflict") listing.reload();
     }
   }
   return (
@@ -334,9 +336,9 @@ export function WebhooksPage({ org }: PageProps) {
               className="btn danger"
               type="button"
               onClick={() => {
-                const id = deleting.id;
+                const { id, revision } = deleting;
                 setDeleting(null);
-                act(() => api(`/organisations/${org.id}/webhooks/${id}`, { method: "DELETE" }));
+                act(() => api(`/organisations/${org.id}/webhooks/${id}`, { method: "DELETE", revision }));
               }}
             >
               Delete endpoint

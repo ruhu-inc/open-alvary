@@ -179,3 +179,6 @@ def test_the_inbox_and_its_email_notice_belong_to_one_organisation(world):  # no
     assert watches.inbox(owner, organisation, BASE)["delivery"]["email"]["outcome"] == "failed"
     # Chidi has no monitor in this organisation that sends email: another's failure is not told of here.
     assert watches.inbox(member, elsewhere, BASE)["delivery"]["email"] is None
+    # Nor once it has one, made since: nothing of this organisation was in that email (R11).
+    watches.create(member, elsewhere, {"name": "New", "filters": NIGERIA, "email": "weekly"})
+    assert watches.inbox(member, elsewhere, BASE)["delivery"]["email"] is None

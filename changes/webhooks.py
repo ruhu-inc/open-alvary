@@ -666,7 +666,9 @@ class Webhooks:
                     {"u": row["url_revision"], "h": url_hash(row["url"]), "r": held.revision,
                      "e": row["id"], "w": watch_id},
                 )  # fmt: skip
-            elif watch_id not in wanted and held.allow_reference_events:
+            # A colleague's private monitor is not shown to this person, so its consent is not theirs to
+            # take back by leaving it out (KR-ORG-01).
+            elif watch_id not in wanted and held.allow_reference_events and held.mine:
                 conn.execute(text(_WITHDRAW_CONSENT.format(table=table) + " AND watch_id = :w"),
                              {"e": row["id"], "w": watch_id})  # fmt: skip
 
@@ -732,9 +734,16 @@ class Webhooks:
         with self.engine.connect() as conn:
             return self._view(conn, self._endpoint(conn, person_id, organisation_id, endpoint_id), person_id)
 
-    def delete(self, person_id, organisation_id, endpoint_id, context=None) -> None:
+    def delete(self, person_id, organisation_id, endpoint_id, context=None, *, revision=None) -> None:
+        """``revision``: the one the person confirmed; one changed since is not what they agreed to (R12)."""
         with self.engine.begin() as conn:
-            self._endpoint(conn, person_id, organisation_id, endpoint_id, lock=True)
+            row = self._endpoint(conn, person_id, organisation_id, endpoint_id, lock=True)
+            if revision not in (None, row["revision"]):
+                raise AccountError(
+                    "revision_conflict",
+                    409,
+                    "This endpoint changed since you opened this. Look at it again before you delete it.",
+                )
             conn.execute(
                 text(f"DELETE FROM {self._t(conn, 'webhook_endpoint')} WHERE id = :e"), {"e": endpoint_id}
             )
@@ -1160,7 +1169,9 @@ def deliver(
     recorded, so a slow endpoint holds no database locks. Organisations take turns: each one's oldest due
     delivery goes before any one's second, and none has more than its share of a run (M11). One delivery that fails in any way is
     recorded against it and the rest go on; once the time budget is spent, the rest wait."""
-    now = now or datetime.now(UTC)
+    if now is None:  # by the clock that said when each is due: this machine's may be a moment behind it
+        with accounts.engine.connect() as conn:
+            now = conn.execute(text("SELECT clock_timestamp()")).scalar_one()
     started = clock()
     counts = {"delivered": 0, "failed": 0, "withheld": 0, "abandoned": 0}
     with accounts.engine.begin() as conn:
@@ -1219,15 +1230,23 @@ def deliver(
 
 
 def _release(accounts, delivery_ids: list[str], now) -> None:
-    """Deliveries claimed but not reached in this run: due again at once, for the next run."""
+    """Deliveries claimed but not reached in this run: due again at once, for the next run, in the order
+    they were to be sent (KR-ORG-04): each a microsecond after the one before it, all of them past."""
     with accounts.engine.begin() as conn:
         accounts._require_instance(conn)
         conn.execute(
             text(
-                f"UPDATE {accounts._t(conn, 'webhook_delivery')} SET next_attempt_at = :now"
-                " WHERE id = ANY(:ids) AND state = 'pending' AND next_attempt_at=:lease"
+                f"UPDATE {accounts._t(conn, 'webhook_delivery')} t SET next_attempt_at = CAST(:now AS timestamptz)"
+                " - (:n - o.place) * interval '1 microsecond'"
+                " FROM unnest(CAST(:ids AS text[])) WITH ORDINALITY AS o(id, place)"
+                " WHERE t.id = o.id AND t.state = 'pending' AND t.next_attempt_at=:lease"
             ),
-            {"now": now, "ids": delivery_ids, "lease": now + timedelta(minutes=15)},
+            {
+                "now": now,
+                "ids": delivery_ids,
+                "n": len(delivery_ids),
+                "lease": now + timedelta(minutes=15),
+            },
         )
 
 

@@ -13,6 +13,7 @@ from sqlalchemy import text
 from test_postgres import migrate
 from test_postgres import pg_engine as pg_engine
 from test_postgres_m11b_references import CBN, CONSTITUTION, FOI, refer, unrefer
+from test_postgres_monitor_boundaries import colleague
 from test_postgres_watches import digests_at, person
 from test_postgres_webhooks import BASE, NIGERIA, URL, Mailer, change, plan
 from test_postgres_webhooks import world as world
@@ -237,7 +238,7 @@ def test_a_consent_that_ends_while_the_delivery_is_on_its_way_is_honoured(two):
         return resolve(host)
 
     hooks.sender.resolver = ending
-    now = datetime.now(UTC)
+    now = datetime.now(UTC) + timedelta(seconds=1)  # whichever clock is ahead
     assert deliver(accounts, hooks, Mailer(), BASE, now=now).get("deferred") == 1
     assert sent(receiver) == [] and references(accounts)[0]["state"] == "pending"
     # The next attempt names the monitor that is left, alone.
@@ -327,6 +328,26 @@ def test_saving_again_keeps_each_standing_consent_as_it_is(two):
     assert hooks.get(owner, organisation, endpoint)["reference_watch_ids"] == sorted([first, second])
     allow(two, first)
     assert generations(accounts)[first] == before[first] and generations(accounts)[second] != before[second]
+
+
+def test_a_colleagues_private_monitor_keeps_its_consent_when_another_member_saves(two):
+    """KR-ORG-01: the other member is shown neither the monitor nor its consent, so leaves both alone."""
+    (store, accounts, hooks, receiver, owner, organisation), watches, endpoint, first, second = two
+    plan(accounts, organisation, "team")
+    member = colleague(accounts, owner, organisation)
+    with accounts.engine.begin() as conn:
+        conn.execute(
+            text(f"UPDATE {accounts._t(conn, 'watch')} SET visibility = 'organisation' WHERE id = :w"),
+            {"w": second},
+        )
+    allow(two, first, second)
+    before = generations(accounts)
+    seen = hooks.get(member, organisation, endpoint)
+    assert first not in str(seen) and seen["reference_watch_ids"] == [second]
+    hooks.update(member, organisation, endpoint, {"reference_watch_ids": []})
+    after = generations(accounts)
+    assert after[first] == before[first] and after[second] != before[second]
+    assert hooks.get(owner, organisation, endpoint)["reference_watch_ids"] == [first]
 
 
 def test_a_replay_is_sent_only_under_the_consent_the_first_delivery_had(two):

@@ -617,11 +617,18 @@ class Watches:
             {"w": row["id"], "p": person_id, "e": email},
         )
 
-    def delete(self, person_id: str, organisation_id: str, watch_id: str, context=None) -> None:
-        """Deleting removes the filters and matches at once (SUB-05: within 24 hours)."""
+    def delete(self, person_id: str, organisation_id: str, watch_id: str, context=None, *, revision=None):
+        """Deleting removes the filters and matches at once (SUB-05: within 24 hours). ``revision``: the one
+        the person confirmed; one edited since is not what they agreed to delete (R12)."""
         with self.engine.begin() as conn:
             self.accounts._membership(conn, person_id, organisation_id)
-            self._watch(conn, person_id, organisation_id, watch_id, owner=True, lock=True)
+            row = self._watch(conn, person_id, organisation_id, watch_id, owner=True, lock=True)
+            if revision not in (None, row["revision"]):
+                raise AccountError(
+                    "revision_conflict",
+                    409,
+                    f"“{row['name']}” changed since you opened this. Look at it again before you delete it.",
+                )
             conn.execute(text(f"DELETE FROM {self._t(conn, 'watch')} WHERE id = :w"), {"w": watch_id})
             self.accounts._audit(
                 conn,
@@ -1012,8 +1019,8 @@ class Watches:
             ),
             {"o": organisation_id, "p": person_id},
         ).one()
-        # One email covers a person's monitors in every organisation: it is told of here only where one of
-        # theirs in this organisation is in it (KF-ORG-04).
+        # One email covers a person's monitors in every organisation: it is told of here only where a match
+        # of one of theirs in this organisation fell in its window (KF-ORG-04, R11).
         email = (
             conn.execute(
                 text(
@@ -1021,7 +1028,9 @@ class Watches:
                     f" AND outcome <> 'claimed' AND EXISTS (SELECT 1 FROM {self._t(conn, 'watch_member')} m"
                     f" JOIN {self._t(conn, 'watch')} w ON w.id = m.watch_id WHERE m.person_id = :p"
                     " AND m.email = d.cadence AND w.organisation_id = :o"
-                    " AND (w.owner_person_id = :p OR w.visibility = 'organisation'))"
+                    " AND (w.owner_person_id = :p OR w.visibility = 'organisation')"
+                    f" AND EXISTS (SELECT 1 FROM {self._t(conn, 'inbox_item')} i WHERE i.watch_id = w.id"
+                    " AND i.matched_at >= d.window_start AND i.matched_at < d.window_end))"
                     " ORDER BY window_end DESC LIMIT 1"
                 ),
                 {"p": person_id, "o": organisation_id},

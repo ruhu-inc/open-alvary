@@ -370,14 +370,16 @@ def run(accounts: Accounts, mailer: mail.Mailer, base: str, hooks: "webhooks.Web
         ("matched", lambda: match(accounts)),
     ]
     if not delivering():
-        log.warning("Digests and webhooks are off: ALVARY_CHANGES_DELIVERY is off")
+        # Nor are plan limits applied: pausing a monitor mails its owners, and nobody is paused untold.
+        log.warning("Digests, webhooks and plan limits are off: ALVARY_CHANGES_DELIVERY is off")
     else:
         steps.append(("digests", lambda: digests(accounts, mailer, base)))
         if webhooks.Sealer.from_environment() is not None or hooks._sealer is not None:
             steps.append(("webhooks", lambda: webhooks.deliver(accounts, hooks, mailer, base)))
         else:
             log.warning("Webhook delivery is off: ALVARY_WEBHOOK_KEYS is not set")
-    steps += [("paused", lambda: enforce_limits(accounts, mailer, base)), ("purged", lambda: purge(accounts))]
+        steps.append(("paused", lambda: enforce_limits(accounts, mailer, base)))
+    steps.append(("purged", lambda: purge(accounts)))
     result, failed = {}, []
     for name, step in steps:
         try:

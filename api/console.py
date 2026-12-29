@@ -1400,7 +1400,9 @@ def create_console_app(
     @app.delete(watch_path + "/{watch_id}")
     def delete_watch(request: Request, organisation_id: str, watch_id: str):
         session = guard(request, write=True)
-        watches.delete(session["person_id"], organisation_id, watch_id, context(request))
+        watches.delete(
+            session["person_id"], organisation_id, watch_id, context(request), revision=expected(request)
+        )
         return Response(status_code=204)
 
     @app.get("/api/v1/organisations/{organisation_id}/inbox")
@@ -1491,7 +1493,9 @@ def create_console_app(
     @app.delete(hook_path + "/{endpoint_id}")
     def delete_webhook(request: Request, organisation_id: str, endpoint_id: str):
         session = guard(request, write=True)
-        hooks.delete(session["person_id"], organisation_id, endpoint_id, context(request))
+        hooks.delete(
+            session["person_id"], organisation_id, endpoint_id, context(request), revision=expected(request)
+        )
         return Response(status_code=204)
 
     @app.post(hook_path + "/{endpoint_id}/rotate")

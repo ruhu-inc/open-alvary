@@ -78,7 +78,7 @@ def test_sending_can_be_switched_off_and_the_inbox_stays_complete(world, monkeyp
     monkeypatch.setenv("ALVARY_CHANGES_DELIVERY", "off")
     monkeypatch.setattr(worker, "expire", lambda *a: 0)
     ran = worker.run(accounts, Mailer(), BASE, hooks)
-    assert ran["matched"] == 1 and "digests" not in ran and "webhooks" not in ran
+    assert ran["matched"] == 1 and not {"digests", "webhooks", "paused"} & set(ran)
     assert receiver.deliveries() == [] and deliveries(accounts)[0]["state"] == "pending"
     assert len(Watches(accounts).inbox(owner, organisation, BASE)["items"]) == 1
     monkeypatch.setenv("ALVARY_CHANGES_DELIVERY", "on")

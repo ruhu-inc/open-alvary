@@ -5,6 +5,7 @@ may still be told, asked again at each read and send.
 The series, records and publications here are made up."""
 
 import json
+import random
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -22,6 +23,7 @@ from test_postgres_series_publishing import (
     edit,
     events,
     export,
+    public,
     rows,
     run,
     step,
@@ -262,6 +264,68 @@ def test_the_matcher_and_the_feed_select_the_same_changes(followed):
     served = client.get("/api/changes", params={"collection": GAZETTE, "resume_token": start}).json()
     assert matched == sorted(e["event_id"] for e in served["events"]) and len(matched) == 2
     assert {i["event"]["work"]["id"] for i in inbox(watches, owner, organisation)} == {works[0], works[2]}
+
+
+def test_many_filters_select_the_same_changes_as_served_in_the_feed_and_in_monitors(followed, monkeypatch):
+    """M11-T11 to its end (R13): each change projected as readers see it, with fields and publications hidden
+    since, a record withdrawn and a hold on names, under filters of every dimension, series included."""
+    store, client, accounts, watches, works = followed
+    owner, organisation = person(accounts, "amina")
+    monkeypatch.setattr("changes.watches.plan_limits", lambda _: {"watches": 500, "digest": "daily"})
+    one, two, three, four = works
+    everywhere = [appearance(1, one), appearance(2, two, OLD), appearance(3, three), appearance(4, one, OLD)]
+    run(store, export(*everywhere, series=register()))
+    rng = random.Random(13)
+    choices = {
+        "collection": [GAZETTE, OLD], "jurisdiction": sorted({j.id for j in store.load().jurisdictions})[:2] + ["ng"], "work": works,
+        "type": ["metadata_corrected", "withdrawal", "rights_changed"], "class": ["act", "judgment"],
+        "q": ["harbour", "publications", "gazette", "corrected", "made-up"],
+    }  # fmt: skip
+    filters = [
+        {},
+        *({"q": [word]} for word in choices["q"]),
+        *({"collection": [c]} for c in choices["collection"]),
+    ]
+    for _ in range(60):
+        chosen = rng.sample(sorted(choices), rng.randrange(1, 4))
+        filters.append({k: rng.sample(choices[k], 1 if k == "q" else rng.randrange(1, 3)) for k in chosen})
+    filters = [{k: v[0] if k == "q" else v for k, v in f.items()} for f in filters]
+    asked, tokens = {}, {}
+    for n, values in enumerate(filters):
+        values = values or {"jurisdiction": ["ng"]}
+        made = watches.create(owner, organisation, {"name": f"m{n}", "filters": values})
+        started = client.get("/api/changes", params=values | {"start": "now"})
+        asked[made["id"]], tokens[made["id"]] = values, started.json()["resume_token"]
+
+    def retitle(corpus):
+        next(s for s in corpus.sources if s.id == one).title = "Made-up Harbour Dues Act"
+
+    # A title and the publications in one correction, whose publications are then withdrawn in confidence.
+    edit(store, retitle, hook=step(export(*everywhere, appearance(5, one), series=register())).copy)
+    for work, words in (
+        (one, "Harbour dues."),
+        (two, "Corrected dues."),
+        (three, "The gazette's."),
+        (four, "None."),
+    ):
+        edit(store, summary(work, words))
+    run(store, export(*everywhere, series=register(), confidential=[(5, one)]))
+    edit(store, public(four, False))
+    run(
+        store, export(*everywhere, series=register(), confidential=[(5, one)]), held={three: "names_withheld"}
+    )
+    edit(store, summary(two, "Made-up words, corrected again."))
+    worker.match(accounts)
+    with accounts.engine.connect() as conn:
+        matched = {watch: set() for watch in asked}
+        for row in conn.execute(text(f"SELECT watch_id, event_id FROM {accounts._t(conn, 'inbox_item')}")):
+            matched[row.watch_id].add(str(row.event_id))
+    sizes = set()
+    for watch, values in asked.items():
+        served = {e["event_id"] for e in feed(client, limit=100, resume_token=tokens[watch], **values)}
+        assert matched[watch] == served, values
+        sizes.add(len(served))
+    assert {0, 1} < sizes and max(sizes) >= 4  # they did tell the changes apart
 
 
 def test_what_may_no_longer_be_told_is_not_served_matched_shown_or_sent(followed):

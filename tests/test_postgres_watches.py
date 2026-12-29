@@ -329,7 +329,15 @@ def test_the_console_routes_and_one_click_unsubscribe(world):
     assert anonymous.post(f"/unsubscribe/{token}").json()["done"]
     assert browser.get(path).json()["watches"][0]["email"] == "off"
     assert anonymous.post("/unsubscribe/" + "y" * 43).status_code == 404
-    assert browser.delete(f"{path}/{created.json()['id']}", headers=headers).status_code == 204
+    # A confirmation given on an older revision deletes nothing (R12).
+    [now] = browser.get(path).json()["watches"]
+    one, plain = f"{path}/{now['id']}", {k: v for k, v in headers.items() if k.lower() != "if-match"}
+    assert browser.delete(one, headers=plain).status_code == 428
+    first = plain | {"If-Match": f'"{now["revision"]}"'}
+    renamed = browser.patch(one, json={"name": "Revised"}, headers=first).json()
+    stale = browser.delete(one, headers=first)
+    assert stale.status_code == 409 and "“Revised” changed" in stale.text
+    assert browser.delete(one, headers=plain | {"If-Match": f'"{renamed["revision"]}"'}).status_code == 204
     assert browser.get(path).json()["watches"] == []
 
 

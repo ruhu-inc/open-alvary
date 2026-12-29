@@ -213,6 +213,8 @@ export function WatchesPage({ org }: PageProps) {
       setVersion((v) => v + 1);
     } catch (e) {
       setError(e);
+      // It changed meanwhile: show it as it is now, so that what is confirmed next is what is there.
+      if (e instanceof ApiError && e.code === "revision_conflict") watches.reload();
     }
   }
   const setState = (w: Watch, state: Watch["state"], catchUp = false) =>
@@ -419,9 +421,9 @@ export function WatchesPage({ org }: PageProps) {
               className="btn danger"
               type="button"
               onClick={() => {
-                const id = deleting.id;
+                const { id, revision } = deleting;
                 setDeleting(null);
-                act(() => api(`/organisations/${org.id}/watches/${id}`, { method: "DELETE" }));
+                act(() => api(`/organisations/${org.id}/watches/${id}`, { method: "DELETE", revision }));
               }}
             >
               Delete monitor

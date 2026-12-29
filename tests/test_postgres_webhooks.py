@@ -233,7 +233,7 @@ def test_failures_retry_on_schedule_and_rejections_stop(world):
     store, accounts, hooks, receiver, owner, organisation = world
     change(store, "Retry me.")
     worker.match(accounts)
-    now = datetime.now(UTC)
+    now = datetime.now(UTC) + timedelta(seconds=1)  # whichever clock is ahead
     receiver.answers = [(500, {})]
     deliver(accounts, hooks, Mailer(), BASE, now=now)
     first = delivery(accounts)
@@ -452,7 +452,7 @@ def test_one_delivery_that_fails_in_the_worker_is_recorded_and_the_rest_go_on(wo
         return real(accounts_, hooks_, mailer, base, delivery_id, now)
 
     monkeypatch.setattr(webhooks, "_attempt", poisoned)
-    now = datetime.now(UTC)
+    now = datetime.now(UTC) + timedelta(seconds=1)  # whichever clock is ahead
     counts = deliver(accounts, hooks, Mailer(), BASE, now=now)
     assert counts["delivered"] == 2 and counts["failed"] == 1
     bad = next(d for d in deliveries(accounts) if d["id"] == first)
@@ -476,12 +476,28 @@ def test_deliveries_not_reached_within_the_time_budget_wait_for_the_next_run(wor
         change(store, summary)
     worker.match(accounts)
     ticks = iter([0.0, 0.0, 200.0, 200.0, 200.0])  # the first delivery takes the whole budget
-    now = datetime.now(UTC)
+    now = datetime.now(UTC) + timedelta(seconds=1)  # whichever clock is ahead
     counts = deliver(accounts, hooks, Mailer(), BASE, now=now, budget=100.0, clock=lambda: next(ticks))
     assert counts["delivered"] == 1 and counts["deferred"] == 2
     waiting = [d for d in deliveries(accounts) if d["state"] == "pending"]
-    assert len(waiting) == 2 and all(d["next_attempt_at"] == now and d["attempts"] == 0 for d in waiting)
+    assert len(waiting) == 2 and all(d["attempts"] == 0 for d in waiting)
+    assert all(timedelta(0) <= now - d["next_attempt_at"] < timedelta(milliseconds=1) for d in waiting)
     assert deliver(accounts, hooks, Mailer(), BASE, now=now)["delivered"] == 2
+
+
+def test_deliveries_put_back_keep_their_order(world):
+    """KR-ORG-04: the runs after a busy one sent an endpoint its changes in no order."""
+    endpoint_with_monitor(world)
+    store, accounts, hooks, receiver, owner, organisation = world
+    for n in range(8):
+        change(store, f"Change {n}.")
+        worker.match(accounts)
+    queued = [str(d["event_id"]) for d in sorted(deliveries(accounts), key=lambda d: d["created_at"])]
+    now = datetime.now(UTC) + timedelta(seconds=1)  # whichever clock is ahead
+    for _ in range(4):
+        ticks = iter([0.0, 0.0, 0.0, *[200.0] * 9])  # two sent, and the rest put back
+        deliver(accounts, hooks, Mailer(), BASE, now=now, budget=100.0, clock=lambda: next(ticks))  # noqa: B023
+    assert [p["event"]["event_id"] for p, _ in receiver.deliveries()] == queued and len(queued) == 8
 
 
 @pytest.mark.parametrize("failure", [RuntimeError("mail down"), AccountError("not_found", 404, "Gone")])
