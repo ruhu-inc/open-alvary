@@ -174,7 +174,7 @@ def test_a_spot_is_fixed_only_as_the_public_site_answers_in_its_language_at_a_pa
 
     monkeypatch.setenv("ALVARY_PUBLIC_SITE_URL", "https://public.example")
     parts = [{"id": "n1", "kind": "article", "locator": "art_2"}]
-    answer = {"text": {"id": "ver_1", "content_hash": "a" * 64}, "nodes": parts}
+    answer = {"text": {"id": "ver_1", "content_hash": "a" * 64, "language": "en"}, "nodes": parts}
     monkeypatch.setattr("workbench.outcome._get", lambda url: (200, answer))
     now = spots()
     assert now["en"]["destination"]["verified"] is True
@@ -185,6 +185,46 @@ def test_a_spot_is_fixed_only_as_the_public_site_answers_in_its_language_at_a_pa
     assert refused.status_code == 409
     parts[0]["locator"] = "art_9"  # the whole article went: the link opens the text, not a missing place
     assert spots()["en"]["destination"]["href"] == f"https://public.example/sources/{WORK}"
+
+
+def test_a_report_closes_only_on_a_public_text_in_its_own_language(bench, monkeypatch):
+    """R07, KR-AP-07: the document here states no language, so only the text readers are sent can say it.
+    R08: "the text is missing" is not answered by the details alone."""
+    _, app, reports = bench
+    store, document = app.state.store, DOCS[0]["id"]
+    listed = _MiniLibrary.documents
+    monkeypatch.setattr(
+        _MiniLibrary, "documents", lambda self: [{**d, "language": None} for d in listed(self)]
+    )
+    quote = {"scope": "quote", "reason": "words_wrong", "text_id": "t-0", "quote": "forty days"}
+    reports.record(WORK, {**quote, "language": "en", "anchor": "article-9"}, "aa" * 16)
+    reports.record(WORK, {**quote, "language": "fr", "anchor": "article-9"}, "bb" * 16)
+    reports.record(WORK, {"scope": "record", "reason": "text_missing"}, "cc" * 16)
+    head = {"revision": 2, "decision": "approved", "text_sha256": "a" * 64}
+    monkeypatch.setattr(store, "approvals", lambda _: [head])
+    monkeypatch.setattr("workbench.review.Review.approved", lambda *_: True)
+    proof = {"record": {"revision": 2}, "versions": {"ver_1": {"revision": 2}}}
+    row = {"details": "public", "text": "public", "reason": "", "publication_evidence": proof}
+    monkeypatch.setattr(store, "publication_statuses", lambda: {document: row})
+    monkeypatch.setenv("ALVARY_PUBLIC_SITE_URL", "https://public.example")
+    answer = {
+        "text": {"id": "ver_1", "content_hash": "a" * 64, "language": "en"},
+        "nodes": [{"id": "n1", "kind": "article", "locator": "art_2"}],
+    }
+    monkeypatch.setattr("workbench.outcome._get", lambda url: (200, answer))
+    reviewer = browser(app, "reviewer@example.org")
+
+    def close(key):
+        found = reviewer.get(f"/api/reader-reports/{WORK}").json()["spots"]
+        ids = next(s["ids"] for s in found if (s["language"] or s["reason"]) == key)
+        return reviewer.post("/api/reader-reports/close", json={"ids": ids, "state": "fixed"})
+
+    refused = close("fr")
+    assert refused.status_code == 409 and "FR text" in refused.json()["message"]
+    row.update(text="withdrawn", publication_evidence={"record": {"revision": 2}, "versions": {}})
+    assert close("text_missing").status_code == 409
+    row.update(text="public", publication_evidence=proof)
+    assert close("text_missing").json() == close("en").json() == {"closed": 1}
 
 
 def test_words_no_longer_in_the_reviewed_text_are_said_to_be_fixed_already(bench):

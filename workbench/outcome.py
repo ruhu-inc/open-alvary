@@ -5,6 +5,7 @@ and the Publishing page all show these, from this one function, so they cannot d
 What a run recorded says what that run left public, not what is public now. `served` asks the public
 site itself; where it cannot be asked, or does not answer as expected, the public state is unconfirmed."""
 
+import http.client
 import json
 import os
 import urllib.error
@@ -144,13 +145,25 @@ def address(work: str, anchor: str | None = None) -> str | None:
     return f"{site}/sources/{quote(work, safe='')}{f'#{quote(anchor)}' if anchor else ''}" if site else None
 
 
+class _Here(urllib.request.HTTPRedirectHandler):
+    """No redirect is followed: another address's answer is not the public site's."""
+
+    def redirect_request(self, *_args, **_kwargs):
+        return None
+
+
 def _get(url: str) -> tuple[int, dict]:
     request = urllib.request.Request(url, headers={"User-Agent": "open-alvary-workbench"})
     try:
-        with urllib.request.urlopen(request, timeout=WAIT) as answer:  # noqa: S310 - our own site's address
-            return answer.status, json.loads(answer.read(LARGEST))
+        with urllib.request.build_opener(_Here).open(request, timeout=WAIT) as answer:
+            found = json.loads(answer.read(LARGEST))
     except urllib.error.HTTPError as refused:
         return refused.code, {}
+    except http.client.HTTPException as broken:  # cut short, or not HTTP: no answer, never an error here
+        raise OSError(str(broken)) from broken
+    if not isinstance(found, dict):
+        raise ValueError("not a record")
+    return answer.status, found
 
 
 def served(

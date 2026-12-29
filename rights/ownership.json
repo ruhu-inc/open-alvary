@@ -389,6 +389,7 @@
     }
    },
    "importers": [
+    "operations.dated_reviews",
     "operations.legal_changes",
     "workbench.editorial"
    ]

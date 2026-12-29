@@ -251,6 +251,41 @@ def test_a_withdrawn_or_superseded_review_goes_out_of_use_and_an_overdue_one_say
     assert on_time.get(URL + "/text?as_of=2025-11-01&language=en").json()["dated_context"]["warnings"] == []
 
 
+def test_a_review_that_starts_before_its_text_is_recorded_no_more_and_used_no_more(
+    store, editions, monkeypatch
+):
+    """R19, KR-AP-02: one recorded before the rule neither fails the file it is in nor goes into use."""
+    _, reviews = editions
+    body = entries(reviews)
+    early = body["reviews"][0] | {"starts_on": "2024-12-01"}
+    first = {"reviews": [early]}
+    with pytest.raises(Refused, match="before a text it rests on was published"):
+        stage(store.engine, DatedReviewFile.model_validate(first))
+    with monkeypatch.context() as then:
+        then.setattr(dated_reviews, "too_early", lambda review: None)
+        stage(store.engine, DatedReviewFile.model_validate(first))
+    whole = {"mappings": body["mappings"], "reviews": [early, *body["reviews"][1:]]}
+    assert stage(store.engine, DatedReviewFile.model_validate(whole))["unchanged"] == 1
+    with pytest.raises(Refused, match="before a text it rests on was published"):
+        activate(store.engine, [early["id"]], by="Test Approver")
+    put(store, {"reviews": [body["reviews"][0] | {"revision": 2}]})  # put right by its next revision
+    # And one recorded before the rule can still be withdrawn.
+    gone = early | {"revision": 3, "review_state": "withdrawn"}
+    assert put(store, {"reviews": [gone]})[1]["deactivated"] == 1
+
+
+def test_two_reviews_never_replace_each_other(store, editions):
+    """KR-RS-06: the circle came through a later revision."""
+    _, reviews = editions
+    one, two = entries(reviews)["reviews"][:2]
+    stage(store.engine, DatedReviewFile.model_validate({"reviews": [one, two | {"supersedes": one["id"]}]}))
+    with pytest.raises(Refused, match="already replaces it"):
+        stage(
+            store.engine,
+            DatedReviewFile.model_validate({"reviews": [one | {"revision": 2, "supersedes": two["id"]}]}),
+        )
+
+
 def test_an_end_recorded_as_not_known_draws_no_conclusion(store, editions):
     client, reviews = editions
     body = entries(reviews)

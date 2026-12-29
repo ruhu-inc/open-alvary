@@ -130,6 +130,17 @@ def test_a_change_that_no_longer_fits_is_held_back_and_the_run_goes_on(store):
     assert set(rows(store)) == {fine[0]}
 
 
+def test_events_that_replace_each_other_are_held_back_and_the_run_goes_on(store):
+    """KR-RS-01: one circle stopped every country's legal changes."""
+    publish_act(store, UNITS, effective_from=date(2023, 6, 12))
+    heads = dict([head("words_amended", locators=("sec_1__subsec_1",)) for _ in range(3)])
+    one, two, sound = heads
+    heads[one]["event"]["supersedes"], heads[two]["event"]["supersedes"] = two, one
+    report = publish(store, heads)
+    assert {q["event_id"] for q in report["quarantined"]} == {one, two}
+    assert set(rows(store)) == {sound}
+
+
 def test_a_held_work_publishes_no_changes_and_loses_those_it_had(store):
     publish_act(store, UNITS, effective_from=date(2023, 6, 12))
     change = head("substituted")

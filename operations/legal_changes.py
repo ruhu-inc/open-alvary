@@ -163,13 +163,20 @@ def publish(
         before = _pairs(conn, table) if table is not None else set()
     if table is None:
         report["changes_table"] = "missing: the public migration 0061 has not run"
+    # Events that supersede one another in a circle have no order: they are held back, and only they.
+    refused = legal_events.in_a_circle({i: ev.get("supersedes") for i, _, ev in items})
+    report["quarantined"] += [
+        {"event_id": i, "work": ev["affected_work"], "reason": "it and the event it supersedes replace each other"}
+        for i, _, ev in items
+        if i in refused
+    ]  # fmt: skip
+    items = [item for item in items if item[0] not in refused]
     # Events first, in supersession order, each on its own: one that no longer fits is held back alone.
     order = {e.id: e for e in legal_events.superseding_order(
         [_Ordered(i, ev.get("supersedes")) for i, _, ev in items])}  # fmt: skip
     by_id = {i: (h, e) for i, h, e in items}
     published_rows: dict[str, dict] = {}
     eligible: list[tuple] = []
-    refused: set[str] = set()
     for event_id in order:
         head, event = by_id[event_id]
         work = event["affected_work"]

@@ -52,6 +52,10 @@ def edition(world, tmp_path, monkeypatch, doc, first, public=True):
     ).is_success
     if doc == ACT:
         assert confirm_details(editor).is_success
+    for warning in (editor.get(f"/api/documents/{doc}").json()["text_check"] or {})["warnings"]:
+        if warning["code"] == "left_out":  # a number neither reading has, typed in review
+            said = {"key": warning["key"], "looked": True, "reason": "not_printed"}
+            assert editor.post(f"/api/documents/{doc}/warnings", json=said).is_success
     signer = signed_in(world, "approver@example.org")
     page = signer.get(f"/api/documents/{doc}").json()
     text = page["text_check"] or {}

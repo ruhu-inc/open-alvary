@@ -49,6 +49,10 @@ def spot_of(row: dict) -> tuple:
     return (row["scope"], row["language"] or "", row["anchor"] or "", row["quote"] or "", row["reason"])
 
 
+def _primary(language: str | None) -> str:
+    return (language or "").split("-")[0].casefold()
+
+
 def opens_at(anchor: str | None, sent: list[dict]) -> str | None:
     """The part of the text readers now have that a report's place opens: itself, else the nearest part
     around it that is still there. None is the whole text."""
@@ -167,7 +171,7 @@ def install(app: FastAPI, store: Store, library, admin: AccessAdmin | None, revi
         if document is None:
             return {"verified": False, "words": "No review document is published as this record."}
         said, own = spot["language"], document.get("language")
-        if said and own and said.split("-")[0].casefold() != own.split("-")[0].casefold():
+        if said and own and _primary(said) != _primary(own):
             return {
                 "verified": False,
                 "document": document["id"],
@@ -179,11 +183,12 @@ def install(app: FastAPI, store: Store, library, admin: AccessAdmin | None, revi
         status = store.publication_statuses().get(document["id"])
         public = outcome.public(status)
         # Words are fixed by a public text; the title, status and other details by a public record.
-        part = "record" if spot["scope"] == "record" else "text"
+        # "The text is missing" is a report on the record that only a text answers (R08).
+        part = "record" if spot["scope"] == "record" and spot["reason"] != "text_missing" else "text"
         out = {"verified": False, "document": document["id"], "approval": (head or {}).get("revision")}
         if not review.approved(document):
-            said = outcome.approval(head, False, False)["words"]
-            return out | {"words": f"{said}. Readers do not have the correction yet."}
+            waits = outcome.approval(head, False, False)["words"]
+            return out | {"words": f"{waits}. Readers do not have the correction yet."}
         if public[part] != head["revision"]:
             return out | {
                 "words": f"Approval {head['revision']} is not public yet. Public now: {public['words']}."
@@ -194,6 +199,14 @@ def install(app: FastAPI, store: Store, library, admin: AccessAdmin | None, revi
         # Only the public site can say what readers have now: what an earlier run left is no proof (C19).
         if now["state"] != "served" and not (part == "record" and now["state"] == "details"):
             return out | {"words": f"{now['words']}. {now.get('why', '')}".strip()}
+        if said and part == "text":
+            # The language is that of the texts readers are sent, which the document here may not state (R07).
+            sent = [a for a in sent if _primary((a.get("text") or {}).get("language")) == _primary(said)]
+            if not sent:
+                return out | {
+                    "words": f"This was reported on the {said.upper()} text, and readers are sent none in that "
+                    "language: nothing shows that they have the correction."
+                }
         at = opens_at(spot["anchor"], sent)
         moved = "" if at == (spot["anchor"] or None) else (
             " The part reported is no longer in it, so the link opens "

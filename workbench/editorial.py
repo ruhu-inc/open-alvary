@@ -28,7 +28,7 @@ from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
-from operations.events import EVENT_ID, EVENT_TYPES, EventFile, EventIn, propose_from
+from operations.events import EVENT_ID, EVENT_TYPES, EventFile, EventIn, in_a_circle, propose_from
 from workbench import auth, claims, content, inclusion, publication, record_view
 from workbench.consolidation import Instruction
 from workbench.store import Conflict
@@ -557,6 +557,17 @@ def install(app: FastAPI, store, library, review) -> None:
             else:
                 known = {p["locator"] for p in provisions(text)}
                 check_event(event_id, fields, complete=status == "reviewed", work=work, provisions=known)
+                if fields.get("supersedes"):
+                    recorded = {
+                        other: held["event"].get("supersedes")
+                        for other, (held, *_) in histories(store.legal_event_revisions(), "event_id").items()
+                        if held["status"] != "rejected"
+                    }
+                    if event_id in in_a_circle(recorded | {event_id: fields["supersedes"]}):
+                        raise ValueError(
+                            "supersedes: the event named there already replaces this one, directly or through "
+                            "others. An event replaces an earlier one, never itself"
+                        )
         except ValidationError as error:
             raise HTTPException(422, problems(error)) from error
         except ValueError as error:

@@ -19,6 +19,7 @@ from sqlalchemy import text
 
 from api.catalogue import SourceUnavailable
 from api.dated_reading import Pin, Review
+from operations.events import in_a_circle
 
 UUID4 = "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
 REVIEW_ID = rf"^dtr_{UUID4}$"
@@ -129,14 +130,6 @@ class DatedReviewIn(Record):
             raise ValueError("reviewed_through is on or after the start")
         if self.supersedes == self.id:
             raise ValueError("a review does not supersede itself")
-        absent = self.absent_change and self.absent_change.amendment
-        for pin in filter(None, (self.selected, self.fallback, self.previous, absent, *self.requires)):
-            if pin.published > self.starts_on:
-                # Its first days would find no text at all, and no reason (KF-DT-03).
-                raise ValueError(
-                    f"it starts on {self.starts_on.isoformat()}, before a text it rests on was published "
-                    f"({pin.published.isoformat()}): start it on that day or later"
-                )
         if (self.previous is None) != (self.mapping_revision is None):
             raise ValueError("an earlier provision is named with the mapping revision that reviewed it")
         return self
@@ -154,6 +147,20 @@ class DatedReviewIn(Record):
             self.decision(), self.starts_on, self.ends_on, self.end_state, self.reviewed_through,
             self.component, overdue,
         )  # fmt: skip
+
+
+def too_early(review: Review) -> str | None:
+    """Why a review cannot be recorded or put in use: it starts before a text it rests on was published, so
+    its first days would find no text at all, and no reason (KF-DT-03). None when it starts in time. This is
+    asked of what is about to be recorded or used, never of a revision recorded before the rule (R19)."""
+    absent = review.absent_change and review.absent_change[0]
+    for pin in filter(None, (review.selected, review.fallback, review.previous, absent, *review.requires)):
+        if pin.published > review.start:
+            return (
+                f"it starts on {review.start.isoformat()}, before a text it rests on was published "
+                f"({pin.published.isoformat()}): start it on that day or later"
+            )
+    return None
 
 
 class DatedReviewFile(Record):
@@ -268,11 +275,23 @@ def stage(engine, file: DatedReviewFile) -> dict:
             latest = max((h.revision for h in held), default=0)
             if r.revision != latest + 1:
                 raise Refused(f"{r.id}: the next revision is {latest + 1}")
-            if r.supersedes and not conn.scalar(
-                text(f"SELECT EXISTS(SELECT 1 FROM {t['dated_review']} WHERE review_id = :id)"),
-                {"id": r.supersedes},
-            ):
-                raise Refused(f"{r.id} supersedes {r.supersedes}, which is not recorded")
+            if r.review_state == "approved" and (early := too_early(r.review())):
+                raise Refused(f"{r.id}: {early}")
+            if r.supersedes:
+                latest_of = dict(
+                    conn.execute(
+                        text(
+                            f"SELECT DISTINCT ON (review_id) review_id, supersedes FROM {t['dated_review']}"
+                            " ORDER BY review_id, revision DESC"
+                        )
+                    )
+                    .tuples()
+                    .all()
+                )
+                if r.supersedes not in latest_of:
+                    raise Refused(f"{r.id} supersedes {r.supersedes}, which is not recorded")
+                if r.id in in_a_circle(latest_of | {r.id: r.supersedes}):
+                    raise Refused(f"{r.id} supersedes {r.supersedes}, which already replaces it")
             if r.previous is not None:
                 mapped = conn.execute(
                     text(
@@ -361,6 +380,8 @@ def activate(engine, ids, *, by: str, today: date | None = None) -> dict:
                 raise Refused(f"{review_id}: its review is overdue; record a fresh one")
             review = _review(row.decision, row.starts_on, row.ends_on, row.end_state, row.reviewed_through,
                              row.component, False)  # fmt: skip
+            if early := too_early(review):
+                raise Refused(f"{review_id}: {early}")
             pins = [review.selected, review.fallback, *review.requires, review.translation, review.previous]
             if review.absent_change:
                 pins.append(review.absent_change[0])

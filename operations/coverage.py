@@ -100,7 +100,9 @@ def stage(engine, attestations) -> dict:
             ).all()
             same = [h for h in held if h.revision == a.revision]
             if same:
-                if same[0].content_hash != digest(body):
+                # Between migration 0093 and 2026-12-28 a digest was made of every field, whatever it said (R06).
+                whole = json.loads(a.model_dump_json())
+                if same[0].content_hash not in (digest(body), digest(whole)):
                     raise Refused(f"{a.id} revision {a.revision} is recorded: it is not edited")
                 report["unchanged"] += 1
                 continue

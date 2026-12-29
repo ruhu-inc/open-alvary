@@ -114,6 +114,20 @@ def _locators(conn, work_id: str) -> set[str]:
     return found
 
 
+def in_a_circle(supersedes: dict[str, str | None]) -> set[str]:
+    """The ids whose supersessions come round to themselves, given what each supersedes: no order writes
+    one of them after the one it replaces (KR-RS-01, KR-RS-06)."""
+    found = set()
+    for start in supersedes:
+        at, seen = supersedes[start], {start}
+        while at in supersedes and at not in seen:
+            seen.add(at)
+            at = supersedes[at]
+        if at == start:
+            found.add(start)
+    return found
+
+
 def superseding_order(events: list) -> list:
     """The events in an order that writes each after the one it supersedes in the same file, a chain of
     any length included (e3 supersedes e2, which supersedes e1); otherwise by id."""

@@ -6,6 +6,7 @@ deadline passing, its evidence leaving public view, its withdrawal or a second s
 all-clear, and no answer names who made the statement or what it rests on.
 """
 
+import json
 from datetime import date
 
 import pytest
@@ -129,6 +130,22 @@ def test_a_statement_is_written_once_by_two_accounts(store):
         cover.stage(store.engine, [statement(cutoff="2026-05-02")])
     with pytest.raises(Refused, match="next revision is 2"):
         cover.stage(store.engine, [statement(revision=3)])
+
+
+@pytest.mark.parametrize("language", [None, "fr"])
+def test_a_statement_recorded_while_every_field_was_in_its_digest_is_still_the_same_one(
+    store, monkeypatch, language
+):
+    """R06, KR-AP-04: a revision written by the code of 2026-12-27 is staged again unchanged, and an edit of
+    it is still refused."""
+    held = statement(language=language)
+    with monkeypatch.context() as then:
+        then.setattr(cover, "content", lambda a: json.loads(a.model_dump_json()))
+        assert cover.stage(store.engine, [held])["added"] == 1
+    assert cover.stage(store.engine, [held]) == {"added": 0, "unchanged": 1}
+    for edit in ({"cutoff": "2026-05-02"}, {"since": "1990-01-01"}):
+        with pytest.raises(Refused, match="not edited"):
+            cover.stage(store.engine, [statement(language=language, **edit)])
 
 
 def test_a_known_gap_a_language_and_a_period_go_with_the_statement(store, page):

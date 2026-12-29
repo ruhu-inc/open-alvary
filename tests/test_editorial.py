@@ -147,6 +147,20 @@ def test_an_event_added_by_hand_defaults_to_this_work_and_names_only_its_provisi
     assert save_event(approver, {"type": "commenced"}, event_id="evt_not-a-uuid").status_code == 422
 
 
+def test_an_event_never_replaces_itself_or_one_that_replaces_it(world):
+    """KR-RS-01: the publishing run would have stopped at the circle."""
+    browser = signed_in(world, "reviewer@example.org")
+    said = {"type": "commenced", "date_from": "2024-06-12"}
+    first, second, third = (save_event(browser, said).json()["event_id"] for _ in range(3))
+    for event, replaced, expected, code in [
+        (first, first, 1, 422), (second, first, 1, 200), (third, second, 1, 200), (first, third, 1, 422),
+        (first, None, 1, 200),
+    ]:  # fmt: skip
+        answer = save_event(browser, said | {"supersedes": replaced}, expected=expected, event_id=event)
+        assert answer.status_code == code, answer.text
+        assert code == 200 or "already replaces this one" in answer.json()["message"]
+
+
 def test_an_amendment_recorded_on_the_amended_law_names_the_law_that_makes_it(world):
     """Owner, 2026-12-06: the events form gained "Law that makes the change". Recorded on the amended law,
     the event names the amending law, and its evidence is that law's provision, not one of this law's."""

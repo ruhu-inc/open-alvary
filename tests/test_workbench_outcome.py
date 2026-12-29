@@ -1,5 +1,9 @@
 """E4 and P6.2: approval, public version, last run, next action and who does it, each told apart."""
 
+import json
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from threading import Thread
+
 import pytest
 from test_structure_editing import ready
 from test_workbench import ACT, save, signed_in
@@ -91,6 +95,39 @@ def test_only_the_public_site_itself_confirms_what_readers_are_sent(monkeypatch,
     said = outcome.served("a/b", status(), {2: HASH}, get)
     assert said["state"] == state
     assert asked == ["https://public.example/site/v1/sources/a%2Fb/text?version=ver_1"]
+
+
+@pytest.mark.parametrize("sent", ["redirect", "list", "cut short", "not http"])
+def test_an_answer_that_is_not_the_sites_own_is_unconfirmed_and_never_an_error(monkeypatch, sent):
+    """KR-AP-05: another address's answer is not the site's, and a broken one is no fault of the workbench."""
+    body = json.dumps({"text": {"id": "ver_1", "content_hash": HASH}}).encode()
+
+    class Site(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if sent == "not http":
+                return self.wfile.write(b"nonsense\r\n\r\n")
+            if sent == "redirect" and self.path != "/elsewhere":
+                self.send_response(302)
+                self.send_header("Location", "/elsewhere")
+                self.send_header("Content-Length", "0")
+                return self.end_headers()
+            said = b"[]" if sent == "list" else body
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(said) + (9 if sent == "cut short" else 0)))
+            self.end_headers()
+            self.wfile.write(said[:-3] if sent == "cut short" else said)
+
+        def log_message(self, *_):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Site)
+    Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setenv(outcome.SITE, f"http://127.0.0.1:{server.server_port}")
+    try:
+        assert outcome.served("a", status(), {2: HASH})["state"] == "unconfirmed"
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 def test_a_workbench_that_cannot_ask_says_unconfirmed(world, monkeypatch):

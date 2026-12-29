@@ -25,7 +25,7 @@ from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
 from operations.coverage import ATTESTATION_ID, AttestationIn
-from operations.dated_reviews import REVIEW_ID, UUID4, DatedReviewIn
+from operations.dated_reviews import REVIEW_ID, UUID4, DatedReviewIn, too_early
 from workbench import auth, content, publication, structure_edits
 from workbench.editorial import head_of, histories, problems
 from workbench.store import Conflict
@@ -593,7 +593,8 @@ def install(app: FastAPI, store, library, review, siblings=None) -> None:
         held |= {"proposed_by": who["email"], "proposed_at": datetime.now(UTC).isoformat()}
         review_id = f"dtr_{uuid.uuid4()}"
         try:
-            check_review(review_id, held, {})
+            if early := too_early(check_review(review_id, held, {}).review()):
+                raise HTTPException(422, early[0].upper() + early[1:] + ".")
             answers = reach(held)
         except ValidationError as error:
             raise HTTPException(422, problems(error)) from error
