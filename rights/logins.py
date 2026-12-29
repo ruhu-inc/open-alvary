@@ -197,6 +197,8 @@ SERVICE = Login(
             # Admin keys (migration 0066): owners make and revoke them; policy.check_admin_key checks one.
             "admin_key": f"SELECT ({ADMIN_KEY_COLUMNS}), INSERT, UPDATE (revoked_at, revoked_reason, revoked_by, deleted_at)",
             "api_key": f"SELECT ({KEY_COLUMNS}), INSERT, UPDATE (expires_at, revoked_at, revoked_reason, rotated_from, deleted_at)",
+            # What the assistant used of a plan's monthly allowance (migration 0080): counts, never words.
+            "ask_usage_day": WRITE,
             "audit_event": "SELECT, INSERT",
             # Stripe billing (migration 0059): the console's checkout and the webhooks that grant paid access.
             "billing_customer": WRITE,
@@ -259,6 +261,7 @@ JOBS = Login(
             "access_request": READ,
             "actor": READ,
             "api_key": "SELECT (revoked_at), DELETE",
+            "ask_usage_day": "SELECT (day), DELETE",
             "audit_event": "SELECT, INSERT, DELETE",
             "audit_seal": "SELECT, INSERT",
             # The daily Stripe reconciliation (accounts.billing reconcile): it records a subscription found only

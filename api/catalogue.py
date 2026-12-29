@@ -405,10 +405,21 @@ class LegacyCatalogue:
                     raise PublicUnavailable("Version policy changed during lookup")
                 yield version
 
+    def public_texts(self, source, rights) -> list:
+        """The details of a source's public texts, in ID order: enough to choose among them, reading none."""
+        return [
+            details
+            for details in self.repository.text_details(source.id, rights.approved_content_hashes)
+            if decide(rights, details, now=self.now).full_text
+        ]
+
     def _view(self, pair, has_text=None):
         source, rights = pair
         if has_text is None:
-            has_text = next(self._approved(source, rights), None) is not None
+            has_text = any(
+                decide(rights, gate, now=self.now).full_text
+                for gate in self.repository.version_gates(source.id, rights.approved_content_hashes)
+            )
         return SourceView(
             **source.model_dump(mode="json", exclude={"treaty"}),
             treaty=applicable.treaty_view(source, self._acts),
@@ -641,7 +652,7 @@ class LegacyCatalogue:
         # A citation's words are the citing judgment's text: shown only while that text is public.
         citing = {link["citing_work"] for _, _, link in edges if isinstance(link, dict)}
         readable = {
-            work: {version.content_hash for version in self._approved(*pair)}
+            work: {text.content_hash for text in self.public_texts(*pair)}
             for work, pair in self._public(citing).items()
         }
         # A case whose names are withheld shows NAME_WITHHELD in its title or citation (operations.publish).
@@ -698,11 +709,7 @@ class LegacyCatalogue:
         text ``reader.reader_text`` chooses, chosen from the texts' details so that no other text is read
         (PRD-06), with its nodes checked against it as every answer's are."""
         source, rights = self._require(source_id)
-        texts = [
-            details
-            for details in self.repository.text_details(source.id, rights.approved_content_hashes)
-            if decide(rights, details, now=self.now).full_text
-        ]
+        texts = self.public_texts(source, rights)
         chosen, matched, missed = reader.reader_text(texts, source.language, version_id, language)
         if chosen is None:
             notice = "No version has passed both rights and content review."
@@ -849,10 +856,19 @@ class LegacyCatalogue:
         if source_id is None:
             raise SourceUnavailable("Version not available")
         source, rights = self._require(source_id)
-        for version in self._approved(source, rights):
-            if version.id == version_id:
-                return version, source, rights
-        raise SourceUnavailable("Version not available")
+        # Its own gate alone: a record's other texts, which may be many and long, are not read to find it.
+        gate = self.repository.gates_of_versions([version_id]).get(version_id)
+        if (
+            gate is None
+            or gate.source_id != source.id
+            or gate.content_hash not in rights.approved_content_hashes
+            or not decide(rights, gate, now=self.now).full_text
+        ):
+            raise SourceUnavailable("Version not available")
+        version = self.repository.version(version_id, source.id)
+        if version.content_hash != gate.content_hash or not decide(rights, version, now=self.now).full_text:
+            raise PublicUnavailable("Version policy changed during lookup")
+        return version, source, rights
 
     def _ordered_nodes(self, version: VersionViewRecord) -> list[NodeViewRecord]:
         """A version's nodes in document order: by where they start, the enclosing node first."""

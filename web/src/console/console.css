@@ -522,6 +522,42 @@ code,
   gap: 10px;
   align-content: start;
 }
+.ai-usage {
+  display: grid;
+  gap: 16px;
+}
+.usage-part {
+  margin-top: 12px;
+  font-size: 15.5px;
+  font-weight: 600;
+}
+.meter-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+}
+.meter {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  overflow: hidden;
+}
+.meter span {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  background: var(--brand);
+}
+.meter.used_up span {
+  background: var(--bad-ink);
+}
+.meter-warning {
+  color: var(--warn-ink);
+}
+.meter-note {
+  padding: 10px 16px;
+}
 .card.tint {
   background: var(--panel);
 }

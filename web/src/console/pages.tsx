@@ -331,6 +331,7 @@ type Plan = {
 export function AccessPage({ me, org, refresh, projects }: PageProps) {
   const details = useAsync(() => api<AccessDetails>(`/organisations/${org.id}/access`), [org.id]);
   const plans = useAsync(() => api<{ tiers: Plan[] }>("/tiers"), []);
+  const ask = useAsync(() => api<unknown>("/ask"), []); // refused where Ask is not offered: then no plan mentions it
   const countries = useAsync(() => api<{ countries: Country[] }>("/countries"), []);
   const billing = useAsync(() => api<BillingStatus>(`/organisations/${org.id}/billing`).catch(() => BILLING_OFF), [org.id]);
   const [error, setError] = useState<unknown>(null);
@@ -677,6 +678,13 @@ export function AccessPage({ me, org, refresh, projects }: PageProps) {
                   ) : (
                     <li>{plan.listing.action === "contact" ? "All jurisdictions, including new ones" : "All jurisdictions"}</li>
                   )}
+                  {ask.data && plan.allowance.ai_messages ? (
+                    <li>
+                      {plan.listing.action === "contact"
+                        ? "AI usage set for your use"
+                        : `AI usage: about ${number(plan.allowance.ai_messages)} typical messages a month${(plan.allowance.members ?? 1) > 1 ? ", shared" : ""}`}
+                    </li>
+                  ) : null}
                   <li>REST API and MCP</li>
                 </ul>
                 <div className="plan-action">{planAction(plan)}</div>
@@ -2359,6 +2367,116 @@ const REFUSALS: Record<string, [string, string]> = {
   entitlement_required: ["No access yet", "Request access"],
 };
 
+// The assistant's monthly allowance (accounts/assistant.py): a share used, not our costs, and never what was asked.
+type AiUsage = {
+  state: "ok" | "pace" | "low" | "used_up";
+  used_percent: number;
+  about_left: number;
+  about_total: number;
+  resets_on: string;
+  runs_out_on: string | null;
+  days: { day: string; messages: number }[];
+  shared: boolean;
+  members: { name: string; messages: number; share_percent: number }[] | null;
+};
+
+const dayMonth = (iso: string) =>
+  new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", timeZone: "UTC" });
+
+function AiUsageCard({ org }: { org: Organisation }) {
+  const usage = useAsync(() => api<AiUsage>(`/organisations/${org.id}/ai-usage`), [org.id]);
+  if (usage.error instanceof ApiError && usage.error.code === "not_available") return null; // Ask is not offered on this server
+  if (usage.error) return <Problem error={usage.error} />;
+  if (!usage.data) return null;
+  const u = usage.data;
+  const byDay = new Map(u.days.map((d) => [d.day, d.messages]));
+  const series = Array.from({ length: 30 }, (_, i) => {
+    const day = new Date(Date.now() - (29 - i) * 86400000).toISOString().slice(0, 10);
+    return { day, requests: byDay.get(day) ?? 0 };
+  });
+  const resets = dayMonth(u.resets_on);
+  const warning =
+    u.state === "used_up"
+      ? `Ask is paused until ${resets}. Nothing extra is charged.`
+      : u.state === "pace"
+        ? `At this pace it will run out around ${dayMonth(u.runs_out_on!)}, before it resets.`
+        : u.state === "low"
+          ? "Most of this month's AI usage is gone."
+          : null;
+  return (
+    <section className="ai-usage" aria-labelledby="ai-usage-h">
+      <div className="card">
+        <div className="meter-head">
+          <h2 id="ai-usage-h">AI usage this month</h2>
+          <a href="/ask">Open Ask</a>
+        </div>
+        <div className="meter-head">
+          <b>{u.used_percent}% used</b>
+          <span className="fine">Resets {resets}</span>
+        </div>
+        <div
+          className={u.state === "ok" ? "meter" : `meter ${u.state}`}
+          role="meter"
+          aria-label="AI usage this month"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={u.used_percent}
+          aria-valuetext={`${u.used_percent}% used`}
+        >
+          <span style={{ width: `${u.used_percent}%` }} />
+        </div>
+        {u.state === "used_up" ? null : (
+          <p className="fine">
+            Enough for about {number(u.about_left)} more typical {u.about_left === 1 ? "message" : "messages"}. Short messages use less and long
+            research uses more.{u.shared ? " Everyone in this organisation shares it." : ""}
+          </p>
+        )}
+        {warning ? (
+          <p className="meter-warning" role="status">
+            {warning}{" "}
+            {org.role === "owner" ? (
+              <button className="link" type="button" onClick={() => go("/console/access")}>
+                See plans
+              </button>
+            ) : (
+              "An owner can change the plan."
+            )}
+          </p>
+        ) : null}
+      </div>
+      {u.days.length ? (
+        <div className="card">
+          <h3>Messages a day</h3>
+          <Chart series={series} what="Messages" />
+        </div>
+      ) : null}
+      {u.members?.length ? (
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Member, this month</th>
+                <th scope="col">Messages</th>
+                <th scope="col">Share of usage</th>
+              </tr>
+            </thead>
+            <tbody>
+              {u.members.map((m, i) => (
+                <tr key={i}>
+                  <td>{m.name}</td>
+                  <td>{number(m.messages)}</td>
+                  <td>{m.share_percent}%</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="fine meter-note">Only owners and admins see this table. No one sees what a member asked.</p>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
 export function Usage({ org, project, projects }: PageProps) {
   const usage = useAsync(
     () => api<{ days: UsageDay[] }>(`/organisations/${org.id}/usage?days=30${inProject(project, "&")}`),
@@ -2396,7 +2514,7 @@ export function Usage({ org, project, projects }: PageProps) {
       <Heading
         title="Usage"
         org={org}
-        description={`Requests by this organisation's keys and apps${scopeWords(projects, project)}, counted per day (UTC).`}
+        description="What this organisation has used, counted per day (UTC)."
         action={
           days.length ? (
             <button className="btn secondary" type="button" onClick={() => downloadUsage(org, projects, days, names)}>
@@ -2406,6 +2524,8 @@ export function Usage({ org, project, projects }: PageProps) {
         }
       />
       <AccessEnded org={org} />
+      <AiUsageCard org={org} />
+      <h2 className="usage-part">Requests by keys and apps{scopeWords(projects, project)}</h2>
       <div className="grid3">
         <div className="card stat">
           <b>{number(todayRequests)}</b>
@@ -2522,7 +2642,7 @@ function downloadUsage(org: Organisation, projects: Project[], days: UsageDay[],
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function Chart({ series }: { series: { day: string; requests: number }[] }) {
+function Chart({ series, what = "Requests" }: { series: { day: string; requests: number }[]; what?: string }) {
   const max = Math.max(10, ...series.map((s) => s.requests));
   const top = niceCeiling(max);
   const width = 560;
@@ -2530,7 +2650,7 @@ function Chart({ series }: { series: { day: string; requests: number }[] }) {
   const barWidth = width / series.length;
   const total = series.reduce((a, s) => a + s.requests, 0);
   return (
-    <svg viewBox={`0 0 ${width} ${height + 24}`} width="100%" role="img" aria-label={`Requests a day for the last 14 days, ${number(total)} in all`}>
+    <svg viewBox={`0 0 ${width} ${height + 24}`} width="100%" role="img" aria-label={`${what} a day for the last ${series.length} days, ${number(total)} in all`}>
       <line x1="0" y1={height} x2={width} y2={height} className="axis" />
       <line x1="0" y1={height - (height - 16)} x2={width} y2={height - (height - 16)} className="grid" />
       <text x="0" y="12" className="chart-label">

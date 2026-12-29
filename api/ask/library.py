@@ -1,0 +1,405 @@
+"""The published texts, as the assistant reads them.
+
+``StoreLibrary`` reads them from the service's own database, and is what the service uses. ``SiteLibrary``
+reads them from a running Open Alvary over its public addresses, the Law check tools and the website's data
+path: slower, but it needs no copy of the corpus. Each holds what it read for a short while only, so a text
+that is withdrawn is not quoted long after."""
+
+from __future__ import annotations
+
+import json
+import re
+import threading
+import time
+from collections import OrderedDict
+from contextlib import contextmanager
+from dataclasses import dataclass, field, replace
+
+import httpx
+from pydantic import ValidationError
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
+
+from api.catalogue import EDGE_ORDER, InvalidSearch, LegacyCatalogue, SourceUnavailable
+from api.law_check import DEFAULT_MAX_EVIDENCE_BYTES, DEFAULT_MAX_UNITS
+from api.repositories import LegacyRepository, PublicUnavailable
+from api.store import check_legacy_authority
+from api.text_index import Filters
+from retrieval.pack import Request, Retriever
+
+KINDS = ("section", "article", "regulation", "rule", "schedule", "annex", "paragraph")
+JURISDICTIONS = {"ng": "Nigeria"}  # the first version; each is added when its texts are ready for it
+KEEP_SECONDS = 600
+KEEP_READ_SECONDS = 60  # its own database is near enough to ask again
+READS_AT_ONCE = 4
+KEEP_WEIGHT, NODE_WEIGHT = 96 * 1024 * 1024, 1600  # bytes, about; a part of a text weighs so much
+KEEP_ITEMS = 400
+# One address may run about four of the live site's text searches at a time, and is refused past that. A
+# question makes ten or more: they wait here for their turn, first come first served.
+TOOLS_AT_ONCE, TOOL_PATIENCE = 4, 40.0
+
+
+class LibraryError(RuntimeError):
+    """The texts could not be read."""
+
+
+@dataclass(frozen=True)
+class Passage:
+    anchor_id: str
+    source_id: str
+    locator: str
+    title: str
+    citation: str
+    heading: str
+    text: str
+    status: str | None = None
+    changes: tuple = ()  # changes.Change, once checked
+    changes_note: str = ""  # what the check could not settle
+
+    def but(self, **values) -> Passage:
+        return replace(self, **values)
+
+
+@dataclass(frozen=True)
+class Law:
+    id: str
+    title: str
+    year: int | None
+    status: str | None
+    status_note: str
+    official_url: str | None
+    has_text: bool
+
+
+@dataclass
+class _Kept:
+    seconds: float = KEEP_SECONDS
+    items: dict = field(default_factory=dict)
+    lock: threading.Lock = field(default_factory=threading.Lock)
+    asking: dict = field(default_factory=dict)  # one lock for each thing being read now
+
+    def get(self, key):
+        with self.lock:
+            at, value = self.items.get(key, (0.0, None))
+        return value if time.monotonic() - at < self.seconds and at else None
+
+    @contextmanager
+    def reading(self, key):
+        """Two who want the same thing at once read it once: the second waits and finds it kept."""
+        with self.lock:
+            mine = self.asking.setdefault(key, [threading.Lock(), 0])
+            mine[1] += 1
+        try:
+            with mine[0]:
+                yield
+        finally:
+            with self.lock:
+                mine[1] -= 1
+                if not mine[1]:
+                    self.asking.pop(key, None)
+
+    def put(self, key, value):
+        with self.lock:
+            if len(self.items) >= KEEP_ITEMS:
+                for old in sorted(self.items, key=lambda k: self.items[k][0])[: KEEP_ITEMS // 4]:
+                    del self.items[old]
+            self.items[key] = (time.monotonic(), value)
+        return value
+
+
+SIMPLE = re.compile(r"(sec|art|reg|rule|para)_([^_]+)")
+
+
+def pinpoint(title: str, locator: str, label: str = "") -> str:
+    m = SIMPLE.fullmatch(locator)
+    if m:
+        word = {"sec": "s.", "art": "art.", "reg": "reg.", "rule": "r.", "para": "para."}[m[1]]
+        return f"{title}, {word} {m[2]}"
+    return f"{title}, {label or locator}" if locator and locator != "document" else title
+
+
+def law_of(item: dict) -> Law:
+    year = item.get("year")
+    if not year and (m := re.search(r"\b(1[89]\d\d|20\d\d)\b", item.get("title") or "")):
+        year = int(m[1])
+    return Law(
+        id=item["id"],
+        title=item.get("title") or item["id"],
+        year=year,
+        status=item.get("legal_status_detail") or item.get("legal_status"),
+        status_note=item.get("status_note") or "",
+        official_url=item.get("canonical_url"),
+        has_text=bool(item.get("has_full_text")),
+    )
+
+
+class Library:
+    """What the assistant asks of the texts. Where they are read from is the subclass's: ``_evidence`` is a
+    text search's answer, ``_found`` a catalogue search's, and ``_record`` a record's page ("") or one of its
+    parts, each as the website's data path and Law check give it, or None when it is not published."""
+
+    base = ""  # what a record's address starts with
+
+    def _evidence(self, query: str, jurisdiction: str) -> dict | None:
+        raise NotImplementedError
+
+    def _found(self, query: str, jurisdiction: str) -> dict | None:
+        raise NotImplementedError
+
+    def _record(self, part: str, source_id: str) -> dict | None:
+        raise NotImplementedError
+
+    def search(self, query: str, jurisdiction: str) -> list[Passage]:
+        """At most five provisions with their words, best first."""
+        got = self._evidence(query[:1000], jurisdiction)
+        return [
+            Passage(
+                anchor_id=x["anchor_id"],
+                source_id=x["source_id"],
+                locator=x.get("locator") or "",
+                title=x.get("title") or "",
+                citation=(
+                    # Named as the sections read from the law itself are, so one Act has one name in an answer.
+                    pinpoint(x["title"], x["locator"])
+                    if x.get("title") and SIMPLE.fullmatch(x.get("locator") or "")
+                    else x.get("citation") or x.get("title") or ""
+                ),
+                heading=x.get("heading") or "",
+                text=x["text"],
+                status=(x.get("currentness") or {}).get("state"),
+            )
+            for x in (got or {}).get("evidence") or []
+            if x.get("text") and x.get("anchor_id") and x.get("source_id")
+        ]
+
+    def catalogue(self, query: str, jurisdiction: str) -> list[Law]:
+        """Laws by the words of their titles and details, best first."""
+        got = self._found(query[:200], jurisdiction)
+        return [law_of(x) for x in (got or {}).get("items") or []]
+
+    def law(self, source_id: str) -> Law | None:
+        got = self._record("", source_id)
+        return law_of(got) if got else None
+
+    def sections(self, source_id: str) -> list[Passage]:
+        """Every section of the law's published English text, in order, with its words."""
+        got = self._record("text", source_id)
+        if not got or not got.get("canonical_text"):
+            return []
+        if (got.get("text") or {}).get("language") not in (None, "en"):
+            return []
+        law = self.law(source_id)
+        title, raw, out = law.title if law else source_id, got["canonical_text"].encode(), []
+        inside = -1  # a section within a schedule already listed is part of it
+        for n in got["nodes"]:
+            # A paragraph outside every section comes without an address of its own: it cannot be cited.
+            if "id" not in n or n["kind"] not in KINDS or n["end_byte"] <= inside:
+                continue
+            inside = n["end_byte"]
+            words = raw[n["start_byte"] : n["end_byte"]].decode(errors="ignore").strip()
+            label = n.get("label") or ""
+            heading = n.get("heading") or " ".join(words.split())[:140]
+            out.append(
+                Passage(
+                    n["id"], source_id, n.get("locator") or "", title,
+                    pinpoint(title, n.get("locator") or "", label), heading, words, law.status if law else None,
+                )
+            )  # fmt: skip
+        return out
+
+    def reviewed_changes(self, source_id: str) -> list[dict]:
+        return (self._record("legal-changes", source_id) or {}).get("items") or []
+
+    def links(self, source_id: str) -> list[dict]:
+        return (self._record("relationships", source_id) or {}).get("items") or []
+
+
+class SiteLibrary(Library):
+    def __init__(self, base: str = "https://open.alvary.ai", client: httpx.Client | None = None):
+        self.base = base.rstrip("/")
+        self._client = client or httpx.Client(
+            timeout=30, headers={"User-Agent": "open-alvary-ask-bot"}, limits=httpx.Limits(max_connections=16)
+        )
+        self._kept = _Kept()
+        self._turn = threading.BoundedSemaphore(TOOLS_AT_ONCE)
+
+    # ---------- reading ----------
+    def _send(self, ask) -> httpx.Response:
+        for attempt in range(4):
+            try:
+                r = ask()
+            except httpx.HTTPError as e:
+                if attempt == 3:
+                    raise LibraryError(type(e).__name__) from None
+                time.sleep(0.5)
+                continue
+            if r.status_code in (429, 502, 503) and attempt < 3:
+                time.sleep(min(float(r.headers.get("Retry-After") or 2), 20))
+                continue
+            return r
+        raise LibraryError("no answer")
+
+    def _site(self, path: str, params: dict | None = None) -> dict | None:
+        key = path if not params else json.dumps([path, params], sort_keys=True)
+        with self._kept.reading(key):
+            kept = self._kept.get(key)
+            if kept is not None:
+                return kept
+            r = self._send(lambda: self._client.get(self.base + "/site/v1" + path, params=params))
+            if r.status_code in (404, 410):
+                return None
+            if r.status_code != 200:
+                raise LibraryError(f"status {r.status_code}")
+            return self._kept.put(key, r.json())
+
+    def _tool(self, name: str, arguments: dict) -> dict | None:
+        key = json.dumps([name, arguments], sort_keys=True)
+        kept = self._kept.get(key)
+        if kept is not None:
+            return kept
+        body = {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": name, "arguments": arguments},
+        }
+        head = {"Accept": "application/json, text/event-stream"}
+        until = time.monotonic() + TOOL_PATIENCE
+        while True:
+            with self._turn:
+                r = self._send(lambda: self._client.post(self.base + "/agents/mcp", json=body, headers=head))
+                if r.status_code != 200:
+                    raise LibraryError(f"status {r.status_code}")
+                result = r.json().get("result") or {}
+                said = "".join(c.get("text", "") for c in result.get("content") or [])
+                if not result.get("isError"):
+                    try:
+                        return self._kept.put(key, json.loads(said[said.index("{") :]))
+                    except ValueError:
+                        return None
+                wait = re.search(r"rate_limited.*?(\d+) second", said)
+                if not wait and "busy" not in said:
+                    return None
+                pause = int(wait[1]) + 0.2 if wait else 1.0
+                if time.monotonic() + pause > until:
+                    raise LibraryError("busy")
+                # The turn is kept while it waits, so the searches behind it do not knock in the meantime.
+                time.sleep(pause)
+
+    def _evidence(self, query: str, jurisdiction: str) -> dict | None:
+        asked = {"query": query, "language": "en", "jurisdictions": [jurisdiction]}
+        return self._tool("retrieve_evidence", asked)
+
+    def _found(self, query: str, jurisdiction: str) -> dict | None:
+        return self._site("/search", {"q": query, "jurisdiction": jurisdiction})
+
+    def _record(self, part: str, source_id: str) -> dict | None:
+        return self._site(f"/sources/{source_id}" + (f"/{part}" if part else ""))
+
+
+class _Texts:
+    """Published texts and their parts, the ones used last. A published version is never changed (Store.save
+    refuses it), so its words may be kept; whether it may still be shown is asked of the database every time,
+    before what is kept here is used (LegacyCatalogue.version)."""
+
+    def __init__(self, room: int = KEEP_WEIGHT):
+        self.room, self.weight = room, 0
+        self.lock, self.items = threading.Lock(), OrderedDict()
+
+    def get(self, key, load, weigh):
+        with self.lock:
+            if key in self.items:
+                self.items.move_to_end(key)
+                return self.items[key][0]
+        value = load()
+        with self.lock:
+            if key not in self.items:
+                self.items[key] = value, weigh(value)
+                self.weight += self.items[key][1]
+            while self.weight > self.room and self.items:
+                self.weight -= self.items.popitem(last=False)[1][1]
+        return value
+
+
+class _Repository(LegacyRepository):
+    def __init__(self, connection, texts: _Texts):
+        super().__init__(connection)
+        self.texts = texts
+
+    def version(self, version_id, source_id):
+        load = super().version
+        return self.texts.get(
+            ("text", version_id, source_id),
+            lambda: load(version_id, source_id),
+            lambda v: 2 * len(v.canonical_text),
+        )
+
+
+class _Catalogue(LegacyCatalogue):
+    def _ordered_nodes(self, version):
+        load = super()._ordered_nodes
+        key = ("parts", version.id, version.content_hash)
+        return list(
+            self.repository.texts.get(key, lambda: tuple(load(version)), lambda ns: NODE_WEIGHT * len(ns))
+        )
+
+
+class StoreLibrary(Library):
+    """The service's own catalogue, read in this process through the same functions, and so the same rights
+    checks, as the website and Law check: a text that may not be shown is not found here either. It takes no
+    admission and counts as no reader's visit. It uses at most ``READS_AT_ONCE`` of the service's database
+    connections, so questions cannot keep the website waiting."""
+
+    def __init__(self, store):
+        self.store = store
+        self._kept, self._texts = _Kept(KEEP_READ_SECONDS), _Texts()
+        self._turn = threading.BoundedSemaphore(READS_AT_ONCE)
+
+    def _read(self, key: tuple, ask) -> dict | None:
+        with self._kept.reading(key):
+            kept = self._kept.get(key)
+            if kept is not None:
+                return kept
+            try:
+                with self._turn, self.store.engine.begin() as connection:
+                    if connection.dialect.name == "postgresql":
+                        connection.execute(text("SET LOCAL statement_timeout = '10s'"))
+                    check_legacy_authority(connection, write=False)
+                    got = ask(_Catalogue(_Repository(connection, self._texts)))
+            except (SourceUnavailable, InvalidSearch):
+                return None
+            except (SQLAlchemyError, ValidationError, PublicUnavailable) as e:
+                raise LibraryError(type(e).__name__) from None
+            return self._kept.put(key, got)
+
+    def _evidence(self, query: str, jurisdiction: str) -> dict | None:
+        asked = Request(
+            query=query,
+            filters=Filters(jurisdictions=(jurisdiction,), language="en"),
+            max_units=DEFAULT_MAX_UNITS,
+            max_evidence_bytes=DEFAULT_MAX_EVIDENCE_BYTES,
+        )
+        return self._read(
+            ("evidence", query, jurisdiction),
+            lambda c: Retriever(c).retrieve(asked).model_dump(mode="json"),
+        )
+
+    def _found(self, query: str, jurisdiction: str) -> dict | None:
+        def ask(c):
+            page, _ = c.browse(
+                query=query, filters={"jurisdiction": jurisdiction}, sort="relevance", limit=20, offset=0
+            )
+            return {"items": [x.model_dump(mode="json") for x in page.items]}
+
+        return self._read(("found", query, jurisdiction), ask)
+
+    def _record(self, part: str, source_id: str) -> dict | None:
+        ask = {
+            "": lambda c: c.source(source_id).model_dump(mode="json"),
+            "text": lambda c: c.reading(source_id),
+            "legal-changes": lambda c: c.legal_changes(source_id, limit=100).model_dump(mode="json"),
+            "relationships": lambda c: c.relationships(
+                source_id, kinds=set(EDGE_ORDER) - {"enables"}, limit=20
+            ).model_dump(mode="json"),
+        }[part]
+        return self._read((part, source_id), ask)

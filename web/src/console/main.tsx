@@ -128,7 +128,7 @@ function App() {
   }
   if (!me) return <Loading />;
   const refresh = () => setVersion((v) => v + 1);
-  if (path === "/console/welcome") return <Welcome me={me} onDone={() => (refresh(), go("/console"))} />;
+  if (path === "/console/welcome") return <Welcome me={me} onDone={() => (toAsk() ? location.assign("/ask") : (refresh(), go("/console")))} />;
   return <Shell me={me} path={path} page={page} refresh={refresh} />;
 }
 
@@ -539,7 +539,9 @@ function forget() {
 function SignIn() {
   const params = new URLSearchParams(location.search);
   const error = params.get("error");
-  const returnTo = params.get("return_to") ?? "/console";
+  // Back to the console, or to the assistant: nowhere else.
+  const asked = params.get("return_to") ?? "";
+  const returnTo = asked === "/ask" || /^\/console(\/|\?|$)/.test(asked) ? asked : "/console";
   const deleted = params.get("deleted") === "1";
   // After deleting an account, this browser forgets it too.
   const [known, setKnown] = useState(() => (deleted ? (forget(), null) : recall()));
@@ -547,19 +549,19 @@ function SignIn() {
     // Still signed in (the console session lasts up to 30 days): go straight back in.
     if (error) return;
     fetch("/console/api/v1/me", { credentials: "same-origin" }).then(
-      (r) => r.ok && location.replace(returnTo.startsWith("/console") ? returnTo : "/console"),
+      (r) => r.ok && location.replace(returnTo),
       () => undefined,
     );
   }, [error, returnTo]);
   const start = (method: string, hint?: string) =>
-    `/console/auth/start?method=${method}&return_to=${encodeURIComponent(returnTo.startsWith("/console") ? returnTo : "/console")}` +
+    `/console/auth/start?method=${method}&return_to=${encodeURIComponent(returnTo)}` +
     (hint ? `&login_hint=${encodeURIComponent(hint)}` : "");
   return (
     <div className="solo">
       <main className="solo-card" id="main" tabIndex={-1}>
         <Mark size={40} />
         <h1>{known?.email ? "Welcome back" : "Sign in to Open Alvary"}</h1>
-        <p className="fine">For API and MCP access. Reading the corpus on the website needs no account.</p>
+        <p className="fine">{returnTo === "/ask" ? "To ask questions of the published law." : "For API and MCP access."} Reading the corpus on the website needs no account.</p>
         {error ? (
           <div className="callout bad" role="alert">
             {SIGN_IN_ERRORS[error] ?? SIGN_IN_ERRORS.invalid}
@@ -611,6 +613,9 @@ function SignIn() {
     </div>
   );
 }
+
+// Whether the person came from the assistant's page and goes back to it.
+const toAsk = () => new URLSearchParams(location.search).get("return_to") === "/ask";
 
 function Welcome({ me, onDone }: { me: Me; onDone: () => void }) {
   const pending = new Set(me.policies.pending);
@@ -706,7 +711,7 @@ function Welcome({ me, onDone }: { me: Me; onDone: () => void }) {
           </label>
           <Problem error={error} />
           <button className="btn wide" type="submit" disabled={busy}>
-            {busy ? "Saving…" : "Continue to the console"}
+            {busy ? "Saving…" : toAsk() ? "Continue to your question" : "Continue to the console"}
           </button>
         </form>
       </main>

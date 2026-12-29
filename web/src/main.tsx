@@ -27,6 +27,7 @@ import "./style.css";
 import { AcceptableUse, Privacy, Terms } from "./legal";
 import { Security } from "./security";
 import { ConnectPage } from "./connect";
+import { AskPage } from "./ask";
 import { hostListText, verifiedHosts } from "./ai-hosts";
 import {
   PageTitle,
@@ -262,6 +263,7 @@ function App() {
     const title = [
       ...links,
       ["/connect", "Connect AI tools"],
+      ["/ask", "Ask"],
       ["/about", "About & contribute"],
       ["/privacy", "Privacy"],
       ["/terms", "Terms of service"],
@@ -330,6 +332,8 @@ function App() {
             <Developers />
           ) : pathname === "/connect" ? (
             <ConnectPage />
+          ) : pathname === "/ask" ? (
+            <AskPage />
           ) : import.meta.env.DEV && pathname === "/dev/reader" ? (
             <React.Suspense fallback={<p>Loading…</p>}>
               <DevReader />

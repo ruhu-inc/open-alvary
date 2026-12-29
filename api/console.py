@@ -43,15 +43,17 @@ from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
 import httpx
-from anyio import CapacityLimiter, to_thread
+from anyio import CancelScope, CapacityLimiter, to_thread
 from fastapi import BackgroundTasks, Depends, FastAPI, Request
 from fastapi.encoders import jsonable_encoder
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 
 from accounts import billing as billing_module
 from accounts import mail, policies, privacy, roles
+from accounts.assistant import Allowance
 from accounts.store import AccountError, Accounts, Context, about_answers
 from api.admission import client_address
+from api.ask.service import JURISDICTIONS, Assistant
 from changes.routes import site_origin
 from changes.watches import Watches
 from changes.webhooks import Webhooks, svix_valid
@@ -65,7 +67,7 @@ REGISTRATION_EMAILS_AN_HOUR = 30
 ENDPOINT_SENDS = 4  # verifications and tests to developers' endpoints at once, on threads of their own
 NOT_JSON = object()  # a request body that is not JSON at all
 LOOPBACK = {"127.0.0.1", "::1", "localhost"}
-RETURN = re.compile(r"^/console(/[A-Za-z0-9/_?=&%.-]*)?$")
+RETURN = re.compile(r"^/(?:console(/[A-Za-z0-9/_?=&%.-]*)?|ask)$")
 LINKED = "/console/security"  # where adding a sign-in method comes back to
 EMAIL = re.compile(r"[^\s@<>\"']{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,63}")
 # Provider connections offered at launch (D24); Microsoft waits for its MAC-16 check.
@@ -257,6 +259,22 @@ def client_family(user_agent: str) -> str:
     return "Other"
 
 
+class AnswerStream(StreamingResponse):
+    """An answer sent as it is written. When the reader stops it or leaves, the server only drops what it was
+    sending; this ends the answer there and then, so that no more is paid for and what it used is counted."""
+
+    def __init__(self, events, **kwargs):
+        super().__init__(events, **kwargs)
+        self.events = events
+
+    async def __call__(self, scope, receive, send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            with CancelScope(shield=True):
+                await to_thread.run_sync(self.events.close)
+
+
 def create_console_app(
     accounts: Accounts,
     provider: Provider | None,
@@ -268,11 +286,13 @@ def create_console_app(
     mailer: mail.Mailer | None = None,
     countries: Callable[[], list[dict]] | None = None,
     billing: billing_module.Billing | None = None,
+    assistant: Assistant | None = None,
 ) -> FastAPI:
     """``consent_secret`` is shared with the provider's post-login step, which signs the hand-off
     to the approval page and verifies our answer (MAC-07). ``countries`` lists the countries with
     published material, to choose a plan's countries from. ``billing`` is Stripe's (accounts.billing),
-    from the environment when not given: off until STRIPE_SECRET_KEY is set."""
+    from the environment when not given: off until STRIPE_SECRET_KEY is set. ``assistant`` answers /ask, off
+    until ALVARY_ASK is."""
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     base_url = provider.config.base_url if provider else None
     mailer = mailer or mail.Mailer.from_environment()
@@ -447,9 +467,9 @@ def create_console_app(
             )
             person = accounts.person(signed["id"])
             needs_welcome = person["policies_pending"] or not accounts.organisations(signed["id"])
-            response = RedirectResponse(
-                "/console/welcome" if needs_welcome else flow["return_to"], status_code=303
-            )
+            # Someone who came to ask a question goes back to it once their account is set up.
+            welcome = "/console/welcome" + ("?return_to=%2Fask" if flow["return_to"] == "/ask" else "")
+            response = RedirectResponse(welcome if needs_welcome else flow["return_to"], status_code=303)
             set_session(response, request, token)
         else:
             token = request.cookies.get(SESSION_COOKIE, "")
@@ -1503,6 +1523,42 @@ def create_console_app(
         elif event.get("type") == "email.complained":
             await to_thread.run_sync(watches.mail_event, "complaint", to)
         return Response(status_code=204)
+
+    # ---------- the assistant (/ask) ----------
+    allowance = Allowance(accounts)
+
+    def may_ask(session: dict) -> None:
+        if assistant is None:
+            raise AccountError("not_available", 404, "Ask is not available here yet.")
+        if accounts.person(session["person_id"])["policies_pending"]:
+            raise AccountError("setup_needed", 403, "Finish setting up your account first.")
+
+    @app.get("/api/v1/ask")
+    def ask_state(request: Request):
+        session = guard(request)
+        may_ask(session)
+        return {
+            "csrf": session["csrf"],
+            "jurisdictions": [{"id": k, "name": v} for k, v in JURISDICTIONS.items()],
+            "organisations": allowance.of_person(session["person_id"]),
+        }
+
+    @app.post("/api/v1/ask")
+    def ask(request: Request, sent: object = Depends(json_sent)):
+        session = guard(request, write=True)
+        may_ask(session)
+        return AnswerStream(
+            assistant.ask(session["person_id"], body(sent), allowance),
+            media_type="application/x-ndjson",
+            headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+        )
+
+    @app.get("/api/v1/organisations/{organisation_id}/ai-usage")
+    def ai_usage(request: Request, organisation_id: str):
+        session = guard(request)
+        if assistant is None:
+            raise AccountError("not_available", 404, "Ask is not available here yet.")
+        return allowance.report(session["person_id"], organisation_id)
 
     # Declared last: every console API route above wins over this.
     @app.api_route("/api/{rest:path}", methods=["GET", "POST", "PATCH", "DELETE", "PUT"])
