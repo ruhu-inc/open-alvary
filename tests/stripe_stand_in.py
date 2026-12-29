@@ -55,6 +55,7 @@ class StandInStripe:
         self.sessions: dict[str, dict] = {}
         self.subscriptions: dict[str, dict] = {}
         self.invoices: dict[str, dict] = {}
+        self.charges: dict[str, dict] = {}
         self.replayed: dict[str, tuple[int, dict]] = {}
 
     # ---------- making Stripe's objects ----------
@@ -217,6 +218,9 @@ class StandInStripe:
                     return 400, {"error": {"code": "invoice_not_open", "message": "Not open"}}
                 invoice["status"] = "void"
             return 200, invoice
+        if parts[0] == "charges":
+            charge = self.charges.get(parts[1])
+            return (200, charge) if charge else self.missing("charge")
         if parts[0] == "billing_portal":
             return 200, {"id": self.new_id("bps"), "url": "https://billing.stripe.test/portal"}
         raise AssertionError(f"Unexpected Stripe call: {method} {path}")

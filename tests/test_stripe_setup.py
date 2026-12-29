@@ -144,3 +144,28 @@ def test_the_values_are_saved_through_standard_input(monkeypatch):
     )
     stripe_setup.save("a-project", "stripe-webhook-secret", "whsec_new")
     assert ran[0][1] == b"whsec_new" and "whsec_new" not in json.dumps(ran[0][0])
+
+
+def test_everything_made_is_marked_as_ours_and_named_on_card_statements():
+    stripe = Stripe()
+    setup(stripe)[0].run()
+    for things in stripe.kept.values():
+        assert things and all(t["metadata"]["app"] == "open-alvary" for t in things.values())
+    assert {p["statement_descriptor"] for p in stripe.kept["products"].values()} == {"OPEN ALVARY"}
+
+
+def test_another_products_portal_settings_are_left_alone():
+    stripe = Stripe()
+    portals = stripe.kept["billing_portal/configurations"]
+    portals["bpc_theirs"] = {"id": "bpc_theirs", "active": True, "metadata": {"app": "another"}}
+    setup(stripe)[0].run()
+    assert portals["bpc_theirs"] == {"id": "bpc_theirs", "active": True, "metadata": {"app": "another"}}
+    assert len(portals) == 2
+
+
+@pytest.mark.parametrize("given", ["sk_test_full", "rk_live_x"])
+def test_the_service_gets_only_a_restricted_key_of_the_same_mode(given, monkeypatch):
+    monkeypatch.setattr(stripe_setup.getpass, "getpass", lambda _: given)
+    with pytest.raises(Wrong, match="restricted") as refused:
+        stripe_setup.service_key(None, live=False)
+    assert given not in str(refused.value)

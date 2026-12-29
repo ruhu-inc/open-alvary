@@ -591,6 +591,50 @@ def test_a_price_not_ours_is_never_guessed(world):
     assert accounts.access(organisation)["starter"] and alerts[-1][0] == "unmapped_price"
 
 
+def test_another_products_payments_in_the_same_stripe_account_are_left_alone(world):
+    """Ruhu, Inc.'s Stripe account holds other products too, and Stripe tells each endpoint of them all."""
+    accounts, billing, stripe, alerts = world
+    owner, organisation = person(accounts)
+    _, ours = paid_checkout(billing, stripe, owner, organisation)
+    theirs = stripe.subscription("cus_theirs", "oa_pro_monthly", metadata={"app": "another"})
+    theirs["items"]["data"][0]["price"] = {"id": "price_theirs", "lookup_key": None, "unit_amount": 900}
+    for kind, obj in (
+        ("invoice.paid", invoice_paid(stripe, theirs)),
+        ("customer.subscription.updated", theirs),
+        ("customer.subscription.deleted", dict(theirs, status="canceled")),
+        ("charge.refunded", {"id": "ch_1", "customer": "cus_theirs"}),
+    ):
+        assert send(billing, kind, obj)[1]["outcome"] == "another_product"
+    stripe.charges["ch_1"] = {"id": "ch_1", "customer": "cus_theirs"}
+    dispute = {"id": "dp_1", "charge": "ch_1"}
+    assert send(billing, "charge.dispute.created", dispute)[1]["outcome"] == "another_product"
+    assert alerts == [] and sql(accounts, "SELECT 1 FROM {billing_subscription}") == []
+    # One of ours at a price that is not: the operator hears, whether its customer or its mark says so.
+    ours["items"]["data"][0]["price"] = theirs["items"]["data"][0]["price"]
+    assert ours["metadata"]["app"] == "open-alvary"
+    assert send(billing, "customer.subscription.updated", ours)[1]["outcome"] == "unmapped_price"
+    ours["customer"] = "cus_unknown"
+    assert send(billing, "customer.subscription.updated", ours)[1]["outcome"] == "unmapped_price"
+
+
+def test_a_dispute_is_recorded_for_the_organisation_whose_charge_it_is(world):
+    accounts, billing, stripe, alerts = world
+    _, organisation, sub = subscribed(accounts, billing, stripe, "amina")
+    stripe.charges["ch_1"] = {"id": "ch_1", "customer": sub["customer"]}
+    dispute = {"id": "dp_1", "charge": "ch_1"}
+    stripe.down = True
+    assert send(billing, "charge.dispute.created", dispute)[0] == 500  # Stripe sends it again
+    stripe.down = False
+    assert send(billing, "charge.dispute.created", dispute)[1]["outcome"] == "alerted"
+    assert len(actions(accounts, organisation, "billing.disputed")) == 1
+    assert alerts[-1][0] == "charge.dispute.created"
+    # A charge that cannot be read is told all the same: a dispute has a deadline.
+    assert (
+        send(billing, "charge.dispute.created", {"id": "dp_2", "charge": "ch_gone"})[1]["outcome"]
+        == "alerted"
+    )
+
+
 def test_a_second_paid_checkout_is_cancelled_after_the_commit(world):
     accounts, billing, stripe, alerts = world
     owner, organisation = person(accounts)

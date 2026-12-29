@@ -93,6 +93,9 @@ EVENTS = (
     "charge.refunded",
     "charge.dispute.created",
 )
+# Ruhu, Inc.'s Stripe account may hold other products' customers too, and Stripe tells every endpoint of them all.
+# Everything made here carries this, so that ours can be told apart, here and in Stripe's dashboard and reports.
+APP = {"app": "open-alvary"}
 NONCE = re.compile(r"^[A-Za-z0-9_-]{16,128}$")
 POSTAL = re.compile(r"^[A-Za-z0-9 -]{2,20}$")
 WEBHOOK_EVENTS_KEPT_DAYS = 90
@@ -545,7 +548,7 @@ class Billing:
         key = hashlib.sha256(f"customer\0{organisation_id}".encode()).hexdigest()
         made = self._call(
             lambda: client.post(
-                "/customers", {**details, "metadata": {"organisation_id": organisation_id}}, key
+                "/customers", {**details, "metadata": {**APP, "organisation_id": organisation_id}}, key
             )
         )
         with self.accounts.engine.begin() as conn:
@@ -623,6 +626,7 @@ class Billing:
                     self._down()
                 # Already completed or expired: nothing to expire.
         metadata = {
+            **APP,
             "organisation_id": organisation_id,
             "tier_id": tier,
             "jurisdictions": ",".join(scope.get("jurisdictions") or []) or None,
@@ -735,6 +739,7 @@ class Billing:
                 client, organisation_id, customer, {"name": legal_name, "email": email, "address": address}
             )
             metadata = {
+                **APP,
                 "organisation_id": organisation_id,
                 "tier_id": "team",
                 "jurisdictions": ",".join(scope.get("jurisdictions") or []) or None,
@@ -993,6 +998,13 @@ class Billing:
             except StripeError as error:
                 log.warning("stripe fetch failed for %s: %s", event_id, error.status)
                 return 500, {"retry": True}
+        elif kind == "charge.dispute.created" and not obj.get("customer") and _id(obj.get("charge")):
+            try:
+                obj = {**obj, "customer": client.get(f"/charges/{_id(obj['charge'])}").get("customer")}
+            except StripeError as error:
+                if error.unreachable:
+                    return 500, {"retry": True}
+                log.warning("the disputed charge could not be read for %s: %s", event_id, error.status)
         # 4. One transaction.
         with self.accounts.engine.begin() as conn:
             conn.execute(
@@ -1050,6 +1062,15 @@ class Billing:
                 f"SELECT organisation_id FROM {self._t(conn, 'billing_customer')} WHERE stripe_customer_id = :c"
             ),
             {"c": customer},
+        )
+
+    def _another_products(self, conn, subscription: dict, why: str) -> bool:
+        """Whether a subscription belongs to another product in the same Stripe account: neither its price, its
+        customer nor its mark is ours. One sign of ours is enough for the operator to hear of it instead."""
+        return (
+            why == "unmapped_price"
+            and (subscription.get("metadata") or {}).get("app") != APP["app"]
+            and self._organisation_of_customer(conn, _id(subscription.get("customer"))) is None
         )
 
     def _plan(self, conn, subscription: dict, recorded: dict | None = None) -> Plan | str:
@@ -1138,16 +1159,7 @@ class Billing:
         if kind not in EVENTS:
             return Outcome("ignored")
         if kind in ("charge.refunded", "charge.dispute.created"):
-            organisation = self._organisation_of_customer(conn, _id(obj.get("customer")))
-            if organisation:
-                self.accounts._audit(
-                    conn,
-                    actor,
-                    "billing.refunded" if kind == "charge.refunded" else "billing.disputed",
-                    organisation=organisation,
-                    target=("charge", _id(obj.get("charge")) or _id(obj)),
-                )
-            return Outcome("alerted", alert=kind)
+            return self._on_charge(conn, actor, kind, obj)
         if kind == "checkout.session.expired":
             done = conn.execute(
                 text(
@@ -1166,6 +1178,8 @@ class Billing:
             plan = self._plan(conn, fetched, local)
             if isinstance(plan, str):
                 over = "canceled" if kind == "customer.subscription.deleted" else fetched.get("status")
+                if local is None and self._another_products(conn, fetched, plan):
+                    return Outcome("another_product")
                 if local is None or over not in OVER:
                     return Outcome(plan, alert=plan)
                 # It cannot be read (its price is no longer one of ours: the lookup key moved to a new
@@ -1213,6 +1227,22 @@ class Billing:
         if unread:
             outcome.alert = outcome.alert or unread
         return outcome
+
+    def _on_charge(self, conn, actor, kind: str, obj: dict) -> Outcome:
+        """A refund or a dispute. A dispute names only its charge, whose customer is asked of Stripe before the
+        transaction (handle_webhook); when that is not known, the operator hears: a dispute has a deadline."""
+        customer = _id(obj.get("customer"))
+        organisation = self._organisation_of_customer(conn, customer)
+        if organisation is None:
+            return Outcome("another_product") if customer else Outcome("alerted", alert=kind)
+        self.accounts._audit(
+            conn,
+            actor,
+            "billing.refunded" if kind == "charge.refunded" else "billing.disputed",
+            organisation=organisation,
+            target=("charge", _id(obj.get("charge")) or _id(obj)),
+        )
+        return Outcome("alerted", alert=kind)
 
     # Each handler runs in the webhook's transaction with the organisation's row locked.
     def _on_checkout_completed(self, conn, actor, session, created, plan, recorded, fetched) -> Outcome:

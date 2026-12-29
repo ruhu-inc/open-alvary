@@ -8,8 +8,13 @@ notifies. Run it with the account's own key; run it again at any time, for it ch
                                                           Secret Manager (stripe-secret-key, stripe-webhook-secret,
                                                           stripe-portal-config-id)
 
+The account is Ruhu, Inc.'s and may hold other products: everything made here is named and marked as Open Alvary's,
+and nothing else is touched.
+
 The key is asked for without showing it, or read from STRIPE_SECRET_KEY, or with --keychain NAME from this Mac's
-keychain. No key or secret is ever printed. A live key needs --live as well, so a test cannot reach real customers.
+keychain. The service never gets that key: --save-to asks for a second one, restricted (rk_...) to what the service
+does: write Customers, Checkout Sessions, Customer portal, Invoices and Subscriptions; read Prices and Charges.
+No key or secret is ever printed. A live key needs --live as well, so a test cannot reach real customers.
 The prices are accounts/tiers.json's; one that differs in Stripe is reported and never changed here."""
 
 from __future__ import annotations
@@ -22,7 +27,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from accounts.billing import LOOKUP_KEYS, STRIPE_VERSION, StripeClient, StripeConfig, StripeError
+from accounts.billing import APP, LOOKUP_KEYS, STRIPE_VERSION, StripeClient, StripeConfig, StripeError
 
 TIERS = Path(__file__).resolve().parents[1] / "accounts" / "tiers.json"
 SITE = "https://open.alvary.ai"
@@ -37,7 +42,8 @@ EVENTS = [
     "customer.subscription.updated", "customer.subscription.deleted",
     "charge.refunded", "charge.dispute.created",
 ]  # fmt: skip
-OURS = {"open_alvary": "console"}
+DESCRIPTOR = "OPEN ALVARY"  # on card statements, where the account's own name would be Ruhu's
+OURS = {**APP, "part": "console"}
 BY_HAND = """Set these yourself in Stripe's dashboard; its API does not offer them:
   - Billing, failed payments: when every retry has failed, cancel the subscription.
   - Billing, overdue invoices: 30 days past due, cancel the subscription.
@@ -113,11 +119,20 @@ class Setup:
                 return False
             self.client.post(
                 "/products",
-                {"id": PRODUCTS[tier], "name": f"Open Alvary {plan['name']}", "metadata": {"tier_id": tier}},
+                {
+                    "id": PRODUCTS[tier],
+                    "name": f"Open Alvary {plan['name']}",
+                    "statement_descriptor": DESCRIPTOR,
+                    "metadata": {**APP, "tier_id": tier},
+                },
             )
             return True
         if not found.get("active"):
             raise Wrong(f"The product {plan['name']} is archived in Stripe. Restore it, then run this again.")
+        if found.get("statement_descriptor") != DESCRIPTOR:
+            raise Wrong(
+                f"The product {plan['name']} does not say {DESCRIPTOR} on card statements. Set it in Stripe."
+            )
         self.say(f"  ready    product {plan['name']}")
         return True
 
@@ -152,6 +167,7 @@ class Setup:
                 "unit_amount": amount,
                 "recurring": {"interval": interval},
                 "tax_behavior": "exclusive",
+                "metadata": APP,
             },
         )["id"]
 
@@ -160,7 +176,7 @@ class Setup:
             (
                 c
                 for c in self._all("/billing_portal/configurations", [("active", "true")])
-                if (c.get("metadata") or {}).get("open_alvary") == "console"
+                if (c.get("metadata") or {}).items() >= OURS.items()
             ),
             None,
         )
@@ -203,6 +219,7 @@ class Setup:
                 "enabled_events": EVENTS,
                 "api_version": STRIPE_VERSION,
                 "description": "Open Alvary console billing",
+                "metadata": APP,
             },
         )
         self.replaced = [e["id"] for e in same]
@@ -263,15 +280,25 @@ def holds_a_value(project: str, name: str) -> bool:
     return subprocess.run(asked, capture_output=True).returncode == 0
 
 
-def key(keychain: str | None) -> str:
+def key(
+    keychain: str | None, asked_as: str = "Stripe secret key", variable: str | None = "STRIPE_SECRET_KEY"
+) -> str:
     if keychain:
         asked = ["security", "find-generic-password", "-s", keychain, "-w"]
         found = subprocess.run(asked, capture_output=True, text=True).stdout
     else:
-        found = os.getenv("STRIPE_SECRET_KEY") or getpass.getpass("Stripe secret key (not shown): ")
+        found = (os.getenv(variable) if variable else None) or getpass.getpass(f"{asked_as} (not shown): ")
     found = found.strip()
     if not found.startswith(("sk_test_", "sk_live_", "rk_test_", "rk_live_")):
         raise Wrong("That is not a Stripe secret key: it starts with sk_ or rk_.")
+    return found
+
+
+def service_key(keychain: str | None, *, live: bool) -> str:
+    """The restricted key the service runs with, tried on what every purchase begins with: reading a price."""
+    found = key(keychain, "The service's restricted key", None)
+    if not found.startswith("rk_live_" if live else "rk_test_"):
+        raise Wrong("The service's key must be a restricted one (rk_...), of the same mode as the first.")
     return found
 
 
@@ -285,6 +312,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--save-to", metavar="PROJECT", help="put the values in this project's Secret Manager"
     )
+    parser.add_argument("--service-keychain", metavar="NAME", help="read the service's key from the keychain")
     parser.add_argument("--new-webhook", action="store_true", help="replace the address Stripe notifies")
     parser.add_argument("--site", default=SITE)
     a = parser.parse_args(argv)
@@ -305,11 +333,13 @@ def main(argv: list[str] | None = None) -> int:
                 asked = ["gcloud", "secrets", "describe", name, f"--project={a.save_to}"]
                 if subprocess.run(asked, capture_output=True).returncode:
                     raise Wrong(f"{a.save_to} has no secret named {name} yet, or gcloud is not signed in.")
+            restricted = service_key(a.service_keychain, live=live)
         print(f"Stripe, {'LIVE' if live else 'test'} mode, for {a.site}")
         setup = Setup(StripeClient(StripeConfig(secret)), apply=a.apply, site=a.site.rstrip("/"))
         known = setup.run(new_webhook=a.new_webhook)
         if a.save_to:
-            for name, value in {"stripe-secret-key": secret, **known}.items():
+            StripeClient(StripeConfig(restricted)).price("team", "month")
+            for name, value in {"stripe-secret-key": restricted, **known}.items():
                 save(a.save_to, name, value)
             setup.drop_replaced()
             if "stripe-webhook-secret" not in known and not holds_a_value(a.save_to, "stripe-webhook-secret"):
