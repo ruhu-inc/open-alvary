@@ -19,6 +19,7 @@ PICKS = 2  # how many times the choice of what to read is made; a section either
 SHORT_LAW = 10_000  # characters: a law no longer than this is read whole once any of it is chosen
 NAMED_LAWS, INSIDE = 3, 8  # laws added for their titles; sections added from the laws' own words
 MAX_CHARS = 36_000  # about 11,000 tokens of law for the writer to read
+BEGINS = 15_000  # the most characters of section beginnings listed for one law
 FOLLOWED, FOLLOWED_CHARS = 4, 3000  # sections read because one chosen refers to them, and the longest of them
 REFERS = re.compile(
     r"\b[Ss]ections?\s+(\d+[A-Z]?)\b(?:\s*\([^()]{1,6}\))*(?!\s*of\s+(?!this\b))"
@@ -207,6 +208,12 @@ def outline(p: Passage) -> str:
     return " / ".join(begin[:: max(1, -(-len(begin) // 14))])[:500]
 
 
+def begin(p: Passage) -> str:
+    """The same for a whole section, without the heading listed before it."""
+    lines = [x for x in p.text.split("\n") if x.strip() and x.strip() != p.heading.strip()]
+    return outline(p.but(text="\n".join(lines)))[:300]
+
+
 def referred(chosen: list[Passage], lists: dict[str, list[Passage]]) -> list[Passage]:
     """The short sections and schedules that the first of those chosen send the reader to: the rate after
     the charge, or the section a power is subject to."""
@@ -222,6 +229,43 @@ def referred(chosen: list[Passage], lists: dict[str, list[Passage]]) -> list[Pas
                 if len(out) == FOLLOWED:
                     return out
     return out
+
+
+# A line that gives a word its meaning, as in the last sections of most laws, and any line of such a list: one Act
+# prints '"small company" a business that earns ...', with no verb.
+TERM = re.compile(r"^\W*[“\"]([A-Za-z][^”\"]{1,80})[”\"]")
+MEANS = re.compile(TERM.pattern + r".{0,120}?\b(?:means?|includes?|has the|refers? to)\b")
+DEFINED, MEANING = 4, 1500  # meanings given with one question, and the longest of them
+
+
+def defined(question: str, chosen: list[Passage], lists: dict[str, list[Passage]]) -> list[Passage]:
+    """What the laws chosen from say the question's own terms mean. A section of meanings is long and cut in
+    portions whose lists cannot show every term, so the right one is not left to be picked."""
+
+    def plain(words: str) -> str:
+        return " ".join(terms(re.sub(r"ies\b", "y", words.lower())))
+
+    held, got = {p.key for p in chosen}, []
+    places = {plain(x) for x in JURISDICTIONS.values()}
+    for law in dict.fromkeys(p.source_id for p in chosen):
+        for p in lists.get(law, []):
+            lines = p.text.split("\n")
+            a_list = sum(1 for x in lines if MEANS.match(x)) >= 3
+            starts = [n for n, x in enumerate(lines) if (TERM if a_list else MEANS).match(x)]
+            for n, end in zip(starts, [*starts[1:], len(lines)], strict=False):
+                got.append((plain(TERM.match(lines[n])[1]), p, "\n".join(lines[n:end]).strip()[:MEANING]))
+    asked, taken, out, count = f" {plain(question)} ", set(), {}, 0
+    # The longest first, and its words then count no more: "small company" does not also ask for "company".
+    for term, p, words in sorted(got, key=lambda x: -len(x[0])):
+        if term not in taken and (not term or term in places or f" {term} " not in asked):
+            continue
+        taken.add(term)
+        asked = asked.replace(f" {term} ", " | ")
+        if p.key not in held and count < DEFINED:
+            count += 1
+            before = out.get(p.key)
+            out[p.key] = p.but(text=f"{before.text}\n{words}" if before else words)
+    return list(out.values())
 
 
 def together(picks: list[list[Passage]]) -> list[Passage]:
@@ -247,7 +291,7 @@ def rest_of_short(chosen: list[Passage], lists: dict[str, list[Passage]]) -> lis
 
 
 def pick(
-    model, spend, question, found, lists, sure, extra=(), *, pool: Executor
+    model, spend, question, found, lists, sure, extra=(), *, pool: Executor, titled=()
 ) -> tuple[list[Passage], list[str]]:
     """What to read, chosen from the passages found and the found laws' own lists of sections. The same choice
     is made more than once, side by side: one alone now and then passes over a section it takes the next time."""
@@ -256,11 +300,15 @@ def pick(
     body += [f"[{k}] {p.citation} · {p.heading}\n{(p.matched or p.text)[:600]}" for k, p in shown.items()]
     listed: dict[str, Passage] = {}
     held = {p.key: k for k, p in shown.items()}
-    for law, parts in enumerate(
-        (lists.get(x, []) for x in dict.fromkeys([*weigh(found)[:MAX_LAWS], *extra])), 1
-    ):
+    for law, source_id in enumerate(dict.fromkeys([*weigh(found)[:MAX_LAWS], *extra]), 1):
+        parts = lists.get(source_id, [])
         if not parts:
             continue
+        # A heading can hide the point: who heads an agency stands under "Registrar". A law named for its title
+        # is the likeliest, so how each of its sections begins is shown too, unless it is a very long one.
+        begins = {p.key: begin(p) for p in parts} if source_id in titled else {}
+        if sum(map(len, begins.values())) > BEGINS:
+            begins = {}
         body += ["", f"Law {law}, sections of {parts[0].title}:"]
         for p in parts:
             name = label(law, p)
@@ -268,7 +316,7 @@ def pick(
                 name += f"~{len(listed)}"
             listed[name] = p
             mark = f" [found: {held[p.key]}]" if p.key in held else ""
-            mark += f" {outline(p)}" if p.part else ""
+            mark += f" {outline(p)}" if p.part else f" {begins[p.key]}" if begins.get(p.key) else ""
             body.append(
                 f"{name} {p.locator.replace('sec_', 's. ').replace('art_', 'art. ')} {p.heading[:140]}{mark}"
             )
@@ -438,7 +486,8 @@ def research(
     yield "step", f"Reading {laws[0]}" + (f" and {len(laws) - 1} more" if len(laws) > 1 else "")
     sure = [p for p in own if "__def_" not in p.locator][:3]
     asked = before + question
-    chosen, again = pick(model, spend, asked, found, lists, sure, extra, pool=pool)
+    titled = [law.id for law in listed]
+    chosen, again = pick(model, spend, asked, found, lists, sure, extra, pool=pool, titled=titled)
     if again:
         yield "step", "Looking for what is still missing"
         again = [unplaced(q, jurisdiction) for q in again]
@@ -446,7 +495,7 @@ def research(
         fresh = {i: p for i, p in new.items() if i not in found}
         if fresh:
             both = {p.key: p for p in [*chosen, *fresh.values()]}
-            second, _ = pick(model, spend, asked, both, lists, (), extra, pool=pool)
+            second, _ = pick(model, spend, asked, both, lists, (), extra, pool=pool, titled=titled)
             chosen = list({p.key: p for p in [*second, *chosen]}.values()) if second else chosen
     late = [x for x in dict.fromkeys(p.source_id for p in chosen) if x not in lists]
     ahead(late)
@@ -454,4 +503,6 @@ def research(
     kept: dict[tuple, Passage] = {}
     for p in mended(chosen):
         kept.setdefault(p.key, p)
-    yield "found", fit(list(kept.values()))
+    read = list(kept.values())
+    # After the best of those chosen, so that a size limit takes something else.
+    yield "found", fit([*read[:8], *defined(question, read, lists), *read[8:]])

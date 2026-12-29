@@ -28,6 +28,8 @@ from api.text_index import Filters
 from retrieval.pack import Request, Retriever
 
 KINDS = ("section", "article", "regulation", "rule", "schedule", "annex", "paragraph")
+FURNITURE = {"preamble", "contents", "notice", "signature"}
+UNNUMBERED = 400  # the shortest run of words outside the numbered parts that is more than a title or a stamp
 JURISDICTIONS = {"ng": "Nigeria"}  # the first version; each is added when its texts are ready for it
 KEEP_SECONDS = 600
 KEEP_READ_SECONDS = 60  # its own database is near enough to ask again
@@ -271,6 +273,7 @@ class Library:
         nodes = nodes or [
             n | {"heading": title} for n in got["nodes"] if "id" in n and n["kind"] == "document"
         ]
+        out += self._unnumbered(got["nodes"], nodes, raw, source_id, title, law)
         inside = -1  # a section within a schedule already listed is part of it
         for n in nodes:
             if n["end_byte"] <= inside:
@@ -286,6 +289,28 @@ class Library:
                 )
             )  # fmt: skip
         return out
+
+    @staticmethod
+    def _unnumbered(every, nodes, raw, source_id, title, law) -> list[Passage]:
+        """What stands outside every numbered part, as one provision. A circular often states its rule in plain
+        paragraphs and numbers only the exceptions. An Act's certificate, contents and opening words are left out."""
+        whole = next((n for n in every if n["kind"] == "document" and "id" in n), None)
+        if not whole or whole["id"] in {n["id"] for n in nodes}:
+            return []
+        taken = [n for n in every if n["kind"] in FURNITURE] + nodes
+        gaps, at = [], 0
+        for start, end in [*sorted((n["start_byte"], n["end_byte"]) for n in taken), (len(raw), len(raw))]:
+            gaps.append(raw[at : max(at, start)].decode(errors="ignore").strip())
+            at = max(at, end)
+        words = "\n\n".join(g for g in gaps if len(g) >= UNNUMBERED)
+        if not words:
+            return []
+        status = law.status if law else None
+        return [
+            Passage(
+                whole["id"], source_id, "document", title, title, "Outside the numbered parts", words, status
+            )
+        ]
 
     def parts(self, source_id: str) -> list[Passage]:
         """The law's sections, the long ones in portions."""

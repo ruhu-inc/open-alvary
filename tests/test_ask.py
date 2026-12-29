@@ -699,6 +699,66 @@ def test_a_piece_of_a_law_ranked_low_is_still_read_whole(listed):
     assert [i["text"] for i in items if i["source_id"] == "letter"] == [letter.text]
 
 
+def test_the_rule_a_circular_states_before_its_numbered_points_is_read_too():
+    rule = "No complaint may go back more than six years, except in the cases below. " * 7
+    contents, points = "Contents: 1. Fraud. " * 30, "1. Fraud.\n2. Pending complaints."
+    words = f"{contents}\n{rule}\n{points}"
+    at = [0, len(contents) + 1, len(contents) + len(rule) + 2, len(words)]
+    nodes = [
+        {"id": "d1", "kind": "document", "locator": "document", "start_byte": 0, "end_byte": at[3]},
+        {"kind": "contents", "start_byte": 0, "end_byte": len(contents)},
+        {"kind": "paragraph", "start_byte": at[1], "end_byte": at[1] + len(rule)},
+        {"id": "s1", "kind": "section", "locator": "sec_1", "start_byte": at[2], "end_byte": at[2] + 9},
+        {"id": "s2", "kind": "section", "locator": "sec_2", "start_byte": at[2] + 10, "end_byte": at[3]},
+    ]
+    record = {"text": {"language": "en"}, "canonical_text": words, "nodes": nodes}
+    library = SiteLibrary("https://x.test", MagicMock())
+    library._site = lambda path, *_: record if path.endswith("/text") else {"id": "a", "title": "Time Bar"}
+    first, *rest = library.sections("a")
+    assert (first.anchor_id, first.text, first.citation) == ("d1", rule.strip(), "Time Bar")
+    assert [p.anchor_id for p in rest] == ["s1", "s2"]
+    nodes[2]["kind"] = "preamble"  # an Act's opening words are no rule
+    assert [p.anchor_id for p in library.sections("a")] == ["s1", "s2"]
+
+
+def test_the_meaning_of_a_term_in_the_question_is_always_read():
+    meanings = "201. In this Act—\n“company” means a body corporate ;\n“small company” means a company with\n(a) turnover of N100m or less ;\n“tax” means a tax."
+    rate = passage("tax", "sec_56", "Tax Act", "56. A small company pays at 0%.", "Rates")
+    general = passage("tax", "sec_201", "Tax Act", meanings, "Interpretation")
+    lists = {"tax": [rate, general]}
+    [got] = research.defined("How are small companies taxed?", [rate], lists)
+    assert (
+        got.key == general.key
+        and got.text == "“small company” means a company with\n(a) turnover of N100m or less ;"
+    )
+    assert research.defined("How are small companies taxed?", [rate, general], lists) == []
+    assert research.defined("Who must file?", [rate], lists) == []
+
+
+def test_the_sections_of_a_law_named_for_its_title_are_listed_with_how_they_begin():
+    asked = []
+    model = Model()
+    model.call = lambda spend, system, words, tool, effort: (
+        asked.append(words) or {"keep": ["A"], "add": [], "search_again": []}
+    )
+    parts = [
+        passage("old", "sec_3", OLD, "3. A member holds office for four years.", "Tenure"),
+        passage(
+            "old",
+            "sec_9",
+            OLD,
+            "Registrar.\n9. There is a Registrar.\nHe is the Chief Executive.",
+            "Registrar.",
+        ),
+    ]
+    found, lists = {parts[0].key: parts[0]}, {"old": parts}
+    with ThreadPoolExecutor(2) as pool:
+        research.pick(model, Spend(), "Who heads it?", found, lists, [], ["old"], pool=pool, titled=["old"])
+        assert "1/9 s. 9 Registrar. 9. There is a Registrar. / He is the Chief Executive." in asked[0]
+        research.pick(model, Spend(), "Who heads it?", found, lists, [], ["old"], pool=pool)
+        assert "Chief Executive" not in asked[-1]
+
+
 def test_a_section_with_a_heading_that_hides_it_is_found_by_its_own_words():
     tax = [passage("old", f"sec_{n}", OLD, f"Rule {n} on profits and fees.", "Profits") for n in range(1, 30)]
     hidden = passage("old", "sec_50", OLD, "50. General.\nPay for loss of employment is exempt up to a limit.", "Personal injury")  # fmt: skip
