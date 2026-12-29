@@ -73,7 +73,12 @@ SENT = sha256(WORDS.encode()).hexdigest()
 
 def text(version="ver_1", content=SENT, words=WORDS):
     said = {"id": version, "content_hash": content, "language": "en"}
-    return 200, {"text": said, "nodes": [], "canonical_text": words}
+    listed = [{"id": "ver_0", "language": "fr"}, {"id": version, "language": "en"}]
+    return 200, {"schema": "reader-1", "text": said, "texts": listed, "nodes": [], "canonical_text": words}
+
+
+def altered(**changed):
+    return 200, {name: value for name, value in {**text()[1], **changed}.items() if value is not None}
 
 
 @pytest.mark.parametrize(
@@ -98,6 +103,16 @@ def text(version="ver_1", content=SENT, words=WORDS):
         ((200, {**text()[1], "text": {"id": "ver_1", "content_hash": SENT}}), "unconfirmed"),
         ((200, {**text()[1], "nodes": [{"locator": ["art_2"]}]}), "unconfirmed"),
         ((200, {**text()[1], "nodes": [{"kind": 5}]}), "unconfirmed"),
+        # D10: an answer the record page itself would not show.
+        (altered(schema="reader-2"), "unconfirmed"),
+        (altered(schema=None), "unconfirmed"),
+        (altered(texts=None), "unconfirmed"),
+        (altered(texts=[]), "unconfirmed"),
+        (altered(texts=[{"id": "ver_0"}]), "unconfirmed"),
+        (altered(texts=["ver_1"]), "unconfirmed"),
+        (altered(text={**text()[1]["text"], "language": None}), "unconfirmed"),
+        (altered(text={**text()[1]["text"], "language": 0}), "unconfirmed"),
+        (altered(text={**text()[1]["text"], "language": ""}), "unconfirmed"),
         (OSError("down"), "unconfirmed"),
         (ValueError("not JSON"), "unconfirmed"),
     ],

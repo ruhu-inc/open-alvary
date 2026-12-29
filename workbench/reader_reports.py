@@ -77,24 +77,36 @@ def opens_at(anchor: str | None, sent: list[dict]) -> str | None:
 
 def answered_by(spot: dict, sent: list[dict]) -> tuple[list[dict], str]:
     """The texts readers now have that may be the corrected one, and why it is not known to be one of them.
-    One text and no reason: it is that one. ``sent`` is every text the site sends of the work, each with the
-    approval it is of (``approval``), the document's present one (``head``) and when that was signed.
+    One text and no reason: it is that one. ``sent`` is every text the site sends of the work, whatever its
+    document waits for (D09), each with the approval it is of (``approval``), whether that is the document's
+    present one and nothing waits (``current``), when that was signed (``signed``) and when the words it has were
+    first approved (``words_since``).
 
     It is the very text reported where that is still sent (KT-AP-01), signed since the report (APP-01); else
     the one that took its place in the language reported (R07, F12). Where only a person can tell which text
     has the correction, they choose it (V18, APP-02, APP-03)."""
     same = [a for a in sent if a["text"].get("id") == spot["text_id"]] if spot["text_id"] else []
+    if not same and any(spot["text_id"] == one["id"] for a in sent for one in a["texts"]):
+        return (
+            [],
+            "Readers are still sent the text it was reported on, and no document here is where it is from.",
+        )
     said = _primary(spot["language"]) or _primary(same[0]["text"].get("language") if same else None)
     if same:
-        now = [a for a in same if a["approval"] == a["head"]]
+        now = [a for a in same if a["current"]]
         if not now:
             return [], (
                 f"Readers are still sent the text it was reported on, from approval {same[0]['approval']}."
             )
         if spot["received_at"] >= now[0]["signed"]:
             return [], (
-                f"The report came after approval {now[0]['head']}, on the very text it approved: nothing in it "
+                f"The report came after approval {now[0]['approval']}, on the very text it approved: nothing in it "
                 "has changed since."
+            )
+        if spot["received_at"] >= now[0]["words_since"]:
+            return now, (
+                f"Approval {now[0]['approval']} was signed since, on the very words readers had. Choose it if what "
+                "was wrong was not in the words."
             )
         return now, ""
     found = [a for a in sent if not said or _primary(a["text"].get("language")) == said]
@@ -103,7 +115,7 @@ def answered_by(spot: dict, sent: list[dict]) -> tuple[list[dict], str]:
             f"This was reported on the {said.upper()} text, and readers are sent none in that language: "
             "nothing shows that they have the correction."
         )
-    now = [a for a in found if a["approval"] == a["head"]]
+    now = [a for a in found if a["current"]]
     if not now:
         return (
             [],
@@ -119,10 +131,15 @@ def answered_by(spot: dict, sent: list[dict]) -> tuple[list[dict], str]:
             now,
             f"Readers are sent {len(now)} texts it may be about. Choose the one that has the correction.",
         )
+    if not spot["text_id"] and len(found) > 1:
+        return now, (
+            "Readers are also sent a text from before the last approval, and the report does not say which it "
+            "is about. Choose this one if the other needs no correction."
+        )
     if not spot["text_id"] and spot["received_at"] >= now[0]["signed"]:
         return now, (
-            f"The report came after approval {now[0]['head']} was signed. Choose the text if readers were sent "
-            "it only since."
+            f"The report came after approval {now[0]['approval']} was signed. Choose the text if readers were "
+            "sent it only since."
         )
     return now, ""
 
@@ -226,32 +243,50 @@ def install(app: FastAPI, store: Store, library, admin: AccessAdmin | None, revi
         return {"document": candidates[0]["id"] if candidates else None, "page": None, "found": False}
 
     def standing(source_id: str, document: dict, part: str) -> dict:
-        """What readers have of one document: the texts the site sends of it, or in ``words`` why nothing
-        shows that they have it as it is now approved."""
+        """What readers have of one document: the texts the site sends of it, and in ``words`` why nothing
+        shows that they have it as it is now approved. ``unsure``: the site could not say what it sends."""
         approvals = store.approvals(document["id"])
-        head = approvals[0] if approvals else None
+        head = approvals[0] if approvals else {}
         status = store.publication_statuses().get(document["id"])
         public = outcome.public(status)
-        out = {"document": document, "head": (head or {}).get("revision"), "sent": [], "words": None}
+        out = {"document": document, "head": head.get("revision"), "signed": head.get("created_at")}
+        out |= {"sent": [], "words": None, "unsure": None}
         if not review.approved(document):
-            waits = outcome.approval(head, False, False)["words"]
-            return out | {"words": f"{waits}. Readers do not have the correction yet."}
-        if public[part] != head["revision"]:
-            return out | {
-                "words": f"Approval {head['revision']} is not public yet. Public now: {public['words']}."
-            }
+            waits = outcome.approval(head or None, False, False)["words"]
+            out["words"] = f"{waits}. Readers do not have the correction yet."
+        elif public[part] != head["revision"]:
+            out["words"] = f"Approval {head['revision']} is not public yet. Public now: {public['words']}."
+        # A document that waits may still have a text that readers are sent (D09).
+        if out["words"] and not (
+            public["text"] and ((status or {}).get("publication_evidence") or {}).get("versions")
+        ):
+            return out
         texts = {row["revision"]: row["text_sha256"] for row in approvals if row["text_sha256"]}
         sent: list[dict] = []
         now = outcome.served(source_id, status, texts, sent=sent)
         # Only the public site can say what readers have now: what an earlier run left is no proof (C19).
+        if now["state"] not in ("served", "details", "gone"):
+            out["unsure"] = f"{now['words']}. {now.get('why', '')}".strip()
         if now["state"] != "served" and not (part == "record" and now["state"] == "details"):
-            return out | {"words": f"{now['words']}. {now.get('why', '')}".strip()}
-        signed = {"head": head["revision"], "signed": head["created_at"], "document": document["id"]}
-        return out | {"sent": [answer | signed for answer in sent], "signed": head["created_at"]}
+            out["words"] = out["words"] or f"{now['words']}. {now.get('why', '')}".strip()
+        for answer in sent:
+            digest = texts[answer["approval"]]
+            same_words = [row["created_at"] for row in approvals if row["text_sha256"] == digest]
+            out["sent"].append(
+                answer
+                | {
+                    "document": document["id"],
+                    "current": not out["words"] and answer["approval"] == out["head"],
+                    "signed": out["signed"],
+                    "words_since": min(same_words),
+                }
+            )
+        return out
 
-    def destination(source_id: str, spot: dict, first: str | None, chosen: str | None = None) -> dict:
-        """Whether readers have the correction, which is what "fixed" says of a spot: which text it is, or the
-        ones a person may choose from (``choices``). ``first`` is the document the words were found in."""
+    def destination(source_id: str, spot: dict, first: str | None) -> dict:
+        """Whether readers have the correction, which is what "fixed" says of a spot: the text and the approval
+        it is (``text``, ``approval``), or the ones a person may choose from (``choices``). ``first`` is the
+        document the words were found in."""
         documents = sorted(documents_of(source_id), key=lambda d: d["id"] != first)
         if not documents:
             return {"verified": False, "words": "No review document is published as this record."}
@@ -269,10 +304,10 @@ def install(app: FastAPI, store: Store, library, admin: AccessAdmin | None, revi
             )  # fmt: skip
             return {
                 "document": answer["document"],
-                "approval": answer["head"],
+                "approval": answer["approval"],
                 "text": answer["text"]["id"],
-                "language": answer["text"].get("language"),
-                "words": f"Approval {answer['head']} is public, confirmed by the public site.{moved}",
+                "language": answer["text"]["language"],
+                "words": f"Approval {answer['approval']} is public, confirmed by the public site.{moved}",
                 "href": outcome.address(source_id, at, answer["text"]),
             }
 
@@ -281,27 +316,28 @@ def install(app: FastAPI, store: Store, library, admin: AccessAdmin | None, revi
             out = {
                 "document": one["document"]["id"],
                 "approval": one["head"],
+                "text": one["document"]["id"],
+                "language": None,
                 "href": outcome.address(source_id),
             }
-            if spot["received_at"] >= one["signed"] and chosen != one["document"]["id"]:
+            if spot["received_at"] >= one["signed"]:
                 why = (
                     f"The report came after approval {one['head']} was signed. Confirm it if readers were sent "
                     "the corrected details only since."
                 )
-                choice = out | {
-                    "text": one["document"]["id"],
-                    "language": None,
-                    "words": "The details as they are now",
-                }
-                return out | {"verified": False, "words": why, "choices": [choice]}
+                choice = out | {"words": "The details as they are now"}
+                return {"verified": False, "document": out["document"], "words": why, "choices": [choice]}
             words = f"Approval {one['head']} is public, confirmed by the public site."
             return out | {"verified": True, "words": words}
-        found, why = (
-            answered_by(spot, [answer for one in ready for answer in one["sent"]]) if ready else ([], "")
-        )
-        picked = [answer for answer in found if answer["text"]["id"] == chosen]
-        if picked or found and not why:
-            return shown((picked or found)[0]) | {"verified": True}
+        unsure = next((one for one in there if one["unsure"]), None)
+        if part == "text" and ready and unsure:  # what it was reported on may be the one that did not answer
+            words = (
+                f"{unsure['unsure']} Until every text of this record is checked, nothing shows it is fixed."
+            )
+            return {"verified": False, "document": unsure["document"]["id"], "words": words}
+        found, why = answered_by(spot, [a for one in there for a in one["sent"]]) if ready else ([], "")
+        if found and not why:
+            return shown(found[0]) | {"verified": True}
         if found:
             return {"verified": False, "words": why, "choices": [shown(answer) for answer in found]}
         # The document in the language reported says best what it waits for.
@@ -363,14 +399,14 @@ def install(app: FastAPI, store: Store, library, admin: AccessAdmin | None, revi
     @app.post("/api/reader-reports/close")
     def close(request: Request, body: dict):
         who = operator(request, write=True)
-        ids, state, chosen = body.get("ids"), body.get("state"), body.get("text")
+        ids, state, chosen, of = (body.get(name) for name in ("ids", "state", "text", "approval"))
         if state not in CLOSED:
             raise HTTPException(422, "state must be fixed, nothing_wrong or spam")
         if not isinstance(ids, list) or not 1 <= len(ids) <= 1000 or not all(isinstance(i, int) for i in ids):
             raise HTTPException(422, "ids must list the reports to close")
-        if chosen is not None and not isinstance(chosen, str):
-            raise HTTPException(422, "text must name the text that has the correction")
-        went = None
+        if chosen is not None and (not isinstance(chosen, str) or type(of) is not int):
+            raise HTTPException(422, "text and approval must name the text that has the correction")
+        went, asked = None, False
         if state == "fixed":
             named = [row for row in open_rows() if row["id"] in set(ids)]
             if len({(row["source_id"], spot_of(row)) for row in named}) > 1:
@@ -378,9 +414,15 @@ def install(app: FastAPI, store: Store, library, admin: AccessAdmin | None, revi
             if named:
                 spot = named[0] | {"received_at": max(row["received_at"] for row in named)}
                 where = locate(spot, documents_of(spot["source_id"]))
-                went = destination(spot["source_id"], spot, where["document"], chosen)
-                if not went["verified"]:
-                    raise HTTPException(409, f"Not closed as fixed. {went['words']}")
+                now = destination(spot["source_id"], spot, where["document"])
+                asked = bool(now.get("choices"))
+                may_be = [now] if now["verified"] else now.get("choices") or []
+                # Only the very text and approval the person was shown, never the one that is left (D08).
+                went = next((one for one in may_be if (one["text"], one["approval"]) == (chosen, of)), None)
+                if went is None:
+                    changed = may_be and (chosen is not None or now["verified"])
+                    why = "What readers have changed while this page was open. Look again, then close it."
+                    raise HTTPException(409, f"Not closed as fixed. {why if changed else now['words']}")
         with admin.accounts.engine.begin() as connection:
             closed = connection.execute(
                 text(
@@ -389,18 +431,20 @@ def install(app: FastAPI, store: Store, library, admin: AccessAdmin | None, revi
                 ),
                 {"state": state, "who": who["email"], "at": datetime.now(UTC), "ids": ids},
             ).rowcount
-        if closed:
-            store.audit(
-                who["email"],
-                "reader_reports_closed",
-                (went or {}).get("document"),
-                None,
-                {
-                    "ids": ids,
-                    "state": state,
-                    "approval": (went or {}).get("approval"),
-                    "chosen": bool(chosen and went),
-                    "destination": (went or {}).get("href"),
-                },
-            )
+            if closed:
+                # Written before the closing stands: where it cannot be, the reports stay open (D11).
+                store.audit(
+                    who["email"],
+                    "reader_reports_closed",
+                    (went or {}).get("document"),
+                    None,
+                    {
+                        "ids": ids,
+                        "state": state,
+                        "text": (went or {}).get("text"),
+                        "approval": (went or {}).get("approval"),
+                        "chosen": asked,
+                        "destination": (went or {}).get("href"),
+                    },
+                )
         return {"closed": closed}

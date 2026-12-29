@@ -15,6 +15,8 @@ from datetime import datetime
 from hashlib import sha256
 from urllib.parse import quote, urlencode
 
+from api.reader import SCHEMA as READER
+
 SITE = "ALVARY_PUBLIC_SITE_URL"  # the public website's address, where this workbench may ask it
 WAIT = 5  # seconds
 LARGEST = 4 * 1024 * 1024  # the site sends at most 2 MiB of a text
@@ -175,12 +177,18 @@ def _get(url: str) -> tuple[int, dict]:
 
 def _a_text(answer: dict) -> bool:
     """Whether an answer has the shape of a text the site sends: anything else is no answer, never an error
-    here (F13, V17). It has words, and they are the ones whose hash it gives (V16)."""
+    here (F13, V17). It has words, and they are the ones whose hash it gives (V16); and it is one the record page
+    shows: of the page's own contract, in a language, and in the list of the record's texts (D10)."""
     text, nodes, words = answer.get("text"), answer.get("nodes"), answer.get("canonical_text")
+    texts = answer.get("texts")
     return (
-        isinstance(text, dict)
-        and "language" in text
-        and isinstance(text["language"] or "", str)
+        answer.get("schema") == READER
+        and isinstance(text, dict)
+        and isinstance(text.get("language"), str)
+        and bool(text["language"].strip())
+        and isinstance(texts, list)
+        and all(isinstance(one, dict) and isinstance(one.get("id"), str) for one in texts)
+        and text.get("id") in [one["id"] for one in texts]
         and isinstance(words, str)
         and bool(words.strip())
         and sha256(words.encode()).hexdigest() == text.get("content_hash")

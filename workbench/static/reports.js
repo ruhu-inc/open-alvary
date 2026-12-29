@@ -75,10 +75,12 @@ async function readerReportView(sourceId) {
   const close = async (spot, state, buttons, text) => {
     const open = buttons.filter((b) => !b.disabled);
     open.forEach((b) => { b.disabled = true; });
-    const done = await api("/api/reader-reports/close", { method: "POST", body: { ids: spot.ids, state, ...(state === "fixed" && text ? { text } : {}) } });
+    const done = await api("/api/reader-reports/close", { method: "POST", body: { ids: spot.ids, state, ...(state === "fixed" ? text : {}) } });
     if (!done.ok) {
       open.forEach((b) => { b.disabled = false; });
-      return toast(message(done));
+      toast(message(done));
+      if (done.status === 409) readerReportView(sourceId); // what readers have is another than was shown
+      return;
     }
     toast(state === "spam" ? "Dismissed as spam." : "Closed.");
     readerReportView(sourceId);
@@ -95,7 +97,9 @@ async function readerReportView(sourceId) {
       const where = spot.where || {};
       const choices = spot.destination.choices || [];
       const heading = `fix-${spot.ids[0]}`;
-      let chosen = null;
+      // The very text and approval shown here are what it closes on: the server refuses any other.
+      const named = (one) => ({ text: one.text, approval: one.approval });
+      let chosen = spot.destination.verified ? named(spot.destination) : null;
       const open = where.document
         ? el("a", { class: "link-button", href: `#/doc/${encodeURIComponent(where.document)}${where.page ? `/page/${where.page}?reported=${encodeURIComponent(spot.quote || "")}` : ""}`,
             text: where.page ? `Open page ${where.page} at these words` : "Open the document" })
@@ -111,7 +115,7 @@ async function readerReportView(sourceId) {
         choices.length ? el("fieldset", { class: "reported-choices", "aria-describedby": heading },
           el("legend", { class: "small", text: "Which text has the correction?" }),
           choices.map((one) => el("div", {},
-            el("label", {}, el("input", { type: "radio", name: heading, value: one.text, on: { change: () => { chosen = one.text; buttons[0].disabled = false; } } }), " ",
+            el("label", {}, el("input", { type: "radio", name: heading, value: one.text, on: { change: () => { chosen = named(one); buttons[0].disabled = false; } } }), " ",
               one.language ? `${one.language.toUpperCase()} text, approval ${one.approval}` : `${one.words}, approval ${one.approval}`), " ",
             one.href ? el("a", { class: "small", href: one.href, target: "_blank", rel: "noopener", text: "See it as readers do ↗" }) : ""))) : "",
         el("div", { class: "reported-actions" }, open, ...CLOSE_AS.map(([state, label]) => {

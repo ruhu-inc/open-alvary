@@ -124,7 +124,20 @@ def signed(revision, when=LATER):
 def text_of(version, language, locator="art_9", revision=2):
     said = {"id": version, "content_hash": signed(revision)["text_sha256"], "language": language}
     nodes = [{"id": "n1", "kind": "article", "locator": locator}]
-    return {"text": said, "canonical_text": reading(revision), "nodes": nodes}
+    texts = [{"id": version, "language": language}]
+    return {
+        "schema": "reader-1",
+        "text": said,
+        "texts": texts,
+        "canonical_text": reading(revision),
+        "nodes": nodes,
+    }
+
+
+def exactly(spot):
+    """The text and approval the page shows a spot as fixed in: what its button sends."""
+    now = spot["destination"]
+    return {"text": now["text"], "approval": now["approval"]} if now["verified"] else {}
 
 
 def page(language, version):
@@ -180,6 +193,8 @@ def test_a_spot_closes_as_fixed_only_when_the_approved_correction_is_public(benc
     monkeypatch.setattr("workbench.reader_reports.outcome.served", served)
     spot = reviewer.get(f"/api/reader-reports/{WORK}").json()["spots"][0]
     assert spot["destination"]["href"] == page("en", "ver_1")
+    assert reviewer.post("/api/reader-reports/close", json=fixed).status_code == 409  # it says no text
+    fixed |= exactly(spot)
     assert reviewer.post("/api/reader-reports/close", json=fixed).json() == {"closed": 1}
     [event] = [e for e in store.events() if e["action"] == "reader_reports_closed"]
     assert event["act_id"] == document and event["detail"]["approval"] == 2
@@ -254,7 +269,8 @@ def test_a_report_closes_only_on_a_public_text_in_its_own_language(bench, monkey
     def close(key):
         found = reviewer.get(f"/api/reader-reports/{WORK}").json()["spots"]
         ids = next(s["ids"] for s in found if (s["language"] or s["reason"]) == key)
-        return reviewer.post("/api/reader-reports/close", json={"ids": ids, "state": "fixed"})
+        named = exactly(next(s for s in found if s["ids"] == ids))
+        return reviewer.post("/api/reader-reports/close", json={"ids": ids, "state": "fixed", **named})
 
     refused = close("fr")
     assert refused.status_code == 409 and "FR text" in refused.json()["message"]
@@ -308,7 +324,7 @@ def test_a_report_closes_on_the_very_text_it_was_made_on(bench, monkeypatch):
     assert "2 texts it may be about" in now["ver_0"]["destination"]["words"]
 
     def close(key):
-        body = {"ids": spots()[key]["ids"], "state": "fixed"}
+        body = {"ids": spots()[key]["ids"], "state": "fixed", **exactly(spots()[key])}
         return reviewer.post("/api/reader-reports/close", json=body).status_code
 
     assert [close(key) for key in ("ver_fr", "ver_0", "ver_1")] == [409, 409, 200]
@@ -346,11 +362,14 @@ def editions(bench, monkeypatch):
     monkeypatch.setattr("workbench.outcome._get", get)
     reviewer = browser(app, "reviewer@example.org")
 
-    def spot():
-        return reviewer.get(f"/api/reader-reports/{WORK}").json()["spots"][0]
+    def spot(every=False):
+        found = reviewer.get(f"/api/reader-reports/{WORK}").json()["spots"]
+        return found if every else found[0]
 
-    def close(**chosen):
-        body = {"ids": spot()["ids"], "state": "fixed", **chosen}
+    def close(text=None, approval=2, now=None):
+        now = now or spot()
+        named = {"text": text, "approval": approval} if text else exactly(now)
+        body = {"ids": now["ids"], "state": "fixed", **named}
         return reviewer.post("/api/reader-reports/close", json=body)
 
     return public, both, reports, spot, close, store
@@ -387,6 +406,117 @@ def test_a_person_chooses_where_several_texts_may_be_the_corrected_one(editions)
     assert close(text="ver_fr").json() == {"closed": 1}
     [event] = [e for e in store.events() if e["action"] == "reader_reports_closed"]
     assert event["act_id"] == both[1]["id"] and event["detail"]["chosen"] is True
+
+
+@pytest.mark.parametrize("after", ["gone", "being edited", "approved again"])
+def test_fixed_closes_on_the_text_the_person_was_shown_and_no_other(editions, monkeypatch, after):
+    """D08: the French text chosen, then no longer there: it closed on the English one, "chosen"."""
+    public, both, reports, spot, close, store = editions
+    english, french = (d["id"] for d in both)
+    reports.record(WORK, {"scope": "record", "reason": "different_law"}, "aa" * 16)
+    public[english], public[french] = ("en", "ver_en", 2, LATER), ("fr", "ver_fr", 2, LATER)
+    seen = spot()
+    if after == "gone":
+        del public[french]
+    elif after == "being edited":
+        monkeypatch.setattr("workbench.review.Review.approved", lambda _, d, *__: d["id"] == english)
+    else:
+        public[french] = ("fr", "ver_fr", 3, LATER)
+    refused = close(text="ver_fr", now=seen)
+    assert refused.status_code == 409 and "changed while this page was open" in refused.json()["message"]
+    assert close(text="ver_never", now=seen).status_code == 409  # though one may be the only one left
+    assert not [e for e in store.events() if e["action"] == "reader_reports_closed"]
+    assert close(text="ver_en", now=seen).json() == {"closed": 1}
+    [event] = [e for e in store.events() if e["action"] == "reader_reports_closed"]
+    assert (event["act_id"], event["detail"]["text"], event["detail"]["approval"]) == (english, "ver_en", 2)
+
+
+@pytest.mark.parametrize("why", ["being edited", "does not answer"])
+def test_a_text_still_sent_keeps_its_report_open_whatever_its_document_waits_for(editions, monkeypatch, why):
+    """D09: with its document under review again, the report closed on another document's text."""
+    from workbench import outcome
+
+    public, both, reports, spot, close, _ = editions
+    both[1]["language"] = "en"
+    first, second = (d["id"] for d in both)
+    public[first], public[second] = ("en", "ver_en", 2, EARLIER), ("en", "ver_other", 4, LATER)
+    quote = {"scope": "quote", "reason": "words_wrong", "quote": "forty days", "language": "en"}
+    reports.record(WORK, {**quote, "text_id": "ver_en"}, "aa" * 16)
+    reports.record(WORK, {"scope": "record", "reason": "different_law"}, "bb" * 16)
+    if why == "being edited":
+        monkeypatch.setattr("workbench.review.Review.approved", lambda _, d, *__: d["id"] == second)
+    else:
+        get = outcome._get
+        monkeypatch.setattr(outcome, "_get", lambda url: (503, {}) if url.endswith("ver_en") else get(url))
+
+    def spots():
+        found = spot(every=True)
+        return {s["reason"]: s for s in found}
+
+    now = spots()["words_wrong"]
+    assert not now["destination"]["verified"] and "choices" not in now["destination"]
+    assert close(text="ver_other", approval=4, now=now).status_code == 409
+    whole = spots()["different_law"]
+    assert not whole["destination"]["verified"] and close(now=whole).status_code == 409
+    if why == "being edited":  # a person may say that the other text is right
+        assert "also sent a text from before" in whole["destination"]["words"]
+        assert close(text="ver_other", approval=4, now=whole).json() == {"closed": 1}
+    else:
+        assert "503" in whole["destination"]["words"] and "choices" not in whole["destination"]
+
+
+def test_a_later_signature_on_the_same_words_is_a_persons_to_judge(editions, monkeypatch):
+    """D09: approved again with not a word changed, and the report of a wrong word closed by itself."""
+    public, both, reports, spot, close, store = editions
+    first = both[0]["id"]
+    quote = {"scope": "quote", "reason": "words_wrong", "quote": "forty days", "language": "en"}
+    reports.record(WORK, {**quote, "text_id": "ver_en"}, "aa" * 16)
+    public[first] = ("en", "ver_en", 2, LATER)
+    rows = [signed(2), {**signed(2, EARLIER), "revision": 1}]
+    monkeypatch.setattr(store, "approvals", lambda d: rows if d == first else [])
+    assert "very words readers had" in spot()["destination"]["words"] and close().status_code == 409
+    assert close(text="ver_en").json() == {"closed": 1}
+    [event] = [e for e in store.events() if e["action"] == "reader_reports_closed"]
+    assert event["detail"]["chosen"] is True
+
+
+def test_a_text_the_site_lists_and_no_document_accounts_for_is_still_sent(editions, monkeypatch):
+    """D09: what the reader was shown is on the record's own list, from a document that is not here."""
+    from workbench import outcome
+
+    public, both, reports, spot, close, _ = editions
+    quote = {"scope": "quote", "reason": "words_wrong", "quote": "forty days", "language": "en"}
+    reports.record(WORK, {**quote, "text_id": "ver_old"}, "aa" * 16)
+    public[both[0]["id"]] = ("en", "ver_en", 2, LATER)
+    get = outcome._get
+
+    def with_old(url):
+        code, answer = get(url)
+        return code, {**answer, "texts": [*answer["texts"], {"id": "ver_old", "language": "en"}]}
+
+    monkeypatch.setattr(outcome, "_get", with_old)
+    assert "still sent the text it was reported on" in spot()["destination"]["words"]
+    assert close(text="ver_en").status_code == 409
+
+
+def test_a_report_is_not_closed_where_its_record_cannot_be_written(editions, monkeypatch):
+    """D11: it closed first, and asking again closed nothing and wrote nothing."""
+    public, both, reports, spot, close, store = editions
+    reports.record(WORK, {"scope": "record", "reason": "different_law"}, "aa" * 16)
+    public[both[1]["id"]] = ("fr", "ver_fr", 2, LATER)
+    write = store.audit
+
+    def broken(*_):
+        raise RuntimeError("test: audit unavailable")
+
+    monkeypatch.setattr(store, "audit", broken)
+    with pytest.raises(RuntimeError):
+        close()
+    assert spot()["reports"] == 1
+    monkeypatch.setattr(store, "audit", write)
+    assert close().json() == {"closed": 1}
+    [event] = [e for e in store.events() if e["action"] == "reader_reports_closed"]
+    assert event["detail"]["text"] == "ver_fr" and event["detail"]["chosen"] is False
 
 
 def test_a_report_later_than_the_approval_is_not_closed_by_it(editions):
