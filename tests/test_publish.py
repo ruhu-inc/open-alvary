@@ -2383,15 +2383,133 @@ def test_a_name_withheld_in_any_way_stays_out_of_a_title_that_keeps_it(case_name
     assert title_of(store) == f"[Withheld] v {other}"
 
 
-def test_a_name_taken_out_is_withheld_and_a_name_corrected_is_not():
-    record = marked_withheld("name replaced")["record"]  # Example Services Limited is still named
-    named = ["Ada Bello", "Exampl Services Limited", "Example Services", publish.NAME_WITHHELD, ""]
-    assert publish.withheld_names(record, named) == ["Ada Bello"]
+def test_a_name_taken_out_is_withheld_and_a_name_corrected_keeps_its_new_spelling():
+    title = "Ada Bello v Example Services Limited"
+    record = marked_withheld("name replaced", title=title)[
+        "record"
+    ]  # Example Services Limited is still named
+    named = ["Ada Bello", "Exampl Services Limited", "Example Services", "EXAMPLE SERVICES LIMITED", ""]
+    # A former spelling is no name of the party still named, and hides nothing of the name it has now.
+    assert publish.withheld_names(record, named) == [
+        "Ada Bello",
+        "Exampl Services Limited",
+        "Example Services",
+    ]
+    wording = publish.published_wording("rw-case", record, named)
+    assert wording["title"] == "[Withheld] v Example Services Limited" and not wording["names_left"]
+    link = "https://www.judiciary.gov.rw/judgments/x-v-example-services"
+    assert not publish.named_in_link(link, named[1:3], ["Example Services Limited"])
+    assert publish.named_in_link(link + "-ada-bello", named, ["Example Services Limited"])
     assert publish.withheld_names(named_judgment(), ["Ada Bello", "Musa Obi"]) == []  # it withholds nothing
-    assert not publish._one_party("Ada Bello", "Musa Bello") and publish._one_party("Bello", "Ada Bello")
     # Given otherwise than it was: not masked, so refused.
     other = named_judgment(title="Bello, Ada v Example").model_copy(update={"profile": record.profile})
     assert publish.published_wording("rw-case", other, named)["names_left"]
+
+
+def test_a_name_is_known_from_the_history_or_from_what_is_public_alone():
+    """LK-NEW-03: either source of names could be left out and no test said so."""
+    from types import SimpleNamespace as Made
+
+    record = marked_withheld("name replaced", title="Ada Bello v Example Services Limited")["record"]
+    public = Made(details=Made(case_parties=(Made(name="Ada Bello"), Made(name="Example Services Limited"))))
+    unknown, saved = Made(record=record, ever_named=()), Made(record=record, ever_named=("Ada Bello",))
+    assert publish.no_longer_named(public, unknown) == ["Ada Bello"]
+    assert publish.no_longer_named(None, saved) == ["Ada Bello"]
+    assert publish.no_longer_named(None, unknown) == []
+
+
+def two_alike(first="Mariam Bello", second="Maryam Bello", hidden=False, title=None):
+    """A judgment between two people whose names are nearly the same; the first withheld by writing over it."""
+    record = named_judgment(title=title or f"{first} v {second}")
+    one, two = record.profile.parties
+    one = one.model_copy(update={"name": publish.NAME_WITHHELD if hidden else first, "anonymised": hidden})
+    profile = {"parties": (one, two.model_copy(update={"name": second}))}
+    if hidden:
+        profile |= {"anonymisation": "partial", "anonymisation_reason": "child"}
+    return record.model_copy(update={"profile": record.profile.model_copy(update=profile)})
+
+
+def test_a_party_with_nearly_the_same_name_does_not_excuse_one_withheld(both_decisions, store, tmp_path):
+    """F01: "Maryam Bello" was taken for "Mariam Bello" spelt right, and the caption came back whole."""
+    from rights.policy import public_corpus
+
+    collection = Collection(tmp_path)
+    collection.add("rw-case", "rw-case", record=two_alike())
+    collection.run(store)
+    assert "Mariam" in title_of(store)
+    collection.docs["rw-case"].update(record=two_alike(hidden=True), anonymisation="partial")
+    for run in range(4):
+        collection.run(store)
+        assert "Mariam" not in json.dumps(public_corpus(store.load()).model_dump(mode="json")), run
+    assert title_of(store) == "[Withheld] v Maryam Bello"
+    # A surname both have still points at the one withheld: the wording is refused until it is edited.
+    named = ["Mariam Bello", "Maryam Bello"]
+    assert publish.published_wording("rw-case", two_alike(hidden=True, title="Bello v Bello"), named)[
+        "names_left"
+    ]
+
+
+def test_a_title_nobody_edited_is_not_published_under_a_placeholder(both_decisions, store, tmp_path):
+    """F02: "[Withheld]" on the first record, and a name in the title that the Details never gave."""
+    title = "Ada Bello v Example Services Limited"
+    collection = Collection(tmp_path)
+    collection.add("rw-case", "rw-case", **marked_withheld("name replaced", title=title))
+    for _run in range(3):
+        skipped = collection.run(store)["countries"]["rw"]["records_skipped"]["rw-case"]
+        assert "no party still named (Ada, Bello)" in skipped and public_records(store) == []
+    # The title edited, or the party named and marked: it is published without the name.
+    collection.docs["rw-case"].update(
+        marked_withheld("name replaced", title="[Withheld] v Example Services Ltd")
+    )
+    collection.run(store)
+    assert title_of(store) == "[Withheld] v Example Services Ltd"
+
+
+def test_a_public_title_whose_name_the_details_never_gave_comes_down(both_decisions, store, tmp_path):
+    """F02, already public: no party was ever named, so nothing but the title tells who it is."""
+    title = "Ada Bello v Example Services Limited"
+    nobody = named_judgment(title=title, also_known_as=("Re Ada Bello",))
+    nobody = nobody.model_copy(update={"profile": nobody.profile.model_copy(update={"parties": ()})})
+    nobody = nobody.model_copy(update={"absent": {"profile.parties": Absent(reason="unknown")}})
+    collection = Collection(tmp_path)
+    collection.add("rw-case", "rw-case", record=nobody)
+    collection.run(store)
+    assert "Bello" in title_of(store)
+    hidden = {"absent": {"profile.parties": Absent(reason="withheld")}}
+    form = {"absent": {"profile.parties": {"reason": "withheld"}}}
+    collection.docs["rw-case"].update(form, record=nobody.model_copy(update=hidden))
+    for _run in range(3):
+        collection.run(store)
+        assert public_records(store) == []
+    clean = {"title": "[Withheld] v [Withheld]", "alternative_titles": ()}
+    identity = nobody.identity.model_copy(update=clean)
+    collection.docs["rw-case"].update(record=nobody.model_copy(update=hidden | {"identity": identity}))
+    collection.run(store)
+    collection.run(store)
+    assert public_records(store) == ["rw-case"]
+    kept = [c.value for c in store.load().citations if c.source_id == "rw-case"]
+    assert kept and not any("Bello" in value for value in kept)  # nor by the old name it was cited by
+
+
+@pytest.mark.parametrize(
+    ("title", "left"),
+    [
+        ("[Withheld] v Example Services Limited", []),
+        ("[WITHHELD] -VS- EXAMPLE SERVICES LTD & 2 ORS", []),
+        ("Ada Bello and [Withheld] v Example Services Limited", ["Ada", "Bello"]),
+        ("AMINA BELLO -VS- EXAMPLE SERVICES LIMITED", ["AMINA", "BELLO"]),
+        ("In re Ada Bello", ["Ada", "Bello"]),
+        ("Affaire Bello contre Example Services Limited", ["Bello"]),
+        ("[Withheld] v Example Services Limited [2026] NICN 4 (Kigali)", []),
+        ("In the matter of a child (High Court, 2026)", []),
+        ("IN THE MATTER OF A MINOR", []),
+        ("The Bello case", ["Bello"]),
+    ],
+)
+def test_words_of_a_title_that_no_named_party_explains(title, left):
+    record = marked_withheld("name replaced", title=title)["record"]
+    assert publish.unaccounted(record, title) == left
+    assert publish.unaccounted(named_judgment(title=title), title) == []  # it withholds nothing
 
 
 def test_one_party_withheld_is_masked_in_the_title_and_its_text_is_not_published(case_named, store):
