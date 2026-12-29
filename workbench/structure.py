@@ -84,6 +84,11 @@ structure rules for the document's jurisdiction and type (RULES):
                      the preamble, the Schedule that holds the regulations the body, the regulations an
                      amending notice replaces quoted, "CLAUSE 1 - SCOPE" and "1 Definitions" opening
                      provisions, and a tariff or price notice that numbers nothing one document
+  ng-constitution-1  Nigeria's Constitution (NigerianConstitutionBuilder): the promulgating Act a notice, the
+                     arrangement, "We the People …", sections in chapters whose Parts restart, the schedules,
+                     and the alteration Acts some copies append a notice, never its own sections
+  ng-decree-1        Nigeria's decrees of the military governments: as ng-federal-act-2, with "The Federal
+                     Military Government hereby decrees as follows" opening the preamble, and "Part I" too
   za-constitution-1  South Africa's Constitution in English: as za-act-1, with its Preamble, Schedules 1A, 6A
                      and 6B, and Schedule 6's Annexures
   ug-constitution-1  Uganda's Constitution as the Law Reform Commission prints it: the preface and the summary of
@@ -192,6 +197,8 @@ NG_FEDERAL_ACT = "ng-federal-act-1"
 # type) in RULES names it yet: ng-federal-act-1 reads every Nigerian Act as it did, and its approvals stand, until
 # the owner decides the cutover (G1).
 NG_FEDERAL_ACT_2 = "ng-federal-act-2"
+NG_CONSTITUTION = "ng-constitution-1"
+NG_DECREE = "ng-decree-1"
 EAC_ACT = "eac-act-1"
 KE_ACT = "ke-act-1"
 ZA_ACT = "za-act-1"
@@ -292,6 +299,12 @@ RW_INSTRUMENTS = (
 # The rules for each (jurisdiction, document type) written so far (TXP-03), and nothing else.
 RULES = {
     ("ng", "act"): NG_FEDERAL_ACT,
+    ("ng", "constitution"): NG_CONSTITUTION,
+    (
+        "ng",
+        "constitutional_amendment",
+    ): NG_FEDERAL_ACT,  # an alteration Act, read as when it is filed as an Act
+    ("ng", "decree"): NG_DECREE,
     ("aa-eac", "act"): EAC_ACT,
     ("ke", "act"): KE_ACT,
     ("za", "act"): ZA_ACT,
@@ -558,6 +571,9 @@ class Drafting:
     # where the contents print long entries of their own (Uganda's "76. Tenure of office of Lord Mayor, …"): its
     # contents end at the long title or the title printed again.
     long_entry_ends_contents: bool = True
+    # Its sections are numbered through without a gap, so a number skipped is one the reading lost or joined to
+    # another section: warned of (Nigeria's Constitution and decrees).
+    unbroken: bool = False
     # A section printed with its first subsection's number ("1. (1) This Act may be cited …") ends the contents,
     # which list sections by number and heading only (Uganda's Acts that print no long title).
     subsection_ends_contents: bool = False
@@ -621,6 +637,42 @@ DEFINITIONS = re.compile(r"^(?:‘‘|''|[“\"‘'])([^”\"’']{1,120})(?:’
 NG = Drafting(quotations=True, preamble=NG_PREAMBLE, bare_numbers=True)
 # ng-federal-act-2: ng-federal-act-1 with what the National Assembly's newer amending Acts quote held as quotations.
 NG_2 = replace(NG, amends=NG_AMENDS, clause=NG_CLAUSE, quoted_ends=NG_QUOTED_ENDS)
+# A Part's heading as the Constitution and the decrees print it, "PART I" or "Part I", alone on its line or before a
+# dash and its title: never a reference ("Part I First Schedule.", "Part I, Item 56 of …").
+NG_PART = re.compile(
+    r"^(?:PART|Part(?=\s+(?:[IVXLC]+|\d+)\.?\s*(?:$|[—–-]\s*[A-Z])))\s+([IVXLC]+|\d+)\b\s*[—–:.-]*\s*(.*)$",
+    re.S,
+)
+# Nigeria's decrees (ng-decree-1), tried on the National Insurance Commission Decree 1997 on 2026-12-29. Without
+# their enacting words the arrangement ran on and took section 1 as an entry.
+NG_DECREE_DRAFTING = replace(
+    NG_2,
+    preamble=re.compile(
+        NG_PREAMBLE.pattern
+        + r"|^(?:.{0,40}\b)?the\s+federal\s+military\s+government\b.{0,60}\bhereby\s+decrees\b",
+        re.I | re.S,
+    ),
+    part=NG_PART,
+    unbroken=True,
+)
+# Nigeria's Constitution (ng-constitution-1), tried on its two official printings on 2026-12-29.
+NG_CONSTITUTION_DRAFTING = replace(
+    NG,
+    part=NG_PART,
+    parts_in_chapters=True,
+    quotations=False,
+    reference=re.compile(r"^Sections?\s+\d", re.I),  # "Section 4" under "SECOND SCHEDULE"
+    reference_any_unit=True,
+    provisions_required=True,
+    margin_words=True,  # "Legislative powers 4.—(1) …", as the 1999 Gazette's scan is read
+    unbroken=True,
+)
+# Where another instrument begins after its schedules: the cover of a Gazette, or an alteration Act's title.
+NG_APPENDED = re.compile(
+    r"^(?:Extraordinary\b|(?:Federal\s+Republic\s+of\s+Nigeria\s+)?Official\s+Gazette\b"
+    r"|CONSTITUTION\s+OF\s+THE\s+FEDERAL\s+REPUBLIC\s+OF\s+NIGERIA\b.{0,40}\bALTERATION\b)",
+    re.I | re.S,
+)
 EAC = Drafting(
     preamble=re.compile(
         r"^(?:a\s+bill\b|an?\s+act\s+(?:of\s+the\s+community\s+)?(?:to|for)\b|(?:be\s+it\s+)?enacted\b)", re.I
@@ -1202,6 +1254,8 @@ DRAFTING = {
     ZA_INSTRUMENT: ZA_INSTRUMENT_DRAFTING,
     NG_FEDERAL_ACT: NG,
     NG_FEDERAL_ACT_2: NG_2,
+    NG_CONSTITUTION: NG_CONSTITUTION_DRAFTING,
+    NG_DECREE: NG_DECREE_DRAFTING,
     EAC_ACT: EAC,
     KE_ACT: KE,
     ZA_ACT: ZA_ACT_DRAFTING,
@@ -1368,6 +1422,8 @@ def derive(
         builder = GuidanceBuilder(serialized, units, DRAFTING[rules_id])
     elif rules_id == UG_CONSTITUTION:
         builder = ConstitutionBuilder(serialized, units, DRAFTING[rules_id])
+    elif rules_id == NG_CONSTITUTION:
+        builder = NigerianConstitutionBuilder(serialized, units, DRAFTING[rules_id])
     elif rules_id == ZA_ACT:
         builder = ActOfParliamentBuilder(serialized, units, DRAFTING[rules_id])
     elif rules_id == ZA_INSTRUMENT:
@@ -1406,6 +1462,8 @@ PROVISION_KINDS = ("section", "article")
 GUARDED = (
     NG_FEDERAL_ACT,
     NG_FEDERAL_ACT_2,
+    NG_CONSTITUTION,
+    NG_DECREE,
     NG_COLONIAL,
     RW_LAW,
     UG_ACT,
@@ -1664,6 +1722,30 @@ def roman_items(texts: list[str]) -> set[int]:
 def letter_after(letter: str) -> str:
     """The letter printed after this one in a list: "i" after "h", "ab" after "aa"."""
     return letter[:-1] + chr(ord(letter[-1]) + 1)
+
+
+def missing_sections(root: Node) -> list[tuple[Node, str]]:
+    """Where the sections, numbered through the text (Drafting.unbroken), skip a number: the section after the gap,
+    and what to say. Asked again after a structure correction, which may have opened the missing one."""
+    gaps, before = [], 0
+    for node in root.walk():
+        number = re.match(r"\d+", node.label or "") if node.kind == "section" else None
+        if number is None:
+            continue
+        here = int(number.group(0))
+        if here > before + 1:
+            lost = (
+                f"Section {before + 1} is"
+                if here == before + 2
+                else f"Sections {before + 1} to {here - 1} are"
+            )
+            message = (
+                f"{lost} not found before section {here}: the words may be in a table, joined to another section on "
+                "the page, or lost from the reading"
+            )
+            gaps.append((node, message))
+        before = max(before, here)
+    return gaps
 
 
 class ActBuilder(Builder):
@@ -2478,6 +2560,8 @@ class ActBuilder(Builder):
     def build(self) -> None:
         super().build()
         self.check_provisions()
+        if self.drafting.unbroken:
+            self.check_missing()
         for node in self.root.walk():
             if node.kind == "contents_entry" and node.target not in self.locators:
                 self.issue(
@@ -2486,6 +2570,11 @@ class ActBuilder(Builder):
                     self.leaves[node.leaves[0]],
                     f"The contents list has {node.label}, but the text has no {node.target}",
                 )
+
+    def check_missing(self) -> None:
+        for node, message in missing_sections(self.root):
+            leaf = self.leaves[min(i for held in node.walk() for i in held.leaves)]
+            self.issue("warning", "sections_missing", leaf, message)
 
     def check_provisions(self) -> None:
         """A text that prints numbered lines but in which no provision was found: its numbering is one these
@@ -3379,6 +3468,120 @@ class ConstitutionBuilder(ActBuilder):
     def in_its_words(text: str) -> str:
         text = re.sub(r"\bsec_(?=\d)", "art_", text)
         return re.sub(r"\bchap_[A-Z][A-Za-z]+", lambda found: found.group(0).lower(), text)
+
+
+class NigerianConstitutionBuilder(ActBuilder):
+    """Nigeria's Constitution, cited by its own sections (sec_33, chap_IV). It is the Schedule to the Act that
+    promulgates it, whose sections 1 (1) and (2) are held in a notice so that sec_1 is the Constitution's. Its
+    margin notes name schedules beside the sections that use them ("First Schedule." beside section 3), so a
+    schedule opens only from the heading over them all, after the last section."""
+
+    def __init__(self, serialized: Serialized, units: dict, drafting: Drafting):
+        super().__init__(serialized, units, drafting)
+        texts = [leaf.text if leaf.role == "text" else "" for leaf in self.leaves]
+
+        def first(pattern: re.Pattern | str, after: int, heading: bool = False) -> int:
+            return next(
+                (
+                    i
+                    for i, text in enumerate(texts)
+                    if i > after
+                    and re.match(pattern, text)
+                    and (not heading or self.unit(self.leaves[i]).get("kind") == "heading")
+                ),
+                len(texts),
+            )
+
+        self.preamble_at = first(re.compile(r"we,?\s+the\s+people\b", re.I), -1)
+        self.body_at = first(CHAPTER, self.preamble_at)
+        self.schedules_at = min(
+            first(SCHEDULES, self.body_at, heading=True),
+            first(re.compile(r"FIRST\s+SCHEDULE\b"), self.body_at, heading=True),
+        )
+        self.appended_at = first(NG_APPENDED, self.schedules_at)
+        self.contents_at = min(first(CONTENTS, -1), self.preamble_at)
+        self.promulgated_at = first(re.compile(r"an\s+act\s+to\s+promulgate\b", re.I), -1)
+
+    def place(self, index: int, leaf: Leaf) -> None:
+        if self.preamble_at == len(self.leaves):  # no Preamble: these are not its pages from the start
+            super().place(index, leaf)
+            return
+        if index < self.body_at:
+            self.before_body(index, leaf)
+            return
+        if index == self.body_at:
+            self.region, self.region_node, self.stack, self.container = "body", None, [], self.root
+        if index == self.appended_at:
+            self.open_region("endmatter", "notice", f"notice_{self.next_number('notice')}", leaf)
+            self.region_node.heading = leaf.text
+            self.issue(
+                "warning",
+                "appended_instrument",
+                leaf,
+                "Another instrument is printed after the schedules. It is held as a notice, and its sections cannot "
+                "be cited here: it needs a record of its own",
+            )
+        named = SCHEDULE.match(leaf.text) if leaf.role == "text" else None
+        heading = self.unit(leaf).get("kind") == "heading"
+        if named and (index < self.schedules_at or not heading):  # "Fourth Schedule." beside section 7
+            owner = self.stack[-1] if self.stack else self.container
+            self.notes_to(owner, False)
+            self.hold(owner, index)
+            return
+        if self.region == "body" and self.out_of_run(index, leaf):  # "51. Cap. 377 LFN." beside section 315
+            self.issue(
+                "warning",
+                "number_not_read",
+                leaf,
+                f"“{leaf.text[:24]}…” comes after section {self.last_section[0]} and the sections go on past it, so it "
+                "is read as words, not a section: is it a margin note?",
+            )
+            owner = self.stack[-1] if self.stack else self.container
+            self.notes_to(owner, False)
+            self.hold(owner, index)
+            return
+        super().place(index, leaf)
+
+    def out_of_run(self, index: int, leaf: Leaf) -> bool:
+        """Whether a line's number is not above the last section's while the next section's is: the last number was
+        right, and this is no section. Where the next one's is not above it either, the last was misread."""
+        found = SECTION.match(leaf.text) if leaf.role == "text" else None
+        if not found or not self.last_section or self.number(found) > self.last_section[0]:
+            return False
+        if self.number(found) == self.last_section[0] and found.group(1) != self.last_section[1].rstrip("."):
+            return False  # "254A." after "254."
+        later = (
+            SECTION.match(line.text)
+            for line in self.leaves[index + 1 : self.schedules_at]
+            if line.role == "text"
+        )
+        following = next((self.number(match) for match in later if match), None)
+        return following is None or following > self.last_section[0]
+
+    @staticmethod
+    def number(found: re.Match) -> int:
+        return int(re.match(r"\d+", found.group(1)).group(0))
+
+    def before_body(self, index: int, leaf: Leaf) -> None:
+        """The cover and foreword, the promulgating Act, the arrangement and the Preamble, none with provisions."""
+        if index == self.preamble_at:
+            self.open_region("preamble", "preamble", "preamble", leaf)
+        elif index == self.contents_at:
+            self.open_region("contents", "contents", "contents", leaf).heading = leaf.text
+        elif index == self.promulgated_at and index < self.contents_at:
+            self.open_region("front", "notice", f"notice_{self.next_number('notice')}", leaf)
+            self.region_node.heading = leaf.text
+        elif leaf.role != "text":
+            self.table(index, leaf)
+            return
+        elif self.region == "contents":
+            self.contents_entry(index, leaf, self.unit(leaf))
+            return
+        elif not self.root.heading and self.unit(leaf).get("kind") == "heading":
+            self.root.heading = leaf.text
+        owner = self.region_node or self.root
+        self.notes_to(owner, False)
+        self.hold(owner, index)
 
 
 class AmendingClauses:

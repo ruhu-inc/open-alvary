@@ -233,7 +233,13 @@ def mark_scope(text, first, last, kind):
 
 def refresh(text):
     """Replace only diagnostics whose structural predicates are re-evaluated here."""
-    from workbench.structure import GUARDED, UNMATCHED_AT_LEAST, UNMATCHED_SHARE
+    from workbench.structure import (
+        DRAFTING,
+        GUARDED,
+        UNMATCHED_AT_LEAST,
+        UNMATCHED_SHARE,
+        missing_sections,
+    )
 
     nodes = text.structure.nodes
     by = {n.locator: n for n in nodes}
@@ -344,6 +350,12 @@ def refresh(text):
             previous = number, child.label
     replaced = {"contents_unmatched", "contents_mostly_unmatched", "contents_wrong", "section_order"}
     replaced.add("repeated_provision")
+    drafting = DRAFTING.get(text.rules_id)
+    if drafting is not None and drafting.unbroken:
+        replaced.add("sections_missing")
+        for node, message in missing_sections(text.structure.root):
+            leaf = first_leaf(node)
+            issues.append(Issue("warning", "sections_missing", leaf.page, leaf.unit, message))
 
     def keep(issue):
         if issue.code != "repeated_locator":

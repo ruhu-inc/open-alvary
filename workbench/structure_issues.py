@@ -44,6 +44,8 @@ STRUCTURAL = {
     "repeated_provision": ("edit_page", "merge_previous", "mark_range"),
     "repeated_locator": ("edit_page", "merge_previous", "change_parent"),
     "section_order": ("edit_page", "merge_previous", "numbering_exception"),
+    "sections_missing": ("edit_page",),
+    "number_not_read": ("edit_page",),
     "article_order": ("edit_page", "merge_previous", "numbering_exception"),
     "paragraph_order": ("edit_page", "change_parent", "merge_previous"),
     "two_numbers": ("edit_page", "merge_previous"),

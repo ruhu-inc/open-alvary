@@ -1574,6 +1574,7 @@
        "flags": 34,
        "re": "^I,?\\s+certify\\b"
       },
+      "clause": null,
       "contents": {
        "flags": 34,
        "re": "^(?:arrange?ment\\s+of\\s+(?:sections|clauses|articles|paragraphs)|table\\s+of\\s+contents)\\b"
@@ -1617,6 +1618,10 @@
       },
       "provisions_required": false,
       "quotations": false,
+      "quoted_ends": {
+       "flags": 32,
+       "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+      },
       "quoted_strictly": false,
       "recent_repeat_continues": 0,
       "reference": {
@@ -1659,6 +1664,7 @@
        "flags": 34,
        "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
       },
+      "unbroken": false,
       "unheaded_contents": false,
       "worded": null
      }
@@ -1676,6 +1682,7 @@
        "flags": 34,
        "re": "^date\\s+of\\s+gazette\\s+notification\\b"
       },
+      "clause": null,
       "contents": {
        "flags": 34,
        "re": "^(?:arrange?ment\\s+of\\s+(?:sections|clauses|articles|paragraphs)|table\\s+of\\s+contents)\\b"
@@ -1722,6 +1729,10 @@
       },
       "provisions_required": false,
       "quotations": false,
+      "quoted_ends": {
+       "flags": 32,
+       "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+      },
       "quoted_strictly": false,
       "recent_repeat_continues": 0,
       "reference": null,
@@ -1758,6 +1769,7 @@
        "flags": 34,
        "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
       },
+      "unbroken": false,
       "unheaded_contents": false,
       "worded": {
        "flags": 48,
@@ -1781,6 +1793,7 @@
        "flags": 34,
        "re": "^date\\s+of\\s+gazette\\s+notification\\b"
       },
+      "clause": null,
       "contents": {
        "flags": 34,
        "re": "^(?:arrange?ment\\s+of\\s+(?:sections|clauses|articles|paragraphs)|table\\s+of\\s+contents)\\b"
@@ -1827,6 +1840,10 @@
       },
       "provisions_required": false,
       "quotations": true,
+      "quoted_ends": {
+       "flags": 32,
+       "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+      },
       "quoted_strictly": true,
       "recent_repeat_continues": 0,
       "reference": null,
@@ -1863,6 +1880,7 @@
        "flags": 34,
        "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
       },
+      "unbroken": false,
       "unheaded_contents": false,
       "worded": {
        "flags": 48,
@@ -1883,6 +1901,7 @@
        "flags": 34,
        "re": "^date\\s+of\\s+gazette\\s+notification\\b"
       },
+      "clause": null,
       "contents": {
        "flags": 34,
        "re": "^(?:arrangement\\s+of\\s+(?:sections|clauses|articles|paragraphs|regulations|rules|orders)\\b|(?:arrangement|(?:table\\s+of\\s+)?contents)\\s*[.:]?$)"
@@ -1929,6 +1948,10 @@
       },
       "provisions_required": false,
       "quotations": false,
+      "quoted_ends": {
+       "flags": 32,
+       "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+      },
       "quoted_strictly": false,
       "recent_repeat_continues": 0,
       "reference": {
@@ -1971,6 +1994,7 @@
        "flags": 34,
        "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
       },
+      "unbroken": false,
       "unheaded_contents": false,
       "worded": {
        "flags": 48,
@@ -1991,6 +2015,7 @@
        "flags": 34,
        "re": "^date\\s+of\\s+gazette\\s+notification\\b"
       },
+      "clause": null,
       "contents": {
        "flags": 34,
        "re": "^(?:arrangement\\s+of\\s+(?:sections|clauses|articles|paragraphs|regulations|rules|orders)\\b|(?:arrangement|(?:table\\s+of\\s+)?contents)\\s*[.:]?$)"
@@ -2037,6 +2062,10 @@
       },
       "provisions_required": false,
       "quotations": false,
+      "quoted_ends": {
+       "flags": 32,
+       "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+      },
       "quoted_strictly": false,
       "recent_repeat_continues": 0,
       "reference": {
@@ -2079,6 +2108,7 @@
        "flags": 34,
        "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
       },
+      "unbroken": false,
       "unheaded_contents": false,
       "worded": {
        "flags": 48,
@@ -2099,6 +2129,7 @@
        "flags": 34,
        "re": "^date\\s+of\\s+gazette\\s+notification\\b"
       },
+      "clause": null,
       "contents": {
        "flags": 34,
        "re": "^(?:arrangement\\s+of\\s+(?:sections|clauses|articles|paragraphs|regulations|rules|orders)\\b|(?:arrangement|(?:table\\s+of\\s+)?contents)\\s*[.:]?$)"
@@ -2145,6 +2176,10 @@
       },
       "provisions_required": false,
       "quotations": false,
+      "quoted_ends": {
+       "flags": 32,
+       "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+      },
       "quoted_strictly": false,
       "recent_repeat_continues": 0,
       "reference": {
@@ -2187,6 +2222,7 @@
        "flags": 34,
        "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
       },
+      "unbroken": false,
       "unheaded_contents": false,
       "worded": {
        "flags": 48,
@@ -2207,6 +2243,7 @@
        "flags": 34,
        "re": "^I,?\\s+certify\\b"
       },
+      "clause": null,
       "contents": {
        "flags": 34,
        "re": "^(?:arrange?ment\\s+of\\s+(?:sections|clauses|articles|paragraphs)|table\\s+of\\s+contents)\\b"
@@ -2250,6 +2287,10 @@
       },
       "provisions_required": false,
       "quotations": false,
+      "quoted_ends": {
+       "flags": 32,
+       "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+      },
       "quoted_strictly": false,
       "recent_repeat_continues": 0,
       "reference": null,
@@ -2289,6 +2330,7 @@
        "flags": 34,
        "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
       },
+      "unbroken": false,
       "unheaded_contents": false,
       "worded": null
      }
@@ -2306,6 +2348,7 @@
        "flags": 50,
        "re": "^(?:(?:made|issued|given|dated|signed|done)\\b(?:\\s+by\\b[^.]{0,80}?)?\\s+(?:at|this|the|on|in|under\\s+(?:my|our)\\s+hand)\\b(?!.*\\.{4})|explanatory\\s+note\\b)|^this\\s+printed\\s+impression\\s+has\\s+been\\s+carefully\\s+compared\\b"
       },
+      "clause": null,
       "contents": {
        "flags": 34,
        "re": "^(?:arrangement\\s+of\\s+(?:sections|clauses|articles|paragraphs|regulations|rules|orders)\\b|(?:arrangement|(?:table\\s+of\\s+)?contents)\\s*[.:]?$)"
@@ -2353,6 +2396,10 @@
       },
       "provisions_required": false,
       "quotations": true,
+      "quoted_ends": {
+       "flags": 32,
+       "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+      },
       "quoted_strictly": false,
       "recent_repeat_continues": 0,
       "reference": {
@@ -2398,6 +2445,217 @@
        "flags": 34,
        "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
       },
+      "unbroken": false,
+      "unheaded_contents": false,
+      "worded": null
+     }
+    },
+    "\"ng-constitution-1\"": {
+     "dataclass": "Drafting",
+     "fields": {
+      "amends": {
+       "flags": 50,
+       "re": "\\b(?:substitut|insert|replac|add|alter)\\w*\\b.{0,240}?(?:\\bthe\\s+following(?:\\s+new)?(?:\\s+(?:(?:sub-?)?sections?|paragraphs?|definitions?|schedules?)(?:\\s*\\(\\w{1,4}\\))?)?|\\ba\\s+new\\b[^.:;—–]{0,80}?)\\s*[.:;]?\\s*[-—–]*\\s*$"
+      },
+      "amends_inline": null,
+      "bare_numbers": true,
+      "certificate": {
+       "flags": 34,
+       "re": "^I,?\\s+certify\\b"
+      },
+      "clause": null,
+      "contents": {
+       "flags": 34,
+       "re": "^(?:arrange?ment\\s+of\\s+(?:sections|clauses|articles|paragraphs)|table\\s+of\\s+contents)\\b"
+      },
+      "contents_after_preamble": false,
+      "contents_end_on_repeat": false,
+      "decimal": false,
+      "definition": {
+       "flags": 32,
+       "re": "^[“\\\"‘']([^”\\\"’']{1,120})[”\\\"’']\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means|includes|has|shall\\s+have|refers)\\b"
+      },
+      "dotted_romans": false,
+      "enacting": null,
+      "endnotes": null,
+      "front_until_contents": false,
+      "headings_above": false,
+      "languages": null,
+      "late_headings": false,
+      "lettered_parts": false,
+      "lone_section": false,
+      "long_decimal_ends_contents": false,
+      "long_entry_ends_contents": true,
+      "margin_words": true,
+      "margin_words_ahead": null,
+      "masthead": null,
+      "notices": [
+       {
+        "flags": 34,
+        "re": "^explanatory\\s+memorandum\\b"
+       }
+      ],
+      "numbered_headings": false,
+      "part": {
+       "flags": 48,
+       "re": "^(?:PART|Part(?=\\s+(?:[IVXLC]+|\\d+)\\.?\\s*(?:$|[—–-]\\s*[A-Z])))\\s+([IVXLC]+|\\d+)\\b\\s*[—–:.-]*\\s*(.*)$"
+      },
+      "parts_in_chapters": true,
+      "preamble": {
+       "flags": 34,
+       "re": "^(?:a\\s+bill\\b|an?\\s+act\\s+(?:to|for)\\b|(?:be\\s+it\\s+)?enacted\\b|we\\s+the\\s+people\\b)"
+      },
+      "provisions_required": true,
+      "quotations": false,
+      "quoted_ends": {
+       "flags": 32,
+       "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+      },
+      "quoted_strictly": false,
+      "recent_repeat_continues": 0,
+      "reference": {
+       "flags": 34,
+       "re": "^Sections?\\s+\\d"
+      },
+      "reference_any_unit": true,
+      "restarting": null,
+      "romans_by_neighbours": false,
+      "running_heads": false,
+      "schedule": {
+       "flags": 34,
+       "re": "^(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\\s+schedule|schedule(?:\\s+([ivxlc]+|\\d+))?)\\b(?!\\s+to\\s+the\\b)"
+      },
+      "schedule_continued": null,
+      "schedule_line": null,
+      "schedule_reference": null,
+      "schedule_titles_inline": false,
+      "schedules_after_close": false,
+      "schedules_heading": {
+       "flags": 34,
+       "re": "^SCHEDULES\\s*$"
+      },
+      "section": {
+       "flags": 32,
+       "re": "^(\\d{1,3}[A-Z]{0,2})\\.(?=\\s|$|[—–-])\\s*(?:[—–-]\\s*)?(?:(\\((\\d{1,3}[A-Z]?)\\))(?=\\s|$))?"
+      },
+      "signed_lines": null,
+      "single_marks": false,
+      "subsection_ends_contents": false,
+      "title": null,
+      "title_chapter": {
+       "flags": 34,
+       "re": "^(?:CHAPTER|CAP\\.?)\\s+[A-Z]?\\d{1,3}[A-Z]?$"
+      },
+      "title_chapter_follows": {
+       "flags": 34,
+       "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
+      },
+      "unbroken": true,
+      "unheaded_contents": false,
+      "worded": null
+     }
+    },
+    "\"ng-decree-1\"": {
+     "dataclass": "Drafting",
+     "fields": {
+      "amends": {
+       "flags": 50,
+       "re": "\\b(?:substitut|insert|replac|add|alter)\\w*\\b.{0,240}?(?:\\bthe\\s+following(?:\\s+new)?(?:\\s+(?:(?:sub-?)?sections?|paragraphs?|definitions?|schedules?)(?:\\s*\\(\\w{1,4}\\))?)?|\\ba\\s+new\\b[^.:;—–]{0,80}?)\\s*[.:;]?\\s*[-—–]*\\s*$|\\b(?:substitut|insert|replac|add)\\w*\\b.{0,240}?\\bnew\\s+(?:sub-?)?(?:sections|paragraphs|items|definitions|schedules)\\b[^.:;]{0,80}?\\s*[.:;]?\\s*[-—–]*\\s*$"
+      },
+      "amends_inline": null,
+      "bare_numbers": true,
+      "certificate": {
+       "flags": 34,
+       "re": "^I,?\\s+certify\\b"
+      },
+      "clause": {
+       "flags": 34,
+       "re": "^\\(\\w{1,4}\\)\\s*(?:in\\s+[^;:]{1,80}?,?\\s+)?by\\s+(?:substitut|insert|delet|replac|add|renumber)ing\\b"
+      },
+      "contents": {
+       "flags": 34,
+       "re": "^(?:arrange?ment\\s+of\\s+(?:sections|clauses|articles|paragraphs)|table\\s+of\\s+contents)\\b"
+      },
+      "contents_after_preamble": false,
+      "contents_end_on_repeat": false,
+      "decimal": false,
+      "definition": {
+       "flags": 32,
+       "re": "^[“\\\"‘']([^”\\\"’']{1,120})[”\\\"’']\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means|includes|has|shall\\s+have|refers)\\b"
+      },
+      "dotted_romans": false,
+      "enacting": null,
+      "endnotes": null,
+      "front_until_contents": false,
+      "headings_above": false,
+      "languages": null,
+      "late_headings": false,
+      "lettered_parts": false,
+      "lone_section": false,
+      "long_decimal_ends_contents": false,
+      "long_entry_ends_contents": true,
+      "margin_words": false,
+      "margin_words_ahead": null,
+      "masthead": null,
+      "notices": [
+       {
+        "flags": 34,
+        "re": "^explanatory\\s+memorandum\\b"
+       }
+      ],
+      "numbered_headings": false,
+      "part": {
+       "flags": 48,
+       "re": "^(?:PART|Part(?=\\s+(?:[IVXLC]+|\\d+)\\.?\\s*(?:$|[—–-]\\s*[A-Z])))\\s+([IVXLC]+|\\d+)\\b\\s*[—–:.-]*\\s*(.*)$"
+      },
+      "parts_in_chapters": false,
+      "preamble": {
+       "flags": 50,
+       "re": "^(?:a\\s+bill\\b|an?\\s+act\\s+(?:to|for)\\b|(?:be\\s+it\\s+)?enacted\\b|we\\s+the\\s+people\\b)|^(?:.{0,40}\\b)?the\\s+federal\\s+military\\s+government\\b.{0,60}\\bhereby\\s+decrees\\b"
+      },
+      "provisions_required": false,
+      "quotations": true,
+      "quoted_ends": {
+       "flags": 32,
+       "re": "(?:[»\\\"”]\\s*[.;,]?\\s*(?:(?:and|or)\\s*)?|[.;]\\s*[\\\"”]\\s+(?:Short\\s+title|Citation|Interpretation|Commencement)\\b[^\\\"“”.;:]{0,40}\\.?\\s*)$"
+      },
+      "quoted_strictly": false,
+      "recent_repeat_continues": 0,
+      "reference": null,
+      "reference_any_unit": false,
+      "restarting": null,
+      "romans_by_neighbours": false,
+      "running_heads": false,
+      "schedule": {
+       "flags": 34,
+       "re": "^(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\\s+schedule|schedule(?:\\s+([ivxlc]+|\\d+))?)\\b(?!\\s+to\\s+the\\b)"
+      },
+      "schedule_continued": null,
+      "schedule_line": null,
+      "schedule_reference": null,
+      "schedule_titles_inline": false,
+      "schedules_after_close": false,
+      "schedules_heading": {
+       "flags": 34,
+       "re": "^SCHEDULES\\s*$"
+      },
+      "section": {
+       "flags": 32,
+       "re": "^(\\d{1,3}[A-Z]{0,2})\\.(?=\\s|$|[—–-])\\s*(?:[—–-]\\s*)?(?:(\\((\\d{1,3}[A-Z]?)\\))(?=\\s|$))?"
+      },
+      "signed_lines": null,
+      "single_marks": false,
+      "subsection_ends_contents": false,
+      "title": null,
+      "title_chapter": {
+       "flags": 34,
+       "re": "^(?:CHAPTER|CAP\\.?)\\s+[A-Z]?\\d{1,3}[A-Z]?$"
+      },
+      "title_chapter_follows": {
+       "flags": 34,
+       "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
+      },
+      "unbroken": true,
       "unheaded_contents": false,
       "worded": null
      }
@@ -2414,6 +2672,112 @@
       "certificate": {
        "flags": 34,
        "re": "^I,?\\s+certify\\b"
+      },
+      "clause": null,
+      "contents": {
+       "flags": 34,
+       "re": "^(?:arrange?ment\\s+of\\s+(?:sections|clauses|articles|paragraphs)|table\\s+of\\s+contents)\\b"
+      },
+      "contents_after_preamble": false,
+      "contents_end_on_repeat": false,
+      "decimal": false,
+      "definition": {
+       "flags": 32,
+       "re": "^[“\\\"‘']([^”\\\"’']{1,120})[”\\\"’']\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means|includes|has|shall\\s+have|refers)\\b"
+      },
+      "dotted_romans": false,
+      "enacting": null,
+      "endnotes": null,
+      "front_until_contents": false,
+      "headings_above": false,
+      "languages": null,
+      "late_headings": false,
+      "lettered_parts": false,
+      "lone_section": false,
+      "long_decimal_ends_contents": false,
+      "long_entry_ends_contents": true,
+      "margin_words": false,
+      "margin_words_ahead": null,
+      "masthead": null,
+      "notices": [
+       {
+        "flags": 34,
+        "re": "^explanatory\\s+memorandum\\b"
+       }
+      ],
+      "numbered_headings": false,
+      "part": {
+       "flags": 48,
+       "re": "^PART\\s+([IVXLC]+|\\d+)\\b\\s*[—–:.-]?\\s*(.*)$"
+      },
+      "parts_in_chapters": false,
+      "preamble": {
+       "flags": 34,
+       "re": "^(?:a\\s+bill\\b|an?\\s+act\\s+(?:to|for)\\b|(?:be\\s+it\\s+)?enacted\\b|we\\s+the\\s+people\\b)"
+      },
+      "provisions_required": false,
+      "quotations": true,
+      "quoted_ends": {
+       "flags": 32,
+       "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+      },
+      "quoted_strictly": false,
+      "recent_repeat_continues": 0,
+      "reference": null,
+      "reference_any_unit": false,
+      "restarting": null,
+      "romans_by_neighbours": false,
+      "running_heads": false,
+      "schedule": {
+       "flags": 34,
+       "re": "^(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\\s+schedule|schedule(?:\\s+([ivxlc]+|\\d+))?)\\b(?!\\s+to\\s+the\\b)"
+      },
+      "schedule_continued": null,
+      "schedule_line": null,
+      "schedule_reference": null,
+      "schedule_titles_inline": false,
+      "schedules_after_close": false,
+      "schedules_heading": {
+       "flags": 34,
+       "re": "^SCHEDULES\\s*$"
+      },
+      "section": {
+       "flags": 32,
+       "re": "^(\\d{1,3}[A-Z]{0,2})\\.(?=\\s|$|[—–-])\\s*(?:[—–-]\\s*)?(?:(\\((\\d{1,3}[A-Z]?)\\))(?=\\s|$))?"
+      },
+      "signed_lines": null,
+      "single_marks": false,
+      "subsection_ends_contents": false,
+      "title": null,
+      "title_chapter": {
+       "flags": 34,
+       "re": "^(?:CHAPTER|CAP\\.?)\\s+[A-Z]?\\d{1,3}[A-Z]?$"
+      },
+      "title_chapter_follows": {
+       "flags": 34,
+       "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
+      },
+      "unbroken": false,
+      "unheaded_contents": false,
+      "worded": null
+     }
+    },
+    "\"ng-federal-act-2\"": {
+     "dataclass": "Drafting",
+     "fields": {
+      "amends": {
+       "flags": 50,
+       "re": "\\b(?:substitut|insert|replac|add|alter)\\w*\\b.{0,240}?(?:\\bthe\\s+following(?:\\s+new)?(?:\\s+(?:(?:sub-?)?sections?|paragraphs?|definitions?|schedules?)(?:\\s*\\(\\w{1,4}\\))?)?|\\ba\\s+new\\b[^.:;—–]{0,80}?)\\s*[.:;]?\\s*[-—–]*\\s*$|\\b(?:substitut|insert|replac|add)\\w*\\b.{0,240}?\\bnew\\s+(?:sub-?)?(?:sections|paragraphs|items|definitions|schedules)\\b[^.:;]{0,80}?\\s*[.:;]?\\s*[-—–]*\\s*$"
+      },
+      "amends_inline": null,
+      "bare_numbers": true,
+      "certificate": {
+       "flags": 34,
+       "re": "^I,?\\s+certify\\b"
+      },
+      "clause": {
+       "flags": 34,
+       "re": "^\\(\\w{1,4}\\)\\s*(?:in\\s+[^;:]{1,80}?,?\\s+)?by\\s+(?:substitut|insert|delet|replac|add|renumber)ing\\b"
       },
       "contents": {
        "flags": 34,
@@ -2458,6 +2822,10 @@
       },
       "provisions_required": false,
       "quotations": true,
+      "quoted_ends": {
+       "flags": 32,
+       "re": "(?:[»\\\"”]\\s*[.;,]?\\s*(?:(?:and|or)\\s*)?|[.;]\\s*[\\\"”]\\s+(?:Short\\s+title|Citation|Interpretation|Commencement)\\b[^\\\"“”.;:]{0,40}\\.?\\s*)$"
+      },
       "quoted_strictly": false,
       "recent_repeat_continues": 0,
       "reference": null,
@@ -2494,6 +2862,7 @@
        "flags": 34,
        "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
       },
+      "unbroken": false,
       "unheaded_contents": false,
       "worded": null
      }
@@ -2511,6 +2880,7 @@
        "flags": 50,
        "re": "^(?:(?:made|issued|given|dated|signed|done)\\b(?:\\s+by\\b[^.]{0,80}?)?\\s+(?:at|this|the|on|in|under\\s+(?:my|our)\\s+hand)\\b(?!.*\\.{4})|explanatory\\s+note\\b)"
       },
+      "clause": null,
       "contents": {
        "flags": 34,
        "re": "^(?:arrangement\\s+of\\s+(?:sections|clauses|articles|paragraphs|regulations|rules|orders)\\b|(?:arrangement|(?:table\\s+of\\s+)?contents)\\s*[.:]?$)"
@@ -2558,6 +2928,10 @@
       },
       "provisions_required": false,
       "quotations": false,
+      "quoted_ends": {
+       "flags": 32,
+       "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+      },
       "quoted_strictly": false,
       "recent_repeat_continues": 0,
       "reference": {
@@ -2603,6 +2977,7 @@
        "flags": 34,
        "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
       },
+      "unbroken": false,
       "unheaded_contents": false,
       "worded": null
      }
@@ -2620,6 +2995,7 @@
        "flags": 50,
        "re": "^(?:(?:made|issued|given|dated|signed|done)\\b(?:\\s+by\\b[^.]{0,80}?)?\\s+(?:at|this|the|on|in|under\\s+(?:my|our)\\s+hand)\\b(?!.*\\.{4})|explanatory\\s+note\\b)"
       },
+      "clause": null,
       "contents": {
        "flags": 34,
        "re": "^(?:arrangement\\s+of\\s+(?:sections|clauses|articles|paragraphs|regulations|rules|orders)\\b|(?:arrangement|(?:table\\s+of\\s+)?contents)\\s*[.:]?$)"
@@ -2667,6 +3043,10 @@
       },
       "provisions_required": false,
       "quotations": false,
+      "quoted_ends": {
+       "flags": 32,
+       "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+      },
       "quoted_strictly": false,
       "recent_repeat_continues": 0,
       "reference": {
@@ -2712,6 +3092,7 @@
        "flags": 34,
        "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
       },
+      "unbroken": false,
       "unheaded_contents": false,
       "worded": null
      }
@@ -2729,6 +3110,7 @@
        "flags": 34,
        "re": "^date\\s+of\\s+gazette\\s+notification\\b"
       },
+      "clause": null,
       "contents": {
        "flags": 34,
        "re": "^(?:(?:arrangement|table|list)\\s+of\\s+(?:contents?|guidelines?|directives?|paragraphs|parts|sections|clauses|articles|rules)\\b|(?:arrangement|contents?)\\s*[.:]?$)"
@@ -2777,6 +3159,10 @@
       },
       "provisions_required": false,
       "quotations": false,
+      "quoted_ends": {
+       "flags": 32,
+       "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+      },
       "quoted_strictly": false,
       "recent_repeat_continues": 0,
       "reference": {
@@ -2816,6 +3202,7 @@
        "flags": 34,
        "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
       },
+      "unbroken": false,
       "unheaded_contents": false,
       "worded": {
        "flags": 48,
@@ -2836,6 +3223,7 @@
        "flags": 34,
        "re": "^date\\s+of\\s+gazette\\s+notification\\b"
       },
+      "clause": null,
       "contents": {
        "flags": 34,
        "re": "^(?:(?:arrangement|table|list)\\s+of\\s+(?:contents?|guidelines?|directives?|paragraphs|parts|sections|clauses|articles|rules)\\b|(?:arrangement|contents?)\\s*[.:]?$)"
@@ -2884,6 +3272,10 @@
       },
       "provisions_required": false,
       "quotations": false,
+      "quoted_ends": {
+       "flags": 32,
+       "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+      },
       "quoted_strictly": false,
       "recent_repeat_continues": 0,
       "reference": {
@@ -2923,6 +3315,7 @@
        "flags": 34,
        "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
       },
+      "unbroken": false,
       "unheaded_contents": false,
       "worded": {
        "flags": 48,
@@ -2946,6 +3339,7 @@
        "flags": 34,
        "re": "^(?:HON\\.?\\s+|DR\\.?\\s+|PROF(?:ESSOR)?\\.?\\s+|ENG\\.?\\s+)?(?-i:[A-Z][A-Z.'’ -]{2,70}?),\\s*(?:Hon\\.\\s*)?(?:Minister|Chairperson|Chairman|(?:Deputy\\s+)?Governor|(?:Chief\\s+)?Executive\\s+Director|Chief\\s+Executive|Director|Commissioner|Registrar|Chief\\s+Justice|Secretary|Attorney|Speaker)\\b|^(?:dodoma|dar[\\s-]+es[\\s-]+salaam|zanzibar|arusha)\\s*[,.:]?\\s*(?:(?:\\d|\\.{2,}|…|_{2,})|this\\b|date|$)"
       },
+      "clause": null,
       "contents": {
        "flags": 34,
        "re": "^(?:arrangement\\s+of\\s+(?:sections|clauses|articles|paragraphs|regulations|rules|orders)\\b|(?:arrangement|(?:table\\s+of\\s+)?contents)\\s*[.:]?$)"
@@ -3005,6 +3399,10 @@
       },
       "provisions_required": true,
       "quotations": true,
+      "quoted_ends": {
+       "flags": 32,
+       "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+      },
       "quoted_strictly": false,
       "recent_repeat_continues": 3,
       "reference": {
@@ -3059,6 +3457,7 @@
        "flags": 34,
        "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
       },
+      "unbroken": false,
       "unheaded_contents": true,
       "worded": null
      }
@@ -3079,6 +3478,7 @@
        "flags": 50,
        "re": "^(?:I,?\\s+certify\\b|(?:FOR\\s+GOD\\s+AND\\s+MY\\s+COUNTRY\\b.*?)?This\\s+printed\\s+impression\\b)"
       },
+      "clause": null,
       "contents": {
        "flags": 34,
        "re": "^(?:arrange?ment\\s+of\\s+(?:sections|clauses|articles|paragraphs)|table\\s+of\\s+contents)\\b"
@@ -3139,6 +3539,10 @@
       },
       "provisions_required": true,
       "quotations": true,
+      "quoted_ends": {
+       "flags": 32,
+       "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+      },
       "quoted_strictly": false,
       "recent_repeat_continues": 0,
       "reference": null,
@@ -3187,6 +3591,7 @@
        "flags": 50,
        "re": "^the\\s+.+\\bact(?:,?\\s+\\d{4})?\\.?$"
       },
+      "unbroken": false,
       "unheaded_contents": false,
       "worded": null
      }
@@ -3204,6 +3609,7 @@
        "flags": 50,
        "re": "^(?:I,?\\s+certify\\b|(?:FOR\\s+GOD\\s+AND\\s+MY\\s+COUNTRY\\b.*?)?This\\s+printed\\s+impression\\b)"
       },
+      "clause": null,
       "contents": {
        "flags": 34,
        "re": "^(?:arrange?ment\\s+of\\s+(?:sections|clauses|articles|paragraphs)|table\\s+of\\s+contents)\\b"
@@ -3247,6 +3653,10 @@
       },
       "provisions_required": true,
       "quotations": false,
+      "quoted_ends": {
+       "flags": 32,
+       "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+      },
       "quoted_strictly": false,
       "recent_repeat_continues": 0,
       "reference": null,
@@ -3289,6 +3699,7 @@
        "re": "^(?:CHAPTER|CAP\\.?)\\s+[A-Z]?\\d{1,3}[A-Z]?$"
       },
       "title_chapter_follows": null,
+      "unbroken": false,
       "unheaded_contents": false,
       "worded": null
      }
@@ -3306,6 +3717,7 @@
        "flags": 34,
        "re": "^date\\s+of\\s+gazette\\s+notification\\b"
       },
+      "clause": null,
       "contents": {
        "flags": 34,
        "re": "^(?:(?:arrangement|table|list)\\s+of\\s+(?:contents?|guidelines?|directives?|paragraphs|parts|sections|clauses|articles|rules)\\b|(?:arrangement|contents?)\\s*[.:]?$)"
@@ -3354,6 +3766,10 @@
       },
       "provisions_required": false,
       "quotations": false,
+      "quoted_ends": {
+       "flags": 32,
+       "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+      },
       "quoted_strictly": false,
       "recent_repeat_continues": 0,
       "reference": {
@@ -3393,6 +3809,7 @@
        "flags": 34,
        "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
       },
+      "unbroken": false,
       "unheaded_contents": false,
       "worded": {
        "flags": 48,
@@ -3416,6 +3833,7 @@
        "flags": 34,
        "re": "^(?:HON\\.?\\s+|DR\\.?\\s+|PROF(?:ESSOR)?\\.?\\s+|ENG\\.?\\s+)?(?-i:[A-Z][A-Z.'’ -]{2,70}?),\\s*(?:Hon\\.\\s*)?(?:Minister|Chairperson|Chairman|(?:Deputy\\s+)?Governor|(?:Chief\\s+)?Executive\\s+Director|Chief\\s+Executive|Director|Commissioner|Registrar|Chief\\s+Justice|Secretary|Attorney|Speaker)\\b"
       },
+      "clause": null,
       "contents": {
        "flags": 34,
        "re": "^(?:arrangement\\s+of\\s+(?:sections|clauses|articles|paragraphs|regulations|rules|orders)\\b|(?:arrangement|(?:table\\s+of\\s+)?contents)\\s*[.:]?$)"
@@ -3475,6 +3893,10 @@
       },
       "provisions_required": true,
       "quotations": true,
+      "quoted_ends": {
+       "flags": 32,
+       "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+      },
       "quoted_strictly": false,
       "recent_repeat_continues": 3,
       "reference": {
@@ -3529,6 +3951,7 @@
        "flags": 34,
        "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
       },
+      "unbroken": false,
       "unheaded_contents": true,
       "worded": null
      }
@@ -3546,6 +3969,7 @@
       },
       "bare_numbers": false,
       "certificate": null,
+      "clause": null,
       "contents": {
        "flags": 34,
        "re": "^(?:[“\\\"]?(?:contents?\\s+of\\s+(?:the\\s+)?act|arrangement\\s+of\\s+(?:the\\s+)?(?:sections?|act|provisions)|table\\s+of\\s+(?:contents|sections))\\b|(?:contents?|index)(?:\\s+(?:of|to)\\s+(?:sections|act))?\\s*[.:]?$)"
@@ -3597,6 +4021,10 @@
       },
       "provisions_required": false,
       "quotations": true,
+      "quoted_ends": {
+       "flags": 32,
+       "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+      },
       "quoted_strictly": false,
       "recent_repeat_continues": 0,
       "reference": null,
@@ -3633,6 +4061,7 @@
        "flags": 34,
        "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
       },
+      "unbroken": false,
       "unheaded_contents": false,
       "worded": null
      }
@@ -3647,6 +4076,7 @@
       "amends_inline": null,
       "bare_numbers": false,
       "certificate": null,
+      "clause": null,
       "contents": {
        "flags": 34,
        "re": "^(?:table\\s+of\\s+)?contents$"
@@ -3700,6 +4130,10 @@
       },
       "provisions_required": true,
       "quotations": false,
+      "quoted_ends": {
+       "flags": 32,
+       "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+      },
       "quoted_strictly": false,
       "recent_repeat_continues": 0,
       "reference": null,
@@ -3736,6 +4170,7 @@
        "flags": 34,
        "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
       },
+      "unbroken": false,
       "unheaded_contents": false,
       "worded": null
      }
@@ -3753,6 +4188,7 @@
        "flags": 34,
        "re": "^date\\s+of\\s+gazette\\s+notification\\b"
       },
+      "clause": null,
       "contents": {
        "flags": 34,
        "re": "^(?:(?:arrangement|table|list)\\s+of\\s+(?:contents?|guidelines?|directives?|paragraphs|parts|sections|clauses|articles|rules)\\b|(?:arrangement|contents?)\\s*[.:]?$)"
@@ -3801,6 +4237,10 @@
       },
       "provisions_required": false,
       "quotations": false,
+      "quoted_ends": {
+       "flags": 32,
+       "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+      },
       "quoted_strictly": false,
       "recent_repeat_continues": 0,
       "reference": {
@@ -3840,6 +4280,7 @@
        "flags": 34,
        "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
       },
+      "unbroken": false,
       "unheaded_contents": false,
       "worded": {
        "flags": 48,
@@ -3863,6 +4304,7 @@
        "flags": 34,
        "re": "^date\\s+of\\s+gazette\\s+notification\\b"
       },
+      "clause": null,
       "contents": {
        "flags": 34,
        "re": "^(?:(?:arrangement|classification|index|table|list)\\s+(?:of|to)\\s+(?:the\\s+)?(?:contents?|regulations|rules|sections|clauses|parts|chapters)\\s*[.:]?$|(?:arrangement|contents?|index)\\s*[.:]?$)"
@@ -3908,6 +4350,10 @@
       },
       "provisions_required": false,
       "quotations": true,
+      "quoted_ends": {
+       "flags": 32,
+       "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+      },
       "quoted_strictly": false,
       "recent_repeat_continues": 0,
       "reference": {
@@ -3947,6 +4393,7 @@
        "flags": 34,
        "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
       },
+      "unbroken": false,
       "unheaded_contents": false,
       "worded": {
        "flags": 48,
@@ -3969,6 +4416,7 @@
      "flags": 34,
      "re": "^I,?\\s+certify\\b"
     },
+    "clause": null,
     "contents": {
      "flags": 34,
      "re": "^(?:arrange?ment\\s+of\\s+(?:sections|clauses|articles|paragraphs)|table\\s+of\\s+contents)\\b"
@@ -4012,6 +4460,10 @@
     },
     "provisions_required": false,
     "quotations": false,
+    "quoted_ends": {
+     "flags": 32,
+     "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+    },
     "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": {
@@ -4054,6 +4506,7 @@
      "flags": 34,
      "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
     },
+    "unbroken": false,
     "unheaded_contents": false,
     "worded": null
    }
@@ -4093,6 +4546,7 @@
      "flags": 34,
      "re": "^date\\s+of\\s+gazette\\s+notification\\b"
     },
+    "clause": null,
     "contents": {
      "flags": 34,
      "re": "^(?:arrange?ment\\s+of\\s+(?:sections|clauses|articles|paragraphs)|table\\s+of\\s+contents)\\b"
@@ -4139,6 +4593,10 @@
     },
     "provisions_required": false,
     "quotations": false,
+    "quoted_ends": {
+     "flags": 32,
+     "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+    },
     "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": null,
@@ -4175,6 +4633,7 @@
      "flags": 34,
      "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
     },
+    "unbroken": false,
     "unheaded_contents": false,
     "worded": {
      "flags": 48,
@@ -4198,6 +4657,7 @@
      "flags": 34,
      "re": "^date\\s+of\\s+gazette\\s+notification\\b"
     },
+    "clause": null,
     "contents": {
      "flags": 34,
      "re": "^(?:arrange?ment\\s+of\\s+(?:sections|clauses|articles|paragraphs)|table\\s+of\\s+contents)\\b"
@@ -4244,6 +4704,10 @@
     },
     "provisions_required": false,
     "quotations": true,
+    "quoted_ends": {
+     "flags": 32,
+     "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+    },
     "quoted_strictly": true,
     "recent_repeat_continues": 0,
     "reference": null,
@@ -4280,6 +4744,7 @@
      "flags": 34,
      "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
     },
+    "unbroken": false,
     "unheaded_contents": false,
     "worded": {
      "flags": 48,
@@ -4316,6 +4781,7 @@
      "flags": 34,
      "re": "^date\\s+of\\s+gazette\\s+notification\\b"
     },
+    "clause": null,
     "contents": {
      "flags": 34,
      "re": "^(?:arrangement\\s+of\\s+(?:sections|clauses|articles|paragraphs|regulations|rules|orders)\\b|(?:arrangement|(?:table\\s+of\\s+)?contents)\\s*[.:]?$)"
@@ -4362,6 +4828,10 @@
     },
     "provisions_required": false,
     "quotations": false,
+    "quoted_ends": {
+     "flags": 32,
+     "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+    },
     "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": {
@@ -4404,6 +4874,7 @@
      "flags": 34,
      "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
     },
+    "unbroken": false,
     "unheaded_contents": false,
     "worded": {
      "flags": 48,
@@ -4432,6 +4903,7 @@
      "flags": 34,
      "re": "^date\\s+of\\s+gazette\\s+notification\\b"
     },
+    "clause": null,
     "contents": {
      "flags": 34,
      "re": "^(?:arrangement\\s+of\\s+(?:sections|clauses|articles|paragraphs|regulations|rules|orders)\\b|(?:arrangement|(?:table\\s+of\\s+)?contents)\\s*[.:]?$)"
@@ -4478,6 +4950,10 @@
     },
     "provisions_required": false,
     "quotations": false,
+    "quoted_ends": {
+     "flags": 32,
+     "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+    },
     "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": {
@@ -4520,6 +4996,7 @@
      "flags": 34,
      "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
     },
+    "unbroken": false,
     "unheaded_contents": false,
     "worded": {
      "flags": 48,
@@ -4554,6 +5031,9 @@
   },
   "GUARDED": [
    "ng-federal-act-1",
+   "ng-federal-act-2",
+   "ng-constitution-1",
+   "ng-decree-1",
    "ng-colonial-1",
    "rw-law-1",
    "ug-act-1",
@@ -4599,6 +5079,7 @@
      "flags": 34,
      "re": "^date\\s+of\\s+gazette\\s+notification\\b"
     },
+    "clause": null,
     "contents": {
      "flags": 34,
      "re": "^(?:(?:arrangement|table|list)\\s+of\\s+(?:contents?|guidelines?|directives?|paragraphs|parts|sections|clauses|articles|rules)\\b|(?:arrangement|contents?)\\s*[.:]?$)"
@@ -4647,6 +5128,10 @@
     },
     "provisions_required": false,
     "quotations": false,
+    "quoted_ends": {
+     "flags": 32,
+     "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+    },
     "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": {
@@ -4686,6 +5171,7 @@
      "flags": 34,
      "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
     },
+    "unbroken": false,
     "unheaded_contents": false,
     "worded": {
      "flags": 48,
@@ -4769,6 +5255,7 @@
      "flags": 34,
      "re": "^I,?\\s+certify\\b"
     },
+    "clause": null,
     "contents": {
      "flags": 34,
      "re": "^(?:arrange?ment\\s+of\\s+(?:sections|clauses|articles|paragraphs)|table\\s+of\\s+contents)\\b"
@@ -4812,6 +5299,10 @@
     },
     "provisions_required": false,
     "quotations": false,
+    "quoted_ends": {
+     "flags": 32,
+     "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+    },
     "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": null,
@@ -4851,6 +5342,7 @@
      "flags": 34,
      "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
     },
+    "unbroken": false,
     "unheaded_contents": false,
     "worded": null
    }
@@ -4900,6 +5392,7 @@
      "flags": 34,
      "re": "^I,?\\s+certify\\b"
     },
+    "clause": null,
     "contents": {
      "flags": 34,
      "re": "^(?:arrange?ment\\s+of\\s+(?:sections|clauses|articles|paragraphs)|table\\s+of\\s+contents)\\b"
@@ -4943,6 +5436,10 @@
     },
     "provisions_required": false,
     "quotations": true,
+    "quoted_ends": {
+     "flags": 32,
+     "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+    },
     "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": null,
@@ -4979,9 +5476,127 @@
      "flags": 34,
      "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
     },
+    "unbroken": false,
     "unheaded_contents": false,
     "worded": null
    }
+  },
+  "NG_2": {
+   "dataclass": "Drafting",
+   "fields": {
+    "amends": {
+     "flags": 50,
+     "re": "\\b(?:substitut|insert|replac|add|alter)\\w*\\b.{0,240}?(?:\\bthe\\s+following(?:\\s+new)?(?:\\s+(?:(?:sub-?)?sections?|paragraphs?|definitions?|schedules?)(?:\\s*\\(\\w{1,4}\\))?)?|\\ba\\s+new\\b[^.:;—–]{0,80}?)\\s*[.:;]?\\s*[-—–]*\\s*$|\\b(?:substitut|insert|replac|add)\\w*\\b.{0,240}?\\bnew\\s+(?:sub-?)?(?:sections|paragraphs|items|definitions|schedules)\\b[^.:;]{0,80}?\\s*[.:;]?\\s*[-—–]*\\s*$"
+    },
+    "amends_inline": null,
+    "bare_numbers": true,
+    "certificate": {
+     "flags": 34,
+     "re": "^I,?\\s+certify\\b"
+    },
+    "clause": {
+     "flags": 34,
+     "re": "^\\(\\w{1,4}\\)\\s*(?:in\\s+[^;:]{1,80}?,?\\s+)?by\\s+(?:substitut|insert|delet|replac|add|renumber)ing\\b"
+    },
+    "contents": {
+     "flags": 34,
+     "re": "^(?:arrange?ment\\s+of\\s+(?:sections|clauses|articles|paragraphs)|table\\s+of\\s+contents)\\b"
+    },
+    "contents_after_preamble": false,
+    "contents_end_on_repeat": false,
+    "decimal": false,
+    "definition": {
+     "flags": 32,
+     "re": "^[“\\\"‘']([^”\\\"’']{1,120})[”\\\"’']\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means|includes|has|shall\\s+have|refers)\\b"
+    },
+    "dotted_romans": false,
+    "enacting": null,
+    "endnotes": null,
+    "front_until_contents": false,
+    "headings_above": false,
+    "languages": null,
+    "late_headings": false,
+    "lettered_parts": false,
+    "lone_section": false,
+    "long_decimal_ends_contents": false,
+    "long_entry_ends_contents": true,
+    "margin_words": false,
+    "margin_words_ahead": null,
+    "masthead": null,
+    "notices": [
+     {
+      "flags": 34,
+      "re": "^explanatory\\s+memorandum\\b"
+     }
+    ],
+    "numbered_headings": false,
+    "part": {
+     "flags": 48,
+     "re": "^PART\\s+([IVXLC]+|\\d+)\\b\\s*[—–:.-]?\\s*(.*)$"
+    },
+    "parts_in_chapters": false,
+    "preamble": {
+     "flags": 34,
+     "re": "^(?:a\\s+bill\\b|an?\\s+act\\s+(?:to|for)\\b|(?:be\\s+it\\s+)?enacted\\b|we\\s+the\\s+people\\b)"
+    },
+    "provisions_required": false,
+    "quotations": true,
+    "quoted_ends": {
+     "flags": 32,
+     "re": "(?:[»\\\"”]\\s*[.;,]?\\s*(?:(?:and|or)\\s*)?|[.;]\\s*[\\\"”]\\s+(?:Short\\s+title|Citation|Interpretation|Commencement)\\b[^\\\"“”.;:]{0,40}\\.?\\s*)$"
+    },
+    "quoted_strictly": false,
+    "recent_repeat_continues": 0,
+    "reference": null,
+    "reference_any_unit": false,
+    "restarting": null,
+    "romans_by_neighbours": false,
+    "running_heads": false,
+    "schedule": {
+     "flags": 34,
+     "re": "^(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\\s+schedule|schedule(?:\\s+([ivxlc]+|\\d+))?)\\b(?!\\s+to\\s+the\\b)"
+    },
+    "schedule_continued": null,
+    "schedule_line": null,
+    "schedule_reference": null,
+    "schedule_titles_inline": false,
+    "schedules_after_close": false,
+    "schedules_heading": {
+     "flags": 34,
+     "re": "^SCHEDULES\\s*$"
+    },
+    "section": {
+     "flags": 32,
+     "re": "^(\\d{1,3}[A-Z]{0,2})\\.(?=\\s|$|[—–-])\\s*(?:[—–-]\\s*)?(?:(\\((\\d{1,3}[A-Z]?)\\))(?=\\s|$))?"
+    },
+    "signed_lines": null,
+    "single_marks": false,
+    "subsection_ends_contents": false,
+    "title": null,
+    "title_chapter": {
+     "flags": 34,
+     "re": "^(?:CHAPTER|CAP\\.?)\\s+[A-Z]?\\d{1,3}[A-Z]?$"
+    },
+    "title_chapter_follows": {
+     "flags": 34,
+     "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
+    },
+    "unbroken": false,
+    "unheaded_contents": false,
+    "worded": null
+   }
+  },
+  "NG_AMENDS": {
+   "flags": 50,
+   "re": "\\b(?:substitut|insert|replac|add|alter)\\w*\\b.{0,240}?(?:\\bthe\\s+following(?:\\s+new)?(?:\\s+(?:(?:sub-?)?sections?|paragraphs?|definitions?|schedules?)(?:\\s*\\(\\w{1,4}\\))?)?|\\ba\\s+new\\b[^.:;—–]{0,80}?)\\s*[.:;]?\\s*[-—–]*\\s*$|\\b(?:substitut|insert|replac|add)\\w*\\b.{0,240}?\\bnew\\s+(?:sub-?)?(?:sections|paragraphs|items|definitions|schedules)\\b[^.:;]{0,80}?\\s*[.:;]?\\s*[-—–]*\\s*$"
+  },
+  "NG_APPENDED": {
+   "flags": 50,
+   "re": "^(?:Extraordinary\\b|(?:Federal\\s+Republic\\s+of\\s+Nigeria\\s+)?Official\\s+Gazette\\b|CONSTITUTION\\s+OF\\s+THE\\s+FEDERAL\\s+REPUBLIC\\s+OF\\s+NIGERIA\\b.{0,40}\\bALTERATION\\b)"
+  },
+  "NG_CLAUSE": {
+   "flags": 34,
+   "re": "^\\(\\w{1,4}\\)\\s*(?:in\\s+[^;:]{1,80}?,?\\s+)?by\\s+(?:substitut|insert|delet|replac|add|renumber)ing\\b"
   },
   "NG_COLONIAL": "ng-colonial-1",
   "NG_COLONIAL_DRAFTING": {
@@ -4997,6 +5612,7 @@
      "flags": 50,
      "re": "^(?:(?:made|issued|given|dated|signed|done)\\b(?:\\s+by\\b[^.]{0,80}?)?\\s+(?:at|this|the|on|in|under\\s+(?:my|our)\\s+hand)\\b(?!.*\\.{4})|explanatory\\s+note\\b)|^this\\s+printed\\s+impression\\s+has\\s+been\\s+carefully\\s+compared\\b"
     },
+    "clause": null,
     "contents": {
      "flags": 34,
      "re": "^(?:arrangement\\s+of\\s+(?:sections|clauses|articles|paragraphs|regulations|rules|orders)\\b|(?:arrangement|(?:table\\s+of\\s+)?contents)\\s*[.:]?$)"
@@ -5044,6 +5660,10 @@
     },
     "provisions_required": false,
     "quotations": true,
+    "quoted_ends": {
+     "flags": 32,
+     "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+    },
     "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": {
@@ -5089,6 +5709,7 @@
      "flags": 34,
      "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
     },
+    "unbroken": false,
     "unheaded_contents": false,
     "worded": null
    }
@@ -5102,7 +5723,220 @@
    "instrument",
    "declaration"
   ],
+  "NG_CONSTITUTION": "ng-constitution-1",
+  "NG_CONSTITUTION_DRAFTING": {
+   "dataclass": "Drafting",
+   "fields": {
+    "amends": {
+     "flags": 50,
+     "re": "\\b(?:substitut|insert|replac|add|alter)\\w*\\b.{0,240}?(?:\\bthe\\s+following(?:\\s+new)?(?:\\s+(?:(?:sub-?)?sections?|paragraphs?|definitions?|schedules?)(?:\\s*\\(\\w{1,4}\\))?)?|\\ba\\s+new\\b[^.:;—–]{0,80}?)\\s*[.:;]?\\s*[-—–]*\\s*$"
+    },
+    "amends_inline": null,
+    "bare_numbers": true,
+    "certificate": {
+     "flags": 34,
+     "re": "^I,?\\s+certify\\b"
+    },
+    "clause": null,
+    "contents": {
+     "flags": 34,
+     "re": "^(?:arrange?ment\\s+of\\s+(?:sections|clauses|articles|paragraphs)|table\\s+of\\s+contents)\\b"
+    },
+    "contents_after_preamble": false,
+    "contents_end_on_repeat": false,
+    "decimal": false,
+    "definition": {
+     "flags": 32,
+     "re": "^[“\\\"‘']([^”\\\"’']{1,120})[”\\\"’']\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means|includes|has|shall\\s+have|refers)\\b"
+    },
+    "dotted_romans": false,
+    "enacting": null,
+    "endnotes": null,
+    "front_until_contents": false,
+    "headings_above": false,
+    "languages": null,
+    "late_headings": false,
+    "lettered_parts": false,
+    "lone_section": false,
+    "long_decimal_ends_contents": false,
+    "long_entry_ends_contents": true,
+    "margin_words": true,
+    "margin_words_ahead": null,
+    "masthead": null,
+    "notices": [
+     {
+      "flags": 34,
+      "re": "^explanatory\\s+memorandum\\b"
+     }
+    ],
+    "numbered_headings": false,
+    "part": {
+     "flags": 48,
+     "re": "^(?:PART|Part(?=\\s+(?:[IVXLC]+|\\d+)\\.?\\s*(?:$|[—–-]\\s*[A-Z])))\\s+([IVXLC]+|\\d+)\\b\\s*[—–:.-]*\\s*(.*)$"
+    },
+    "parts_in_chapters": true,
+    "preamble": {
+     "flags": 34,
+     "re": "^(?:a\\s+bill\\b|an?\\s+act\\s+(?:to|for)\\b|(?:be\\s+it\\s+)?enacted\\b|we\\s+the\\s+people\\b)"
+    },
+    "provisions_required": true,
+    "quotations": false,
+    "quoted_ends": {
+     "flags": 32,
+     "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+    },
+    "quoted_strictly": false,
+    "recent_repeat_continues": 0,
+    "reference": {
+     "flags": 34,
+     "re": "^Sections?\\s+\\d"
+    },
+    "reference_any_unit": true,
+    "restarting": null,
+    "romans_by_neighbours": false,
+    "running_heads": false,
+    "schedule": {
+     "flags": 34,
+     "re": "^(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\\s+schedule|schedule(?:\\s+([ivxlc]+|\\d+))?)\\b(?!\\s+to\\s+the\\b)"
+    },
+    "schedule_continued": null,
+    "schedule_line": null,
+    "schedule_reference": null,
+    "schedule_titles_inline": false,
+    "schedules_after_close": false,
+    "schedules_heading": {
+     "flags": 34,
+     "re": "^SCHEDULES\\s*$"
+    },
+    "section": {
+     "flags": 32,
+     "re": "^(\\d{1,3}[A-Z]{0,2})\\.(?=\\s|$|[—–-])\\s*(?:[—–-]\\s*)?(?:(\\((\\d{1,3}[A-Z]?)\\))(?=\\s|$))?"
+    },
+    "signed_lines": null,
+    "single_marks": false,
+    "subsection_ends_contents": false,
+    "title": null,
+    "title_chapter": {
+     "flags": 34,
+     "re": "^(?:CHAPTER|CAP\\.?)\\s+[A-Z]?\\d{1,3}[A-Z]?$"
+    },
+    "title_chapter_follows": {
+     "flags": 34,
+     "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
+    },
+    "unbroken": true,
+    "unheaded_contents": false,
+    "worded": null
+   }
+  },
+  "NG_DECREE": "ng-decree-1",
+  "NG_DECREE_DRAFTING": {
+   "dataclass": "Drafting",
+   "fields": {
+    "amends": {
+     "flags": 50,
+     "re": "\\b(?:substitut|insert|replac|add|alter)\\w*\\b.{0,240}?(?:\\bthe\\s+following(?:\\s+new)?(?:\\s+(?:(?:sub-?)?sections?|paragraphs?|definitions?|schedules?)(?:\\s*\\(\\w{1,4}\\))?)?|\\ba\\s+new\\b[^.:;—–]{0,80}?)\\s*[.:;]?\\s*[-—–]*\\s*$|\\b(?:substitut|insert|replac|add)\\w*\\b.{0,240}?\\bnew\\s+(?:sub-?)?(?:sections|paragraphs|items|definitions|schedules)\\b[^.:;]{0,80}?\\s*[.:;]?\\s*[-—–]*\\s*$"
+    },
+    "amends_inline": null,
+    "bare_numbers": true,
+    "certificate": {
+     "flags": 34,
+     "re": "^I,?\\s+certify\\b"
+    },
+    "clause": {
+     "flags": 34,
+     "re": "^\\(\\w{1,4}\\)\\s*(?:in\\s+[^;:]{1,80}?,?\\s+)?by\\s+(?:substitut|insert|delet|replac|add|renumber)ing\\b"
+    },
+    "contents": {
+     "flags": 34,
+     "re": "^(?:arrange?ment\\s+of\\s+(?:sections|clauses|articles|paragraphs)|table\\s+of\\s+contents)\\b"
+    },
+    "contents_after_preamble": false,
+    "contents_end_on_repeat": false,
+    "decimal": false,
+    "definition": {
+     "flags": 32,
+     "re": "^[“\\\"‘']([^”\\\"’']{1,120})[”\\\"’']\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means|includes|has|shall\\s+have|refers)\\b"
+    },
+    "dotted_romans": false,
+    "enacting": null,
+    "endnotes": null,
+    "front_until_contents": false,
+    "headings_above": false,
+    "languages": null,
+    "late_headings": false,
+    "lettered_parts": false,
+    "lone_section": false,
+    "long_decimal_ends_contents": false,
+    "long_entry_ends_contents": true,
+    "margin_words": false,
+    "margin_words_ahead": null,
+    "masthead": null,
+    "notices": [
+     {
+      "flags": 34,
+      "re": "^explanatory\\s+memorandum\\b"
+     }
+    ],
+    "numbered_headings": false,
+    "part": {
+     "flags": 48,
+     "re": "^(?:PART|Part(?=\\s+(?:[IVXLC]+|\\d+)\\.?\\s*(?:$|[—–-]\\s*[A-Z])))\\s+([IVXLC]+|\\d+)\\b\\s*[—–:.-]*\\s*(.*)$"
+    },
+    "parts_in_chapters": false,
+    "preamble": {
+     "flags": 50,
+     "re": "^(?:a\\s+bill\\b|an?\\s+act\\s+(?:to|for)\\b|(?:be\\s+it\\s+)?enacted\\b|we\\s+the\\s+people\\b)|^(?:.{0,40}\\b)?the\\s+federal\\s+military\\s+government\\b.{0,60}\\bhereby\\s+decrees\\b"
+    },
+    "provisions_required": false,
+    "quotations": true,
+    "quoted_ends": {
+     "flags": 32,
+     "re": "(?:[»\\\"”]\\s*[.;,]?\\s*(?:(?:and|or)\\s*)?|[.;]\\s*[\\\"”]\\s+(?:Short\\s+title|Citation|Interpretation|Commencement)\\b[^\\\"“”.;:]{0,40}\\.?\\s*)$"
+    },
+    "quoted_strictly": false,
+    "recent_repeat_continues": 0,
+    "reference": null,
+    "reference_any_unit": false,
+    "restarting": null,
+    "romans_by_neighbours": false,
+    "running_heads": false,
+    "schedule": {
+     "flags": 34,
+     "re": "^(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\\s+schedule|schedule(?:\\s+([ivxlc]+|\\d+))?)\\b(?!\\s+to\\s+the\\b)"
+    },
+    "schedule_continued": null,
+    "schedule_line": null,
+    "schedule_reference": null,
+    "schedule_titles_inline": false,
+    "schedules_after_close": false,
+    "schedules_heading": {
+     "flags": 34,
+     "re": "^SCHEDULES\\s*$"
+    },
+    "section": {
+     "flags": 32,
+     "re": "^(\\d{1,3}[A-Z]{0,2})\\.(?=\\s|$|[—–-])\\s*(?:[—–-]\\s*)?(?:(\\((\\d{1,3}[A-Z]?)\\))(?=\\s|$))?"
+    },
+    "signed_lines": null,
+    "single_marks": false,
+    "subsection_ends_contents": false,
+    "title": null,
+    "title_chapter": {
+     "flags": 34,
+     "re": "^(?:CHAPTER|CAP\\.?)\\s+[A-Z]?\\d{1,3}[A-Z]?$"
+    },
+    "title_chapter_follows": {
+     "flags": 34,
+     "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
+    },
+    "unbroken": true,
+    "unheaded_contents": false,
+    "worded": null
+   }
+  },
   "NG_FEDERAL_ACT": "ng-federal-act-1",
+  "NG_FEDERAL_ACT_2": "ng-federal-act-2",
   "NG_GUIDANCE": "ng-guidance-1",
   "NG_GUIDANCE_TYPES": [
    "guideline",
@@ -5121,6 +5955,7 @@
      "flags": 50,
      "re": "^(?:(?:made|issued|given|dated|signed|done)\\b(?:\\s+by\\b[^.]{0,80}?)?\\s+(?:at|this|the|on|in|under\\s+(?:my|our)\\s+hand)\\b(?!.*\\.{4})|explanatory\\s+note\\b)"
     },
+    "clause": null,
     "contents": {
      "flags": 34,
      "re": "^(?:arrangement\\s+of\\s+(?:sections|clauses|articles|paragraphs|regulations|rules|orders)\\b|(?:arrangement|(?:table\\s+of\\s+)?contents)\\s*[.:]?$)"
@@ -5168,6 +6003,10 @@
     },
     "provisions_required": false,
     "quotations": false,
+    "quoted_ends": {
+     "flags": 32,
+     "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+    },
     "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": {
@@ -5213,13 +6052,22 @@
      "flags": 34,
      "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
     },
+    "unbroken": false,
     "unheaded_contents": false,
     "worded": null
    }
   },
+  "NG_PART": {
+   "flags": 48,
+   "re": "^(?:PART|Part(?=\\s+(?:[IVXLC]+|\\d+)\\.?\\s*(?:$|[—–-]\\s*[A-Z])))\\s+([IVXLC]+|\\d+)\\b\\s*[—–:.-]*\\s*(.*)$"
+  },
   "NG_PREAMBLE": {
    "flags": 34,
    "re": "^(?:a\\s+bill\\b|an?\\s+act\\s+(?:to|for)\\b|(?:be\\s+it\\s+)?enacted\\b|we\\s+the\\s+people\\b)"
+  },
+  "NG_QUOTED_ENDS": {
+   "flags": 32,
+   "re": "(?:[»\\\"”]\\s*[.;,]?\\s*(?:(?:and|or)\\s*)?|[.;]\\s*[\\\"”]\\s+(?:Short\\s+title|Citation|Interpretation|Commencement)\\b[^\\\"“”.;:]{0,40}\\.?\\s*)$"
   },
   "NG_SUBSIDIARY": "ng-subsidiary-1",
   "NG_SUBSIDIARY_TYPES": [
@@ -5588,7 +6436,10 @@
     "[\"ng\", \"act\"]": "ng-federal-act-1",
     "[\"ng\", \"bye_laws\"]": "ng-colonial-1",
     "[\"ng\", \"circular\"]": "ng-guidance-1",
+    "[\"ng\", \"constitution\"]": "ng-constitution-1",
+    "[\"ng\", \"constitutional_amendment\"]": "ng-federal-act-1",
     "[\"ng\", \"declaration\"]": "ng-colonial-1",
+    "[\"ng\", \"decree\"]": "ng-decree-1",
     "[\"ng\", \"guideline\"]": "ng-guidance-1",
     "[\"ng\", \"instrument\"]": "ng-colonial-1",
     "[\"ng\", \"judgment\"]": "judgment-paragraphs-1",
@@ -5730,6 +6581,7 @@
      "flags": 34,
      "re": "^(?:HON\\.?\\s+|DR\\.?\\s+|PROF(?:ESSOR)?\\.?\\s+|ENG\\.?\\s+)?(?-i:[A-Z][A-Z.'’ -]{2,70}?),\\s*(?:Hon\\.\\s*)?(?:Minister|Chairperson|Chairman|(?:Deputy\\s+)?Governor|(?:Chief\\s+)?Executive\\s+Director|Chief\\s+Executive|Director|Commissioner|Registrar|Chief\\s+Justice|Secretary|Attorney|Speaker)\\b|^(?:dodoma|dar[\\s-]+es[\\s-]+salaam|zanzibar|arusha)\\s*[,.:]?\\s*(?:(?:\\d|\\.{2,}|…|_{2,})|this\\b|date|$)"
     },
+    "clause": null,
     "contents": {
      "flags": 34,
      "re": "^(?:arrangement\\s+of\\s+(?:sections|clauses|articles|paragraphs|regulations|rules|orders)\\b|(?:arrangement|(?:table\\s+of\\s+)?contents)\\s*[.:]?$)"
@@ -5789,6 +6641,10 @@
     },
     "provisions_required": true,
     "quotations": true,
+    "quoted_ends": {
+     "flags": 32,
+     "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+    },
     "quoted_strictly": false,
     "recent_repeat_continues": 3,
     "reference": {
@@ -5843,6 +6699,7 @@
      "flags": 34,
      "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
     },
+    "unbroken": false,
     "unheaded_contents": true,
     "worded": null
    }
@@ -5876,6 +6733,7 @@
      "flags": 50,
      "re": "^(?:I,?\\s+certify\\b|(?:FOR\\s+GOD\\s+AND\\s+MY\\s+COUNTRY\\b.*?)?This\\s+printed\\s+impression\\b)"
     },
+    "clause": null,
     "contents": {
      "flags": 34,
      "re": "^(?:arrange?ment\\s+of\\s+(?:sections|clauses|articles|paragraphs)|table\\s+of\\s+contents)\\b"
@@ -5936,6 +6794,10 @@
     },
     "provisions_required": true,
     "quotations": true,
+    "quoted_ends": {
+     "flags": 32,
+     "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+    },
     "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": null,
@@ -5984,6 +6846,7 @@
      "flags": 50,
      "re": "^the\\s+.+\\bact(?:,?\\s+\\d{4})?\\.?$"
     },
+    "unbroken": false,
     "unheaded_contents": false,
     "worded": null
    }
@@ -6019,6 +6882,7 @@
      "flags": 50,
      "re": "^(?:I,?\\s+certify\\b|(?:FOR\\s+GOD\\s+AND\\s+MY\\s+COUNTRY\\b.*?)?This\\s+printed\\s+impression\\b)"
     },
+    "clause": null,
     "contents": {
      "flags": 34,
      "re": "^(?:arrange?ment\\s+of\\s+(?:sections|clauses|articles|paragraphs)|table\\s+of\\s+contents)\\b"
@@ -6062,6 +6926,10 @@
     },
     "provisions_required": true,
     "quotations": false,
+    "quoted_ends": {
+     "flags": 32,
+     "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+    },
     "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": null,
@@ -6104,6 +6972,7 @@
      "re": "^(?:CHAPTER|CAP\\.?)\\s+[A-Z]?\\d{1,3}[A-Z]?$"
     },
     "title_chapter_follows": null,
+    "unbroken": false,
     "unheaded_contents": false,
     "worded": null
    }
@@ -6144,6 +7013,7 @@
      "flags": 34,
      "re": "^(?:HON\\.?\\s+|DR\\.?\\s+|PROF(?:ESSOR)?\\.?\\s+|ENG\\.?\\s+)?(?-i:[A-Z][A-Z.'’ -]{2,70}?),\\s*(?:Hon\\.\\s*)?(?:Minister|Chairperson|Chairman|(?:Deputy\\s+)?Governor|(?:Chief\\s+)?Executive\\s+Director|Chief\\s+Executive|Director|Commissioner|Registrar|Chief\\s+Justice|Secretary|Attorney|Speaker)\\b"
     },
+    "clause": null,
     "contents": {
      "flags": 34,
      "re": "^(?:arrangement\\s+of\\s+(?:sections|clauses|articles|paragraphs|regulations|rules|orders)\\b|(?:arrangement|(?:table\\s+of\\s+)?contents)\\s*[.:]?$)"
@@ -6203,6 +7073,10 @@
     },
     "provisions_required": true,
     "quotations": true,
+    "quoted_ends": {
+     "flags": 32,
+     "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+    },
     "quoted_strictly": false,
     "recent_repeat_continues": 3,
     "reference": {
@@ -6257,6 +7131,7 @@
      "flags": 34,
      "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
     },
+    "unbroken": false,
     "unheaded_contents": true,
     "worded": null
    }
@@ -6355,6 +7230,7 @@
     "amends_inline": null,
     "bare_numbers": false,
     "certificate": null,
+    "clause": null,
     "contents": {
      "flags": 34,
      "re": "^(?:contents\\s+of\\s+act|arrangement\\s+of\\s+sections|table\\s+of\\s+contents)\\b"
@@ -6406,6 +7282,10 @@
     },
     "provisions_required": false,
     "quotations": false,
+    "quoted_ends": {
+     "flags": 32,
+     "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+    },
     "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": null,
@@ -6442,6 +7322,7 @@
      "flags": 34,
      "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
     },
+    "unbroken": false,
     "unheaded_contents": false,
     "worded": null
    }
@@ -6464,6 +7345,7 @@
     },
     "bare_numbers": false,
     "certificate": null,
+    "clause": null,
     "contents": {
      "flags": 34,
      "re": "^(?:[“\\\"]?(?:contents?\\s+of\\s+(?:the\\s+)?act|arrangement\\s+of\\s+(?:the\\s+)?(?:sections?|act|provisions)|table\\s+of\\s+(?:contents|sections))\\b|(?:contents?|index)(?:\\s+(?:of|to)\\s+(?:sections|act))?\\s*[.:]?$)"
@@ -6515,6 +7397,10 @@
     },
     "provisions_required": false,
     "quotations": true,
+    "quoted_ends": {
+     "flags": 32,
+     "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+    },
     "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": null,
@@ -6551,6 +7437,7 @@
      "flags": 34,
      "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
     },
+    "unbroken": false,
     "unheaded_contents": false,
     "worded": null
    }
@@ -6582,6 +7469,7 @@
     "amends_inline": null,
     "bare_numbers": false,
     "certificate": null,
+    "clause": null,
     "contents": {
      "flags": 34,
      "re": "^(?:table\\s+of\\s+)?contents$"
@@ -6635,6 +7523,10 @@
     },
     "provisions_required": true,
     "quotations": false,
+    "quoted_ends": {
+     "flags": 32,
+     "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+    },
     "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": null,
@@ -6671,6 +7563,7 @@
      "flags": 34,
      "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
     },
+    "unbroken": false,
     "unheaded_contents": false,
     "worded": null
    }
@@ -6703,6 +7596,7 @@
      "flags": 34,
      "re": "^date\\s+of\\s+gazette\\s+notification\\b"
     },
+    "clause": null,
     "contents": {
      "flags": 34,
      "re": "^(?:(?:arrangement|classification|index|table|list)\\s+(?:of|to)\\s+(?:the\\s+)?(?:contents?|regulations|rules|sections|clauses|parts|chapters)\\s*[.:]?$|(?:arrangement|contents?|index)\\s*[.:]?$)"
@@ -6748,6 +7642,10 @@
     },
     "provisions_required": false,
     "quotations": true,
+    "quoted_ends": {
+     "flags": 32,
+     "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+    },
     "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": {
@@ -6787,6 +7685,7 @@
      "flags": 34,
      "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
     },
+    "unbroken": false,
     "unheaded_contents": false,
     "worded": {
      "flags": 48,
@@ -7817,6 +8716,7 @@
      "flags": 34,
      "re": "^I,?\\s+certify\\b"
     },
+    "clause": null,
     "contents": {
      "flags": 34,
      "re": "^(?:arrange?ment\\s+of\\s+(?:sections|clauses|articles|paragraphs)|table\\s+of\\s+contents)\\b"
@@ -7860,6 +8760,10 @@
     },
     "provisions_required": false,
     "quotations": false,
+    "quoted_ends": {
+     "flags": 32,
+     "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+    },
     "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": {
@@ -7902,6 +8806,7 @@
      "flags": 34,
      "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
     },
+    "unbroken": false,
     "unheaded_contents": false,
     "worded": null
    }
@@ -8167,6 +9072,7 @@
      "flags": 34,
      "re": "^date\\s+of\\s+gazette\\s+notification\\b"
     },
+    "clause": null,
     "contents": {
      "flags": 34,
      "re": "^(?:arrange?ment\\s+of\\s+(?:sections|clauses|articles|paragraphs)|table\\s+of\\s+contents)\\b"
@@ -8213,6 +9119,10 @@
     },
     "provisions_required": false,
     "quotations": false,
+    "quoted_ends": {
+     "flags": 32,
+     "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+    },
     "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": null,
@@ -8249,6 +9159,7 @@
      "flags": 34,
      "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
     },
+    "unbroken": false,
     "unheaded_contents": false,
     "worded": {
      "flags": 48,
@@ -8272,6 +9183,7 @@
      "flags": 34,
      "re": "^date\\s+of\\s+gazette\\s+notification\\b"
     },
+    "clause": null,
     "contents": {
      "flags": 34,
      "re": "^(?:arrange?ment\\s+of\\s+(?:sections|clauses|articles|paragraphs)|table\\s+of\\s+contents)\\b"
@@ -8318,6 +9230,10 @@
     },
     "provisions_required": false,
     "quotations": true,
+    "quoted_ends": {
+     "flags": 32,
+     "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+    },
     "quoted_strictly": true,
     "recent_repeat_continues": 0,
     "reference": null,
@@ -8354,6 +9270,7 @@
      "flags": 34,
      "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
     },
+    "unbroken": false,
     "unheaded_contents": false,
     "worded": {
      "flags": 48,
@@ -8374,6 +9291,7 @@
      "flags": 34,
      "re": "^date\\s+of\\s+gazette\\s+notification\\b"
     },
+    "clause": null,
     "contents": {
      "flags": 34,
      "re": "^(?:arrangement\\s+of\\s+(?:sections|clauses|articles|paragraphs|regulations|rules|orders)\\b|(?:arrangement|(?:table\\s+of\\s+)?contents)\\s*[.:]?$)"
@@ -8420,6 +9338,10 @@
     },
     "provisions_required": false,
     "quotations": false,
+    "quoted_ends": {
+     "flags": 32,
+     "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+    },
     "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": {
@@ -8462,6 +9384,7 @@
      "flags": 34,
      "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
     },
+    "unbroken": false,
     "unheaded_contents": false,
     "worded": {
      "flags": 48,
@@ -8482,6 +9405,7 @@
      "flags": 34,
      "re": "^date\\s+of\\s+gazette\\s+notification\\b"
     },
+    "clause": null,
     "contents": {
      "flags": 34,
      "re": "^(?:arrangement\\s+of\\s+(?:sections|clauses|articles|paragraphs|regulations|rules|orders)\\b|(?:arrangement|(?:table\\s+of\\s+)?contents)\\s*[.:]?$)"
@@ -8528,6 +9452,10 @@
     },
     "provisions_required": false,
     "quotations": false,
+    "quoted_ends": {
+     "flags": 32,
+     "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+    },
     "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": {
@@ -8570,6 +9498,7 @@
      "flags": 34,
      "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
     },
+    "unbroken": false,
     "unheaded_contents": false,
     "worded": {
      "flags": 48,
@@ -8590,6 +9519,7 @@
      "flags": 34,
      "re": "^date\\s+of\\s+gazette\\s+notification\\b"
     },
+    "clause": null,
     "contents": {
      "flags": 34,
      "re": "^(?:arrangement\\s+of\\s+(?:sections|clauses|articles|paragraphs|regulations|rules|orders)\\b|(?:arrangement|(?:table\\s+of\\s+)?contents)\\s*[.:]?$)"
@@ -8636,6 +9566,10 @@
     },
     "provisions_required": false,
     "quotations": false,
+    "quoted_ends": {
+     "flags": 32,
+     "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+    },
     "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": {
@@ -8678,6 +9612,7 @@
      "flags": 34,
      "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
     },
+    "unbroken": false,
     "unheaded_contents": false,
     "worded": {
      "flags": 48,
@@ -8698,6 +9633,7 @@
      "flags": 34,
      "re": "^I,?\\s+certify\\b"
     },
+    "clause": null,
     "contents": {
      "flags": 34,
      "re": "^(?:arrange?ment\\s+of\\s+(?:sections|clauses|articles|paragraphs)|table\\s+of\\s+contents)\\b"
@@ -8741,6 +9677,10 @@
     },
     "provisions_required": false,
     "quotations": false,
+    "quoted_ends": {
+     "flags": 32,
+     "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+    },
     "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": null,
@@ -8780,6 +9720,7 @@
      "flags": 34,
      "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
     },
+    "unbroken": false,
     "unheaded_contents": false,
     "worded": null
    }
@@ -8876,6 +9817,7 @@
      "flags": 50,
      "re": "^(?:(?:made|issued|given|dated|signed|done)\\b(?:\\s+by\\b[^.]{0,80}?)?\\s+(?:at|this|the|on|in|under\\s+(?:my|our)\\s+hand)\\b(?!.*\\.{4})|explanatory\\s+note\\b)|^this\\s+printed\\s+impression\\s+has\\s+been\\s+carefully\\s+compared\\b"
     },
+    "clause": null,
     "contents": {
      "flags": 34,
      "re": "^(?:arrangement\\s+of\\s+(?:sections|clauses|articles|paragraphs|regulations|rules|orders)\\b|(?:arrangement|(?:table\\s+of\\s+)?contents)\\s*[.:]?$)"
@@ -8923,6 +9865,10 @@
     },
     "provisions_required": false,
     "quotations": true,
+    "quoted_ends": {
+     "flags": 32,
+     "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+    },
     "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": {
@@ -8968,6 +9914,217 @@
      "flags": 34,
      "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
     },
+    "unbroken": false,
+    "unheaded_contents": false,
+    "worded": null
+   }
+  },
+  "ng-constitution-1": {
+   "dataclass": "Drafting",
+   "fields": {
+    "amends": {
+     "flags": 50,
+     "re": "\\b(?:substitut|insert|replac|add|alter)\\w*\\b.{0,240}?(?:\\bthe\\s+following(?:\\s+new)?(?:\\s+(?:(?:sub-?)?sections?|paragraphs?|definitions?|schedules?)(?:\\s*\\(\\w{1,4}\\))?)?|\\ba\\s+new\\b[^.:;—–]{0,80}?)\\s*[.:;]?\\s*[-—–]*\\s*$"
+    },
+    "amends_inline": null,
+    "bare_numbers": true,
+    "certificate": {
+     "flags": 34,
+     "re": "^I,?\\s+certify\\b"
+    },
+    "clause": null,
+    "contents": {
+     "flags": 34,
+     "re": "^(?:arrange?ment\\s+of\\s+(?:sections|clauses|articles|paragraphs)|table\\s+of\\s+contents)\\b"
+    },
+    "contents_after_preamble": false,
+    "contents_end_on_repeat": false,
+    "decimal": false,
+    "definition": {
+     "flags": 32,
+     "re": "^[“\\\"‘']([^”\\\"’']{1,120})[”\\\"’']\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means|includes|has|shall\\s+have|refers)\\b"
+    },
+    "dotted_romans": false,
+    "enacting": null,
+    "endnotes": null,
+    "front_until_contents": false,
+    "headings_above": false,
+    "languages": null,
+    "late_headings": false,
+    "lettered_parts": false,
+    "lone_section": false,
+    "long_decimal_ends_contents": false,
+    "long_entry_ends_contents": true,
+    "margin_words": true,
+    "margin_words_ahead": null,
+    "masthead": null,
+    "notices": [
+     {
+      "flags": 34,
+      "re": "^explanatory\\s+memorandum\\b"
+     }
+    ],
+    "numbered_headings": false,
+    "part": {
+     "flags": 48,
+     "re": "^(?:PART|Part(?=\\s+(?:[IVXLC]+|\\d+)\\.?\\s*(?:$|[—–-]\\s*[A-Z])))\\s+([IVXLC]+|\\d+)\\b\\s*[—–:.-]*\\s*(.*)$"
+    },
+    "parts_in_chapters": true,
+    "preamble": {
+     "flags": 34,
+     "re": "^(?:a\\s+bill\\b|an?\\s+act\\s+(?:to|for)\\b|(?:be\\s+it\\s+)?enacted\\b|we\\s+the\\s+people\\b)"
+    },
+    "provisions_required": true,
+    "quotations": false,
+    "quoted_ends": {
+     "flags": 32,
+     "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+    },
+    "quoted_strictly": false,
+    "recent_repeat_continues": 0,
+    "reference": {
+     "flags": 34,
+     "re": "^Sections?\\s+\\d"
+    },
+    "reference_any_unit": true,
+    "restarting": null,
+    "romans_by_neighbours": false,
+    "running_heads": false,
+    "schedule": {
+     "flags": 34,
+     "re": "^(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\\s+schedule|schedule(?:\\s+([ivxlc]+|\\d+))?)\\b(?!\\s+to\\s+the\\b)"
+    },
+    "schedule_continued": null,
+    "schedule_line": null,
+    "schedule_reference": null,
+    "schedule_titles_inline": false,
+    "schedules_after_close": false,
+    "schedules_heading": {
+     "flags": 34,
+     "re": "^SCHEDULES\\s*$"
+    },
+    "section": {
+     "flags": 32,
+     "re": "^(\\d{1,3}[A-Z]{0,2})\\.(?=\\s|$|[—–-])\\s*(?:[—–-]\\s*)?(?:(\\((\\d{1,3}[A-Z]?)\\))(?=\\s|$))?"
+    },
+    "signed_lines": null,
+    "single_marks": false,
+    "subsection_ends_contents": false,
+    "title": null,
+    "title_chapter": {
+     "flags": 34,
+     "re": "^(?:CHAPTER|CAP\\.?)\\s+[A-Z]?\\d{1,3}[A-Z]?$"
+    },
+    "title_chapter_follows": {
+     "flags": 34,
+     "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
+    },
+    "unbroken": true,
+    "unheaded_contents": false,
+    "worded": null
+   }
+  },
+  "ng-decree-1": {
+   "dataclass": "Drafting",
+   "fields": {
+    "amends": {
+     "flags": 50,
+     "re": "\\b(?:substitut|insert|replac|add|alter)\\w*\\b.{0,240}?(?:\\bthe\\s+following(?:\\s+new)?(?:\\s+(?:(?:sub-?)?sections?|paragraphs?|definitions?|schedules?)(?:\\s*\\(\\w{1,4}\\))?)?|\\ba\\s+new\\b[^.:;—–]{0,80}?)\\s*[.:;]?\\s*[-—–]*\\s*$|\\b(?:substitut|insert|replac|add)\\w*\\b.{0,240}?\\bnew\\s+(?:sub-?)?(?:sections|paragraphs|items|definitions|schedules)\\b[^.:;]{0,80}?\\s*[.:;]?\\s*[-—–]*\\s*$"
+    },
+    "amends_inline": null,
+    "bare_numbers": true,
+    "certificate": {
+     "flags": 34,
+     "re": "^I,?\\s+certify\\b"
+    },
+    "clause": {
+     "flags": 34,
+     "re": "^\\(\\w{1,4}\\)\\s*(?:in\\s+[^;:]{1,80}?,?\\s+)?by\\s+(?:substitut|insert|delet|replac|add|renumber)ing\\b"
+    },
+    "contents": {
+     "flags": 34,
+     "re": "^(?:arrange?ment\\s+of\\s+(?:sections|clauses|articles|paragraphs)|table\\s+of\\s+contents)\\b"
+    },
+    "contents_after_preamble": false,
+    "contents_end_on_repeat": false,
+    "decimal": false,
+    "definition": {
+     "flags": 32,
+     "re": "^[“\\\"‘']([^”\\\"’']{1,120})[”\\\"’']\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means|includes|has|shall\\s+have|refers)\\b"
+    },
+    "dotted_romans": false,
+    "enacting": null,
+    "endnotes": null,
+    "front_until_contents": false,
+    "headings_above": false,
+    "languages": null,
+    "late_headings": false,
+    "lettered_parts": false,
+    "lone_section": false,
+    "long_decimal_ends_contents": false,
+    "long_entry_ends_contents": true,
+    "margin_words": false,
+    "margin_words_ahead": null,
+    "masthead": null,
+    "notices": [
+     {
+      "flags": 34,
+      "re": "^explanatory\\s+memorandum\\b"
+     }
+    ],
+    "numbered_headings": false,
+    "part": {
+     "flags": 48,
+     "re": "^(?:PART|Part(?=\\s+(?:[IVXLC]+|\\d+)\\.?\\s*(?:$|[—–-]\\s*[A-Z])))\\s+([IVXLC]+|\\d+)\\b\\s*[—–:.-]*\\s*(.*)$"
+    },
+    "parts_in_chapters": false,
+    "preamble": {
+     "flags": 50,
+     "re": "^(?:a\\s+bill\\b|an?\\s+act\\s+(?:to|for)\\b|(?:be\\s+it\\s+)?enacted\\b|we\\s+the\\s+people\\b)|^(?:.{0,40}\\b)?the\\s+federal\\s+military\\s+government\\b.{0,60}\\bhereby\\s+decrees\\b"
+    },
+    "provisions_required": false,
+    "quotations": true,
+    "quoted_ends": {
+     "flags": 32,
+     "re": "(?:[»\\\"”]\\s*[.;,]?\\s*(?:(?:and|or)\\s*)?|[.;]\\s*[\\\"”]\\s+(?:Short\\s+title|Citation|Interpretation|Commencement)\\b[^\\\"“”.;:]{0,40}\\.?\\s*)$"
+    },
+    "quoted_strictly": false,
+    "recent_repeat_continues": 0,
+    "reference": null,
+    "reference_any_unit": false,
+    "restarting": null,
+    "romans_by_neighbours": false,
+    "running_heads": false,
+    "schedule": {
+     "flags": 34,
+     "re": "^(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\\s+schedule|schedule(?:\\s+([ivxlc]+|\\d+))?)\\b(?!\\s+to\\s+the\\b)"
+    },
+    "schedule_continued": null,
+    "schedule_line": null,
+    "schedule_reference": null,
+    "schedule_titles_inline": false,
+    "schedules_after_close": false,
+    "schedules_heading": {
+     "flags": 34,
+     "re": "^SCHEDULES\\s*$"
+    },
+    "section": {
+     "flags": 32,
+     "re": "^(\\d{1,3}[A-Z]{0,2})\\.(?=\\s|$|[—–-])\\s*(?:[—–-]\\s*)?(?:(\\((\\d{1,3}[A-Z]?)\\))(?=\\s|$))?"
+    },
+    "signed_lines": null,
+    "single_marks": false,
+    "subsection_ends_contents": false,
+    "title": null,
+    "title_chapter": {
+     "flags": 34,
+     "re": "^(?:CHAPTER|CAP\\.?)\\s+[A-Z]?\\d{1,3}[A-Z]?$"
+    },
+    "title_chapter_follows": {
+     "flags": 34,
+     "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
+    },
+    "unbroken": true,
     "unheaded_contents": false,
     "worded": null
    }
@@ -8984,6 +10141,112 @@
     "certificate": {
      "flags": 34,
      "re": "^I,?\\s+certify\\b"
+    },
+    "clause": null,
+    "contents": {
+     "flags": 34,
+     "re": "^(?:arrange?ment\\s+of\\s+(?:sections|clauses|articles|paragraphs)|table\\s+of\\s+contents)\\b"
+    },
+    "contents_after_preamble": false,
+    "contents_end_on_repeat": false,
+    "decimal": false,
+    "definition": {
+     "flags": 32,
+     "re": "^[“\\\"‘']([^”\\\"’']{1,120})[”\\\"’']\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means|includes|has|shall\\s+have|refers)\\b"
+    },
+    "dotted_romans": false,
+    "enacting": null,
+    "endnotes": null,
+    "front_until_contents": false,
+    "headings_above": false,
+    "languages": null,
+    "late_headings": false,
+    "lettered_parts": false,
+    "lone_section": false,
+    "long_decimal_ends_contents": false,
+    "long_entry_ends_contents": true,
+    "margin_words": false,
+    "margin_words_ahead": null,
+    "masthead": null,
+    "notices": [
+     {
+      "flags": 34,
+      "re": "^explanatory\\s+memorandum\\b"
+     }
+    ],
+    "numbered_headings": false,
+    "part": {
+     "flags": 48,
+     "re": "^PART\\s+([IVXLC]+|\\d+)\\b\\s*[—–:.-]?\\s*(.*)$"
+    },
+    "parts_in_chapters": false,
+    "preamble": {
+     "flags": 34,
+     "re": "^(?:a\\s+bill\\b|an?\\s+act\\s+(?:to|for)\\b|(?:be\\s+it\\s+)?enacted\\b|we\\s+the\\s+people\\b)"
+    },
+    "provisions_required": false,
+    "quotations": true,
+    "quoted_ends": {
+     "flags": 32,
+     "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+    },
+    "quoted_strictly": false,
+    "recent_repeat_continues": 0,
+    "reference": null,
+    "reference_any_unit": false,
+    "restarting": null,
+    "romans_by_neighbours": false,
+    "running_heads": false,
+    "schedule": {
+     "flags": 34,
+     "re": "^(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\\s+schedule|schedule(?:\\s+([ivxlc]+|\\d+))?)\\b(?!\\s+to\\s+the\\b)"
+    },
+    "schedule_continued": null,
+    "schedule_line": null,
+    "schedule_reference": null,
+    "schedule_titles_inline": false,
+    "schedules_after_close": false,
+    "schedules_heading": {
+     "flags": 34,
+     "re": "^SCHEDULES\\s*$"
+    },
+    "section": {
+     "flags": 32,
+     "re": "^(\\d{1,3}[A-Z]{0,2})\\.(?=\\s|$|[—–-])\\s*(?:[—–-]\\s*)?(?:(\\((\\d{1,3}[A-Z]?)\\))(?=\\s|$))?"
+    },
+    "signed_lines": null,
+    "single_marks": false,
+    "subsection_ends_contents": false,
+    "title": null,
+    "title_chapter": {
+     "flags": 34,
+     "re": "^(?:CHAPTER|CAP\\.?)\\s+[A-Z]?\\d{1,3}[A-Z]?$"
+    },
+    "title_chapter_follows": {
+     "flags": 34,
+     "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
+    },
+    "unbroken": false,
+    "unheaded_contents": false,
+    "worded": null
+   }
+  },
+  "ng-federal-act-2": {
+   "dataclass": "Drafting",
+   "fields": {
+    "amends": {
+     "flags": 50,
+     "re": "\\b(?:substitut|insert|replac|add|alter)\\w*\\b.{0,240}?(?:\\bthe\\s+following(?:\\s+new)?(?:\\s+(?:(?:sub-?)?sections?|paragraphs?|definitions?|schedules?)(?:\\s*\\(\\w{1,4}\\))?)?|\\ba\\s+new\\b[^.:;—–]{0,80}?)\\s*[.:;]?\\s*[-—–]*\\s*$|\\b(?:substitut|insert|replac|add)\\w*\\b.{0,240}?\\bnew\\s+(?:sub-?)?(?:sections|paragraphs|items|definitions|schedules)\\b[^.:;]{0,80}?\\s*[.:;]?\\s*[-—–]*\\s*$"
+    },
+    "amends_inline": null,
+    "bare_numbers": true,
+    "certificate": {
+     "flags": 34,
+     "re": "^I,?\\s+certify\\b"
+    },
+    "clause": {
+     "flags": 34,
+     "re": "^\\(\\w{1,4}\\)\\s*(?:in\\s+[^;:]{1,80}?,?\\s+)?by\\s+(?:substitut|insert|delet|replac|add|renumber)ing\\b"
     },
     "contents": {
      "flags": 34,
@@ -9028,6 +10291,10 @@
     },
     "provisions_required": false,
     "quotations": true,
+    "quoted_ends": {
+     "flags": 32,
+     "re": "(?:[»\\\"”]\\s*[.;,]?\\s*(?:(?:and|or)\\s*)?|[.;]\\s*[\\\"”]\\s+(?:Short\\s+title|Citation|Interpretation|Commencement)\\b[^\\\"“”.;:]{0,40}\\.?\\s*)$"
+    },
     "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": null,
@@ -9064,6 +10331,7 @@
      "flags": 34,
      "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
     },
+    "unbroken": false,
     "unheaded_contents": false,
     "worded": null
    }
@@ -9081,6 +10349,7 @@
      "flags": 50,
      "re": "^(?:(?:made|issued|given|dated|signed|done)\\b(?:\\s+by\\b[^.]{0,80}?)?\\s+(?:at|this|the|on|in|under\\s+(?:my|our)\\s+hand)\\b(?!.*\\.{4})|explanatory\\s+note\\b)"
     },
+    "clause": null,
     "contents": {
      "flags": 34,
      "re": "^(?:arrangement\\s+of\\s+(?:sections|clauses|articles|paragraphs|regulations|rules|orders)\\b|(?:arrangement|(?:table\\s+of\\s+)?contents)\\s*[.:]?$)"
@@ -9128,6 +10397,10 @@
     },
     "provisions_required": false,
     "quotations": false,
+    "quoted_ends": {
+     "flags": 32,
+     "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+    },
     "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": {
@@ -9173,6 +10446,7 @@
      "flags": 34,
      "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
     },
+    "unbroken": false,
     "unheaded_contents": false,
     "worded": null
    }
@@ -9190,6 +10464,7 @@
      "flags": 50,
      "re": "^(?:(?:made|issued|given|dated|signed|done)\\b(?:\\s+by\\b[^.]{0,80}?)?\\s+(?:at|this|the|on|in|under\\s+(?:my|our)\\s+hand)\\b(?!.*\\.{4})|explanatory\\s+note\\b)"
     },
+    "clause": null,
     "contents": {
      "flags": 34,
      "re": "^(?:arrangement\\s+of\\s+(?:sections|clauses|articles|paragraphs|regulations|rules|orders)\\b|(?:arrangement|(?:table\\s+of\\s+)?contents)\\s*[.:]?$)"
@@ -9237,6 +10512,10 @@
     },
     "provisions_required": false,
     "quotations": false,
+    "quoted_ends": {
+     "flags": 32,
+     "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+    },
     "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": {
@@ -9282,6 +10561,7 @@
      "flags": 34,
      "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
     },
+    "unbroken": false,
     "unheaded_contents": false,
     "worded": null
    }
@@ -9299,6 +10579,7 @@
      "flags": 34,
      "re": "^date\\s+of\\s+gazette\\s+notification\\b"
     },
+    "clause": null,
     "contents": {
      "flags": 34,
      "re": "^(?:(?:arrangement|table|list)\\s+of\\s+(?:contents?|guidelines?|directives?|paragraphs|parts|sections|clauses|articles|rules)\\b|(?:arrangement|contents?)\\s*[.:]?$)"
@@ -9347,6 +10628,10 @@
     },
     "provisions_required": false,
     "quotations": false,
+    "quoted_ends": {
+     "flags": 32,
+     "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+    },
     "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": {
@@ -9386,6 +10671,7 @@
      "flags": 34,
      "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
     },
+    "unbroken": false,
     "unheaded_contents": false,
     "worded": {
      "flags": 48,
@@ -9475,6 +10761,7 @@
      "flags": 34,
      "re": "^date\\s+of\\s+gazette\\s+notification\\b"
     },
+    "clause": null,
     "contents": {
      "flags": 34,
      "re": "^(?:(?:arrangement|table|list)\\s+of\\s+(?:contents?|guidelines?|directives?|paragraphs|parts|sections|clauses|articles|rules)\\b|(?:arrangement|contents?)\\s*[.:]?$)"
@@ -9523,6 +10810,10 @@
     },
     "provisions_required": false,
     "quotations": false,
+    "quoted_ends": {
+     "flags": 32,
+     "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+    },
     "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": {
@@ -9562,6 +10853,7 @@
      "flags": 34,
      "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
     },
+    "unbroken": false,
     "unheaded_contents": false,
     "worded": {
      "flags": 48,
@@ -9585,6 +10877,7 @@
      "flags": 34,
      "re": "^(?:HON\\.?\\s+|DR\\.?\\s+|PROF(?:ESSOR)?\\.?\\s+|ENG\\.?\\s+)?(?-i:[A-Z][A-Z.'’ -]{2,70}?),\\s*(?:Hon\\.\\s*)?(?:Minister|Chairperson|Chairman|(?:Deputy\\s+)?Governor|(?:Chief\\s+)?Executive\\s+Director|Chief\\s+Executive|Director|Commissioner|Registrar|Chief\\s+Justice|Secretary|Attorney|Speaker)\\b|^(?:dodoma|dar[\\s-]+es[\\s-]+salaam|zanzibar|arusha)\\s*[,.:]?\\s*(?:(?:\\d|\\.{2,}|…|_{2,})|this\\b|date|$)"
     },
+    "clause": null,
     "contents": {
      "flags": 34,
      "re": "^(?:arrangement\\s+of\\s+(?:sections|clauses|articles|paragraphs|regulations|rules|orders)\\b|(?:arrangement|(?:table\\s+of\\s+)?contents)\\s*[.:]?$)"
@@ -9644,6 +10937,10 @@
     },
     "provisions_required": true,
     "quotations": true,
+    "quoted_ends": {
+     "flags": 32,
+     "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+    },
     "quoted_strictly": false,
     "recent_repeat_continues": 3,
     "reference": {
@@ -9698,6 +10995,7 @@
      "flags": 34,
      "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
     },
+    "unbroken": false,
     "unheaded_contents": true,
     "worded": null
    }
@@ -9718,6 +11016,7 @@
      "flags": 50,
      "re": "^(?:I,?\\s+certify\\b|(?:FOR\\s+GOD\\s+AND\\s+MY\\s+COUNTRY\\b.*?)?This\\s+printed\\s+impression\\b)"
     },
+    "clause": null,
     "contents": {
      "flags": 34,
      "re": "^(?:arrange?ment\\s+of\\s+(?:sections|clauses|articles|paragraphs)|table\\s+of\\s+contents)\\b"
@@ -9778,6 +11077,10 @@
     },
     "provisions_required": true,
     "quotations": true,
+    "quoted_ends": {
+     "flags": 32,
+     "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+    },
     "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": null,
@@ -9826,6 +11129,7 @@
      "flags": 50,
      "re": "^the\\s+.+\\bact(?:,?\\s+\\d{4})?\\.?$"
     },
+    "unbroken": false,
     "unheaded_contents": false,
     "worded": null
    }
@@ -9843,6 +11147,7 @@
      "flags": 50,
      "re": "^(?:I,?\\s+certify\\b|(?:FOR\\s+GOD\\s+AND\\s+MY\\s+COUNTRY\\b.*?)?This\\s+printed\\s+impression\\b)"
     },
+    "clause": null,
     "contents": {
      "flags": 34,
      "re": "^(?:arrange?ment\\s+of\\s+(?:sections|clauses|articles|paragraphs)|table\\s+of\\s+contents)\\b"
@@ -9886,6 +11191,10 @@
     },
     "provisions_required": true,
     "quotations": false,
+    "quoted_ends": {
+     "flags": 32,
+     "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+    },
     "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": null,
@@ -9928,6 +11237,7 @@
      "re": "^(?:CHAPTER|CAP\\.?)\\s+[A-Z]?\\d{1,3}[A-Z]?$"
     },
     "title_chapter_follows": null,
+    "unbroken": false,
     "unheaded_contents": false,
     "worded": null
    }
@@ -9945,6 +11255,7 @@
      "flags": 34,
      "re": "^date\\s+of\\s+gazette\\s+notification\\b"
     },
+    "clause": null,
     "contents": {
      "flags": 34,
      "re": "^(?:(?:arrangement|table|list)\\s+of\\s+(?:contents?|guidelines?|directives?|paragraphs|parts|sections|clauses|articles|rules)\\b|(?:arrangement|contents?)\\s*[.:]?$)"
@@ -9993,6 +11304,10 @@
     },
     "provisions_required": false,
     "quotations": false,
+    "quoted_ends": {
+     "flags": 32,
+     "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+    },
     "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": {
@@ -10032,6 +11347,7 @@
      "flags": 34,
      "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
     },
+    "unbroken": false,
     "unheaded_contents": false,
     "worded": {
      "flags": 48,
@@ -10055,6 +11371,7 @@
      "flags": 34,
      "re": "^(?:HON\\.?\\s+|DR\\.?\\s+|PROF(?:ESSOR)?\\.?\\s+|ENG\\.?\\s+)?(?-i:[A-Z][A-Z.'’ -]{2,70}?),\\s*(?:Hon\\.\\s*)?(?:Minister|Chairperson|Chairman|(?:Deputy\\s+)?Governor|(?:Chief\\s+)?Executive\\s+Director|Chief\\s+Executive|Director|Commissioner|Registrar|Chief\\s+Justice|Secretary|Attorney|Speaker)\\b"
     },
+    "clause": null,
     "contents": {
      "flags": 34,
      "re": "^(?:arrangement\\s+of\\s+(?:sections|clauses|articles|paragraphs|regulations|rules|orders)\\b|(?:arrangement|(?:table\\s+of\\s+)?contents)\\s*[.:]?$)"
@@ -10114,6 +11431,10 @@
     },
     "provisions_required": true,
     "quotations": true,
+    "quoted_ends": {
+     "flags": 32,
+     "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+    },
     "quoted_strictly": false,
     "recent_repeat_continues": 3,
     "reference": {
@@ -10168,6 +11489,7 @@
      "flags": 34,
      "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
     },
+    "unbroken": false,
     "unheaded_contents": true,
     "worded": null
    }
@@ -10185,6 +11507,7 @@
     },
     "bare_numbers": false,
     "certificate": null,
+    "clause": null,
     "contents": {
      "flags": 34,
      "re": "^(?:[“\\\"]?(?:contents?\\s+of\\s+(?:the\\s+)?act|arrangement\\s+of\\s+(?:the\\s+)?(?:sections?|act|provisions)|table\\s+of\\s+(?:contents|sections))\\b|(?:contents?|index)(?:\\s+(?:of|to)\\s+(?:sections|act))?\\s*[.:]?$)"
@@ -10236,6 +11559,10 @@
     },
     "provisions_required": false,
     "quotations": true,
+    "quoted_ends": {
+     "flags": 32,
+     "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+    },
     "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": null,
@@ -10272,6 +11599,7 @@
      "flags": 34,
      "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
     },
+    "unbroken": false,
     "unheaded_contents": false,
     "worded": null
    }
@@ -10286,6 +11614,7 @@
     "amends_inline": null,
     "bare_numbers": false,
     "certificate": null,
+    "clause": null,
     "contents": {
      "flags": 34,
      "re": "^(?:table\\s+of\\s+)?contents$"
@@ -10339,6 +11668,10 @@
     },
     "provisions_required": true,
     "quotations": false,
+    "quoted_ends": {
+     "flags": 32,
+     "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+    },
     "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": null,
@@ -10375,6 +11708,7 @@
      "flags": 34,
      "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
     },
+    "unbroken": false,
     "unheaded_contents": false,
     "worded": null
    }
@@ -10392,6 +11726,7 @@
      "flags": 34,
      "re": "^date\\s+of\\s+gazette\\s+notification\\b"
     },
+    "clause": null,
     "contents": {
      "flags": 34,
      "re": "^(?:(?:arrangement|table|list)\\s+of\\s+(?:contents?|guidelines?|directives?|paragraphs|parts|sections|clauses|articles|rules)\\b|(?:arrangement|contents?)\\s*[.:]?$)"
@@ -10440,6 +11775,10 @@
     },
     "provisions_required": false,
     "quotations": false,
+    "quoted_ends": {
+     "flags": 32,
+     "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+    },
     "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": {
@@ -10479,6 +11818,7 @@
      "flags": 34,
      "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
     },
+    "unbroken": false,
     "unheaded_contents": false,
     "worded": {
      "flags": 48,
@@ -10502,6 +11842,7 @@
      "flags": 34,
      "re": "^date\\s+of\\s+gazette\\s+notification\\b"
     },
+    "clause": null,
     "contents": {
      "flags": 34,
      "re": "^(?:(?:arrangement|classification|index|table|list)\\s+(?:of|to)\\s+(?:the\\s+)?(?:contents?|regulations|rules|sections|clauses|parts|chapters)\\s*[.:]?$|(?:arrangement|contents?|index)\\s*[.:]?$)"
@@ -10547,6 +11888,10 @@
     },
     "provisions_required": false,
     "quotations": true,
+    "quoted_ends": {
+     "flags": 32,
+     "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+    },
     "quoted_strictly": false,
     "recent_repeat_continues": 0,
     "reference": {
@@ -10586,6 +11931,7 @@
      "flags": 34,
      "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
     },
+    "unbroken": false,
     "unheaded_contents": false,
     "worded": {
      "flags": 48,
