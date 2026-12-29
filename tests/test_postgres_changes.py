@@ -2204,6 +2204,7 @@ def test_a_withheld_name_kept_in_the_title_reaches_no_reader_by_any_route(
         then = {
             "record": first.model_copy(update={"absent": hidden}),
             "absent": {"profile.parties": {"reason": "withheld"}},
+            "cleared": [],  # nobody has said that the title tells of no one withheld
         }
     collection.add("rw-case", "rw-case", record=first)
     collection.run(store)
@@ -2228,5 +2229,5 @@ def test_a_withheld_name_kept_in_the_title_reaches_no_reader_by_any_route(
             for still in ("Maryam Bello", "Jose Bello"):  # the other party, still named
                 words = words.replace(still, "")
             assert "Bello" not in words and "Mariam" not in words, answer.request.url
-    # Where nobody can say whose name the title is, it stays down until the title is edited.
+    # Where nobody has said that the title names no one withheld, it stays down.
     assert client.get("/site/v1/sources/rw-case").status_code == (404 if how == "never named" else 200)
