@@ -32,6 +32,11 @@ try{
   const card=page.locator("#approval");
   await expect(card).toContainText(/Approved as it stands, \d{4}-\d\d-\d\d \d\d:\d\d UTC\./);
   await expect(card).not.toContainText("Ready for approval");
+  // The approval stands: a second one is offered behind its own words, and says what it is for.
+  await expect(card.getByRole("textbox",{name:"Rights basis",exact:true})).toBeHidden();
+  await card.getByText("Approve it again",{exact:true}).first().click();
+  await expect(card).toContainText("the approval above stands as it is");
+  await expect(card.getByRole("button",{name:"Approve it again"})).toBeEnabled();
   await expect(card.getByRole("textbox",{name:"Rights basis",exact:true})).toBeVisible();
   await expect(card.getByRole("textbox",{name:"Note for the record (optional)",exact:true})).toBeVisible();
   expect(await page.locator("a button, button a").count()).toBe(0);

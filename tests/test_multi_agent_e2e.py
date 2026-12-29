@@ -7,14 +7,14 @@ from datetime import timedelta
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import update
+from sqlalchemy import func, select, update
 from test_passkeys import ORIGIN, SoftKey
 from test_workbench import JPEG, signed
 
 from workbench import claims, content
 from workbench.app import create_app
 from workbench.passkeys import RelyingParty
-from workbench.store import Store, connect, now, work_claim
+from workbench.store import Store, connect, now, page_revision, work_claim
 
 WORK_LAW = "rw-law-001-2024"
 DOC_EN = "rw-law-001-2024-en"
@@ -402,6 +402,23 @@ def test_claim_lifecycle_guards_implicit_and_activity_renewal(env):
     assert human_save.json().get("claim_work_id") == WORK_JUDGMENT
     assert human_save.json().get("claim_documents") == [DOC_JUDGMENT]
     assert human_save.headers.get("X-Claim-Token") == human_save.json()["claim_token"]
+
+    # The same person in another browser carries on with the same task: a save in it made an audit a review,
+    # with the review's tools (KT-AP-04).
+    with store.engine.begin() as db:
+        db.execute(update(work_claim).where(work_claim.c.work_id == WORK_JUDGMENT).values(task="audit"))
+    other = _browser(app, "human@example.org")
+    body = {"expected_revision": 1, "units": j_page["machine_units"], "status": "checked", "resolutions": {}}
+    again = other.post(f"/api/documents/{DOC_JUDGMENT}/pages/1", json=body)
+    assert again.status_code == 404 and "audit draw" in again.json()["message"]
+    swap = {"find": "Page", "replace": "Leaf", "pages": {"1": 1}}
+    refused = other.post(f"/api/documents/{DOC_JUDGMENT}/replace", json=swap)
+    assert refused.status_code == 403 and "during an audit" in refused.json()["message"], refused.text
+    with store.engine.begin() as db:
+        held = db.execute(select(work_claim).where(work_claim.c.work_id == WORK_JUDGMENT)).one()
+        newest = select(func.max(page_revision.c.revision)).where(page_revision.c.act_id == DOC_JUDGMENT)
+        assert held.task == "audit" and db.scalar(newest) == 1
+        db.execute(update(work_claim).where(work_claim.c.work_id == WORK_JUDGMENT).values(task="review"))
 
     # Agent is refused with 403 on save_citation even with status="proposed".
     cit_refused = claude.post(

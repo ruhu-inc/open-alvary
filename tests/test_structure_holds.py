@@ -5,7 +5,7 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 from test_v1_text import UNITS, WORK, publish_act, withdraw
-from test_workbench import ACT, approve, confirm_details, flag_id, save, signed_in
+from test_workbench import ACT, approve, confirm_details, explain, flag_id, save, signed_in
 from test_workbench import world as world
 
 from api.site import create_site_app
@@ -161,6 +161,7 @@ def test_saving_an_explicit_quotation_records_denials_only_after_valid_preview(w
     ]
     assert save(editor, page=2, units=units).is_success
     assert confirm_details(editor).is_success
+    explain(editor)
     assert approve(signed_in(world, "approver@example.org")).is_success
     from datetime import UTC, datetime
 
@@ -307,6 +308,7 @@ def test_crash_safe_reinstatement_intent_attribution_retry_revocation_and_newer_
     ]
     assert save(editor, page=2, units=units).is_success
     assert confirm_details(editor).is_success
+    explain(editor)
     assert approve(signed_in(world, "approver@example.org")).is_success
     proof = {"revision": 1, "language": "en"}
     with world[0].engine.begin() as db:

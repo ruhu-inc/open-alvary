@@ -14,7 +14,8 @@ try{
   page.setDefaultTimeout(6500);
   await page.route("**/*",route=>route.request().url().startsWith(origin+"/")?route.continue():route.abort());
   const problems=[];
-  page.on("pageerror",error=>problems.push(error.message));
+  // Firefox tells of a font whose download this check's own reload cancelled (NS_BINDING_ABORTED): no fault of the page.
+  page.on("pageerror",error=>{ if(!/downloadable font: .*status=2152398850/.test(error.message))problems.push(error.message); });
   page.on("console",message=>{ if(message.type()==="error"&&!/40[14]/.test(message.text()))problems.push(message.text()); });
   const signIn=async email=>{
     await page.waitForLoadState("networkidle");

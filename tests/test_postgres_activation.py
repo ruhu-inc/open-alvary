@@ -1269,6 +1269,7 @@ def test_two_evidenced_predecessors_retire_only_with_replacement(
         assert forms.save(
             editor, page=2, expected=n, units=[{"kind": "paragraph", "text": f"2. Printed revision {n}."}]
         ).is_success
+        forms.explain(editor)  # the words this revision took out
 
     sign(ACT, 0)
     run()

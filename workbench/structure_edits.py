@@ -279,7 +279,10 @@ def _boundary_evidence(base, at):
         # line printed twice is told apart by its neighbours (KF-H1-01, -02).
         "line": raw[at : leaf.end].decode().split("\n", 1)[0],
     }
-    return place | {"copies": len(_lines_like(base, place))}
+    like = [at for _unit, at in _lines_like(base, place)]
+    twins = [n for n in like if False not in _beside_the_same(raw, n, place)]
+    # Its twins are the copies beside the very same lines: nothing but their order tells them apart (F03).
+    return place | {"copies": len(like), "twins": len(twins), "twin": twins.index(at) if at in twins else 0}
 
 
 def _placed(op):
@@ -343,14 +346,21 @@ def _found_again(base, place):
     if len(found) == 1 and place.get("copies") == 1:
         return found[0][1]
     sides = {at: _beside_the_same(raw, at, place) for _unit, at in found}
-    if "copies" not in place and len(found) == 1 and True in sides[found[0][1]]:
-        return found[0][1]  # saved before copies were counted: its line, beside one it stood beside
+    if "copies" not in place and len(found) == 1:
+        # Saved before copies were counted: its line, beside one it stood beside. Where only the beginning of
+        # the line was kept, nothing beside it may differ either (KT-RL-02).
+        side = sides[found[0][1]]
+        if True in side and not (place.get("cut") and False in side):
+            return found[0][1]
     if found:
         # Printed more than once, then or now, and only its neighbours tell which is which. One side is not
         # enough: "Effective date" may stand above both copies, and the other copy is another provision (R02).
         both = [at for at, side in sides.items() if True in side and False not in side]
-        if both:
-            return both[0] if len(both) == 1 else None
+        twins = place.get("twins", 1)
+        if both and len(both) == twins:
+            return both[place.get("twin", 0)]
+        if len(both) > twins:
+            return None
         if len(found) >= place.get("copies", 1):
             return None  # every copy is still here, and none stands where the saved one stood
     if place["before"] and not place["before"].endswith("\n"):

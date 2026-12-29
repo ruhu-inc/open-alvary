@@ -16,7 +16,9 @@ from workbench.serialize import Issue, clean
 
 HYPHENS = "-\u00ad\u2010\u00ac"  # all that joining a paragraph over a page may take out of the words
 REPEATED_FROM = 200  # characters: shorter pages (a stamp, "SCHEDULE") may well be printed twice
-VERSION = "oa-source-3"  # 2: each region has its own bytes. 3: every run dropped, and the reasons given
+VERSION = (
+    "oa-source-4"  # 2: each region has its own bytes. 3: every run dropped, and the reasons. 4: every word
+)
 
 
 def _solid(words: str) -> str:
@@ -180,12 +182,24 @@ def _own_words(moved: dict[int, list[tuple[int, int]]], units: list[list[str]]) 
     return out
 
 
-# A word whose loss changes what the law says however little of the line is gone with it.
-NEGATIVES = {
-    "not", "no", "nor", "never", "neither", "none", "cannot", "without", "unless", "except", "nothing",
-    "ne", "pas", "ni", "sans", "aucun", "aucune", "jamais", "sauf", "nul", "nulle", "nta", "ntabwo",
+# A word whose loss or change alters what the law says, however like it the word in its place is.
+WEIGHTY = {
+    "not", "no", "nor", "never", "neither", "none", "cannot", "without", "unless", "except", "nothing", "nobody",
+    "ne", "non", "pas", "ni", "sans", "aucun", "aucune", "jamais", "sauf", "nul", "nulle", "nta", "ntabwo",
+    "hapana", "si", "sio", "não", "nie", "nem",
+    "shall", "may", "must", "will", "should", "and", "or", "any", "all", "every", "each", "only", "before",
+    "after", "less", "more", "least", "most", "over", "under", "above", "below", "until", "if",
+    "half", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
+    "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty", "thirty", "forty",
+    "fifty", "sixty", "seventy", "eighty", "ninety", "hundred", "thousand", "million", "billion",
+    "un", "deux", "trois", "quatre", "cinq", "sept", "huit", "neuf", "dix", "quinze", "vingt", "trente",
+    "quarante", "cinquante", "soixante", "cent", "mille",
 }  # fmt: skip
-LIST_MARK = re.compile(r"\([a-z0-9]{1,4}\)", re.IGNORECASE)
+LIST_MARK = re.compile(r"(?:\([a-z0-9]{1,5}\))+|[a-z0-9]{1,3}\)", re.IGNORECASE)
+ROMAN = re.compile(r"[ivxlcdm]{2,}")
+TURNED = re.compile(r"(?:non|un|in|im|il|ir|dis|mis)-?")  # a beginning that turns a word round
+ALIKE, NEARLY = 0.75, 0.5  # how much of two words is one: a word respelt, and one a scan may have garbled
+SAME_GLYPH = str.maketrans("lio|", "1101")  # what a scan cannot tell apart
 
 
 def _bare(word: str) -> str:
@@ -193,63 +207,129 @@ def _bare(word: str) -> str:
     its brackets, and a figure loses what parts its thousands ("12,000")."""
     if LIST_MARK.fullmatch(word):
         return word.casefold()
-    word = re.sub(r"^\W+|\W+$", "", word.casefold())
+    word = re.sub(r"^\W+|\W+$", "", word.casefold()).replace("’", "'")
     return re.sub(r"(?<=\d)[,\s](?=\d{3})", "", word)
 
 
 def _telling(word: str) -> bool:
     return bool(
-        re.search(r"\d", word) or LIST_MARK.fullmatch(word) or word in NEGATIVES or word.endswith("n't")
+        re.search(r"\d", word)
+        or LIST_MARK.fullmatch(word)
+        or ROMAN.fullmatch(word)
+        or word in WEIGHTY
+        or word.endswith("n't")
     )
 
 
-BESIDE = 2  # words on each side that say a second reading has the same place as review left it
-
-
-def _backed(check: str, beside: list[str], gone: list[str], last: bool) -> bool:
-    """Whether a second reading has a place as review left it: the words now there with their neighbours, and,
-    where nothing follows them in the part, not the words that went."""
-    at = check.find(f" {' '.join(beside)} ")
-    if at < 0:
+def _respelt(gone: list[str], new: list[str], page_words: Counter) -> bool:
+    """Whether the words now in a place are those that were there, read again: the same letters otherwise
+    parted, a mark a scan cannot tell from another ("(1)" and "(l)"), or a word spelt nearly alike that weighs
+    nothing by itself. "Lawful" is not "unlawful" respelt, nor "50" "500"."""
+    was, now = "".join(gone), "".join(new)
+    if was == now or was.translate(SAME_GLYPH) == now.translate(SAME_GLYPH):
+        return True
+    if not now or Counter(filter(_telling, gone)) != Counter(filter(_telling, new)):
         return False
-    after = check[at + len(" ".join(beside)) + 1 :].split()
-    return not last or not after or after[0] not in gone
+    pairs = list(zip(gone, new, strict=True)) if len(gone) == len(new) else [(was, now)]
+    for one, other in pairs:
+        if one == other:
+            continue
+        short, long = sorted((one, other), key=len)
+        if long.endswith(short) and TURNED.fullmatch(long.removesuffix(short)):
+            return False
+        like = SequenceMatcher(None, one, other, autojunk=False).ratio()
+        # A garbled word is one the page has nowhere else.
+        if like < ALIKE and (like < NEARLY or page_words[one] != 1):
+            return False
+    return True
 
 
-def _dropped(
-    said: list[str],
-    units: list[list[str]],
-    reached: list[int],
-    source: list[list[str]],
-    checks: list[str] = (),
-) -> list[tuple[str, str]]:
-    """The runs of a part's words that review took out: two words or more with nothing in their place, or any
-    number, list mark or negative however short (R03, KR-H1-02). Words only joined, split or respelt are a
-    correction, and so is what another reading of the page (``checks``) has as review left it; a run that
-    stands elsewhere on the page as often as it was printed has moved."""
-    now = [word for unit in reached for word in units[unit]]
+class _Page:
+    """One page's words as the machine read them and as they now stand, and what other readers made of it."""
+
+    def __init__(self, source: list[list[str]], units: list[list[str]], parts: list[list[str]], checks: list):
+        self.source, self.units = source, units
+        self.words = Counter(_bare(word) for words in source for word in words)
+        # Words now on the page that no part of the original accounts for: where something moved may be.
+        self.whole_parts = [list(map(_bare, words)) for words in parts]
+        self.new: list[list[str]] = []
+        self.checks, self.flat = checks, [_bare(word) for words in source for word in words]
+        self.starts, at = [], 0
+        for words in source:
+            self.starts.append(at)
+            at += len(words)
+        self._maps: list[dict[int, int]] | None = None
+
+    def also_read(self, first: int, last: int, now: list[str]) -> bool:
+        """Whether another reading of the page has ``now`` in the very place of the words first to last (of the
+        whole page), between the same neighbours: the same words in another provision say nothing of this one
+        (F04)."""
+        if self._maps is None:
+            self._maps = []
+            for check in self.checks:
+                matcher = SequenceMatcher(None, self.flat, check, autojunk=False)
+                blocks = matcher.get_matching_blocks()
+                self._maps.append({b.a + n: b.b + n for b in blocks for n in range(b.size)})
+        for check, places in zip(self.checks, self._maps, strict=True):
+            before = places.get(first - 1) if first else -1
+            after = places.get(last) if last < len(self.flat) else len(check)
+            if before is not None and after is not None and check[before + 1 : after] == now:
+                return True
+        return False
+
+    def moved(self, gone: list[str], there: list[str], first: bool) -> bool:
+        """Whether a run stands elsewhere on the page, where it did not before: as a part of its own, as two
+        words or more that weigh nothing alone, or, for the number a part began with (``first``), at the
+        beginning of what the same part is now (``there``). Each such place accounts for one run."""
+        if first and gone in self.new and gone[0] in there:
+            if any(part[: len(gone)] == gone for part in self.whole_parts):
+                self.new.remove(gone)
+                return True
+        if gone in self.new and gone in self.whole_parts:
+            self.new.remove(gone)
+            return True
+        if len(gone) < 2 or any(map(_telling, gone)):
+            return False
+        for run in self.new:
+            for at in range(len(run) - len(gone) + 1):
+                if run[at : at + len(gone)] == gone:
+                    self.new.remove(run)
+                    self.new += [run[:at], run[at + len(gone) :]]
+                    return True
+        return False
+
+
+def _dropped(said: list[str], now: list[str], page: _Page | None, start: int = 0) -> list[tuple[str, str]]:
+    """The runs of a part's words that review took out, or put others in the place of: every one, however
+    short (R03, F05), but words respelt, words another reading of the page has as review left them, a word
+    printed or read twice running, and words that have moved."""
     here, there = [_bare(word) for word in said], [_bare(word) for word in now]
-    printed, kept = (
-        "\n".join(f" {' '.join(map(_bare, words))} " for words in every) for every in (source, units)
-    )
     runs = []
     for how, a, b, c, d in SequenceMatcher(None, here, there, autojunk=False).get_opcodes():
-        gone = [word for word in here[a:b] if word]
-        if how not in ("delete", "replace") or not gone or "".join(gone) == "".join(there[c:d]):
+        gone, new = [w for w in here[a:b] if w], [w for w in there[c:d] if w]
+        if how not in ("delete", "replace") or not gone:
             continue
-        lost = Counter(filter(_telling, gone)) - Counter(there[c:d])
-        whole = f" {' '.join(here[a:b])} "
-        beside = there[max(0, c - BESIDE) : d + BESIDE]
-        if len(beside) > d - c + 1 and any(_backed(check, beside, gone, d == len(there)) for check in checks):
+        if _respelt(gone, new, page.words if page else Counter()):
             continue
-        if (len(gone) - (d - c) >= 2 or lost) and kept.count(whole) < printed.count(whole):
-            near = (
-                f"after “{' '.join(said[max(0, a - 4) : a])}”"
-                if a
-                else f"before “{' '.join(said[b : b + 4])}”"
-            )
-            runs.append((" ".join(said[a:b]), near))
+        if not new and (_doubled(here, a, b) or page and page.moved(gone, there, a == 0)):
+            continue
+        if page and page.also_read(start + a, start + b, there[c:d]):
+            continue
+        near = (
+            f"after “{' '.join(said[max(0, a - 4) : a])}”" if a else f"before “{' '.join(said[b : b + 4])}”"
+        )
+        runs.append((" ".join(said[a:b]), near))
     return runs
+
+
+def _doubled(here: list[str], a: int, b: int) -> bool:
+    """Whether the words are said again right beside them: "the the", or an item's mark read twice, once as a
+    figure ("(1) (l) quarterly returns": F16)."""
+    size, gone = b - a, here[a:b]
+    if gone in (here[b : b + size], here[max(0, a - size) : a]):
+        return True
+    beside = [*here[max(0, a - 1) : a], *here[b : b + 1]]
+    return size == 1 and any({gone[0], other} == {"(1)", "(l)"} for other in beside)
 
 
 def _said(node: dict) -> str:
@@ -260,16 +340,25 @@ def _furniture(node: dict) -> str:
     return clean(str(node.get("text") or ""))
 
 
-def alike(words: str) -> str:
-    """Words as a running head repeats them: "Page 3" and "Page 4" are one, "Section 3 is repealed" and
-    "Section 4 is repealed" are not (only a number at either end is set aside)."""
-    return re.sub(r"^[\W\d]+|[\W\d]+$", "", words.casefold())
+DIVISION = re.compile(
+    r"(?:section|sections|part|chapter|schedule|article|order|rule|regulation|paragraph|item|clause|book|title|"
+    r"annex|appendix|form|chapitre|titre|livre|partie|annexe)\b",
+    re.IGNORECASE,
+)
+PAGE_NUMBER = re.compile(r"^\W*(\d{1,4})\b(?!\s*[.)])|\b(\d{1,4})\W*$")
 
 
-def _running(pages: list[dict]) -> set[str]:
-    """What the machine itself called page furniture somewhere in the document."""
-    nodes = (node for page in pages for node in page["nodes"] if node["kind"] == "furniture")
-    return {words for node in nodes if (words := alike(_furniture(node)))}
+def running_head(words: str, page: int, edge: bool) -> str:
+    """What a line left out shares with the same line on other pages, so that it is asked about once: its very
+    words, but for a page's own number at the head or the foot of the page, which goes up with the pages. "5.
+    Repealed." and "7. Repealed." are two questions, and so are "Maximum penalty 2" and "Maximum penalty 500"
+    (F06, KR-H1-03)."""
+    said = " ".join(words.casefold().split())
+    number = PAGE_NUMBER.search(said)
+    if not edge or not number or DIVISION.match(said):
+        return said
+    printed = number[1] or number[2]
+    return f"{said[: number.start()]}#{int(printed) - page}{said[number.end() :]}"
 
 
 def _lost(page: dict) -> str:
@@ -284,47 +373,121 @@ def _lost(page: dict) -> str:
 ENOUGH = 0.5  # how much of what another reader found on a lost page is in what review typed for it
 
 
-def _outcomes(page: dict, now: dict, running: frozenset | set = frozenset()) -> list[dict]:
-    """What became of each region of one page: its outcome, the units it is in and its own words in them.
-    ``running``: the document's running heads (_running), which are no part of the law at the head or the
-    foot of a page either, whatever this page's own reading called them."""
+def _said_parts(node: dict) -> list[int]:
+    """Where each part of a region (its mark and words, each of its notes) begins, in words."""
+    starts, at = [], 0
+    for part in _parts(content.read_units({"nodes": [node]})[0]):
+        starts.append(at)
+        at += len(part.split())
+    return starts
+
+
+def _notes(units: list[dict], parts: list[list[list[str]]]) -> list[tuple[int, int, int]]:
+    """Each margin note as it now stands: (unit, its first word, one past its last), in words of the unit."""
+    out = []
+    for u, own in enumerate(parts):
+        size = sum(map(len, own))
+        lengths = [len(note.split()) for note in units[u].get("notes") or [] if note.strip()]
+        at = size - sum(lengths)
+        for length in lengths:
+            out.append((u, at, at + length))
+            at += length
+    return out
+
+
+def _lifted(source, starts, units, notes) -> tuple[dict, set]:
+    """The notes whose words stand together in the original, one for one: {(region, word): (unit, word)} and
+    the places they now have. A note that was a note already is matched with itself first."""
+    from_: dict[tuple[int, int], tuple[int, int]] = {}
+    to: set[tuple[int, int]] = set()
+    for u, a, b in sorted(notes, key=lambda note: note[1] - note[2]):
+        words = units[u][a:b]
+        places = [
+            (at not in starts[r], r, at)
+            for r, own in enumerate(source)
+            for at in range(len(own) - len(words) + 1)
+            if own[at : at + len(words)] == words and not any((r, at + n) in from_ for n in range(len(words)))
+        ]
+        if places:
+            _, r, at = min(places)
+            from_ |= {(r, at + n): (u, a + n) for n in range(len(words))}
+            to |= {(u, n) for n in range(a, b)}
+    return from_, to
+
+
+def _outcomes(page: dict, now: dict) -> list[dict]:
+    """What became of each region of one page: its outcome, the units it is in and its own words in them."""
     nodes = page["nodes"]
     printed = [i for i, node in enumerate(nodes) if node["kind"] != "furniture"]
     said = {i: _said(nodes[i]) for i in printed}
-    units = [" ".join(_parts(unit)).split() for unit in now["units"]]
-    moved = dict(zip(printed, _aligned([said[i].split() for i in printed], units), strict=True))
+    parts = [[part.split() for part in _parts(unit) if part.strip()] for unit in now["units"]]
+    units = [[word for part in own for word in part] for own in parts]
+    source, notes = [said[i].split() for i in printed], _notes(now["units"], parts)
+    # A margin note lifted out of the paragraph it was read in is where it belongs: it is matched first, so
+    # that the words it shares with the paragraph do not hide it.
+    from_, to = _lifted(source, [_said_parts(nodes[i]) for i in printed], units, notes)
+    left_source = [[w for n, w in enumerate(words) if (r, n) not in from_] for r, words in enumerate(source)]
+    left_units = [[n for n in range(len(words)) if (u, n) not in to] for u, words in enumerate(units)]
+    found = _aligned(left_source, [[units[u][n] for n in own] for u, own in enumerate(left_units)])
+    moved = {
+        i: sorted(
+            [(u, left_units[u][n]) for u, n in found[at]] + [to_ for (r, _), to_ in from_.items() if r == at]
+        )
+        for at, i in enumerate(printed)
+    }
     runs, out = _own_words(moved, units), []
-    source = [said[i].split() for i in printed]
     checks = [
-        f" {' '.join(map(_bare, words.split()))} "
+        [_bare(word) for word in words.split()]
         for words in (page.get("checks") or {}).values()
         if isinstance(words, str)
     ]
-    edges = {printed[0], printed[-1]} if printed and page["page"] > 1 else set()
-    for i, node in enumerate(nodes):
-        if i not in moved:
-            out.append({"region": i, "outcome": "furniture", "words": _furniture(node)[:200]})
-            continue
-        total, kept = len(said[i].split()), len(moved[i])
+    whole = _Page(left_source, units, [part for own in parts for part in own], checks)
+    kept_words = {place for places in moved.values() for place in places}
+    for unit, words in enumerate(units):
+        run: list[str] = []
+        for n, word in enumerate(words):
+            if (unit, n) in kept_words:
+                whole.new.append(run)
+                run = []
+            elif _bare(word):
+                run.append(_bare(word))
+        whole.new.append(run)
+    whole.new = [run for run in whole.new if run]
+    edges = {printed[0], printed[-1]} if printed else set()
+    for at, i in enumerate(printed):
+        total, kept = len(source[at]), len(moved[i])
         outcome = "in_text" if kept == total else "changed" if kept else "left_out"
         row = {"region": i, "outcome": outcome, "units": sorted({unit for unit, _ in moved[i]})}
         row["runs"] = runs.get(i, {})
-        if outcome == "left_out" and i in edges and alike(said[i]) in running:
-            row["outcome"], row["words"] = "furniture", said[i][:200]
-        elif outcome == "left_out" and describes_picture(said[i]):
+        if outcome == "left_out" and describes_picture(said[i]):
             row["outcome"], row["words"] = "picture", said[i][:200]  # the reader's own words, asked to go
         elif outcome == "left_out":
-            row["words"] = said[i][:200]
-        elif outcome == "changed" and (
-            dropped := _dropped(said[i].split(), units, row["units"], source, checks)
-        ):
-            row["dropped"] = [
-                {"words": words[:200], "near": near} for words, near in dropped
-            ]  # the part is there, and these words are not
+            row["words"], row["edge"] = said[i][:200], i in edges
+        elif outcome == "changed":
+            there = [units[u][n] for u in row["units"] for n in left_units[u]]
+            if dropped := _dropped(left_source[at], there, whole, whole.starts[at]):
+                row["dropped"] = [
+                    {"words": words[:200], "near": near} for words, near in dropped
+                ]  # the part is there, and these words are not
         out.append(row)
-    if (lost := _lost(page)) and _share(lost.split(), units) < ENOUGH:
-        # The page has no part of its own to follow: saved empty, or with other words, it is words left out.
-        out.append({"region": len(out), "outcome": "left_out", "units": [], "runs": {}, "words": lost[:200]})
+    out += [
+        {"region": i, "outcome": "furniture", "words": _furniture(node)[:200]}
+        for i, node in enumerate(nodes)
+        if i not in moved
+    ]
+    out.sort(key=lambda row: row["region"])
+    if lost := _lost(page):
+        # The page has no part of its own to follow. Saved empty, or with other words, all of it is left out;
+        # typed again, each word the other reader found and the text does not have is asked about (KT-LO-01).
+        row = {"region": len(out), "outcome": "left_out", "units": [], "runs": {}, "words": lost[:200]}
+        if _share(lost.split(), units) >= ENOUGH:
+            typed = [word for unit in units for word in unit]
+            dropped = _dropped(lost.split(), typed, None)
+            row = {**row, "outcome": "changed", "words": None}
+            row["dropped"] = [{"words": words[:200], "near": near} for words, near in dropped]
+            del row["words"]
+        if row["outcome"] == "left_out" or row["dropped"]:
+            out.append(row)
     return out
 
 
@@ -338,12 +501,6 @@ LEFT_OUT = "left_out"
 SAID = "Not in the text: "
 
 
-def repeated(message: str) -> str | None:
-    """What a whole part left out shares with the same line on other pages (alike); None for words lost from
-    the middle of a part, each of which is its own question."""
-    return alike(message[len(SAID) :]) or None if message.endswith("”") else None
-
-
 # Why words of the original are not in the text. Words of the law are put back: that is no reason here.
 REASONS = {
     "not_printed": "Nothing like it is printed there: the machine misread the page",
@@ -352,32 +509,52 @@ REASONS = {
 }
 
 
+def _as_read(page: dict, now: dict) -> bool:
+    """Whether a page has the very words it was read with, in their order, however they are divided: nothing
+    can be missing, and most pages need no closer look (F21: a list asks this of every page it counts)."""
+    if _lost(page):
+        return False
+    words = [
+        [word for unit in units for part in _parts(unit) for word in part.split()]
+        for units in (content.read_units(page), now["units"])
+    ]
+    return words[0] == words[1]
+
+
 def left_out(reading: dict, final: list[dict]) -> list[Issue]:
     """Words read from the original that review took out, one issue for each part: a person says why each is
     not in the text, or puts it back, before the document can be approved (C08)."""
-    found, running = [], _running(reading["pages"])
+    found = []
     for page, now in zip(reading["pages"], final, strict=True):
-        if not now.get("revision"):
+        if not now.get("revision") or _as_read(page, now):
             continue
-        for row in _outcomes(page, now, running):
+        for row in _outcomes(page, now):
             whole = [{"words": row["words"]}] if row["outcome"] == "left_out" else []
             for lost in whole or row.get("dropped") or []:
                 if re.search(r"\w", lost["words"]):  # rules and dots are no words
                     near = f" ({lost['near']})" if "near" in lost else ""
                     message = f"{SAID}“{lost['words']}”{near}"
-                    found.append(Issue("warning", LEFT_OUT, now["page"], None, message))
+                    # One line on many pages is one question; words lost from within a part are each their own.
+                    same = running_head(lost["words"], now["page"], row["edge"]) if "edge" in row else None
+                    found.append(Issue("warning", LEFT_OUT, now["page"], None, message, same))
     return found
 
 
 def manifest(
-    document: dict, reading: dict, final: list[dict], text, provenance: dict | None = None, reasons=()
+    document: dict,
+    reading: dict,
+    final: list[dict],
+    text,
+    provenance: dict | None = None,
+    reasons=(),
 ) -> dict:
     """The record of one build: its inputs and every region's outcome. Private: never published."""
     places, raw = _spans(text.serialized), text.serialized.text.encode()
-    pages, running = [], _running(reading["pages"])
+    pages = []
     for page, now in zip(reading["pages"], final, strict=True):
-        regions = _outcomes(page, now, running)
+        regions = _outcomes(page, now)
         for row in regions:
+            row.pop("edge", None)
             if "runs" not in row:
                 continue
             row["spans"] = []

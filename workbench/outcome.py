@@ -166,6 +166,18 @@ def _get(url: str) -> tuple[int, dict]:
     return answer.status, found
 
 
+def _a_text(answer: dict) -> bool:
+    """Whether an answer has the shape of a text the site sends: anything else is no answer, never an error
+    here (F13)."""
+    text, nodes = answer.get("text"), answer.get("nodes") or []
+    return (
+        isinstance(text, dict)
+        and isinstance(text.get("language") or "", str)
+        and isinstance(nodes, list)
+        and all(isinstance(node, dict) for node in nodes)
+    )
+
+
 def served(
     work: str,
     status: dict | None,
@@ -175,7 +187,8 @@ def served(
 ) -> dict:
     """What readers are sent at this moment, asked of the public site. `texts` is the text hash of each
     approval of the document. Anything but a plain answer is "unconfirmed", never "public". ``sent`` is
-    given each text the site answered with, once it is known to be the approved one."""
+    given each text the site answered with, once it is known to be an approved one, with the approval it is
+    of (``approval``)."""
     get = get or _get
     site = os.environ.get(SITE, "").rstrip("/")
     unconfirmed = {"state": "unconfirmed", "words": "Public state unconfirmed"}
@@ -186,7 +199,9 @@ def served(
     address = f"{site}/site/v1/sources/{quote(work, safe='')}"
     try:
         if not versions:
-            code, _ = get(address)
+            code, answer = get(address)
+            if code == 200 and answer.get("id") != work:  # a page of the site, or another record (KT-AP-02)
+                return unconfirmed | {"why": "The public site's answer does not name this record."}
             if code == 200:
                 return {"state": "details", "words": "Readers see the details. There is no text to check."}
             if code in (404, 410):
@@ -197,15 +212,17 @@ def served(
             code, answer = get(f"{address}/text?version={quote(version, safe='')}")
             if code in (404, 410):
                 return {"state": "gone", "words": "Text unavailable to readers"}
-            text = answer.get("text") or {}
             if code != 200:
                 return unconfirmed | {"why": f"The public site answered {code}."}
+            if not _a_text(answer):
+                return unconfirmed | {"why": "The public site's answer is not a text."}
+            text = answer["text"]
             expected = texts.get(proof.get("revision"))
             if text.get("id") != version or not expected or text.get("content_hash") != expected:
                 return unconfirmed | {"why": "The public site sent a text other than the one approved."}
             found.append(proof["revision"])
             if sent is not None:
-                sent.append(answer)
+                sent.append(answer | {"approval": proof["revision"]})
     except (OSError, ValueError):
         return unconfirmed | {"why": "The public site did not answer."}
     return {"state": "served", "words": f"Readers are sent approval {max(found)}", "revision": max(found)}

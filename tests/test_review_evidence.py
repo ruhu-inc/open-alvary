@@ -4,6 +4,7 @@ correction is offered only at its own line, and an approval covers the original 
 
 import hashlib
 import json
+import os
 from copy import deepcopy
 
 import pytest
@@ -25,7 +26,7 @@ from test_workbench import (
 from test_workbench import world as world  # noqa: F401
 
 from ingestion import render
-from workbench import content, publication, source_regions, structure_edits, structure_inventory
+from workbench import content, publication, source_regions, structure, structure_edits, structure_inventory
 from workbench.store import source_manifest, warning_look
 
 DOCUMENT = f"/api/documents/{ACT}"
@@ -159,16 +160,112 @@ def test_words_said_twice_and_left_once_are_lost_and_words_moved_are_not():
     )
 
 
-def test_running_heads_and_picture_descriptions_are_not_asked_about():
-    """KR-H1-03: the machine called the same line furniture on another page. On page 1 it may be the title."""
+def test_running_heads_are_one_question_and_picture_descriptions_none():
+    """KR-H1-03, LO-02: the machine calling the same line furniture on another page says nothing of this one."""
     head = lambda n, kind: {"kind": kind, "text": f"FEDERAL GAZETTE {n}"}  # noqa: E731
     kinds = ["paragraph", "paragraph", "furniture"]
     pages = [
         {"page": n, "nodes": [head(n, kind), para(f"{n}. Words of law.")]} for n, kind in enumerate(kinds, 1)
     ]
     saved = [{"page": n, "revision": 1, "units": [para(f"{n}. Words of law.")]} for n in (1, 2, 3)]
-    assert [i.page for i in source_regions.left_out({"pages": pages}, saved)] == [1]
+    found = source_regions.left_out({"pages": pages}, saved)
+    assert [i.page for i in found] == [1, 2] and len({i.same for i in found}) == 1
     assert asked(["The image shows a coat of arms with an eagle.", "1. Fees."], ["1. Fees."]) == []
+
+
+@pytest.mark.parametrize("was,now,said", [
+    ("3. The permit lasts five years.", "3. The permit lasts years.", ["five"]),
+    ("3. A fine of ten units.", "3. A fine of one units.", ["ten"]),
+    ("3. Under Part XII it ends.", "3. Under Part XI it ends.", ["XII"]),
+    ("3. An unlawful sale is void.", "3. An lawful sale is void.", ["unlawful"]),
+    ("3. On non-payment it ends.", "3. On payment it ends.", ["non-payment"]),
+    ("3. The Board shall act.", "3. The Board may act.", ["shall"]),
+    ("3. A fine and a term.", "3. A fine or a term.", ["and"]),
+    ("3. Within any district.", "3. Within district.", ["any"]),
+    ("3. It ends immediately on notice.", "3. It ends on notice.", ["immediately"]),
+    ("3. They don’t apply.", "3. They apply.", ["don’t"]),
+    ("3. Un acte non valable.", "3. Un acte valable.", ["non"]),
+    ("3. Under section 4(a)(i) or (a)(i) here.", "3. Under section 4(a)(i) or here.", ["(a)(i)"]),
+    ("3. It lasts a) a year b) a month.", "3. It lasts a) a year a month.", ["b)"]),
+    ("3. Pay 500 on entry and 50 on exit.", "3. Pay 50 on entry and 500 on exit.", ["500", "50"]),
+])  # fmt: skip
+def test_no_single_word_of_the_law_is_lost_unasked(was, now, said):
+    """KT-LO-01, F05: any word at all, and amounts that changed places."""
+    assert asked([was], [now]) == said
+
+
+def test_another_reading_counts_only_in_the_same_place():
+    """F04: another reader has the words, but in another provision."""
+    was = ["3. A fine of 500 naira is payable.", "4. A fee of 50 naira is payable."]
+    now = ["3. A fine of 50 naira is payable.", was[1]]
+    assert asked(was, now, {"ocr": " ".join(was)}) == ["500"]
+    was = ["3. It shall not sell goods.", "4. It shall sell goods."]
+    now = ["3. It shall sell goods.", was[1]]
+    assert asked(was, now, {"ocr": " ".join(was)}) == ["not"]
+
+
+def test_a_word_put_into_another_provision_is_lost_from_its_own():
+    was = ["3. It shall not sell.", "4. It shall lend."]
+    assert asked(was, ["3. It shall sell.", "4. It shall not lend."]) == ["not"]
+
+
+def test_an_item_number_read_twice_is_no_loss_and_a_note_lifted_out_has_moved():
+    """F16."""
+    assert asked(["(1) (l) quarterly returns to the Board."], ["(l) quarterly returns to the Board."]) == []
+    was = "3. The Board may sue. Powers of the Board"
+    page = {"page": 1, "nodes": [para(was)]}
+    saved = [
+        {
+            "page": 1,
+            "revision": 1,
+            "units": [para("3. The Board may sue.") | {"notes": ["Powers of the Board"]}],
+        }
+    ]
+    assert source_regions.left_out({"pages": [page]}, saved) == []
+
+
+@pytest.mark.parametrize("one,other,alike", [
+    ("GAZETTE 2", "GAZETTE 3", True),
+    ("5. Repealed.", "6. Repealed.", False),
+    ("Section 5", "Section 6", False),
+    ("Maximum penalty 2", "Maximum penalty 500", False),
+    ("FEDERAL GAZETTE", "Federal Gazette", True),
+])  # fmt: skip
+def test_only_a_page_number_may_differ_within_one_question(one, other, alike):
+    """F06."""
+    same = source_regions.running_head
+    assert (same(one, 2, True) == same(other, 3, True)) is alike
+    assert same("Pay 2", 2, False) != same("Pay 3", 3, False)  # not at the head or the foot of the page
+
+
+def test_a_lost_page_typed_again_is_compared_in_order():
+    """KT-LO-01: half of the words in any order was enough."""
+    flag = {"kind": "page_lost", "checks": {"ocr": "4. The Board shall not pay more than 500 naira."}}
+    read = {"pages": [{"page": 1, "nodes": [], "flags": [flag]}]}
+    typed = lambda words: [{"page": 1, "revision": 1, "units": [para(words)]}]  # noqa: E731
+    assert source_regions.left_out(read, typed("4. The Board shall not pay more than 500 naira.")) == []
+    found = source_regions.left_out(read, typed("4. The Board shall pay more than 50 naira."))
+    assert [i.message.split("”")[0].split("“")[1] for i in found] == ["not", "500"]
+
+
+def test_a_page_as_it_was_read_is_passed_without_a_closer_look(monkeypatch):
+    """F21: a list asks this of every page it counts. One word less, one moved, or a lost page is looked at."""
+    looked, closer = [], source_regions._outcomes
+    monkeypatch.setattr(source_regions, "_outcomes", lambda *a: looked.append(1) or closer(*a))
+    was = ["3. A person shall not sell.", "4. A person may lend."]
+    page = {"page": 1, "nodes": [para(words) for words in was]}
+
+    def asks(units, page=page):
+        looked.clear()
+        found = source_regions.left_out({"pages": [page]}, [{"page": 1, "revision": 1, "units": units}])
+        return len(found), len(looked)
+
+    assert asks([para(words) for words in was]) == (0, 0)
+    assert asks([para(" ".join(was))]) == (0, 0)  # divided another way
+    assert asks([para("3. A person shall sell."), para(was[1])]) == (1, 1)
+    assert asks([para(was[1]), para(was[0])]) == (0, 1)
+    flag = {"kind": "page_lost", "checks": {"ocr": was[0]}}
+    assert asks([], {"page": 1, "nodes": [], "flags": [flag]}) == (1, 1)
 
 
 def test_a_lost_word_is_shown_with_the_words_before_it():
@@ -194,11 +291,18 @@ def test_one_running_head_is_answered_once_and_lost_words_one_by_one(world, tmp_
     lost = [w for w in left(editor) if not w["like"]]
     assert len(heads) == len(lost) == 4 and len({w["like"] for w in heads}) == 1
 
-    def answer(warning):
-        body = {"key": warning["key"], "looked": True, "reason": "not_law", "like": True}
-        return editor.post(DOCUMENT + "/warnings", json=body).json()["marked"]
+    def answer(warning, *also):
+        body = {"key": warning["key"], "looked": True, "reason": "not_law", "also": [w["key"] for w in also]}
+        return editor.post(DOCUMENT + "/warnings", json=body)
 
-    assert answer(heads[2]) == 4 and answer(lost[0]) == 1
+    # Only what the person was shown is answered, and only where it is the same line (F06).
+    assert answer(heads[0], lost[0]).status_code == answer(lost[0], lost[1]).status_code == 422
+    assert answer(heads[0], {"key": "0" * 64}).status_code == 409
+    assert (
+        answer(heads[2], heads[0], heads[1]).json()["marked"] == 3 and answer(lost[0]).json()["marked"] == 1
+    )
+    assert [bool(w["looked"]) for w in left(editor)].count(True) == 4
+    assert answer(heads[3]).json()["marked"] == 1
     assert [bool(w["looked"]) for w in left(editor)].count(True) == 5
 
 
@@ -277,19 +381,76 @@ def test_the_receipt_names_the_source_that_was_checked(world, monkeypatch, turn)
 
 
 def test_an_original_that_is_not_the_one_retrieved_cannot_be_approved(world, monkeypatch, tmp_path):
-    """KR-AP-01: the PDF replaced and the note of where it came from kept."""
+    """KR-AP-01, F10: the PDF replaced and the note of where it came from kept, by a file of the same size and
+    time as well."""
     _, signer = reviewed(world, "2. Citation.")
-    known, whole = world[1].provenance, b"%PDF the original"
-    recorded = hashlib.sha256(whole).hexdigest()
+    known, whole, pdf = world[1].provenance, b"%PDF the original", tmp_path / f"{ACT}.pdf"
+    recorded = (
+        "sha256:" + hashlib.sha256(whole).hexdigest().upper()
+    )  # however the hash is written (AP-NEW-03)
     monkeypatch.setattr(world[1], "provenance", lambda act_id: {**known(act_id), "sha256": recorded})
-    (tmp_path / f"{ACT}.pdf").write_bytes(b"%PDF another file")
+    pdf.write_bytes(whole)
+    at = pdf.stat()
+    assert world[1].original_check(ACT, recorded) == "same"
+    pdf.write_bytes(b"%PDF one revision")
+    os.utime(pdf, ns=(at.st_atime_ns, at.st_mtime_ns))
     refused = approve(signer)
-    assert refused.status_code == 409 and "not the one that was retrieved" in refused.json()["message"]
-    (tmp_path / f"{ACT}.pdf").write_bytes(whole)
+    assert refused.status_code == 409 and f"{ACT}.pdf" in refused.json()["message"]
+    pdf.write_bytes(whole)
     assert approve(signer).is_success
+    assert world[0].approvals(ACT)[0]["materials"]["original_file"] == "same"
 
 
-@pytest.mark.parametrize("held", [b"incomplete cached image", JPEG[:-2], JPEG[:12], b""])
+@pytest.mark.parametrize("held,recorded,said", [(False, True, "not_held"), (True, False, "no_record")])
+def test_an_approval_says_when_the_original_could_not_be_compared(
+    world, monkeypatch, tmp_path, held, recorded, said
+):
+    """AP-NEW-01: most collections are uploaded without their PDFs, so this is told and signed, not refused."""
+    _, signer = reviewed(world, "2. Citation.")
+    known = {k: v for k, v in world[1].provenance(ACT).items() if k != "sha256"}
+    monkeypatch.setattr(world[1], "provenance", lambda _: known | ({"sha256": "1" * 64} if recorded else {}))
+    if held:
+        (tmp_path / f"{ACT}.pdf").write_bytes(b"%PDF")
+    assert signer.get(DOCUMENT).json()["source"]["comparable"] is False
+    assert approve(signer).is_success
+    assert world[0].approvals(ACT)[0]["materials"]["original_file"] == said
+
+
+@pytest.mark.parametrize("again", [{"looked": True, "reason": "not_printed"}, {"looked": False}])
+def test_a_reason_changed_while_the_approval_is_signed_does_not_contradict_it(longer, monkeypatch, again):
+    """F09: the change had passed its check of the approval, and was written after the signature."""
+    editor, signer = reviewed(longer, "2. Citation.")
+    [warning] = left(editor)
+    url = DOCUMENT + "/warnings"
+    assert editor.post(url, json={"key": warning["key"], "looked": True, "reason": "not_law"}).is_success
+    lock, signed = longer[0].lock_review, []
+
+    def signed_first(db, act_id):
+        if not signed:
+            signed.append(None)
+            signed[0] = approve(signer)
+        lock(db, act_id)
+
+    monkeypatch.setattr(longer[0], "lock_review", signed_first)
+    late = editor.post(url, json={"key": warning["key"], **again})
+    assert signed[0].is_success and late.status_code == 409
+    [now] = left(editor)
+    assert now["looked"]["why"] == source_regions.REASONS["not_law"]
+    assert signed_source(longer, signed[0])["reasons"][0]["why"] == "not_law"
+
+
+@pytest.mark.parametrize(
+    "held",
+    [
+        b"incomplete cached image",
+        JPEG[:-2],
+        JPEG[:12],
+        b"",
+        JPEG[: JPEG.index(b"\xff\xda") + 4]
+        + JPEG[-2:],  # the marks of a picture and nothing between them (F07)
+        JPEG[: JPEG.index(b"\xff\xda") + 14] + JPEG[-2:],
+    ],
+)
 def test_a_page_image_that_cannot_be_read_is_not_an_original_seen(world, monkeypatch, tmp_path, held):
     """R05: a file in the cache is not a page anyone could look at."""
     monkeypatch.setattr(world[1], "image", content.Library.image.__get__(world[1]))
@@ -419,6 +580,28 @@ def redirected(text, listed, target):
 
 
 @pytest.mark.parametrize(
+    "target", ["part_1", "part_1__book_1", "part_1__book_1__title_1", "part_2__book_4__title_1"]
+)
+def test_an_entry_called_section_opens_no_division(target):
+    """F15."""
+    from test_structure_uniform_acts import AUSCGIE
+
+    assert redirected(uniform_act(AUSCGIE), "Section 1", target) == ["contents_wrong"]
+
+
+@pytest.mark.parametrize("listed,opened,another", [
+    ("PART I", "PART II", True), ("PART II", "PART 2", False), ("FIRST SCHEDULE", "SECOND SCHEDULE", True),
+    ("SCHEDULE 1", "FIRST SCHEDULE", False), ("DEUXIEME PARTIE", "PARTIE 2", False), ("PART XIV", "PART XVI", True),
+    ("SCHEDULE A", "SCHEDULE B", True), ("SCHEDULE", "SCHEDULE", False), ("PART Il", "PART II", False),
+    ("PART I", "CHAPTER II", False), ("A4.", "R4.", True), ("A4.", "A4.", False), ("SOUS-TITRE4", "SOUS-TITRE 4", False),
+])  # fmt: skip
+def test_a_divisions_number_is_the_same_however_it_is_written(listed, opened, another):
+    """KT-RL-01, F15: "PART I" opened Part II, and "A4." opened "R4."."""
+    one, two = (structure.Node("part", "x", label=label) for label in (listed, opened))
+    assert structure_inventory._another_number(one, two) is another
+
+
+@pytest.mark.parametrize(
     "target", ["part_1__book_1", "part_1", "part_2__book_4__title_1", "part_1__book_1__title_3"]
 )
 @pytest.mark.parametrize("kept", ["whole list", "list cut after it", "list cut, one later entry"])
@@ -500,14 +683,24 @@ def built(*lines):
     return publication.build(LAW, [{"page": 1, "revision": 1, "units": [para(line) for line in lines]}])
 
 
+def start_of(text, words):
+    """Where the words stand, or where they stand the second time: (words, 2)."""
+    raw = text.serialized.text.encode()
+    words, time = words if isinstance(words, tuple) else (words, 1)
+    at = raw.index(words.encode())
+    return at if time == 1 else raw.index(words.encode(), at + 1)
+
+
 def place_of(text, words):
-    return structure_edits._boundary_evidence(text, text.serialized.text.encode().index(words.encode()))
+    return structure_edits._boundary_evidence(text, start_of(text, words))
 
 
 TWICE = (
     "Effective date\n3. This Act commences on 1 July.\nPayment instructions.\n"
     "Effective date\n3. This Act commences on 1 July.\nOriginal schedule."
 )
+SAME = "Effective date\n3. This Act commences on 1 July.\nOriginal schedule.\n"
+SECOND = ("3. This Act commences on 1 July.", 2)
 LONG = "3. This Act commences on 1 July. " + "It applies to every application pending on that day. " * 4
 
 
@@ -524,6 +717,15 @@ def test_a_correction_saved_before_whole_lines_were_kept_is_still_found(now, the
     wanted = text.serialized.text.encode().index(b"3. T") if there else None
     # As it was then: in the same unit it was saved in, or found whole wherever it moved on its page.
     assert structure_edits._found_again(text, old) == wanted
+
+
+def test_a_line_known_by_its_beginning_alone_needs_the_line_it_stood_beside():
+    """KT-RL-02: a line of just 120 characters, saved before whole lines were kept, and a longer one now."""
+    line = "3. " + "x" * 117
+    place = place_of(built(f"2. Fees.\n{line}\n4. Rules."), "3. x")
+    old = {key: place[key] for key in ("page", "unit", "byte", "before", "after")}
+    assert structure_edits._found_again(built("New.", f"2. Other.\n{line} and more\n5. Other."), old) is None
+    assert structure_edits._found_again(built("New.", f"2. Fees.\n{line}\n4. Rules."), old) is not None
 
 
 @pytest.mark.parametrize(
@@ -544,6 +746,11 @@ def test_a_correction_saved_before_whole_lines_were_kept_is_still_found(now, the
         ([TWICE], "3. This Act commences on 1 July.\nOriginal", [TWICE[: TWICE.index("Effective date", 9)]], None),
         ([TWICE], "3. This Act commences on 1 July.\nPayment", [TWICE], "3. This Act commences on 1 July.\nPayment"),
         ([TWICE], "3. This Act commences on 1 July.\nOriginal", [TWICE], "3. This Act commences on 1 July.\nOriginal"),
+        # F03: two copies beside the same lines on both sides. Both there: their order tells. One gone: nothing does.
+        ([SAME + SAME], SECOND, ["New.", SAME + SAME], SECOND),
+        ([SAME + SAME], SECOND, [SAME], None),
+        ([SAME + SAME], SECOND, [SAME + SAME[:15] + SAME[48:]], None),
+        ([SAME + SAME], SECOND, [SAME + SAME.replace("1 July", "2 July")], "3. This Act commences on 2 July."),
         # KR-H1-07: two copies, and the saved one corrected.
         (["2. A.\n3. It comences.\n4. B.\n3. It comences.\n5. C."], "3. It comences.\n5",
          ["2. A.\n3. It comences.\n4. B.\n3. It commences.\n5. C."], "3. It commences."),
@@ -552,7 +759,7 @@ def test_a_correction_saved_before_whole_lines_were_kept_is_still_found(now, the
 def test_a_correction_is_offered_only_at_its_own_line(then, line, now, at):
     place, text = place_of(built(*then), line), built(*now)
     found = structure_edits._found_again(text, place)
-    assert found == (None if at is None else text.serialized.text.encode().index(at.encode()))
+    assert found == (None if at is None else start_of(text, at))
 
 
 # --- what an approval covers (C04, C11, KF-H1-05, KF-H1-06) -----------------------------------------------
@@ -597,3 +804,31 @@ def test_a_receipt_names_everything_that_was_signed(world):
         snapshots.add(approve(signer, expected=revision, **change).json()["receipt"]["snapshot"])
     row = world[0].approvals(ACT)[0]
     assert len(snapshots) == 3 and row["source_manifest"]
+
+
+def test_a_receipt_would_not_be_the_same_with_anything_it_records_changed(world, monkeypatch):
+    """KR-AP-03: three decisions have three numbers, so a receipt made from the number alone passed."""
+    _, signer = reviewed(world, "2. Citation.")
+    body = {
+        "expected_revision": 0,
+        "decision": "approved",
+        "rights_basis": "s.3(b)",
+        "materials": MATERIALS,
+        "shown": shown(signer),
+        "comparison": signer.get(DOCUMENT).json()["comparison"],
+    }
+    body |= signer.post(DOCUMENT + "/approval/preview", json=body).json()
+
+    def receipt():
+        answer = signer.post(DOCUMENT + "/approval", json=body)
+        assert answer.is_success, answer.text
+        return answer.json()["receipt"]["snapshot"]
+
+    first, [row] = receipt(), world[0].approvals(ACT)
+    assert receipt() == first  # the same decision, asked again
+    free = {"id", "command_id", "created_at", "revision"}  # the revision is how it is found
+    assert {"rights_basis", "materials", "content_sha256", "text_sha256", "note"} <= set(row) - free
+    for name in set(row) - free:
+        changed = [row | {name: "something else"}]
+        monkeypatch.setattr(world[0], "approvals", lambda act_id, rows=changed: rows)
+        assert receipt() != first, name

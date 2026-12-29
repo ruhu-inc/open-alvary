@@ -2,7 +2,7 @@
 
 import pytest
 from test_publish import decisions as decisions
-from test_workbench import ACT, approve, confirm_details, flag_id, save, shown, signed_in
+from test_workbench import ACT, approve, confirm_details, explain, flag_id, save, shown, signed_in
 from test_workbench import world as world
 
 from demo.quality.corrections import BODY
@@ -18,6 +18,7 @@ def ready(world, monkeypatch):
     assert save(editor, resolutions={flag_id(): {"decision": "use_check", "reader": "mineru"}}).is_success
     assert save(editor, page=2, units=[{"kind": "paragraph", "text": BODY}]).is_success
     assert confirm_details(editor).is_success
+    explain(editor)
     signer = signed_in(world, "approver@example.org")
     assert approve(signer).is_success
     monkeypatch.setenv("ALVARY_REVIEW_CLAIMS", "enforce")

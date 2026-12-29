@@ -18,10 +18,12 @@ import argparse
 import json
 import sys
 
+from sqlalchemy import text
+
 from api.catalogue import SourceUnavailable
 from operations.coverage import AttestationIn
 from operations.coverage import stage as stage_coverage
-from operations.dated_reviews import DatedReviewFile, Refused, _open, _service, activate, stage
+from operations.dated_reviews import DatedReviewFile, Refused, _open, _service, activate, stage, too_early
 
 PIN_NAMES = ("selected", "fallback", "translation", "previous")
 
@@ -133,14 +135,32 @@ def complete(service, held: dict) -> tuple[DatedReviewFile, tuple[AttestationIn,
     return DatedReviewFile.model_validate({"mappings": mappings, "reviews": reviews}), coverage
 
 
+def in_time(conn, t: dict, file: DatedReviewFile) -> tuple[DatedReviewFile, list[str]]:
+    """The file without the reviews that start before a text they rest on, and why each was held back. One
+    such review, approved before the workbench asked, does not keep the sound ones out (KT-AP-05). A
+    revision recorded already stays: it is only found again."""
+    recorded = set(conn.execute(text(f"SELECT review_id, revision FROM {t['dated_review']}")).tuples())
+    from_: dict[str, int] = {}
+    why = []
+    for r in file.reviews:
+        if r.review_state == "approved" and (r.id, r.revision) not in recorded:
+            if early := too_early(r.review()):
+                from_[r.id] = min(from_.get(r.id, r.revision), r.revision)
+                why.append(f"{r.id}: {early}")
+    kept = tuple(r for r in file.reviews if r.revision < from_.get(r.id, r.revision + 1))
+    return file.model_copy(update={"reviews": kept}), why
+
+
 def stage_held(engine, held: dict) -> dict:
     """Find, then stage: the mappings and reviews in one transaction, the coverage statements in another.
     A rerun changes nothing: a revision already held with the same content is left."""
     with engine.connect() as conn:
-        _open(conn, write=False)
+        t = _open(conn, write=False)
         file, coverage = complete(_service(conn), held)
+        file, held_back = in_time(conn, t, file)
     report = stage(engine, file)
-    return report | {f"coverage_{k}": v for k, v in stage_coverage(engine, coverage).items()}
+    report |= {f"coverage_{k}": v for k, v in stage_coverage(engine, coverage).items()}
+    return report | ({"held_back": held_back} if held_back else {})
 
 
 def main(argv=None) -> int:

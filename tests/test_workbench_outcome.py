@@ -78,6 +78,13 @@ def text(version="ver_1", content=HASH):
         (text(version="ver_2"), "unconfirmed"),
         ((410, {}), "gone"),
         ((503, {}), "unconfirmed"),
+        # F13, KT-AP-07: well-made JSON of another shape is no text, and no error here.
+        ((200, {}), "unconfirmed"),
+        ((200, {"text": "unavailable"}), "unconfirmed"),
+        ((200, {"text": ["unavailable"]}), "unconfirmed"),
+        ((200, {**text()[1], "nodes": 5}), "unconfirmed"),
+        ((200, {**text()[1], "nodes": ["x"]}), "unconfirmed"),
+        ((200, {"text": {**text()[1]["text"], "language": 5}}), "unconfirmed"),
         (OSError("down"), "unconfirmed"),
         (ValueError("not JSON"), "unconfirmed"),
     ],
@@ -95,6 +102,14 @@ def test_only_the_public_site_itself_confirms_what_readers_are_sent(monkeypatch,
     said = outcome.served("a/b", status(), {2: HASH}, get)
     assert said["state"] == state
     assert asked == ["https://public.example/site/v1/sources/a%2Fb/text?version=ver_1"]
+
+
+def test_the_details_are_confirmed_only_by_an_answer_that_names_the_record(monkeypatch):
+    """KT-AP-02, F11."""
+    monkeypatch.setenv(outcome.SITE, "https://public.example")
+    was = status(text="withdrawn")
+    for body, state in (({"id": "a"}, "details"), ({"id": "b"}, "unconfirmed"), ({}, "unconfirmed")):
+        assert outcome.served("a", was, {2: HASH}, lambda _, body=body: (200, body))["state"] == state
 
 
 @pytest.mark.parametrize("sent", ["redirect", "list", "cut short", "not http"])

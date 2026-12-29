@@ -82,6 +82,16 @@ try{
   expect((await page.request.post(address,{headers:{"X-CSRF-Token":csrf,Origin:origin},
     data:{units,status:"checked",expected_revision:latest.revision,resolutions:latest.resolutions,comment:""}})).status()).toBe(200);
 
+  // Words of the original that the review took out: each has its reason before anyone may approve.
+  await open(`#/doc/${ACT}`);
+  const asked=page.locator("#text-check .left-out-reason");
+  await expect(asked.first()).toBeVisible();
+  for(let left=await asked.count();left;left--){
+    await asked.first().locator("select").selectOption("not_law");
+    await asked.first().getByRole("button",{name:/^Save the reason/}).click();
+    await expect(asked).toHaveCount(left-1);
+  }
+
   await signIn("approver@example.org");
   await open("#/");
   await expect(search).toHaveValue("");

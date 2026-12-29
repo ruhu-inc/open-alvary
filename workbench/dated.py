@@ -743,7 +743,9 @@ def install(app: FastAPI, store, library, review, siblings=None) -> None:
                 )
             try:
                 if kind == "reviews":
-                    check_review(item, held, names)
+                    # Asked again here: one proposed before the rule is not approved past it (KT-AP-05).
+                    if early := too_early(check_review(item, held, names).review()):
+                        raise HTTPException(409, f"{early[0].upper()}{early[1:]}. Propose the review again.")
                     if found := clash(work, item, held):
                         raise HTTPException(409, found)
                 elif kind == "coverage":

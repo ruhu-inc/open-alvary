@@ -188,6 +188,7 @@ import hashlib
 import re
 import unicodedata
 from dataclasses import dataclass, field, replace
+from functools import cached_property
 
 from workbench.serialize import Issue, Leaf, Serialized, clean, place
 from workbench.store import canonical_json
@@ -3540,11 +3541,71 @@ class NigerianConstitutionBuilder(ActBuilder):
             self.notes_to(owner, False)
             self.hold(owner, index)
             return
+        if self.region == "body" and leaf.role == "text" and self.titles_next(index, leaf):
+            self.pending_notes.append(index)  # held by the section it is over, as a margin note is (F17)
+            return
+        if self.region == "body" and leaf.role == "text":
+            self.title_run_on(index, leaf)
         super().place(index, leaf)
+
+    def title_run_on(self, index: int, leaf: Leaf) -> None:
+        """Say where the arrangement's title for the next section closes a paragraph of the one before it: the
+        machine ran the two lines together, and only a person can part them on the page."""
+        following = self.next_text(index)
+        found = SECTION.match(following.text) if following is not None else None
+        title = re.findall(r"\w+", self.arranged.get(self.number(found), "").casefold()) if found else []
+        words = re.findall(r"\w+", leaf.text.casefold())
+        if title and len(words) > len(title) and words[-len(title) :] == title:
+            before = leaf.text.rstrip(" .")[: -len(self.arranged[self.number(found)])].rstrip()
+            if before.endswith((".", ";", ":", "—", "?")):  # a sentence ended, and the title begins
+                self.issue(
+                    "warning",
+                    "title_run_on",
+                    leaf,
+                    f"“{self.arranged[self.number(found)][:60]}” is the title of section {found.group(1)}, and is "
+                    "at the end of the words before it: put it in a paragraph of its own",
+                )
+
+    def titles_next(self, index: int, leaf: Leaf) -> bool:
+        """Whether a line is the title of the section after it ("Social Objectives." over section 17): the one the
+        arrangement gives that section, or, where the arrangement's own line for it was not read, a short line
+        that begins with a capital and ends the way titles do."""
+        following = self.next_text(index)
+        found = SECTION.match(following.text) if following is not None else None
+        if (
+            not found
+            or self.depth_of(leaf) is not None
+            or CHAPTER.match(leaf.text)
+            or NG_PART.match(leaf.text)
+        ):
+            return False
+        number = self.number(found)
+        if self.last_section and number <= self.last_section[0]:
+            return False
+        words = re.findall(r"\w+", leaf.text.casefold())
+        if listed := self.arranged.get(number):
+            return words == re.findall(r"\w+", listed.casefold())
+        return (
+            0 < len(words) <= 12
+            and leaf.text[:1].isupper()
+            and leaf.text.rstrip().endswith(".")
+            and "—" not in leaf.text
+        )
+
+    @cached_property
+    def arranged(self) -> dict[int, str]:
+        """What the arrangement of sections calls each section it lists."""
+        lines = (SECTION.match(leaf.text) for leaf in self.leaves[self.contents_at : self.preamble_at])
+        found: dict[int, str] = {}
+        for line in filter(None, lines):
+            found.setdefault(self.number(line), line.string[line.end(1) :].strip(" .—–-"))
+        return found
 
     def out_of_run(self, index: int, leaf: Leaf) -> bool:
         """Whether a line's number is not above the last section's while the next section's is: the last number was
-        right, and this is no section. Where the next one's is not above it either, the last was misread."""
+        right, and this is no section. Where the next one's is not above it either, the last was misread. So it was
+        where this is the last one's number again and a number is missing just before or just after: one of the two
+        was misread, and both are sections, said to be repeated and missing (F18)."""
         found = SECTION.match(leaf.text) if leaf.role == "text" else None
         if not found or not self.last_section or self.number(found) > self.last_section[0]:
             return False
@@ -3556,6 +3617,15 @@ class NigerianConstitutionBuilder(ActBuilder):
             if line.role == "text"
         )
         following = next((self.number(match) for match in later if match), None)
+        if self.number(found) == self.last_section[0]:
+            before = [
+                self.number(m)
+                for n in self.root.walk()
+                if n.kind == "section" and (m := SECTION.match(n.label))
+            ]
+            skipped = len(before) > 1 and self.last_section[0] > before[-2] + 1
+            if skipped or following == self.last_section[0] + 2:
+                return False
         return following is None or following > self.last_section[0]
 
     @staticmethod

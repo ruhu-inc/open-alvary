@@ -123,6 +123,70 @@ def test_a_section_after_a_misread_number_is_still_a_section():
     assert {"sec_3", "sec_4"} <= set(by_locator(result))
 
 
+@pytest.mark.parametrize("numbers", [[1, 3, 3, 4], [1, 2, 2, 4], [1, 2, 3, 3, 5]])
+def test_a_section_whose_neighbour_was_misread_as_its_number_stays_a_section(numbers):
+    """F18: one digit misread folded the real section into the one before it."""
+    clauses = [
+        para(f"{n}. Real clause {letter} must apply.") for n, letter in zip(numbers, "ABCDE", strict=False)
+    ]
+    text, result = constitution(
+        [[para("We the people of the Federal Republic of Zorbelia."), head("CHAPTER I"), *clauses]]
+    )
+    sections = [span(text, node) for node in result.nodes if node.kind == "section"]
+    assert len(sections) == len(numbers) and all(words.count("clause") == 1 for words in sections)
+    assert {"repeated_locator", "sections_missing"} <= set(codes(result))
+
+
+def test_a_title_printed_over_a_section_is_that_sections():
+    """F17: "Social Objectives." closed section 16, and section 17 had no heading."""
+    pages = [
+        CONSTITUTION[0],
+        [
+            *CONSTITUTION[1][:7],
+            para("The Republic."),  # as the arrangement has it
+            para("2.—(1) Zorbelia is one."),
+            para("(2) It is whole. The republic."),
+            head("CHAPTER II"),
+            para("The Assembly."),
+            para("3. There shall be an Assembly."),
+            para("Quarrels."),  # not what the arrangement calls section 4
+            para("4. The Assembly settles quibbles."),
+            para("Zorvilles and mayors."),  # the arrangement has no section 5
+            para("5. There are Zorvilles."),
+            para("as the case may be."),
+            para("6. There are mayors."),
+        ],
+    ]
+    text, result = constitution(pages)
+    spans_nest(text, result)
+    nodes = by_locator(result)
+    headings = {n: nodes[f"sec_{n}"].heading for n in range(1, 7)}
+    assert headings == {
+        1: "",
+        2: "The Republic.",
+        3: "The Assembly.",
+        4: "",
+        5: "Zorvilles and mayors.",
+        6: "",
+    }
+    assert span(text, nodes["sec_2"]).startswith("The Republic.\n") and "Quarrels." in span(
+        text, nodes["sec_3"]
+    )
+    assert span(text, nodes["sec_5"]).rstrip().endswith("as the case may be.")
+
+
+def test_a_title_run_into_the_words_before_it_is_named():
+    page = [
+        u if "supreme" not in u["text"] else para("1.—(1) This is supreme. The Republic.")
+        for u in CONSTITUTION[1]
+    ]
+    page = [u for u in page if not u["text"].startswith("(2) Zorbelia shall")]
+    _, result = constitution([CONSTITUTION[0], page])
+    [issue] = [i for i in result.issues if i.code == "title_run_on"]
+    assert "“The Republic” is the title of section 2" in issue.message
+    assert "title_run_on" not in codes(constitution()[1])
+
+
 def test_a_margin_note_before_the_number_is_the_sections_heading():
     _, result = constitution()
     assert by_locator(result)["sec_4"].heading == "Quibbles"

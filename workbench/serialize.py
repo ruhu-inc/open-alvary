@@ -36,6 +36,7 @@ class Issue:
     page: int | None
     unit: int | None
     message: str
+    same: str | None = None  # the question it shares with others of its kind (source_regions.running_head)
 
 
 @dataclass

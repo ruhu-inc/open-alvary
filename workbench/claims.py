@@ -999,12 +999,12 @@ def guard(
             "saved_over_claim": True,
         }
 
-    def implicit(new_token: str, expires_at: datetime) -> dict:
+    def implicit(new_token: str, expires_at: datetime, task: str = "review") -> dict:
         return {
             "work_id": work_id,
             "account": account,
             "label": UNLABELLED,
-            "task": "review",
+            "task": task,
             "claim_token": new_token,
             "claim_expires_at": expires_at.isoformat(),
             "implicit": True,
@@ -1051,13 +1051,13 @@ def guard(
                     "work_id": work_id,
                     "account": account,
                     "label": UNLABELLED,
-                    "task": "review",
+                    "task": held.task,
                     "implicit": False,
                 }
             new_token = secrets.token_urlsafe(32)
             renewed = _extend(db, work_id, held.token_hash, minutes, new_hash=digest(new_token), active=True)
             if renewed is not None:
-                return implicit(new_token, renewed)
+                return implicit(new_token, renewed, held.task)
         if is_privileged:
             return over_claim(held)
         return refuse_or_warn(

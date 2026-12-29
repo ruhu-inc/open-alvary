@@ -269,7 +269,6 @@ class Library:
         }
         self._details: dict[str, dict] = {}
         self._unassessed: set[str] = set()
-        self._hashed: dict[tuple, str] = {}  # the originals held here, by path, time and size
         self._lock = threading.Lock()
 
     def documents(self) -> list[dict]:
@@ -468,22 +467,18 @@ class Library:
             raise FileNotFoundError(act_id)
         return path
 
-    def original_matches(self, act_id: str, recorded: str | None) -> bool:
-        """Whether the original file held here is the one its provenance records (KR-AP-01). A file not
-        fetched yet, or with no recorded hash, has nothing to disagree with."""
-        manifest, staging = self._where(act_id)
-        source = self._index[act_id].get("source_object") if manifest.get("_remote") else None
-        path = staging / "sources" / Path(source).name if source else staging / f"{act_id}.pdf"
-        if not recorded or not path.exists():
-            return True
-        seen = path.stat()
-        key = (str(path), seen.st_mtime_ns, seen.st_size)
-        if key not in self._hashed:
-            if len(self._hashed) >= 1000:
-                self._hashed.clear()
-            with path.open("rb") as file:
-                self._hashed[key] = hashlib.file_digest(file, "sha256").hexdigest()
-        return self._hashed[key] == recorded
+    def original_check(self, act_id: str, recorded: str | None) -> str:
+        """What the original file's own bytes say of it, read afresh each time it is asked (KR-AP-01, F10):
+        ``same`` as the file that was retrieved; ``other``; ``not_held``, where this workbench has only the
+        pictures of its pages (a collection prepared here is uploaded without its PDFs) or the document was a
+        web page; or ``no_record``, where nothing says what was retrieved."""
+        if self.web_page(act_id) or not self.has_original(act_id):
+            return "not_held"
+        if not recorded:
+            return "no_record"
+        with self._here(act_id, ".pdf").open("rb") as file:
+            held = hashlib.file_digest(file, "sha256").hexdigest()
+        return "same" if held == recorded.strip().lower().removeprefix("sha256:") else "other"
 
     def reading(self, act_id: str) -> dict:
         """The reconciled reading, each page with its text-layer evidence as page["native"] where
@@ -605,22 +600,53 @@ class Library:
 
 
 def whole_jpeg(path: Path) -> bool:
-    """Whether a file is a JPEG from its first mark to its last, with a picture's size in it."""
+    """Whether a file is a JPEG from its first mark to its last, with a picture's size in it and enough
+    after that to be a picture of that size: each block of it takes at least the shortest codes the file
+    itself defines, so a scan emptied out or cut to a stub is no picture (R05, F07)."""
     try:
-        raw = path.read_bytes()
+        raw = path.read_bytes().rstrip(b"\0")
     except OSError:
         return False
-    if not raw.startswith(b"\xff\xd8") or not raw.rstrip(b"\0").endswith(b"\xff\xd9"):
+    if not raw.startswith(b"\xff\xd8") or not raw.endswith(b"\xff\xd9"):
         return False
-    at, sized = 2, False
+    at, frame, shortest = 2, None, {}
     while at + 4 <= len(raw) and raw[at] == 0xFF:
         mark, length = raw[at + 1], int.from_bytes(raw[at + 2 : at + 4], "big")
+        part = raw[at + 4 : at + 2 + length]
         if 0xC0 <= mark <= 0xCF and mark not in (0xC4, 0xC8, 0xCC):
-            sized = any(raw[at + 5 : at + 7]) and any(raw[at + 7 : at + 9])
+            if len(part) < 6 or len(part) < 6 + 3 * part[5]:
+                return False
+            high, wide = int.from_bytes(part[1:3], "big"), int.from_bytes(part[3:5], "big")
+            parts = {part[i]: (part[i + 1] >> 4, part[i + 1] & 15) for i in range(6, 6 + 3 * part[5], 3)}
+            frame = (mark, high, wide, parts)
+        while mark == 0xC4 and len(part) >= 17:  # the codes: how many there are of each length, 1 to 16 bits
+            counts = part[1:17]
+            shortest[part[0]] = next((bits for bits, n in enumerate(counts, 1) if n), 1)
+            part = part[17 + sum(counts) :]
         if mark == 0xDA:  # the picture itself follows
-            return sized
+            return frame is not None and len(raw) - 2 - (at + 2 + length) >= _least(frame, part, shortest)
         at += 2 + length
     return False
+
+
+def _least(frame: tuple, scan: bytes, shortest: dict[int, int]) -> int | float:
+    """The fewest bytes the first scan of a JPEG can take; infinity where it is a picture of nothing."""
+    mark, high, wide, parts = frame
+    if not high or not wide or not scan or len(scan) < 1 + 2 * scan[0] + 3:
+        return float("inf")
+    chosen = [(parts.get(scan[i]), scan[i + 1]) for i in range(1, 1 + 2 * scan[0], 2)]
+    if not chosen or any(not size or not all(size) for size, _ in chosen):
+        return float("inf")
+    across, down = (max(size[n] for size in parts.values()) for n in (0, 1))
+    first, last = scan[1 + 2 * scan[0] : 3 + 2 * scan[0]]
+    bits = 0
+    for (h, v), tables in chosen:
+        blocks = -(-wide * h // (across * 8)) * -(-high * v // (down * 8))
+        codes = (shortest.get(tables >> 4, 1) if first == 0 else 0) + (
+            shortest.get(0x10 | tables & 15, 1) if last and mark in (0xC0, 0xC1) else 0
+        )
+        bits += blocks * codes
+    return max(1, bits // 8) if mark < 0xC9 else 1  # arithmetic coding has no shortest code
 
 
 def _from_reading(staging: Path, act_id: str, page: int, key: str) -> list[dict]:

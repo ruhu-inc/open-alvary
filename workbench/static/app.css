@@ -39,7 +39,10 @@ input:not([type=checkbox]):not([type=radio]):focus-visible, select:focus-visible
 input:is([type=checkbox], [type=radio]):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .field-error { color: var(--high); font-size: 13px; }
 .series-cell { display: grid; gap: .15rem; }
-.bar { position: sticky; top: 0; z-index: 5; display: flex; gap: 1rem; align-items: center; padding: .55rem 1rem; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+/* The bar and the page under it keep one margin, and one width on a wide screen: their edges are in line. */
+:root { --page: 1700px; --edge: 1.5rem; }
+@media (max-width: 640px) { :root { --edge: 1rem; } }
+.bar { position: sticky; top: 0; z-index: 5; display: flex; gap: 1rem; align-items: center; padding: .55rem max(var(--edge), calc((100% - var(--page)) / 2 + var(--edge))); background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .brand { display: inline-flex; align-items: center; gap: .5rem; text-decoration: none; color: var(--ink); white-space: nowrap; }
 .brand-mark { color: var(--accent); flex: none; }
 .brand-name { font-family: var(--serif); font-size: 1.2rem; letter-spacing: -.01em; }
@@ -49,7 +52,7 @@ input:is([type=checkbox], [type=radio]):focus-visible { outline: 2px solid var(-
 #who .nav-link { color: var(--ink); font-weight: 600; text-decoration: none; padding: .2rem .1rem; border-bottom: 2px solid transparent; }
 #who .nav-link:hover, #who .nav-link.on { border-bottom-color: var(--accent); }
 #who .who-name { color: var(--ink); white-space: nowrap; }
-main { padding: 1rem; max-width: 1700px; margin: 0 auto; }
+main { padding: 1rem var(--edge); max-width: var(--page); margin: 0 auto; }
 .muted { color: var(--muted); }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 1rem; margin-bottom: 1rem; }
 .signin { max-width: 26rem; margin: 4rem auto; }
@@ -552,6 +555,15 @@ label.check { display: block; margin: 4px 0; font-size: 14px; }
 .publication-line { margin: .6rem 0; }
 table.publishing { width: 100%; border-collapse: collapse; }
 table.publishing th, table.publishing td { text-align: left; padding: .35rem .5rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+table.publishing td { overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  /* One part under another: beside each other the title is a few letters wide (KT-UI-06). */
+  table.publishing thead { display: none; }
+  table.publishing, table.publishing tbody, table.publishing tr, table.publishing td { display: block; }
+  table.publishing tr { padding: .5rem 0; border-bottom: 1px solid var(--line); }
+  table.publishing td { border-bottom: 0; padding: .15rem 0; }
+  table.publishing td[data-label]::before { content: attr(data-label) ": "; color: var(--muted); }
+}
 .pill.low { background: var(--low-bg); color: var(--ink); }
 
 /* The Traffic section: one hue for what is measured; numbers and labels stay in plain ink. */

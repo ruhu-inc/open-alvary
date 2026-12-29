@@ -302,7 +302,8 @@ def calibrate(library, store, document_ids: list[str]) -> dict:
         built = publication.build(publication.as_confirmed(library.act(document_id), store), final, reading)
         issues: dict[int, int] = {}
         for issue in [*built.errors, *built.warnings]:
-            if issue.page is not None:
+            # What review took out is asked about by itself, and is no doubt about the reading.
+            if issue.page is not None and issue.code != "left_out":
                 issues[issue.page] = issues.get(issue.page, 0) + 1
         found = routes(reading, issues)
         counts: dict[str, dict[str, int]] = {}

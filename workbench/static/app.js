@@ -365,10 +365,13 @@ async function sendWorkbenchRequest(path, method, payload) {
   if (method !== "GET") options.headers["X-CSRF-Token"] = app.csrf;
   const claimToken = claimsOn() ? claimTokenForPath(path) : null;
   if (claimToken) options.headers["X-Claim-Token"] = claimToken;
-  let response;
+  let response, words;
   try {
     response = await fetch(path, options);
+    words = await response.text(); // an answer cut off on its way is no answer, whatever its first line said
   } catch {
+    // A reload may cut the request off a moment before the page is told that it is going.
+    if (!leavingPage) await new Promise((resolve) => setTimeout(resolve, 50));
     if (leavingPage) return new Promise(() => {});
     // Unreachable, or a proxy redirect the CSP blocked. The request may have arrived, so it is not sent
     // again by itself: the person tries again once the notice has gone.
@@ -376,8 +379,7 @@ async function sendWorkbenchRequest(path, method, payload) {
     throw new Error("The workbench could not be reached. Nothing more was sent; try again once it is back.");
   }
   let data = null;
-  try { data = await response.json(); } catch { data = null; }
-  if (leavingPage && data === null) return new Promise(() => {});   // the answer was cut off with the page
+  try { data = JSON.parse(words); } catch { data = null; }
   if (response.status === 401 && (data === null || typeof data !== "object")) {
     // The proxy's session ended and the request never reached the workbench: send it again once renewed.
     await proxyRenewed();
@@ -1468,6 +1470,7 @@ const ISSUES = { // most consequential first
   unlettered_items: "Items with no printed letter",
   section_indented: "Sections set in too far",
   margin_note_in_words: "Margin notes left in the words",
+  title_run_on: "Section titles run into the section before",
   heading_in_words: "Headings joined to the words after them",
   lower_case_alinea: "Paragraphs beginning in lower case",
   doubled_word: "Words doubled in editing",
@@ -1584,7 +1587,14 @@ function textCheckCard(actId, text, approved = false) {
     button.disabled = true;
     why.addEventListener("change", () => { button.disabled = !why.value; });
     return el("span", { class: "left-out-reason" }, why, " ", button, " ",
-      el("a", { href: `#/doc/${encodeURIComponent(actId)}/page/${issue.page}`, text: same.length > 1 ? `Put it back on page ${issue.page}` : "Put it back on the page" }));
+      putBack(same));
+  };
+  // Every page a line was left out of, each a way to put it back; and each wording, where a page's number is in it.
+  const putBack = (same) => el("span", {}, same.length > 1 ? "Put it back on " : "", same.flatMap((issue, i) => [i ? ", " : "",
+    el("a", { href: `#/doc/${encodeURIComponent(actId)}/page/${issue.page}`, text: same.length > 1 ? `page ${issue.page}` : "Put it back on the page" })]));
+  const wordings = (same) => {
+    const first = same[0].words, others = [...new Set(same.map((issue) => issue.words))].slice(1);
+    return others.length ? [first, el("span", { class: "muted" }, "; also ", others.map((words) => words.replace(/^[^“]*/, "")).join(", "))] : [first];
   };
   const alike = (list) => {
     const rows = new Map();
@@ -1601,7 +1611,7 @@ function textCheckCard(actId, text, approved = false) {
         button.disabled = true;
         let result;
         try {
-          result = await api(`/api/documents/${encodeURIComponent(actId)}/warnings`, { method: "POST", body: { key: issue.key, looked, ...(reason ? { reason: reason() } : {}), ...(same.length > 1 ? { like: true } : {}) } });
+          result = await api(`/api/documents/${encodeURIComponent(actId)}/warnings`, { method: "POST", body: { key: issue.key, looked, ...(reason ? { reason: reason() } : {}), ...(same.length > 1 ? { also: same.slice(1).map((other) => other.key) } : {}) } });
         } catch (error) { button.disabled = false; return toast(error.message); }
         if (!result.ok) { button.disabled = false; return toast(message(result)); }
         toast(reason ? "Reason saved" : looked ? "Marked as looked at" : "Back on the list");
@@ -1624,9 +1634,10 @@ function textCheckCard(actId, text, approved = false) {
     const ordered = [...byCode].sort(([a], [b]) => rank(a) - rank(b));
     return el("ul", { class: "issues" }, ordered.map(([code, list]) => el("li", { class: tone },
       el("details", { open: tone === "high" || code === "left_out" || undefined, "data-group": code },
-        el("summary", { text: `${ISSUES[code] || code} (${list.length})` }),
+        el("summary", { text: `${ISSUES[code] || code} (${code === "left_out" && tone === "warn" && alike(list).length < list.length
+          ? `${plural(alike(list).length, "question", "questions")}, ${plural(list.length, "place", "places")}` : list.length})` }),
         el("ul", {}, code === "left_out" && tone === "warn"
-          ? alike(list).map((same) => el("li", {}, ...pagesOf(same), " · ", same[0].words, " ", say(same[0], same)))
+          ? alike(list).map((same) => el("li", {}, ...pagesOf(same), " · ", ...wordings(same), " ", say(same[0], same)))
           : list.slice(0, 25).map((issue) => el("li", {}, page(issue.page), page(issue.page) ? " · " : "", issue.words, tone === "warn" ? " " : null, tone === "warn" ? mark(issue, true) : null))),
         code !== "left_out" && list.length > 25 ? el("p", { class: "muted", text: `and ${list.length - 25} more` }) : null))));
   };
@@ -1644,7 +1655,8 @@ function textCheckCard(actId, text, approved = false) {
     toLookAt.length ? el("div", {}, el("h4", { text: "To look at" }), grouped(toLookAt, "warn")) : el("p", {}, pill("ok", lookedAt.length ? "Nothing left to look at" : "Nothing to look at")),
     lookedAt.length ? el("details", { class: "looked", "data-group": "looked" }, el("summary", { text: `Looked at (${lookedAt.length})` }),
       el("ul", { class: "issues" }, lookedAt.map((issue) => el("li", {}, page(issue.page), page(issue.page) ? " · " : "", issue.words,
-        el("span", { class: "muted small", text: `${issue.looked.why ? ` · ${issue.looked.why}` : ""} · ${issue.looked.by}, ${ago(issue.looked.at)} ` }), mark(issue, false))))) : null,
+        el("span", { class: "muted small", text: `${issue.looked.why ? ` · ${issue.looked.why}` : ""} · ${issue.looked.by}, ${ago(issue.looked.at)} ` }),
+        approved && issue.code === "left_out" ? el("span", { class: "muted small", text: "Signed with the approval." }) : mark(issue, false))))) : null,
     el("p", {}, el("a", { href: `/api/documents/${encodeURIComponent(actId)}/canonical`, target: "_blank", rel: "noopener", text: "The text and structure as they would be published (JSON)" })));
 }
 
@@ -2062,15 +2074,32 @@ function approvalPanel(actId, data, current) {
         el("dt", { text: "Citation" }), el("dd", { text: shown.citation || "—" }),
         el("dt", { text: "Summary" }), el("dd", { text: shown.summary || "None" }),
         el("dt", { text: "Other names" }), el("dd", { text: shown.aliases.length ? shown.aliases.join("; ") : "None" })),
-      shown.names_left ? el("p", { class: "notice warn", text: "A withheld name is still in this wording. Edit the details before approving." }) : null) : null;
-    panel.append(
+      shown.names_left ? el("p", { class: "notice warn", text: (shown.unexplained || []).length
+        ? `These words may name who is withheld: ${shown.unexplained.join(", ")}. No party still named has them. In the details, name every party and mark who is withheld (a withheld name is never published), or edit the title.`
+        : "A withheld name is still in this wording. Edit the details before approving." }) : null) : null;
+    const held = data.source || {};
+    const uncompared = held.comparable ? null : el("p", { class: "notice", text: held.original_pdf
+      ? "Nothing records which file was retrieved, so the original held here cannot be compared with it. The approval will say so."
+      : "The original file itself is not held in this workbench, only the pictures of its pages, so it cannot be compared with the file that was retrieved. The approval will say so." });
+    const canSend = ready.ready && !ready.left_out?.length && !data.structure_tasks && !edit?.stale && !choice?.unavailable;
+    const form = [
       ...(wording ? [wording] : []),
+      uncompared,
       field("Rights basis", basis),
       el("h4", { text: `Verification (confirm each against ${data.act.type === "judgment" || data.act.type === "ruling" ? "the official source" : "the gazette"})` }), el("div", { class: "materials" }, boxes.map((b) => b.row)),
       field("Note for the record (optional)", note),
+      el("p", {}, el("button", { class: "primary", text: current ? "Approve it again" : "Approve this document", disabled: !canSend, on: { click: () => send("approved") } }),
+        canSend ? null : el("span", { class: "muted small", text: " First finish what is listed above." })),
+    ];
+    // An approval that stands needs no second one: the form waits behind its own words, and is not offered at
+    // all where a new approval would be refused.
+    if (!current) panel.append(...form.filter(Boolean));
+    else if (canSend) panel.append(el("details", { class: "approve-again" }, el("summary", { text: "Approve it again" }),
+      el("p", { class: "muted", text: "Only to change the rights basis or the note: the approval above stands as it is." }), ...form.filter(Boolean)));
+    else panel.append(el("p", { class: "muted", text: "This approval stands and there is nothing to do now. What is listed is asked for once a page or the details change." }));
+    panel.append(
       refused,
       el("p", {},
-        el("button", { class: "primary", text: "Approve this document", disabled: !ready.ready || Boolean(data.structure_tasks || edit?.stale || choice?.unavailable), on: { click: () => send("approved") } }), " ",
         // Offered while an approval stands, current or not: a document changed after its approval stays
         // public as approved, and revoking is how it is taken down.
         revocable ? openRevoke : null),
@@ -5597,7 +5626,7 @@ async function publishingView() {
     const d = country.decisions;
     const decided = (found, what) => found.refused ? el("li", { class: "warn" }, `${what}: none. `, el("span", { class: "muted", text: found.refused })) : el("li", { text: `${what}: by ${found.by}, until ${found.until}${found.types ? ` (${found.types.join(", ")})` : ""}` });
     const rows = country.documents.map((doc) => el("tr", {},
-      el("td", {}, el("a", { href: `#/doc/${encodeURIComponent(doc.id)}`, text: doc.title })),
+      el("td", {}, el("a", { href: `#/doc/${encodeURIComponent(doc.id)}`, text: doc.title }), el("div", { class: "muted small", text: doc.id })),
       el("td", {}, publicationLine(doc, { link: false }),
         el("details", {}, el("summary", { text: "Approval, public version, last run, next" }), outcomeFacts(doc.id, doc.outcome)))));
     return el("div", { class: "card" },
@@ -5611,10 +5640,10 @@ async function publishingView() {
     data.runs.length ? el("table", { class: "publishing" },
       el("thead", {}, el("tr", {}, el("th", { text: "Asked" }), el("th", { text: "By" }), el("th", { text: "Status" }), el("th", { text: "What it did" }))),
       el("tbody", {}, data.runs.map((run) => el("tr", {},
-        el("td", { text: stamp(run.requested_at) }),
-        el("td", { text: run.trigger === "schedule" ? "nightly run" : run.requested_by_name || run.requested_by || "—" }),
-        el("td", {}, pill(...(RUN_STATUS[run.status] || ["medium", run.status]))),
-        el("td", { class: "small", text: runWords(run) })))))
+        el("td", { "data-label": "Asked", text: stamp(run.requested_at) }),
+        el("td", { "data-label": "By", text: run.trigger === "schedule" ? "nightly run" : run.requested_by_name || run.requested_by || "—" }),
+        el("td", { "data-label": "Status" }, pill(...(RUN_STATUS[run.status] || ["medium", run.status]))),
+        el("td", { class: "small", "data-label": "What it did", text: runWords(run) })))))
       : el("p", { class: "muted", text: "No run yet: the first nightly run will appear here." }));
   main(head, ...countries, runs);
 }

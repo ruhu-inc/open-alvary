@@ -127,6 +127,18 @@ def test_a_provision_the_catalogue_does_not_hold_with_those_bytes_is_refused_and
         dated_held.stage_held(store.engine, body)
 
 
+def test_a_review_that_starts_too_early_is_held_back_and_the_others_are_staged(store, editions):
+    """KT-AP-05: one approved before the rule kept every sound review of the export out."""
+    _, reviews = editions
+    body = held(reviews)
+    body["reviews"][0]["starts_on"] = "2024-12-01"
+    body["reviews"].append(body["reviews"][0] | {"revision": 2, "review_state": "withdrawn"})
+    report = dated_held.stage_held(store.engine, body)
+    assert report["reviews_added"] == 6
+    [why] = report["held_back"]
+    assert body["reviews"][0]["id"] in why and "before a text it rests on was published" in why
+
+
 def test_a_withdrawal_in_the_workbench_is_the_reviews_next_revision_and_takes_it_out_of_use(store, editions):
     client, reviews = editions
     body = held(reviews)

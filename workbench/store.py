@@ -2362,6 +2362,10 @@ class Store:
             rows = db.execute(select(t).where(t.c.act_id == act_id).order_by(t.c.id))
             return {row.key: {**row._mapping, "created_at": _aware(row.created_at)} for row in rows}
 
+    def lock_review(self, db, act_id: str) -> None:
+        """Wait for, and hold until this transaction ends, the lock an approval of the document is signed under."""
+        lock_review(db, act_id)
+
     def mark_warning(self, db, act_id: str, key: str, looked: bool, author: str, *, code: str,
                      page: int | None, message: str, reason: str | None = None) -> None:  # fmt: skip
         """Mark a warning looked at, or to be shown again, inside the caller's transaction."""

@@ -51,6 +51,15 @@ try{
   await row.getByText("Approval, public version, last run, next").click();
   await expect(row.locator(".outcome")).toContainText(next);
   if(process.env.SHOT_FACTS)await page.screenshot({path:process.env.SHOT_FACTS.replace(".png","-publishing.png")});
+  // On a phone the parts of a row stand one under another: the title has the width, and no word is cut (KT-UI-06).
+  const size=page.viewportSize();
+  await page.setViewportSize({width:375,height:812});
+  const cell=row.locator("td").first(), whole=await cell.boundingBox();
+  expect(whole.width).toBeGreaterThan(280);
+  await expect(cell).toContainText(ACT);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  if(process.env.SHOT_FACTS)await page.screenshot({path:process.env.SHOT_FACTS.replace(".png","-publishing-phone.png"),fullPage:true});
+  await page.setViewportSize(size);
   await page.goto(origin+"/#/");
   await expect(page.locator(`a.doc-card[href$="${ACT}"]`)).toContainText(next);
   await page.goto(origin+"/#/doc/"+ACT);

@@ -147,12 +147,59 @@ def _division(label):
 
 
 def _other_level(entry, target):
-    """Whether an entry opens another kind of passage than it lists: "1." a schedule or a subsection, "TITRE 1"
-    a book (R09, KR-H1-01). Told from what each prints of itself."""
+    """Whether an entry opens another kind of passage than it lists: "1." or "Section 1" a schedule or a
+    subsection, "TITRE 1" a book (R09, KR-H1-01, F15). Told from what each prints of itself."""
     listed, opened = _division(entry.label), _division(target.label)
-    if listed is None and re.match(r"\W*\d", entry.label or ""):
+    if listed is None and re.match(r"\W*(?:\d|(?:section|article|art|ingingo)\b)", entry.label or "", re.I):
         return opened is not None or target.kind in WITHIN_A_PROVISION
     return bool(listed and opened and listed != opened)
+
+
+# The numbers divisions are given in words ("FIRST SCHEDULE", "DEUXIEME PARTIE", "PART TWO").
+IN_WORDS = {
+    word: n
+    for n, words in enumerate(
+        (
+            "first one premier premiere première un", "second two deuxieme deuxième seconde deux",
+            "third three troisieme troisième trois", "fourth four quatrieme quatrième quatre",
+            "fifth five cinquieme cinquième cinq", "sixth six sixieme sixième", "seventh seven septieme septième sept",
+            "eighth eight huitieme huitième huit", "ninth nine neuvieme neuvième neuf",
+            "tenth ten dixieme dixième dix", "eleventh eleven", "twelfth twelve",
+        ),
+        start=1,
+    )
+    for word in words.split()
+}  # fmt: skip
+ROMAN = re.compile(r"(?=[ivxlc])(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})")
+VALUES = {"i": 1, "v": 5, "x": 10, "l": 50, "c": 100}
+
+
+def _count(label):
+    """The number a division's label gives it however it is written, "PART IV", "FOURTH SCHEDULE" or "PART 4";
+    its letter, for "SCHEDULE B"; None where it has none that can be told (KT-RL-01)."""
+    if figure := _figure(label):
+        return figure
+    said = re.findall(r"[^\W\d_]+", (label or "").casefold())
+    for i, word in enumerate(said):
+        if word in DIVISIONS:
+            for near in (said[i + 1 : i + 2], said[max(0, i - 1) : i]):
+                if near and near[0] in IN_WORDS:
+                    return str(IN_WORDS[near[0]])
+            after = said[i + 1] if i + 1 < len(said) else ""
+            if ROMAN.fullmatch(after):
+                worth = [VALUES[c] for c in after]
+                return str(sum(-n if n < max(worth[k:]) else n for k, n in enumerate(worth)))
+            return after if len(after) == 1 else None
+    return None
+
+
+def _another_number(entry, target):
+    """Whether two divisions of one kind, or two numbers with letters before them ("A4", "R4"), are not one."""
+    if _division(entry.label) and _division(entry.label) == _division(target.label):
+        listed, opened = _count(entry.label), _count(target.label)
+        return bool(listed and opened and listed != opened)
+    letters = [re.match(r"\W*([^\W\d_]{1,2})\d", n.label or "") for n in (entry, target)]
+    return all(letters) and letters[0][1].casefold() != letters[1][1].casefold()
 
 
 def _another_branch(places, i):
@@ -251,6 +298,8 @@ def destinations(serialized, root):
             why = "the whole document"
         elif _other_level(entry, target):
             why = "which is another kind of passage"
+        elif _another_number(entry, target):
+            why = "which has another number"
         elif (
             number
             and not target.label

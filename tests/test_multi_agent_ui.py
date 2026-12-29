@@ -174,7 +174,9 @@ const sandbox = {
   clearInterval: (id) => { if (id) id.cleared = true; },
   fetch: async (path, options) => {
     fetchCalls.push({ path, options });
-    return fetchHandler(path, options);
+    // An answer's words, from what the test gives as its JSON; one that is not JSON has other words.
+    const words = async (answer) => JSON.stringify(await answer.json().catch(() => undefined)) ?? "not JSON";
+    return Promise.resolve(fetchHandler(path, options)).then((answer) => ({ ...answer, text: () => words(answer) }));
   },
   document: {
     title: "",

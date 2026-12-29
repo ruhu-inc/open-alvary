@@ -628,6 +628,7 @@ def test_the_workbench_lists_and_opens_the_ng_collection(tmp_path, monkeypatch):
     assert shown["source"] == {
         "official_url": "https://nicnadr.gov.ng/judgement/judgement.php?id=9001",
         "original_pdf": False,
+        "comparable": False,
     }
     assert "rights review" in shown["act"]["rights_basis"]
     one = browser.get(f"/api/documents/{doc_id}/pages/1").json()

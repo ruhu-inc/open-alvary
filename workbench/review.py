@@ -425,7 +425,8 @@ class Review:
             # whole, whatever its route.
             issues: dict[int, int] = {}
             for issue in [*built.errors, *built.warnings]:
-                if issue.page is not None:
+                # What review took out is asked about by itself, and is no doubt about the reading.
+                if issue.page is not None and issue.code != "left_out":
                     issues[issue.page] = issues.get(issue.page, 0) + 1
             plan = routing.requirement(document["id"], reading, latest, policy, issues)
             pages = {page["page"]: page for page in reading["pages"]}
@@ -452,7 +453,9 @@ class Review:
                 and readiness["details"]["confirmed"]
                 and not built.errors
             )
-        if readiness.get("left_out"):
+        # An approval given before these words were asked about stands, here as in the lists; a new one is
+        # refused until each has its reason.
+        if readiness.get("left_out") and not approved:
             readiness["ready"] = False
         held = document.get("text_held")
         if held:

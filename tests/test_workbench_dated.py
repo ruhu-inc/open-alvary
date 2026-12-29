@@ -195,6 +195,18 @@ def test_another_account_approves_stating_a_role_and_nobody_approves_their_own(w
     assert decide(approver, *args, "withdrawn", 2, comment="The edition was misread.").status_code == 200
 
 
+def test_a_review_proposed_before_the_start_rule_is_not_approved_past_it(world, tmp_path, monkeypatch):
+    """KT-AP-05."""
+    reviewer, approver = two_editions(world, tmp_path, monkeypatch)
+    with monkeypatch.context() as then:
+        then.setattr("workbench.dated.too_early", lambda review: None)
+        early = propose(reviewer, doc=ACT, starts_on="2024-01-31").json()["dated_review_id"]
+    refused = decide(approver, "reviews", "dated_review_id", early, "approved", 1, approver_role=ROLE)
+    assert (
+        refused.status_code == 409 and "before a text it rests on was published" in refused.json()["message"]
+    )
+
+
 def test_two_approved_answers_for_one_day_are_refused_unless_one_replaces_the_other(
     world, tmp_path, monkeypatch
 ):

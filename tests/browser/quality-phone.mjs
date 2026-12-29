@@ -50,12 +50,16 @@ try{
   const heads=page.locator("#text-check li li",{hasText:"MADE-UP GAZETTE"});
   await expect(heads).toHaveCount(1);
   await expect(heads).toContainText("page 1, page 2, page 3");
+  // Each page's own wording is shown, and each page is a way to put the line back.
+  await expect(heads).toContainText("; also “MADE-UP GAZETTE 2”, “MADE-UP GAZETTE 3”");
+  await expect(heads.getByRole("link",{name:"page 3",exact:true}).last()).toHaveAttribute("href",/\/page\/3$/);
+  await expect(page.locator("#text-check summary",{hasText:"2 questions, 4 places"})).toBeVisible();
   const save=heads.getByRole("button",{name:/^Save the reason for all 3 pages/});
   await expect(save).toBeDisabled();
   // By keyboard: a reason, then the button.
   await heads.locator("select").selectOption("not_law");
   await save.focus(); await page.keyboard.press("Enter");
-  await expect.poll(()=>sent).toEqual([{key:"head-1",looked:true,reason:"not_law",like:true}]);
+  await expect.poll(()=>sent).toEqual([{key:"head-1",looked:true,reason:"not_law",also:["head-2","head-3"]}]);
   // The page is drawn again, and the keyboard is at the next question.
   await expect(heads.locator("select")).toBeFocused();
   await expect(heads.locator("select")).toHaveValue("");
@@ -118,6 +122,29 @@ try{
   await page.getByRole("button",{name:"Propose the series"}).click();
   await expect(page.locator(".field-error").last()).toHaveText("Give the whole web address, starting with https://.");
   expect(problems).toEqual([]);
+
+  // An answer cut off on its way is told of as one that did not come, and breaks nothing on the screen.
+  await page.addInitScript(()=>{
+    const real=window.fetch;
+    window.fetch=async(...asked)=>{
+      const answer=await real(...asked);
+      if(String(asked[0]).endsWith("/instructions"))answer.text=answer.json=()=>Promise.reject(new TypeError("cut off"));
+      return answer;
+    };
+  });
+  await page.goto(`${origin}/#/doc/${ACT}`); await page.reload();
+  await expect(page.getByText("The event and amendment counts could not be loaded.")).toBeVisible();
+
+  // Sign out is never at the very edge, and on a wide screen it ends where the page under it ends.
+  await page.goto(`${origin}/#/doc/${ACT}`);
+  await page.locator("main .card").first().waitFor();
+  for(const width of [375,900,1280,1720,2200]){
+    await page.setViewportSize({width,height:812});
+    const out=await page.getByRole("button",{name:"Sign out"}).boundingBox(), under=await page.locator("main .card").first().boundingBox();
+    expect(width-out.x-out.width,`${width}`).toBeGreaterThanOrEqual(width>640?24:16);
+    if(width>=900)expect(Math.abs(out.x+out.width-under.x-under.width),`${width}`).toBeLessThanOrEqual(1);
+    if(width===1720)await shot("bar-1720");
+  }
   console.log("ok: the workbench on a phone ("+engine+")");
 }finally{
   await browser.close();

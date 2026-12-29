@@ -8,6 +8,8 @@ from contextlib import contextmanager
 from urllib.parse import quote
 
 import pytest
+from fastapi import APIRouter, FastAPI, Request
+from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 from test_mcp import rpc
 from test_s3_m10a_fixtures import SQLITE_NAMES, _valid_arguments
@@ -188,6 +190,61 @@ def test_a_routes_own_check_also_asks_whether_its_records_are_as_they_were_read(
     assert final.holds() is True
     renamed(store, cleared, "A record named again")()
     assert final.holds() is False
+
+
+@pytest.mark.parametrize("named", [True, False])
+def test_a_route_with_its_own_check_is_asked_that_too_by_the_interface(cleared, store, named):
+    """LK-NEW-01: only the function was tried, and no route of the interface through it."""
+    store.save(cleared)
+    source = cleared.sources[0]
+    rename = [renamed(store, cleared, "A record named again")] * named
+
+    @contextmanager
+    def session():
+        with store.engine.begin() as connection:
+            yield LegacyCatalogue(LegacyRepository(disclosure.snapshot(connection)))
+
+    def refusal(request):
+        return lambda status, detail: JSONResponse({"detail": detail}, status)
+
+    app = FastAPI()
+    router = APIRouter(route_class=disclosure.checked_route(session, refusal))
+
+    @router.get("/made-up")
+    def made_up(request: Request):
+        with session() as service:
+            [(record, _)] = service.repository.visible([source.id]).values()
+        words = json.dumps({"source_id": record.id, "title": record.title}).encode()
+        for change in rename:
+            change()
+        return emission.CheckedResponse(words, disclosure.of(request, lambda: True), refusal=refusal(request))
+
+    app.include_router(router)
+    answer = TestClient(app).get("/made-up")
+    assert (answer.status_code, source.title in answer.text) == ((409, False) if named else (200, True))
+
+
+def test_no_ai_tool_sends_a_text_withdrawn_from_a_record_that_stays_as_it_was(
+    cleared, store, tmp_path, monkeypatch
+):
+    """LK-NEW-02: the record says the same and is as public, and the words of its text are gone."""
+    store.save(cleared)
+    client = TestClient(create_app(store, tmp_path))
+    call = {"name": "check_currentness", "arguments": _valid_arguments(cleared)["check_currentness"]}
+    before = rpc(client, "tools/call", call).json()["result"]
+    assert before["isError"] is False and "test-version" in str(before)
+
+    def withdrawn():
+        fresh = cleared.model_copy(deep=True)
+        [text] = [v for v in fresh.versions if v.id == "test-version"]
+        text.verification_status, text.content_verifier, text.content_verified_at = "pending", None, None
+        store.save(fresh)
+
+    race(monkeypatch, withdrawn)
+    result = rpc(client, "tools/call", call).json()["result"]
+    assert result["isError"] is True and "test-version" not in str(result)
+    assert result["structuredContent"] == {"code": "temporarily_unavailable"}
+    assert cleared.sources[0] in store.load().sources  # the record itself is as it was
 
 
 def test_a_check_that_cannot_be_made_is_never_a_yes(monkeypatch):

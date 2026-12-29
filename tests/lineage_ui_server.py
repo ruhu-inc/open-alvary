@@ -54,4 +54,5 @@ if __name__ == "__main__":
             assert forms.save(
                 editor, page=2, expected=n, units=[{"kind": "paragraph", "text": f"2. Revision {n}."}]
             ).is_success
+            forms.explain(editor)  # the words this revision took out
         uvicorn.run(create_app(store, library, None, dev_login=True), host="127.0.0.1", port=PORT)

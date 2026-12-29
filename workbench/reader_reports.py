@@ -45,8 +45,13 @@ def may_see(operator: dict) -> bool:
     return bool(set(operator["roles"]) & ROLES)
 
 
+# What a reader said of the whole record that is said of its text: only a text answers it (R08, F11).
+OF_THE_TEXT = frozenset({"text_missing", "different_law"})
+
+
 def spot_of(row: dict) -> tuple:
-    return (row["scope"], row["language"] or "", row["anchor"] or "", row["quote"] or "", row["reason"])
+    names = ("scope", "text_id", "language", "anchor", "quote")
+    return (*(row[name] or "" for name in names), row["reason"])
 
 
 def _primary(language: str | None) -> str:
@@ -66,6 +71,36 @@ def opens_at(anchor: str | None, sent: list[dict]) -> str | None:
     while anchor and anchor not in there:
         anchor = anchor.rpartition("-")[0]
     return anchor or None
+
+
+def corrected_in(spot: dict, sent: list[dict], revision: int) -> tuple[list[dict], str | None]:
+    """The text readers now have in place of the one a report was made on, and why there is none. It is of
+    the present approval, in the language reported (R07, F12); the very text reported where that is still
+    sent (KT-AP-01), else the one that took its place, where only one can have."""
+    said = _primary(spot["language"])
+    same = [a for a in sent if a["text"].get("id") == spot["text_id"]] if spot["text_id"] else []
+    if same:
+        said = said or _primary(same[0]["text"].get("language"))
+    found = same or sent
+    if said:
+        found = [a for a in found if _primary(a["text"].get("language")) == said]
+    if not found:
+        return [], (
+            f"This was reported on the {said.upper()} text, and readers are sent none in that language: "
+            "nothing shows that they have the correction."
+        )
+    now = [a for a in found if a["approval"] == revision]
+    if not now:
+        return (
+            [],
+            f"Readers are still sent the text it was reported on, from approval {found[0]['approval']}.",
+        )
+    if len(now) > 1:
+        return [], (
+            f"Readers are sent {len(now)} texts it may be about, and the one reported is not among them: "
+            "nothing shows which has the correction."
+        )
+    return now, None
 
 
 def install(app: FastAPI, store: Store, library, admin: AccessAdmin | None, review) -> None:
@@ -110,6 +145,7 @@ def install(app: FastAPI, store: Store, library, admin: AccessAdmin | None, revi
                 spot_of(row),
                 {
                     "scope": row["scope"],
+                    "text_id": row["text_id"],
                     "language": row["language"],
                     "anchor": row["anchor"],
                     "quote": row["quote"],
@@ -183,8 +219,7 @@ def install(app: FastAPI, store: Store, library, admin: AccessAdmin | None, revi
         status = store.publication_statuses().get(document["id"])
         public = outcome.public(status)
         # Words are fixed by a public text; the title, status and other details by a public record.
-        # "The text is missing" is a report on the record that only a text answers (R08).
-        part = "record" if spot["scope"] == "record" and spot["reason"] != "text_missing" else "text"
+        part = "record" if spot["scope"] == "record" and spot["reason"] not in OF_THE_TEXT else "text"
         out = {"verified": False, "document": document["id"], "approval": (head or {}).get("revision")}
         if not review.approved(document):
             waits = outcome.approval(head, False, False)["words"]
@@ -199,14 +234,10 @@ def install(app: FastAPI, store: Store, library, admin: AccessAdmin | None, revi
         # Only the public site can say what readers have now: what an earlier run left is no proof (C19).
         if now["state"] != "served" and not (part == "record" and now["state"] == "details"):
             return out | {"words": f"{now['words']}. {now.get('why', '')}".strip()}
-        if said and part == "text":
-            # The language is that of the texts readers are sent, which the document here may not state (R07).
-            sent = [a for a in sent if _primary((a.get("text") or {}).get("language")) == _primary(said)]
-            if not sent:
-                return out | {
-                    "words": f"This was reported on the {said.upper()} text, and readers are sent none in that "
-                    "language: nothing shows that they have the correction."
-                }
+        if part == "text":
+            sent, why = corrected_in(spot, sent, head["revision"])
+            if why:
+                return out | {"words": why}
         at = opens_at(spot["anchor"], sent)
         moved = "" if at == (spot["anchor"] or None) else (
             " The part reported is no longer in it, so the link opens "

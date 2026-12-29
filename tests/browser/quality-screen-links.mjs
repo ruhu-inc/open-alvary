@@ -67,6 +67,7 @@ try {
   // A page with issues opens at its first.
   await button("Next →").click();
   await expect(page).toHaveURL(/\/page\/2$/);
+  await expect(across).toHaveAttribute("href", /\?page=2$/); // the address changes before the page does (KT-UI-07)
   await across.click();
   await expect(count).toContainText("Page 2 of 2");
   await expect(count).toContainText("Issue 1 of 2");
@@ -83,6 +84,7 @@ try {
   answer = true;
   await edit.click();
   await expect(page).toHaveURL(/\/page\/2$/);
+  await expect(across).toHaveAttribute("href", /\?page=2$/); // the address changes before the page does (KT-UI-07)
   await across.click();
   await button("Bring it back").click();
   await expect(page.locator(".sr-outcome")).toContainText("Section 3 added");

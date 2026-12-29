@@ -224,7 +224,11 @@ def test_a_document_says_where_to_check_it_against_its_source(world, tmp_path):
         json.dumps({"url": "https://www.example.gov.ng/act.pdf"})
     )
     source = browser.get(f"/api/documents/{ACT}").json()["source"]
-    assert source == {"official_url": "https://www.example.gov.ng/act.pdf", "original_pdf": False}
+    assert source == {
+        "official_url": "https://www.example.gov.ng/act.pdf",
+        "original_pdf": False,
+        "comparable": False,
+    }
     (tmp_path / f"{ACT}.pdf").write_bytes(b"%PDF-1.4\n")
     assert browser.get(f"/api/documents/{ACT}").json()["source"]["original_pdf"] is True
     assert browser.get(f"/api/documents/{ACT}/original.pdf").content == b"%PDF-1.4\n"
@@ -352,6 +356,14 @@ def approve(browser, expected=0, **overrides):
         **overrides,
     }
     return signed(browser, ACT, body)
+
+
+def explain(browser, act=ACT):
+    """Say of everything review took out that it is no part of the law, as each needs before approval."""
+    for warning in browser.get(f"/api/documents/{act}").json()["text_check"]["warnings"]:
+        if warning["code"] == "left_out" and not warning["looked"]:
+            body = {"key": warning["key"], "looked": True, "reason": "not_law"}
+            assert browser.post(f"/api/documents/{act}/warnings", json=body).is_success
 
 
 def confirm_details(browser, expected=0, **changes):
@@ -2529,6 +2541,7 @@ def test_a_marked_cell_in_an_operative_table_blocks_approval_until_it_is_filled(
     assert (
         approver.get(f"/api/documents/{ACT}").json()["text_check"]["profile"] == "oa-text-1/workbench-units-1"
     )
+    explain(approver)
     assert approve(approver).json()["revision"] == 1
 
 
@@ -2651,17 +2664,13 @@ def test_a_versions_title_is_given_in_the_details_and_heads_the_document(world):
     assert [d["title"] for d in rows if d["id"] == ACT] == ["The Data Protection Act, 2023"]
 
 
-def test_a_judgment_with_names_withheld_is_approved_on_the_wording_it_will_be_published_with(
-    tmp_path, monkeypatch
-):
-    """Consolidated findings item 32: the approver sees the title, citation and summary as the catalogue
-    will show them and confirms them; the approval records that wording, which publishing checks."""
+def a_judgment(tmp_path, monkeypatch):
+    """A made-up judgment, its pages checked and its details not yet looked at."""
     import hashlib
 
     from test_nicn import page, record
 
     from ingestion import nicn
-    from operations import publish
 
     folder = tmp_path / "ng"
     collection = nicn.FolderCollection(folder)
@@ -2685,6 +2694,41 @@ def test_a_judgment_with_names_withheld_is_approved_on_the_wording_it_will_be_pu
         units = (latest.get("latest") or {}).get("units") or latest["machine_units"]
         body = {"expected_revision": 0, "units": units, "status": "checked", "resolutions": {}, "comment": ""}
         assert browser.post(f"/api/documents/{act}/pages/{number}", json=body).status_code == 200
+    return store, library, browser, act
+
+
+@pytest.mark.parametrize("how", ["taken out", "written over"])
+def test_a_name_the_machine_read_is_known_though_nobody_ever_saved_it(tmp_path, monkeypatch, how):
+    """F02, LK-NEW-03: withheld at the first confirmation, no saved Details ever gave the name."""
+    store, library, browser, act = a_judgment(tmp_path, monkeypatch)
+    current = browser.get(f"/api/documents/{act}/details").json()
+    read = current["record"]["details"]["profile.parties"]
+    name = read[0]["name"]
+    given = {"text.form": "court_copy", **current["record"]["details"]}
+    given |= {"identity.title": f"{name.upper()} -VS- EXAMPLE SERVICES LIMITED"}
+    absent = {k: "unknown" for k in current["missing"] if not given.get(k)}
+    absent |= {k: v for k, v in current["record"]["absent"].items() if k not in given}
+    if how == "taken out":
+        del given["profile.parties"]
+        absent["profile.parties"] = "withheld"
+    else:
+        given["profile.parties"] = [read[0] | {"name": "[Withheld]", "anonymised": "yes"}, *read[1:]]
+        given |= {"profile.anonymisation": "partial", "profile.anonymisation_reason": "child"}
+    body = {"expected_revision": 0, "status": "confirmed", "details": given, "absent": absent}
+    kept = browser.post(f"/api/documents/{act}/details", json=body)
+    assert kept.status_code == 200, kept.text
+    shown = browser.get(f"/api/documents/{act}").json()["withheld_wording"]
+    assert name.upper() not in shown["title"] and "[Withheld]" in shown["title"]
+
+
+def test_a_judgment_with_names_withheld_is_approved_on_the_wording_it_will_be_published_with(
+    tmp_path, monkeypatch
+):
+    """Consolidated findings item 32: the approver sees the title, citation and summary as the catalogue
+    will show them and confirms them; the approval records that wording, which publishing checks."""
+    from operations import publish
+
+    store, library, browser, act = a_judgment(tmp_path, monkeypatch)
     current = browser.get(f"/api/documents/{act}/details").json()
     given = {
         "text.form": "court_copy",

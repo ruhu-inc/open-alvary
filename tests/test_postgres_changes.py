@@ -2172,18 +2172,37 @@ def test_matching_locator_alone_does_not_prove_a_feed_comparison(feed, cleared, 
     )
 
 
-@pytest.mark.parametrize("how", ["one party", "parties taken out", "name replaced"])
+@pytest.mark.parametrize(
+    "how", ["one party", "parties taken out", "name replaced", "two alike", "never named"]
+)
 def test_a_withheld_name_kept_in_the_title_reaches_no_reader_by_any_route(
     surfaces, both_decisions, tmp_path, how
 ):
     """R01, KR-LK-01: the first run took the record down and the second published the name again, in the
-    title, the search and the changes, for a party withheld by taking the name out or writing over it."""
-    from test_publish import Collection, marked_withheld, named_judgment
+    title, the search and the changes, for a party withheld by taking the name out or writing over it. F01: one
+    party's name nearly another's. F02: the title names someone the Details never did."""
+    from test_publish import Collection, marked_withheld, named_judgment, two_alike
+
+    from schema.record import Absent
 
     store, client, headers = surfaces
     title = "Ada Bello v Example Services Limited"
     collection = Collection(tmp_path)
-    collection.add("rw-case", "rw-case", record=named_judgment(title=title))
+    first, then, gone = named_judgment(title=title), None, "Ada Bello"
+    if how == "two alike":
+        first, gone = two_alike(), "Mariam Bello"
+        then = {"record": two_alike(hidden=True), "anonymisation": "partial"}
+    elif how == "never named":
+        nobody = first.profile.model_copy(update={"parties": ()})
+        first = first.model_copy(
+            update={"profile": nobody, "absent": {"profile.parties": Absent(reason="unknown")}}
+        )
+        hidden = {"profile.parties": Absent(reason="withheld")}
+        then = {
+            "record": first.model_copy(update={"absent": hidden}),
+            "absent": {"profile.parties": {"reason": "withheld"}},
+        }
+    collection.add("rw-case", "rw-case", record=first)
     collection.run(store)
     routes = (
         ("/api/changes", {}), ("/site/v1/changes", {}), ("/api/v1/changes", {}),
@@ -2197,12 +2216,14 @@ def test_a_withheld_name_kept_in_the_title_reaches_no_reader_by_any_route(
             for path, params in routes
         ]
 
-    assert sum("Ada Bello" in answer.text for answer in said()) == len(
-        routes
-    )  # the routes do tell of it before
-    collection.docs["rw-case"].update(marked_withheld(how, title=title))
+    assert sum(gone in answer.text for answer in said()) == len(routes)  # the routes do tell of it before
+    collection.docs["rw-case"].update(then or marked_withheld(how, title=title))
     for _run in range(3):
         collection.run(store)
         for answer in said():
-            assert "Bello" not in answer.text.replace("q=Bello", ""), answer.request.url
-    assert client.get("/site/v1/sources/rw-case").status_code == 200
+            words = answer.text.replace("q=Bello", "").replace(
+                "Maryam Bello", ""
+            )  # the other party, still named
+            assert "Bello" not in words and "Mariam" not in words, answer.request.url
+    # Where nobody can say whose name the title is, it stays down until the title is edited.
+    assert client.get("/site/v1/sources/rw-case").status_code == (404 if how == "never named" else 200)

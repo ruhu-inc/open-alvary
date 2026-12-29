@@ -73,16 +73,6 @@ def reasons(text: publication.Text, store, act_id: str) -> list[dict]:
     ]
 
 
-def like(text: publication.Text, key: str) -> list[tuple[str, object]]:
-    """The parts left out whose words are those of the warning ``key`` but for a number at either end: one
-    running head on many pages, answered once (KR-H1-03)."""
-    left = {k: i for i, k in zip(text.warnings, keys(text), strict=True) if i.code == source_regions.LEFT_OUT}
-    said = source_regions.repeated(left[key].message) if key in left else None
-    if said is None:
-        return [(key, left[key])] if key in left else []
-    return [(k, i) for k, i in left.items() if source_regions.repeated(i.message) == said]
-
-
 def summary(text: publication.Text, store, act_id: str) -> dict:
     """The text's check as the document page shows it: each warning with its key and, where someone looked
     at it, who and when. ``words`` is the message as a person reads it, without the addresses in it."""
@@ -94,11 +84,12 @@ def summary(text: publication.Text, store, act_id: str) -> dict:
         return out
     out["left_out_reasons"] = source_regions.REASONS
     marks = store.warning_looks(act_id)
+    same = {key: issue.same for issue, key in zip(text.warnings, keys(text), strict=True)}
     names = store.names({m["author"] for m in marks.values() if m["looked"]})
     for warning, key in zip(out["warnings"], keys(text), strict=True):
         warning["key"] = key
         if warning["code"] == source_regions.LEFT_OUT:
-            warning["like"] = source_regions.repeated(warning["message"])
+            warning["like"] = same[key]
         mark = marks.get(key)
         warning["looked"] = (
             {
@@ -115,7 +106,9 @@ def summary(text: publication.Text, store, act_id: str) -> dict:
 def install(app: FastAPI, store, library, review, *, siblings, evict) -> None:
     @app.post("/api/documents/{act_id}/warnings")
     def look(request: Request, act_id: str, body: dict = JSON_BODY):
-        """Mark one of the document's present warnings looked at, or show it again."""
+        """Mark one of the document's present warnings looked at, or show it again. One line left out of several
+        pages is one question: ``also`` names the other warnings the person was shown with it, and no other is
+        answered (F06)."""
         who = auth.current(request, store, write=True)
         roles = set(who["operator"]["roles"])
         if not roles & {"reviewer", "approver"}:
@@ -123,18 +116,24 @@ def install(app: FastAPI, store, library, review, *, siblings, evict) -> None:
         key, looked = body.get("key"), body.get("looked")
         if not isinstance(key, str) or not isinstance(looked, bool):
             raise HTTPException(422, "Name the warning (key), and whether it was looked at (true or false)")
+        also = body.get("also") or []
+        if not isinstance(also, list) or not all(isinstance(k, str) for k in also) or len(also) > 5000:
+            raise HTTPException(422, "Name the other warnings answered with it as a list of keys (also)")
         try:
             act = library.act(act_id)
         except KeyError as error:
             raise HTTPException(404, "No such document") from error
         now = review.state(act, text=True)
         text = now["text"]
-        warning = dict(zip(keys(text), text.warnings, strict=True)).get(key)
-        if warning is None:
+        present = dict(zip(keys(text), text.warnings, strict=True))
+        warning = present.get(key)
+        if warning is None or any(k not in present for k in also):
             raise HTTPException(
                 409,
                 "This warning or the words it is about have changed. Reload the document to see it as it is.",
             )
+        if any(warning.same is None or present[k].same != warning.same for k in also):
+            raise HTTPException(422, "Those are not the same words: say why each is not in the text.")
         reason = body.get("reason")
         if warning.code == source_regions.LEFT_OUT and looked:
             if not isinstance(reason, str) or reason not in source_regions.REASONS:
@@ -144,18 +143,25 @@ def install(app: FastAPI, store, library, review, *, siblings, evict) -> None:
                 )
         else:
             reason = None
-        if warning.code == source_regions.LEFT_OUT and now["approved"]:
+
+        def signed_already():
+            if warning.code != source_regions.LEFT_OUT or not review.approved(act):
+                return
             given = (store.warning_looks(act_id).get(key) or {}).get("looked")
             raise HTTPException(
                 409,
-                "The approval rests on the reasons given for what was left out. Revoke it before you change one."
+                "This reason was signed with the approval, and stands while the document is approved."
                 if given
                 else "This document was approved before these words were asked about. Say why at its next approval.",
             )
-        chosen = [(key, warning)]
-        if body.get("like") is True and warning.code == source_regions.LEFT_OUT:
-            chosen = like(text, key)
+
+        signed_already()
+        chosen = [(k, present[k]) for k in dict.fromkeys([key, *also])]
         with store.engine.begin() as db:
+            # An approval being signed holds this lock: one signed since the check above signed the reasons as
+            # they were then, so a change to them is refused, never written beside it (F09).
+            store.lock_review(db, act_id)
+            signed_already()
             # One agent per work at a time, as for the rest of the review. An approved document does not refuse
             # it, since a mark is no part of what was approved; an approver marks in the approval pass, with no
             # claim (as for a status it checks).

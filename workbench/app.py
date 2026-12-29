@@ -1144,6 +1144,8 @@ def create_app(
         source_info = {
             "official_url": shown_url,
             "original_pdf": library.has_original(act_id),
+            # Whether an approval can compare the original file with the one that was retrieved.
+            "comparable": bool(provenance.get("sha256")) and library.has_original(act_id),
             **({"is_mirror": True, "mirror": mirror} if is_mirror else {}),
         }
         siblings = work_components(act)
@@ -1630,7 +1632,7 @@ def create_app(
         wording = withheld_wording(act, now)
         required = content.materials_for(act, withheld=wording is not None)
         ready = now["readiness"]
-        if not ready["ready"]:
+        if not ready["ready"] or ready.get("left_out"):
             # It was ready when the approver opened it: what changed since is the answer, not what is left.
             if body.get("shown") and (changed := changed_since(act_id, now, body)):
                 refuse_changed(changed)
@@ -1648,17 +1650,32 @@ def create_app(
             # Blind, as everywhere else: an approver may review pages too (one person may do both),
             # so the refusal names what is left to do, never which pages are the audit sample.
             raise HTTPException(409, {"message": message, "readiness": blind(ready)})
-        if not library.original_matches(act_id, retrieved(act_id, now).get("sha256")):
+        # Read again for each signature: a file put in its place with the old one's size and time is another
+        # file (F10). What was found is part of the record signed.
+        try:
+            now["original"] = library.original_check(act_id, retrieved(act_id, now).get("sha256"))
+        except Exception as error:  # noqa: BLE001 - the bucket or the disk: nothing was compared
+            raise HTTPException(
+                409, "The original file could not be read just now, so nothing was signed. Try again."
+            ) from error
+        if now["original"] == "other":
             raise HTTPException(
                 409,
-                "The original file here is not the one that was retrieved and read, so it cannot be approved. "
-                "Tell an administrator.",
+                f"The original file of {shown_title(act)} is not the one that was retrieved and read, so it "
+                f"cannot be approved. Tell an administrator: the file is {act_id}.pdf.",
             )
         if structure_followups.outstanding(store, act_id):
             raise HTTPException(409, "Resolve the outstanding structure review tasks before approval.")
         if (saved_comparison(act_id, now) or {}).get("stale"):
             raise HTTPException(409, "Review the saved structure again before approval.")
         if wording is not None and wording["names_left"]:
+            if wording["unexplained"]:
+                raise HTTPException(
+                    409,
+                    "A party's name is withheld, and the title or a citation has words that are no party still "
+                    f"named: {', '.join(wording['unexplained'])}. Name every party in the details, marking who "
+                    "is withheld, or edit the title.",
+                )
             raise HTTPException(
                 409,
                 "Names are withheld, but the title, citation, summary or another name would still give "
@@ -1679,7 +1696,9 @@ def create_app(
             # For a record with names withheld, what was confirmed is the wording itself (its hash):
             # publishing refuses the record if what it would show is not exactly that.
             "materials": {k: bool(v) for k, v in materials.items() if k in required}
-            | ({"withheld_wording": wording["hash"]} if wording is not None else {}),
+            | ({"withheld_wording": wording["hash"]} if wording is not None else {})
+            # What the original file itself was found to be, as it was read for this signature.
+            | {"original_file": now["original"]},
             "note": note,
             "routing": ready.get("routing"),
             "reading_choice": selection,
