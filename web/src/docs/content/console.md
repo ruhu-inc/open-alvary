@@ -49,9 +49,10 @@ Every new organisation starts on **Starter**: free, with no card, and ready at o
 Choose your name at the bottom left of the console, then **Plan and limits**.
 
 - {1} Your current plan and its limits.
-- {2} **Upgrade** or **Request upgrade** on Pro, Small team or Team. For Enterprise, choose **Contact us**.
+- {2} **Monthly** or **Yearly** prices.
+- {3} **Upgrade** or **Request upgrade** on Pro, Small team or Team. For Enterprise, choose **Contact us**.
 
-![Plan and limits: the current plan, Starter, and cards for Pro, Team and Enterprise](/guide/plans.webp)
+![Plan and limits: the current plan, Starter, and cards for Pro, Small team, Team and Enterprise](/guide/plans.webp)
 
 **Upgrade** is there when paying online is open. Choose your jurisdictions, and monthly or yearly; read the price and the [paid plan terms](/plan-terms); then pay by card on Stripe's page. The plan starts once the payment is confirmed. **Manage billing** then has your invoices, your card, changing plan and cancelling. Only owners can do this.
 

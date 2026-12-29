@@ -2,7 +2,7 @@
 // scripts.docs_reference). Stripe holds the price that is charged; checkout shows it again before anyone pays.
 // What the assistant includes is said only where the assistant is offered.
 import { Fragment, type ReactNode, useEffect, useState } from "react";
-import { ArrowUpRight, Check, Minus, Plus } from "lucide-react";
+import { Check, Minus, Plus } from "lucide-react";
 import { askState } from "./ask";
 import { Link } from "./site";
 import plansJson from "./docs/data/plans.json";
@@ -28,8 +28,7 @@ type Plan = {
 const PLANS = [...(plansJson as Plan[])].sort((a, b) => a.listing.order - b.listing.order);
 const plan = (id: string) => PLANS.find((p) => p.id === id)!;
 const [STARTER, PRO, SMALL, TEAM, ENTERPRISE] = ["starter", "developer", "small-team", "team", "enterprise"].map(plan);
-const CARDS = [STARTER, PRO, SMALL, TEAM];
-const ALL = [...CARDS, ENTERPRISE];
+const ALL = [STARTER, PRO, SMALL, TEAM, ENTERPRISE];
 
 const n = (v: number) => v.toLocaleString("en");
 const usd = (v: number) => "$" + n(v);
@@ -41,26 +40,17 @@ const people = (p: Plan) =>
 const watching = (p: Plan) => `${count(p.allowance.watches, "monitor")}, ${p.allowance.digest} digest`;
 const hooks = (p: Plan) => count(p.allowance.webhook_endpoints, "webhook");
 
-// Each card: whom it is for, what it builds on, and what it adds. A null is left out.
+// Each card: whom it is for, what it builds on, and what it adds. A null is left out. Starter has no card: it is
+// offered in the line above them and compared in the table.
 const cards = (ask: boolean): { plan: Plan; for: string; lead: string; adds: (string | null)[] }[] => [
-  {
-    plan: STARTER,
-    for: ask ? "For trying the assistant, the API and MCP." : "For trying the API and MCP.",
-    lead: "Includes",
-    adds: [
-      ask ? "AI assistant, with a starting amount of usage each month" : null,
-      "1 jurisdiction, Nigeria to start",
-      "API and MCP access",
-      watching(STARTER),
-    ],
-  },
   {
     plan: PRO,
     for: "For one person, or one small product.",
-    lead: "Everything in Starter, and",
+    lead: "Includes",
     adds: [
-      ask ? `${times(PRO, STARTER, "ai_messages")} times Starter’s AI usage` : null,
-      `${times(PRO, STARTER, "requests_per_minute")} times the API speed`,
+      ask ? `AI assistant, with ${times(PRO, STARTER, "ai_messages")} times Starter’s usage` : null,
+      "1 jurisdiction of your choice, and others at Starter’s speed",
+      `API and MCP access, at ${times(PRO, STARTER, "requests_per_minute")} times Starter’s speed`,
       watching(PRO),
       hooks(PRO),
     ],
@@ -85,6 +75,18 @@ const cards = (ask: boolean): { plan: Plan; for: string; lead: string; adds: (st
       ask ? `${times(TEAM, PRO, "ai_messages")} times Pro’s AI usage, shared` : null,
       `${times(TEAM, STARTER, "requests_per_minute")} times Starter’s API speed`,
       "Yearly payment by invoice",
+    ],
+  },
+  {
+    plan: ENTERPRISE,
+    for: "For large or critical use.",
+    lead: "Everything in Team, and",
+    adds: [
+      `${ENTERPRISE.allowance.members} or more members`,
+      "Every jurisdiction, including new ones",
+      ask ? "AI usage and API limits set for your use" : "API limits set for your use",
+      "Payment by invoice",
+      "A named contact",
     ],
   },
 ];
@@ -203,6 +205,21 @@ function Said({ value }: { value: string | boolean }): ReactNode {
   );
 }
 
+function Period({ yearly, choose, saving }: { yearly: boolean; choose: (yearly: boolean) => void; saving?: boolean }) {
+  return (
+    <div className="price-toggle" role="group" aria-label="Billing period">
+      <button type="button" aria-pressed={!yearly} onClick={() => choose(false)}>
+        Monthly
+      </button>
+      <button type="button" aria-pressed={yearly} onClick={() => choose(true)}>
+        Yearly{saving ? <small>2 months free</small> : null}
+      </button>
+    </div>
+  );
+}
+
+const CONTACT = "mailto:hello@ruhu.ai?subject=OpenAlvary%20Enterprise";
+
 export function PricingPage() {
   const [yearly, setYearly] = useState(false);
   const [ask, setAsk] = useState(true);
@@ -233,15 +250,11 @@ export function PricingPage() {
             MCP.
           </p>
         </div>
-        <div className="price-toggle" role="group" aria-label="Billing period">
-          <button type="button" aria-pressed={!yearly} onClick={() => setYearly(false)}>
-            Monthly
-          </button>
-          <button type="button" aria-pressed={yearly} onClick={() => setYearly(true)}>
-            Yearly<small>2 months free</small>
-          </button>
-        </div>
+        <Period yearly={yearly} choose={setYearly} saving />
       </div>
+      <p className="price-free">
+        <b>Just trying it out?</b> Starter is free, with no card needed. <a href="/console">Start free</a>
+      </p>
       <div className="price-plans">
         {cards(ask).map(({ plan: p, lead, adds, for: whom }) => {
           const price = p.listing.usd;
@@ -250,18 +263,18 @@ export function PricingPage() {
               <h2 id={`plan-${p.id}`}>{p.name}</h2>
               <p className="price-for">{whom}</p>
               <div className="price-amount">
-                {price ? usd(yearly ? price.year : price.month) : "Free"}
+                {price ? usd(yearly ? price.year : price.month) : "Custom"}
                 {price ? <small>/ {yearly ? "year" : "month"}</small> : null}
               </div>
               <div className="price-note">
                 {!price
-                  ? "No card needed"
+                  ? "Agreed with you"
                   : yearly
                     ? `saves ${usd(price.month * 12 - price.year)} on monthly`
                     : `or ${usd(price.year)} a year`}
               </div>
-              <a className={"button " + (p === PRO ? "primary" : "outline")} href={price ? "/console/access" : "/console"}>
-                {price ? `Choose ${p.name}` : "Start free"}
+              <a className={"button " + (p === PRO ? "primary" : "outline")} href={price ? "/console/access" : CONTACT}>
+                {price ? `Choose ${p.name}` : "Contact us"}
               </a>
               <p className="price-lead">{lead}</p>
               <ul>
@@ -277,15 +290,6 @@ export function PricingPage() {
             </section>
           );
         })}
-      </div>
-      <div className="price-enterprise">
-        <div>
-          <h2>Enterprise</h2>
-          <p>Every jurisdiction, including new ones, with limits set for your use, invoicing and a named contact.</p>
-        </div>
-        <a className="button outline" href="mailto:hello@ruhu.ai?subject=Open%20Alvary%20Enterprise">
-          Contact us <ArrowUpRight size={17} aria-hidden="true" />
-        </a>
       </div>
       <p className="price-fine">
         Prices are in US dollars, before any tax. A jurisdiction is a country whose law you read, not where you are based.{" "}
@@ -331,6 +335,28 @@ export function PricingPage() {
                     {p.name}
                   </th>
                 ))}
+              </tr>
+              <tr>
+                <td>
+                  <Period yearly={yearly} choose={setYearly} />
+                </td>
+                {ALL.map((p) => {
+                  const price = p.listing.usd;
+                  return (
+                    <td key={p.id}>
+                      <div className="price-small">
+                        {price ? `${usd(yearly ? price.year : price.month)} / ${yearly ? "year" : "month"}` : p === STARTER ? "Free" : "Custom"}
+                      </div>
+                      <a
+                        className={"button " + (p === PRO ? "primary" : "outline")}
+                        href={price ? "/console/access" : p === STARTER ? "/console" : CONTACT}
+                      >
+                        {price ? "Choose" : p === STARTER ? "Start free" : "Contact us"}
+                        {price ? <span className="visually-hidden"> {p.name}</span> : null}
+                      </a>
+                    </td>
+                  );
+                })}
               </tr>
             </thead>
             <tbody>

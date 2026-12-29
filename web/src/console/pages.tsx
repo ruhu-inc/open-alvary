@@ -325,6 +325,7 @@ type Plan = {
     note?: string;
     action?: "included" | "upgrade" | "contact" | "apply";
     limits?: string;
+    usd?: { month: number; year: number };
   };
 };
 
@@ -338,6 +339,7 @@ export function AccessPage({ me, org, refresh, projects }: PageProps) {
   const [confirmEnd, setConfirmEnd] = useState(false);
   const [asking, setAsking] = useState<Plan | null>(null);
   const [paying, setPaying] = useState<Plan | null>(null);
+  const [yearly, setYearly] = useState(false);
   const params = new URLSearchParams(location.search);
   // The notice on other pages opens the country choice here (?country=1).
   const [changing, setChanging] = useState(params.get("country") === "1");
@@ -430,7 +432,6 @@ export function AccessPage({ me, org, refresh, projects }: PageProps) {
   function planAction(plan: Plan) {
     const action = plan.listing.action;
     if (plan.id === currentId) return <span className="fine">Your current plan</span>;
-    if (action === "included") return <span className="fine">Included for everyone</span>;
     if (!owner) return <span className="fine">Owners can change plans</span>;
     if (stripe.enabled && action === "upgrade") {
       // stripe-billing §7.1: subscribers change plan in the portal; an operator's grant ends first.
@@ -633,9 +634,20 @@ export function AccessPage({ me, org, refresh, projects }: PageProps) {
         />
       ) : null}
       <section aria-labelledby="plans-title" className="plans-section">
-        <h2 id="plans-title" className="section-title">
-          Plans
-        </h2>
+        <div className="plans-head">
+          <h2 id="plans-title" className="section-title">
+            Plans
+          </h2>
+          <fieldset className="segmented">
+            <legend className="sr-only">Prices shown</legend>
+            {[false, true].map((year) => (
+              <label key={String(year)}>
+                <input type="radio" name="period" checked={yearly === year} onChange={() => setYearly(year)} />
+                <span>{year ? "Yearly, 2 months free" : "Monthly"}</span>
+              </label>
+            ))}
+          </fieldset>
+        </div>
         {paid && owner && stripe.enabled ? (
           <p className="fine">
             A larger plan, or yearly billing, starts at once: we take the price of the days left on your current plan off
@@ -645,7 +657,8 @@ export function AccessPage({ me, org, refresh, projects }: PageProps) {
         ) : null}
         <div className="plans">
           {published
-            .filter((plan) => plan.listing.action !== "apply")
+            // Starter has no card: everyone starts on it, and "Current plan" above says so.
+            .filter((plan) => plan.listing.action !== "apply" && plan.listing.action !== "included")
             .map((plan) => (
               <div key={plan.id} className={"plan-card" + (plan.id === currentId ? " current" : "")}>
                 <div className="plan-top">
@@ -654,8 +667,17 @@ export function AccessPage({ me, org, refresh, projects }: PageProps) {
                 </div>
                 <p className="plan-for">{plan.listing.for}</p>
                 <div>
-                  <p className="plan-price">{plan.listing.price}</p>
-                  <p className="plan-note">{plan.listing.note}</p>
+                  <p className="plan-price">
+                    {plan.listing.usd ? "$" + number(yearly ? plan.listing.usd.year : plan.listing.usd.month) : plan.listing.price}
+                    {plan.listing.usd ? <small> a {yearly ? "year" : "month"}</small> : null}
+                  </p>
+                  <p className="plan-note">
+                    {!plan.listing.usd
+                      ? plan.listing.note
+                      : yearly
+                        ? `saves $${number(plan.listing.usd.month * 12 - plan.listing.usd.year)} on monthly`
+                        : `or $${number(plan.listing.usd.year)} a year`}
+                  </p>
                 </div>
                 <ul className="plan-limits">
                   {plan.allowance.members ? (
@@ -681,7 +703,7 @@ export function AccessPage({ me, org, refresh, projects }: PageProps) {
                         {plan.allowance.jurisdictions} {plan.allowance.jurisdictions === 1 ? "jurisdiction" : "jurisdictions"} of
                         your choice
                       </li>
-                      {plan.id === "starter" ? null : <li>Others at the Starter rate</li>}
+                      <li>Others at the Starter rate</li>
                     </>
                   ) : (
                     <li>{plan.listing.action === "contact" ? "All jurisdictions, including new ones" : "All jurisdictions"}</li>
@@ -776,6 +798,7 @@ export function AccessPage({ me, org, refresh, projects }: PageProps) {
         <UpgradeDialog
           org={org}
           plan={paying}
+          yearly={yearly}
           countries={published_countries}
           current={data.current.scope?.jurisdictions ?? []}
           onClose={() => setPaying(null)}
@@ -1015,6 +1038,7 @@ function nonce() {
 function UpgradeDialog({
   org,
   plan,
+  yearly,
   countries,
   current,
   onClose,
@@ -1022,13 +1046,14 @@ function UpgradeDialog({
 }: {
   org: Organisation;
   plan: Plan;
+  yearly: boolean;
   countries: Country[];
   current: string[];
   onClose: () => void;
   onInvoiced: () => void;
 }) {
   const limit = plan.allowance.jurisdictions ?? 0;
-  const [interval, setInterval_] = useState<"monthly" | "annual">("monthly");
+  const [interval, setInterval_] = useState<"monthly" | "annual">(yearly ? "annual" : "monthly");
   const [pay, setPay] = useState<"card" | "invoice">("card");
   const [chosen, setChosen] = useState<string[]>(current.slice(0, limit));
   const [teamName, setTeamName] = useState("");

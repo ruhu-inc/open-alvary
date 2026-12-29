@@ -7,10 +7,13 @@
 .price-toggle button { border: 0; background: none; border-radius: 3px; padding: 9px 16px; font-size: 14px; color: #3a3a3a; }
 .price-toggle button[aria-pressed="true"] { background: #1a1a1a; color: #fff; }
 .price-toggle small { opacity: 0.75; margin-left: 5px; font-size: 12px; }
+.price-free { margin: 0 0 18px; font-size: 15px; line-height: 1.6; color: #3a3a3a; }
+.price-free b { font-weight: 600; color: #1a1a1a; }
+.price-free a { color: #1a1a1a; font-weight: 500; text-decoration: underline; text-underline-offset: 3px; margin-left: 4px; }
 .price-plans { display: grid; grid-template-columns: repeat(4, 1fr); border: 1px solid var(--line); border-radius: 5px; background: #fff; }
 .price-plan { padding: 32px 26px 34px; border-left: 1px solid var(--line); display: flex; flex-direction: column; }
 .price-plan:first-child { border-left: 0; }
-.price-plan h2, .price-enterprise h2 { font-family: inherit; font-size: 16px; font-weight: 600; margin: 0; letter-spacing: 0; line-height: 1.4; }
+.price-plan h2 { font-family: inherit; font-size: 16px; font-weight: 600; margin: 0; letter-spacing: 0; line-height: 1.4; }
 .price-for { font-size: 13.5px; line-height: 1.5; margin: 6px 0 26px; min-height: 41px; }
 .price-amount { font-family: var(--serif); font-size: 46px; line-height: 1; }
 .price-amount small { font-family: "DM Sans", sans-serif; font-size: 14px; color: #6b6b6b; margin-left: 8px; }
@@ -24,8 +27,6 @@
 .price-plan li svg { margin-top: 3px; }
 .price-tick { color: var(--accent); flex: none; }
 .price-no { color: #909090; }
-.price-enterprise { margin-top: 16px; border: 1px solid var(--line); border-radius: 5px; background: #fff; padding: 24px 26px; display: flex; justify-content: space-between; align-items: center; gap: 24px; flex-wrap: wrap; }
-.price-enterprise p { margin: 6px 0 0; font-size: 14.5px; color: #3a3a3a; max-width: 760px; line-height: 1.6; }
 .price-fine { font-size: 13px; margin: 20px 0 0; line-height: 1.6; }
 .price-fine a { text-decoration: underline; text-underline-offset: 2px; }
 
@@ -45,9 +46,17 @@
 .price-compare h2 { margin-bottom: 30px; }
 .price-table table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 14.5px; }
 .price-table thead td { width: 29%; }
-.price-table thead :is(td, th) { position: sticky; top: 0; z-index: 1; background: #fafafa; box-shadow: inset 0 -1px #1a1a1a; }
-.price-table thead th { font-weight: 600; font-size: 15px; }
 .price-table :is(td, th) { text-align: left; vertical-align: top; padding: 15px 14px 15px 0; border-bottom: 1px solid var(--line); line-height: 1.45; }
+/* The names, prices and buttons stay in view while the rows go by. */
+.price-table thead { position: sticky; top: 0; z-index: 1; background: #fafafa; }
+.price-table thead th { font-weight: 600; font-size: 15px; }
+.price-table thead :is(td, th) { background: #fafafa; }
+.price-table thead tr:first-child > * { border-bottom: 0; padding-bottom: 0; box-shadow: 0 2px #fafafa; }
+.price-table thead tr:last-child > * { border-bottom: 0; box-shadow: inset 0 -1px #1a1a1a; }
+.price-table thead tr:last-child > td { padding-top: 4px; vertical-align: bottom; }
+.price-small { color: #6b6b6b; margin-bottom: 10px; white-space: nowrap; }
+.price-table .button { padding: 8px 14px; font-size: 13.5px; white-space: nowrap; }
+.price-table .price-toggle button { padding: 7px 12px; font-size: 13px; }
 .price-table tbody th { font-weight: 400; color: #3a3a3a; padding-right: 28px; }
 .price-table .price-group th { font-weight: 600; color: #1a1a1a; padding-top: 38px; }
 .price-group span { position: sticky; left: 0; }
