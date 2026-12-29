@@ -4379,6 +4379,13 @@ header nav a {
   font-size: 13px;
   font-weight: 500;
 }
+.ask-record {
+  margin: 6px 0 10px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
 .ask-source blockquote {
   max-height: 320px;
   overflow: auto;

@@ -19,7 +19,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from concurrent.futures import Executor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from api.ask.library import Law, Library, LibraryError, Passage
 
@@ -67,6 +67,7 @@ class Change:
     in_text: str = "unknown"  # whether the words shown already include it
     when: str | None = None
     passage: Passage | None = None
+    whole: bool = False  # recorded for the law without saying which section
 
 
 @dataclass(frozen=True)
@@ -286,8 +287,9 @@ def check_law(library: Library, source_id: str, jurisdiction: str, pool: Executo
                 c.get("amending_work_id"), c.get("amending_provision") or "", c.get("note") or "", "reviewed",
                 seen.pop() if len(seen) == 1 else "unknown", c.get("effective_from"),
             )  # fmt: skip
-            for n in {m[1].lower() for x in where if (m := TOP.match(x))} or {"*"}:
-                sections.setdefault(n, []).append(change)
+            hit = {m[1].lower() for x in where if (m := TOP.match(x))}
+            for n in hit or {"*"}:
+                sections.setdefault(n, []).append(change if hit else replace(change, whole=True))
         later, unread = _later_laws(library, law, name, jurisdiction, pool)
         notes += unread
         for other, about in later:

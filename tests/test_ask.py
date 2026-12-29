@@ -616,6 +616,36 @@ def test_what_the_record_says_a_copy_leaves_out_reaches_the_writer(status, note,
     assert all(x in model.asked for x in told)
 
 
+def test_our_record_of_a_law_reaches_the_writer_whole_and_once_however_it_is_worded():
+    library, model = Library(), Model()
+    note = "In force. No circular repeals it, though its fee was raised in 2024 (https://bank.example.test/a.pdf, s. 2)."
+    library.laws["old"] = Law("old", OLD, 2007, "in_force", note, None, True)
+    model.call = lambda spend, system, asked, tool, effort="low": (
+        {"queries": ["widget import fee"], "rewords": "no"}
+        if tool["name"] == "searches"
+        else {"keep": ["A", "B"], "add": [], "search_again": []}
+    )
+    library.search = lambda query, jurisdiction: library.held["old"]
+    list(answer(library, model, Spend(), "What is the fee?", [], "ng"))
+    assert "The Agency may sue." in model.asked
+    assert model.asked.count("its fee was raised in 2024") == 1 and "https://" not in model.asked
+
+
+def test_a_change_recorded_without_its_section_is_told_as_such():
+    recorded = {"effect": "words_amended", "amending_citation": "Act 26 of 2018", "affected_locators": [],
+                "note": "Amends sections 1 and 2."}  # fmt: skip
+    model = Model()
+    events = list(answer(Library(reviewed=[recorded]), model, Spend(), "What is the fee?", [], "ng"))
+    said = (
+        "LATER CHANGE: section not recorded. Amended by Act 26 of 2018. What it did: Amends sections 1 and 2."
+    )
+    assert said in model.asked
+    told = next(e["items"] for e in events if e["type"] == "sources")[0]["changes"]
+    assert [(c["whole"], c["did"]) for c in told if c["by"] == "Act 26 of 2018"] == [
+        (True, "Amends sections 1 and 2.")
+    ]
+
+
 @pytest.mark.parametrize("heard", ["whole_conversation", "last_answer"])
 def test_rewording_the_whole_conversation_is_written_from_all_of_it(heard):
     model = Model(rewords=heard)

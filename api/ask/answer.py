@@ -32,6 +32,13 @@ Rules:
 - When a NOTE says this copy leaves out later changes, or names laws that changed it, the words below it may be out of date. Say so in one
   sentence right after the first rule you take from it: this copy leaves out later changes, so the rule must be checked in the current text.
   Never call such a rule today's rule without that sentence.
+- A LATER CHANGE marked "section not recorded" was made somewhere in the law. Only the sections its description names are changed: say so of
+  those, and never say it of another section. If the description names none, say the law was changed and the section must be checked.
+- OUR RECORD, given once for each law, is what our researchers wrote when they checked its status. It is not law: never quote it, and call it
+  "our record of this law". When it says that a rule, amount, section or scheme you rely on was later changed, replaced, raised or
+  stopped, say so right beside that rule, with what replaced it if the record tells you, and never give the old one as today's. If it tells of no such change, do not mention
+  the record at all: that a law is in force, how its start date was checked, where was searched and what may be missing online are not for the
+  answer, unless the question is about them. The reader can open the record beside the answer.
 - When a law is recorded as repealed, superseded or expired, say so first, with what replaced it and when if you are told. Then, if it
   bears on the question, say in the past tense what it provided. Never present it as the present rule.
 - The passages are a selection from each law, not the whole of it. What they do not show may stand in another part of the same law. So
@@ -50,8 +57,9 @@ Rules:
 - This is legal information, not legal advice; the page says so already, so do not repeat it."""
 
 
-def shown(passages: list[Passage]) -> str:
-    out, told_at = [], {}
+def shown(passages: list[Passage], records: dict[str, str]) -> str:
+    """The passages as the writer reads them. ``records``: by law, what our record says of its status."""
+    out, told_at, recorded = [], {}, set()
     for n, p in enumerate(passages, 1):
         lines = [f"[{n}] {p.citation}" + (f" · {p.heading}" if p.heading else "")]
         if p.status and p.status != "unknown":
@@ -62,10 +70,16 @@ def shown(passages: list[Passage]) -> str:
                 "yes": "The words below already include it.",
                 "no": "The words below do not include it.",
             }.get(c.in_text, "")
-            lines.append(f"LATER CHANGE: {c.effect} by {c.by_provision or c.by_title}{where}. {told}".strip())
+            by = f"{c.effect} by {c.by_provision or c.by_title}{where}."
+            if c.whole:
+                by = f"section not recorded. {by} What it did: {c.words or 'not recorded'}"
+            lines.append(f"LATER CHANGE: {by} {told}".strip())
         if p.changes_note:
             first = told_at.setdefault((p.source_id, p.changes_note), n)
             lines.append(f"NOTE: {p.changes_note if first == n else f'the same as at [{first}].'}")
+        if records.get(p.source_id) and p.source_id not in recorded:
+            recorded.add(p.source_id)
+            lines.append(f"OUR RECORD of this law: {records[p.source_id]}")
         out.append("\n".join([*lines, p.text]))
     return "\n\n---\n\n".join(out)
 
@@ -92,6 +106,7 @@ def source(n: int, p: Passage, library: Library) -> dict:
         "url": f"{library.base}/sources/{p.source_id}#{p.anchor_id}",
         "changes": [
             {"effect": c.effect, "by": c.by_provision or c.by_title, "found": c.found, "in_text": c.in_text, "when": c.when,
+             "whole": c.whole, "did": c.words if c.whole else "",
              "url": f"{library.base}/sources/{c.by_source}" if c.by_source else None}
             for c in p.changes
         ],
@@ -213,7 +228,12 @@ def answer(library: Library, model: Model, spend: Spend, question: str, history:
                     "content": _renumbered(h["answer"][:6000], h.get("sources", []), passages),
                 },
             ]
-        body = shown(passages) if passages else "(none: the search found nothing that bears on the question)"
+        records = {s["source_id"]: re.sub(r"https?://\S+", "", s["status_note"])[:3000] for s in numbered}
+        body = (
+            shown(passages, records)
+            if passages
+            else "(none: the search found nothing that bears on the question)"
+        )
         messages.append(
             {
                 "role": "user",

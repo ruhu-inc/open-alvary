@@ -13,6 +13,8 @@ type Change = {
   in_text: "yes" | "no" | "partly" | "unknown";
   when: string | null;
   url: string | null;
+  whole?: boolean;
+  did?: string;
 };
 type AskSource = {
   n: number;
@@ -116,6 +118,7 @@ function SourceCard({ s, id, checkedOn, cited }: { s: AskSource; id: string; che
             <li key={i} className="warn">
               <CircleAlert size={14} aria-hidden="true" />
               <span>
+                {c.whole ? "A change to this law, which may not touch this section. " : ""}
                 {c.effect} by{" "}
                 {c.url ? (
                   <a href={c.url} target="_blank" rel="noreferrer">
@@ -125,6 +128,7 @@ function SourceCard({ s, id, checkedOn, cited }: { s: AskSource; id: string; che
                   c.by
                 )}
                 {c.in_text === "yes" ? ". The words here include it." : c.in_text === "no" ? ". The words here do not include it." : "."}
+                {c.did ? ` What it did: ${c.did}` : ""}
               </span>
             </li>
           ))}
@@ -145,6 +149,12 @@ function SourceCard({ s, id, checkedOn, cited }: { s: AskSource; id: string; che
           <summary>Read the words</summary>
           <blockquote>{s.text}</blockquote>
         </details>
+        {s.status_note ? (
+          <details>
+            <summary>What our record says of this law</summary>
+            <p className="ask-record">{s.status_note}</p>
+          </details>
+        ) : null}
         {s.official_url ? (
           <a className="ask-official" href={s.official_url} target="_blank" rel="noreferrer">
             Official copy <ArrowUpRight size={13} aria-hidden="true" />
