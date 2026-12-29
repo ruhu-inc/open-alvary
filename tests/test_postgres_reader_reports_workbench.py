@@ -135,9 +135,11 @@ def text_of(version, language, locator="art_9", revision=2):
 
 
 def exactly(spot):
-    """The text and approval the page shows a spot as fixed in: what its button sends."""
+    """The text and approval the page shows a spot as fixed in, and the choice it gives: what its button sends."""
     now = spot["destination"]
-    return {"text": now["text"], "approval": now["approval"]} if now["verified"] else {}
+    offered = [[one["text"], one["approval"]] for one in now.get("choices") or []]
+    named = {"text": now["text"], "approval": now["approval"]} if now["verified"] else {}
+    return named | {"offered": offered}
 
 
 def page(language, version):
@@ -368,7 +370,7 @@ def editions(bench, monkeypatch):
 
     def close(text=None, approval=2, now=None):
         now = now or spot()
-        named = {"text": text, "approval": approval} if text else exactly(now)
+        named = exactly(now) | ({"text": text, "approval": approval} if text else {})
         body = {"ids": now["ids"], "state": "fixed", **named}
         return reviewer.post("/api/reader-reports/close", json=body)
 
@@ -408,6 +410,44 @@ def test_a_person_chooses_where_several_texts_may_be_the_corrected_one(editions)
     assert event["act_id"] == both[1]["id"] and event["detail"]["chosen"] is True
 
 
+@pytest.mark.parametrize("fr", [("fr", "ver_fr", 2, LATER), ("fr", "ver_fr", 3, LATER)])
+def test_a_choice_that_came_up_since_is_never_answered_by_the_page_that_did_not_ask_it(editions, fr):
+    """E09: one text and no question; then a second one, and the first page closed it as "chosen"."""
+    public, both, reports, spot, close, store = editions
+    english, french = (d["id"] for d in both)
+    reports.record(WORK, {"scope": "record", "reason": "text_missing"}, "aa" * 16)
+    public[english] = ("en", "ver_en", 2, LATER)
+    seen = spot()
+    assert seen["destination"]["verified"]
+    public[french] = fr
+    assert close(now=seen).status_code == 409 and not store_closings(store)
+    seen = spot()
+    assert len(seen["destination"]["choices"]) == 2
+    del public[french]  # and the other way about: chosen from two, and one is left
+    assert close(text="ver_en", now=seen).status_code == 409 and not store_closings(store)
+    assert close().json() == {"closed": 1} and store_closings(store)[0]["chosen"] is False
+
+
+def test_two_people_closing_one_place_do_not_give_a_report_two_corrections(editions):
+    """E10: the second closed one report and wrote that it had closed both."""
+    public, both, reports, spot, close, store = editions
+    public[both[0]["id"]], public[both[1]["id"]] = ("en", "ver_en", 2, LATER), ("fr", "ver_fr", 2, LATER)
+    reports.record(WORK, {"scope": "record", "reason": "different_law"}, "aa" * 16)
+    first = spot()
+    reports.record(WORK, {"scope": "record", "reason": "different_law"}, "bb" * 16)
+    second = spot()
+    assert close("ver_en", now=first).json() == {"closed": 1}
+    refused = close("ver_fr", now=second)
+    assert refused.status_code == 409 and "closed already" in refused.json()["message"]
+    assert [e["ids"] for e in store_closings(store)] == [first["ids"]]
+    assert close("ver_fr").json() == {"closed": 1}  # looked at again: the one that is left
+    assert [e["ids"] for e in store_closings(store)] == [[2], [1]]
+
+
+def store_closings(store):
+    return [e["detail"] for e in store.events() if e["action"] == "reader_reports_closed"]
+
+
 @pytest.mark.parametrize("after", ["gone", "being edited", "approved again"])
 def test_fixed_closes_on_the_text_the_person_was_shown_and_no_other(editions, monkeypatch, after):
     """D08: the French text chosen, then no longer there: it closed on the English one, "chosen"."""
@@ -425,8 +465,11 @@ def test_fixed_closes_on_the_text_the_person_was_shown_and_no_other(editions, mo
     refused = close(text="ver_fr", now=seen)
     assert refused.status_code == 409 and "changed while this page was open" in refused.json()["message"]
     assert close(text="ver_never", now=seen).status_code == 409  # though one may be the only one left
+    assert (
+        close(text="ver_en", now=seen).status_code == 409
+    )  # chosen from texts that are no longer those (E09)
     assert not [e for e in store.events() if e["action"] == "reader_reports_closed"]
-    assert close(text="ver_en", now=seen).json() == {"closed": 1}
+    assert close(text="ver_en").json() == {"closed": 1}  # looked at again
     [event] = [e for e in store.events() if e["action"] == "reader_reports_closed"]
     assert (event["act_id"], event["detail"]["text"], event["detail"]["approval"]) == (english, "ver_en", 2)
 

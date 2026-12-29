@@ -1056,6 +1056,13 @@ def lock_review(db, act_id):
         db.exec_driver_sql("BEGIN IMMEDIATE")
 
 
+def wait_for_signature(db, act_id):
+    """Before a save changes what an approval signs (a page, the details): wait while one of this document is being
+    signed, so that no change lands between its last look and its row (E08). SQLite has one writer at a time."""
+    if db.dialect.name == "postgresql":
+        lock_review(db, act_id)
+
+
 class Conflict(Exception):
     """Someone saved first: the client must reload and reapply."""
 
@@ -2049,6 +2056,7 @@ class Store:
         """Write revision expected+1; Conflict if someone else saved since the client loaded."""
 
         def _write(conn) -> int:
+            wait_for_signature(conn, act_id)
             current = (
                 conn.execute(
                     select(func.max(page_revision.c.revision)).where(
@@ -2123,6 +2131,7 @@ class Store:
         """Write details revision expected+1; Conflict if someone else saved since the client loaded."""
 
         def _write(conn) -> int:
+            wait_for_signature(conn, act_id)
             current = (
                 conn.execute(
                     select(func.max(detail_revision.c.revision)).where(detail_revision.c.act_id == act_id)
@@ -2221,6 +2230,7 @@ class Store:
         """Write Level 2 component details revision expected+1; Conflict on concurrent edit."""
 
         def _write(conn) -> int:
+            wait_for_signature(conn, act_id)
             current = (
                 conn.execute(
                     select(func.max(component_detail_revision.c.revision)).where(

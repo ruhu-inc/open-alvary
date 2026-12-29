@@ -75,7 +75,7 @@ async function readerReportView(sourceId) {
   const close = async (spot, state, buttons, text) => {
     const open = buttons.filter((b) => !b.disabled);
     open.forEach((b) => { b.disabled = true; });
-    const done = await api("/api/reader-reports/close", { method: "POST", body: { ids: spot.ids, state, ...(state === "fixed" ? text : {}) } });
+    const done = await api("/api/reader-reports/close", { method: "POST", body: { ids: spot.ids, state, ...(state === "fixed" ? { ...text, offered: (spot.destination.choices || []).map((one) => [one.text, one.approval]) } : {}) } });
     if (!done.ok) {
       open.forEach((b) => { b.disabled = false; });
       toast(message(done));

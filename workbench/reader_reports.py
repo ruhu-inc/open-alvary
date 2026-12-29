@@ -406,6 +406,16 @@ def install(app: FastAPI, store: Store, library, admin: AccessAdmin | None, revi
             raise HTTPException(422, "ids must list the reports to close")
         if chosen is not None and (not isinstance(chosen, str) or type(of) is not int):
             raise HTTPException(422, "text and approval must name the text that has the correction")
+        # What the page showed: the reports, and the texts it gave to choose from (none: one, and no choice).
+        offered = body.get("offered", [])
+        if state == "fixed" and not (
+            isinstance(offered, list)
+            and all(
+                isinstance(o, list) and len(o) == 2 and isinstance(o[0], str) and type(o[1]) is int
+                for o in offered
+            )
+        ):
+            raise HTTPException(422, "offered must list the texts the page gave to choose from")
         went, asked = None, False
         if state == "fixed":
             named = [row for row in open_rows() if row["id"] in set(ids)]
@@ -417,21 +427,27 @@ def install(app: FastAPI, store: Store, library, admin: AccessAdmin | None, revi
                 now = destination(spot["source_id"], spot, where["document"])
                 asked = bool(now.get("choices"))
                 may_be = [now] if now["verified"] else now.get("choices") or []
+                choices = sorted([one["text"], one["approval"]] for one in now.get("choices") or [])
                 # Only the very text and approval the person was shown, never the one that is left (D08).
                 went = next((one for one in may_be if (one["text"], one["approval"]) == (chosen, of)), None)
-                if went is None:
+                if went is None or choices != sorted(offered):  # another question than they were asked (E09)
                     changed = may_be and (chosen is not None or now["verified"])
                     why = "What readers have changed while this page was open. Look again, then close it."
                     raise HTTPException(409, f"Not closed as fixed. {why if changed else now['words']}")
         with admin.accounts.engine.begin() as connection:
-            closed = connection.execute(
+            shut = connection.scalars(
                 text(
                     f"UPDATE {table(connection)} SET state = :state, closed_by = :who, closed_at = :at"
-                    " WHERE id = ANY(:ids) AND state = 'open'"
+                    " WHERE id = ANY(:ids) AND state = 'open' RETURNING id"
                 ),
                 {"state": state, "who": who["email"], "at": datetime.now(UTC), "ids": ids},
-            ).rowcount
-            if closed:
+            ).all()
+            if state == "fixed" and shut and len(shut) != len(set(ids)):
+                # Another person closed some of them since: nothing here closes, and nothing is recorded (E10).
+                raise HTTPException(
+                    409, "Not closed as fixed. Some of these reports are closed already. Look again."
+                )
+            if shut:
                 # Written before the closing stands: where it cannot be, the reports stay open (D11).
                 store.audit(
                     who["email"],
@@ -439,7 +455,7 @@ def install(app: FastAPI, store: Store, library, admin: AccessAdmin | None, revi
                     (went or {}).get("document"),
                     None,
                     {
-                        "ids": ids,
+                        "ids": sorted(shut),
                         "state": state,
                         "text": (went or {}).get("text"),
                         "approval": (went or {}).get("approval"),
@@ -447,4 +463,4 @@ def install(app: FastAPI, store: Store, library, admin: AccessAdmin | None, revi
                         "destination": (went or {}).get("href"),
                     },
                 )
-        return {"closed": closed}
+        return {"closed": len(shut)}

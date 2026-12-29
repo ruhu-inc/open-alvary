@@ -26,15 +26,15 @@ try{
   await page.route(`**/api/documents/${ACT}`,changed(doc=>{
     doc.approvals=[]; doc.approved=false; if(doc.readiness)Object.assign(doc.readiness,{ready:true,blockers:[]});
     doc.withheld_wording={title:"[Withheld] v Commissioner of Police Lagos State",citation:"",summary:"A made-up summary.",aliases:[],names_left:false,
-      asked:[{id:"word:lagos",kind:"word",text:"Lagos"},{id:"word:state",kind:"word",text:"State"},
+      asked:[{id:"text:1",kind:"title",text:"[Withheld] v Commissioner of Police Lagos State"},{id:"text:2",kind:"name",text:"The case"},{id:"text:3",kind:"name",text:"It"},
         {id:"summary:1",kind:"summary",text:""},{id:"link:1",kind:"link",text:"https://court.example/case/1"}]};
     if(doc.text_check)doc.text_check.warnings=[left(1,LONG+"The fee is 100 naira."),left(2,LONG+"The fee is 900 naira.")];
   }));
   expect((await page.request.post(origin+"/auth/dev",{data:{email:"approver@example.org"}})).status()).toBe(200);
   await page.goto(`${origin}/#/doc/${ACT}`);
-  const card=page.locator("#approval"), group=card.getByRole("group",{name:"Words that may tell who is withheld"});
-  await expect(group.getByRole("checkbox")).toHaveCount(3);
-  await expect(group).toContainText("None of these words tells who is withheld: Lagos, State");
+  const card=page.locator("#approval"), group=card.getByRole("group",{name:"What only you can say"});
+  await expect(group.getByRole("checkbox")).toHaveCount(4);
+  await expect(group).toContainText("I have read the title: nobody and nothing withheld is in it");
   await expect(group).toContainText("https://court.example/case/1");
 
   // Two long passages that part at their last words are told apart, and either is read whole.
@@ -54,11 +54,11 @@ try{
   // What is ticked, and nothing else, goes with the decision.
   let sent=null;
   await page.route("**/approval/preview",async route=>{ sent=route.request().postDataJSON(); await route.fulfill({status:409,json:{message:"Not cleared: Lagos"}}); });
-  await group.getByRole("checkbox",{name:/None of these words/}).press("Space");
+  await group.getByRole("checkbox",{name:/I have read the other names/}).press("Space");
   const approve=card.getByRole("button",{name:/^Approve/}).first();
   await approve.click();
   await expect(card.getByRole("alert").filter({hasText:"Not cleared: Lagos"})).toBeVisible();
-  expect(sent.cleared).toEqual(["word:lagos","word:state"]);
+  expect(sent.cleared).toEqual(["text:2","text:3"]);
 
   // A report two public texts may answer: a person picks one, with the keyboard, and that one is sent.
   await page.setViewportSize({width:1280,height:900});
@@ -78,7 +78,7 @@ try{
   await shot("report");
   await page.setViewportSize({width:375,height:812}); await fits(); await shot("report-phone");
   await fixed.press("Enter");
-  await expect.poll(()=>closed).toEqual({ids:[7],state:"fixed",text:"ver_fr",approval:2});
+  await expect.poll(()=>closed).toEqual({ids:[7],state:"fixed",text:"ver_fr",approval:2,offered:[["ver_en",2],["ver_fr",2]]});
 
   // One text that is known to be the correction is named too. Refused, the page shows what readers have now.
   Object.assign(spot,{destination:{verified:true,...choice("en",1),words:"Approval 2 is public, confirmed by the public site."}});
@@ -88,7 +88,7 @@ try{
   Object.assign(spot,{destination:{verified:false,words:"Readers are sent 2 texts it may be about.",choices:[choice("en",1),choice("fr",2)]}});
   await fixed.press("Enter");
   await expect(page.getByText("What readers have changed while this page was open")).toBeVisible();
-  expect(closed).toEqual({ids:[7],state:"fixed",text:"ver_en",approval:2});
+  expect(closed).toEqual({ids:[7],state:"fixed",text:"ver_en",approval:2,offered:[]});
   await expect(options.getByRole("radio")).toHaveCount(2);
   await expect(fixed).toBeDisabled();
   await fits();
