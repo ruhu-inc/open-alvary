@@ -2,7 +2,9 @@
 view after an answer is encoded and before its first byte is in none of them; a check that cannot be made
 is never a yes; and the check belongs to the interface, so no route is left out by forgetting it."""
 
+import json
 import time
+from contextlib import contextmanager
 from urllib.parse import quote
 
 import pytest
@@ -12,8 +14,10 @@ from test_s3_m10a_fixtures import SQLITE_NAMES, _valid_arguments
 from test_s4_m9d1_keyset import hide
 
 from api import disclosure, emission
+from api.catalogue import LegacyCatalogue
 from api.disclosure import Disclosure, Verdict, decide
 from api.main import create_app
+from api.repositories import LegacyRepository
 from api.service import create_service
 from api.v1 import create_v1_app
 from rights.lineage import Restrictions
@@ -147,6 +151,43 @@ def test_no_ai_tool_sends_words_taken_out_of_a_record(cleared, store, tmp_path, 
     if title in str(before):
         assert result["isError"] is True and title not in str(result)
         assert result["structuredContent"] == {"code": "temporarily_unavailable"}
+
+
+def test_a_search_by_an_ai_tool_is_not_sent_with_words_taken_out_of_a_record(
+    cleared, store, tmp_path, monkeypatch
+):
+    """KR-LK-02: a search is not worked out twice, so only the comparison with what was read can tell."""
+    store.save(cleared)
+    client = TestClient(create_app(store, tmp_path))
+    title = cleared.sources[0].title
+    call = {"name": "search_catalogue", "arguments": {"query": title}}
+    before = rpc(client, "tools/call", call).json()["result"]
+    assert before["isError"] is False and title in str(before)
+    assert race(monkeypatch, renamed(store, cleared, "A record named again")) == []
+    result = rpc(client, "tools/call", call).json()["result"]
+    assert result["isError"] is True and title not in str(result)
+    assert result["structuredContent"] == {"code": "temporarily_unavailable"}
+
+
+@pytest.mark.parametrize("payload", ["named", "plain words"])
+def test_a_routes_own_check_also_asks_whether_its_records_are_as_they_were_read(cleared, store, payload):
+    """KR-LK-02: the route's check says yes, and the record says something else than the answer has."""
+    store.save(cleared)
+    source = cleared.sources[0]
+
+    @contextmanager
+    def session():
+        with store.engine.begin() as connection:
+            yield LegacyCatalogue(LegacyRepository(disclosure.snapshot(connection)))
+
+    with session() as service:
+        read = dict(service.repository.visible([source.id]))
+    words = json.dumps({"source_id": source.id}).encode() if payload == "named" else source.title.encode()
+    asked = Disclosure("GET /made-up", (source.id,), lambda: True)
+    final = disclosure.also_as_read(session, asked, words, read)
+    assert final.holds() is True
+    renamed(store, cleared, "A record named again")()
+    assert final.holds() is False
 
 
 def test_a_check_that_cannot_be_made_is_never_a_yes(monkeypatch):

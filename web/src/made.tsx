@@ -2,7 +2,7 @@
 // was made, step by step, or a judgment's court, judges and parties, or a treaty's standing. What the copy
 // does not state is said, never left blank. The gazette is under "Published in", once it is checked.
 import { type ReactNode } from "react";
-import type { Dated, RecordDetails, Source, TreatyParty } from "./site";
+import { courtName, type Dated, type RecordDetails, type Source, type TreatyParty } from "./site";
 
 const ABSENT = { not_in_source: "Not stated in this copy", unknown: "Not yet known" };
 const FORMS: Record<string, string> = {
@@ -171,7 +171,7 @@ function Made({ source: s, details: d, folded }: { source: Source; details: Reco
 }
 
 function Case({ source: s, details: d, folded }: { source: Source; details: RecordDetails; folded: boolean }) {
-  const court = [d.court?.name, d.court?.division, d.court?.seat].filter(Boolean).join(", ");
+  const court = courtName(d.court);
   const members = (list?: { name: string; role: string }[]) =>
     (list ?? []).map((m) => (
       <>

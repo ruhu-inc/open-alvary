@@ -968,7 +968,7 @@ test.describe("The reviewed details", () => {
     await expect(panel.getByText("High Court, Commercial Division, Kigali")).toBeVisible();
     // The card at the top names the court that was reviewed, not the office that sent the judgment (C17).
     const card = page.locator(".record-card", { has: page.getByText("Court", { exact: true }) });
-    await expect(card.locator(".record-card-v")).toHaveText("High Court");
+    await expect(card.locator(".record-card-v")).toHaveText("High Court, Commercial Division, Kigali");
     await panel.locator("summary").first().click();
     await expect(panel.locator("dt", { hasText: "Outcome" }).locator("+ dd")).toHaveText("Partly allowed");
     await expect(panel.getByText("Invented Party 8")).toBeHidden();

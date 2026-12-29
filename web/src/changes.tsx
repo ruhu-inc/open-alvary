@@ -44,7 +44,15 @@ export const LABEL: Record<string, string> = {
   ...Object.fromEntries(TYPES.filter(([t]) => t)),
   // Told only to those who ask for it, so not a choice here; a link that asks for it still names it.
   reference_recorded: "Reference",
+  proposal_recorded: "Proposal",
+  source_publication_observed: "Source published",
 };
+
+/** The choices, and with them the kind a link asked for that is not one: the control says what is in force. */
+export const choices = (type: string): [string, string][] =>
+  TYPES.filter(([value]) => value !== "treatment_recorded" || type === value).concat(
+    TYPES.some(([value]) => value === type) ? [] : [[type, LABEL[type] ?? type]],
+  );
 
 // The website's own data path, as other pages read it.
 export function useSite<T>(path: string) {
@@ -232,7 +240,7 @@ function RecentChanges({ initial }: { initial: URLSearchParams }) {
         <label>
           Change
           <select value={filters.type} onChange={(e) => setFilters({ ...filters, type: e.target.value })}>
-            {TYPES.filter(([value]) => value !== "treatment_recorded" || filters.type === value).map(([value, label]) => (
+            {choices(filters.type).map(([value, label]) => (
               <option key={value} value={value}>
                 {label}
               </option>

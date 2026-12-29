@@ -167,6 +167,7 @@ export function Comparison({ source, language, nodes }: { source: string; langua
             />
           </label>
         ))}
+        <small className="muted">Days are counted in UTC.</small>
         <button type="submit">Compare</button>
         {pair && <button type="button" onClick={() => void run("copy")}>Copy both with sources</button>}
       </form>

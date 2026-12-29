@@ -8,6 +8,7 @@
   size-adjust: 72%;
 }
 :root {
+  --field-focus: #7d817a; /* a field with the focus: past 3:1 on white */
   font-family: "DM Sans", sans-serif;
   color: #1a1a1a;
   background: #fafafa;
@@ -60,7 +61,7 @@ select:focus-visible,
 textarea:focus-visible {
   outline: 2px solid transparent;
   outline-offset: -1px;
-  border-color: #b5b5b5;
+  border-color: var(--field-focus) !important; /* over any page's own field border */
 }
 header {
   max-width: 1440px;
@@ -592,7 +593,7 @@ h2 {
 }
 .home-search:focus-within {
   outline: 2px solid transparent;
-  border-color: #b5b5b5;
+  border-color: var(--field-focus);
 }
 .home-search input {
   background: transparent;
@@ -1869,7 +1870,7 @@ main:focus {
 }
 .doc-find:focus-within {
   outline: 2px solid transparent;
-  border-color: #b5b5b5;
+  border-color: var(--field-focus);
 }
 .doc-find input {
   border: 0;

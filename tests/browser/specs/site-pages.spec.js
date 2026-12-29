@@ -256,7 +256,20 @@ test("the changes page says what is known of its sources, and an empty list clai
       place("gh", "Ghana", { last_checked_at: "2026-12-20T00:00:00Z", known_gaps: ["Gazette no. 12 is missing"] }),
     ],
   } }));
-  await page.goto("/changes?type=reference_recorded");
+  // The choice says what a link asked for, also a kind that is not offered (R14).
+  for (const [type, name] of [["proposal_recorded", "Proposal"], ["source_publication_observed", "Source published"], ["reference_recorded", "Reference"]]) {
+    await page.goto("/changes?type=" + type);
+    await expect(page.locator(".change-filters label", { hasText: "Change" }).locator("select").locator("option:checked")).toHaveText(name);
+    await expect(page.locator("#feed-link-holds")).toContainText(`“${name}”`);
+  }
+  // A field with the focus has an edge that can be seen (KR-UI-01): 3:1 at least on white, also a choice.
+  for (const field of [page.locator(".change-filters label", { hasText: "Change" }).locator("select"), page.getByLabel("Keyword")]) {
+    await field.focus();
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Tab");
+    await expect(field).toBeFocused();
+    await expect(field).toHaveCSS("border-top-color", "rgb(125, 129, 122)");
+  }
   const checks = page.locator(".source-checks");
   await expect(checks).toContainText("not recorded for Nigeria");
   await expect(checks).toContainText("Last checked: Ghana (20 Dec 2026)");

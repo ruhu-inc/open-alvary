@@ -370,6 +370,7 @@ export function Provision({
                 setDay(e.target.value);
               }}
             />
+            <small className="muted"> Days are counted in UTC.</small>
           </label>
         )}
         <button

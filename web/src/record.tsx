@@ -19,6 +19,7 @@ import {
   LEGAL_STATUS,
   Link,
   RIGHTS_STATUS,
+  courtName,
   officialHost,
   statusLabel,
   typeLabel,
@@ -47,7 +48,7 @@ export function RecordCards({
   history?: History;
 }) {
   // The court as it was reviewed, where it was: the panel below names the same one.
-  const court = s.document_type === "judgment" ? s.details?.court?.name : undefined;
+  const court = s.document_type === "judgment" ? courtName(s.details?.court) : undefined;
   const effect = history?.items.find((r) => EFFECT_KINDS.includes(r.kind));
   const known =
     s.legal_status !== "unknown" ||

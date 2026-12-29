@@ -101,6 +101,9 @@ export type RecordDetails = {
   outcome?: string[];
   not_stated?: string[];
 };
+/** A court as it is written out: its name, then the division and the seat where they are known. */
+export const courtName = (court: RecordDetails["court"]) =>
+  [court?.name, court?.division, court?.seat].filter(Boolean).join(", ") || undefined;
 export type SeriesRef = { id: string; name: string; kind: string };
 export type Publication = {
   series: SeriesRef;
