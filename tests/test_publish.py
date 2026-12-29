@@ -2571,6 +2571,31 @@ def test_an_answered_record_stays_public_night_after_night(both_decisions, store
         assert public_records(store) == ["rw-case"], run
 
 
+@pytest.mark.parametrize("unread", ["title", "summary", "name", "link"])
+@pytest.mark.parametrize("title", ["[Withheld] v The State", publish.NAME_WITHHELD])
+def test_a_public_record_comes_down_while_any_part_of_it_is_unread(
+    both_decisions, store, tmp_path, unread, title
+):
+    """AG-E2: published before these questions were asked, it stayed up with a name in its link or another name."""
+    collection = Collection(tmp_path)
+    record = one_named(
+        "The State",
+        title=title,
+        summary="On a fee.",
+        also_known_as=("B-E-L-L-O [2026] RWHC 9",),
+        url="https://www.judiciary.gov.rw/cases/b-e-l-l-o",
+    )
+    asked = publish.published_wording("rw-case", record)["asked"]
+    collection.add("rw-case", "rw-case", record=record, anonymisation="partial")
+    for run in range(3):
+        collection.run(store)
+        assert public_records(store) == ["rw-case"], run
+    left = [item["id"] for item in asked if item["kind"] != unread]
+    collection.docs["rw-case"].update(cleared=left)
+    collection.run(store)
+    assert public_records(store) == (["rw-case"] if len(left) == len(asked) else [])
+
+
 @pytest.mark.parametrize("spelt", ["B | E | L | L | O", "B  -  E  -  L  -  L  -  O", "b_e_l_l_o"])
 def test_a_known_name_spelt_out_is_refused_whatever_was_answered(spelt):
     """E01: the name the public record used to give, letter by letter."""

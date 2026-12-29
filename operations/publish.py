@@ -717,13 +717,17 @@ def asked_of(record, title, citation, summary, others) -> list[dict]:
         if text and text != NAME_WITHHELD
     ]
     if link := official_link(record):
-        items.append({"id": f"link:{link}", "kind": "link", "text": link})
+        items.append({"id": link_id(link), "kind": "link", "text": link})
     return list({item["id"]: item for item in reversed(items)}.values())[::-1]
 
 
 def told_id(text: str) -> str:
     """What an approval keeps of the answer about a text: one answer never covers other characters (D03)."""
     return f"text:{hashlib.sha256(text.encode()).hexdigest()}"
+
+
+def link_id(link: str) -> str:
+    return f"link:{link}"
 
 
 def withhold(text, names: list[str], shown=()):
@@ -3409,7 +3413,9 @@ def still_naming(corpus: Corpus, approved: list[Approved], told=lambda works: {}
     confidence, and that is what stops the log telling anything announced before (changes.feed)."""
     sources = {s.id: s for s in corpus.sources}
     public = {r.source_id for r in corpus.rights if r.metadata_public}
-    found, unnamed = set(), {}
+    found, unnamed, cited = set(), {}, {}
+    for alias in corpus.citations:
+        cited.setdefault(alias.source_id, []).append(alias.value)
     for item in approved:
         if item.work not in public or item.work not in sources or not withholds(item.record):
             continue
@@ -3417,15 +3423,17 @@ def still_naming(corpus: Corpus, approved: list[Approved], told=lambda works: {}
         if sources[item.work].details is not None:
             found.add(item.work)
         source = sources[item.work]
-        if _untold(item, source.title, source.citation, source.summary):
-            found.add(item.work)  # it may give a name its Details never gave (F02, V01)
+        said = (source.title, source.citation, source.summary, *cited.get(item.work, ()))
+        if _untold(item, *said) or link_id(str(source.canonical_url)) not in item.cleared:
+            found.add(
+                item.work
+            )  # it may give a name its Details never gave (F02, V01), in its link too (AG-E2)
         if names := no_longer_named(sources[item.work], item):
             unnamed[item.work] = names
     logged = told(set(unnamed))
     records = {item.work: item.record for item in approved}
     for work, names in unnamed.items():
         source = sources[work]
-        cited = [c.value for c in corpus.citations if c.source_id == work]
         said = logged.get(work) or {"words": [], "links": []}
         if names_anyone(
             [
@@ -3433,7 +3441,7 @@ def still_naming(corpus: Corpus, approved: list[Approved], told=lambda works: {}
                 source.citation,
                 source.summary,
                 *details_words(source.details),
-                *cited,
+                *cited.get(work, ()),
                 *said["words"],
             ],
             names,
