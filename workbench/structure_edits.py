@@ -296,6 +296,12 @@ def _boundary_evidence(base, at):
             "into": at - start,  # how far into it the place is, in bytes
             "copies": len(copies),
             "twins": sum(_between_the_same(_beside(lines, n), beside) for n in copies),
+            # The same, with the lines that say nearly the same: neighbours tell none of these from another (E07).
+            "doubles": sum(
+                _between_the_same(_beside(lines, n), beside)
+                for n, (_at, line) in enumerate(lines)
+                if line == printed or _alike(line, printed)
+            ),
             "others": sorted({line for _at, line in lines if _alike(line, printed)}),
         }
     )
@@ -353,7 +359,7 @@ def _alike(line, other):
     return match.quick_ratio() >= ALIKE and match.ratio() >= ALIKE
 
 
-KEPT = {"printed", "into", "copies", "twins", "others", "above", "below", "earlier", "later"}
+KEPT = {"printed", "into", "copies", "twins", "doubles", "others", "above", "below", "earlier", "later"}
 
 
 def _found_again(base, place):
@@ -362,7 +368,8 @@ def _found_again(base, place):
 
     - the line is the only one of its kind, then and now: no copy of it, and none that says nearly the same;
     - or it stands between the very two lines it stood between, itself or corrected, and so do as many as did
-      then; where that was more than one, all of the page before it or after it is as it was too;
+      then; where that was more than one, or a line that says nearly the same stood or stands between two such
+      lines too, all of the page before it or after it is as it was (E07: a new date, and the old one quoted);
     - or no copy of it is gone, and all of the page before this one or after it is as it was.
     """
     if not KEPT <= place.keys():  # kept by an earlier form of this record, which does not tell copies apart
@@ -391,7 +398,8 @@ def _found_again(base, place):
         and lines[n][1] not in place["others"]
     ]
     between = [n for n in (*copies, *corrected) if _between_the_same(beside[n], place)]
-    if len(between) == place["twins"] == 1:
+    doubles = sum(_between_the_same(beside[n], place) for n in (*copies, *alike))
+    if len(between) == place["twins"] == place["doubles"] == doubles == 1:
         return at(between[0])
     sure = [n for n in between if as_it_was(n)] if len(between) == place["twins"] else []
     if not sure and len(copies) >= place["copies"]:

@@ -958,6 +958,54 @@ def test_an_entry_under_a_schedule_opens_the_schedules_own_item(first, second, e
         assert targets[3:5] == ["sec_1", "sec_2"] and "contents_shared" in asked
 
 
+SCHEDULES = [
+    # as listed, as printed over each schedule, and what the second entry opens
+    (("SCHEDULE ONE", "SCHEDULE TWO"), ("FIRST SCHEDULE", "SECOND SCHEDULE"), "SECOND SCHEDULE"),
+    (("SCHEDULE A", "SCHEDULE B"), ("FIRST SCHEDULE", "SECOND SCHEDULE"), "SECOND SCHEDULE"),
+    (("SCHEDULE I", "SCHEDULE II"), ("SCHEDULE 1", "SCHEDULE 2"), "SCHEDULE 2"),
+    (("SCHEDULE A", "SCHEDULE B"), ("SCHEDULE A", "SCHEDULE B"), "SCHEDULE B"),
+    (("SCHEDULE ONE", "SCHEDULE TWO"), ("SCHEDULE ONE", "SCHEDULE TWO"), "SCHEDULE TWO"),
+    (("FIRST SCHEDULE", "SECOND SCHEDULE"), ("SCHEDULE ONE", "SCHEDULE TWO"), "SCHEDULE TWO"),
+    (("SCHEDULE ONE", "SCHEDULE THREE"), ("FIRST SCHEDULE", "SECOND SCHEDULE"), None),
+]
+
+
+@pytest.mark.parametrize("listed,over,opens", SCHEDULES)
+def test_an_entry_opens_the_schedule_it_names_or_none(listed, over, opens):
+    """E12: "Schedule Two" opened the first one, and a reader was told 7 per cent for 12."""
+    final = printed("1. This Act is the Example Act.", "2. A fee is payable.")
+    units = final[0]["units"]
+    lines = ["ARRANGEMENT OF SECTIONS", "1. Short title", "2. Fees", listed[0], "1. Forms", "2. Rates",
+             listed[1], "1. Forms", "2. Rates"]  # fmt: skip
+    units[:0] = [para(line) for line in lines]
+    units += [para(over[0], "heading"), para("1. The form is A."), para("2. The rate is 7 per cent."),
+              para(over[1], "heading"), para("1. Forms conform."), para("2. Rates are 12 per cent.")]  # fmt: skip
+    text = publication.build(LAW, final)
+    raw = text.serialized.text.encode()
+    nodes = {n.locator: n for n in text.structure.nodes}
+    entries = {raw[n.start : n.end].decode().strip(): n for n in nodes.values() if n.kind == "contents_entry"}
+    first, second = (nodes.get(entries[name].target) for name in listed)
+    under = sorted((n for n in nodes.values() if n.kind == "contents_entry"), key=lambda n: n.start)
+    for entry, over_it in zip((*under[3:5], *under[6:8]), (first, first, second, second), strict=True):
+        if over_it is not None and entry.target in nodes:  # an item of the schedule it is listed under
+            assert over_it.start < nodes[entry.target].start < over_it.end
+    assert raw[first.start : first.end].decode().startswith(over[0])
+    asked = [i.code for i in text.issues if i.code == "contents_unmatched"]
+    if opens is None:
+        assert second is None and asked
+    else:
+        said = raw[second.start : second.end].decode()
+        assert said.startswith(opens) and "12 per cent" in said and not asked
+
+
+@pytest.mark.parametrize("words,numbers", [
+    ("SCHEDULE TWO", {2}), ("Second Schedule", {2}), ("Schedule 2", {2}), ("SCHEDULE B", {2}),
+    ("Schedule XIV", {14}), ("Annexure V", {5, 22}), ("SCHEDULE", set()), ("Schedule of fees", set()),
+])  # fmt: skip
+def test_the_number_a_schedule_is_called_by(words, numbers):
+    assert structure_inventory._schedule_named(words)[1] == numbers
+
+
 def test_a_list_in_a_second_language_opens_the_text_in_that_language():
     """KU-ST-05: both lists opened the first language's sections."""
     lines = [
@@ -1076,6 +1124,12 @@ def test_a_place_that_does_not_say_which_copy_it_was_is_asked_about_again():
         assert structure_edits._found_again(built(SAME), place) is None, missing
 
 
+QUOTED = (
+    "Quotation from the former Act.\nEffective date\n3. This Act commences on 2 July.\nOriginal schedule.\n"
+    "The new law.\nEffective date\n3. This Act commences on 1 July.\nOriginal schedule.\nEnd of the Act."
+)
+
+
 @pytest.mark.parametrize(
     "then,line,now,at",
     [
@@ -1120,6 +1174,11 @@ def test_a_place_that_does_not_say_which_copy_it_was_is_asked_about_again():
         ([J2 + "\n" + J2 + "\n5. A."], J2, [J1 + "\n" + J2 + "\n" + J2 + "\n5. A."], J2),
         (["Effective date\n" + J2 + "\nPayment."], J2, ["Effective date\n" + J1 + "\n" + J2 + "\nPayment."], J2),
         (["Intro.\n" + J1 + "\nMiddle.\n" + J2 + "\nEnd."], J1, ["Intro.\n" + J2 + "\nMiddle.\n" + J1 + "\nEnd."], None),
+        # E07: a former Act quoted, with the same lines round the old date as round the new.
+        ([QUOTED], FIRST, [QUOTED.replace("1 July", "4 July").replace("2 July", "1 July")], None),
+        ([QUOTED], FIRST, [QUOTED.split("The new law.")[0].replace("2 July", "3 July") + "The new law.\nEnd."], None),
+        ([QUOTED], FIRST, [QUOTED.replace("2 July", "3 July")], FIRST),
+        ([QUOTED], FIRST, ["New.", QUOTED], FIRST),
         # A place inside a line is found by the whole line.
         (["Intro.\nIt ends. 3. This Act runs.\n4. A."], "3. This", ["New.\nIt ends. 3. This Act runs.\n4. A."], "3. This"),
         (["Intro.\nIt ends. 3. This Act runs.\n4. A."], "3. This", ["Intro.\nIt lasts. 3. This Act runs.\n4. A."], None),

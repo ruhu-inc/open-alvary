@@ -331,18 +331,96 @@ def _opened_twice(raw, root):
             yield from (e for at, e in enumerate(entries) if not named[at] and (any(named) or at))
 
 
+ORDINALS = "first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth".split()
+CARDINALS = "one two three four five six seven eight nine ten eleven twelve".split()
+ROMAN = re.compile(r"(?=[ivxl])x{0,3}(?:ix|iv|v?i{0,3})|(?=l)l?x{0,3}(?:ix|iv|v?i{0,3})")
+A_SCHEDULE = re.compile(
+    rf"^\W*(?:(?P<ordinal>{'|'.join(ORDINALS)})\s+(?P<after>schedule|appendix|annex(?:ure|e)?)\b"
+    r"|(?P<name>schedule|appendix|annex(?:ure|e)?)\b(?:\s*[:.—–-]?\s*[\"“'‘]?"
+    rf"(?P<number>\d{{1,3}}|[ivxl]{{1,7}}|{'|'.join(CARDINALS)}|(?-i:[A-Z]))(?!\w))?)",
+    re.I,
+)
+
+
+def _schedule_named(words):
+    """What a line that names a schedule calls it, and every number that name may be: "Second", "Two", "2",
+    "II" and "B" are one, and "V" is five or the letter. None: it names none; no number: it is given none."""
+    found = A_SCHEDULE.match(words)
+    if not found:
+        return None
+    name = (found["after"] or found["name"]).casefold()
+    name = "annex" if name.startswith("annex") else name
+    if found["ordinal"]:
+        return name, {ORDINALS.index(found["ordinal"].casefold()) + 1}
+    said = (found["number"] or "").casefold()
+    if not said:
+        return name, set()
+    if said.isdigit():
+        return name, {int(said)}
+    if said in CARDINALS:
+        return name, {CARDINALS.index(said) + 1}
+    numbers = {ord(said) - ord("a") + 1} if len(said) == 1 else set()
+    if ROMAN.fullmatch(said):
+        value = {"i": 1, "v": 5, "x": 10, "l": 50}
+        figures = [value[c] for c in said]
+        numbers.add(sum(-a if a < b else a for a, b in zip(figures, [*figures[1:], 0], strict=True)))
+    return name, numbers
+
+
+def _link_schedules(raw, nodes):
+    """Point an entry that names a schedule at the schedule of that name (E12): "Schedule Two" opened the first
+    one, whose rate is another. Where the schedule it opens is not the one it names, and no single other one is,
+    it opens nothing. Returns the entries that open nothing, and those that opened none and now do."""
+    named = {n.locator: _schedule_named(_opening(raw, n)) for n in nodes.values() if n.kind == "schedule"}
+    lost, joined = [], []
+    for entry in nodes.values():
+        said = _schedule_named(_opening(raw, entry)) if entry.kind == "contents_entry" else None
+        there = named.get(entry.target)
+        if not said or not said[1]:
+            continue
+        those = [at for at, one in named.items() if one and one[0] == said[0] and one[1] & said[1]]
+        if entry.target not in nodes:
+            if len(those) == 1:
+                entry.target = those[0]
+                joined.append(entry)
+        elif there and said[0] == there[0] and not said[1] & (there[1] or {1}):
+            entry.target = those[0] if len(those) == 1 else None
+            if entry.target is None:
+                lost.append(entry)
+    return lost, joined
+
+
 def link_items(serialized, root):
     """Point an entry that opens a passage another entry opens at the one other passage that has both its
-    number and its title, where there is one."""
+    number and its title, where there is one. Returns a warning for each entry that names a schedule no one
+    passage is, and where the entries stand that the text was said not to have and that now open theirs."""
     raw = serialized.text.encode()
+    lost, joined = _link_schedules(raw, {node.locator: node for node in root.walk()})
+    _link_strays(raw, root)
+    out = []
+    for entry in lost:
+        leaf = serialized.leaves[entry.leaves[0]] if entry.leaves else None
+        message = f"“{_opening(raw, entry)[:60]}” in the contents matches no one schedule of the text"
+        out.append(
+            Issue("warning", "contents_unmatched", leaf and leaf.page, leaf.unit if leaf else None, message)
+        )
+    found = {(leaf.page, leaf.unit) for e in joined for leaf in (serialized.leaves[i] for i in e.leaves)}
+    return out, found
+
+
+def _link_strays(raw, root):
     strays = list(_opened_twice(raw, root))
     if not strays:
         return
     nodes = {node.locator: node for node in root.walk()}
+    placed = set()
     for schedule in [n for n in nodes.values() if n.kind == "schedule"]:
         for locator, item in _items_listed(schedule, nodes).items():
             nodes[locator].target = item.locator
+            placed.add(locator)
     for entry in strays:
+        if entry.locator in placed:  # under its own schedule: never another one's item of that title (E12)
+            continue
         listed = nodes[entry.target].kind
         titled = [
             n

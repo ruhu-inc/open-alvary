@@ -1446,7 +1446,10 @@ def derive(
     if rules_id in GUARDED:
         guard(builder)
     finish(builder.root, serialized.leaves)
-    structure_inventory.link_items(serialized, builder.root)
+    unlinked, joined = structure_inventory.link_items(serialized, builder.root)
+    builder.issues = [
+        i for i in builder.issues if i.code != "contents_unmatched" or (i.page, i.unit) not in joined
+    ] + unlinked
     mark_cells(builder.root, serialized.leaves, builder.issues)
     return Structure(builder.root, builder.issues, rules_id)
 
