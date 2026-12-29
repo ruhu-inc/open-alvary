@@ -55,9 +55,47 @@
     "listing": {
       "order": 2,
       "for": "Individuals and small products",
-      "price": "Coming soon",
+      "price": "$49",
       "action": "upgrade",
-      "note": "Monthly subscription"
+      "note": "a month, or $490 a year",
+      "usd": {
+        "month": 49,
+        "year": 490
+      }
+    }
+  },
+  {
+    "id": "small-team",
+    "name": "Small team",
+    "description": "For firms and teams of up to three.",
+    "includes": [
+      "rest",
+      "mcp"
+    ],
+    "allowance": {
+      "members": 3,
+      "requests_per_minute": 600,
+      "burst": 300,
+      "concurrency": 20,
+      "bytes_per_day": 5000000000,
+      "jurisdictions": 3,
+      "ai_messages": 600,
+      "watches": 30,
+      "digest": "daily",
+      "shared_watches": true,
+      "webhook_endpoints": 2
+    },
+    "published": true,
+    "listing": {
+      "order": 3,
+      "for": "Firms and teams of up to three",
+      "price": "$149",
+      "action": "upgrade",
+      "note": "a month, or $1,490 a year",
+      "usd": {
+        "month": 149,
+        "year": 1490
+      }
     }
   },
   {
@@ -83,11 +121,15 @@
     },
     "published": true,
     "listing": {
-      "order": 3,
+      "order": 4,
       "for": "Organisations and teams",
-      "price": "Coming soon",
+      "price": "$399",
       "action": "upgrade",
-      "note": "Monthly subscription"
+      "note": "a month, or $3,990 a year",
+      "usd": {
+        "month": 399,
+        "year": 3990
+      }
     }
   },
   {
@@ -112,7 +154,7 @@
     },
     "published": true,
     "listing": {
-      "order": 4,
+      "order": 5,
       "for": "Large or critical use",
       "price": "Custom",
       "action": "contact",

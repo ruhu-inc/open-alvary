@@ -1527,14 +1527,18 @@ def create_console_app(
     # ---------- the assistant (/ask) ----------
     allowance = Allowance(accounts)
 
-    def may_ask(session: dict) -> None:
+    def offered() -> None:
+        # Before the session is asked for: the public pages offer Ask only where this is not the answer.
         if assistant is None:
             raise AccountError("not_available", 404, "Ask is not available here yet.")
+
+    def may_ask(session: dict) -> None:
         if accounts.person(session["person_id"])["policies_pending"]:
             raise AccountError("setup_needed", 403, "Finish setting up your account first.")
 
     @app.get("/api/v1/ask")
     def ask_state(request: Request):
+        offered()
         session = guard(request)
         may_ask(session)
         return {
@@ -1545,6 +1549,7 @@ def create_console_app(
 
     @app.post("/api/v1/ask")
     def ask(request: Request, sent: object = Depends(json_sent)):
+        offered()
         session = guard(request, write=True)
         may_ask(session)
         return AnswerStream(

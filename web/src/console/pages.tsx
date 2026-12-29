@@ -353,6 +353,7 @@ export function AccessPage({ me, org, refresh, projects }: PageProps) {
   if (details.error) return <Problem error={details.error} />;
   const data = details.data!;
   const published = (plans.data?.tiers ?? []).filter((t) => t.listing.action);
+  const starterAi = published.find((t) => t.id === "starter")?.allowance.ai_messages;
   const open = data.requests.find((r) => ["submitted", "needs_information"].includes(r.state));
   const declined = data.requests.find((r) => r.state === "declined");
   const currentId = data.current.state === "active" ? data.current.tier?.id : null;
@@ -494,7 +495,7 @@ export function AccessPage({ me, org, refresh, projects }: PageProps) {
       {params.get("new_team") === "1" && data.current.starter ? (
         <div className="callout" role="status">
           <p>
-            <b>{org.name} is ready.</b> It's on Starter, with 1 seat. Choose Team below for up to 5 seats, shared
+            <b>{org.name} is ready.</b> It's on Starter, with 1 seat. Choose Small team or Team below for up to 5 seats, shared
             monitors and webhooks, or stay on Starter while you set it up.
           </p>
         </div>
@@ -682,7 +683,10 @@ export function AccessPage({ me, org, refresh, projects }: PageProps) {
                     <li>
                       {plan.listing.action === "contact"
                         ? "AI usage set for your use"
-                        : `AI usage: about ${number(plan.allowance.ai_messages)} typical messages a month${(plan.allowance.members ?? 1) > 1 ? ", shared" : ""}`}
+                        : (starterAi && plan.allowance.ai_messages > starterAi
+                            ? `${number(Math.round(plan.allowance.ai_messages / starterAi))} times Starter's AI usage`
+                            : "A starting amount of AI usage a month") +
+                          ((plan.allowance.members ?? 1) > 1 ? ", shared" : "")}
                     </li>
                   ) : null}
                   <li>REST API and MCP</li>
@@ -713,7 +717,7 @@ export function AccessPage({ me, org, refresh, projects }: PageProps) {
           ECOWAS and OHADA, is in every plan.{" "}
           {stripe.enabled
             ? "Paid plans renew until you cancel; you keep the plan to the end of the period you paid for."
-            : "Prices for paid plans are coming; until then, we confirm each upgrade by email."}{" "}
+            : "Paying online is coming; until then, we confirm each upgrade by email."}{" "}
           Need something else? Write to hello@ruhu.ai.
         </p>
       </section>
@@ -917,13 +921,15 @@ function SeatNotice({
   );
 }
 
-// A personal organisation that reached Team in the billing portal, which asks no team name (stripe-billing §7.1.6).
+const TEAM_PLANS = new Set(["small-team", "team"]); // sold to several people (accounts/store.py)
+
+// A personal organisation that reached a team plan in the billing portal, which asks no team name (stripe-billing §7.1.6).
 function NameYourTeam({ org, refresh }: { org: Organisation; refresh: () => void }) {
   const [name, setName] = useState("");
   const [error, setError] = useState<unknown>(null);
   const [saving, setSaving] = useState(false);
-  if (!org.personal || org.access.tier?.id !== "team" || !MANAGERS.has(org.role)) return null;
-  // Saving a name on Team makes the organisation a team's, so keeping the current name settles it too.
+  if (!org.personal || !TEAM_PLANS.has(org.access.tier?.id ?? "") || !MANAGERS.has(org.role)) return null;
+  // Saving a name on a team plan makes the organisation a team's, so keeping the current name settles it too.
   async function rename(to: string) {
     setSaving(true);
     setError(null);
@@ -945,7 +951,7 @@ function NameYourTeam({ org, refresh }: { org: Organisation; refresh: () => void
     <form className="card form" onSubmit={save}>
       <h2>Name your team</h2>
       <p className="fine">
-        This organisation is on Team now. Give it your team's or firm's name; members see it when they're invited.
+        This organisation is on {org.access.tier?.name} now. Give it your team's or firm's name; members see it when they're invited.
       </p>
       <div className="field">
         <label htmlFor="team-name">Team or firm name</label>
@@ -1029,7 +1035,7 @@ function UpgradeDialog({
   const prices = useAsync(() => api<{ prices: Prices }>(`/organisations/${org.id}/billing/prices`), [org.id]);
   const invoice = plan.id === "team" && interval === "annual" && pay === "invoice";
   const price = prices.data?.prices[plan.id]?.[interval === "annual" ? "year" : "month"];
-  const naming = org.personal && plan.id === "team";
+  const naming = org.personal && TEAM_PLANS.has(plan.id);
   const set = (key: keyof typeof billing) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
     setBilling({ ...billing, [key]: e.target.value });
   async function submit(event: React.FormEvent) {
@@ -2427,8 +2433,7 @@ function AiUsageCard({ org }: { org: Organisation }) {
         </div>
         {u.state === "used_up" ? null : (
           <p className="fine">
-            Enough for about {number(u.about_left)} more typical {u.about_left === 1 ? "message" : "messages"}. Short messages use less and long
-            research uses more.{u.shared ? " Everyone in this organisation shares it." : ""}
+            A short follow-up uses little and long research uses more.{u.shared ? " Everyone in this organisation shares it." : ""}
           </p>
         )}
         {warning ? (
@@ -2868,13 +2873,13 @@ export function MembersPage({ org, refresh }: PageProps) {
         <div className="card">
           <h2>Your plan includes 1 seat</h2>
           <p className="fine">
-            Team has room for up to 5 people, with shared monitors and webhooks. Keys, apps and monitors stay as they
+            Small team has room for 3 people and Team for 5, with shared monitors and webhooks. Keys, apps and monitors stay as they
             are when you change plan.
           </p>
           {org.role === "owner" ? (
             <div className="row">
               <button className="btn" type="button" onClick={() => go("/console/access")}>
-                See Team
+                See plans
               </button>
             </div>
           ) : (

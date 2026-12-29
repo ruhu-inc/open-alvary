@@ -88,6 +88,7 @@ PAGES = {
     "releases": "releases",
     "developers": "developers",
     "connect": "connect",
+    "pricing": "pricing",
     "ask": "ask",
     "about": "about",
     "privacy": "privacy",

@@ -1,0 +1,87 @@
+/* The price list. Colours, fonts and buttons are the site's (style.css). */
+.pricing { max-width: 1440px; margin: auto; padding: 96px 5.6% 136px; }
+.price-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 40px; flex-wrap: wrap; margin-bottom: 44px; }
+.price-head h1 { font-size: clamp(40px, 4.6vw, 60px); line-height: 1.1; margin: 18px 0 20px; }
+.price-head .lead { margin: 0; max-width: 560px; }
+.price-toggle { display: inline-flex; border: 1px solid #d0d0d0; border-radius: 5px; padding: 3px; background: #fff; }
+.price-toggle button { border: 0; background: none; border-radius: 3px; padding: 9px 16px; font-size: 14px; color: #3a3a3a; }
+.price-toggle button[aria-pressed="true"] { background: #1a1a1a; color: #fff; }
+.price-toggle small { opacity: 0.75; margin-left: 5px; font-size: 12px; }
+.price-plans { display: grid; grid-template-columns: repeat(4, 1fr); border: 1px solid var(--line); border-radius: 5px; background: #fff; }
+.price-plan { padding: 32px 26px 34px; border-left: 1px solid var(--line); display: flex; flex-direction: column; }
+.price-plan:first-child { border-left: 0; }
+.price-plan h2, .price-enterprise h2 { font-family: inherit; font-size: 16px; font-weight: 600; margin: 0; letter-spacing: 0; line-height: 1.4; }
+.price-for { font-size: 13.5px; line-height: 1.5; margin: 6px 0 26px; min-height: 41px; }
+.price-amount { font-family: var(--serif); font-size: 46px; line-height: 1; }
+.price-amount small { font-family: "DM Sans", sans-serif; font-size: 14px; color: #6b6b6b; margin-left: 8px; }
+.price-note { font-size: 13px; color: #6b6b6b; margin: 9px 0 22px; }
+.pricing .button { border: 1px solid #1a1a1a; padding: 12px 18px; }
+.pricing .button.outline { border-color: #d0d0d0; background: #fff; }
+.pricing .button.outline:hover { border-color: #1a1a1a; }
+.price-lead { font-size: 13px; margin: 28px 0 0; }
+.price-plan ul { list-style: none; padding: 0; margin: 14px 0 0; display: grid; gap: 11px; font-size: 14px; color: #3a3a3a; }
+.price-plan li { display: grid; grid-template-columns: 16px 1fr; gap: 10px; line-height: 1.45; }
+.price-plan li svg { margin-top: 3px; }
+.price-tick { color: var(--accent); flex: none; }
+.price-no { color: #909090; }
+.price-enterprise { margin-top: 16px; border: 1px solid var(--line); border-radius: 5px; background: #fff; padding: 24px 26px; display: flex; justify-content: space-between; align-items: center; gap: 24px; flex-wrap: wrap; }
+.price-enterprise p { margin: 6px 0 0; font-size: 14.5px; color: #3a3a3a; max-width: 760px; line-height: 1.6; }
+.price-fine { font-size: 13px; margin: 20px 0 0; line-height: 1.6; }
+
+.price-usage, .price-compare, .price-faq { margin-top: 136px; }
+.price-usage h2, .price-compare h2, .price-faq h2 { font-family: var(--serif); font-weight: 400; font-size: 40px; line-height: 1.15; margin: 0; letter-spacing: -0.5px; }
+.price-usage { display: grid; grid-template-columns: 1fr 1.4fr; gap: 56px; align-items: start; }
+.price-usage p { margin: 18px 0 0; max-width: 400px; font-size: 16px; line-height: 1.7; }
+.price-meter-card { border: 1px solid var(--line); border-radius: 5px; background: #fff; padding: 26px 28px; }
+.price-meter-card > div:not(.price-meter) { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; font-size: 15px; }
+.price-meter-card > div:nth-child(2) { margin-top: 20px; }
+.price-meter-card b { font-weight: 600; }
+.price-meter-card div > span { font-size: 13px; color: #6b6b6b; }
+.price-meter { height: 8px; border-radius: 4px; background: #ececec; margin: 12px 0 22px; overflow: hidden; }
+.price-meter span { display: block; height: 100%; width: 32%; background: var(--accent); }
+.price-meter-card ul { list-style: none; margin: 0; padding: 18px 0 0; border-top: 1px solid var(--line); display: grid; gap: 9px; font-size: 14px; line-height: 1.55; color: #3a3a3a; }
+
+.price-compare h2 { margin-bottom: 30px; }
+.price-table table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 14.5px; }
+.price-table thead td { width: 29%; }
+.price-table thead :is(td, th) { position: sticky; top: 0; z-index: 1; background: #fafafa; box-shadow: inset 0 -1px #1a1a1a; }
+.price-table thead th { font-weight: 600; font-size: 15px; }
+.price-table :is(td, th) { text-align: left; vertical-align: top; padding: 15px 14px 15px 0; border-bottom: 1px solid var(--line); line-height: 1.45; }
+.price-table tbody th { font-weight: 400; color: #3a3a3a; padding-right: 28px; }
+.price-table .price-group th { font-weight: 600; color: #1a1a1a; padding-top: 38px; }
+.price-group span { position: sticky; left: 0; }
+
+.price-faq { display: grid; grid-template-columns: 1fr 2fr; gap: 60px; }
+.price-faq > div > p { font-size: 15px; margin: 18px 0 0; }
+.price-faq > div > p a { color: #1a1a1a; text-decoration: underline; text-underline-offset: 3px; }
+.price-faq details { border-bottom: 1px solid var(--line); }
+.price-faq details:first-child { border-top: 1px solid var(--line); }
+.price-faq summary { list-style: none; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 20px; padding: 20px 2px; font-size: 16.5px; font-weight: 500; }
+.price-faq summary::-webkit-details-marker { display: none; }
+.price-faq summary svg { flex: none; color: #6b6b6b; }
+.price-faq details[open] summary svg:first-of-type, .price-faq details:not([open]) summary svg:last-of-type { display: none; }
+.price-faq details p { margin: 0; padding: 0 60px 24px 2px; color: #3a3a3a; font-size: 15px; line-height: 1.7; max-width: 680px; }
+
+@media (max-width: 1100px) {
+  .price-plans { grid-template-columns: repeat(2, 1fr); }
+  .price-plan:nth-child(3) { border-left: 0; }
+  .price-plan:nth-child(n + 3) { border-top: 1px solid var(--line); }
+}
+@media (max-width: 800px) {
+  .pricing { padding-top: 52px; padding-bottom: 80px; }
+  .price-usage, .price-compare, .price-faq { margin-top: 80px; }
+  .price-usage, .price-faq { grid-template-columns: 1fr; gap: 28px; }
+  .price-meter-card { padding: 22px 20px; }
+  .price-faq details p { padding-right: 20px; }
+  /* The table scrolls sideways under its first column. */
+  .price-table { position: relative; overflow-x: auto; margin-right: -5.6vw; }
+  .price-table table { width: 780px; }
+  .price-table thead td { width: 190px; }
+  .price-table tbody tr:not(.price-group) th, .price-table thead td { position: sticky; left: 0; z-index: 2; background: #fafafa; padding-right: 16px; }
+}
+@media (max-width: 640px) {
+  .price-plans { grid-template-columns: 1fr; }
+  .price-plan { border-left: 0; }
+  .price-plan + .price-plan { border-top: 1px solid var(--line); }
+  .price-for { min-height: 0; }
+}

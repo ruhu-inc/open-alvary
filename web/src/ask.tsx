@@ -4,7 +4,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { ArrowRight, ArrowUpRight, Check, CircleAlert, Square } from "lucide-react";
 import { AnswerText } from "./ask-text";
-import { LEGAL_STATUS, LEGAL_STATUS_DETAIL, Link } from "./site";
+import { LEGAL_STATUS, LEGAL_STATUS_DETAIL, Link, navigate } from "./site";
 
 type Change = {
   effect: string;
@@ -46,6 +46,7 @@ type Turn = {
 };
 type Allowance = {
   state: "ok" | "pace" | "low" | "used_up";
+  used_percent: number;
   about_left: number;
   resets_on: string;
   runs_out_on: string | null;
@@ -90,6 +91,23 @@ async function access(): Promise<Access> {
   } catch {
     return { is: "unreachable" };
   }
+}
+
+export type AskState = Access["is"];
+export const askState = async (): Promise<AskState> => (await access()).is;
+
+const NOW = "oa_ask_now";
+// A question typed on the home page starts a new conversation at /ask, and is asked as soon as it may be: at once,
+// or when the person comes back from signing in.
+export function askFrom(question: string, state: AskState) {
+  try {
+    sessionStorage.setItem(KEPT, JSON.stringify({ turns: [], draft: question.trim() }));
+    sessionStorage.setItem(NOW, "1");
+  } catch {
+    /* storage unavailable: it is typed again */
+  }
+  if (state === "signed_out") location.assign("/console/sign-in?return_to=%2Fask");
+  else navigate("/ask");
 }
 
 const date = (iso: string) =>
@@ -362,6 +380,19 @@ export function AskPage() {
     }
   }
 
+  // A question brought from the home page is asked without a second press.
+  useEffect(() => {
+    if (may.is !== "ready") return;
+    try {
+      if (!sessionStorage.getItem(NOW)) return;
+      sessionStorage.removeItem(NOW);
+    } catch {
+      return;
+    }
+    void ask(draft, turns);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [may.is]);
+
   const places = may.is === "ready" ? may.jurisdictions : [{ id: "ng", name: "Nigeria" }];
   const closed = (may.is === "ready" && (!payer || usedUp)) || may.is === "off" || may.is === "unreachable" || may.is === "setup";
   const box = (
@@ -456,7 +487,7 @@ export function AskPage() {
       <>
         {payer.usage.state === "pace"
           ? `At this pace, this month's AI usage will run out around ${dayMonth(payer.usage.runs_out_on!)}.`
-          : `About ${payer.usage.about_left} typical ${payer.usage.about_left === 1 ? "message" : "messages"} left until ${dayMonth(payer.usage.resets_on)}.`}{" "}
+          : `You have used ${payer.usage.used_percent}% of this month's AI usage. It resets on ${dayMonth(payer.usage.resets_on)}.`}{" "}
         <a href="/console/usage">See usage</a>
       </>
     ) : null;

@@ -68,8 +68,11 @@ def test_an_estimate_is_rounded_down():
 
 def test_each_plan_holds_what_the_owner_decided():
     plans = {t["id"]: t["allowance"].get("ai_messages") for t in json.loads(TIERS.read_text())}
-    assert (plans["starter"], plans["developer"], plans["team"]) == (20, 200, 2000) and plans[
-        "law-check"
-    ] == 0
+    assert (plans["starter"], plans["developer"], plans["small-team"], plans["team"]) == (
+        20,
+        200,
+        600,
+        2000,
+    ) and plans["law-check"] == 0
     assert allowance({"state": "active", "tier": {"allowance": {}}}) == DEFAULT
     assert allowance({"state": "suspended", "tier": {"allowance": {"ai_messages": 200}}}) == 0

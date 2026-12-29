@@ -7,7 +7,7 @@ Every plan reads the same published corpus. Plans differ in their limits, which 
 
 {{plans}}
 
-Prices for paid plans are coming. Until then, request a plan in the console under **Plan and limits**, and we confirm it by email ([pictures](/docs/console#plan)). For anything else, write to [hello@ruhu.ai](mailto:hello@ruhu.ai).
+Prices are on the [pricing page](/pricing). To change your plan, open **Plan and limits** in the console ([pictures](/docs/console#plan)). For anything else, write to [hello@ruhu.ai](mailto:hello@ruhu.ai).
 
 The current plans are also published, without a key, at [`/api/v1/tiers`](/docs/api/list-plans).
 
@@ -16,7 +16,7 @@ The current plans are also published, without a key, at [`/api/v1/tiers`](/docs/
 - **Requests a minute** is a steady rate, and **burst** is how many requests you can make at once after a pause. The organisation's allowance refills continuously (a token bucket).
 - **At once** is how many requests can be in progress together. One key or app can use at most half of them, so one busy script can't block the others.
 - **Data a day** is how many bytes of answers your organisation can receive. It holds one day's worth and refills evenly over 24 hours, so it never resets all at once at midnight. Each answer's body counts as sent, before compression. An answer that would go over it is refused, and `Retry-After` says when enough has refilled for it.
-- **Jurisdictions.** A plan's jurisdictions are countries whose law you read, not where you are based. Requests about those countries, with their states and local law, run at the plan's limits. The law of the African Union and the regional bodies (IDs starting `aa-`, such as `aa-ecowas`) is within every plan. On Pro and Team, every other jurisdiction still answers, at the Starter rate (60 a minute, burst 30). A search or list without `jurisdiction` covers your plan's jurisdictions.
+- **Jurisdictions.** A plan's jurisdictions are countries whose law you read, not where you are based. Requests about those countries, with their states and local law, run at the plan's limits. The law of the African Union and the regional bodies (IDs starting `aa-`, such as `aa-ecowas`) is within every plan. On Pro, Small team and Team, every other jurisdiction still answers, at the Starter rate (60 a minute, burst 30). A search or list without `jurisdiction` covers your plan's jurisdictions.
 - **Starter's jurisdiction.** Starter reads one jurisdiction: Nigeria to begin with, which an owner can change in the console under **Plan and limits**, once a month. A request about another is refused with `403 jurisdiction_not_included` on REST, or an `isError` tool result with `code: "jurisdiction_not_included"` on MCP. The website shows every jurisdiction to everyone.
 - The change feed isn't narrowed by your plan's jurisdictions.
 

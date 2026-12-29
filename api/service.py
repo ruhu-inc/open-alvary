@@ -531,6 +531,7 @@ STATIC_PAGES = (
     "/governance",
     "/releases",
     "/developers",
+    "/pricing",
     "/connect",
     "/agents/",
     "/about",

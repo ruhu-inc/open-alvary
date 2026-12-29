@@ -445,7 +445,7 @@ function WatchDialog({
             <input type="checkbox" checked={shared} disabled={!limits.shared} onChange={(e) => setShared(e.target.checked)} />
             <span>
               Share with my organisation
-              <small>{limits.shared ? "Members see it and choose their own email." : "With the Team plan and above."}</small>
+              <small>{limits.shared ? "Members see it and choose their own email." : "With the Small team plan and above."}</small>
             </span>
           </label>
         </div>

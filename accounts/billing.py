@@ -37,7 +37,7 @@ import httpx
 from sqlalchemy import text
 
 from accounts import mail, policies, roles
-from accounts.store import AccountError, Accounts, canonical_email
+from accounts.store import TEAM_PLANS, AccountError, Accounts, canonical_email
 
 log = logging.getLogger("open_alvary.billing")
 
@@ -46,11 +46,13 @@ STRIPE_VERSION = "2025-03-31.basil"
 WEBHOOK_TOLERANCE_SECONDS = 300
 
 # The plans sold by subscription, and the price each is looked up by in Stripe (stripe-billing §3).
-SELF_SERVE = ("developer", "team")
+SELF_SERVE = ("developer", "small-team", "team")
 INTERVALS = {"monthly": "month", "annual": "year"}
 LOOKUP_KEYS = {
     ("developer", "month"): "oa_pro_monthly",
     ("developer", "year"): "oa_pro_annual",
+    ("small-team", "month"): "oa_small_team_monthly",
+    ("small-team", "year"): "oa_small_team_annual",
     ("team", "month"): "oa_team_monthly",
     ("team", "year"): "oa_team_annual",
 }
@@ -58,6 +60,8 @@ TIER_BY_LOOKUP = {lookup: plan for plan, lookup in LOOKUP_KEYS.items()}
 PRICE_ENV = {
     ("developer", "month"): "STRIPE_PRICE_PRO_MONTHLY",
     ("developer", "year"): "STRIPE_PRICE_PRO_ANNUAL",
+    ("small-team", "month"): "STRIPE_PRICE_SMALL_TEAM_MONTHLY",
+    ("small-team", "year"): "STRIPE_PRICE_SMALL_TEAM_ANNUAL",
     ("team", "month"): "STRIPE_PRICE_TEAM_MONTHLY",
     ("team", "year"): "STRIPE_PRICE_TEAM_ANNUAL",
 }
@@ -580,13 +584,13 @@ class Billing:
         )
 
     def start_checkout(self, person_id: str, organisation_id: str, data: dict, *, site: str, context=None):
-        """A Checkout Session for Pro or Team, by card. Access starts when Stripe's webhook says it is paid."""
+        """A Checkout Session for Pro, Small team or Team, by card. Access starts when Stripe's webhook says it is paid."""
         client = self._stripe()
         tier, interval = data.get("tier"), INTERVALS.get(data.get("interval"))
         if tier not in SELF_SERVE or interval is None:
-            raise AccountError("invalid_input", 400, "Choose Pro or Team, monthly or annual.")
+            raise AccountError("invalid_input", 400, "Choose Pro, Small team or Team, monthly or annual.")
         nonce, terms = self._common(data)
-        team_name = self._team_name(data.get("team_name")) if tier == "team" else None
+        team_name = self._team_name(data.get("team_name")) if tier in TEAM_PLANS else None
         with self.accounts.engine.connect() as conn:
             self._owner(conn, person_id, organisation_id)
             scope = self.accounts._plan_scope(conn, tier, {"jurisdictions": data.get("jurisdictions")})
@@ -1418,7 +1422,7 @@ class Billing:
             summary={"tier": plan.tier, "scope": plan.scope, "source": "payment"},
         )
         team_name = (plan.metadata or {}).get("team_name")
-        if plan.tier == "team" and team_name:
+        if plan.tier in TEAM_PLANS and team_name:
             renamed = conn.execute(
                 text(
                     f"UPDATE {self._t(conn, 'organisation')} SET name = :n, personal_of = NULL,"

@@ -18,6 +18,8 @@ SECRET = "whsec_stand_in"
 PRICES = {
     "oa_pro_monthly": 4900,
     "oa_pro_annual": 49000,
+    "oa_small_team_monthly": 14900,
+    "oa_small_team_annual": 149000,
     "oa_team_monthly": 39900,
     "oa_team_annual": 399000,
 }

@@ -49,7 +49,7 @@ Starter reads the law of one jurisdiction — Nigeria to begin with, together wi
 
 - **Explicit jurisdiction outside Starter**: Asking for a jurisdiction not included in your Starter plan returns a tool error (`isError: true`) with `code: "jurisdiction_not_included"`, `retryable: false`, and `manage_url` pointing to **Plan and limits**.
 - **Broad searches on a scoped plan**: Searches that do not name a jurisdiction return results for your organisation's included jurisdiction and attach a notice in `notices` (or `coverage.notices`) stating which jurisdiction was searched.
-- **Paid plans (Pro and Team)**: Requests for jurisdictions outside your included set still answer at the Starter rate; once that allowance is used up, they return `rate_limited` with `retry_after_seconds`.
+- **Paid plans (Pro, Small team and Team)**: Requests for jurisdictions outside your included set still answer at the Starter rate; once that allowance is used up, they return `rate_limited` with `retry_after_seconds`.
 
 ## Rate limits and pacing
 

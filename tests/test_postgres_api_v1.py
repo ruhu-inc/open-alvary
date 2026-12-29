@@ -378,7 +378,7 @@ def test_plans_by_agreement_are_never_listed_and_bulk_downloads_need_one_that_in
     write_release(store.load(), tmp_path, "2026-10-05", "ng")
     client = TestClient(create_service(store=store, releases=tmp_path))
     listed = [t["id"] for t in client.get("/api/v1/tiers").json()["tiers"]]
-    assert listed[:4] == ["starter", "developer", "team", "enterprise"]
+    assert listed[:5] == ["starter", "developer", "small-team", "team", "enterprise"]
     # Public interest is left out for now (owner, 2026-11-25); and the fixture's own "tiny".
     assert not {"public-interest", "pilot", "partner", "sovereign"} & set(listed)
     url = "/api/v1/bulk/2026-10-05/ng/corpus/manifest.json"

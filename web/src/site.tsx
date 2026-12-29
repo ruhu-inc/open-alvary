@@ -235,8 +235,8 @@ export const links = [
   ["/coverage", "Coverage"],
   ["/changes", "Changes"],
   ["/governance", "Rights & governance"],
-  ["/releases", "Releases"],
   ["/developers", "Developers"],
+  ["/pricing", "Pricing"],
 ];
 
 export function SiteHeader({
@@ -320,14 +320,16 @@ export function SiteFooter() {
       <Link className="footer-brand" to="/">
         <BrandMark size={28} />
         <span className="footer-brand-name">
-          open alvary<span>Public legal infrastructure for Africa.</span>
+          openalvary<span>Public legal infrastructure for Africa.</span>
         </span>
       </Link>
       <p>Public legal data. Clear provenance. Open possibilities.</p>
       <div className="footer-links">
         <Link to="/about">About & contribute</Link>
+        <Link to="/pricing">Pricing</Link>
         <Link to="/connect">Connect AI tools</Link>
         <Link to="/docs">Docs</Link>
+        <Link to="/releases">Releases</Link>
         <Link to="/privacy">Privacy</Link>
         <Link to="/terms">Terms</Link>
         <Link to="/security">Security</Link>
@@ -367,7 +369,6 @@ export function SourceRow({
 }: {
   source: Source;
   number: number;
-  compact?: boolean;
   query?: string; // words to mark in the title
 }) {
   const summary =

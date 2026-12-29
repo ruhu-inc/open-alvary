@@ -221,7 +221,7 @@ function Shell({ me, path, page: shown, refresh }: { me: Me; path: string; page:
           <a className="brand" href="/console" onClick={(e) => (e.preventDefault(), go("/console"))}>
             <Mark size={26} />
             <span>
-              open alvary <small>console</small>
+              openalvary <small>console</small>
             </span>
           </a>
           <button
@@ -397,7 +397,7 @@ function CreateOrganisation({ onClose, onCreated }: { onClose: () => void; onCre
     <Dialog title="Create an organisation" onClose={onClose}>
       <form className="form" onSubmit={create}>
         <p className="fine">
-          An organisation has its own plan, bill, members, keys, connected apps and shared monitors. It starts on Starter, with 1 seat; you can choose Team, for up to 5 people, or another plan next.
+          An organisation has its own plan, bill, members, keys, connected apps and shared monitors. It starts on Starter, with 1 seat; you can choose Small team, for up to 3 people, Team, for up to 5, or another plan next.
         </p>
         <div className="field">
           <label htmlFor="new-org-name">Organisation name</label>
@@ -685,7 +685,7 @@ function Welcome({ me, onDone }: { me: Me; onDone: () => void }) {
                 />
                 <small id="welcome-org-hint">
                   Your company, or leave it blank to use your own name. Access, keys and usage belong to an organisation;
-                  rename it any time. Inviting colleagues needs a plan with more than one seat, such as Team.
+                  rename it any time. Inviting colleagues needs a plan with more than one seat, such as Small team or Team.
                 </small>
               </div>
               <AboutFields value={about} onChange={setAbout} />
