@@ -512,7 +512,7 @@ function Deliveries({ org, endpoint, onClose }: { org: string; endpoint: Endpoin
   return (
     <Dialog title="Recent deliveries" onClose={onClose}>
       <p className="fine">
-        <code>{endpoint.url}</code> · kept 7 days
+        <code className="wrap">{endpoint.url}</code> · kept 7 days
       </p>
       <Problem error={error} onDismiss={() => setError(null)} />
       {list.data ? (

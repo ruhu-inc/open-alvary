@@ -23,9 +23,9 @@ try{
   const shot=name=>shots?page.screenshot({path:`${shots}/phone-${name}-${engine}.png`}):null;
   const fits=async()=>expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
 
-  // Words left out: one running head on three pages is one question, and nothing pushes past the screen.
-  const head=n=>({code:"left_out",severity:"warning",page:n,key:"head-"+n,like:"made-up gazette",looked:null,
-    message:"m",words:`Not in the text: “MADE-UP GAZETTE ${n}”`});
+  // Words left out: the pages' own numbers are one question, and nothing pushes past the screen.
+  const head=n=>({code:"left_out",severity:"warning",page:n,key:"head-"+n,like:"#page",looked:null,
+    message:"m",words:`Not in the text: “Page ${n} of 9”`});
   const alone={code:"left_out",severity:"warning",page:2,key:"alone",like:null,looked:null,message:"m",
     words:"Not in the text: “The image shows a coat of arms with an eagle.”"};
   let approved=false;
@@ -52,11 +52,11 @@ try{
     const box=await part.boundingBox();
     expect(box.x>=0&&box.x+box.width<=375,await part.textContent()).toBe(true);
   }
-  const heads=page.locator("#text-check li li",{hasText:"MADE-UP GAZETTE"});
+  const heads=page.locator("#text-check li li",{hasText:"Page 1 of 9"});
   await expect(heads).toHaveCount(1);
   await expect(heads).toContainText("page 1, page 2, page 3");
   // Each page's own wording is shown, and each page is a way to put the line back.
-  await expect(heads).toContainText("; also “MADE-UP GAZETTE 2”, “MADE-UP GAZETTE 3”");
+  await expect(heads).toContainText("; also “Page 2 of 9”, “Page 3 of 9”");
   await expect(heads.getByRole("link",{name:"page 3",exact:true}).last()).toHaveAttribute("href",/\/page\/3$/);
   await expect(page.locator("#text-check summary",{hasText:"2 questions, 4 parts"})).toBeVisible();
   const save=heads.getByRole("button",{name:/^Save the reason for all 3 pages/});

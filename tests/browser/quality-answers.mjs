@@ -42,6 +42,9 @@ try{
   await expect(words).toHaveCount(2);
   await expect(words.nth(0).locator("summary")).toContainText("The fee is 100 naira.");
   await expect(words.nth(1).locator("summary")).toContainText("The fee is 900 naira.");
+  // And so are the lists of reasons for a person who hears them named: by page, and by both ends of the words.
+  for(const [n,fee] of [[1,"100"],[2,"900"]])
+    await expect(page.getByRole("combobox",{name:new RegExp(`^Why “Every licence .*The fee is ${fee} naira\\.” on page ${n} is not in the text`)})).toHaveCount(1);
   await words.nth(0).locator("summary").focus(); await page.keyboard.press("Enter");
   await expect(words.nth(0).locator("div")).toBeVisible();
   await expect(page.locator("#text-check a",{hasText:"Put it back on the page"})).toHaveCount(2);
@@ -64,8 +67,8 @@ try{
     where:{document:`${WORK}-1`,page:null,found:null},
     destination:{verified:false,words:"Readers are sent 2 texts it may be about. Choose the one that has the correction.",choices:[choice("en",1),choice("fr",2)]}};
   await page.route(`**/api/reader-reports/${WORK}`,route=>route.fulfill({json:{source_id:WORK,title:"Example Law",reports:1,networks:1,burst:false,last:spot.last,documents:[`${WORK}-1`],spots:[spot]}}));
-  let closed=null;
-  await page.route("**/api/reader-reports/close",async route=>{ closed=route.request().postDataJSON(); await route.fulfill({json:{closed:1}}); });
+  let closed=null, answer={json:{closed:1}};
+  await page.route("**/api/reader-reports/close",async route=>{ closed=route.request().postDataJSON(); await route.fulfill(answer); });
   await page.goto(`${origin}/#/reports/${WORK}`);
   const fixed=page.getByRole("button",{name:"Fixed",exact:true}), options=page.getByRole("group",{name:"Which text has the correction?"});
   await expect(fixed).toBeDisabled();
@@ -75,7 +78,20 @@ try{
   await shot("report");
   await page.setViewportSize({width:375,height:812}); await fits(); await shot("report-phone");
   await fixed.press("Enter");
-  await expect.poll(()=>closed).toEqual({ids:[7],state:"fixed",text:"ver_fr"});
+  await expect.poll(()=>closed).toEqual({ids:[7],state:"fixed",text:"ver_fr",approval:2});
+
+  // One text that is known to be the correction is named too. Refused, the page shows what readers have now.
+  Object.assign(spot,{destination:{verified:true,...choice("en",1),words:"Approval 2 is public, confirmed by the public site."}});
+  await page.reload();
+  await expect(fixed).toBeEnabled();
+  answer={status:409,json:{message:"Not closed as fixed. What readers have changed while this page was open. Look again, then close it."}};
+  Object.assign(spot,{destination:{verified:false,words:"Readers are sent 2 texts it may be about.",choices:[choice("en",1),choice("fr",2)]}});
+  await fixed.press("Enter");
+  await expect(page.getByText("What readers have changed while this page was open")).toBeVisible();
+  expect(closed).toEqual({ids:[7],state:"fixed",text:"ver_en",approval:2});
+  await expect(options.getByRole("radio")).toHaveCount(2);
+  await expect(fixed).toBeDisabled();
+  await fits();
   expect(problems).toEqual([]);
   console.log("ok: what a person must answer ("+engine+")");
 }finally{

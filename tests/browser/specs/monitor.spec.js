@@ -328,7 +328,7 @@ test("the inbox fits a phone", async ({ page }) => {
 
 test("a delivery from another member's private monitor says how it went, and nothing of what it was", async ({ page }) => {
   const endpoint = {
-    id: "hook", url: "https://hooks.example.test/open-alvary", state: "active", watch_ids: ["one"], private_watches: 1,
+    id: "hook", url: `https://hooks.example.test/open-alvary/${"b3f9".repeat(30)}`, state: "active", watch_ids: ["one"], private_watches: 1,
     signing_keys: [], failure: { consecutive_failures: 0, first_failure_at: null, last_error: null },
     last_delivery: null, created_at: "2026-12-01T00:00:00Z", verified_at: "2026-12-01T00:00:00Z",
   };
@@ -356,6 +356,7 @@ test("a delivery from another member's private monitor says how it went, and not
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   // Every cell is inside the dialog: a keyboard cannot scroll a table that holds no control (V20).
   const edge = await dialog.evaluate((el) => el.getBoundingClientRect().right);
+  expect(edge).toBeLessThanOrEqual(375); // a long endpoint wraps in it
   for (const cell of await dialog.getByRole("cell").all())
     expect((await cell.boundingBox()).x + (await cell.boundingBox()).width).toBeLessThanOrEqual(edge);
   await expect(row("dlv_theirs")).toContainText("HTTP 200");
