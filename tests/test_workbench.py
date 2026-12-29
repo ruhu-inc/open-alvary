@@ -2764,6 +2764,7 @@ def test_a_judgment_with_names_withheld_is_approved_on_the_wording_it_will_be_pu
         **{k: page_now["text_check"][k] for k in ("text_sha256", "structure_sha256")},
     }
     body = {"expected_revision": 0, "decision": "approved", "rights_basis": "s.3(b)", "shown": hashes}
+    body["cleared"] = [item["id"] for item in shown["asked"]]
     unconfirmed = {k: v for k, v in checks.items() if k != "withheld_wording"}
     assert signed(browser, act, body | {"materials": unconfirmed}).status_code == 422
     approved = signed(browser, act, body | {"materials": checks})
@@ -2831,10 +2832,10 @@ def test_an_approver_signs_the_wording_they_saw_and_clears_what_only_a_person_ca
     details(approver, 0)
     shown, body = decision()
     asked = [item["id"] for item in shown["asked"]]
-    assert [item["text"] for item in shown["asked"] if item["kind"] == "word"][:2] == ["Amina", "Bello"]
+    assert [item["kind"] for item in shown["asked"]] == ["title", "link"]
     for answer in ([], asked[:1], "all", None):
         refused = signed(approver, act, body | {"cleared": answer})
-        assert refused.status_code == 409 and "Bello" in refused.json()["message"], answer
+        assert refused.status_code == 409 and "official link" in refused.json()["message"], answer
     # Two saves by somebody else leave the same details, and another wording: the name is known now.
     body["cleared"] = asked
     command = approver.post(f"/api/documents/{act}/approval/preview", json=body)

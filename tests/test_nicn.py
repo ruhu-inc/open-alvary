@@ -907,8 +907,10 @@ def test_names_withheld_in_a_sensitive_case_are_never_published(tmp_path, monkey
     def entry(changes):
         built = review.built(act, {**view, "values": {**values, **changes}})
         confirmed = frozenset({publish.wording_hash(act["id"], built)})  # as the approver saw it
+        asked = publish.published_wording(act["id"], built)["asked"]
+        cleared = frozenset(item["id"] for item in asked)
         return publish.catalogue_entries(
-            publish.Approved(act["id"], built, ["en"], "Owner", datetime.now(UTC), confirmed), decision
+            publish.Approved(act["id"], built, ["en"], "Owner", datetime.now(UTC), confirmed, cleared=cleared), decision
         )
 
     published = entry({})

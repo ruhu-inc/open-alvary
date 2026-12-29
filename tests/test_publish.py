@@ -44,6 +44,11 @@ from schema.record import (
 from schema.record import Citation as RecordCitation
 
 
+def answered(work, record) -> frozenset:
+    """Everything the approver is asked of a record that withholds something, as answered."""
+    return frozenset(item["id"] for item in publish.published_wording(work, record)["asked"])
+
+
 def rwanda_law(**changes) -> DocumentRecord:
     fields = dict(
         identity=Identity(
@@ -445,7 +450,9 @@ def test_a_judgments_court_and_parties_are_told_unless_any_name_is_withheld(deci
 
     def source(record):
         confirmed = frozenset({publish.wording_hash("rw-case", record)})
-        item = publish.Approved("rw-case", record, ["en"], "A", datetime.now(UTC), confirmed)
+        item = publish.Approved(
+            "rw-case", record, ["en"], "A", datetime.now(UTC), confirmed, cleared=answered("rw-case", record)
+        )
         return publish.catalogue_entries(item, decision)["source"]
 
     told = source(named_judgment()).details
@@ -1298,8 +1305,13 @@ class Collection:
                     "withheld_wording": publish.wording_hash(
                         found["work"], found["record"] or rwanda_law(), self.parties_named(act)
                     ),
-                    # What the approver said tells of nobody withheld: nothing, unless a test says so.
-                    **({"withheld_cleared": found["cleared"]} if found.get("cleared") else {}),
+                    # What the approver said tells of nobody withheld: all of what they are asked, as every
+                    # approval has it, unless a test says otherwise.
+                    "withheld_cleared": found["cleared"] if "cleared" in found else [
+                        item["id"] for item in publish.published_wording(
+                            found["work"], found["record"] or rwanda_law(), self.parties_named(act)
+                        )["asked"]
+                    ],
                 },
             },
             "approvals": found.get("approvals") or [{"decision": "approved", "text_sha256": sha} for sha in approvals],
@@ -2455,14 +2467,15 @@ def test_a_title_nobody_edited_is_not_published_under_a_placeholder(both_decisio
     """F02: "[Withheld]" on the first record, and a name in the title that the Details never gave."""
     title = "Ada Bello v Example Services Limited"
     collection = Collection(tmp_path)
-    collection.add("rw-case", "rw-case", **marked_withheld("name replaced", title=title))
+    collection.add("rw-case", "rw-case", **marked_withheld("name replaced", title=title), cleared=[])
     for _run in range(3):
         skipped = collection.run(store)["countries"]["rw"]["records_skipped"]["rw-case"]
-        assert "no party still named (Ada, Bello)" in skipped and public_records(store) == []
+        assert "its title and official link" in skipped and public_records(store) == []
     # The title edited, or the party named and marked: it is published without the name.
     collection.docs["rw-case"].update(
         marked_withheld("name replaced", title="[Withheld] v Example Services Ltd")
     )
+    del collection.docs["rw-case"]["cleared"]  # read, and answered for
     collection.run(store)
     assert title_of(store) == "[Withheld] v Example Services Ltd"
 
@@ -2479,13 +2492,14 @@ def test_a_public_title_whose_name_the_details_never_gave_comes_down(both_decisi
     assert "Bello" in title_of(store)
     hidden = {"absent": {"profile.parties": Absent(reason="withheld")}}
     form = {"absent": {"profile.parties": {"reason": "withheld"}}}
-    collection.docs["rw-case"].update(form, record=nobody.model_copy(update=hidden))
+    collection.docs["rw-case"].update(form, record=nobody.model_copy(update=hidden), cleared=[])
     for _run in range(3):
         collection.run(store)
         assert public_records(store) == []
     clean = {"title": "[Withheld] v [Withheld]", "alternative_titles": ()}
     identity = nobody.identity.model_copy(update=clean)
     collection.docs["rw-case"].update(record=nobody.model_copy(update=hidden | {"identity": identity}))
+    del collection.docs["rw-case"]["cleared"]
     collection.run(store)
     collection.run(store)
     assert public_records(store) == ["rw-case"]
@@ -2493,42 +2507,90 @@ def test_a_public_title_whose_name_the_details_never_gave_comes_down(both_decisi
     assert kept and not any("Bello" in value for value in kept)  # nor by the old name it was cited by
 
 
+def the_kinds(record, ever_named=()):
+    return [item["kind"] for item in publish.published_wording("rw-case", record, ever_named)["asked"]]
+
+
 @pytest.mark.parametrize(
-    ("title", "left"),
+    "title",
     [
-        ("[Withheld] v Example Services Limited", []),
-        ("[WITHHELD] -VS- EXAMPLE SERVICES LTD & 2 ORS", []),
-        ("Ada Bello and [Withheld] v Example Services Limited", ["Ada", "Bello"]),
-        ("AMINA BELLO -VS- EXAMPLE SERVICES LIMITED", ["AMINA", "BELLO"]),
-        ("In re Ada Bello", ["Ada", "Bello"]),
-        ("Affaire Bello contre Example Services Limited", ["Bello"]),
-        ("[Withheld] v Example Services Limited [2026] NICN 4 (Kigali)", []),
-        ("In the matter of a child (High Court, 2026)", []),
-        ("IN THE MATTER OF A MINOR", []),
-        ("The Bello case", ["Bello"]),
-        # V01: where a name stands, and how it is written, excuses nothing.
-        ("1. Ada Bello v Example Services Limited", ["Ada", "Bello"]),
-        ("Example Services Limited v (1) Ada Bello", ["Ada", "Bello"]),
-        ("The State v [Withheld], Ada Bello", ["Ada", "Bello"]),
-        ("[Withheld] v Example Services Limited; ex parte Ada Bello [2026] NICN 4", ["Ada", "Bello"]),
-        ("ada bello v Example Services Limited", ["ada", "bello"]),
-        ("A D A  Bello v Example Services Limited", ["A D A", "Bello"]),
-        ("Ada1 Bello2 v Example Services Limited", ["Ada", "Bello"]),
-        ("Ben Van v Example Services Limited", ["Ben", "Van"]),
-        ("Example v Example Services Limited", ["Example"]),  # a second party of a like name
-        ("Example Services Limited v Example Services Limited", ["Example", "Services"]),
-        # V13, PX-02: sound captions, and the few words of one that only a person can clear.
-        ("Affaire [Withheld] contre Example Services Limited et Autres", []),
-        ("[Withheld] c/ Société Example Services Limited SA et Consorts", []),
-        ("Registered Trustees of Example Services Limited v [Withheld]", []),
-        ("Monsieur le Procureur c. [Withheld]", []),
-        ("[Withheld] v Example Services Limited Lagos Branch", ["Lagos"]),
+        "Ada Bello v Example Services Limited",
+        "B | E | L | L | O v Example Services Limited",  # E01
+        "B-E-L-L-O v Example Services Limited",  # AG-03
+        "An Le v Example Services Limited",  # E02: each word is an ordinary one
+        "Kigali v Example Services Limited",  # E02: where the court sits
+        "José Costa v Jose Costa",  # D01, D03
+        "Ada Bello [2026] RWHC 9 v The State",  # NM-01
+        "B\u200bello v The State",  # KW-NM-03
+        "[Withheld] v Example Services Limited",  # and one with nothing in it
     ],
 )
-def test_words_of_a_title_that_no_named_party_explains(title, left):
-    record = marked_withheld("name replaced", title=title)["record"]
-    assert publish.unaccounted(record, title) == left
-    assert publish.unaccounted(named_judgment(title=title), title) == []  # it withholds nothing
+def test_every_text_of_a_record_that_withholds_is_asked_about_whatever_is_in_it(title):
+    record = one_named("Example Services Limited", title=title)
+    asked = publish.published_wording("rw-case", record)["asked"]
+    assert [item["kind"] for item in asked] == ["title", "link"] and asked[0]["text"] == title
+    more = one_named(
+        "Example Services Limited", title=title, summary="A made-up case.", also_known_as=("The case", "It")
+    )
+    cited = more.identity.model_copy(update={"citations": (RecordCitation(kind="other", text="Coram X, [2026] 9"),)})
+    more = more.model_copy(update={"identity": cited})
+    kinds = the_kinds(more)
+    assert set(kinds) == {"title", "citation", "summary", "name", "link"} and kinds[0] == "title"
+
+
+def test_a_judge_withheld_is_asked_about_as_a_party_is_and_nothing_where_nothing_is_withheld():
+    """E03, AG-04: every party named, the bench withheld, and the judge in the title."""
+    record = named_judgment(title="In re Secret Judge, Ada Bello v Example Services Limited")
+    assert the_kinds(record) == []
+    hidden = record.model_copy(update={"absent": {"profile.bench": Absent(reason="withheld")}})
+    asked = publish.published_wording("rw-case", hidden)["asked"]
+    assert [item["kind"] for item in asked] == ["title", "link"]
+    assert publish.not_cleared(asked, []) == "title and official link"
+    assert publish.not_cleared(asked, [asked[0]["id"]]) == "official link"
+
+
+def test_an_answer_is_about_those_very_characters():
+    """D03: one answer never covers another spelling."""
+    one, other = (one_named("The State", title=f"{name} v The State") for name in ("José", "Jose"))
+    first, second = (publish.published_wording("rw-case", r)["asked"] for r in (one, other))
+    assert publish.not_cleared(second, [item["id"] for item in first]) == "title"
+
+
+@pytest.mark.parametrize("name", ["Café Nouveau", "O'Brien Stores", "Example"])
+def test_an_answered_record_stays_public_night_after_night(both_decisions, store, tmp_path, name):
+    """KW-NM-01: an answered word with an accent took the record down every other night."""
+    collection = Collection(tmp_path)
+    record = one_named("Example Services Limited", title=f"[Withheld] v {name} Limited", summary=f"On {name}.")
+    collection.add("rw-case", "rw-case", record=record, anonymisation="partial")
+    for run in range(4):
+        collection.run(store)
+        assert public_records(store) == ["rw-case"], run
+
+
+@pytest.mark.parametrize("spelt", ["B | E | L | L | O", "B  -  E  -  L  -  L  -  O", "b_e_l_l_o"])
+def test_a_known_name_spelt_out_is_refused_whatever_was_answered(spelt):
+    """E01: the name the public record used to give, letter by letter."""
+    record = one_named("The State", title=f"{spelt} v The State")
+    assert publish.published_wording("rw-case", record, ["Bello"])["names_left"]
+    link = "https://www.judiciary.gov.rw/cases/" + "%7C".join("BELLO")
+    record = one_named("The State", title="[Withheld] v The State", url=link)
+    assert publish.published_wording("rw-case", record, ["Bello"])["names_left"]
+    plain = one_named("The State", title="A.B. v The State")
+    assert not publish.published_wording("rw-case", plain, ["Bello"])["names_left"]
+
+
+def test_the_words_quoted_for_a_detail_are_not_shown_where_something_is_withheld():
+    record = named_judgment()
+    quoted = record.expressions[0].model_copy(
+        update={
+            "authority": "equally_authentic",
+            "authority_evidence": Evidence(source="document", page=1, quote="Before Secret Judge"),
+        }
+    )
+    record = record.model_copy(update={"expressions": (quoted,)})
+    assert publish.editions(record)[0].evidence.quote
+    hidden = record.model_copy(update={"absent": {"profile.bench": Absent(reason="withheld")}})
+    assert publish.editions(hidden)[0].evidence is None
 
 
 @pytest.mark.parametrize("given", [
@@ -2547,10 +2609,10 @@ def test_a_name_the_details_never_gave_waits_for_a_person_wherever_it_stands(
 
     record = named_judgment(True, party=publish.NAME_WITHHELD, **given)
     collection = Collection(tmp_path)
-    collection.add("rw-case", "rw-case", record=record, anonymisation="partial")
+    collection.add("rw-case", "rw-case", record=record, anonymisation="partial", cleared=[])
     for _run in range(3):
         skipped = collection.run(store)["countries"]["rw"]["records_skipped"]["rw-case"]
-        assert "may tell who" in skipped and public_records(store) == []
+        assert "nobody has confirmed" in skipped and public_records(store) == []
         assert "bello" not in json.dumps(public_corpus(store.load()).model_dump(mode="json")).casefold()
     # The approver answers for some of it: still not enough. For all of it: published as they said.
     asked = [item["id"] for item in publish.published_wording("rw-case", record)["asked"]]
@@ -2569,104 +2631,6 @@ def one_named(shown, **given):
     hidden, other = record.profile.parties
     parties = {"parties": (hidden, other.model_copy(update={"name": shown}))}
     return record.model_copy(update={"profile": record.profile.model_copy(update=parties)})
-
-
-@pytest.mark.parametrize(
-    ("title", "asked"),
-    [
-        ("B-E-L-L-O v The State", ["B-E-L-L-O"]),
-        ("B.E.L.L.O. v The State", ["B.E.L.L.O."]),
-        ("B. E. L. L. O. v The State", ["B. E. L. L. O."]),
-        ("B/E/L/L/O v The State", ["B/E/L/L/O"]),
-        ("B_E_L_L_O v The State", ["B_E_L_L_O"]),
-        ("B\u2013E\u2013L\u2013L\u2013O v The State", ["B\u2013E\u2013L\u2013L\u2013O"]),
-        ("A B vs The State", ["A B"]),
-        ("In re A B", ["A B"]),
-        # How a court hides a name, and one letter for each side.
-        ("A.B. v The State", []),
-        ("A. B. v The State", []),
-        ("A.B. v C.D.", []),
-        ("K v The State", []),
-    ],
-)
-def test_a_name_spelt_out_letter_by_letter_is_asked_about(title, asked):
-    """AG-03: only letters with spaces between them were, and two only beside a "v"."""
-    shown = publish.published_wording("rw-case", one_named("The State", title=title))
-    assert [item["text"] for item in shown["asked"] if item["kind"] == "word"] == asked
-
-
-def test_a_name_spelt_out_in_a_link_is_asked_about():
-    def asked(url):
-        shown = publish.published_wording(
-            "rw-case", one_named("The State", title="A.B. v The State", url=url)
-        )
-        return [item["kind"] for item in shown["asked"]]
-
-    assert asked("https://www.judiciary.gov.rw/case/b-e-l-l-o") == ["link"]
-    assert asked("https://www.judiciary.gov.rw/case/b%252De%252Dl%252Dl%252Do") == ["link"]
-    assert asked("https://www.judiciary.gov.rw/case/9") == []
-
-
-def test_a_summary_and_a_link_are_asked_about_whatever_is_withheld():
-    """AG-04: with a judge or a number withheld, and every party named, nothing was."""
-    record = named_judgment(summary="Heard before a made-up judge.", url="https://www.judiciary.gov.rw/9")
-    assert publish.published_wording("rw-case", record)["asked"] == []
-    withheld = {"profile.bench": Absent(reason="withheld")}
-    asked = publish.published_wording("rw-case", record.model_copy(update={"absent": withheld}))["asked"]
-    assert [item["kind"] for item in asked] == ["summary", "link"]
-    assert publish.not_cleared(asked, [asked[0]["id"]]) == "an official link"
-
-
-def numbered(record, number):
-    profile = record.profile.model_copy(update={"case_numbers": (number,)})
-    return record.model_copy(update={"profile": profile})
-
-
-@pytest.mark.parametrize(
-    ("shown", "title", "number", "words"),
-    [
-        # D01: the party still named, spelt another way, in another order, on two sides or in part.
-        ("José Costa", "Jose Costa v [Withheld]", None, ["Jose", "Costa"]),
-        ("Jose Costa", "José Costa v [Withheld]", None, ["José", "Costa"]),
-        ("Gross", "Groß v [Withheld]", None, ["Groß"]),
-        ("Maryam Bello", "Bello v Maryam", None, ["Bello", "Maryam"]),
-        ("Maryam Bello", "Maryam v Bello", None, ["Maryam", "Bello"]),
-        ("Maryam Bello", "Maryam, Bello & Anor v [Withheld]", None, ["Maryam", "Bello"]),
-        ("Maryam Bello", "Bello v [Withheld]", None, ["Bello"]),
-        ("Maryam Bello", "Maryam [Withheld] Bello", None, ["Maryam", "Bello"]),
-        # NM-01: a case number is typed by hand, and explains no name in it.
-        ("The State", "Amina Bello v The State", "Amina Bello [2026] NICN 9", ["Amina", "Bello"]),
-        ("The State", "Ada Bello v The State SC/12/2026", "Ada Bello v State SC/12/2026", ["Ada", "Bello"]),
-        # A name that only looks like a word that is nobody's, and one of a single character.
-        ("The State", "Lê v The State", None, ["Lê"]),
-        ("The State", "O'State v The State", None, ["O'State"]),
-        ("The State", "王 v The State", None, ["王"]),
-        # Sound captions raise nothing: a party whole, in any case, and the registry's own number.
-        ("Maryam Bello", "MARYAM BELLO v [Withheld]", None, []),
-        ("Zenith Savings-Loans Ltd.", "[Withheld] v Zenith Savings & Loans Limited", None, []),
-        ("The State", "[Withheld] v The State (NICN/ABJ/12/2026)", "NICN/ABJ/12/2026", []),
-        ("Société Exemple SA", "Affaire [Withheld] c/ l'État et Société Exemple SA", None, []),
-    ],
-)
-def test_only_a_whole_name_as_it_is_spelt_explains_a_word(shown, title, number, words):
-    """D01, NM-01: whatever else may tell who is withheld is asked about."""
-    record = one_named(shown, title=title)
-    record = numbered(record, number) if number else record
-    asked = [i["text"] for i in publish.published_wording("rw-case", record)["asked"] if i["kind"] == "word"]
-    assert asked == words
-
-
-def test_one_answer_never_covers_another_spelling():
-    """D03: "word:jose" answered for both, and the screen showed one of them."""
-    record = one_named(
-        "The State", title="José Costa and JOSE COSTA v The State", also_known_as=("Káno case",)
-    )
-    asked = publish.published_wording("rw-case", record)["asked"]
-    assert [(i["id"], i["text"]) for i in asked] == [
-        ("word:josé", "José"), ("word:costa", "Costa"), ("word:jose", "JOSE"), ("word:káno", "Káno"),
-    ]  # fmt: skip
-    old = ["word:josé", "word:costa", "word:jose", "word:kano"]  # an answer about "Kano"
-    assert "Káno" in publish.not_cleared(asked, old)
 
 
 NAMES_IN_LINKS = [
@@ -2701,20 +2665,6 @@ def test_a_withheld_name_in_a_link_is_found_in_any_script(
     assert {"id": f"link:{url}", "kind": "link", "text": url} in asked
 
 
-def test_a_link_with_a_named_partys_slug_is_asked_about_and_one_with_no_name_is_not():
-    """D02: a slug has no accents, so "jose-costa" may be either of the two."""
-
-    def asked(end):
-        record = one_named(
-            "Jose Costa", title="[Withheld] v Jose Costa", url=f"https://judiciary.gov.rw/{end}"
-        )
-        return [item["kind"] for item in publish.published_wording("rw-case", record)["asked"]]
-
-    assert asked("jose-costa.pdf") == ["link"]
-    for end in ("akn/rw/judgment/2026/9", "wp-content/uploads/2026/03/judgment-9.pdf", "view.php?id=12"):
-        assert asked(end) == []
-
-
 @pytest.mark.parametrize("first,second", [("José Costa", "Jose Costa"), ("Jose Costa", "José Costa")])
 @pytest.mark.parametrize("title", [None, "JOSE COSTA v JOSE COSTA"])
 def test_two_people_whose_names_differ_by_an_accent_are_two_people(
@@ -2739,7 +2689,7 @@ def test_a_company_shortened_in_the_title_is_the_company_named():
     """V13: "Ltd" for "Limited", where the party withheld shares a word of its name."""
     record = marked_withheld("name replaced", title="[Withheld] v Example Services Ltd")["record"]
     shown = publish.published_wording("rw-case", record, ["Ada Example", "Example Services Limited"])
-    assert not shown["names_left"] and shown["asked"] == []
+    assert not shown["names_left"]
 
 
 def test_one_party_withheld_is_masked_in_the_title_and_its_text_is_not_published(case_named, store):
@@ -2808,7 +2758,10 @@ def test_an_official_link_naming_someone_withheld_is_refused_however_it_spells_t
         record = named_judgment(True, url=url, **({"title": NEUTRAL} | changes))
         confirmed = frozenset({publish.wording_hash("rw-case", record)})
         return publish.catalogue_entries(
-            publish.Approved("rw-case", record, ["en"], "A", datetime.now(UTC), confirmed), decision
+            publish.Approved(
+                "rw-case", record, ["en"], "A", datetime.now(UTC), confirmed, cleared=answered("rw-case", record)
+            ),
+            decision,
         )
 
     for url in (
@@ -3135,7 +3088,7 @@ def test_a_record_with_names_withheld_is_published_only_with_the_wording_its_app
         )
         return publish.catalogue_entries(item, decision)
 
-    with pytest.raises(publish.Refused, match="it has a summary, which may tell who"):
+    with pytest.raises(publish.Refused, match="not given in its title, summary and official link"):
         entry({publish.wording_hash("rw-case", record)}, frozenset())
     with pytest.raises(publish.Refused, match="confirming its title, citation and summary"):
         entry(set())

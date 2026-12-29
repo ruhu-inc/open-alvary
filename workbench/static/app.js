@@ -2088,10 +2088,10 @@ function approvalPanel(actId, data, current) {
     };
     // Names withheld: the approver confirms what the catalogue will show, exactly as it will show it.
     const shown = data.withheld_wording;
-    // What only a person can say: one box for the words, one for the summary, one for the link.
-    const ASKED = { word: (texts) => `None of these words tells who is withheld: ${texts.join(", ")}`,
-      summary: () => "I have read the summary above, and it tells of nobody and nothing withheld",
-      link: (texts) => `The official link tells of nobody and nothing withheld: ${texts[0]}` };
+    // What only a person can say of each text that will be public, always asked: one box for each kind.
+    const tells = (what) => () => `I have read the ${what}: nobody and nothing withheld is in it`;
+    const ASKED = { title: tells(shown?.citation === shown?.title ? "title and citation" : "title"), citation: tells("citation"),
+      summary: tells("summary"), name: tells("other names"), link: (texts) => `I have read the official link: nobody and nothing withheld is in it: ${texts[0]}` };
     cleared = Object.entries(ASKED).map(([kind, words]) => {
       const items = (shown?.asked || []).filter((item) => item.kind === kind);
       if (!items.length) return null;
@@ -2106,8 +2106,8 @@ function approvalPanel(actId, data, current) {
         el("dt", { text: "Summary" }), el("dd", { text: shown.summary || "None" }),
         el("dt", { text: "Other names" }), el("dd", { text: shown.aliases.length ? shown.aliases.join("; ") : "None" })),
       shown.names_left ? el("p", { class: "notice warn", text: "A withheld name is still in this wording or in the official link. Edit the details before approving." }) : null,
-      cleared.length ? el("div", { class: "notice warn", role: "group", "aria-label": "Words that may tell who is withheld" },
-        el("p", { text: "Nothing in the details explains what is listed here. If any of it tells who is withheld, do not tick it: name that party in the details and mark them withheld (a withheld name is never published), or edit the title." }),
+      cleared.length ? el("div", { class: "notice warn", role: "group", "aria-label": "What only you can say" },
+        el("p", { text: "Tick each one only after reading it. A name can be written in ways no check finds: spaced out, in part, or as a judge, a child or a town. If one does tell, do not tick it: edit the details first." }),
         cleared.map((c) => c.row)) : null) : null;
     const held = data.source || {};
     const uncompared = held.comparable ? null : el("p", { class: "notice", text: held.original_pdf

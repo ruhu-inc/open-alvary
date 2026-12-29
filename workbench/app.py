@@ -1698,11 +1698,12 @@ def create_app(
             )
         cleared = body.get("cleared") if isinstance(body.get("cleared"), list) else []
         if wording is not None and (left := publish.not_cleared(wording["asked"], cleared)):
+            if set(map(str, cleared)) - {item["id"] for item in wording["asked"]}:  # answered of other words
+                raise HTTPException(409, "The wording has changed since you read it. Read it again.")
             raise HTTPException(
                 409,
-                f"A party's name is withheld, and this case has {left}, which may tell who. Say that they tell "
-                "of nobody withheld, or name every party in the details, marking who is withheld, or edit the "
-                "title.",
+                f"Something is withheld in this record. Confirm that it is not given in its {left}, or edit the "
+                "details first.",
             )
         if set(materials) != set(required) or any(value is not True for value in materials.values()):
             raise HTTPException(422, "Confirm every verification check")

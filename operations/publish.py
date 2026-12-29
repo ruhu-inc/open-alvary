@@ -635,13 +635,17 @@ def name_words(names: list[str]) -> set[str]:
 
 def withholds(record) -> bool:
     """Whether a reviewer withheld anything of a record, by any of the three marks the form has: the choice for
-    the whole case, "Withheld" on one party, or "Withheld" as the reason a detail is not given. One rule for
+    the whole case, "Withheld" on one party or written for its name, or "Withheld" as the reason a detail is not
+    given. One rule for
     the details, the title, the text, the status note and what is already public: a record that withholds by
     any of them withholds in all of them (C01, KF-LK-03)."""
     profile = getattr(record, "profile", None)
     return (
         getattr(profile, "anonymisation", "none") != "none"
-        or any(getattr(party, "anonymised", False) for party in getattr(profile, "parties", ()))
+        or any(
+            getattr(party, "anonymised", False) or getattr(party, "name", "").strip() == NAME_WITHHELD
+            for party in getattr(profile, "parties", ())
+        )
         or any(absent.reason == "withheld" for absent in record.absent.values())
     )
 
@@ -683,139 +687,14 @@ def _words_of(name: str) -> tuple[str, ...]:
     return tuple(t[2] for t in _tokens(unicodedata.normalize("NFC", name)))
 
 
-def hides_a_party(record) -> bool:
-    """Whether it is the name of a case's party that is withheld, rather than another detail."""
-    if getattr(record.identity, "family", None) != "judgment":
-        return False
-    profile = getattr(record, "profile", None)
-    left_out = record.absent.get("profile.parties")
-    return (
-        getattr(profile, "anonymisation", "none") != "none"
-        or any(p.anonymised or p.name.strip() == NAME_WITHHELD for p in getattr(profile, "parties", ()))
-        or getattr(left_out, "reason", None) == "withheld"
-    )
+# A name spelt out: single letters with only marks or spaces between them ("B | E | L | L | O").
+SPELT_OUT = re.compile(r"(?<![^\W_])[^\W\d_](?:[\W_]+[^\W\d_](?![^\W_]))+")
 
 
-# Words of a case's name that are nobody's: whose case it is, not who. Words that are also given names or
-# surnames ("Ben", "Van", "April") are not here: they are asked about.
-NOT_A_PARTY = {
-    "a", "an", "child", "children", "minor", "minors", "infant", "infants", "estate", "deceased", "matter",
-    "application", "petition", "appeal", "appellant", "respondent", "claimant", "defendant", "applicant",
-    "petitioner", "person", "persons", "names", "name", "withheld", "case", "judgment", "ruling", "order",
-    "decision", "between", "by", "for", "on", "to", "with", "concerning", "regarding", "un", "une", "enfant",
-    "les", "des", "et", "ex", "parte", "affaire", "contre", "versus", "against", "his", "her", "their", "guardian",
-    "next", "friend", "through", "suing", "no", "nos", "number", "unknown", "anonymous", "other", "one", "two",
-    "three", "leave", "bail", "st", "nd", "rd", "th", "er", "ème", "eme", "ta", "registered", "trustees", "branch", "division", "local",
-    "autre", "autres", "consorts", "monsieur", "madame", "mme", "mlle", "maitre", "maître", "sa", "sarl", "societe",
-    "société", "procureur", "ministere", "ministère", "etat", "état", "public", "prosecutor", "prosecutions", "prosecution", "director", "inspector", "commissioner",
-    "police", "high", "supreme",
-}  # fmt: skip
-JOINING = {"v", "vs", "and", "of", "the", "in", "re", "de", "du", "la", "le", "et", "al", "mr", "mrs", "ms",
-           "miss", "dr", "hon", "sir", "prof", "otherwise"}  # fmt: skip
-# The courts' own abbreviations, as neutral citations and reports give them.
-REPORTS = {
-    "nicn", "ngsc", "ngca", "nghc", "nwlr", "lpelr", "fwlr", "lfn", "ghasc", "ghaca", "ghahc", "scglr", "glr",
-    "rwsc", "rwca", "rwhc", "rwcc", "zasca", "zacc", "zahc", "kesc", "keca", "kehc", "ugsc", "ugca", "tzca",
-}  # fmt: skip
-# What a court's registry writes in a case number. A number is typed by hand and may hold a name ("Ada Bello
-# [2026] NICN 9"), so it explains none of its own words: a code that is not here is asked about (D01, NM-01).
-REGISTRY = {
-    "sc", "ca", "hc", "fhc", "fct", "cs", "cv", "cr", "lag", "abj", "ibd", "phc", "suit", "rs", "rc", "rp", "rad",
-    "rcom", "rsoc", "rca", "rpa", "injust",
-}  # fmt: skip
-SPACED = re.compile(r"(?<![^\W_])(?:[^\W\d_][ \t]+){2,}[^\W\d_](?![^\W_])")
-# The same with any marks between them ("B-E-L-L-O", "B. E. L. L. O."), and what parts two sides of a case.
-MARKED = re.compile(r"(?<![^\W_])[^\W\d_](?:[^\w|]{1,3}[^\W\d_]|_{1,3}[^\W\d_])+(?![^\W_])")
-SIDES = re.compile(r"(?:\s+|^)[vc][./]?(?=\s|$)\s*")
-
-
-def _letters_apart(text: str) -> list[str]:
-    """Letters of a text that may be a name spelt out. Two with points ("A.B.") are how a court hides one."""
-    found = []
-    for match in MARKED.finditer(text):
-        sides = [
-            run
-            for run in SIDES.split(match.group())
-            if len(re.findall(r"[^\W\d_]", run)) > 2 or re.fullmatch(r"[^\W\d_][ \t]+[^\W\d_]", run)
-        ]
-        found += sides or [spaced.group() for spaced in SPACED.finditer(match.group())]
-    return found
-
-
-def _explained(word: str, known: set[str]) -> bool:
-    """Whether a word is one of ``known`` as it is spelt, or is made of such words ("l'affaire", "State's")."""
-    spelt = _spelt_as(word)
-    parts = spelt.split("'")
-    return spelt in known or (len(parts) > 1 and all(part in known or part in ELIDED for part in parts))
-
-
-ELIDED = {"l", "d", "s", "n", "j", "c", "qu"}
-
-
-def _initial(word: str) -> bool:
-    """One letter of an alphabet that has capitals. A single character of another script may be a whole name."""
-    return len(word) == 1 and word.lower() != word.upper()
-
-
-def unaccounted(record, *texts, shown=None) -> list[str]:
-    """Words of a case's name, or of another name it is cited by, that nothing published explains, where a
-    party's name is withheld: any of them may be the very name, which the Details never gave ("[Withheld]"
-    written over a party the machine did not read, under a title nobody edited: F02, V01). Neither where a
-    word stands nor how it is written excuses it: a number, a bracket or a small letter before a name does
-    not make it less of one. A party still named explains its whole name, as it is spelt, once: a part of it,
-    its words in another order or another spelling may be somebody else (D01). The approver says which of the
-    words tell of nobody (asked_of)."""
-    if not hides_a_party(record):
-        return []
-    shown = parties_shown(record) if shown is None else shown
-    court = getattr(record.profile, "court", None)
-    given = [getattr(court, part, None) for part in ("name", "code", "division", "seat")]
-    known = {w for text in given if text for w in _spelling(text)}
-    known |= JOINING | NOT_A_NAME | NOT_A_PARTY | REPORTS | REGISTRY
-    found: list[str] = []
-    for text in texts:
-        left = _set_aside(unicodedata.normalize("NFC", text or "").replace(NAME_WITHHELD, " | "), shown)
-        found += [run for run in _letters_apart(left) if _together(run) not in known]
-        for match in NAME_TOKEN.finditer(left):
-            word = re.sub(r"\d", "", match.group())
-            if word and not _initial(word) and not _explained(word, known):
-                found.append(word)
-    once: dict[str, str] = {}
-    for word in found:
-        once.setdefault(_spelt_as(word), word)
-    return list(once.values())
-
-
-def _together(run: str) -> str:
-    return re.sub(r"[\W_]+", "", run).lower()
-
-
-# What may stand between two words of one name. Anything else ends it: "Ada v Bello" and "Ada, Bello" are two.
-WITHIN = re.compile(r"[\s.&-]*")
-
-
-def _set_aside(text: str, names) -> str:
-    """The text without the names given, each taken out once, whole and as it is spelt."""
-    tokens = [(m.start(), m.end(), _spelt_as(m.group())) for m in NAME_TOKEN.finditer(text)]
-    runs, taken = [], set()
-    for name in sorted(names, key=lambda name: len(_spelling(name)), reverse=True):
-        name = unicodedata.normalize("NFC", name)
-        words, own = _spelling(name), [(m.start(), m.end()) for m in NAME_TOKEN.finditer(name)]
-        gaps = [name[one[1] : two[0]] for one, two in zip(own, own[1:], strict=False)]
-        for at in range(len(tokens) - len(words) + 1 if words else 0):
-            span = tokens[at : at + len(words)]
-            between = [text[one[1] : two[0]] for one, two in zip(span, span[1:], strict=False)]
-            if (
-                taken.isdisjoint(range(at, at + len(words)))
-                and tuple(token[2] for token in span) == words
-                and all(gap == own or WITHIN.fullmatch(gap) for gap, own in zip(between, gaps, strict=True))
-            ):
-                taken.update(range(at, at + len(words)))
-                runs.append((span[0][0], span[-1][1]))
-                break
-    for begin, end in sorted(runs, reverse=True):
-        text = text[:begin] + " | " + text[end:]
-    return text
+def _spells_out(text: str, words: set[str]) -> bool:
+    """Whether single letters of the text, one after another, spell a word of a withheld name."""
+    runs = (_fold("".join(re.findall(r"[^\W\d_]", run))) for run in SPELT_OUT.findall(text))
+    return any(word in run for run in runs for word in words if len(word) >= 3)
 
 
 def official_link(record) -> str | None:
@@ -823,36 +702,26 @@ def official_link(record) -> str | None:
 
 
 def asked_of(record, title, citation, summary, others) -> list[dict]:
-    """What only a person can say of a record that withholds something: that each word nothing explains,
-    the summary as a whole, and the official link's own words tell of nobody withheld. ``id`` is what an
-    approval records of the answer; publishing refuses the record until every one is there. A word is answered for
-    as it is spelt, so that one answer never covers another person's name (D03); and a link, where a name has
-    lost its accents, for any name in it, a named party's too (D02). Where it is no party that is withheld but a
-    judge, say, or a number, no rule tells which word of a link gives it: any link is asked about."""
-    if not withholds(record) and not hides_a_party(record):
+    """What only a person can say of a record that withholds anything: that its title, its citation, its
+    summary, each other name it is found by and its official link tell of nobody and nothing withheld. Every one
+    is asked about, whole, whatever is in it: a name the Details never gave can be written in more ways than any
+    rule finds ("B | E | L | L | O", a judge in the title, a name that is also a town: E01 to E03, and F02, V01,
+    D01, D03, NM-01, AG-03 and AG-04 before them). ``id`` is what an approval records of the answer: it is of
+    those very characters, and publishing refuses the record until every one is there."""
+    if not withholds(record):
         return []
-    asked = [
-        {"id": f"word:{_spelt_as(word)}", "kind": "word", "text": word}
-        for word in unaccounted(record, title, citation, *others)
+    asked = [("title", title), ("citation", citation), ("summary", summary), *(("name", o) for o in others)]
+    items = [
+        {"id": told_id(text), "kind": kind, "text": text} for kind, text in asked if text and text != NAME_WITHHELD
     ]
-    if summary:
-        said = hashlib.sha256(summary.encode()).hexdigest()
-        asked.append({"id": f"summary:{said}", "kind": "summary", "text": summary})
-    link = official_link(record)
-    if link:
-        path = " | ".join(word for word in _link_words(link) if word not in LINK_WORDS)
-        by_word = hides_a_party(record)
-        if not by_word or unaccounted(record, path, shown=()) or _letters_apart(_link_text(link)):
-            asked.append({"id": f"link:{link}", "kind": "link", "text": link})
-    return list({item["id"]: item for item in asked}.values())
+    if link := official_link(record):
+        items.append({"id": f"link:{link}", "kind": "link", "text": link})
+    return list({item["id"]: item for item in reversed(items)}.values())[::-1]
 
 
-# What an address is made of, whoever the case is about.
-LINK_WORDS = {
-    "akn", "en", "fr", "rw", "ng", "gh", "za", "ke", "judgment", "judgments", "judgement", "judgements", "case",
-    "cases", "decisions", "document", "documents", "download", "downloads", "file", "files", "pdf", "html", "htm",
-    "php", "aspx", "asp", "index", "id", "wp", "content", "uploads", "view", "details", "media", "eng", "source",
-}  # fmt: skip
+def told_id(text: str) -> str:
+    """What an approval keeps of the answer about a text: one answer never covers other characters (D03)."""
+    return f"text:{hashlib.sha256(text.encode()).hexdigest()}"
 
 
 def withhold(text, names: list[str], shown=()):
@@ -891,6 +760,8 @@ def still_named(texts, names: list[str], shown=()) -> bool:
     names are set aside first ("Ada Example" is withheld, "Example Services Limited" is not)."""
     words = name_words(names)
     for text in texts:
+        if _spells_out(unicodedata.normalize("NFC", text or ""), words):
+            return True
         for match in NAME_TOKEN.finditer(unicodedata.normalize("NFC", withhold(text, shown) or "")):
             if _forms(match.group()) & words:
                 return True
@@ -905,6 +776,8 @@ def named_in_link(link: str | None, names: list[str], shown=()) -> bool:
     asked about it all the same (asked_of)."""
     if not link or not names:
         return False
+    if _spells_out(_link_text(link), name_words(names)):
+        return True
     words = _link_words(link)
     shown_as, hidden_as = ({w for name in some for w in _spelling(name)} for some in (shown, names))
     if any(word in hidden_as - shown_as and _fold(word) != word for word in words):
@@ -989,15 +862,10 @@ def wording_hash(work: str, record, ever_named=()) -> str | None:
 
 def not_cleared(asked: list[dict], cleared) -> str | None:
     """What of ``asked`` no approver answered, in words; None where all of it was."""
-    left = [item for item in asked if item["id"] not in cleared]
-    words = [item["text"] for item in left if item["kind"] == "word"]
-    said = [f"words that are no party still named ({', '.join(words)})"] if words else []
-    said += [
-        {"summary": "a summary", "link": "an official link"}[item["kind"]]
-        for item in left
-        if item["kind"] != "word"
-    ]
-    return " and ".join(said) or None
+    said = {"title": "title", "citation": "citation", "summary": "summary", "name": "other names",
+            "link": "official link"}  # fmt: skip
+    left = dict.fromkeys(said[item["kind"]] for item in asked if item["id"] not in cleared)
+    return " and ".join(filter(None, [", ".join([*left][:-1]), *[*left][-1:]])) or None
 
 
 def names_anyone(texts, names: list[str], links=(), shown=()) -> bool:
@@ -1048,9 +916,8 @@ def catalogue_entries(item: Approved, decision: dict) -> dict:
         )
     if left := not_cleared(shown["asked"], item.cleared):
         raise Refused(
-            f"{item.work}: a party's name is withheld in this case, and it has {left}, which may tell who: name "
-            "every party in the details, marking who is withheld, or edit the title; or approve it again, "
-            "saying that they tell of nobody withheld"
+            f"{item.work}: something is withheld in this record, and nobody has confirmed that it is not given in "
+            f"its {left}: approve it again, confirming that, or edit the details first"
         )
     languages = [e.language for e in record.expressions]
     names = ", ".join(LANGUAGES.get(code, code) for code in languages)
@@ -1098,7 +965,7 @@ def editions(record) -> list[Edition]:
     """What each language version is worth as law, as the reviewed record states it, with where (API-02,
     DAT-07). A version the record states nothing of is left out: the catalogue answers it as unknown."""
     return [
-        Edition(language=e.language, authority=e.authority, evidence=_stated(e.authority_evidence))
+        Edition(language=e.language, authority=e.authority, evidence=_shown(record, e.authority_evidence))
         for e in record.expressions
         if e.authority is not None
     ]
@@ -1118,11 +985,17 @@ def language_rule(record) -> LanguageRule | None:
             rule=rule.rule,
             prevails=rule.prevails,
             provision=rule.provision,
-            evidence=_stated(rule.evidence),
+            evidence=_shown(record, rule.evidence),
         )
     absent = record.absent.get("language_rule")
     status = RULE_ABSENT.get(absent.reason) if absent else None
     return LanguageRule(status=status) if status else None
+
+
+def _shown(record, evidence) -> StatedEvidence | None:
+    """Where a detail is stated, with the words quoted for it: nothing of it where the record withholds anything,
+    since nobody is asked whether those words tell who."""
+    return None if withholds(record) else _stated(evidence)
 
 
 def _stated(evidence) -> StatedEvidence | None:
@@ -1606,7 +1479,7 @@ def _mask_old_aliases(corpus: Corpus, item: Approved, names: list[str], current:
     """An alias the details no longer give stays (a save never deletes a row): with names withheld, it stops
     naming anyone, so nobody finds the record by a name it no longer shows."""
     named = parties_shown(item.record)
-    for alias in list(corpus.citations) if names or hides_a_party(item.record) else ():
+    for alias in list(corpus.citations) if withholds(item.record) else ():
         if alias.source_id == item.work and alias.id not in current:
             value = withhold(alias.value, names, named)
             if still_named([value], names, named) or _untold(item, value):
@@ -1616,8 +1489,8 @@ def _mask_old_aliases(corpus: Corpus, item: Approved, names: list[str], current:
 
 
 def _untold(item: Approved, *texts) -> bool:
-    """Whether a text has a word nothing explains and no approver has cleared."""
-    return any(f"word:{_fold(word)}" not in item.cleared for word in unaccounted(item.record, *texts))
+    """Whether no approver has said of a text that it tells of nobody and nothing withheld."""
+    return any(told_id(text) not in item.cleared for text in texts if text and text != NAME_WITHHELD)
 
 
 def _owned_beyond_records(rights: RightsRecord) -> bool:
@@ -3542,9 +3415,8 @@ def still_naming(corpus: Corpus, approved: list[Approved], told=lambda works: {}
         if sources[item.work].details is not None:
             found.add(item.work)
         source = sources[item.work]
-        said = f"summary:{hashlib.sha256((source.summary or '').encode()).hexdigest()}"
-        if _untold(item, source.title, source.citation) or (source.summary and said not in item.cleared):
-            found.add(item.work)  # a name its Details never gave (F02, V01)
+        if _untold(item, source.title, source.citation, source.summary):
+            found.add(item.work)  # it may give a name its Details never gave (F02, V01)
         if names := no_longer_named(sources[item.work], item):
             unnamed[item.work] = names
     logged = told(set(unnamed))

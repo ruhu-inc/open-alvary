@@ -15,6 +15,7 @@ Each field's key is its place in the record ("identity.title", "publication.numb
 import re
 from dataclasses import dataclass, replace
 
+from api.catalogue import NAME_WITHHELD
 from schema import record as R
 from schema import subjects
 from schema.jurisdictions import JurisdictionProfile
@@ -756,7 +757,7 @@ def withheld_in(values: dict, absent: dict) -> bool:
     return (
         (values.get("profile.anonymisation") or "none") != "none"
         or any(
-            _yes(party.get("anonymised"))
+            _yes(party.get("anonymised")) or str(party.get("name") or "").strip() == NAME_WITHHELD
             for party in values.get("profile.parties") or []
             if isinstance(party, dict)
         )
