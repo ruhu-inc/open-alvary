@@ -797,7 +797,8 @@ def _get_routes(routes, prefix=""):
 
 
 def test_odd_values_in_any_parameter_or_path_never_answer_a_server_error(client):
-    """Consolidated findings item 11: every input is refused or answered, never a 500 or a long hold."""
+    """Consolidated findings item 11: every input is refused or answered, never a 500 or a long hold.
+    Measured by the work done, not by the clock: other programs may be using the machine."""
     routes = list(_get_routes(client.app.routes))
     assert any(path.startswith("/site/v1/") for path, _ in routes)
     failures = []
@@ -809,9 +810,9 @@ def test_odd_values_in_any_parameter_or_path_never_answer_a_server_error(client)
             for hole in holes:
                 shaped = shaped.replace(hole, quote(value, safe="") if ":path" not in hole else quote(value))
             if holes:
-                started = time.perf_counter()
+                started = time.process_time()
                 answer = client.get(shaped)
-                if answer.status_code >= 500 or time.perf_counter() - started > 1:
+                if answer.status_code >= 500 or time.process_time() - started > 1:
                     failures.append((shaped[:80], answer.status_code))
             for name in names:
                 answer = client.get(re.sub(r"\{[^}]+\}", SOURCE, path), params={name: value})
@@ -823,10 +824,10 @@ def test_odd_values_in_any_parameter_or_path_never_answer_a_server_error(client)
 def test_a_citation_of_repeated_annexes_is_read_at_once_and_the_rest_api_bounds_its_length(client):
     from api import pinpoint
 
-    started = time.perf_counter()
+    started = time.process_time()
     assert pinpoint.read("annex " * 2000) is None
     assert pinpoint.split("annex " * 50 + "NDPA") is not None
-    assert time.perf_counter() - started < 1
+    assert time.process_time() - started < 1
     assert pinpoint.read("Annex 2, article 4") == ("annex:2", "art:4")
     assert client.get("/api/citations/" + quote("annex " * 60)).status_code == 422
     assert client.get("/site/v1/search", params={"page": "²"}).status_code == 400

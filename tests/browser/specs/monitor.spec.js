@@ -349,9 +349,16 @@ test("a delivery from another member's private monitor says how it went, and not
   await expect(row("dlv_theirs")).toContainText("From another member’s private monitor");
   await expect(row("dlv_theirs")).toContainText("HTTP 200");
   await expect(row("dlv_theirs").getByRole("button")).toHaveCount(0);
+  await expect(row("dlv_theirs")).toContainText("Only the monitor’s owner can replay it");
   await expect(row("dlv_mine").getByRole("button", { name: "Replay" })).toBeVisible();
   await page.screenshot({ path: test.info().outputPath("deliveries-1280.png") });
   await page.setViewportSize({ width: 375, height: 812 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  // Every cell is inside the dialog: a keyboard cannot scroll a table that holds no control (V20).
+  const edge = await dialog.evaluate((el) => el.getBoundingClientRect().right);
+  for (const cell of await dialog.getByRole("cell").all())
+    expect((await cell.boundingBox()).x + (await cell.boundingBox()).width).toBeLessThanOrEqual(edge);
+  await expect(row("dlv_theirs")).toContainText("HTTP 200");
+  await expect(row("dlv_mine").getByRole("button", { name: "Replay" })).toBeInViewport();
   await page.screenshot({ path: test.info().outputPath("deliveries-375.png") });
 });

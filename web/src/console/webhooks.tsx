@@ -517,7 +517,7 @@ function Deliveries({ org, endpoint, onClose }: { org: string; endpoint: Endpoin
       <Problem error={error} onDismiss={() => setError(null)} />
       {list.data ? (
         list.data.deliveries.length ? (
-          <div className="table-wrap">
+          <div className="table-wrap stacked-table">
             <table>
               <thead>
                 <tr>
@@ -543,7 +543,9 @@ function Deliveries({ org, endpoint, onClose }: { org: string; endpoint: Endpoin
                       {d.last_error ? <small>{d.last_error}</small> : d.last_status ? <small>HTTP {d.last_status}</small> : null}
                     </td>
                     <td className="actions">
-                      {d.private ? null : (
+                      {d.private ? (
+                        <small>Only the monitor’s owner can replay it</small>
+                      ) : (
                         <button
                           className="link"
                           type="button"
