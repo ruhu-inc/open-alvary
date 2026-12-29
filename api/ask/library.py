@@ -78,6 +78,7 @@ class Law:
     status_note: str
     official_url: str | None
     has_text: bool
+    about: str = ""  # how its text begins, when its title does not say what it is about
 
 
 @dataclass
@@ -179,6 +180,27 @@ def law_of(item: dict) -> Law:
         official_url=item.get("canonical_url"),
         has_text=bool(item.get("has_full_text")),
     )
+
+
+# The words of a title that only says who was written to: "Letter to All Deposit Money Banks".
+SENT_TO = set(
+    "letter circular notice re to all the and of in other a an on for by deposit money commercial merchant bank banks banking "
+    "non interest discount house houses microfinance mortgage primary development finance financial company companies "
+    "institution institutions operator operators payment payments service services provider providers authorised authorized "
+    "dealer dealers insurance insurer insurers broker brokers general public stakeholders licensed nigeria nigerian "
+    "dmbs mfbs ofis nbfis psps mmos".split()
+)
+MOST_ABOUT, ABOUT = 50, 400
+
+
+def says_nothing(title: str) -> bool:
+    return not set(re.findall(r"[a-z]+", title.lower())) - SENT_TO
+
+
+def opening(words: str) -> str:
+    """The first full sentence or so of a letter, past its letterhead and the line that names it."""
+    lines = (" ".join(x.split()) for x in words.split("\n"))
+    return next((x[:ABOUT] for x in lines if len(x) >= 120 and not x.isupper()), "")
 
 
 class Library:
@@ -471,7 +493,14 @@ class StoreLibrary(Library):
             return {"items": items if total <= MOST_TITLES else []}
 
         got = self._read(("titles", jurisdiction), ask)
-        return [x for x in map(law_of, (got or {}).get("items") or []) if x.has_text]
+        laws = [x for x in map(law_of, (got or {}).get("items") or []) if x.has_text]
+        unclear = [x.id for x in laws if says_nothing(x.title)][:MOST_ABOUT]
+        return [
+            replace(x, about=opening("\n".join(p.text for p in self.sections(x.id))))
+            if x.id in unclear
+            else x
+            for x in laws
+        ]
 
     def _record(self, part: str, source_id: str) -> dict | None:
         ask = {

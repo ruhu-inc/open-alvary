@@ -652,6 +652,53 @@ def test_the_model_chooses_from_the_titles_held_when_they_can_be_listed():
         assert seen[0][0].startswith("Question:") and seen[0][1] is research.PLAN_TOOL
 
 
+def test_a_title_that_only_says_who_was_written_to_is_listed_with_how_the_letter_begins():
+    assert texts.says_nothing("Letter to All Deposit Money Banks, Non-Bank Financial Institutions and Other Financial Institutions")  # fmt: skip
+    for title in ("Letter to All Microfinance Banks on the Revised Inclusion Targets", "Supreme Court Act"):
+        assert not texts.says_nothing(title)
+    begins = "Banks are reminded that opening accounts for anyone who trades in cryptocurrency is prohibited, and that such accounts must be closed."
+    letter = "\n".join(["CENTRAL BANK", "LETTER TO ALL " + "DEPOSIT MONEY BANKS AND " * 8, begins, "Yours"])
+    assert texts.opening(letter) == begins and texts.opening("Short.\nLines.") == ""
+
+    library, model = Library(), Model()
+    law = Law("new", "Letter to All Banks", 2021, None, "", None, True, about=begins)
+    library.titles = lambda where: [library.laws["old"], law]
+    asks = []
+    choose = model.call
+    model.call = lambda spend, system, asked, tool, effort: (asks.append(asked), choose(spend, system, asked, tool))[1]  # fmt: skip
+    list(answer(library, model, Spend(), "May a bank serve a crypto trader?", [], "ng"))
+    assert f"1. {OLD}\n2. Letter to All Banks (begins: {begins})\n" in asks[0]
+
+
+@pytest.mark.parametrize("listed", [True, False])
+def test_a_piece_of_a_law_ranked_low_is_still_read_whole(listed):
+    """Only the best laws are opened at once. One lower down, whether named from the list or picked from the
+    results, was given to the writer as the one line the search had found."""
+    library, model = Library(), Model()
+    line, title = "Banks shall open sixty-four new accounts a month.", "Letter on Targets"
+    letter = passage("letter", "document", title, f"LETTER ON TARGETS\nTo all banks.\n{line}")
+    library.held["letter"], library.laws["letter"] = (
+        [letter],
+        Law("letter", title, 2019, None, "", None, True),
+    )
+    others = [passage(f"x{n}", "sec_1", f"Act {n}", f"Rule {n} on banks.") for n in range(research.MAX_LAWS)]
+    library.held |= {p.source_id: [p] for p in others}
+    library.laws |= {p.source_id: Law(p.source_id, p.title, 2000, None, "", None, True) for p in others}
+    library.search = lambda query, where: [*others, letter.but(text="LETTER ON TARGETS")]
+    library.titles = lambda where: [library.laws["letter"]] if listed else []
+
+    def call(spend, system, asked, tool, effort):
+        if tool["name"] == "searches":
+            return {"queries": ["targets"], "rewords": "no", "laws": [1] if listed else []}
+        shown = next(x for x in asked.split("\n") if x.endswith(f"] {letter.citation} · "))
+        return {"keep": [shown[1 : shown.index("]")]], "add": [], "search_again": []}
+
+    model.call = call
+    events = list(answer(library, model, Spend(), "How many accounts?", [], "ng"))
+    items = next(e for e in events if e["type"] == "sources")["items"]
+    assert [i["text"] for i in items if i["source_id"] == "letter"] == [letter.text]
+
+
 def test_a_section_with_a_heading_that_hides_it_is_found_by_its_own_words():
     tax = [passage("old", f"sec_{n}", OLD, f"Rule {n} on profits and fees.", "Profits") for n in range(1, 30)]
     hidden = passage("old", "sec_50", OLD, "50. General.\nPay for loss of employment is exempt up to a limit.", "Personal injury")  # fmt: skip

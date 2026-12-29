@@ -374,6 +374,11 @@ def research(
         lists.update(zip(laws, pool.map(contents, laws), strict=True))
         return [[whole(p, lists.get(p.source_id, [])) for p in r] for r in rounds]
 
+    def mended(passages: list[Passage]) -> list[Passage]:
+        """Any still only the piece a search gave, made whole: its law was opened after it was found."""
+        read = {(p.key, p.text) for x in {p.source_id for p in passages} for p in lists.get(x, [])}
+        return [p if (p.key, p.text) in read else whole(p, lists.get(p.source_id, [])) for p in passages]
+
     first = pool.submit(search, " ".join([*earlier[-1:], question]), jurisdiction)
     try:
         held_laws = library.titles(jurisdiction) if NAMED_LAWS else []
@@ -383,6 +388,7 @@ def research(
         # The list comes first, the same for every question, so that the provider need not read it anew.
         lines = [
             f"{n}. {x.title}{' (no longer in force)' if x.status in OVER else ''}"
+            + (f" (begins: {x.about})" if x.about else "")
             for n, x in enumerate(held_laws, 1)
         ]
         asked = "\n".join(["Laws held:", *lines, "", before + "Question: " + question])
@@ -415,6 +421,8 @@ def research(
     unread = [x for x in extra if x not in lists]
     ahead(unread)
     lists.update(zip(unread, pool.map(contents, unread), strict=True))
+    own, *rounds = map(mended, [own, *rounds])
+    found = merge([own, *rounds])
 
     def within(queries: list[str], held: dict) -> dict[tuple, Passage]:
         laws = dict.fromkeys([*weigh(held)[:MAX_LAWS], *extra])
@@ -440,4 +448,10 @@ def research(
             both = {p.key: p for p in [*chosen, *fresh.values()]}
             second, _ = pick(model, spend, asked, both, lists, (), extra, pool=pool)
             chosen = list({p.key: p for p in [*second, *chosen]}.values()) if second else chosen
-    yield "found", fit(chosen)
+    late = [x for x in dict.fromkeys(p.source_id for p in chosen) if x not in lists]
+    ahead(late)
+    lists.update(zip(late, pool.map(contents, late), strict=True))
+    kept: dict[tuple, Passage] = {}
+    for p in mended(chosen):
+        kept.setdefault(p.key, p)
+    yield "found", fit(list(kept.values()))
