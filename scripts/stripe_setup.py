@@ -45,7 +45,8 @@ EVENTS = [
 DESCRIPTOR = "OPENALVARY"  # on card statements, where the account's own name would be Ruhu's
 OURS = {**APP, "part": "console"}
 BY_HAND = """Set these yourself in Stripe's dashboard; its API does not offer them:
-  - Billing, failed payments: up to 8 retries within 2 weeks, as the paid plan terms say; then cancel the subscription.
+  - Billing, failed payments: up to 4 retries within 1 week, as the paid plan terms say; then cancel the subscription.
+  - Billing, recovery emails: send emails when card payments fail.
   - Billing, overdue invoices: 30 days past due, cancel the subscription.
   - Tax: your head office address and default tax category, and a registration wherever you must collect tax."""
 

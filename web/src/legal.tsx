@@ -284,7 +284,7 @@ export function PlanTerms() {
       <section>
         <h2>Payments that fail, and invoices</h2>
         <p>
-          If a card payment fails, Stripe tries again over the next two weeks. If it still fails,
+          If a card payment fails, Stripe tries again over the next week. If it still fails,
           the plan ends and your organisation moves to Starter. An invoice for a year of Team is due
           within 30 days, and the plan starts when it is paid.
         </p>

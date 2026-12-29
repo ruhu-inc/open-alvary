@@ -511,7 +511,7 @@ export function AccessPage({ me, org, refresh, projects }: PageProps) {
               </>
             ) : (
               <>
-                <b>Your last payment didn't go through.</b> Stripe will try again over the next two weeks, and your plan
+                <b>Your last payment didn't go through.</b> Stripe will try again over the next week, and your plan
                 stays active meanwhile. {owner ? "Update your card under Manage billing so the plan doesn't end." : "An owner can update the card."}
               </>
             )}
