@@ -2571,6 +2571,52 @@ def one_named(shown, **given):
     return record.model_copy(update={"profile": record.profile.model_copy(update=parties)})
 
 
+@pytest.mark.parametrize(
+    ("title", "asked"),
+    [
+        ("B-E-L-L-O v The State", ["B-E-L-L-O"]),
+        ("B.E.L.L.O. v The State", ["B.E.L.L.O."]),
+        ("B. E. L. L. O. v The State", ["B. E. L. L. O."]),
+        ("B/E/L/L/O v The State", ["B/E/L/L/O"]),
+        ("B_E_L_L_O v The State", ["B_E_L_L_O"]),
+        ("B\u2013E\u2013L\u2013L\u2013O v The State", ["B\u2013E\u2013L\u2013L\u2013O"]),
+        ("A B vs The State", ["A B"]),
+        ("In re A B", ["A B"]),
+        # How a court hides a name, and one letter for each side.
+        ("A.B. v The State", []),
+        ("A. B. v The State", []),
+        ("A.B. v C.D.", []),
+        ("K v The State", []),
+    ],
+)
+def test_a_name_spelt_out_letter_by_letter_is_asked_about(title, asked):
+    """AG-03: only letters with spaces between them were, and two only beside a "v"."""
+    shown = publish.published_wording("rw-case", one_named("The State", title=title))
+    assert [item["text"] for item in shown["asked"] if item["kind"] == "word"] == asked
+
+
+def test_a_name_spelt_out_in_a_link_is_asked_about():
+    def asked(url):
+        shown = publish.published_wording(
+            "rw-case", one_named("The State", title="A.B. v The State", url=url)
+        )
+        return [item["kind"] for item in shown["asked"]]
+
+    assert asked("https://www.judiciary.gov.rw/case/b-e-l-l-o") == ["link"]
+    assert asked("https://www.judiciary.gov.rw/case/b%252De%252Dl%252Dl%252Do") == ["link"]
+    assert asked("https://www.judiciary.gov.rw/case/9") == []
+
+
+def test_a_summary_and_a_link_are_asked_about_whatever_is_withheld():
+    """AG-04: with a judge or a number withheld, and every party named, nothing was."""
+    record = named_judgment(summary="Heard before a made-up judge.", url="https://www.judiciary.gov.rw/9")
+    assert publish.published_wording("rw-case", record)["asked"] == []
+    withheld = {"profile.bench": Absent(reason="withheld")}
+    asked = publish.published_wording("rw-case", record.model_copy(update={"absent": withheld}))["asked"]
+    assert [item["kind"] for item in asked] == ["summary", "link"]
+    assert publish.not_cleared(asked, [asked[0]["id"]]) == "an official link"
+
+
 def numbered(record, number):
     profile = record.profile.model_copy(update={"case_numbers": (number,)})
     return record.model_copy(update={"profile": profile})

@@ -723,7 +723,23 @@ REGISTRY = {
     "sc", "ca", "hc", "fhc", "fct", "cs", "cv", "cr", "lag", "abj", "ibd", "phc", "suit", "rs", "rc", "rp", "rad",
     "rcom", "rsoc", "rca", "rpa", "injust",
 }  # fmt: skip
-LETTERS_APART = re.compile(r"(?<![^\W_])(?:[^\W\d_][ \t]+){2,}[^\W\d_](?![^\W_])")
+SPACED = re.compile(r"(?<![^\W_])(?:[^\W\d_][ \t]+){2,}[^\W\d_](?![^\W_])")
+# The same with any marks between them ("B-E-L-L-O", "B. E. L. L. O."), and what parts two sides of a case.
+MARKED = re.compile(r"(?<![^\W_])[^\W\d_](?:[^\w|]{1,3}[^\W\d_]|_{1,3}[^\W\d_])+(?![^\W_])")
+SIDES = re.compile(r"(?:\s+|^)[vc][./]?(?=\s|$)\s*")
+
+
+def _letters_apart(text: str) -> list[str]:
+    """Letters of a text that may be a name spelt out. Two with points ("A.B.") are how a court hides one."""
+    found = []
+    for match in MARKED.finditer(text):
+        sides = [
+            run
+            for run in SIDES.split(match.group())
+            if len(re.findall(r"[^\W\d_]", run)) > 2 or re.fullmatch(r"[^\W\d_][ \t]+[^\W\d_]", run)
+        ]
+        found += sides or [spaced.group() for spaced in SPACED.finditer(match.group())]
+    return found
 
 
 def _explained(word: str, known: set[str]) -> bool:
@@ -759,7 +775,7 @@ def unaccounted(record, *texts, shown=None) -> list[str]:
     found: list[str] = []
     for text in texts:
         left = _set_aside(unicodedata.normalize("NFC", text or "").replace(NAME_WITHHELD, " | "), shown)
-        found += [match.group() for match in LETTERS_APART.finditer(left)]
+        found += [run for run in _letters_apart(left) if _together(run) not in known]
         for match in NAME_TOKEN.finditer(left):
             word = re.sub(r"\d", "", match.group())
             if word and not _initial(word) and not _explained(word, known):
@@ -768,6 +784,10 @@ def unaccounted(record, *texts, shown=None) -> list[str]:
     for word in found:
         once.setdefault(_spelt_as(word), word)
     return list(once.values())
+
+
+def _together(run: str) -> str:
+    return re.sub(r"[\W_]+", "", run).lower()
 
 
 # What may stand between two words of one name. Anything else ends it: "Ada v Bello" and "Ada, Bello" are two.
@@ -803,12 +823,13 @@ def official_link(record) -> str | None:
 
 
 def asked_of(record, title, citation, summary, others) -> list[dict]:
-    """What only a person can say of a case one of whose parties is withheld: that each word nothing explains,
+    """What only a person can say of a record that withholds something: that each word nothing explains,
     the summary as a whole, and the official link's own words tell of nobody withheld. ``id`` is what an
     approval records of the answer; publishing refuses the record until every one is there. A word is answered for
     as it is spelt, so that one answer never covers another person's name (D03); and a link, where a name has
-    lost its accents, for any name in it, a named party's too (D02)."""
-    if not hides_a_party(record):
+    lost its accents, for any name in it, a named party's too (D02). Where it is no party that is withheld but a
+    judge, say, or a number, no rule tells which word of a link gives it: any link is asked about."""
+    if not withholds(record) and not hides_a_party(record):
         return []
     asked = [
         {"id": f"word:{_spelt_as(word)}", "kind": "word", "text": word}
@@ -820,7 +841,8 @@ def asked_of(record, title, citation, summary, others) -> list[dict]:
     link = official_link(record)
     if link:
         path = " | ".join(word for word in _link_words(link) if word not in LINK_WORDS)
-        if unaccounted(record, path, shown=()):
+        by_word = hides_a_party(record)
+        if not by_word or unaccounted(record, path, shown=()) or _letters_apart(_link_text(link)):
             asked.append({"id": f"link:{link}", "kind": "link", "text": link})
     return list({item["id"]: item for item in asked}.values())
 
@@ -906,7 +928,12 @@ def _slugged(name: str) -> list[str]:
 
 
 def _link_words(link: str) -> list[str]:
-    """The words of an address after its host, as they are spelt there, decoded as often as they were encoded."""
+    """The words of an address after its host, as they are spelt there."""
+    return re.findall(r"[^\W_]+", APOSTROPHES.sub("", _link_text(link)))
+
+
+def _link_text(link: str) -> str:
+    """An address after its host, decoded as often as it was encoded."""
     found = urlsplit(link)
     text = " ".join((found.path, found.query, found.fragment))
     for _ in range(5):
@@ -917,8 +944,7 @@ def _link_words(link: str) -> list[str]:
         if plain == text:
             break
         text = plain
-    text = APOSTROPHES.sub("", unicodedata.normalize("NFC", text).lower())
-    return re.findall(r"[^\W_]+", text)
+    return unicodedata.normalize("NFC", text).lower()
 
 
 def published_wording(work: str, record, ever_named=()) -> dict:
@@ -3517,9 +3543,7 @@ def still_naming(corpus: Corpus, approved: list[Approved], told=lambda works: {}
             found.add(item.work)
         source = sources[item.work]
         said = f"summary:{hashlib.sha256((source.summary or '').encode()).hexdigest()}"
-        if _untold(item, source.title, source.citation) or (
-            source.summary and hides_a_party(item.record) and said not in item.cleared
-        ):
+        if _untold(item, source.title, source.citation) or (source.summary and said not in item.cleared):
             found.add(item.work)  # a name its Details never gave (F02, V01)
         if names := no_longer_named(sources[item.work], item):
             unnamed[item.work] = names

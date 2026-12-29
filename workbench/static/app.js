@@ -2090,8 +2090,8 @@ function approvalPanel(actId, data, current) {
     const shown = data.withheld_wording;
     // What only a person can say: one box for the words, one for the summary, one for the link.
     const ASKED = { word: (texts) => `None of these words tells who is withheld: ${texts.join(", ")}`,
-      summary: () => "I have read the summary above, and it tells of nobody withheld",
-      link: (texts) => `The official link tells of nobody withheld: ${texts[0]}` };
+      summary: () => "I have read the summary above, and it tells of nobody and nothing withheld",
+      link: (texts) => `The official link tells of nobody and nothing withheld: ${texts[0]}` };
     cleared = Object.entries(ASKED).map(([kind, words]) => {
       const items = (shown?.asked || []).filter((item) => item.kind === kind);
       if (!items.length) return null;
