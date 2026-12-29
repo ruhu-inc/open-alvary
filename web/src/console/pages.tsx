@@ -638,8 +638,8 @@ export function AccessPage({ me, org, refresh, projects }: PageProps) {
         </h2>
         {paid && owner && stripe.enabled ? (
           <p className="fine">
-            A larger plan, or yearly billing, starts at once: what you haven't used counts towards it, and anything left
-            over is credit for your next payments. A smaller plan, or going from yearly to monthly on the same plan,
+            A larger plan, or yearly billing, starts at once: we take the price of the days left on your current plan off
+            the new one. If they are worth more than its first payment, the rest pays for your next renewals. A smaller plan, or going from yearly to monthly on the same plan,
             starts when the period you paid for ends.
           </p>
         ) : null}

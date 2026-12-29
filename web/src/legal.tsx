@@ -255,9 +255,14 @@ export function PlanTerms() {
       <section>
         <h2>Changing plan</h2>
         <p>
-          A move to a larger plan, or from monthly to yearly, starts at once. What you have paid and not used counts
-          towards it: you pay the difference, and anything left over is credit for your next payments. A move to
-          a smaller plan, or from yearly to monthly on the same plan, starts when the period you paid for ends.
+          A move to a larger plan, or from monthly to yearly, starts at once. We take the price of the days left on
+          your current plan off the new one, and you pay the difference. If those days are worth more than the new
+          plan's first payment, the rest pays for your next renewals. It isn't paid out in cash, and if you cancel, it
+          stays on your account for a future plan.
+        </p>
+        <p>
+          A move to a smaller plan, or from yearly to monthly on the same plan, starts when the period you paid
+          for ends.
         </p>
       </section>
       <section>

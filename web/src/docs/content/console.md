@@ -55,7 +55,7 @@ Choose your name at the bottom left of the console, then **Plan and limits**.
 
 **Upgrade** is there when paying online is open. Choose your jurisdictions, and monthly or yearly; read the price and the [paid plan terms](/plan-terms); then pay by card on Stripe's page. The plan starts once the payment is confirmed. **Manage billing** then has your invoices, your card, changing plan and cancelling. Only owners can do this.
 
-When you change plan, a larger plan, or yearly billing, starts at once: what you haven't used counts towards it, and anything left over is credit for your next payments. A smaller plan, or going from yearly to monthly on the same plan, starts when the period you paid for ends.
+When you change plan, a larger plan, or yearly billing, starts at once: we take the price of the days left on your current plan off the new one. If they are worth more than its first payment, the rest pays for your next renewals. A smaller plan, or going from yearly to monthly on the same plan, starts when the period you paid for ends.
 
 Until paying online is open, **Request upgrade** opens a form that asks how you will use the corpus. Only owners can request a plan.
 
