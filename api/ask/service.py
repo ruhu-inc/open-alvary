@@ -30,6 +30,7 @@ def _names_a_source(s: object) -> bool:
         isinstance(s, dict)
         and type(s.get("n")) is int
         and all(isinstance(s.get(k), str) and 0 < len(s[k]) <= 300 for k in ("source_id", "anchor_id"))
+        and type(s.get("part", 0)) is int
     )
 
 

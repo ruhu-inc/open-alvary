@@ -18,6 +18,7 @@ type AskSource = {
   n: number;
   source_id: string;
   anchor_id: string;
+  part: number;
   citation: string;
   heading: string;
   text: string;
@@ -306,7 +307,7 @@ export function AskPage() {
               question: t.question,
               answer: t.answer,
               // What it cited, by name only: a rewording is written from the same provisions, without a new search.
-              sources: (t.sources ?? []).filter((s) => t.cited.includes(s.n)).map(({ n, source_id, anchor_id }) => ({ n, source_id, anchor_id })),
+              sources: (t.sources ?? []).filter((s) => t.cited.includes(s.n)).map(({ n, source_id, anchor_id, part }) => ({ n, source_id, anchor_id, part })),
             })),
         }),
       });

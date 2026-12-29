@@ -6,28 +6,48 @@ beside each law's full list of sections and picks. It may ask for one more round
 
 from __future__ import annotations
 
+import math
+import re
+from collections import Counter
 from concurrent.futures import Executor
 
-from api.ask.library import Library, LibraryError, Passage
+from api.ask.library import JURISDICTIONS, Law, Library, LibraryError, Passage, whole
 from api.ask.model import Model, Spend
 
-MAX_PASSAGES, MAX_LAWS, TOO_LONG = 16, 5, 8000
+MAX_PASSAGES, MAX_LAWS = 16, 5
+NAMED_LAWS, INSIDE = 3, 8  # laws added for their titles; sections added from the laws' own words
 MAX_CHARS = 36_000  # about 11,000 tokens of law for the writer to read
+FOLLOWED, FOLLOWED_CHARS = 4, 3000  # sections read because one chosen refers to them, and the longest of them
+REFERS = re.compile(
+    r"\b[Ss]ections?\s+(\d+[A-Z]?)\b(?:\s*\([^()]{1,6}\))*(?!\s*of\s+(?!this\b))"
+    r"|\b(First|Second|Third|Fourth|Fifth|Sixth|Seventh|Eighth|Ninth|Tenth|Eleventh|Twelfth|Thirteenth|Fourteenth)\s+Schedule"
+    r"(?!\s+(?:to|of)\s+(?!this\b))"
+)
+# In a message that only rewords, these words mean every answer so far, whatever the model made of them.
+EVERYTHING = re.compile(
+    r"\b(?:all (?:of )?(?:that|this|it|these|those|the above|your answers)|everything|(?:whole|entire) (?:conversation|chat)|so far)\b",
+    re.I,
+)
+ORDINALS = ("first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth",
+            "eleventh", "twelfth", "thirteenth", "fourteenth")  # fmt: skip
 
 PLAN = """You plan the search that finds the provisions a lawyer needs to answer a question about African law. You do not answer it.
 Write 3 to 6 short keyword searches of the words a statute itself would use (for example: personal data breach notification).
 Cover every part the question asks about: who may act, what must be done, time limits, amounts, exceptions, liability, penalties,
-procedure, how to challenge it, and any defined word it turns on. Use the statute's likely terms where the question uses everyday
+procedure, how to challenge it, and any defined word it turns on. Leave out the country's name: only its laws are searched. Use the statute's likely terms where the question uses everyday
 ones (sacked: termination of employment). If it follows an earlier question, make each search complete in itself.
-Set only_rewords to true only when there is an earlier question and this message asks for nothing but the last answer again in another
-form: shorter, simpler, translated, as a list, as a note or letter. Then leave the searches empty. If it asks anything new about the law, or
-you are unsure, it is false."""
+rewords is for a message that, after an earlier question, asks for nothing but what was already answered in another form: shorter,
+simpler, translated, as a list, as a note or letter. It is "last_answer" when it means the last answer, and "whole_conversation" when it
+means all that was said so far ("all of that", "everything above", "summarise our conversation"). Then leave the searches empty. If it asks
+anything new about the law, or you are unsure, it is "no".
+laws: up to 3 laws likely to settle it, each by the name it would be published under, without its year or the country (for example:
+Labour Act). For a guideline or circular give the few words of its subject. Only looked for by title: a wrong guess does no harm."""
 PLAN_TOOL = {
     "name": "searches",
     "description": "The searches to run.",
     "parameters": {
-        "type": "object", "additionalProperties": False, "required": ["only_rewords", "queries"],
-        "properties": {"only_rewords": {"type": "boolean"}, "queries": {"type": "array", "items": {"type": "string"}, "maxItems": 6}},
+        "type": "object", "additionalProperties": False, "required": ["rewords", "queries", "laws"],
+        "properties": {"rewords": {"type": "string", "enum": ["no", "last_answer", "whole_conversation"]}, "queries": {"type": "array", "items": {"type": "string"}, "maxItems": 6}, "laws": {"type": "array", "items": {"type": "string"}, "maxItems": 3}},
     },
 }  # fmt: skip
 PICK = """A search has found passages that may help answer a question about African law. You are also given the full list of sections of
@@ -35,8 +55,9 @@ the laws it found. You do not answer the question. Choose what a careful lawyer 
 - Take the question part by part: who, what must be done, how, by when, how much, exceptions, who decides, what follows if not, and
   how to challenge it. For each part the question raises, choose the passage or section that settles it.
 - keep: the letters of the passages found that bear on any part, most important first.
-- add: the numbers of further sections from the lists. Think of the section next to one already found: the general rule before an
+- add: the labels of further sections from the lists, copied exactly, such as 2/14: law 2, section 14. Think of the section next to one already found: the general rule before an
   exception, the rate after the charge, the deadline before the form of the appeal, the parallel grounds beside one ground.
+- A long section is listed in portions, each with how its paragraphs begin. Choose every portion that bears on the question.
 - Leave out what is only on the same subject. Usually 2 to 10 in all, never more than 14.
 - search_again: up to 3 new keyword searches, only if a part of the question is settled by nothing listed. Usually none.
 - If nothing listed answers any part of the question, leave keep and add empty."""
@@ -47,7 +68,7 @@ PICK_TOOL = {
         "type": "object", "additionalProperties": False, "required": ["keep", "add", "search_again"],
         "properties": {
             "keep": {"type": "array", "items": {"type": "string"}},
-            "add": {"type": "array", "items": {"type": "integer"}},
+            "add": {"type": "array", "items": {"type": "string"}},
             "search_again": {"type": "array", "items": {"type": "string"}, "maxItems": 3},
         },
     },
@@ -58,65 +79,169 @@ def letters(n: int) -> str:
     return chr(65 + n) if n < 26 else chr(64 + n // 26) + chr(65 + n % 26)
 
 
+def unplaced(query: str, jurisdiction: str) -> str:
+    """Without the country's name at either end: every law searched is that country's, and the word brings up
+    whatever repeats it most, the Constitution first."""
+    place = re.escape(JURISDICTIONS.get(jurisdiction, jurisdiction))
+    return re.sub(rf"^{place}n?\s+(?=\w)|(?<=\w)\s+(?:in\s+)?{place}$", "", query.strip())
+
+
 def run_searches(
-    library: Library, queries: list[str], jurisdiction: str, pool: Executor, search=None
-) -> list[list[Passage]]:
-    """Each query's results; a search that fails is left out unless every one does."""
+    library: Library, queries: list[str], jurisdiction: str, pool: Executor, search=None, keep=False
+) -> list[list]:
+    """Each query's results; a search that fails is left out unless every one does. With ``keep`` a failed one
+    leaves an empty place, and is never an error."""
     waiting, out, failed = [pool.submit(search or library.search, q, jurisdiction) for q in queries], [], None
     for w in waiting:
         try:
             out.append(w.result())
         except LibraryError as e:
             failed = e
+            if keep:
+                out.append([])
     if failed and not out:
         raise failed
     return out
 
 
-def pick(library, model, spend, question, found, jurisdiction, pool, sure) -> tuple[list[Passage], list[str]]:
+# Words in the names of so many laws that sharing them says nothing.
+COMMON = set("a an the of and for to in on etc act acts law laws decree bill rules regulations regulation order "
+             "amendment establishment provisions miscellaneous matters related other federal republic national".split())  # fmt: skip
+
+
+def terms(text: str) -> list[str]:
+    """Its words, a plural counted with its singular."""
+    return [
+        w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w
+        for w in re.findall(r"[a-z0-9]+", text.lower())
+    ]
+
+
+def named(library: Library, names: list[str], jurisdiction: str, pool: Executor) -> list[Law]:
+    """The laws whose titles are those names, or near them. A name is the model's guess: a law is taken only
+    when its title has every telling word of it, or two of them, and only its own words are ever relied on."""
+    names = [unplaced(re.sub(r"\W*\b(1[89]|20)\d\d\b\W*", " ", n), jurisdiction) for n in names]
+    names = [n for n in names if set(terms(n)) - COMMON]
+    ranks = []
+    for name, laws in zip(
+        names, run_searches(library, names, jurisdiction, pool, library.catalogue, keep=True), strict=True
+    ):
+        want, near = set(terms(name)) - COMMON, []
+        for law in laws:
+            title = set(terms(re.sub(r"\b\d{4}\b", "", law.title))) - COMMON
+            same = len(want & title)
+            if law.has_text and (same == len(want) or same >= 2):
+                near.append((-same, len(title - want), -(law.year or 0), law.id, law))
+        ranks.append([x[-1] for x in sorted(near, key=lambda x: x[:4])])
+    out = {}
+    for place in range(max(map(len, ranks), default=0)):
+        for r in ranks:
+            if place < len(r):
+                out.setdefault(r[place].id, r[place])
+    return list(out.values())[:NAMED_LAWS]
+
+
+def inside(queries: list[str], lists: list[list[Passage]], held: set, most: int) -> list[Passage]:
+    """The sections of laws already found whose own words match best. A list of headings hides what a section
+    says: the tax on pay for losing one's job stands under "Personal injury", and some have no heading."""
+    parts = [p for ps in lists for p in ps]
+    counts = [Counter(terms(p.heading + " " + p.text)) for p in parts]
+    if not parts:
+        return []
+    usual = sum(c.total() for c in counts) / len(counts)
+    spread = Counter(w for c in counts for w in c)
+
+    def worth(w: str) -> float:
+        return math.log(1 + (len(parts) - spread[w] + 0.5) / (spread[w] + 0.5))
+
+    ranks = []
+    for q in queries:
+        want = {w for w in terms(q) if w in spread}
+        marks = []
+        for i, c in enumerate(counts):
+            long = 1.2 * (0.25 + 0.75 * c.total() / usual)
+            marks.append((sum(worth(w) * c[w] * 2.2 / (c[w] + long) for w in want if c[w]), -i))
+        ranks.append([(parts[-i], want) for m, i in sorted(marks, reverse=True)[:most] if m > 0])
+    out: dict[tuple, Passage] = {}
+    for place in range(most):
+        for r in ranks:
+            if place < len(r) and r[place][0].key not in held and len(out) < most:
+                p, want = r[place]
+                lines = [x for x in p.text.split("\n") if x.strip()]
+                best = max(
+                    range(len(lines)), key=lambda n: sum(worth(w) for w in want & set(terms(lines[n])))
+                )
+                out.setdefault(p.key, p.but(matched="\n".join(lines[best:])))
+    return list(out.values())
+
+
+def label(law: int, p: Passage) -> str:
+    """What the model calls a section in a list. It carries the section's own number: when the lines were
+    counted instead, the model gave section 331's number and got whatever stood on line 331."""
+    return f"{law}/{p.locator.removeprefix('sec_').removeprefix('art_')}" + (f".{p.part}" if p.part else "")
+
+
+def outline(p: Passage) -> str:
+    """How the paragraphs of a portion begin: its heading is the whole section's, so this tells it apart."""
+    begin = [" ".join(x.split()[:7]) for x in p.text.split("\n") if x.strip()]
+    return " / ".join(begin[:: max(1, -(-len(begin) // 14))])[:500]
+
+
+def referred(chosen: list[Passage], lists: dict[str, list[Passage]]) -> list[Passage]:
+    """The short sections and schedules that the first of those chosen send the reader to: the rate after
+    the charge, or the section a power is subject to."""
+    held, out = {p.key for p in chosen}, []
+    for p in chosen[:6]:
+        by_place = {x.locator: x for x in lists.get(p.source_id, ()) if not x.part}
+        for m in REFERS.finditer(p.text):
+            at = f"sec_{m[1]}" if m[1] else f"sch_{ORDINALS.index(m[2].lower()) + 1}"
+            x = by_place.get(at)
+            if x and x.key not in held and len(x.text) <= FOLLOWED_CHARS:
+                held.add(x.key)
+                out.append(x)
+                if len(out) == FOLLOWED:
+                    return out
+    return out
+
+
+def pick(model, spend, question, found, lists, sure, extra=()) -> tuple[list[Passage], list[str]]:
     """What to read, chosen from the passages found and the found laws' own lists of sections."""
-    laws = weigh(found)[:MAX_LAWS]
-
-    def contents(source_id: str) -> list[Passage]:
-        try:
-            return library.sections(source_id)
-        except LibraryError:
-            return []  # its passages still stand; only what the list would have added is lost
-
-    lists = list(pool.map(contents, laws))
     shown = {letters(i): p for i, p in enumerate(found.values())}
     body = [f"Question: {question}", "", "Passages found:"]
-    body += [f"[{k}] {p.citation} · {p.heading}\n{p.text[:600]}" for k, p in shown.items()]
-    listed: list[Passage] = []
-    held = {p.anchor_id: k for k, p in shown.items()}
-    for parts in lists:
+    body += [f"[{k}] {p.citation} · {p.heading}\n{(p.matched or p.text)[:600]}" for k, p in shown.items()]
+    listed: dict[str, Passage] = {}
+    held = {p.key: k for k, p in shown.items()}
+    for law, parts in enumerate(
+        (lists.get(x, []) for x in dict.fromkeys([*weigh(found)[:MAX_LAWS], *extra])), 1
+    ):
         if not parts:
             continue
-        body += ["", f"Sections of {parts[0].title}:"]
+        body += ["", f"Law {law}, sections of {parts[0].title}:"]
         for p in parts:
-            listed.append(p)
-            mark = f" [found: {held[p.anchor_id]}]" if p.anchor_id in held else ""
-            mark = mark or (" [too long to open]" if len(p.text) > TOO_LONG else "")
+            name = label(law, p)
+            if name in listed:  # two sections printed with one number
+                name += f"~{len(listed)}"
+            listed[name] = p
+            mark = f" [found: {held[p.key]}]" if p.key in held else ""
+            mark += f" {outline(p)}" if p.part else ""
             body.append(
-                f"{len(listed)}. {p.locator.replace('sec_', 's. ').replace('art_', 'art. ')} {p.heading[:140]}{mark}"
+                f"{name} {p.locator.replace('sec_', 's. ').replace('art_', 'art. ')} {p.heading[:140]}{mark}"
             )
     got = model.call(spend, PICK, "\n".join(body), PICK_TOOL, effort="medium")
     if not got:  # the finder gave nothing usable: the search's own order stands
         return list(found.values())[:8], []
-    kept = [
-        shown[k.strip("[] ").upper()]
-        for k in got.get("keep") or []
-        if isinstance(k, str) and k.strip("[] ").upper() in shown
-    ]
-    more = [listed[n - 1] for n in got.get("add") or [] if isinstance(n, int) and 0 < n <= len(listed)]
-    more = [p for p in more if len(p.text) <= TOO_LONG]
+    # Letters and labels are taken from either list: the model now and then puts one among the other.
+    said = [n.strip("[] ") for n in [*(got.get("keep") or []), *(got.get("add") or [])] if isinstance(n, str)]
+    kept = [shown[k.upper()] for k in said if k.upper() in shown]
+    # A label is often followed by the words that stood after it in the list: "1/121 s. 121 Prohibition of...".
+    more = [listed[n.split()[0]] for n in said if n and n.split()[0] in listed]
     again = [q for q in got.get("search_again") or [] if isinstance(q, str) and q.strip()][:3]
     # The best results of the user's own words are kept last even when passed over, so a size limit drops them first.
     rest = [p for p in sure if kept or more]
-    return list({p.anchor_id: p for p in kept + more + rest}.values()), again
+    return list({p.key: p for p in [*kept, *more, *referred(kept + more, lists), *rest]}.values()), again
 
 
-def weigh(found: dict[str, Passage]) -> list[str]:
+def weigh(found: dict) -> list[str]:
     """The laws found, those with the most and the highest passages first."""
     score: dict[str, float] = {}
     for i, p in enumerate(found.values()):
@@ -124,15 +249,15 @@ def weigh(found: dict[str, Passage]) -> list[str]:
     return sorted(score, key=lambda s: -score[s])
 
 
-def merge(rounds: list[list[Passage]]) -> dict[str, Passage]:
+def merge(rounds: list[list[Passage]]) -> dict[tuple, Passage]:
     """All results, best places first, each once; definitions only after the provisions."""
-    out: dict[str, Passage] = {}
+    out: dict[tuple, Passage] = {}
     for place in range(max(map(len, rounds), default=0)):
         for r in rounds:
             if place < len(r):
-                out.setdefault(r[place].anchor_id, r[place])
+                out.setdefault(r[place].key, r[place])
     ordered = sorted(out.values(), key=lambda p: "__def_" in p.locator)
-    return {p.anchor_id: p for p in ordered[:40]}
+    return {p.key: p for p in ordered[:40]}
 
 
 def fit(passages: list[Passage], room: int = MAX_CHARS) -> list[Passage]:
@@ -153,12 +278,12 @@ def research(
     jurisdiction: str,
     pool: Executor,
     ahead=lambda laws: None,
-    last=list,
+    last=lambda everything: [],
 ):
     """Yields ("step", words) as it goes, then ("found", passages). ``ahead`` is told the
     laws found as soon as they are known, so work on them can start while the model chooses. ``last`` gives
-    what the last answer rested on: a message that only wants that answer reworded is written from it again,
-    with no search, and uses little."""
+    what the last answer, or with True the whole conversation, rested on: a message that only wants that
+    reworded is written from it again, with no search, and uses little."""
     yield "step", "Searching the published laws"
     before = "".join(f"Earlier question: {q[:500]}\n" for q in earlier[-3:])
     begun: set[str] = set()
@@ -172,35 +297,68 @@ def research(
                 pool.submit(library.sections, law)
         return got
 
+    lists: dict[str, list[Passage]] = {}
+
+    def contents(source_id: str) -> list[Passage]:
+        try:
+            return library.parts(source_id)
+        except LibraryError:
+            return []  # its passages still stand; only what the list would have added is lost
+
+    def completed(rounds: list[list[Passage]]) -> list[list[Passage]]:
+        """The same results with each piece made the section it is from, for the laws that matter most."""
+        laws = [x for x in weigh(merge(rounds))[:MAX_LAWS] if x not in lists]
+        ahead(laws)
+        lists.update(zip(laws, pool.map(contents, laws), strict=True))
+        return [[whole(p, lists.get(p.source_id, [])) for p in r] for r in rounds]
+
     first = pool.submit(search, " ".join([*earlier[-1:], question]), jurisdiction)
     plan = model.call(spend, PLAN, before + "Question: " + question, PLAN_TOOL, effort="low")
-    if earlier and plan.get("only_rewords") is True:
-        held = last()
+    if earlier and plan.get("rewords") in ("last_answer", "whole_conversation"):
+        held = last(plan["rewords"] == "whole_conversation" or bool(EVERYTHING.search(question)))
         if held:
             yield "found", held
             return
-    queries = [q for q in plan.get("queries") or [] if isinstance(q, str) and q.strip()][:6]
+    queries = [
+        unplaced(q, jurisdiction) for q in plan.get("queries") or [] if isinstance(q, str) and q.strip()
+    ][:6]
     try:
         own = first.result()
     except LibraryError:
         own = []
+    names = [n for n in plan.get("laws") or [] if isinstance(n, str) and n.strip()][:3] if NAMED_LAWS else []
     rounds = [own, *run_searches(library, queries or [question], jurisdiction, pool, search)]
-    found = merge(rounds)
+    own, *rounds = completed(rounds)
+    found = merge([own, *rounds])
+    extra = [
+        law.id for law in named(library, names, jurisdiction, pool) if law.id not in weigh(found)[:MAX_LAWS]
+    ]
+    unread = [x for x in extra if x not in lists]
+    ahead(unread)
+    lists.update(zip(unread, pool.map(contents, unread), strict=True))
+
+    def within(queries: list[str], held: dict) -> dict[tuple, Passage]:
+        laws = dict.fromkeys([*weigh(held)[:MAX_LAWS], *extra])
+        more = inside(queries, [lists.get(x, []) for x in laws], set(held), INSIDE)
+        return held | {p.key: p for p in more}
+
+    if INSIDE:
+        found = within([question, *queries], found)
     if not found:
         yield "found", []
         return
-    ahead(weigh(found)[:MAX_LAWS])
     laws = list(dict.fromkeys(p.title for p in found.values()))
     yield "step", f"Reading {laws[0]}" + (f" and {len(laws) - 1} more" if len(laws) > 1 else "")
     sure = [p for p in own if "__def_" not in p.locator][:3]
     asked = before + question
-    chosen, again = pick(library, model, spend, asked, found, jurisdiction, pool, sure)
+    chosen, again = pick(model, spend, asked, found, lists, sure, extra)
     if again:
         yield "step", "Looking for what is still missing"
-        new = merge(run_searches(library, again, jurisdiction, pool))
+        again = [unplaced(q, jurisdiction) for q in again]
+        new = merge(completed(run_searches(library, again, jurisdiction, pool)))
         fresh = {i: p for i, p in new.items() if i not in found}
         if fresh:
-            both = {p.anchor_id: p for p in [*chosen, *fresh.values()]}
-            second, _ = pick(library, model, spend, asked, both, jurisdiction, pool, ())
-            chosen = list({p.anchor_id: p for p in [*second, *chosen]}.values()) if second else chosen
+            both = {p.key: p for p in [*chosen, *fresh.values()]}
+            second, _ = pick(model, spend, asked, both, lists, (), extra)
+            chosen = list({p.key: p for p in [*second, *chosen]}.values()) if second else chosen
     yield "found", fit(chosen)

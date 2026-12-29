@@ -34,6 +34,7 @@ KEEP_READ_SECONDS = 60  # its own database is near enough to ask again
 READS_AT_ONCE = 4
 KEEP_WEIGHT, NODE_WEIGHT = 96 * 1024 * 1024, 1600  # bytes, about; a part of a text weighs so much
 KEEP_ITEMS = 400
+TOO_LONG, PORTION = 8000, 5000  # characters: a longer section is read in portions of about so much
 # One address may run about four of the live site's text searches at a time, and is refused past that. A
 # question makes ten or more: they wait here for their turn, first come first served.
 TOOLS_AT_ONCE, TOOL_PATIENCE = 4, 40.0
@@ -55,6 +56,13 @@ class Passage:
     status: str | None = None
     changes: tuple = ()  # changes.Change, once checked
     changes_note: str = ""  # what the check could not settle
+    part: int = 0  # which portion of a section too long to read whole, from 1; 0 is the section itself
+    matched: str = ""  # the words a search found in it
+
+    @property
+    def key(self) -> tuple[str, int]:
+        """One of these to a passage: the portions of a long section share its address."""
+        return self.anchor_id, self.part
 
     def but(self, **values) -> Passage:
         return replace(self, **values)
@@ -116,6 +124,45 @@ def pinpoint(title: str, locator: str, label: str = "") -> str:
         word = {"sec": "s.", "art": "art.", "reg": "reg.", "rule": "r.", "para": "para."}[m[1]]
         return f"{title}, {word} {m[2]}"
     return f"{title}, {label or locator}" if locator and locator != "document" else title
+
+
+def portions(p: Passage) -> list[Passage]:
+    """A section too long to read whole, cut between its paragraphs."""
+    if len(p.text) <= TOO_LONG:
+        return [p]
+    cuts, room = [[]], 0
+    for line in p.text.split("\n"):
+        for piece in [line[i : i + PORTION] for i in range(0, len(line), PORTION)] or [""]:
+            if room + len(piece) > PORTION and cuts[-1]:
+                cuts.append([])
+                room = 0
+            cuts[-1].append(piece)
+            room += len(piece) + 1
+    out = []
+    for n, lines in enumerate(cuts, 1):
+        name = f"{p.heading[:100]} (portion {n} of {len(cuts)})"
+        out.append(p.but(text="\n".join(lines).strip(), heading=name, part=n))
+    return [x for x in out if x.text]
+
+
+def _bare(s: str) -> str:
+    return re.sub(r"\W+", "", s).lower()
+
+
+def whole(piece: Passage, parts: list[Passage]) -> Passage:
+    """The section, or the portion of a long one, that a piece found by a search is from. A search gives as
+    little as one sentence, and an answer written from that takes the rest of the section for missing."""
+    if "__def_" in piece.locator:
+        return piece  # a definition is complete in itself
+    words = _bare(piece.text)[:80]
+    if not words:
+        return piece
+    near = [p for p in parts if p.anchor_id == piece.anchor_id or piece.locator.startswith(f"{p.locator}__")]
+    # Its address is no proof: a paragraph can carry the number of the section before it. Its words are.
+    for p in [*near, *parts]:
+        if words in _bare(p.text):
+            return p.but(matched=piece.text)
+    return piece
 
 
 def law_of(item: dict) -> Law:
@@ -206,6 +253,10 @@ class Library:
                 )
             )  # fmt: skip
         return out
+
+    def parts(self, source_id: str) -> list[Passage]:
+        """The law's sections, the long ones in portions."""
+        return [x for p in self.sections(source_id) for x in portions(p)]
 
     def reviewed_changes(self, source_id: str) -> list[dict]:
         return (self._record("legal-changes", source_id) or {}).get("items") or []

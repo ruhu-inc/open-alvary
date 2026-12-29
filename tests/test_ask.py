@@ -14,7 +14,9 @@ from fastapi.testclient import TestClient
 from starlette.requests import ClientDisconnect
 
 from accounts.store import AccountError
+from api.ask import library as texts
 from api.ask import model as provider
+from api.ask import research
 from api.ask.answer import answer, check_quotes
 from api.ask.changes import Checker, changed_by, name_of, names, numbers
 from api.ask.library import Law, LibraryError, Passage, SiteLibrary
@@ -31,7 +33,7 @@ def passage(source, locator, title, text, heading=""):
     return Passage(f"{source}:{locator}", source, locator, title, f"{title}, {locator}", heading, text)
 
 
-class Library:
+class Library(texts.Library):
     """One Act and one later Act that amends its section 7, linked by nothing but its name."""
 
     base = "https://texts.example.test"
@@ -42,7 +44,7 @@ class Library:
             "old": Law("old", OLD, 2007, "in_force", "", "https://gazette.example.test/old.pdf", True),
             "new": Law("new", NEW, 2018, None, "", None, True),
         }
-        self.parts = {
+        self.held = {
             "old": [passage("old", "sec_7", OLD, FEE, "Fees"), passage("old", "sec_8", OLD, "The Agency may sue.")],
             "new": [
                 passage("new", "sec_1", NEW, "1. The National Widgets Agency (Establishment) Act is amended as set out in this Act."),
@@ -56,7 +58,7 @@ class Library:
 
     def search(self, query, jurisdiction):
         self._ok()
-        return self.parts["old"][:1]
+        return self.held["old"][:1]
 
     def catalogue(self, query, jurisdiction):
         self._ok()
@@ -66,7 +68,7 @@ class Library:
         return self.laws.get(source_id)
 
     def sections(self, source_id):
-        return self.parts.get(source_id, [])
+        return self.held.get(source_id, [])
 
     def reviewed_changes(self, source_id):
         self._ok()
@@ -77,14 +79,14 @@ class Library:
 
 
 class Model:
-    def __init__(self, words='The fee is "five hundred" naira [2].', cost=0.25, rewords=False, end="ok"):
+    def __init__(self, words='The fee is "five hundred" naira [2].', cost=0.25, rewords="no", end="ok"):
         self.words, self.cost, self.asked = words, cost, None
         self.rewords, self.end, self.messages, self.called = rewords, end, [], []
 
     def call(self, spend, system, asked, tool, effort="low"):
         self.called.append(tool["name"])
         if tool["name"] == "searches":
-            return {"queries": ["widget import fee"], "only_rewords": self.rewords}
+            return {"queries": ["widget import fee"], "rewords": self.rewords}
         return {"keep": ["A"], "add": [], "search_again": []}
 
     def write(self, spend, system, messages, room):
@@ -130,7 +132,7 @@ def check(library, *passages):
 
 def test_an_amending_act_nobody_linked_is_still_found_and_only_for_the_section_it_changes():
     library = Library()
-    (fee, sue), later = check(library, *library.parts["old"])
+    (fee, sue), later = check(library, *library.held["old"])
     assert [(c.effect, c.by_title, c.found) for c in fee.changes] == [("Amended", NEW, "read")]
     assert sue.changes == () and sue.changes_note == ""
     assert [p.anchor_id for p in later] == ["new:sec_2"]  # its own words come along, to be cited
@@ -142,18 +144,18 @@ def test_a_reviewers_record_stands_in_place_of_what_the_check_read_in_the_same_l
         "amending_provision": "Act 26 of 2018, s. 2", "affected_locators": ["sec_7"], "effective_from": "2018-11-06",
         "texts": [{"language": "en", "in_this_text": "no"}],
     }  # fmt: skip
-    (fee, _), later = check(Library(reviewed=[recorded]), *Library().parts["old"])
+    (fee, _), later = check(Library(reviewed=[recorded]), *Library().held["old"])
     assert [(c.found, c.in_text, c.when) for c in fee.changes] == [("reviewed", "no", "2018-11-06")]
 
 
 def test_a_check_that_could_not_be_finished_says_so():
-    (fee, _), _ = check(Library(fail="busy"), *Library().parts["old"])
+    (fee, _), _ = check(Library(fail="busy"), *Library().held["old"])
     assert "could not be finished" in fee.changes_note
 
 
 def test_a_later_law_that_is_not_held_is_named():
     (fee, _), _ = check(Library(links=[{"kind": "repealed_by", "source_id": "gone", "title": "Widgets Act 2024"}]),
-                        *Library().parts["old"])  # fmt: skip
+                        *Library().held["old"])  # fmt: skip
     assert "Widgets Act 2024" in fee.changes_note
 
 
@@ -161,7 +163,7 @@ def test_an_amendment_is_of_the_act_in_force_when_it_was_made():
     library = Library()
     title = "National Widgets Agency (Establishment) Act 2015"
     library.laws["next"] = Law("next", title, 2015, None, "", None, True)
-    (fee, _), later = check(library, *library.parts["old"])
+    (fee, _), later = check(library, *library.held["old"])
     assert fee.changes == () and later == []
     assert fee.changes_note == f"A newer law has the same name: {title}."
 
@@ -329,7 +331,7 @@ BEFORE = {
 
 
 def test_a_message_that_only_rewords_is_written_from_the_same_provisions_without_a_search():
-    model = Model("Five hundred [1].", rewords=True)
+    model = Model("Five hundred [1].", rewords="last_answer")
     events = list(answer(Library(), model, Spend(), "Shorter, please", [BEFORE], "ng"))
     items = next(e for e in events if e["type"] == "sources")["items"]
     assert [i["anchor_id"] for i in items][:1] == ["new:sec_2"]
@@ -341,7 +343,7 @@ def test_a_message_that_only_rewords_is_written_from_the_same_provisions_without
     "before", [[], [BEFORE | {"sources": [{"n": 2, "source_id": "new", "anchor_id": "gone"}]}]]
 )
 def test_a_rewording_with_nothing_to_reword_is_searched_for(before):
-    events = list(answer(Library(), Model(rewords=True), Spend(), "Shorter, please", before, "ng"))
+    events = list(answer(Library(), Model(rewords="last_answer"), Spend(), "Shorter, please", before, "ng"))
     items = next(e for e in events if e["type"] == "sources")["items"]
     assert items[0]["source_id"] == "old"
 
@@ -465,3 +467,165 @@ def test_a_paragraph_without_an_address_is_passed_over():
     )
     [only] = SiteLibrary("https://x.test", client).sections("a")
     assert only.anchor_id == "n1" and only.text == "Every fee is paid."
+
+
+# ---------- whole sections, long ones, and copies that leave changes out ----------
+def test_a_piece_found_by_a_search_is_read_as_the_whole_section():
+    library, model = Library(), Model()
+    full = FEE + "\n\n(2) The fee is paid within seven days."
+    library.held["old"][0] = passage("old", "sec_7", OLD, full, "Fees")
+    library.search = lambda query, jurisdiction: [passage("old", "sec_7", OLD, FEE, "Fees")]
+    list(answer(library, model, Spend(), "What is the fee?", [], "ng"))
+    assert "within seven days" in model.asked
+
+
+def test_a_long_section_is_offered_in_portions_and_only_the_chosen_one_is_read():
+    lines = [f"({n}) Rule number {n} " + "of the schedule" * 30 for n in range(1, 41)]
+    long = passage("old", "sch_1", OLD, "\n\n".join(lines), "SCHEDULE")
+    cut = texts.portions(long)
+    assert len(cut) > 2 and [p.part for p in cut] == list(range(1, len(cut) + 1))
+    assert all(len(p.text) <= texts.PORTION for p in cut)
+    assert "".join(p.text for p in cut).replace("\n", "") == long.text.replace("\n", "")
+    assert "Rule number 1 " in research.outline(cut[0]) and "Rule number 40" not in research.outline(cut[0])
+    piece = long.but(text=lines[-1])
+    assert texts.whole(piece, cut).part == len(cut)
+    stray = passage("old", "sec_9__para_2", OLD, lines[0])  # numbered as part of a section it is not in
+    assert texts.whole(stray, [passage("old", "sec_9", OLD, "Another rule."), *cut]).part == 1
+    assert texts.whole(piece.but(text="words from nowhere"), cut) == piece.but(text="words from nowhere")
+
+    library, model = Library(), Model()
+    library.held["old"].append(long)
+    library.search = lambda query, jurisdiction: [piece]
+    events = list(answer(library, model, Spend(), "What is rule 40?", [], "ng"))
+    assert "Rule number 40" in model.asked and "Rule number 1 " not in model.asked
+    shown = next(e["items"] for e in events if e["type"] == "sources")
+    assert shown[0]["part"] == len(cut) and shown[0]["anchor_id"] == long.anchor_id
+
+
+def test_a_search_does_not_name_the_country():
+    assert research.unplaced("Nigeria Supreme Court civil appeal", "ng") == "Supreme Court civil appeal"
+    assert research.unplaced("Nigerian minimum wage in Nigeria", "ng") == "minimum wage"
+    assert (
+        research.unplaced("citizenship of Nigeria by registration", "ng")
+        == "citizenship of Nigeria by registration"
+    )
+    assert research.unplaced("Nigeria", "ng") == "Nigeria"
+
+
+def test_a_section_is_chosen_by_its_own_number_and_not_by_its_line():
+    """The first section is printed after a long one cut in portions, so no line has its section's number."""
+    long = passage("old", "sec_1", OLD, "\n".join(["Words of the law. " * 20] * 40), "Interpretation")
+    rest = [passage("old", f"sec_{n}", OLD, f"Rule {n}.", f"Heading {n}") for n in range(2, 9)]
+    other = [passage("new", f"sec_{n}", NEW, f"New rule {n}.") for n in range(1, 9)]
+    lists = {"old": texts.portions(long) + rest, "new": other}
+    model, seen = MagicMock(), {}
+
+    def call(spend, system, asked, tool, effort):
+        seen["asked"] = asked
+        return {
+            "keep": [],
+            "add": ["1/7 s. 7 Heading 7", "2/7", "[1/1.2]", "9/9", "7", ""],
+            "search_again": [],
+        }
+
+    model.call = call
+    found = {p.key: p for p in (rest[0], other[0])}
+    chosen, _ = research.pick(model, Spend(), "?", found, lists, [])
+    assert [(p.source_id, p.locator, p.part) for p in chosen] == [
+        ("old", "sec_7", 0),
+        ("new", "sec_7", 0),
+        ("old", "sec_1", 2),
+    ]
+    assert "1/7 s. 7 Heading 7" in seen["asked"] and "2/7 s. 7" in seen["asked"]
+
+
+def test_a_law_is_found_by_its_title_only_when_the_title_has_the_telling_words():
+    laws = [
+        Law("just", "Justices of the Supreme Court Act, 1964", 1964, None, "", None, True),
+        Law("court", "Supreme Court Act", None, None, "", None, True),
+        Law("wage00", "National Minimum Wage (Amendment) Act 2000", 2000, None, "", None, True),
+        Law("wage11", "National Minimum Wage (Amendment) Act 2011", 2011, None, "", None, True),
+        Law("scan", "Supreme Court Rules", 2020, None, "", None, False),
+        Law("tax", "Nigeria Tax Act, 2025", 2025, None, "", None, True),
+    ]
+    library = Library()
+    library.catalogue = lambda query, jurisdiction: laws
+    with ThreadPoolExecutor(2) as pool:
+
+        def ids(*names):
+            return [x.id for x in research.named(library, list(names), "ng", pool)]
+
+        assert ids("Supreme Court Act")[0] == "court" and "scan" not in ids("Supreme Court Act")
+        assert ids("National Minimum Wage Act 2019")[0] == "wage11"
+        assert ids("Personal Income Tax Act") == ids("Labour Act") == ids("the Act") == ids() == []
+        library.fail = "down"
+        library.catalogue = lambda query, jurisdiction: library._ok()
+        assert ids("Supreme Court Act") == []
+
+
+def test_a_section_with_a_heading_that_hides_it_is_found_by_its_own_words():
+    tax = [passage("old", f"sec_{n}", OLD, f"Rule {n} on profits and fees.", "Profits") for n in range(1, 30)]
+    hidden = passage("old", "sec_50", OLD, "50. General.\nPay for loss of employment is exempt up to a limit.", "Personal injury")  # fmt: skip
+    got = research.inside(["loss of employment pay"], [[*tax, hidden]], set(), 8)
+    assert got[0].key == hidden.key and got[0].matched.startswith("Pay for loss")
+    assert research.inside(["loss of employment pay"], [[*tax, hidden]], {hidden.key}, 8) == []
+
+    library, model = Library(), Model()
+    library.held["old"] += [*tax, hidden]
+    model.call = lambda spend, system, asked, tool, effort: (
+        {"queries": ["loss of employment pay"], "rewords": "no", "laws": []}
+        if tool["name"] == "searches"
+        else {
+            "keep": ["1/50 s. 50"] if "exempt up to a limit" in asked else [],
+            "add": [],
+            "search_again": [],
+        }
+    )
+    list(answer(library, model, Spend(), "Is my sack pay taxed?", [], "ng"))
+    assert "exempt up to a limit" in model.asked
+
+
+def test_a_section_that_a_chosen_one_refers_to_is_read_with_it():
+    chosen = passage(
+        "old", "sec_7", OLD,
+        "Subject to section 8 (2), tax is charged at the rate in the Fourth Schedule. Section 9 of the Customs Act applies.",
+    )  # fmt: skip
+    others = [passage("old", at, OLD, "Words.") for at in ("sec_8", "sec_9", "sch_4", "sec_10")]
+    got = research.referred([chosen], {"old": [chosen, *others]})
+    assert [p.locator for p in got] == ["sec_8", "sch_4"]
+
+
+@pytest.mark.parametrize(
+    "status, note, told",
+    [
+        ("in_force", "In force. This text is as enacted and does not include later alterations. Amended by the First Alteration Act, 2010.",
+         ["This text is as enacted and does not include later alterations.", "Amended by the First Alteration Act, 2010."]),
+        ("in_force", 'In force. Amended by: none. Search words: "amended by". Later amendments may not yet appear online.', []),
+        ("superseded", "Superseded in full on July 19, 2024 by the new Guidelines. Read at the bank's site.",
+         ["Superseded in full on July 19, 2024 by the new Guidelines."]),
+        ("in_force", "", []),
+    ],
+)  # fmt: skip
+def test_what_the_record_says_a_copy_leaves_out_reaches_the_writer(status, note, told):
+    library, model = Library(), Model()
+    law = Law("old", OLD, 2007, status, note, None, True)
+    library.laws["old"] = law
+    events = list(answer(library, model, Spend(), "What is the fee?", [], "ng"))
+    shown = next(e["items"] for e in events if e["type"] == "sources")
+    assert shown[0]["changes_note"] == " ".join(told)
+    assert all(x in model.asked for x in told)
+
+
+@pytest.mark.parametrize("heard", ["whole_conversation", "last_answer"])
+def test_rewording_the_whole_conversation_is_written_from_all_of_it(heard):
+    model = Model(rewords=heard)
+    history = [
+        {"question": f"Question {n}?", "answer": f"Answer {n} [1].",
+         "sources": [{"n": 1, "source_id": "old", "anchor_id": f"old:sec_{at}"}]}
+        for n, at in ((1, 8), (2, 7), (3, 7), (4, 7))
+    ]  # fmt: skip
+    list(answer(Library(), model, Spend(), "Put all of that in three sentences.", history, "ng"))
+    assert model.called == ["searches"]
+    assert "The Agency may sue." in model.asked and FEE in model.asked
+    assert "every earlier answer" in model.asked
+    assert [m["content"] for m in model.messages if m["role"] == "assistant"][0].startswith("Answer 1")

@@ -50,6 +50,7 @@ AFTER = re.compile(
     re.I | re.S,
 )
 CHANGES = re.compile(r"\b(?:amend|alter|repeal|delet|substitut|replac)", re.I)
+LEFT_OUT = re.compile(r"\bdo(?:es)? not (?:include|incorporate|reflect)\b|^Amended by (?!none)", re.I)
 EVERYWHERE = re.compile(r"\b(?:wherever|throughout the principal|anywhere)\b", re.I)
 
 
@@ -256,6 +257,15 @@ def _later_laws(library: Library, law: Law, name: str, jurisdiction: str, pool: 
     return list(out.values()), unread
 
 
+def copy_notes(law: Law) -> list[str]:
+    """What the record says a reader of this copy must know: that it leaves later changes out, which laws
+    made them, or what took its place. The rest of a status note tells how it was checked."""
+    said = re.split(r"(?<=[.;])\s+(?=[A-Z])", law.status_note.strip())
+    if law.status in ("repealed", "superseded", "expired"):
+        return [said[0][:400]] if said[0] else []
+    return [s[:400] for s in said if LEFT_OUT.search(s)]
+
+
 def check_law(library: Library, source_id: str, jurisdiction: str, pool: Executor) -> LawCheck:
     sections: dict[str, list[Change]] = {}
     notes: list[str] = []
@@ -264,6 +274,7 @@ def check_law(library: Library, source_id: str, jurisdiction: str, pool: Executo
         law = library.law(source_id)
         if law is None:
             return LawCheck({}, (), False)
+        notes += copy_notes(law)
         name = name_of(law.title)
         for c in reviewed.result():
             if c.get("superseded_by"):

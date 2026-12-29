@@ -72,7 +72,7 @@ class Model:
 
     def call(self, spend: Spend, system: str, asked: str, tool: dict, *, effort: str) -> dict:
         """The arguments of the one tool the finder is given, or {} when it did not call it."""
-        body = self._body(FINDER, system, [{"role": "user", "content": asked}], effort, 4000)
+        body = self._body(FINDER, system, [{"role": "user", "content": asked}], effort, 8000)
         body["tools"] = [{"type": "function", "strict": False, **tool}]
         body["tool_choice"] = {"type": "function", "name": tool["name"]}
         for attempt in range(3):
