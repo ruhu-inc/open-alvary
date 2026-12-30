@@ -290,6 +290,21 @@ def _run_together(gone: list[str], new: list[str], before: str = "") -> bool:
     return any(figure in joined and figure not in apart for figure in FIGURES.findall(now))
 
 
+def _only_spaced(was: list[str], now: list[str]) -> bool:
+    """Whether the words are the same letter for letter but for the space beside a sign: "n ° 8/75" and "n° 8/75",
+    "500 %" and "500%". A space closed or opened between letters or figures is another matter."""
+
+    def spaces(words: list[str]) -> tuple[str, set[int]]:
+        said, at = "", set()
+        for word in words:
+            at.add(len(said))
+            said += word
+        return said, at - {0}
+
+    (one, first), (other, second) = spaces(was), spaces(now)
+    return one == other and all(_measure(one[at - 1]) or _measure(one[at]) for at in first ^ second)
+
+
 def _marks_changed(
     said: list[str], now: list[str], a: int, b: int, c: int
 ) -> list[tuple[int, int, int, int]]:
@@ -516,7 +531,7 @@ def _dropped(
             places.append((a, b, c, d, False))
     for a, b, c, d, only_marks in places:
         gone, new = [w for w in here[a:b] if w], [w for w in there[c:d] if w]
-        if not gone:
+        if not gone or _only_spaced(said[max(0, a - 1) : b + 1], now[max(0, c - 1) : d + 1]):
             continue
         unmarked = (
             only_marks

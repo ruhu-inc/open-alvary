@@ -32,6 +32,7 @@ from sqlalchemy import (
     TypeDecorator,
     UniqueConstraint,
     create_engine,
+    delete,
     false,
     func,
     insert,
@@ -40,6 +41,7 @@ from sqlalchemy import (
     text,
     update,
 )
+from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.engine import Engine, make_url
 from sqlalchemy.exc import IntegrityError, OperationalError, ProgrammingError
 
@@ -829,6 +831,19 @@ warning_look = Table(
     Index("warning_look_act_id_id_idx", "act_id", "id"),
 )
 
+# Each worked-on document's summary and page tasks, kept between copies of the workbench
+# (workbench.kept_summaries). Made again from the review whenever it is missing or out of date.
+kept_summary = Table(
+    "kept_summary",
+    metadata,
+    Column("act_id", String(140), primary_key=True),
+    Column("shape", Integer, nullable=False),
+    Column("key", String(64), nullable=False),  # all it was made from but the code
+    Column("code", String(64), nullable=False),  # the code that made it
+    Column("body", JSON, nullable=False),  # {"row": …, "tasks": […]}
+    Column("made_at", Moment(), nullable=False),
+)
+
 # Multi-agent review claims, releases, blocked labels and page audits (docs/architecture/multi-agent-review-design.md).
 work_claim = Table(
     "work_claim",
@@ -1021,6 +1036,16 @@ PUBLISHER_READS = (
     "occurrence_decision",
 )
 PUBLISHER_WRITES = ("publication_run", "publication_status", "appearance_outcome")
+# Which list of rights the two above are: raise it by one with every change to either. An older copy that starts
+# beside a newer one, or in its place after an undo, adds the rights it needs and takes none away.
+PUBLISHER_RIGHTS = 1
+PUBLISHER_LOCK = 0x6F61707562  # "oapub": one copy at a time gives them
+publisher_rights = Table(
+    "publisher_rights",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=False),  # one row: 1
+    Column("version", Integer, nullable=False),
+)
 
 
 def session_authorized(db, who, role):
@@ -1171,12 +1196,15 @@ def provision_publisher(engine: Engine, password: str) -> None:
     """The publisher's login (operations.publish run): it reads approvals, details, page revisions and
     operators' names, and writes only the publishing tables; never sessions, passkeys or enrolment
     codes, and never a review. Made or brought up to date each time the workbench starts, so a table
-    added later is granted with it."""
+    added later is granted with it. A copy older than the one that last gave the rights only adds to them: it does
+    not know the tables a newer publisher reads (30 December 2026: "permission denied for table warning_look")."""
     # Generated letters and digits only (Terraform's random_password): a role's password cannot be a bound
     # parameter, so it is written into the statement, and nothing else can be written there with it.
     if not re.fullmatch(r"[A-Za-z0-9]{20,}", password):
         raise SystemExit("The publisher's password must be generated: 20 or more letters and digits")
     with engine.begin() as db:
+        db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": PUBLISHER_LOCK})
+        given = db.execute(select(publisher_rights.c.version)).scalar() or 0
         exists = db.execute(text("SELECT 1 FROM pg_roles WHERE rolname = :name"), {"name": PUBLISHER}).first()
         # Made with no attribute beyond signing in (a role's defaults: no superuser, databases or roles);
         # afterwards only its password is set again: naming the other attributes needs a superuser, which
@@ -1188,7 +1216,10 @@ def provision_publisher(engine: Engine, password: str) -> None:
         database = db.execute(text("SELECT current_database()")).scalar()
         db.execute(text(f'GRANT CONNECT ON DATABASE "{database}" TO {PUBLISHER}'))
         db.execute(text(f"GRANT USAGE ON SCHEMA public TO {PUBLISHER}"))
-        db.execute(text(f"REVOKE ALL ON ALL TABLES IN SCHEMA public FROM {PUBLISHER}"))
+        if given <= PUBLISHER_RIGHTS:
+            db.execute(text(f"REVOKE ALL ON ALL TABLES IN SCHEMA public FROM {PUBLISHER}"))
+            db.execute(delete(publisher_rights))
+            db.execute(insert(publisher_rights).values(id=1, version=PUBLISHER_RIGHTS))
         db.execute(text(f"GRANT SELECT ON {', '.join(PUBLISHER_READS)} TO {PUBLISHER}"))
         db.execute(text(f"GRANT SELECT, INSERT, UPDATE ON {', '.join(PUBLISHER_WRITES)} TO {PUBLISHER}"))
         db.execute(text(f"GRANT USAGE, SELECT ON SEQUENCE publication_run_id_seq TO {PUBLISHER}"))
@@ -1608,6 +1639,36 @@ class Store:
             if not _missing_table(error):
                 raise
             return {}
+
+    def status_stamps(self) -> dict[str, int]:
+        """For each work with a status anyone has saved, its latest revision: it is every language version's."""
+        t = work_status_revision
+        with self.engine.connect() as db:
+            return {
+                work: revision
+                for work, revision in db.execute(select(t.c.work, func.max(t.c.revision)).group_by(t.c.work))
+            }
+
+    def kept_summaries(self, shape: int) -> dict[str, tuple[str, str, dict]]:
+        """Each document's kept summary of this shape: its key, the code that made it, and what it says."""
+        t = kept_summary
+        with self.engine.connect() as db:
+            rows = db.execute(select(t.c.act_id, t.c.key, t.c.code, t.c.body).where(t.c.shape == shape))
+            return {row.act_id: (row.key, row.code, row.body) for row in rows}
+
+    def keep_summaries(self, rows: list[dict], shape: int) -> None:
+        """Keep these summaries in place of any before them. Two copies may keep the same document at once: the
+        rows are written in one order, so neither waits for the other in a circle, and the later stands."""
+        if not rows:
+            return
+        write = (postgresql if self.engine.dialect.name == "postgresql" else sqlite).insert(kept_summary)
+        values = [{**r, "shape": shape, "made_at": now()} for r in sorted(rows, key=lambda r: r["act_id"])]
+        write = write.on_conflict_do_update(
+            index_elements=["act_id"],
+            set_={k: write.excluded[k] for k in ("shape", "key", "code", "body", "made_at")},
+        )
+        with self.engine.begin() as db:
+            db.execute(write, values)
 
     def latest_events_for(self, act_ids) -> dict[str, dict]:
         """Latest audit_event row for each requested act_id in batched SQL queries."""

@@ -1,5 +1,7 @@
 """What became of every region of the original (S1, S7.2)."""
 
+import pytest
+
 from workbench import publication, source_regions
 
 DOCUMENT = {"id": "ng-example", "jurisdiction": "ng", "type": "act", "language": "en", "pages": [1, 4]}
@@ -89,3 +91,28 @@ def test_a_reviewed_word_the_text_does_not_have_stops_approval():
     text.serialized.text = text.serialized.text.replace("words", "word")
     (fault,) = source_regions.issues(final, text.serialized)
     assert (fault.level, fault.code) == ("error", "words_not_reconciled")
+
+
+@pytest.mark.parametrize(
+    "read, now, asked",
+    [
+        ("Decree-law n ° 8/75 of 1975", "Decree-law n° 8/75 of 1975", False),
+        ("Decree-law n° 8/75 of 1975", "Decree-law n ° 8/75 of 1975", False),
+        ("a levy of 5 % is due", "a levy of 5% is due", False),
+        ("a fine of $ 500 is due", "a fine of $500 is due", False),
+        ("Decree-law n ° 8/75 of 1975", "Decree-law n 8/75 of 1975", True),  # the sign is gone
+        ("a levy of 5 % is due", "a levy of 5 is due", True),
+        ("under sections 5, 6 of the Act", "under sections 56 of the Act", True),
+        ("it is not able to pay", "it is able to pay", True),
+    ],
+)
+def test_a_space_closed_beside_a_sign_loses_nothing(read, now, asked):
+    page = {
+        "page": 1,
+        "nodes": [{"kind": "paragraph", "text": read}],
+        "text": read,
+        "flags": [],
+        "checks": {},
+    }
+    final = [{"page": 1, "revision": 1, "units": [{"kind": "paragraph", "text": now}]}]
+    assert bool(source_regions.left_out({"pages": [page]}, final, "en")) is asked

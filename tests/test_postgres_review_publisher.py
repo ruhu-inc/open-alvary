@@ -89,6 +89,22 @@ def test_the_publisher_reads_what_publishing_needs_and_writes_only_its_own_table
         log.finish(run, "succeeded", {"countries": {}})
         assert trigger == "schedule" and store.publication_statuses()["rw-x"]["details"] == "public"
         assert [r["status"] for r in store.publication_runs()] == ["succeeded"]
+        # An older copy starting beside this one, or put back by an undo, keeps the rights a newer one gave.
+        with owner.begin() as db:
+            db.execute(text("UPDATE publisher_rights SET version = version + 1"))
+        with monkeypatch.context() as older:
+            older.setattr(
+                review, "PUBLISHER_READS", tuple(t for t in review.PUBLISHER_READS if t != "warning_look")
+            )
+            review.provision_publisher(owner, password)
+        assert not asked.warning_looks("rw-x")
+        # The newest copy takes back what the publisher is no longer to have.
+        with owner.begin() as db:
+            db.execute(text("UPDATE publisher_rights SET version = version - 1"))
+            db.execute(text(f"GRANT SELECT ON session TO {review.PUBLISHER}"))
+        review.provision_publisher(owner, password)
+        with publisher.connect() as db, pytest.raises(ProgrammingError, match="permission denied"):
+            db.execute(text("SELECT 1 FROM session"))
         # The next start sets the password again (a new one after a rotation) without a superuser.
         rotated = "".join(secrets.choice(alphabet) for _ in range(32))
         monkeypatch.setenv(

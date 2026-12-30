@@ -2044,7 +2044,9 @@
     "review.session",
     "review.auth_flow",
     "review.audit_event",
-    "review.publication_fence"
+    "review.publication_fence",
+    "review.publisher_rights",
+    "review.kept_summary"
    ],
    "also": {
     "workbench.claims": "logs a claim"
