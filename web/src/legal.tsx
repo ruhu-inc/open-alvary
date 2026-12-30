@@ -26,8 +26,8 @@ export const LEGAL_VERSION = "2026-12-30";
 // and what best describes a developer and where they work, in the privacy notice; wording approved by the
 // owner on 2026-12-05, dated the day it took effect); version 2026-12-29 (Ask and OpenAI, and payments by Stripe,
 // in the privacy notice; the paid plan terms are new) approved on 2026-12-29, its lines on changing plan and on
-// card retries corrected the same night, and never released; version 2026-12-30 takes its place (Stripe, through
-// Link, sells the plans paid online: price and tax, refunds, invoices and questions in the plan terms, and
+// card retries corrected the same night, and never released; version 2026-12-30 takes its place (Link, a Stripe
+// company, is the merchant of record for plans paid online, and Ruhu, Inc. the seller: price and tax, refunds, invoices and questions in the plan terms, and
 // Stripe's part in the privacy notice), waiting for the owner. A new version starts as a draft again: set this to false until it is
 // approved.
 const APPROVED = false;
@@ -235,12 +235,13 @@ export function PlanTerms() {
         </p>
       </section>
       <section>
-        <h2>Who sells you the plan</h2>
+        <h2>Who you buy from and who takes the payment</h2>
         <p>
-          When you pay online, Stripe sells you the plan through its Link service, takes the payment and handles the
-          tax. Your receipts come from Link, and your bank statement shows LINK.COM* OPENALVARY. When you pay for a
-          year of Team by invoice, {OPERATOR} sells it to you and Stripe sends the invoice for us. Either way,{" "}
-          {OPERATOR} provides the service.
+          {OPERATOR} sells you the plan, provides the service and is responsible for it. When you pay online, the
+          payment is "Sold through Link": Link, a Stripe company, is the merchant of record. It charges you, sends
+          your receipts and appears on your bank statement, as LINK.COM* OPENALVARY or similar. Link's own terms,
+          shown at checkout, also apply to the payment. When you pay for a year of Team by invoice, you pay{" "}
+          {OPERATOR}, and Stripe sends the invoice for us.
         </p>
       </section>
       <section>
@@ -248,7 +249,9 @@ export function PlanTerms() {
         <p>
           You pay the price shown when you agree, in US dollars, in advance for each month or year. Prices don't
           include tax. Any VAT, GST or sales tax due for your billing address is added and shown before you
-          pay, or on the invoice. Stripe may offer to charge you in your own currency; it shows the amount first.
+          pay, or on the invoice. At
+          checkout you may be able to pay in your own currency instead. The exchange rate is set at each payment and
+          includes a markup, so the amount can change at each renewal.
         </p>
       </section>
       <section>
@@ -256,7 +259,8 @@ export function PlanTerms() {
         <p>
           A plan renews each month or year, at the same price, until you cancel. An owner can cancel at any time
           in the console, under Plan and limits. You keep the plan to the end of the period you paid for; then
-          your organisation moves to Starter and its limits.
+          your organisation moves to Starter and its limits. If you paid online, you can also cancel in your Link
+          account. Deleting your Link account cancels the plan too.
         </p>
         <p>
           We email you at least 30 days before a price changes. The new price applies from your next renewal
@@ -292,8 +296,8 @@ export function PlanTerms() {
           broken the terms, we refund the time you had left.
         </p>
         <p>
-          If you paid online, you can also ask Link, which may refund you under its own rules within 60 days of the
-          payment.
+          If you paid online, you can also ask Link for a refund. Where Link's refund policy gives you more than
+          ours, Link's applies.
         </p>
       </section>
       <section>
@@ -539,13 +543,13 @@ export function Privacy() {
           <li>OpenAI, a United States company, provides the models that find the law and write the answers in Ask.</li>
           <li>
             Stripe sends our invoices and works out their tax, in the United States and other countries. When you
-            pay online, Stripe is also the seller, through its Link service: it uses your payment and billing
-            details under its own privacy policy to take the payment, send receipts, answer questions about it,
-            pay the tax, prevent fraud and meet the law.
+            pay online, Stripe is the merchant of record, through its company Link. It then decides for itself how
+            to use your payment and billing details, under its own privacy policy: to take the payment, send
+            receipts, handle support, refunds and tax, prevent fraud and meet the law.
           </li>
         </ul>
         <p>
-          Apart from what Stripe does as the seller, they act on our instructions under contracts that protect your information, including where it is held
+          Except where Stripe acts for itself, as described above, they act on our instructions under contracts that protect your information, including where it is held
           outside your country.
         </p>
       </section>

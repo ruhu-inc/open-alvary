@@ -12,7 +12,7 @@ Billing stays off until STRIPE_SECRET_KEY is set, which waits on the owner's pre
 prices, updated terms and privacy notice). Every request and the webhook endpoint use one API version,
 STRIPE_VERSION, whose payloads the parsers read (with the older top-level fields as a fallback).
 
-A plan bought at Checkout is a Managed Payments one: Stripe (through Link) is the seller, and works out, collects and
+A plan bought at Checkout is a Managed Payments one: Link, a Stripe company, is merchant of record, and works out, collects and
 pays the tax. A subscription can only be made that way at Checkout, never moved to it later, so Team's annual invoice
 is an ordinary one that Ruhu, Inc. sells, with Stripe Tax wherever it is registered.
 

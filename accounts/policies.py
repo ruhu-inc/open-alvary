@@ -24,8 +24,8 @@ CHANGES = {
         " customer opts in, which we have not, and keeps records to detect abuse for up to 30 days, or longer if the"
         " law requires it. We keep how many messages each person had answered each day and what they cost us, for two"
         " years, to apply your plan's monthly AI usage.\n"
-        "- Privacy notice: when you pay for a plan online, Stripe sells it to you through its Link service, and uses"
-        " your payment and billing details under its own privacy policy. We never see or store card numbers.\n"
+        "- Privacy notice: when you pay for a plan online, Stripe is the merchant of record, through its company Link,"
+        " and uses your payment and billing details under its own privacy policy. We never see or store card numbers.\n"
         "- The terms of service and the acceptable use policy themselves have not changed. Buying a plan has short"
         " terms of its own, which you see with the price."
     ),
