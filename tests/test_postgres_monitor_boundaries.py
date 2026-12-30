@@ -83,7 +83,8 @@ def test_deliveries_go_in_turns_between_organisations_whatever_order_the_rows_co
     to = []
     real = hooks.sender.transport
     hooks.sender.transport = lambda url, *rest: (to.append(url), real(url, *rest))[1]
-    webhooks.deliver(accounts, hooks, Mailer(), BASE, now=datetime.now(UTC))
+    # By the database's clock, which said when each is due, and in no time: a busy machine defers some.
+    webhooks.deliver(accounts, hooks, Mailer(), BASE, clock=lambda: 0.0)
     assert len(to) == 8 and set(to[:2]) == {URL, URL + "/b"}
 
 

@@ -266,6 +266,16 @@ def _marks(words: list[str], first: int, last: int) -> Counter:
     return found
 
 
+LISTED = re.compile(r"\d\)?[,;]\s*(?=\(?\d)(?!\d{3}(?!\d))")  # "5, 6"; not "12, 000"
+
+
+def _run_together(gone: list[str], new: list[str]) -> bool:
+    """Whether figures listed apart are now one: "sections 5, 6" and "sections 56" (B-2)."""
+    was, now = " ".join(gone), " ".join(new)
+    fewer = len(re.findall(r"\d+", now)) < len(re.findall(r"\d+", was))
+    return fewer and len(LISTED.findall(now)) < len(LISTED.findall(was))
+
+
 def _marks_changed(
     said: list[str], now: list[str], a: int, b: int, c: int
 ) -> list[tuple[int, int, int, int]]:
@@ -490,7 +500,9 @@ def _dropped(
         gone, new = [w for w in here[a:b] if w], [w for w in there[c:d] if w]
         if not gone:
             continue
-        unmarked = only_marks or bool(_marks(said, a, b) - _marks(now, c, d))
+        unmarked = (
+            only_marks or bool(_marks(said, a, b) - _marks(now, c, d)) or _run_together(said[a:b], now[c:d])
+        )
         beside = (_marks(said, max(0, a - 1), b + 1), _marks(now, max(0, c - 1), d + 1))
         words, spoken = (page.words, page.language) if page else (Counter(), language)
         if not unmarked and _respelt(gone, new, words, spoken, beside[0] == beside[1]):

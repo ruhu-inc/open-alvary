@@ -251,6 +251,10 @@ def test_what_a_person_took_from_another_reading_is_not_asked_again():
     ("3. Le taux est de ,5 %.", "3. Le taux est de 5 %."),
     ("3. The licence is nottransferable.", "3. The licence is transferable."),
     ("3. The licence is not/transferable.", "3. The licence is transferable."),
+    # Kiro's B-2: figures of a list run into one.
+    ("3. See sections 5, 6 and 7.", "3. See sections 56 and 7."),
+    ("3. See sections 5,6 and 7.", "3. See sections 56 and 7."),
+    ("3. See items 10; 11; 12.", "3. See items 101112."),
 ])  # fmt: skip
 def test_what_says_what_a_figure_is_is_never_lost_unasked(was, now):
     for language in ("en", "fr", None):
@@ -264,6 +268,8 @@ def test_what_says_what_a_figure_is_is_never_lost_unasked(was, now):
     ("3. Pay US$ 500.", "3. Pay US $500."),
     ("3. From 12- 24 months.", "3. From 12 - 24 months."),
     ("3. The ratio is 1: 10.", "3. The ratio is 1:10."),
+    ("3. A fine of 12, 000 francs.", "3. A fine of 12,000 francs."),
+    ("3. A fine of 12, 000 francs.", "3. A fine of 12000 francs."),
     ("3. In 2024: members, 5, and (see above) others.", "3. In 2024, members 5 and see above others."),
     ("(l) returns", "(1) returns"),
 ])  # fmt: skip
