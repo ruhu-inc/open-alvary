@@ -12,7 +12,7 @@ import re
 import threading
 import time
 from collections import OrderedDict
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 
 import httpx
@@ -218,7 +218,7 @@ class Library:
     def _found(self, query: str, jurisdiction: str) -> dict | None:
         raise NotImplementedError
 
-    def _record(self, part: str, source_id: str) -> dict | None:
+    def _record(self, part: str, source_id: str, cursor: str | None = None) -> dict | None:
         raise NotImplementedError
 
     def search(self, query: str, jurisdiction: str) -> list[Passage]:
@@ -316,11 +316,25 @@ class Library:
         """The law's sections, the long ones in portions."""
         return [x for p in self.sections(source_id) for x in portions(p)]
 
+    def _pages(self, part: str, source_id: str) -> list[dict]:
+        page = self._record(part, source_id) or {}
+        items = list(page.get("items") or [])
+        seen = set()
+        while cursor := page.get("next_cursor"):
+            if cursor in seen or len(seen) >= 50:
+                raise LibraryError("incomplete")
+            seen.add(cursor)
+            page = self._record(part, source_id, cursor)
+            if not page:
+                raise LibraryError("incomplete")
+            items.extend(page.get("items") or [])
+        return items
+
     def reviewed_changes(self, source_id: str) -> list[dict]:
-        return (self._record("legal-changes", source_id) or {}).get("items") or []
+        return self._pages("legal-changes", source_id)
 
     def links(self, source_id: str) -> list[dict]:
-        return (self._record("relationships", source_id) or {}).get("items") or []
+        return self._pages("relationships", source_id)
 
 
 class SiteLibrary(Library):
@@ -349,9 +363,10 @@ class SiteLibrary(Library):
         raise LibraryError("no answer")
 
     def _site(self, path: str, params: dict | None = None) -> dict | None:
-        key = path if not params else json.dumps([path, params], sort_keys=True)
-        with self._kept.reading(key):
-            kept = self._kept.get(key)
+        # Keep public records only. Search terms may contain the reader's question.
+        key = (path, (params or {}).get("cursor")) if path != "/search" else None
+        with self._kept.reading(key) if key else nullcontext():
+            kept = self._kept.get(key) if key else None
             if kept is not None:
                 return kept
             r = self._send(lambda: self._client.get(self.base + "/site/v1" + path, params=params))
@@ -359,13 +374,9 @@ class SiteLibrary(Library):
                 return None
             if r.status_code != 200:
                 raise LibraryError(f"status {r.status_code}")
-            return self._kept.put(key, r.json())
+            return self._kept.put(key, r.json()) if key else r.json()
 
     def _tool(self, name: str, arguments: dict) -> dict | None:
-        key = json.dumps([name, arguments], sort_keys=True)
-        kept = self._kept.get(key)
-        if kept is not None:
-            return kept
         body = {
             "jsonrpc": "2.0",
             "id": 1,
@@ -383,7 +394,7 @@ class SiteLibrary(Library):
                 said = "".join(c.get("text", "") for c in result.get("content") or [])
                 if not result.get("isError"):
                     try:
-                        return self._kept.put(key, json.loads(said[said.index("{") :]))
+                        return json.loads(said[said.index("{") :])
                     except ValueError:
                         return None
                 wait = re.search(r"rate_limited.*?(\d+) second", said)
@@ -402,8 +413,10 @@ class SiteLibrary(Library):
     def _found(self, query: str, jurisdiction: str) -> dict | None:
         return self._site("/search", {"q": query, "jurisdiction": jurisdiction})
 
-    def _record(self, part: str, source_id: str) -> dict | None:
-        return self._site(f"/sources/{source_id}" + (f"/{part}" if part else ""))
+    def _record(self, part: str, source_id: str, cursor: str | None = None) -> dict | None:
+        return self._site(
+            f"/sources/{source_id}" + (f"/{part}" if part else ""), {"cursor": cursor} if cursor else None
+        )
 
 
 class _Texts:
@@ -464,9 +477,9 @@ class StoreLibrary(Library):
         self._kept, self._texts = _Kept(KEEP_READ_SECONDS), _Texts()
         self._turn = threading.BoundedSemaphore(READS_AT_ONCE)
 
-    def _read(self, key: tuple, ask) -> dict | None:
-        with self._kept.reading(key):
-            kept = self._kept.get(key)
+    def _read(self, key: tuple | None, ask) -> dict | None:
+        with self._kept.reading(key) if key else nullcontext():
+            kept = self._kept.get(key) if key else None
             if kept is not None:
                 return kept
             try:
@@ -479,7 +492,7 @@ class StoreLibrary(Library):
                 return None
             except (SQLAlchemyError, ValidationError, PublicUnavailable) as e:
                 raise LibraryError(type(e).__name__) from None
-            return self._kept.put(key, got)
+            return self._kept.put(key, got) if key else got
 
     def _evidence(self, query: str, jurisdiction: str) -> dict | None:
         asked = Request(
@@ -489,7 +502,7 @@ class StoreLibrary(Library):
             max_evidence_bytes=DEFAULT_MAX_EVIDENCE_BYTES,
         )
         return self._read(
-            ("evidence", query, jurisdiction),
+            None,
             lambda c: Retriever(c).retrieve(asked).model_dump(mode="json"),
         )
 
@@ -500,7 +513,7 @@ class StoreLibrary(Library):
             )
             return {"items": [x.model_dump(mode="json") for x in page.items]}
 
-        return self._read(("found", query, jurisdiction), ask)
+        return self._read(None, ask)
 
     def titles(self, jurisdiction: str) -> list[Law]:
         def ask(c):
@@ -527,13 +540,15 @@ class StoreLibrary(Library):
             for x in laws
         ]
 
-    def _record(self, part: str, source_id: str) -> dict | None:
+    def _record(self, part: str, source_id: str, cursor: str | None = None) -> dict | None:
         ask = {
             "": lambda c: c.source(source_id).model_dump(mode="json"),
             "text": lambda c: c.reading(source_id),
-            "legal-changes": lambda c: c.legal_changes(source_id, limit=100).model_dump(mode="json"),
+            "legal-changes": lambda c: c.legal_changes(source_id, limit=100, cursor=cursor).model_dump(
+                mode="json"
+            ),
             "relationships": lambda c: c.relationships(
-                source_id, kinds=set(EDGE_ORDER) - {"enables"}, limit=20
+                source_id, kinds=set(EDGE_ORDER) - {"enables"}, limit=20, cursor=cursor
             ).model_dump(mode="json"),
         }[part]
-        return self._read((part, source_id), ask)
+        return self._read((part, source_id, cursor), ask)

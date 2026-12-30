@@ -26,12 +26,8 @@ def _again(status: int, attempt: int) -> bool:
 
 
 def _failed(r: httpx.Response) -> ModelError:
-    """Says the status and the provider's short code, never its message."""
-    try:
-        code = (r.json().get("error") or {}).get("code")
-    except (ValueError, AttributeError):
-        code = None
-    return ModelError(f"status {r.status_code}" + (f" {code[:40]}" if isinstance(code, str) else ""))
+    # Even a provider error code may contain submitted text.
+    return ModelError(f"status {r.status_code}")
 
 
 class ModelError(RuntimeError):
@@ -57,7 +53,7 @@ class Spend:
 
 class Model:
     def __init__(self, key: str, base: str = "https://api.openai.com/v1", client: httpx.Client | None = None):
-        self._client = client or httpx.Client(timeout=httpx.Timeout(90, connect=10))
+        self._client = client or httpx.Client(timeout=httpx.Timeout(45, connect=10))
         self._base, self._head = base, {"Authorization": f"Bearer {key}"}
 
     def _body(self, model: str, system: str, messages: list[dict], effort: str, room: int) -> dict:
@@ -86,7 +82,12 @@ class Model:
             break
         if r.status_code != 200:
             raise _failed(r)
-        said = r.json()
+        try:
+            said = r.json()
+        except ValueError:
+            raise ModelError("invalid response") from None
+        if not isinstance(said, dict):
+            raise ModelError("invalid response")
         spend.add(FINDER, said.get("usage") or {})
         for item in said.get("output") or []:
             if item.get("type") == "function_call" and item.get("name") == tool["name"]:
@@ -121,6 +122,8 @@ class Model:
                             event = json.loads(line[5:])
                             kind = event.get("type")
                             if kind in ("response.output_text.delta", "response.refusal.delta"):
+                                if not isinstance(event["delta"], str):
+                                    raise ModelError("invalid text")
                                 refused, said = refused or "refusal" in kind, said + len(event["delta"])
                                 yield "text", event["delta"]
                             elif kind in ("response.completed", "response.incomplete"):
@@ -132,6 +135,8 @@ class Model:
                             elif kind in ("response.failed", "error"):
                                 raise ModelError("failed while writing")
                         raise ModelError("the answer stopped early")
+                    except (ValueError, TypeError, KeyError, AttributeError):
+                        raise ModelError("invalid stream") from None
                     finally:
                         # An answer that is stopped, or breaks off, is charged for all the same, but the bill never
                         # comes: it is estimated, at four characters a token.
