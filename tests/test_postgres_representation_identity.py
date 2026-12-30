@@ -269,6 +269,40 @@ def test_new_insert_guard_has_no_runtime_execute_or_schema_create_authority(read
         )
 
 
+def own_everything(conn, base, role):
+    """Give a login this test's own database and what the administrator made in it, and nothing outside it."""
+    conn.execute(
+        text(f"""
+        DO $$
+        DECLARE item text;
+        BEGIN
+            FOR item IN
+                WITH mine AS (SELECT oid FROM pg_namespace WHERE nspname='{base}' OR starts_with(nspname,'{base}_')),
+                me AS (SELECT oid FROM pg_roles WHERE rolname=session_user)
+                SELECT format('DATABASE %I',current_database())
+                UNION ALL SELECT format('SCHEMA %s',oid::regnamespace) FROM pg_namespace
+                    WHERE oid IN (SELECT oid FROM mine) AND nspowner=(SELECT oid FROM me)
+                UNION ALL SELECT format('%s %s',CASE relkind WHEN 'v' THEN 'VIEW' WHEN 'm' THEN 'MATERIALIZED VIEW'
+                    WHEN 'S' THEN 'SEQUENCE' ELSE 'TABLE' END,c.oid::regclass) FROM pg_class c
+                    WHERE relnamespace IN (SELECT oid FROM mine) AND relkind IN ('r','p','v','m','S')
+                    AND relowner=(SELECT oid FROM me)
+                    AND NOT EXISTS(SELECT 1 FROM pg_depend WHERE classid='pg_class'::regclass AND objid=c.oid
+                        AND deptype IN ('a','i') AND relkind='S')
+                UNION ALL SELECT format('ROUTINE %s',p.oid::regprocedure) FROM pg_proc p
+                    WHERE pronamespace IN (SELECT oid FROM mine) AND proowner=(SELECT oid FROM me)
+                    AND NOT EXISTS(SELECT 1 FROM pg_depend WHERE classid='pg_proc'::regclass AND objid=p.oid
+                        AND deptype='e')
+                UNION ALL SELECT format('TYPE %s',t.oid::regtype) FROM pg_type t
+                    WHERE typnamespace IN (SELECT oid FROM mine) AND typtype IN ('d','e')
+                    AND typowner=(SELECT oid FROM me)
+            LOOP
+                EXECUTE format('ALTER %s OWNER TO %I',item,'{role}');
+            END LOOP;
+        END $$
+    """)
+    )
+
+
 def test_existing_guard_upgrade_works_with_nonsuperuser_native_migration_owner(ready):
     from secrets import token_hex
 
@@ -288,10 +322,10 @@ def test_existing_guard_upgrade_works_with_nonsuperuser_native_migration_owner(r
                 "CREATE ROLE {} LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB NOREPLICATION PASSWORD {}"
             ).format(sql.Identifier(role), sql.Literal(password))
         )
-        # Inherit ordinary schema/table/function ownership, without SET ROLE escalation.
-        native.execute(
-            sql.SQL("GRANT {} TO {} WITH SET FALSE").format(sql.Identifier(owner), sql.Identifier(role))
-        )
+        # It owns this database's own schemas, tables, functions and types. Never membership of the
+        # administrator: every test database's guard is granted to that login, so a member of it is a member
+        # of them all, and an upgrade running beside this test rightly refuses (rights.authority).
+        own_everything(conn, f.ns.base, role)
         native.execute(
             sql.SQL("GRANT {} TO {}").format(sql.Identifier(f.ns.role("guard")), sql.Identifier(role))
         )
@@ -303,6 +337,9 @@ def test_existing_guard_upgrade_works_with_nonsuperuser_native_migration_owner(r
     try:
         with engine.connect() as conn:
             assert not conn.scalar(text("SELECT rolsuper FROM pg_roles WHERE rolname=session_user"))
+            assert not conn.scalar(
+                text("SELECT pg_has_role(session_user,:owner,'MEMBER')"), dict(owner=owner)
+            )
         migrate(engine)
         with f.engine.connect() as conn:
             assert not conn.scalar(
