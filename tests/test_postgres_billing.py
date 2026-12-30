@@ -344,6 +344,32 @@ def test_the_same_checkout_request_twice_gives_the_same_session_and_each_purchas
     assert accepted[0]["n"] == 1
 
 
+def test_checkout_leaves_the_selling_and_the_tax_to_stripe_and_an_annual_invoice_does_not(world):
+    accounts, billing, stripe, _ = world
+    owner, organisation = person(accounts)
+    start(billing, owner, organisation)
+    (sent,) = stripe.posted("/checkout/sessions")
+    assert sent["managed_payments"] == {"enabled": "true"}
+    assert not {"automatic_tax", "tax_id_collection", "customer_update"} & set(sent)
+    other, theirs = person(accounts, "bisi")
+    annual_invoice(billing, other, theirs)
+    (invoiced,) = stripe.posted("/subscriptions")
+    assert invoiced["automatic_tax"] == {"enabled": "true"} and "managed_payments" not in invoiced
+
+
+def test_an_invoice_stripe_could_not_issue_is_told_to_the_operator_and_keeps_the_plan(world):
+    accounts, billing, stripe, alerts = world
+    owner, organisation = person(accounts)
+    session, sub = paid_checkout(billing, stripe, owner, organisation)
+    send(billing, "checkout.session.completed", session)
+    before = live(accounts, organisation)
+    renewal = stripe.invoice(sub, status="draft")
+    assert send(billing, "invoice.finalization_failed", renewal)[1]["outcome"] == "alerted"
+    assert alerts[-1][0] == "invoice_not_issued" and alerts[-1][1]["subscription"] == sub["id"]
+    assert live(accounts, organisation) == before
+    assert len(actions(accounts, organisation, "billing.invoice_not_issued")) == 1
+
+
 def test_a_subscription_in_stripe_without_its_webhook_yet_refuses_a_second_checkout(world):
     accounts, billing, stripe, _ = world
     owner, organisation = person(accounts)

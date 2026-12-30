@@ -3090,6 +3090,7 @@ const ACTIONS: Record<string, string> = {
   "billing.invoice_cancelled": "Cancelled an unpaid invoice",
   "billing.invoice_voided": "Invoice voided",
   "billing.payment_failed": "Payment failed",
+  "billing.invoice_not_issued": "Invoice couldn't be issued",
   "billing.plan_changed": "Changed the plan",
   "billing.cancelled": "Cancelled the subscription",
   "billing.refunded": "Payment refunded",

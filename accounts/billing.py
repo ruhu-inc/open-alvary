@@ -12,6 +12,10 @@ Billing stays off until STRIPE_SECRET_KEY is set, which waits on the owner's pre
 prices, updated terms and privacy notice). Every request and the webhook endpoint use one API version,
 STRIPE_VERSION, whose payloads the parsers read (with the older top-level fields as a fallback).
 
+A plan bought at Checkout is a Managed Payments one: Stripe (through Link) is the seller, and works out, collects and
+pays the tax. A subscription can only be made that way at Checkout, never moved to it later, so Team's annual invoice
+is an ordinary one that Ruhu, Inc. sells, with Stripe Tax wherever it is registered.
+
   python -m accounts.billing reconcile   compare every subscription with Stripe, and tell the owners of an
                                          organisation whose seat grace has started (daily job, jobs login)
 """
@@ -90,6 +94,7 @@ EVENTS = (
     "checkout.session.expired",
     "invoice.paid",
     "invoice.payment_failed",
+    "invoice.finalization_failed",
     "invoice.voided",
     "invoice.marked_uncollectible",
     "customer.subscription.updated",
@@ -647,10 +652,9 @@ class Billing:
                     "line_items": [{"price": price["id"], "quantity": 1}],
                     "success_url": back + "success",
                     "cancel_url": back + "cancelled",
-                    "automatic_tax": {"enabled": True},
-                    "tax_id_collection": {"enabled": True},
+                    # Tax, tax IDs and keeping the customer's name and address are Stripe's own work here.
+                    "managed_payments": {"enabled": True},
                     "billing_address_collection": "required",
-                    "customer_update": {"address": "auto", "name": "auto"},
                     "metadata": metadata,
                     "subscription_data": {"metadata": metadata},
                 },
@@ -1237,6 +1241,7 @@ class Billing:
             "checkout.session.completed": self._on_checkout_completed,
             "invoice.paid": self._on_invoice_paid,
             "invoice.payment_failed": self._on_payment_failed,
+            "invoice.finalization_failed": self._on_finalization_failed,
             "invoice.voided": self._on_invoice_voided,
             "invoice.marked_uncollectible": self._on_uncollectible,
             "customer.subscription.updated": self._on_subscription_updated,
@@ -1327,6 +1332,20 @@ class Billing:
             target=("invoice", invoice.get("id")),
         )
         return Outcome("payment_failed")
+
+    def _on_finalization_failed(self, conn, actor, invoice, created, plan, recorded, fetched) -> Outcome:
+        """Stripe could not issue an invoice, so nobody is charged while the subscription stays active: only a
+        person can put it right, in Stripe."""
+        if fetched is not None:
+            self._record(conn, plan)
+        self.accounts._audit(
+            conn,
+            actor,
+            "billing.invoice_not_issued",
+            organisation=plan.organisation_id,
+            target=("invoice", invoice.get("id")),
+        )
+        return Outcome("alerted", alert="invoice_not_issued")
 
     def _on_invoice_voided(self, conn, actor, invoice, created, plan, recorded, fetched) -> Outcome:
         if fetched is not None:

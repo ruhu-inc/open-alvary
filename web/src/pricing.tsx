@@ -186,7 +186,7 @@ const questions = (ask: boolean): [string, string][] => [
   ],
   [
     "How do I pay?",
-    "By card, in US dollars. Team can also pay yearly by bank transfer, on an invoice. Any tax due is added at checkout.",
+    "By card or another way shown at checkout, such as Apple Pay or Google Pay. Stripe takes the payment through its Link service, so your receipt and bank statement say Link. Any tax due is added before you pay. Team can also pay yearly by bank transfer, on an invoice.",
   ],
 ];
 

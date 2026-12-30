@@ -154,6 +154,25 @@ def test_everything_made_is_marked_as_ours_and_named_on_card_statements():
     assert {p["statement_descriptor"] for p in stripe.kept["products"].values()} == {"OPENALVARY"}
 
 
+def test_every_plan_has_the_tax_category_managed_payments_needs_and_another_one_is_left():
+    stripe = Stripe()
+    setup(stripe)[0].run()
+    products = stripe.kept["products"]
+    assert {p["tax_code"] for p in products.values()} == {"txcd_10103001"}
+    # Products made before: without --apply it is only told, with it the category is added.
+    for product in products.values():
+        del product["tax_code"]
+    look, told = setup(stripe, apply=False)
+    look.run()
+    assert look.missing == 3 and sum("tax category" in line for line in told) == 3
+    setup(stripe)[0].run()
+    assert {p["tax_code"] for p in products.values()} == {"txcd_10103001"}
+    products["open_alvary_pro"]["tax_code"] = "txcd_other"
+    with pytest.raises(Wrong, match="another tax category"):
+        setup(stripe)[0].run()
+    assert products["open_alvary_pro"]["tax_code"] == "txcd_other"
+
+
 def test_another_products_portal_settings_are_left_alone():
     stripe = Stripe()
     portals = stripe.kept["billing_portal/configurations"]

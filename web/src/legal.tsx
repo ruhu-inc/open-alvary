@@ -5,7 +5,7 @@
 import React from "react";
 import { Link, PageTitle } from "./site";
 
-export const LEGAL_VERSION = "2026-12-29";
+export const LEGAL_VERSION = "2026-12-30";
 // Approved by the owner on 2026-10-16 (terms, acceptable use, privacy, and the security page's
 // disclosure terms); version 2026-10-18 (data a day in the terms, no request logs for the API and MCP
 // in the privacy notice) approved on 2026-10-18; version 2026-10-21 (no query strings in website request
@@ -26,11 +26,13 @@ export const LEGAL_VERSION = "2026-12-29";
 // and what best describes a developer and where they work, in the privacy notice; wording approved by the
 // owner on 2026-12-05, dated the day it took effect); version 2026-12-29 (Ask and OpenAI, and payments by Stripe,
 // in the privacy notice; the paid plan terms are new) approved on 2026-12-29, its lines on changing plan and on
-// card retries corrected the same night. A new version starts as a draft again: set this to false until it is
+// card retries corrected the same night, and never released; version 2026-12-30 takes its place (Stripe, through
+// Link, sells the plans paid online: price and tax, refunds, invoices and questions in the plan terms, and
+// Stripe's part in the privacy notice), waiting for the owner. A new version starts as a draft again: set this to false until it is
 // approved.
-const APPROVED = true;
+const APPROVED = false;
 // The paid plan terms' own version: accounts/policies.py, PLAN_TERMS.
-export const PLAN_TERMS_VERSION = "2026-12-29";
+export const PLAN_TERMS_VERSION = "2026-12-30";
 const TO_CONFIRM: string[] = [];
 const OPERATOR = "Ruhu, Inc.";
 const ADDRESS = "1111B South Governors Ave, STE 52865, Dover, DE 19904, United States";
@@ -233,11 +235,20 @@ export function PlanTerms() {
         </p>
       </section>
       <section>
+        <h2>Who sells you the plan</h2>
+        <p>
+          When you pay online, Stripe sells you the plan through its Link service, takes the payment and handles the
+          tax. Your receipts come from Link, and your bank statement shows LINK.COM* OPENALVARY. When you pay for a
+          year of Team by invoice, {OPERATOR} sells it to you and Stripe sends the invoice for us. Either way,{" "}
+          {OPERATOR} provides the service.
+        </p>
+      </section>
+      <section>
         <h2>Price and tax</h2>
         <p>
           You pay the price shown when you agree, in US dollars, in advance for each month or year. Prices don't
           include tax. Any VAT, GST or sales tax due for your billing address is added and shown before you
-          pay, or on the invoice.
+          pay, or on the invoice. Stripe may offer to charge you in your own currency; it shows the amount first.
         </p>
       </section>
       <section>
@@ -280,6 +291,10 @@ export function PlanTerms() {
           mistake or twice, tell us within 14 days and we will refund it. If we end your plan without you having
           broken the terms, we refund the time you had left.
         </p>
+        <p>
+          If you paid online, you can also ask Link, which may refund you under its own rules within 60 days of the
+          payment.
+        </p>
       </section>
       <section>
         <h2>Payments that fail, and invoices</h2>
@@ -294,8 +309,8 @@ export function PlanTerms() {
         <h2>Questions about a payment</h2>
         <p>
           Write to <Email address="hello@ruhu.ai" /> about any charge, and please do so before disputing it with
-          your bank. Stripe takes the payment for {OPERATOR}; the <Link to="/privacy">privacy notice</Link> says
-          what it receives.
+          your bank. For a payment made online, <a href="https://support.link.com/topics/sold-through-link">Link's
+          support</a> can help too. The <Link to="/privacy">privacy notice</Link> says what Stripe receives.
         </p>
       </section>
     </div>
@@ -523,13 +538,14 @@ export function Privacy() {
           </li>
           <li>OpenAI, a United States company, provides the models that find the law and write the answers in Ask.</li>
           <li>
-            Stripe takes payments for paid plans, works out tax and sends invoices, in the United States and other
-            countries. It also uses payment details under its own privacy policy, to prevent fraud and meet the
-            law.
+            Stripe sends our invoices and works out their tax, in the United States and other countries. When you
+            pay online, Stripe is also the seller, through its Link service: it uses your payment and billing
+            details under its own privacy policy to take the payment, send receipts, answer questions about it,
+            pay the tax, prevent fraud and meet the law.
           </li>
         </ul>
         <p>
-          They act on our instructions under contracts that protect your information, including where it is held
+          Apart from what Stripe does as the seller, they act on our instructions under contracts that protect your information, including where it is held
           outside your country.
         </p>
       </section>

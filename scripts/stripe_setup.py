@@ -38,17 +38,21 @@ PRODUCTS = {
 }
 EVENTS = [
     "checkout.session.completed", "checkout.session.expired",
-    "invoice.paid", "invoice.payment_failed", "invoice.voided", "invoice.marked_uncollectible",
+    "invoice.paid", "invoice.payment_failed", "invoice.finalization_failed", "invoice.voided",
+    "invoice.marked_uncollectible",
     "customer.subscription.updated", "customer.subscription.deleted",
     "charge.refunded", "charge.dispute.created",
 ]  # fmt: skip
 DESCRIPTOR = "OPENALVARY"  # on card statements, where the account's own name would be Ruhu's
+# Software as a service, business use: Managed Payments sells nothing without an eligible category.
+TAX_CODE = "txcd_10103001"
 OURS = {**APP, "part": "console"}
 BY_HAND = """Set these yourself in Stripe's dashboard; its API does not offer them:
   - Billing, failed payments: up to 4 retries within 1 week, as the paid plan terms say; then cancel the subscription.
   - Billing, recovery emails: send emails when card payments fail.
   - Billing, overdue invoices: nothing; our daily run ends a plan 7 days past due (accounts/billing.py).
-  - Tax: your head office address and default tax category, and a registration wherever you must collect tax."""
+  - Managed Payments: on (Settings, Managed Payments), or no one can pay by card.
+  - Tax, for annual invoices only: your head office address and default tax category, and a registration wherever you must collect tax."""
 
 
 class Wrong(RuntimeError):
@@ -125,6 +129,7 @@ class Setup:
                     "id": PRODUCTS[tier],
                     "name": f"OpenAlvary {plan['name']}",
                     "statement_descriptor": DESCRIPTOR,
+                    "tax_code": TAX_CODE,
                     "metadata": {**APP, "tier_id": tier},
                 },
             )
@@ -134,6 +139,15 @@ class Setup:
         if found.get("statement_descriptor") != DESCRIPTOR:
             raise Wrong(
                 f"The product {plan['name']} does not say {DESCRIPTOR} on card statements. Set it in Stripe."
+            )
+        category = found.get("tax_code")
+        if not category:
+            if not self._lacks(f"tax category of {plan['name']}"):
+                return True
+            self.client.post(f"/products/{PRODUCTS[tier]}", {"tax_code": TAX_CODE})
+        elif category != TAX_CODE:
+            raise Wrong(
+                f"The product {plan['name']} has another tax category in Stripe. Nothing was changed."
             )
         self.say(f"  ready    product {plan['name']}")
         return True
