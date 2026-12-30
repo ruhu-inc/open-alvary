@@ -192,8 +192,9 @@ resource "google_cloud_run_v2_job" "public" {
 
         resources {
           limits = {
-            cpu    = "1"
-            memory = "1Gi"
+            cpu = "1"
+            # The migrations and the seed read the whole catalogue: 1Gi ran out on 2026-12-30.
+            memory = each.key == "migrate" ? "2Gi" : "1Gi"
           }
         }
 

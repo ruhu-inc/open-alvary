@@ -2031,6 +2031,60 @@ def test_a_document_that_left_the_collection_takes_its_text_and_record_down(both
     assert collection.run(store)["take_downs"]["rw"]["taken_down"] == 0
 
 
+def test_a_dry_run_names_what_would_come_down_and_only_counts_what_is_in_confidence(
+    both_decisions, store, tmp_path
+):
+    collection = Collection(tmp_path)
+    for name, sha in (("rw-a", "7"), ("rw-b", "8"), ("rw-c", "9")):
+        collection.add(name, name, words=f"The words of {name}.", raw=sha * 64)
+    real = collection.run(store)
+    assert "coming_down" not in real["countries"]["rw"]  # a real run's changes are in its log
+    assert collection.run(store, dry_run=True)["countries"]["rw"]["coming_down"] == {
+        "records": [], "texts": [], "in_confidence": 0,
+    }  # fmt: skip
+    collection.docs["rw-b"]["decision"] = "revoked"
+    collection.docs["rw-c"]["anonymisation"] = "partial"  # its names are withheld now
+    before = public_records(store), public_texts(store)
+    report = collection.run(store, dry_run=True)
+    named = report["countries"]["rw"]["coming_down"]
+    assert named["records"] == ["rw-b"] and named["texts"] == ["rw-b (en)"]
+    assert named["in_confidence"] >= 1 and "rw-c" not in json.dumps(named)
+    assert (public_records(store), public_texts(store)) == before
+
+
+@pytest.mark.parametrize("code", ["aa-cemac", "aa-ohada", "rw"])
+def test_a_regional_body_has_decisions_as_a_country_does(decisions, code):
+    assert publish.decision_path(code).name == f"{code}-catalogue.json"
+    assert publish.text_decision_path(code).name == f"{code}-text.json"
+    assert publish.decide(code, "Ada Reviewer", 12, [], "", "")["jurisdiction"] == code
+    assert publish.current_decision(code)["jurisdiction"] == code
+
+
+def test_a_regional_bodys_approved_text_is_published(decisions, store, tmp_path):
+    treaty = rwanda_law(
+        place=Place(code="aa-cemac", name="CEMAC", level="regional"),
+        identity=Identity(
+            family="legislation", type="law", work_uri="/akn/aa-cemac/act/2026/9", title="Example Act"
+        ),
+    )
+    collection = Collection(tmp_path, jurisdiction="aa-cemac")
+    collection.add("aa-cemac-treaty", "aa-cemac-treaty", record=treaty)
+    waiting = collection.run(store)["countries"]["aa-cemac"]
+    assert waiting["blocked"].startswith("No catalogue decision for aa-cemac")  # the owner decides first
+    publish.decide("aa-cemac", "Ada Reviewer", 12, [], "", "")
+    publish.decide_text("aa-cemac", "Ada Reviewer", 12, EVIDENCE, **TEXT_DECISION)
+    assert collection.run(store)["countries"]["aa-cemac"]["texts"]["published"] == 1
+    assert public_texts(store) == [("aa-cemac-treaty", "en")]
+    (place,) = store.load().jurisdictions
+    assert (place.id, place.country_code) == ("aa-cemac", None)
+
+
+@pytest.mark.parametrize("code", ["../rw", "aa-", "aa-CEMAC", "rw-kigali", "aa-ce/mac", "rwa", ""])
+def test_nothing_else_names_a_decision_file(decisions, code):
+    with pytest.raises(publish.Refused, match="regional body"):
+        publish.decision_path(code)
+
+
 def former_ids(store, work):
     return next(s for s in store.load().sources if s.id == work).former_ids
 
