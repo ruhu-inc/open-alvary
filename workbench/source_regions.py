@@ -8,6 +8,7 @@ reviewed units with the text directly, and never ask the structure reader."""
 import hashlib
 import re
 import unicodedata
+from bisect import bisect_right
 from collections import Counter, defaultdict
 from difflib import SequenceMatcher
 from functools import lru_cache
@@ -266,14 +267,27 @@ def _marks(words: list[str], first: int, last: int) -> Counter:
     return found
 
 
-LISTED = re.compile(r"\d\)?[,;]\s*(?=\(?\d)(?!\d{3}(?!\d))")  # "5, 6"; not "12, 000"
+FIGURES = re.compile(r"\d+")
+# One amount written in groups: "12,500", "12 500", "12, 000". "99, 100" may be two figures.
+GROUPED = re.compile(r"(?<![\d.,])[1-9]\d{0,2}(?:(?:,|\s|\s*,\s*(?=000))\d{3})+(?![\d,])")
+# "sections 44, 103" are two, whatever stands between them.
+PROVISIONS = re.compile(
+    r"\b(?:sections?|ss?|articles?|arts?|regulations?|regs?|rules?|paragraphs?|paras?|items?|parts?|chapters?|"
+    r"orders?|schedules?|clauses?|subsections?|ingingo)\b\W*(?:(?:\d[\w()]*|and|or|to|et|ou|à|na)\W+)*$",
+    re.IGNORECASE,
+)
 
 
-def _run_together(gone: list[str], new: list[str]) -> bool:
-    """Whether figures listed apart are now one: "sections 5, 6" and "sections 56" (B-2)."""
+def _run_together(gone: list[str], new: list[str], before: str = "") -> bool:
+    """Whether figures that stood apart are now one: "sections 5, 6" and "sections 56" (B-2), "44, 103" and "44103"
+    (R5). An amount written in groups is one figure however they are parted, but not in a list of provisions."""
     was, now = " ".join(gone), " ".join(new)
-    fewer = len(re.findall(r"\d+", now)) < len(re.findall(r"\d+", was))
-    return fewer and len(LISTED.findall(now)) < len(LISTED.findall(was))
+    if not PROVISIONS.search(f"{before} "):
+        was = GROUPED.sub(lambda amount: re.sub(r"[\s,]", "", amount[0]), was)
+    # A barcode's long figures are no provision and no amount.
+    apart = [figure for figure in FIGURES.findall(was) if len(figure) <= 4]
+    joined = {"".join(apart[a:b]) for a in range(len(apart)) for b in range(a + 2, len(apart) + 1)}
+    return any(figure in joined and figure not in apart for figure in FIGURES.findall(now))
 
 
 def _marks_changed(
@@ -410,9 +424,13 @@ class _Page:
             read, taken, at = one
             if not _taken(gone, new, read, taken):
                 continue
-            size = at[1] - at[0]
-            # Of the same words twice running, a comparison names either.
-            places = [at[0] + size * n for n in (-1, 0, 1)]
+            size, places = at[1] - at[0], [at[0]]
+            if read + taken == taken + read:
+                # Of the same words twice running in one part, a comparison names either, and which of them went
+                # makes no difference. Changed for others, or in the next paragraph, it does (R4).
+                here = bisect_right(self.starts, at[0])
+                near = (at[0] - size, at[0] + size)
+                places += [p for p in near if p >= 0 and bisect_right(self.starts, p) == here]
             said = self.flat[at[0] : at[1]]
             if any(p <= first and last <= p + size and self.flat[p : p + size] == said for p in places):
                 self.chosen.remove(one)
@@ -501,7 +519,9 @@ def _dropped(
         if not gone:
             continue
         unmarked = (
-            only_marks or bool(_marks(said, a, b) - _marks(now, c, d)) or _run_together(said[a:b], now[c:d])
+            only_marks
+            or bool(_marks(said, a, b) - _marks(now, c, d))
+            or _run_together(said[a:b], now[c:d], " ".join(said[max(0, a - 6) : a]))
         )
         beside = (_marks(said, max(0, a - 1), b + 1), _marks(now, max(0, c - 1), d + 1))
         words, spoken = (page.words, page.language) if page else (Counter(), language)

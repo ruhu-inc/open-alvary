@@ -219,6 +219,23 @@ def test_an_answer_about_one_clause_says_nothing_of_another():
     assert len(left(2)) == len(left(1, 2)) == 1 and "4. The permit shall" in left(1, 2)[0]
 
 
+@pytest.mark.parametrize("before", ["500", "500 naira shall be paid."])
+def test_an_answer_about_one_amount_says_nothing_of_the_same_amount_beside_it(before):
+    """R4: 50 was taken for the first 500 and put back; the next paragraph's 500 then lost a nought."""
+    lines = ["2. Citation.", "3. The fee for an appeal is 500", f"{before} for a certified copy."]
+    flag = {"severity": "high", "kind": "changed", "primary": "500", "tokens": [9, 10],
+            "checks": {"docai-ocr": "50"}, "readers_disagreeing": ["docai-ocr"]}  # fmt: skip
+    page = {"page": 1, "nodes": [para(line) for line in lines], "flags": [flag], "checks": {}}
+    answer = {content.flag_id(1, flag): {"decision": "use_check", "reader": "docai-ocr"}}
+
+    def left(*less):
+        units = [para(x.replace("500", "50") if n in less else x) for n, x in enumerate(lines)]
+        saved = {"page": 1, "revision": 1, "units": units, "resolutions": answer}
+        return len(source_regions.left_out({"pages": [page]}, [saved], "en"))
+
+    assert left() == left(1) == 0 and left(2) == left(1, 2) == 1
+
+
 @pytest.mark.parametrize("read,taken,now,questions", [
     ("500 naira", "50 naira", "50 naira", 0), ("500 naira", "50 naira", "naira", 1), ("500 naira", "50 naira", "", 1),
     ("500 naira", "50 dollars", "50 dollars", 0), ("500 naira", "50 dollars", "dollars", 1),
@@ -273,6 +290,13 @@ def test_what_a_person_took_from_another_reading_is_not_asked_again():
     ("3. See sections 5, 6 and 7.", "3. See sections 56 and 7."),
     ("3. See sections 5,6 and 7.", "3. See sections 56 and 7."),
     ("3. See items 10; 11; 12.", "3. See items 101112."),
+    # R5: three figures are no thousands, and a space before the comma.
+    ("3. See sections 44, 103 of this Act.", "3. See sections 44103 of this Act."),
+    ("3. See sections 44,103 of this Act.", "3. See sections 44103 of this Act."),
+    ("3. See 99, 100 and 101.", "3. See 99100 and 101."),
+    ("3. See sections 5 , 6 and 7.", "3. See sections 56 and 7."),
+    ("3. See Articles 5, 48 , 49.", "3. See Articles 5, 4849."),
+    ("3. See 131; 132.", "3. See 131132."),
 ])  # fmt: skip
 def test_what_says_what_a_figure_is_is_never_lost_unasked(was, now):
     for language in ("en", "fr", None):
@@ -288,6 +312,8 @@ def test_what_says_what_a_figure_is_is_never_lost_unasked(was, now):
     ("3. The ratio is 1: 10.", "3. The ratio is 1:10."),
     ("3. A fine of 12, 000 francs.", "3. A fine of 12,000 francs."),
     ("3. A fine of 12, 000 francs.", "3. A fine of 12000 francs."),
+    ("3. A fine of 12,500 francs.", "3. A fine of 12500 francs."),
+    ("3. A fine of 1, 000, 000 francs.", "3. A fine of 1000000 francs."),
     ("3. In 2024: members, 5, and (see above) others.", "3. In 2024, members 5 and see above others."),
     ("(l) returns", "(1) returns"),
 ])  # fmt: skip
@@ -990,7 +1016,7 @@ def test_a_numbered_entry_opens_no_schedule_and_no_subsection(target):
 )
 @pytest.mark.parametrize("extra", [[], ["3. Appeals"]])
 def test_an_entry_under_a_schedule_opens_the_schedules_own_item(first, second, extra):
-    """V10, KU-ST-05: "1. Forms" opened section 1. Where the list and the schedule do not agree, a person is asked."""
+    """V10, KU-ST-05: "1. Forms" opened section 1. Where the list and the schedule do not agree, they open nothing."""
     lines = [
         "ARRANGEMENT OF SECTIONS",
         "1. Short title",
@@ -1011,7 +1037,8 @@ def test_an_entry_under_a_schedule_opens_the_schedules_own_item(first, second, e
         assert targets[3:5] == ["sch_1__para_1", "sch_1__para_2"]
         assert "contents_shared" not in asked and "contents_wrong" not in asked
     else:
-        assert targets[3:5] == ["sec_1", "sec_2"] and "contents_shared" in asked
+        # Not the Act's sections 1 and 2, whose words are others (R1): they open nothing, and it is said.
+        assert targets[3:5] == [None] * 2 and asked.count("contents_unmatched") >= 2
 
 
 SCHEDULES = [
@@ -1029,6 +1056,13 @@ SCHEDULES = [
     (("SCHEDULE IA", "SCHEDULE IB"), ("SCHEDULE IA", "SCHEDULE IB"), "SCHEDULE IB"),
     (("SCHEDULE NO. 1", "SCHEDULE NO. 2"), ("SCHEDULE NO. 1", "SCHEDULE NO. 2"), "SCHEDULE NO. 2"),
     (("SCHEDULE 1", "SCHEDULE 1A"), ("SCHEDULE 1", "SCHEDULE 1B"), None),
+    # R3: a space before the letter, a title after it, two letters, and a number in brackets.
+    (("SCHEDULE 1", "SCHEDULE 1 (A)"), ("SCHEDULE 1", "SCHEDULE 1A"), "SCHEDULE 1A"),
+    (("SCHEDULE 1", "SCHEDULE 1 A – Rates"), ("SCHEDULE 1", "SCHEDULE 1A"), "SCHEDULE 1A"),
+    (("SCHEDULE 1", "SCHEDULE 1AA"), ("SCHEDULE 1", "SCHEDULE 1AA"), "SCHEDULE 1AA"),
+    (("SCHEDULE (I)", "SCHEDULE (II)"), ("SCHEDULE I", "SCHEDULE II"), "SCHEDULE II"),
+    # Whatever stands after the number, two names are not one schedule.
+    (("SCHEDULE 1", "SCHEDULE 1ABC"), ("SCHEDULE 1", "SCHEDULE 1ABC"), None),
     # B1: "I" is one, and no letter where the schedules are numbered.
     (("SCHEDULE IX", "SCHEDULE I"), ("SCHEDULE IX", "SCHEDULE X"), None),
 ]
@@ -1062,6 +1096,74 @@ def test_an_entry_opens_the_schedule_it_names_or_none(listed, over, opens):
         assert said.startswith(opens) and "12 per cent" in said and not asked
 
 
+@pytest.mark.parametrize("first", ["SCHEDULE (I)", "SCHEDULE X", "SCHEDULE I"])
+def test_an_item_listed_under_a_schedule_never_opens_a_section_of_the_act(first):
+    """R1, R2: Schedule I lost its link, and "2. Rates" under it opened section 2, "A fee is due"."""
+    numerals = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX"]
+    final = printed("1. This Act is the Example Act.", "2. A fee is due.")
+    units = final[0]["units"]
+    lines = ["ARRANGEMENT OF SECTIONS", "1. Short title", "2. Fees"]
+    for n in numerals:
+        lines += [f"SCHEDULE {n}", "1. Forms", "2. Rates"]
+    units[:0] = [para(line) for line in lines]
+    for at, n in enumerate(numerals):
+        units += [para(f"SCHEDULE {n}" if at else first, "heading"), para("1. The form shall be A."),
+                  para(f"2. The rate is {7 + 5 * at} per cent.")]  # fmt: skip
+    text = publication.build(LAW, final)
+    raw, nodes = text.serialized.text.encode(), {n.locator: n for n in text.structure.nodes}
+    entries = sorted((n for n in nodes.values() if n.kind == "contents_entry"), key=lambda n: n.start)
+    opens = [
+        raw[nodes[e.target].start : nodes[e.target].end].decode() if e.target in nodes else None
+        for e in entries
+    ]
+    assert opens[0].startswith("1. This Act") and opens[1].startswith("2. A fee is due.")
+    rates = [f"2. The rate is {7 + 5 * at} per cent." for at in range(9)]
+    assert [o and o.strip() for o in opens[4::3]] == ([None] if first == "SCHEDULE X" else rates[:1]) + rates[
+        1:
+    ]
+
+
+def test_a_part_listed_under_a_schedule_and_its_items_never_open_the_act():
+    final = printed("1. This Act is the Example Act.", "2. A fee is due.")
+    units = final[0]["units"]
+    units.insert(
+        next(i for i, u in enumerate(units) if "1. This" in str(u.get("text"))), para("PART I", "heading")
+    )
+    lines = ["ARRANGEMENT OF SECTIONS", "PART I", "1. Short title", "2. Fees", "SCHEDULE I", "PART I", "1. Forms",
+             "2. Rates", "PART II", "1. Scales"]  # fmt: skip
+    units[:0] = [para(line) for line in lines]
+    units += [para("SCHEDULE I", "heading"), para("PART I", "heading"), para("1. The form is A."),
+              para("2. The rate is 7 per cent."), para("PART II", "heading"), para("1. The scale is B.")]  # fmt: skip
+    nodes = {n.locator: n for n in publication.build(LAW, final).structure.nodes}
+    entries = sorted((n for n in nodes.values() if n.kind == "contents_entry"), key=lambda n: n.start)
+    opened = [nodes.get(e.target) for e in entries]
+    schedule = opened[3]
+    assert all(opened[:4]) and schedule.kind == "schedule"
+    assert all(n is None or schedule.start < n.start < schedule.end for n in opened[4:])
+
+
+def test_items_listed_under_an_annex_that_is_no_entry_never_open_the_act():
+    final = printed("1. This Act is the Example Act.", "2. A fee is due.")
+    units = final[0]["units"]
+    lines = ["ARRANGEMENT OF SECTIONS", "1. Short title", "2. Fees", "ANNEX B", "1. Forms", "2. Rates"]
+    units[:0] = [para(line) for line in lines]
+    units += [para("ANNEX A", "heading"), para("1. The form is A."), para("2. The rate is 7 per cent.")]
+    nodes = {n.locator: n for n in publication.build(LAW, final).structure.nodes}
+    entries = sorted((n for n in nodes.values() if n.kind == "contents_entry"), key=lambda n: n.start)
+    assert [bool(nodes.get(e.target)) for e in entries][:2] == [True, True]
+    assert not any(nodes.get(e.target) for e in entries[2:])
+
+
+def test_a_schedule_listed_with_its_title_under_its_name_keeps_its_link():
+    final = printed("1. This Act is the Example Act.", "2. A fee is payable.")
+    units = final[0]["units"]
+    lines = ["ARRANGEMENT OF SECTIONS", "1. Short title", "2. Fees", "SCHEDULE", "Schedule—Area of the Port"]
+    units[:0] = [para(line) for line in lines]
+    units += [para("SCHEDULE", "heading"), para("All the land.")]
+    targets = [n.target for n in publication.build(LAW, final).structure.nodes if n.kind == "contents_entry"]
+    assert targets[3:] and len(set(targets[3:])) == 1 and targets[3]
+
+
 @pytest.mark.parametrize("words,said,number", [
     ("SCHEDULE TWO", "two", (2,)), ("Second Schedule", "second", (2,)), ("Schedule 2", "2", (2,)),
     ("2nd SCHEDULE", "2nd", (2,)), ("SCHEDULE NO. 2", "2", (2,)), ("SCHEDULE No 2: Fees", "2", (2,)),
@@ -1069,7 +1171,9 @@ def test_an_entry_opens_the_schedule_it_names_or_none(listed, over, opens):
     ("SCHEDULE 1A", "1a", (1, "a")), ("Schedule 1(A)", "1a", (1, "a")), ("SCHEDULE 1-A", "1a", (1, "a")),
     ("SCHEDULE 1 A", "1a", (1, "a")), ("SCHEDULE IA", "ia", (1, "a")), ("SCHEDULE A1", "a1", (1, "1")),
     ("SCHEDULE 1-Forms", "1", (1,)), ("SCHEDULE 1. 1. Forms", "1", (1,)),
-    ("SCHEDULE 1 A list of fees", "1", (1,)),
+    ("SCHEDULE 1 A list of fees", "1", (1,)), ("SCHEDULE 1 (A)", "1a", (1, "a")), ("SCHEDULE 1 A: Fees", "1a", (1, "a")),
+    ("SCHEDULE 1AA", "1aa", (1, "aa")), ("SCHEDULE (I)", "i", (1,)), ("SCHEDULE NO. (2)", "2", (2,)),
+    ("SCHEDULE 1 (Section 5)", "1", (1,)), ("SCHEDULE I (B)", "ib", (1, "b")),
     ("SCHEDULE", None, None), ("Schedule of fees", None, None), ("SCHEDULE OF FEES", None, None),
 ])  # fmt: skip
 def test_the_number_a_schedule_is_called_by(words, said, number):

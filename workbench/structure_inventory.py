@@ -338,11 +338,16 @@ A_SCHEDULE = re.compile(
     rf"^\W*(?:(?:(?P<ordinal>{'|'.join(ORDINALS)})|(?P<nth>\d{{1,2}}(?:st|nd|rd|th)))\s+"
     r"(?P<after>schedule|appendix|annex(?:ure|e)?)\b"
     r"|(?P<name>schedule|appendix|annex(?:ure|e)?)\b(?:\s*[:.—–-]?\s*[\"“'‘]?(?:(?:no|number)\b\.?\s*|n°\s*)?"
-    rf"(?P<number>(?:\d{{1,3}}|{'|'.join(CARDINALS)})(?P<more>(?:[-./]?[a-z](?![a-z])|[-./]\d{{1,3}}|\((?:[a-z]|\d{{1,2}})\)"
-    r"|\s(?:bis|ter)\b|\s(?-i:[A-Z])(?=\W*$))*)"
-    r"|[ivxl]{1,7}(?P<roman_more>(?:(?-i:[A-H])|[-./](?-i:[A-Z])|[-./]?\d{1,3}|\((?:[a-z]|\d{1,2})\)"
-    r"|\s(?:bis|ter)\b|\s(?-i:[A-H])(?=\W*$))*)"
-    r"|(?-i:[A-Z])(?P<letter_more>(?:[-./]?\d{1,3}|\((?:[a-z]|\d{1,2})\))*))(?!\w))?)",
+    rf"(?P<number>(?:\d{{1,3}}|{'|'.join(CARDINALS)})(?P<more>(?:[-./]?[a-z](?![a-z])|(?-i:(?!ER|RE|ST|ND|RD|TH)[A-Z]{{2}})(?![a-z])|[-./]\d{{1,3}}"
+    r"|\s*\(\s*(?:[a-z]{1,2}|\d{1,2})\s*\)|\s(?:bis|ter)\b|\s(?-i:[A-Z]{1,2})(?=\W*$|\s*[—–:-]))*)"
+    r"|[ivxl]{1,7}(?P<roman_more>(?:(?-i:[A-H])|[-./](?-i:[A-Z])|[-./]?\d{1,3}|\s*\(\s*(?:[a-z]|\d{1,2})\s*\)"
+    r"|\s(?:bis|ter)\b|\s(?-i:[A-H])(?=\W*$|\s*[—–:-]))*)"
+    r"|(?-i:[A-Z])(?P<letter_more>(?:[-./]?\d{1,3}|\s*\(\s*(?:[a-z]|\d{1,2})\s*\))*))(?!\w))?)",
+    re.I,
+)
+# "SCHEDULE (I)", "ANNEX [2]": the whole number in brackets.
+IN_BRACKETS = re.compile(
+    r"^(\W*(?:schedule|appendix|annex(?:ure|e)?)\b\s*(?:no\b\.?\s*)?)[(\[]\s*(\d{1,3}|[ivxl]{1,7}|[a-z])\s*[)\]]",
     re.I,
 )
 
@@ -350,7 +355,7 @@ A_SCHEDULE = re.compile(
 def _schedule_named(words):
     """What a line that names a schedule calls it: its kind, the number as printed, and what that number is:
     "Second", "Two", "2", "II" and "B" are (2,), and "1A" is (1, "a"). None: the line names none."""
-    found = A_SCHEDULE.match(words)
+    found = A_SCHEDULE.match(IN_BRACKETS.sub(r"\1 \2", words))
     if not found:
         return None
     name = (found["after"] or found["name"]).casefold()
@@ -427,7 +432,108 @@ def _link_schedules(raw, nodes):
             entry.target = those[0] if len(those) == 1 else None
             if entry.target is None:
                 lost.append(entry)
-    return lost, joined
+    return lost + _two_names(raw, nodes, named), joined
+
+
+def _more_name(words):
+    """What a line that names a schedule prints right after the number read of it, where that may be more of its
+    number: the "X" of "SCHEDULE 1 X", and all of "SCHEDULE 1ABC". Never its title."""
+    words = IN_BRACKETS.sub(r"\1 \2", words)
+    found = A_SCHEDULE.match(words)
+    after = re.findall(r"\w+", words[found.end() :].casefold()) if found else []
+    short = takewhile(lambda w: re.search(r"\d", w) or len(w) <= 3 and w not in SMALL_WORDS, after)
+    return tuple(short)
+
+
+SMALL_WORDS = {
+    "of",
+    "for",
+    "the",
+    "to",
+    "on",
+    "in",
+    "and",
+    "or",
+    "by",
+    "an",
+    "de",
+    "des",
+    "du",
+    "la",
+    "le",
+    "les",
+}
+
+
+def _two_names(raw, nodes, schedules):
+    """The entries of one list that opened a schedule another entry of it names better, and now open nothing: no
+    schedule is both "SCHEDULE 1" and "SCHEDULE 1 X", however the number is written (R3)."""
+    together, lost = {}, []
+    for entry in nodes.values():
+        if (
+            entry.kind == "contents_entry"
+            and entry.target in schedules
+            and _schedule_named(_opening(raw, entry))
+        ):
+            together.setdefault((entry.parent.locator, entry.target), []).append(entry)
+    for (_, target), entries in together.items():
+        names = [_more_name(_listed(raw, entry)) for entry in entries]
+        if len(set(names)) > 1:
+            own = _more_name(_opening(raw, nodes[target]))
+            for entry, name in zip(entries, names, strict=True):
+                if name != own:
+                    entry.target = None
+                    lost.append(entry)
+    return lost
+
+
+def _listed(raw, entry):
+    """A contents entry's first line, less the page it gives after it."""
+    return re.sub(r"[\s.…]+\d+\s*$", "", _opening(raw, entry)) if entry.label else _opening(raw, entry)
+
+
+def _schedule_lines(raw, contents, entries):
+    """Where a contents list has a line that names a schedule and was read as no entry ("ANNEX B"). One above the
+    whole list is what the list itself is in."""
+    out, at = [], contents.start if contents else 0
+    for line in raw[contents.start : contents.end].split(b"\n") if contents else ():
+        words = line.decode().strip()
+        if words and len(words.split()) <= 12 and _schedule_named(words):
+            if at > entries[0].start and not any(e.start <= at < e.end for e in entries):
+                out.append(at)
+        at += len(line) + 1
+    return out
+
+
+def _leave_schedules(raw, nodes):
+    """The entries listed under a schedule that opened a passage outside it, and now open nothing: "2. Rates" under
+    Schedule I is no section 2, which has another rate (R1, R2). One whose title that passage has, where no
+    other entry has it, stays: the list goes on after its schedule. A schedule's own Parts are its own as well."""
+    lists, opened, lost = {}, {}, []
+    for entry in sorted((n for n in nodes.values() if n.kind == "contents_entry"), key=lambda n: n.start):
+        lists.setdefault(entry.parent.locator, []).append(entry)
+        opened.setdefault(entry.target, []).append(entry)
+    for contents, entries in lists.items():
+        # What is listed last above: a schedule's entry, or a line that names one and is no entry (``True``).
+        over, names = None, _schedule_lines(raw, nodes.get(contents), entries)
+        for entry in entries:
+            while names and names[0] < entry.start:
+                names.pop(0)
+                over = True
+            if _schedule_named(_opening(raw, entry)):
+                over = entry
+                continue
+            target = nodes.get(entry.target)
+            schedule = nodes.get(over.target) if over and over is not True else None
+            if not over or not target or schedule and schedule.start <= target.start < schedule.end:
+                continue
+            others = (e for e in opened[entry.target] if e is not entry)
+            if not _lists_title(raw, entry, target) or any(_lists_title(raw, e, target) for e in others):
+                entry.target = None
+                lost.append(entry)
+            elif _division(entry.label):
+                over = None  # a part of the text itself, listed after its schedule
+    return lost
 
 
 def link_items(serialized, root):
@@ -437,10 +543,14 @@ def link_items(serialized, root):
     raw = serialized.text.encode()
     lost, joined = _link_schedules(raw, {node.locator: node for node in root.walk()})
     _link_strays(raw, root)
+    astray = _leave_schedules(raw, {node.locator: node for node in root.walk()})
     out = []
-    for entry in lost:
+    for entry in lost + astray:
         leaf = serialized.leaves[entry.leaves[0]] if entry.leaves else None
-        message = f"“{_opening(raw, entry)[:60]}” in the contents matches no one schedule of the text"
+        what = (
+            "no one schedule of the text" if entry in lost else "no item of the schedule it is listed under"
+        )
+        message = f"“{_opening(raw, entry)[:60]}” in the contents matches {what}"
         out.append(
             Issue("warning", "contents_unmatched", leaf and leaf.page, leaf.unit if leaf else None, message)
         )
