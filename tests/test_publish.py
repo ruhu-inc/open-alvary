@@ -217,6 +217,30 @@ def test_reviewed_links_between_published_works_become_checked_catalogue_links(d
     assert all(str(a.evidence_url) == "https://www.minijust.gov.rw/official-gazette" for a in links)
 
 
+def test_links_between_works_with_long_ids_have_ids_the_catalogue_takes(decisions):
+    decision = publish.decide("rw", "Ada Reviewer", 12, [], "", "")
+    long = "ng-circular-" + "a-fictional-circular-with-a-very-long-name-" * 3
+    works = [long[:113], long[:112] + "x", long[:112] + "y"]
+
+    def item(work, *targets):
+        relations = [
+            Relation(kind="amends", target=Reference(citation="A circular", work_uri=target))
+            for target in targets
+        ]
+        return publish.Approved(
+            work, rwanda_law(relations=relations), ["en"], "Ada Reviewer", datetime.now(UTC)
+        )
+
+    approved = [item(works[0], works[1], works[2]), item(works[1]), item(works[2])]
+    sources = {a.work: publish.catalogue_entries(a, decision)["source"] for a in approved}
+    links = publish.catalogue_links(approved, sources)
+    assert {(a.source_id, a.target_source_id) for a in links} == {(works[0], works[1]), (works[0], works[2])}
+    assert len({a.id for a in links}) == 2 and all(len(a.id) == 160 for a in links)
+    assert links == publish.catalogue_links(approved, sources)
+    # A link whose ID fits keeps the one it has always had.
+    assert publish._link_name("rw-law-1", "amends", "rw-law-2") == "link-rw-law-1-amends-rw-law-2"
+
+
 def example_law(**changes) -> DocumentRecord:
     """A fictional law, to carry details no real one is said to have."""
     identity = Identity(

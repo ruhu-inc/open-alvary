@@ -1233,6 +1233,13 @@ NOT_JOINED = (
 NOT_PUBLISHED = "not a relationship kind the catalogue publishes yet"
 
 
+def _link_name(newer: str, kind: str, older: str) -> str:
+    """The ID of the link between two works. Two long work IDs together pass the 160 characters an ID may
+    have (schema.models.ID): then its end gives way to a digest of the whole."""
+    name = f"link-{newer}-{kind}-{older}"
+    return name if len(name) <= 160 else f"{name[:147]}-{hashlib.sha256(name.encode()).hexdigest()[:12]}"
+
+
 def _stated_links(
     approved: list[Approved], classes, refused: list | None = None
 ) -> dict[str, tuple[str, str, str]]:
@@ -1257,7 +1264,7 @@ def _stated_links(
                 if refused is not None:
                     refused.append((item, relation, NOT_JOINED.format(kind, classes[newer], classes[older])))
                 continue
-            links[f"link-{newer}-{kind}-{older}"] = (newer, older, kind)
+            links[_link_name(newer, kind, older)] = (newer, older, kind)
     return links
 
 
