@@ -1007,6 +1007,7 @@ PUBLISHER_READS = (
     "component_detail_revision",
     "approval",
     "structure_revision",
+    "warning_look",  # what a reviewer marked as looked at: an approval waits for it (Review.state)
     "publication_fence",
     "work_status_revision",  # the checked legal status, published apart from the approval (Phase 2A)
     "legal_event_revision",  # reviewed legal events and changes, published every run (Phase 2B)
