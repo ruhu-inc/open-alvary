@@ -160,10 +160,22 @@ def numbers(said: str) -> list[str]:
     return out
 
 
-def changed_by(text: str) -> set[str]:
+# An amending law may change a previous amendment and the principal law in
+# one sentence. Only take a section attributed to the law being checked.
+OF_LAW = re.compile(
+    r"\s+of\s+(?:the\s+)?((?:[\w'-]+\s+){0,12}?(?:Act|Law|Constitution|Code|Decree|Regulations))\b", re.I
+)
+
+
+def changed_by(text: str, name: str = "") -> set[str]:
     """The sections these words of a later law say they change."""
     own, out = unquoted(headless(text)), set()
     for m in SECTIONS.finditer(own):
+        target = OF_LAW.match(own, m.end())
+        if name and target:
+            named = plain(target[1])
+            if " " in named and not named.startswith(("principal ", "said ")) and not name.startswith(named):
+                continue
         if BEFORE.search(own[max(0, m.start() - 60) : m.start()]) or AFTER.match(own[m.end() :]):
             out.update(numbers(m[1]))
     return out
@@ -194,7 +206,7 @@ def read_later_law(
     for part in library.sections(later.id):
         whole = f"{part.heading}\n{part.text}" if not part.text.startswith(part.heading) else part.text
         for words in [whole] if about else clauses(part.text, name):
-            hit = changed_by(words)
+            hit = changed_by(words, name)
             if about and not hit and EVERYWHERE.search(unquoted(words)) and CHANGES.search(words):
                 everywhere = True
             shown = part.but(text=words.strip() if not about else part.text)
