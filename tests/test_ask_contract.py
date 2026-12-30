@@ -58,7 +58,7 @@ def test_uncertain_status_and_bad_citations_are_told_to_the_reader():
     )
     words = "".join(e["text"] for e in events if e["type"] == "text")
     assert "is in force" not in words and "not checked" in words.lower()
-    assert "[52]" not in words
+    assert events[-1]["cited"] == [] and events[-1]["invalid_citations"] == ["52"]
 
 
 def test_out_of_range_citations_are_not_rendered_as_if_verified():
@@ -300,3 +300,37 @@ def test_a_qualification_does_not_remove_the_historical_rule():
 
     caution = "The original fee was five units. We cannot confirm whether the Act is in force [1]."
     assert checked_status(caution, {1}) == caution
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "A policy of insurance must be in force before the vehicle is used [1]. The fine is ₦10,000 [1].",
+        "Keep a policy of insurance that is in force [1].",
+        "The permit remains in force for 12 months [1].",
+        "An order continues to be in force until it is revoked [1].",
+        "You can be fined if you continue while the notice is in force [1].",
+        "If the Act is in force in your State, you must register [1].",
+    ],
+)
+def test_what_a_law_says_of_a_permit_or_policy_is_never_wiped(words):
+    from api.ask.answer import checked_status
+
+    assert checked_status(words, {1}) == words
+
+
+def test_an_unchecked_status_costs_only_its_own_sentence():
+    from api.ask.answer import checked_status
+
+    said = "- You must register within 14 days [1]. The Labour Act 2004 is still in force [1]. The fine is ₦500 [1].\n"
+    left = checked_status(said, {1})
+    assert left.startswith("- You must register within 14 days [1]. ") and left.endswith(
+        "The fine is ₦500 [1].\n"
+    )
+    assert "still in force" not in left and "not checked" in left
+    for claim in (
+        "It is currently in force [1].",
+        "**The Regulations are in force** [1].",
+        "This law remains in force [1].",
+    ):
+        assert "not checked" in checked_status(claim, {1})

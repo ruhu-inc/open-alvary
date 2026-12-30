@@ -179,30 +179,33 @@ def check_quotes(answer: str, passages: list[Passage]) -> list[dict]:
     return out
 
 
-AFFIRMATIVE = re.compile(
-    r"(?:^\s*[-#> ]*|\b(?:legal )?status\s*[:–—-]\s*|"
-    r"\b(?:is|are|remains?|still|currently|now|continues? to be)\s+(?:(?:still|currently|now)\s+)?)in force\b",
+# A label ("Status: In force"), or a law as the subject. A policy, permit or notice that "is in force" is what
+# the law says, not a claim about the law.
+STATUS_CLAIM = re.compile(
+    r"^[-#> ]*in force\b|\bstatus\s*[:–—-]\s*in force\b|"
+    r"\b(?:(?:Act|Law|Constitution|Code|Decree|Edict|Regulations?|Rules|Guidelines?|Circular|statute|legislation)"
+    r"(?:,?\s+(?:19|20)\d\d)?|it|they|this|these)\s*(?:\([^()]*\)\s*)?(?:\[\d+\]\s*)*"
+    r"(?:is|are|remains?|continues? to be)\s+(?:(?:still|currently|now)\s+)?in force\b(?!\s+(?:for|until|unless|during)\b)",
     re.I,
 )
+CONDITION = re.compile(r"\b(?:whether|if|when|while|until|unless|once|where|as long as)\b[^.;!?]*$", re.I)
+SENTENCE = re.compile(r"((?<=[.!?])\s+(?=[^\sa-z]))")
+NOT_CHECKED = "The current status of this law was not checked. Please check the official copy."
 
 
 def checked_status(line: str, unchecked: set[int]) -> str:
-    """Guard an explicit status assertion even if the writer overlooked the record."""
-    cited = {int(n) for n in CITATION.findall(line) if len(n) <= 2}
-    plain = line.replace("*", "")
-    # A caution about whether a law is in force is not an assertion of status.
-    if (
-        unchecked
-        and (not cited or cited & unchecked)
-        and any(
-            not re.search(r"\bwhether\b[^.!?\n]*$", plain[: m.start()], re.I)
-            for m in AFFIRMATIVE.finditer(plain)
-        )
-    ):
-        return "The current status of this law was not checked. Please check the official copy." + (
-            "\n" if line.endswith("\n") else ""
-        )
-    return line
+    """Takes out a sentence that says a law is in force when its record does not, and leaves the rest."""
+    if not unchecked:
+        return line
+    around, out = {int(n) for n in CITATION.findall(line) if len(n) <= 2}, []
+    for said in SENTENCE.split(line):
+        cited = {int(n) for n in CITATION.findall(said) if len(n) <= 2} or around
+        plain = said.replace("*", "")
+        claims = any(not CONDITION.search(plain[: m.start()]) for m in STATUS_CLAIM.finditer(plain))
+        if claims and (not cited or cited & unchecked):
+            said = "" if NOT_CHECKED in out else NOT_CHECKED
+        out.append(said)
+    return "".join(out).rstrip() + ("\n" if line.endswith("\n") else "") if NOT_CHECKED in out else line
 
 
 def _held(library: Library, turns: list[dict]) -> list[Passage]:
