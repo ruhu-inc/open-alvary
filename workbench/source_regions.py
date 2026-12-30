@@ -408,7 +408,7 @@ class _Page:
         says nothing of the same word in another clause (B2)."""
         for one in self.chosen:
             read, taken, at = one
-            if not _times(gone, read) or not (_times(new, taken) if new else not _times(gone, taken)):
+            if not _taken(gone, new, read, taken):
                 continue
             size = at[1] - at[0]
             # Of the same words twice running, a comparison names either.
@@ -522,6 +522,17 @@ def _dropped(
         )
         runs.append((" ".join(said[a:b]), near))
     return runs
+
+
+def _taken(gone: list[str], new: list[str], read: list[str], taken: list[str]) -> bool:
+    """Whether a change is one that taking another reading makes: it leaves the words taken, or is one of the
+    places where the two readings differ. The figure deleted after "50" was taken for "500" is neither (AG-D2)."""
+    size = len(gone)
+    for at in range(len(read) - size + 1):
+        if read[at : at + size] == gone and read[:at] + new + read[at + size :] == taken:
+            return True
+    changes = SequenceMatcher(None, read, taken, autojunk=False).get_opcodes()
+    return any(how != "equal" and read[a:b] == gone and taken[c:d] == new for how, a, b, c, d in changes)
 
 
 def _times(run: list[str], words: list[str]) -> int:

@@ -219,6 +219,24 @@ def test_an_answer_about_one_clause_says_nothing_of_another():
     assert len(left(2)) == len(left(1, 2)) == 1 and "4. The permit shall" in left(1, 2)[0]
 
 
+@pytest.mark.parametrize("read,taken,now,questions", [
+    ("500 naira", "50 naira", "50 naira", 0), ("500 naira", "50 naira", "naira", 1), ("500 naira", "50 naira", "", 1),
+    ("500 naira", "50 dollars", "50 dollars", 0), ("500 naira", "50 dollars", "dollars", 1),
+    ("shall not", "shall only", "shall only", 0), ("shall not", "shall only", "shall", 1),
+    ("shall not", "shall", "shall", 0), ("shall not", "", "", 0),
+])  # fmt: skip
+def test_an_answer_covers_the_words_taken_and_no_other_change(read, taken, now, questions):
+    """AG-D2: "50 naira" was taken for "500 naira", and then the figure was deleted."""
+    was = f"3. A fine of {read} here."
+    flag = {"severity": "high", "kind": "changed", "primary": read, "tokens": [4, 6],
+            "checks": {"mineru": taken}, "readers_disagreeing": ["mineru"]}  # fmt: skip
+    page = {"page": 1, "nodes": [para(was)], "flags": [flag], "checks": {"mineru": was.replace(read, taken)}}
+    answer = {content.flag_id(1, flag): {"decision": "use_check", "reader": "mineru"}}
+    units = [para(" ".join(was.replace(read, now).split()))]
+    saved = {"page": 1, "revision": 1, "units": units, "resolutions": answer}
+    assert len(source_regions.left_out({"pages": [page]}, [saved], "en")) == questions
+
+
 def test_what_a_person_took_from_another_reading_is_not_asked_again():
     flag = {"severity": "high", "kind": "changed", "primary": "section 198", "tokens": [4, 5],
             "checks": {"mineru": "section 199"}, "readers_disagreeing": ["mineru"]}  # fmt: skip
