@@ -155,6 +155,24 @@ def test_checkout_and_invoice_paid_in_either_order_grant_once_as_stripe(world, o
     assert {e["actor"] for e in shown if e["action"] == "entitlement.granted"} == {"Stripe billing"}
 
 
+def test_buying_small_team_names_the_team_and_gives_three_seats_and_jurisdictions(world):
+    accounts, billing, stripe, _ = world
+    owner, organisation = person(accounts)
+    three = TEAM[:3]
+    session, sub = paid_checkout(
+        billing, stripe, owner, organisation, tier="small-team", countries=three, team_name="Amina Chambers"
+    )
+    send(billing, "checkout.session.completed", session)
+    send(billing, "invoice.paid", invoice_paid(stripe, sub))
+    granted = live(accounts, organisation)
+    assert [(g["tier_id"], g["scope"]) for g in granted] == [("small-team", {"jurisdictions": three})]
+    assert accounts.organisation(owner, organisation)["name"] == "Amina Chambers"
+    assert accounts.members(owner, organisation)["seats"]["limit"] == 3
+    _, another = person(accounts, "another")
+    with pytest.raises(AccountError):  # one jurisdiction more than the plan has
+        start(billing, owner, another, tier="small-team", countries=TEAM[:4])
+
+
 def test_a_repeated_event_is_a_duplicate_and_a_failed_fetch_leaves_nothing_behind(world):
     accounts, billing, stripe, _ = world
     owner, organisation = person(accounts)

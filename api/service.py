@@ -58,6 +58,7 @@ from starlette.routing import Route
 from accounts.store import TIERS, Accounts
 from api.admin import create_admin_app
 from api.admission import AdmissionConfig, AdmissionStore, AdmissionUnavailable
+from api.ask.service import Assistant
 from api.bodylimit import BodyLimit, TooLarge, mcp_too_large_response
 from api.catalogue import LegacyCatalogue
 from api.console import ConsoleConfig, Provider, create_console_app
@@ -440,6 +441,7 @@ def create_service(
                 if os.getenv("ALVARY_CONSENT_SECRET")
                 else None,
                 countries=published_countries,
+                assistant=Assistant.from_environment(catalogue),
             ),
         )
     agents_admission = AdmissionConfig.from_environment("ALVARY_AGENTS_ADMISSION_CONFIG")
@@ -554,6 +556,7 @@ STATIC_PAGES = (
     "/governance",
     "/releases",
     "/developers",
+    "/pricing",
     "/connect",
     "/agents/",
     "/about",

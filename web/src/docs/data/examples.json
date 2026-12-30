@@ -1396,9 +1396,13 @@
           "listing": {
             "order": 2,
             "for": "Individuals and small products",
-            "price": "Coming soon",
+            "price": "$49",
             "action": "upgrade",
-            "note": "Monthly subscription"
+            "note": "a month, or $490 a year",
+            "usd": {
+              "month": 49,
+              "year": 490
+            }
           }
         }
       ]

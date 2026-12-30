@@ -1,0 +1,124 @@
+"""The assistant as the console's API offers it: who may ask, how much, and the events as lines of JSON."""
+
+from __future__ import annotations
+
+import json
+import os
+import threading
+import time
+from collections.abc import Iterator
+from datetime import UTC, datetime
+
+from accounts.assistant import Allowance
+from accounts.store import AccountError
+from api.ask.answer import answer
+from api.ask.library import JURISDICTIONS, SiteLibrary, StoreLibrary
+from api.ask.model import Model, Spend
+
+MAX_QUESTION, MAX_TURNS, MAX_ANSWER = 2000, 6, 12_000
+MAX_SOURCES = 24
+BUSY_SECONDS = 180  # an answer that never ended (a closed browser) stops counting after this
+AT_ONCE = 2  # a person's answers at one time: one that was stopped takes a moment to end
+
+
+def _wrong(message: str) -> AccountError:
+    return AccountError("invalid_input", 400, message)
+
+
+def _names_a_source(s: object) -> bool:
+    return (
+        isinstance(s, dict)
+        and type(s.get("n")) is int
+        and all(isinstance(s.get(k), str) and 0 < len(s[k]) <= 300 for k in ("source_id", "anchor_id"))
+        and type(s.get("part", 0)) is int
+    )
+
+
+def read(sent: dict) -> tuple[str, str, list[dict]]:
+    question, jurisdiction, history = sent.get("question"), sent.get("jurisdiction"), sent.get("history", [])
+    if not isinstance(question, str) or not question.strip():
+        raise _wrong("Write a question first.")
+    if len(question) > MAX_QUESTION:
+        raise _wrong(f"Keep the question under {MAX_QUESTION:,} characters.")
+    if not isinstance(jurisdiction, str) or jurisdiction not in JURISDICTIONS:
+        raise _wrong("Choose a jurisdiction from the list.")
+    if not isinstance(history, list):
+        raise _wrong("The conversation could not be read. Start a new one.")
+    turns = []
+    for t in history[-MAX_TURNS:]:
+        if not isinstance(t, dict) or not all(isinstance(t.get(k), str) for k in ("question", "answer")):
+            raise _wrong("The conversation could not be read. Start a new one.")
+        cited = t.get("sources") or []
+        if not isinstance(cited, list) or len(cited) > MAX_SOURCES or not all(map(_names_a_source, cited)):
+            raise _wrong("The conversation could not be read. Start a new one.")
+        turns.append(
+            {"question": t["question"][:MAX_QUESTION], "answer": t["answer"][:MAX_ANSWER], "sources": cited}
+        )
+    return question.strip(), jurisdiction, turns
+
+
+class Assistant:
+    """``daily_dollars`` is a stop for the whole process, so a fault cannot run up a bill. A plan's monthly
+    allowance is accounts.assistant's: ``allowance``, when given, is asked first and told what each answer cost."""
+
+    def __init__(self, library, model, daily_dollars: float = 2.0):
+        self.library, self.model, self.daily_dollars = library, model, daily_dollars
+        self._lock, self._busy = threading.Lock(), {}
+        self._day, self._spent = "", 0.0
+
+    @classmethod
+    def from_environment(cls, catalogue) -> Assistant | None:
+        """Reads ``catalogue``, the service's own, unless ALVARY_ASK_LIBRARY names an Open Alvary to read."""
+        key = os.getenv("OPENAI_API_KEY")
+        if os.getenv("ALVARY_ASK") != "1" or not key:
+            return None
+        elsewhere = os.getenv("ALVARY_ASK_LIBRARY")
+        library = SiteLibrary(elsewhere) if elsewhere else StoreLibrary(catalogue)
+        return cls(library, Model(key), float(os.getenv("ALVARY_ASK_DAILY_DOLLARS", "2")))
+
+    def ask(self, person_id: str, sent: dict, allowance: Allowance | None = None) -> Iterator[bytes]:
+        question, jurisdiction, history = read(sent)
+        organisation = allowance.check(person_id, sent.get("organisation")) if allowance else None
+
+        def count(dollars: float) -> dict | None:
+            return allowance.record(person_id, organisation, dollars) if allowance else None
+
+        with self._lock:
+            now, today = time.monotonic(), datetime.now(UTC).date().isoformat()
+            if today != self._day:
+                self._day, self._spent = today, 0.0
+            if self._spent >= self.daily_dollars:
+                raise AccountError(
+                    "daily_limit", 429, "Ask has reached its limit for today. Try again tomorrow.", 3600
+                )
+            running = [at for at in self._busy.get(person_id, []) if now - at < BUSY_SECONDS]
+            if len(running) >= AT_ONCE:
+                raise AccountError("already_answering", 429, "Your last question is still being answered.", 5)
+            self._busy[person_id] = [*running, now]
+        return self._run(person_id, now, question, jurisdiction, history, count)
+
+    def _run(self, person_id, began, question, jurisdiction, history, count) -> Iterator[bytes]:
+        """An answer is counted when it is written, or when the reader stops it: what it cost is spent. One that
+        fails, or comes back empty or refused, is not the reader's to pay for."""
+        spend, over = Spend(), False
+        events = answer(self.library, self.model, spend, question, history, jurisdiction)
+        try:
+            for event in events:
+                over = event["type"] in ("done", "error")
+                left = None
+                if event["type"] == "done" and event["status"] in ("ok", "cut_short"):
+                    left = count(spend.dollars)
+                yield (json.dumps(event, ensure_ascii=False) + "\n").encode()
+                if left:
+                    yield (json.dumps({"type": "usage", "usage": left}) + "\n").encode()
+        except GeneratorExit:
+            events.close()  # first: the writer adds what it had written so far
+            if not over and spend.dollars:
+                count(spend.dollars)
+            raise
+        finally:
+            with self._lock:
+                self._spent += spend.dollars
+                left = [at for at in self._busy.pop(person_id, []) if at != began]
+                if left:
+                    self._busy[person_id] = left

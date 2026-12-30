@@ -22,6 +22,7 @@ from accounts.ids import new_id, valid
 from rights.database import PolicyNamespace
 
 TIERS = Path(__file__).with_name("tiers.json")
+TEAM_PLANS = ("small-team", "team")  # sold to several people: the organisation takes the team's name
 
 
 def listed_plans() -> list[dict]:
@@ -1033,10 +1034,10 @@ class Accounts:
             membership = self._membership(conn, person_id, organisation_id, lock=True)
             self._require(membership, "organisation.update")
             sets = ", ".join(f"{k} = :{k}" for k in changes)
-            # Naming a personal organisation that is on Team makes it a team's (teams-and-seats §3, Path B).
+            # Naming a personal organisation that is on a team plan makes it a team's (teams-and-seats §3, Path B).
             if (
                 "name" in changes
-                and (self.access(organisation_id, conn).get("tier") or {}).get("id") == "team"
+                and (self.access(organisation_id, conn).get("tier") or {}).get("id") in TEAM_PLANS
             ):
                 sets += ", personal_of = NULL"
             done = conn.execute(
@@ -1424,7 +1425,7 @@ class Accounts:
         return entitlement_id
 
     def _plan_scope(self, conn, tier: str, scope: dict, request: bool = True) -> dict:
-        """The scope a plan allows. A plan with a number of countries (Starter, Pro, Team) covers 1 to that
+        """The scope a plan allows. A plan with a number of countries (Starter, Pro, Small team, Team) covers 1 to that
         many, chosen by the organisation; each country includes everything under it, and the
         continent's and regional bodies' law is within every plan (api.reach). A plan without a number
         covers every country: a request for it asks for all; an operator may still grant it narrower."""
@@ -3112,7 +3113,7 @@ class Accounts:
                 raise AccountError(
                     "plan_single_seat",
                     403,
-                    "Your current plan includes 1 seat. Upgrade to Team to invite members.",
+                    "Your current plan includes 1 seat. Upgrade to Small team or Team to invite members.",
                 )
             if seats["used"] >= seats["limit"] or seats["pending"] >= seats["invitation_limit"]:
                 raise AccountError(

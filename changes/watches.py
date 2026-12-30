@@ -648,7 +648,9 @@ class Watches:
         if visibility not in ("private", "organisation"):
             raise AccountError("invalid_input", 400, "A monitor is private or shared with the organisation.")
         if visibility == "organisation" and not limits["shared"]:
-            raise AccountError("limit_reached", 409, "Sharing monitors comes with the Team plan and above.")
+            raise AccountError(
+                "limit_reached", 409, "Sharing monitors comes with the Small team plan and above."
+            )
 
     def _mine(self, conn, watch_id, person_id):
         email = conn.scalar(

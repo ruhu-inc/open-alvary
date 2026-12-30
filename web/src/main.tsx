@@ -31,6 +31,7 @@ import "./style.css";
 import { AcceptableUse, Privacy, Terms } from "./legal";
 import { Security } from "./security";
 import { ConnectPage } from "./connect";
+import { AskPage } from "./ask";
 import { hostListText, verifiedHosts } from "./ai-hosts";
 import {
   PageTitle,
@@ -68,8 +69,9 @@ import {
   TextProblem,
   useReading,
 } from "./published";
-import { LiveStatsBlock } from "./livestats";
 import { ReviewedDetails } from "./made";
+import { Home } from "./home";
+import { PricingPage } from "./pricing";
 
 // The documentation loads only when a /docs page is opened.
 const DocsSite = React.lazy(() => import("./docs/DocsSite"));
@@ -291,6 +293,8 @@ function App() {
     const title = [
       ...links,
       ["/connect", "Connect AI tools"],
+      ["/ask", "Ask"],
+      ["/releases", "Releases"],
       ["/about", "About & contribute"],
       ["/privacy", "Privacy"],
       ["/terms", "Terms of service"],
@@ -361,6 +365,10 @@ function App() {
             <Developers />
           ) : pathname === "/connect" ? (
             <ConnectPage />
+          ) : pathname === "/pricing" ? (
+            <PricingPage />
+          ) : pathname === "/ask" ? (
+            <AskPage />
           ) : import.meta.env.DEV && pathname === "/dev/reader" ? (
             <React.Suspense fallback={<p>Loading…</p>}>
               <DevReader />
@@ -372,182 +380,6 @@ function App() {
       </main>
       <SiteFooter />
     </ProjectContext.Provider>
-  );
-}
-function Home() {
-  const [q, setQ] = useState("");
-  return (
-    <>
-      <section className="hero">
-        <div className="hero-copy">
-          <div className="eyebrow">
-            <span className="dot" /> OPEN KNOWLEDGE. SHARED INFRASTRUCTURE.
-          </div>
-          <h1>
-            A shared foundation
-            <br />
-            for <em>African law.</em>
-          </h1>
-          <p className="lead">
-            Public legal information, structured for people and machines. Built
-            with clear rights, traceable sources, and access that belongs to
-            everyone.
-          </p>
-          <div className="hero-actions">
-            <Link className="button primary" to="/browse">
-              Explore the corpus <ArrowRight size={17} aria-hidden="true" />
-            </Link>
-            <Link className="text-link" to="/developers">
-              Build with the data <ArrowUpRight size={17} aria-hidden="true" />
-            </Link>
-          </div>
-          <div className="pilot">
-            <span>v0.1 · Catalogue preview</span>
-            <span className="pilot-divider" />
-            <span>Jurisdictions are added as their sources are verified</span>
-          </div>
-        </div>
-        <div
-          className="hero-art"
-          role="img"
-          aria-label="A connected legal corpus with source, structure, provenance and access layers"
-        >
-          <div className="art-grid" />
-          <div className="art-top">
-            <span>THE OPEN CORPUS</span>
-            <span>v0.1</span>
-          </div>
-          <div className="orbit orbit-one" />
-          <div className="orbit orbit-two" />
-          <div className="data-card layer-back">
-            <div>
-              <Globe2 size={18} /> Authoritative sources
-            </div>
-          </div>
-          <div className="data-card layer-middle">
-            <div>
-              <ShieldCheck size={18} /> Rights & provenance
-            </div>
-          </div>
-          <div className="data-card layer-front">
-            <span className="tiny-label">STRUCTURED LEGAL DATA</span>
-            <div className="code-row">
-              <span>01</span>
-              <b>source</b>
-              <i>"official"</i>
-            </div>
-            <div className="code-row">
-              <span>02</span>
-              <b>versions</b>
-              <i>[ … ]</i>
-            </div>
-            <div className="code-row">
-              <span>03</span>
-              <b>structure</b>
-              <i>{"{ … }"}</i>
-            </div>
-            <div className="code-row">
-              <span>04</span>
-              <b>provenance</b>
-              <i>traceable</i>
-            </div>
-            <div className="card-bottom">
-              <span className="dot" /> MACHINE-READABLE BY DESIGN{" "}
-              <Code2 size={16} />
-            </div>
-          </div>
-          <div className="art-bottom">
-            <span className="dot" /> ONE PUBLIC LAYER. MANY POSSIBILITIES.
-          </div>
-        </div>
-      </section>
-      <LiveStatsBlock />
-      <section className="section">
-        <div className="section-heading">
-          <div>
-            <div className="eyebrow">EXPLORE THE COLLECTION</div>
-            <h2>Start with the source.</h2>
-          </div>
-          <Link className="text-link" to="/browse">
-            View the catalogue <ArrowRight size={17} aria-hidden="true" />
-          </Link>
-        </div>
-        <form
-          className="home-search"
-          onSubmit={(e) => {
-            e.preventDefault();
-            navigate("/browse" + (q.trim() ? "?q=" + encodeURIComponent(q.trim()) : ""));
-          }}
-        >
-          <Search size={20} aria-hidden="true" />
-          <input
-            aria-label="Search legal sources"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder="Search by title, citation, or keyword"
-          />
-          <button type="submit">
-            Search <ArrowRight size={16} />
-          </button>
-        </form>
-        <SourceList compact />
-        <div className="quiet-note">
-          <span className="dot amber" /> Today the catalogue holds details and
-          official links. Full texts are added once their rights and content
-          have been reviewed.
-        </div>
-      </section>
-      <section className="principles">
-        <div>
-          <div className="eyebrow">OPEN BY PRINCIPLE. CAREFUL BY DESIGN.</div>
-          <h2>
-            Useful data starts
-            <br />
-            with trust.
-          </h2>
-          <Link className="text-link" to="/governance">
-            Our approach to governance <ArrowUpRight size={17} aria-hidden="true" />
-          </Link>
-        </div>
-        <div className="principle">
-          <ShieldCheck />
-          <h3>Rights before release</h3>
-          <p>
-            Every source passes a rights review. Uncertain permissions never
-            become assumed permissions.
-          </p>
-        </div>
-        <div className="principle">
-          <Layers />
-          <h3>Every version, traceable</h3>
-          <p>
-            Source links, content hashes, and structural anchors keep the data
-            connected to its origin.
-          </p>
-        </div>
-        <div className="principle">
-          <Code2 />
-          <h3>Made to build on</h3>
-          <p>
-            Versioned releases anyone can download, with checksums. Useful
-            for research and software, with or without AI.
-          </p>
-        </div>
-      </section>
-      <section className="open-banner">
-        <div>
-          <div className="eyebrow">A PUBLIC LAYER, A SHARED OPPORTUNITY</div>
-          <h2>
-            For researchers. For developers.
-            <br />
-            For everyone working with law.
-          </h2>
-        </div>
-        <Link className="button light" to="/developers">
-          For developers <ArrowUpRight size={17} />
-        </Link>
-      </section>
-    </>
   );
 }
 const PAGE_SIZE = 20;
@@ -585,7 +417,6 @@ function facetLabel(name: string, f: Facet): string {
 function plural(n: number, one: string, many: string) {
   return `${n} ${n === 1 ? one : many}`;
 }
-// The catalogue for a route's query: results, filters with counts, sorting and pages. Compact, on the
 // A search as a monitor (console, "Monitor"). The search is handed over in this tab's session storage,
 // not in the address: its words stay out of the address bar, the history and any server's logs.
 const MONITOR_KEPT = ["jurisdiction", "type", "language"];
@@ -618,20 +449,15 @@ function MonitorSearch({ q, params }: { q: string; params: URLSearchParams }) {
   );
 }
 
-// home page, it shows the first few sources and a link to the rest.
+// The catalogue for a route's query: results, filters with counts, sorting and pages.
 function SourceList({
-  compact = false,
-  params = new URLSearchParams(),
+  params,
   onChange,
 }: {
-  compact?: boolean;
-  params?: URLSearchParams;
-  onChange?: (changes: Record<string, string | null>) => void;
+  params: URLSearchParams;
+  onChange: (changes: Record<string, string | null>) => void;
 }) {
-  // On the home page, tabs narrow the short list to one kind of record.
-  const [kind, setKind] = useState("");
   const [railOpen, setRailOpen] = useState(false);
-  const kinds = useRef<Facet[]>([]);
   const q = params.get("q") || "";
   const page = Math.max(1, Number(params.get("page")) || 1);
   const query = new URLSearchParams();
@@ -640,7 +466,6 @@ function SourceList({
     const value = params.get(name);
     if (value) query.set(name, value);
   }
-  if (compact && kind) query.set("type", kind);
   if (params.get("sort")) query.set("sort", params.get("sort")!);
   if (page > 1) query.set("page", String(page));
   const { data, error } = useData<BrowseResult>(
@@ -648,16 +473,14 @@ function SourceList({
   );
   const resultsRef = useRef<HTMLDivElement>(null);
   if (!data) return <Feedback error={error} />;
-  if (!kind) kinds.current = data.facets.type ?? [];
   const first = (page - 1) * PAGE_SIZE;
-  const items = compact ? data.items.slice(0, 6) : data.items;
+  const items = data.items;
   const capped = data.total > data.last_page * PAGE_SIZE;
   const selected = FILTERS.some(([name]) => params.get(name));
   const move = (next: number) => {
-    onChange?.({ page: next > 1 ? String(next) : null });
+    onChange({ page: next > 1 ? String(next) : null });
     resultsRef.current?.focus();
   };
-  const allKinds = kinds.current.reduce((n, f) => n + f.count, 0);
   const notices = data.notices ?? [];
   // A place alone that finds nothing is a place not held yet, not a search to word better.
   const place = params.get("jurisdiction");
@@ -677,14 +500,13 @@ function SourceList({
         tabIndex={-1}
         role="region"
         aria-label="Catalogue results"
-        className={"source-list " + (compact ? "compact" : "")}
+        className="source-list"
       >
         {items.map((s, i) => (
           <SourceRow
             key={s.id}
             source={s}
             number={first + i + 1}
-            compact={compact}
             query={q}
             language={params.get("language")}
           />
@@ -702,15 +524,7 @@ function SourceList({
           <Link to="/browse">Start again</Link>
         </div>
       )}
-      {compact && (
-        <div className="catalogue-pagination">
-          <p>{plural(allKinds || data.total, "source", "sources")} in the catalogue</p>
-          <Link to={"/browse" + (kind ? "?type=" + encodeURIComponent(kind) : "")}>
-            View all <ArrowRight size={16} aria-hidden="true" />
-          </Link>
-        </div>
-      )}
-      {!compact && data.last_page > 1 && (
+      {data.last_page > 1 && (
         <nav className="catalogue-pagination" aria-label="Results pages">
           <p>
             Page {page} of {data.last_page}
@@ -730,30 +544,6 @@ function SourceList({
       )}
     </>
   );
-  if (compact)
-    return (
-      <>
-        {kinds.current.length > 1 && (
-          <div className="kind-tabs" role="group" aria-label="Show one kind of record">
-            <button type="button" aria-pressed={!kind} onClick={() => setKind("")}>
-              All<span>{allKinds}</span>
-            </button>
-            {kinds.current.map((f) => (
-              <button
-                key={f.value}
-                type="button"
-                aria-pressed={kind === f.value}
-                onClick={() => setKind(kind === f.value ? "" : f.value)}
-              >
-                {typeLabel(f.value) + (f.count > 1 && !typeLabel(f.value).endsWith("s") ? "s" : "")}
-                <span>{f.count}</span>
-              </button>
-            ))}
-          </div>
-        )}
-        {list}
-      </>
-    );
   return (
     <div className="browse-grid">
       <aside
@@ -781,7 +571,7 @@ function SourceList({
                   type="button"
                   className="filter-option"
                   aria-pressed={value === f.value}
-                  onClick={() => onChange?.({ [name]: value === f.value ? null : f.value })}
+                  onClick={() => onChange({ [name]: value === f.value ? null : f.value })}
                 >
                   <span className="box" aria-hidden="true">
                     {value === f.value ? <Check size={12} /> : null}
@@ -798,7 +588,7 @@ function SourceList({
             type="button"
             className="clear-filters"
             onClick={() =>
-              onChange?.(Object.fromEntries(FILTERS.map(([name]) => [name, null])))
+              onChange(Object.fromEntries(FILTERS.map(([name]) => [name, null])))
             }
           >
             Clear filters
@@ -824,7 +614,7 @@ function SourceList({
             </button>
             <label>
               <span className="visually-hidden">Sort</span>
-              <select value={data.sort} onChange={(e) => onChange?.({ sort: e.target.value })}>
+              <select value={data.sort} onChange={(e) => onChange({ sort: e.target.value })}>
                 {q && <option value="relevance">Best match</option>}
                 <option value="title">Title A–Z</option>
                 <option value="newest">Newest first</option>

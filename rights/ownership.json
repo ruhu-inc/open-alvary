@@ -216,6 +216,7 @@
     "accounts.operator",
     "accounts.privacy",
     "accounts.seals",
+    "api.ask.library",
     "api.disclosure",
     "api.identity",
     "api.main",
@@ -313,6 +314,7 @@
     "accounts.operator",
     "accounts.privacy",
     "accounts.seals",
+    "api.ask.library",
     "api.disclosure",
     "api.identity",
     "api.main",
@@ -951,6 +953,7 @@
     }
    },
    "importers": [
+    "api.ask.library",
     "api.catalogue",
     "api.mcp",
     "api.v1",
@@ -1421,11 +1424,13 @@
    },
    "importers": [
     "accounts.access_admin",
+    "accounts.assistant",
     "accounts.billing",
     "accounts.operator",
     "accounts.privacy",
     "accounts.seals",
     "api.admin",
+    "api.ask.service",
     "api.console",
     "api.service",
     "changes.digests",
@@ -1734,6 +1739,34 @@
    "importers": [
     "api.console",
     "rights.account_restore"
+   ]
+  },
+  {
+   "fact": "Use of the assistant against a plan's allowance",
+   "writer": "accounts.assistant",
+   "tables": [
+    "accounts.ask_usage_day"
+   ],
+   "also": {
+    "accounts.privacy": "deletes what its retention period ends for"
+   },
+   "views": [],
+   "logins": {
+    "service": {
+     "ask_usage_day": [
+      "INSERT",
+      "UPDATE"
+     ]
+    },
+    "jobs": {
+     "ask_usage_day": [
+      "DELETE"
+     ]
+    }
+   },
+   "importers": [
+    "api.ask.service",
+    "api.console"
    ]
   },
   {

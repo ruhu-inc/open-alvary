@@ -19,7 +19,7 @@ import argparse
 import json
 import logging
 import os
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from urllib.parse import quote
 
 import httpx
@@ -151,7 +151,7 @@ def close_account(accounts: Accounts, person_id: str, context=None, billing=None
 
 # ---------- exports ----------
 def _stamp(value):
-    return value.isoformat() if isinstance(value, datetime) else value
+    return value.isoformat() if isinstance(value, date) else value
 
 
 def _clean(rows):
@@ -227,6 +227,15 @@ def export_person(accounts: Accounts, person_id: str) -> dict:
                     f"SELECT id, organisation_id, project_id, client_name, client_label, client_host, resource, created_at,"
                     f" last_used_at, revoked_at FROM {t(conn, 'client_grant')} WHERE person_id = :p",
                     p=person_id,
+                )
+            ),
+            # How much of the assistant they used (migration 0094); nothing asked or answered is held.
+            "assistant_usage": _clean(
+                _rows(
+                    conn,
+                    f"SELECT organisation_id, day, messages FROM {t(conn, 'ask_usage_day')} WHERE actor_id = :a"
+                    " ORDER BY day, organisation_id",
+                    a=actor or "",
                 )
             ),
             "audit_entries": _clean(
@@ -330,6 +339,12 @@ def export_organisation(accounts: Accounts, person_id: str, organisation_id: str
             f" FROM {t(conn, 'billing_subscription')} WHERE organisation_id = :o ORDER BY updated_at",
             o=organisation_id,
         )
+        assistant_usage = _rows(
+            conn,
+            f"SELECT day, sum(messages)::bigint AS messages FROM {t(conn, 'ask_usage_day')} WHERE organisation_id = :o"
+            " GROUP BY day ORDER BY day",
+            o=organisation_id,
+        )
     return json.loads(
         json.dumps(
             {
@@ -345,6 +360,7 @@ def export_organisation(accounts: Accounts, person_id: str, organisation_id: str
                 "admin_keys": accounts.list_admin_keys(person_id, organisation_id),
                 "connected_apps": accounts.list_grants(person_id, organisation_id),
                 "usage": accounts.usage(person_id, organisation_id, days=730),
+                "assistant_usage": _clean(assistant_usage),
                 "audit_log": _clean(audit),
                 "shared_monitors": _clean(shared),
                 "webhook_endpoints": _clean(endpoints),
@@ -441,6 +457,7 @@ def purge(accounts: Accounts, deleter: ProviderDeleter | None = None, now: datet
             ("keys", "api_key", "revoked_at < :y1", {}),
             ("connected_apps", "client_grant", "revoked_at < :y1", {}),
             ("usage_days", "usage_day", "day < CAST(:y2 AS date)", {}),
+            ("ask_usage_days", "ask_usage_day", "day < CAST(:y2 AS date)", {}),
             # Stripe's events, long past its three days of retries (stripe-billing §4.3).
             ("stripe_events", "stripe_webhook_event", "received_at < :d90", {}),
             # Reader reports 90 days after they were closed (migration 0060).

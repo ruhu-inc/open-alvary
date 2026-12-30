@@ -49,20 +49,20 @@ Every new organisation starts on **Starter**: free, with no card, and ready at o
 Choose your name at the bottom left of the console, then **Plan and limits**.
 
 - {1} Your current plan and its limits.
-- {2} **Request upgrade** on Pro or Team. For Enterprise, choose **Contact us**.
+- {2} **Request upgrade** on Pro, Small team or Team. For Enterprise, choose **Contact us**.
 
 ![Plan and limits: the current plan, Starter, and cards for Pro, Team and Enterprise](/guide/plans.webp)
 
 The request form asks how you will use the corpus. Only owners can request a plan.
 
 - {1} What you are building. Don't include confidential client or case details.
-- {2} The jurisdictions you need most. Pro includes 1 of your choice and Team 5; other jurisdictions still answer, at the Starter rate.
+- {2} The jurisdictions you need most. Pro includes 1 of your choice, Small team 3 and Team 5; other jurisdictions still answer, at the Starter rate.
 - {3} Roughly how many requests a day you expect.
 - {4} **Send request**.
 
 ![The upgrade request form: how you will use it, jurisdiction, expected requests a day and Send request](/guide/plan-request.webp)
 
-Your request shows as **Being reviewed**, and we reply by email. Prices for paid plans are coming; until then, we confirm each upgrade by email. You can withdraw the request while it is open.
+Your request shows as **Being reviewed**, and we reply by email. Paying online is coming; until then, we confirm each upgrade by email. You can withdraw the request while it is open.
 
 ![The plan page with the request for Pro marked Being reviewed](/guide/plan-requested.webp)
 
@@ -161,7 +161,7 @@ A monitor watches for changes to the records you care about: laws added, catalog
 - {2} Countries to follow. A country includes its states and local law.
 - {3} Kinds of change: **Added**, **Corrected**, **Text published**, **Legal effect**, **Withdrawn**, **Coverage**, **Membership**, **Suspension** and **Rights**. (**Treatment** is closed: no new change of that kind is made, so a new monitor is not offered it.)
 - {4} Optionally, a keyword from the title, citation or change summary.
-- {5} Email: **No email, inbox only**, a **Weekly digest**, or a **Daily digest** on every plan except Starter. On Team and above you can also share a monitor with your organisation.
+- {5} Email: **No email, inbox only**, a **Weekly digest**, or a **Daily digest** on every plan except Starter. On Small team and above you can also share a monitor with your organisation.
 - {6} **Create monitor**.
 
 ![The New monitor form with country, authority, series, change types, reviewed references, keyword and email options](/guide/monitor-new.webp)
@@ -233,7 +233,7 @@ Projects divide your keys, connected apps and usage, for example one for product
 
 ## Members {#members}
 
-Invite colleagues to your organisation from **Members**: choose your name at the bottom left of the console. Each member takes a seat: Starter and Pro include 1, so they have no room for a colleague; Team includes 5.
+Invite colleagues to your organisation from **Members**: choose your name at the bottom left of the console. Each member takes a seat: Starter and Pro include 1, so they have no room for a colleague; Small team includes 3 and Team 5.
 
 - {1} Their email address.
 - {2} Their role. **Admin** manages members and shared keys; **Member** creates their own keys and connects apps; **Viewer** sees access and usage only. The **Owner** also manages access and can delete the organisation.

@@ -1,0 +1,179 @@
+"""The monthly AI allowance for the assistant (/ask) (owner, 2026-12-29).
+
+What is counted is what each message costs us in model fees, so a short clarification uses little and long
+research uses more. People are shown a percentage, the date it starts again and about how many typical messages
+are left; never our costs. The plan says how many typical messages it holds (accounts/tiers.json, ai_messages),
+the whole organisation shares them, and a month is a calendar month, UTC. At the limit Ask pauses: nobody is
+charged. The answer being written when the limit is reached is finished, so a month can end slightly over.
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import UTC, date, datetime, timedelta
+
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
+
+from accounts import roles
+from accounts.store import AccountError, Accounts
+
+log = logging.getLogger("open_alvary.ask")
+# What a typical message costs, in millionths of a US dollar: $0.011, estimated from the 2026-12-28 trial and to be
+# checked against real use before a plan's number is published. A change here changes what every plan holds.
+TYPICAL = 11_000
+DEFAULT = 20  # Starter's, for a plan that names none
+LOW, PACE_DAYS, PACE_USED = 80, 3, 20  # warn at 80%; judge the pace only after 3 days and 20% used
+HISTORY_DAYS = 30
+
+
+def allowance(access: dict) -> int:
+    """How many typical messages a month the organisation's access holds; none while it is paused."""
+    if access.get("state") != "active":
+        return 0
+    named = ((access.get("tier") or {}).get("allowance") or {}).get("ai_messages", DEFAULT)
+    return max(0, int(named))
+
+
+def next_month(day: date) -> date:
+    return (day.replace(day=1) + timedelta(days=32)).replace(day=1)
+
+
+def rounded(messages: int) -> int:
+    """An estimate is not told to the last message: to the nearest 5 from 20 up, and 50 from 500 up, down."""
+    step = 50 if messages >= 500 else 5 if messages >= 20 else 1
+    return messages // step * step
+
+
+def standing(messages: int, used: int, today: date) -> dict:
+    """What people are shown. ``used`` is this month's cost in millionths of a dollar."""
+    total, resets = messages * TYPICAL, next_month(today)
+    out = used >= total
+    percent = 100 if out else min(99, max(1, round(used * 100 / total)) if used else 0)
+    left = 0 if out else rounded((total - used) // TYPICAL)
+    runs_out = None
+    if not out and today.day > PACE_DAYS and percent >= PACE_USED:
+        ends = today + timedelta(days=(total - used) * today.day // used)
+        runs_out = ends if ends < resets else None
+    state = "used_up" if out else "low" if percent >= LOW else "pace" if runs_out else "ok"
+    return {
+        "state": state,
+        "used_percent": percent,
+        "about_left": left,
+        "about_total": messages,
+        "resets_on": resets.isoformat(),
+        "runs_out_on": runs_out.isoformat() if runs_out else None,
+    }
+
+
+class Allowance:
+    def __init__(self, accounts: Accounts, today=lambda: datetime.now(UTC).date()):
+        self.accounts, self.today = accounts, today
+
+    def _standing(self, conn, organisation_id: str, access: dict) -> dict:
+        today = self.today()
+        used = conn.scalar(
+            text(
+                f"SELECT coalesce(sum(cost_micros), 0) FROM {self.accounts._t(conn, 'ask_usage_day')}"
+                " WHERE organisation_id = :o AND day >= :first AND day < :next"
+            ),
+            {"o": organisation_id, "first": today.replace(day=1), "next": next_month(today)},
+        )
+        return standing(allowance(access), int(used), today)
+
+    def of_person(self, person_id: str) -> list[dict]:
+        """The person's organisations and what each has left: any may be asked on behalf of."""
+        found = self.accounts.organisations(person_id)
+        with self.accounts.engine.connect() as conn:
+            return [
+                {
+                    "id": o["id"],
+                    "name": o["name"],
+                    "paused": o["access"]["state"] != "active",
+                    "usage": self._standing(conn, o["id"], o["access"]),
+                }
+                for o in found
+            ]
+
+    def check(self, person_id: str, organisation_id: object) -> str:
+        """The organisation to count a message against, or why it may not be sent."""
+        if not isinstance(organisation_id, str):
+            raise AccountError("invalid_input", 400, "Choose whose AI usage this counts towards.")
+        with self.accounts.engine.connect() as conn:
+            self.accounts._membership(conn, person_id, organisation_id)
+            access = self.accounts.access(organisation_id, conn)
+            if access.get("state") != "active":
+                raise AccountError("access_paused", 403, "This organisation's access is paused.")
+            now = self._standing(conn, organisation_id, access)
+        if now["state"] == "used_up":
+            again = date.fromisoformat(now["resets_on"])
+            raise AccountError(
+                "allowance_used", 429,
+                f"This month's AI usage is used up. It starts again on {again.day} {again:%B}.",
+            )  # fmt: skip
+        return organisation_id
+
+    def record(self, person_id: str, organisation_id: str, dollars: float) -> dict | None:
+        """Adds one message and what it cost, and answers what is left. An answer already given is never
+        spoilt by a failure here: it is logged, and the message goes uncounted."""
+        accounts = self.accounts
+        try:
+            with accounts.engine.begin() as conn:
+                conn.execute(
+                    text(
+                        f"INSERT INTO {accounts._t(conn, 'ask_usage_day')} AS u"
+                        " (organisation_id, day, actor_id, messages, cost_micros) VALUES (:o, :d, :a, 1, :c)"
+                        " ON CONFLICT (organisation_id, day, actor_id) DO UPDATE SET"
+                        " messages = u.messages + 1, cost_micros = u.cost_micros + EXCLUDED.cost_micros"
+                    ),
+                    {
+                        "o": organisation_id,
+                        "d": self.today(),
+                        "a": accounts._actor(conn, person_id)[1],
+                        "c": max(0, round(dollars * 1_000_000)),
+                    },
+                )
+                return self._standing(conn, organisation_id, accounts.access(organisation_id, conn))
+        except SQLAlchemyError as error:
+            log.error("ask usage not recorded: %s", type(error).__name__)
+            return None
+
+    def report(self, person_id: str, organisation_id: str) -> dict:
+        """The console's page: what is left, messages a day, and for those who manage a shared plan, how much of
+        the month's use was each member's. Never what anyone asked."""
+        accounts, today = self.accounts, self.today()
+        with accounts.engine.connect() as conn:
+            membership = accounts._membership(conn, person_id, organisation_id)
+            accounts._require(membership, "usage.read")
+            access, table = accounts.access(organisation_id, conn), accounts._t(conn, "ask_usage_day")
+            told = self._standing(conn, organisation_id, access)
+            days = conn.execute(
+                text(
+                    f"SELECT day, sum(messages) AS messages FROM {table} WHERE organisation_id = :o AND day > :since"
+                    " GROUP BY day ORDER BY day"
+                ),
+                {"o": organisation_id, "since": today - timedelta(days=HISTORY_DAYS)},
+            )
+            told["days"] = [{"day": r.day.isoformat(), "messages": int(r.messages)} for r in days]
+            told["shared"] = (((access.get("tier") or {}).get("allowance") or {}).get("members") or 1) > 1
+            told["members"] = None
+            if told["shared"] and roles.can(membership["role"], "audit.read"):
+                rows = conn.execute(
+                    text(
+                        f"SELECT u.actor_id, a.display_name AS name, sum(u.messages) AS messages, sum(u.cost_micros)"
+                        f" AS cost FROM {table} u LEFT JOIN {accounts._t(conn, 'actor')} a ON a.id = u.actor_id"
+                        " WHERE u.organisation_id = :o AND u.day >= :first AND u.day < :next"
+                        " GROUP BY u.actor_id, a.display_name ORDER BY cost DESC, a.display_name"
+                    ),
+                    {"o": organisation_id, "first": today.replace(day=1), "next": next_month(today)},
+                ).all()
+                whole = sum(r.cost for r in rows) or 1
+                told["members"] = [
+                    {
+                        "name": r.name or "Deleted account",
+                        "messages": int(r.messages),
+                        "share_percent": round(r.cost * 100 / whole),
+                    }
+                    for r in rows
+                ]
+            return told

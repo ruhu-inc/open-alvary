@@ -626,7 +626,20 @@ class LegacyRepository:
         return self.source_page(limit=limit, offset=offset, jurisdiction=jurisdiction, where=predicate)
 
     def version_gates(self, source_id: str, hashes: tuple[str, ...]) -> Iterator[VersionGate]:
+        """The policy inputs of a source's texts under these hashes, in ID order, reading no text: from the
+        gate columns where the database keeps them, as gates_of_versions does."""
         if not hashes:
+            return
+        if self._gated():
+            statement = text(
+                "SELECT id, source_id, gate_content_hash AS content_hash,"
+                " gate_verified_at AS content_verified_at FROM versions"
+                " WHERE source_id = :source AND gate_text"
+                " AND gate_content_hash = ANY(CAST(:hashes AS text[])) ORDER BY id"
+            ).bindparams(source=source_id, hashes=list(hashes))
+            asked = {"verification_status": "verified", "content_verifier": "recorded"}
+            for row in self.connection.execute(statement).mappings().all():
+                yield VersionGate.model_validate({**row, **asked})
             return
         table = tables["versions"]
         yield from self._version_gates(

@@ -26,7 +26,7 @@ export type Plan = {
     shared_watches?: boolean;
     webhook_endpoints: number;
   };
-  listing: { order: number; price: string; for?: string; limits?: string };
+  listing: { order: number; price: string; usd?: { month: number; year: number }; for?: string; limits?: string };
 };
 
 export const docPath = (slug: string) => (slug ? `/docs/${slug}` : "/docs");
@@ -45,7 +45,7 @@ function plansTable(plans: Plan[]): string {
       const custom = p.listing.limits;
       return [
         `**${p.name}**`,
-        p.listing.price,
+        p.listing.usd ? `${p.listing.price} a month` : p.listing.price,
         custom ?? n(a.requests_per_minute),
         custom ? "" : n(a.burst ?? a.requests_per_minute),
         custom ? "" : n(a.concurrency),

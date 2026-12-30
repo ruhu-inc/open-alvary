@@ -13,6 +13,7 @@
       "burst": 30,
       "concurrency": 4,
       "bytes_per_day": 200000000,
+      "ai_messages": 20,
       "jurisdictions": 1,
       "default_jurisdiction": "ng",
       "watches": 3,
@@ -43,6 +44,7 @@
       "burst": 150,
       "concurrency": 10,
       "bytes_per_day": 2000000000,
+      "ai_messages": 200,
       "jurisdictions": 1,
       "watches": 20,
       "digest": "daily",
@@ -53,9 +55,47 @@
     "listing": {
       "order": 2,
       "for": "Individuals and small products",
-      "price": "Coming soon",
+      "price": "$49",
       "action": "upgrade",
-      "note": "Monthly subscription"
+      "note": "a month, or $490 a year",
+      "usd": {
+        "month": 49,
+        "year": 490
+      }
+    }
+  },
+  {
+    "id": "small-team",
+    "name": "Small team",
+    "description": "For firms and teams of up to three.",
+    "includes": [
+      "rest",
+      "mcp"
+    ],
+    "allowance": {
+      "members": 3,
+      "requests_per_minute": 600,
+      "burst": 300,
+      "concurrency": 20,
+      "bytes_per_day": 5000000000,
+      "jurisdictions": 3,
+      "ai_messages": 600,
+      "watches": 30,
+      "digest": "daily",
+      "shared_watches": true,
+      "webhook_endpoints": 2
+    },
+    "published": true,
+    "listing": {
+      "order": 3,
+      "for": "Firms and teams of up to three",
+      "price": "$149",
+      "action": "upgrade",
+      "note": "a month, or $1,490 a year",
+      "usd": {
+        "month": 149,
+        "year": 1490
+      }
     }
   },
   {
@@ -72,6 +112,7 @@
       "burst": 600,
       "concurrency": 40,
       "bytes_per_day": 10000000000,
+      "ai_messages": 2000,
       "jurisdictions": 5,
       "watches": 50,
       "digest": "daily",
@@ -80,11 +121,15 @@
     },
     "published": true,
     "listing": {
-      "order": 3,
+      "order": 4,
       "for": "Organisations and teams",
-      "price": "Coming soon",
+      "price": "$399",
       "action": "upgrade",
-      "note": "Monthly subscription"
+      "note": "a month, or $3,990 a year",
+      "usd": {
+        "month": 399,
+        "year": 3990
+      }
     }
   },
   {
@@ -101,6 +146,7 @@
       "burst": 600,
       "concurrency": 40,
       "bytes_per_day": 10000000000,
+      "ai_messages": 2000,
       "watches": 200,
       "digest": "daily",
       "shared_watches": true,
@@ -108,7 +154,7 @@
     },
     "published": true,
     "listing": {
-      "order": 4,
+      "order": 5,
       "for": "Large or critical use",
       "price": "Custom",
       "action": "contact",
@@ -130,6 +176,7 @@
       "burst": 600,
       "concurrency": 40,
       "bytes_per_day": 10000000000,
+      "ai_messages": 2000,
       "watches": 50,
       "digest": "daily",
       "shared_watches": true,
@@ -137,7 +184,7 @@
     },
     "published": false,
     "listing": {
-      "order": 5
+      "order": 6
     }
   },
   {
@@ -154,6 +201,7 @@
       "burst": 600,
       "concurrency": 256,
       "bytes_per_day": 5000000000,
+      "ai_messages": 2000,
       "watches": 50,
       "digest": "daily",
       "shared_watches": true,
@@ -227,6 +275,7 @@
       "burst": 100,
       "concurrency": 10,
       "bytes_per_day": 250000000,
+      "ai_messages": 0,
       "watches": 0,
       "digest": "off",
       "shared_watches": false,
