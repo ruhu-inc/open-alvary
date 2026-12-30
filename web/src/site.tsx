@@ -350,6 +350,8 @@ export function SiteHeader({
   menu: boolean;
   onToggle: () => void;
 }) {
+  // Ask has its own sign-in action that preserves the pending question.
+  const account = pathname === "/ask" ? "Console" : "Sign in";
   return (
     <header>
       <Link className="brand" to="/" aria-label="openalvary home">
@@ -390,12 +392,12 @@ export function SiteHeader({
         ))}
         {/* On a phone, signing in moves into the menu; the Law check button stays beside it. */}
         <a className="nav-signin" href="/console">
-          Sign in
+          {account}
         </a>
       </nav>
       <div className="header-actions">
         <a className="header-signin" href="/console">
-          Sign in
+          {account}
         </a>
         <a className="button primary header-check" href="/agents/">
           Law check

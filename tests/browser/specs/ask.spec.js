@@ -210,3 +210,10 @@ test("Stop retains the question and lets the reader try again", async ({ page })
   await page.getByRole("button", { name: "Ask again" }).click();
   await expect(page.locator(".ask-wrong")).toHaveCount(1);
 });
+
+test("a reader already answering a question is offered the console", async ({ page }) => {
+  await serve(page);
+  await send(page, "New question");
+  await expect(page.locator(".header-signin")).toHaveText("Console", { timeout: 2500 });
+  await expect(page.locator(".header-signin")).toHaveAttribute("href", "/console");
+});
