@@ -534,8 +534,8 @@ OPERATIONS: dict[str, dict] = {
         "description": "The gazettes and official journals of a jurisdiction that OpenAlvary has checked "
         "and holds at least one public record of, in ID order: each with the name it goes by now, its "
         "earlier names, its publisher and the series it became or was split into. A record's own answer "
-        "says which series it was published in (`publications`). A series not listed is not known to Open "
-        "Alvary, not yet checked, or has no public record here: the list says nothing about whether a "
+        "says which series it was published in (`publications`). A series not listed is not known to "
+        "OpenAlvary, not yet checked, or has no public record here: the list says nothing about whether a "
         "gazette exists. There is no count of records and no list of issues: not every issue is held, and "
         "not every record is linked to its series yet. Law reports are not listed in this version.",
         "parameters": {"jurisdiction": "The jurisdiction ID, such as `ng` or `aa-ohada`. Required."},
