@@ -59,7 +59,7 @@ def read(sent: dict) -> tuple[str, str, list[dict]]:
 
 class Assistant:
     """``daily_dollars`` is a stop for the whole service, so a fault cannot run up a bill: what the database
-    counted today over every copy, or what this copy spent (failed answers too), whichever is more. A plan's monthly
+    counts today over every copy, including work on failed answers. A plan's monthly
     allowance is accounts.assistant's: ``allowance``, when given, is asked first and told what each answer cost."""
 
     def __init__(self, library, model, daily_dollars: float = 2.0):
@@ -82,9 +82,6 @@ class Assistant:
         organisation = allowance.check(person_id, sent.get("organisation")) if allowance else None
         counted = allowance.spent_today() if allowance else 0.0
 
-        def count(dollars: float) -> dict | None:
-            return allowance.record(person_id, organisation, dollars) if allowance else None
-
         with self._lock:
             now, today = time.monotonic(), datetime.now(UTC).date().isoformat()
             if today != self._day:
@@ -97,30 +94,59 @@ class Assistant:
             if len(running) >= AT_ONCE:
                 raise AccountError("already_answering", 429, "Your last question is still being answered.", 5)
             self._busy[person_id] = [*running, now]
-        return self._run(person_id, now, question, jurisdiction, history, count)
 
-    def _run(self, person_id, began, question, jurisdiction, history, count) -> Iterator[bytes]:
-        """An answer is counted when it is written, or when the reader stops it: what it cost is spent. One that
-        fails, or comes back empty or refused, is not the reader's to pay for."""
-        spend, over = Spend(), False
-        events = answer(self.library, self.model, spend, question, history, jurisdiction)
+        def release(dollars):
+            with self._lock:
+                if self._day == today:
+                    self._spent += dollars
+                left = [at for at in self._busy.pop(person_id, []) if at != now]
+                if left:
+                    self._busy[person_id] = left
+
         try:
+            reservation = (
+                allowance.reserve(person_id, organisation, self.daily_dollars)
+                if isinstance(allowance, Allowance)
+                else None
+            )
+        except Exception:
+            release(0)
+            raise
+
+        def settle(dollars, charge):
+            if reservation:
+                return allowance.record(
+                    person_id, organisation, dollars, reservation=reservation, charge=charge
+                )
+            if allowance and charge:
+                return allowance.record(person_id, organisation, dollars)
+            return None
+
+        stream = self._run(question, jurisdiction, history, settle, release)
+        next(stream)  # Enter the finally block even if sending the headers fails.
+        return stream
+
+    def _run(self, question, jurisdiction, history, settle, release) -> Iterator[bytes]:
+        spend, settled = Spend(), False
+        events = answer(self.library, self.model, spend, question, history, jurisdiction)
+        stopped = False
+        try:
+            yield b""
             for event in events:
-                over = event["type"] in ("done", "error")
                 left = None
-                if event["type"] == "done" and event["status"] in ("ok", "cut_short"):
-                    left = count(spend.dollars)
+                if event["type"] in ("done", "error"):
+                    settled = True
+                    left = settle(spend.dollars, event.get("status") in ("ok", "cut_short"))
                 yield (json.dumps(event, ensure_ascii=False) + "\n").encode()
                 if left:
                     yield (json.dumps({"type": "usage", "usage": left}) + "\n").encode()
         except GeneratorExit:
-            events.close()  # first: the writer adds what it had written so far
-            if not over and spend.dollars:
-                count(spend.dollars)
+            stopped = True
             raise
         finally:
-            with self._lock:
-                self._spent += spend.dollars
-                left = [at for at in self._busy.pop(person_id, []) if at != began]
-                if left:
-                    self._busy[person_id] = left
+            try:
+                events.close()  # collect partial model usage before accounting
+                if not settled:
+                    settle(spend.dollars, stopped and spend.dollars > 0)
+            finally:
+                release(spend.dollars)

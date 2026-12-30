@@ -227,6 +227,8 @@ SERVICE = Login(
             "api_key": f"SELECT ({KEY_COLUMNS}), INSERT, UPDATE (expires_at, revoked_at, revoked_reason, rotated_from, deleted_at)",
             # What the assistant used of a plan's monthly allowance (migration 0094): counts, never words.
             "ask_usage_day": WRITE,
+            "ask_pending": "SELECT, INSERT, DELETE",
+            "ask_failed_day": WRITE,
             "audit_event": "SELECT, INSERT",
             # Stripe billing (migration 0059): the console's checkout and the webhooks that grant paid access.
             "billing_customer": WRITE,
@@ -295,6 +297,8 @@ JOBS = Login(
             "actor": READ,
             "api_key": "SELECT (revoked_at), DELETE",
             "ask_usage_day": "SELECT (day), DELETE",
+            "ask_failed_day": "SELECT (day), DELETE",
+            "ask_pending": "SELECT (expires_at), DELETE",
             "audit_event": "SELECT, INSERT, DELETE",
             "audit_seal": "SELECT, INSERT",
             # The daily Stripe reconciliation (accounts.billing reconcile): it records a subscription found only
