@@ -1,8 +1,8 @@
 """The monthly AI allowance for the assistant (/ask) (owner, 2026-12-29).
 
 What is counted is what each message costs us in model fees, so a short clarification uses little and long
-research uses more. People are shown a percentage, the date it starts again and about how many typical messages
-are left; never our costs. The plan says how many typical messages it holds (accounts/tiers.json, ai_messages),
+research uses more. People see a percentage and the reset date. Counts stay in the ledger.
+The plan says how many typical messages it holds (accounts/tiers.json, ai_messages),
 the whole organisation shares them, and a month is a calendar month, UTC. At the limit Ask pauses: nobody is
 charged. The answer being written when the limit is reached is finished, so a month can end slightly over.
 """
@@ -53,7 +53,7 @@ def standing(messages: int, used: int, today: date) -> dict:
     """What people are shown. ``used`` is this month's cost in millionths of a dollar."""
     total, resets = messages * TYPICAL, next_month(today)
     out = used >= total
-    percent = 100 if out else min(99, max(1, round(used * 100 / total)) if used else 0)
+    percent = 100 if out else min(99, max(1, used * 100 // total) if used else 0)
     left = 0 if out else rounded((total - used) // TYPICAL)
     runs_out = None
     if not out and today.day > PACE_DAYS and percent >= PACE_USED:
