@@ -70,7 +70,7 @@ export function Terms() {
       <section>
         <h2>1. Who we are</h2>
         <p>
-          OpenAlvary is operated by {OPERATOR}, a Delaware company whose registered address is {ADDRESS}
+          OpenAlvary is operated by {OPERATOR}, a Delaware company whose registered address is {ADDRESS}{" "}
           ("we", "us"). These terms are an agreement between us and you,
           the person creating or using a developer account, and, where you act for an organisation, that
           organisation too.

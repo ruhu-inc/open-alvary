@@ -291,8 +291,11 @@ export function PricingPage() {
           );
         })}
       </div>
+      <p className="price-tax">
+        Prices are in US dollars and don’t include tax. Any VAT or sales tax due is added at checkout, before you pay.
+      </p>
       <p className="price-fine">
-        Prices are in US dollars, before any tax. A jurisdiction is a country whose law you read, not where you are based.{" "}
+        A jurisdiction is a country whose law you read, not where you are based.{" "}
         Buying a plan follows the <Link to="/plan-terms">paid plan terms</Link>.
       </p>
 

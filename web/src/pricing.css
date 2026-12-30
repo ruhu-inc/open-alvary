@@ -27,7 +27,8 @@
 .price-plan li svg { margin-top: 3px; }
 .price-tick { color: var(--accent); flex: none; }
 .price-no { color: #909090; }
-.price-fine { font-size: 13px; margin: 20px 0 0; line-height: 1.6; }
+.price-tax { font-size: 15px; margin: 22px 0 0; line-height: 1.6; color: #1a1a1a; }
+.price-fine { font-size: 13px; margin: 8px 0 0; line-height: 1.6; }
 .price-fine a { text-decoration: underline; text-underline-offset: 2px; }
 
 .price-usage, .price-compare, .price-faq { margin-top: 136px; }
