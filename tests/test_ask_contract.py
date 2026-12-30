@@ -258,3 +258,29 @@ def test_a_law_altering_two_different_acts_does_not_change_both_sections_of_each
     law.held["new"] = [passage("new", "sec_3", "Constitution (Amendment) Act", wording)]
     changes, _ = read_later_law(law, law.laws["new"], "constitution of the republic", True)
     assert set(changes) == {"139"}
+
+
+@pytest.mark.parametrize(
+    "locator, fragment",
+    [
+        ("sec_4", "#section-4"),
+        ("sec_4__subsec_2", "#section-4-subsec-2"),
+        ("sch_1", "#schedule-1"),
+        ("art_9", "#article-9"),
+        ("document", ""),
+    ],
+)
+def test_reader_links_use_the_published_page_address_not_an_internal_node_id(locator, fragment):
+    item = passage("old", locator, OLD, FEE).but(anchor_id="nod_internal")
+    data = source(1, item, Library())
+    assert data["url"] == f"https://texts.example.test/sources/old{fragment}"
+    assert data["anchor_id"] == "nod_internal"
+
+
+def test_the_later_law_link_opens_the_amending_section_when_known():
+    items = next(
+        e["items"]
+        for e in answer(Library(), Model(), Spend(), "What is the fee?", [], "ng")
+        if e["type"] == "sources"
+    )
+    assert items[0]["changes"][0]["url"] == "https://texts.example.test/sources/new#section-2"

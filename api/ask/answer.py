@@ -16,6 +16,7 @@ from api.ask import changes
 from api.ask.library import JURISDICTIONS, Library, LibraryError, Passage
 from api.ask.model import Model, ModelError, Spend
 from api.ask.research import fit, research
+from api.reports import page_anchor
 from retrieval.verify import VerifyToolError, match_quote, normalize_quote
 
 log = logging.getLogger("open_alvary.ask")
@@ -100,6 +101,15 @@ def _same(a: Passage, b: Passage | None) -> bool:
     return b is not None and (a.source_id, a.locator) == (b.source_id, b.locator)
 
 
+def _reader_url(library: Library, source_id: str, passage: Passage | None) -> str:
+    # The public reader addresses provisions by locator. The internal node
+    # ID identifies a passage for follow-ups but is not a page fragment.
+    url = f"{library.base}/sources/{source_id}"
+    if passage and passage.source_id == source_id and passage.locator not in ("", "document"):
+        url += "#" + page_anchor({"locator": passage.locator})
+    return url
+
+
 def source(n: int, p: Passage, library: Library) -> dict:
     try:
         law = library.law(p.source_id)
@@ -109,11 +119,11 @@ def source(n: int, p: Passage, library: Library) -> dict:
         "n": n, "source_id": p.source_id, "anchor_id": p.anchor_id, "part": p.part, "title": p.title, "citation": p.citation,
         "heading": p.heading, "text": p.text, "status": law.status if law else None,
         "status_note": law.status_note if law else "", "official_url": law.official_url if law else None,
-        "url": f"{library.base}/sources/{p.source_id}#{p.anchor_id}",
+        "url": _reader_url(library, p.source_id, p),
         "changes": [
             {"effect": c.effect, "by": c.by_provision or c.by_title, "found": c.found, "in_text": c.in_text, "when": c.when,
              "whole": c.whole, "did": c.words if c.whole else "",
-             "url": f"{library.base}/sources/{c.by_source}" if c.by_source else None}
+             "url": _reader_url(library, c.by_source, c.passage) if c.by_source else None}
             for c in p.changes
         ],
         "changes_note": p.changes_note,
