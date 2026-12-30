@@ -259,6 +259,9 @@ NG_GUIDANCE = "ng-guidance-1"
 # (jurisdiction, type) in RULES names it yet: ng-guidance-1 reads every guideline and circular as it did, and its
 # approvals stand, until the owner decides the cutover (G1).
 NG_GUIDANCE_2 = "ng-guidance-2"
+# The earlier rules a new reading only adds to. An approval made under them covers a text the new rules read exactly
+# alike, node for node, so a cutover asks again only for the documents it reads differently (2026-12-30).
+ADDS_TO = {NG_GUIDANCE_2: frozenset({NG_GUIDANCE})}
 JUDGMENT = "judgment-paragraphs-1"
 JUDGMENT_TYPES = {"judgment", "ruling"}
 # Nigeria's instruments made under an Act (statutory instruments, a regulator's orders, rules of court and
@@ -1354,6 +1357,15 @@ class Structure:
     @property
     def structure_hash(self) -> str:
         return hashlib.sha256(canonical_json(self.canonical()).encode()).hexdigest()
+
+
+def approval_covers(bound: tuple, made: tuple) -> bool:
+    """Whether what an approval bound (its text's and structure's hashes, serialization profile and rules)
+    is what is made of the document now. The rules may have moved on to ones that only add to those approved
+    (ADDS_TO); the text and the structure must still be the same, byte for byte."""
+    *was, approved_by = bound
+    *now, rules_id = made
+    return was == now and (approved_by == rules_id or approved_by in ADDS_TO.get(rules_id, ()))
 
 
 def rules_key(document: dict) -> tuple[str, str]:

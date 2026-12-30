@@ -1962,6 +1962,46 @@ def test_a_text_approved_as_it_stands_stays_public_though_this_run_could_not_bui
     assert public_texts(store) == [("rw-law", "en")] and summary["texts"]["withdrawn"] == 0
 
 
+def test_an_approval_stands_when_the_new_rules_only_add_and_read_its_text_alike(
+    both_decisions, store, tmp_path, monkeypatch
+):
+    """A cutover to rules that only add (structure.ADDS_TO) publishes from the approvals given under the
+    old ones, and leaves a text already public as it is; under any other rules the approval is asked again."""
+    from dataclasses import replace
+
+    from workbench import structure
+
+    collection = Collection(tmp_path)
+    collection.add("rw-law", "rw-law")
+    collection.run(store)
+    before = [v.id for v in store.load().versions]
+    collection.add("rw-law-2", "rw-law-2", words="Le Fonds prête.", raw="9" * 64)
+    old = collection.docs["rw-law"]["built"].rules_id
+    for doc in ("rw-law", "rw-law-2"):
+        built = collection.docs[doc]["built"]
+        collection.docs[doc]["built"] = replace(built, structure=replace(built.structure, rules_id="new-2"))
+
+    def deployed(name):
+        real = publish._file_digest
+        monkeypatch.setattr(
+            publish,
+            "_file_digest",
+            lambda path: name if path.as_posix().endswith("workbench/structure.py") else real(path),
+        )
+
+    deployed("undeclared")
+    summary = collection.run(store)["countries"]["rw"]
+    assert all("approve it again" in summary["texts_skipped"][doc] for doc in ("rw-law", "rw-law-2"))
+
+    monkeypatch.setattr(structure, "ADDS_TO", {"new-2": frozenset({old})})
+    deployed("declared")
+    summary = collection.run(store)["countries"]["rw"]
+    assert not summary["texts_skipped"] and summary["texts"]["published"] == 1
+    assert public_texts(store) == [("rw-law", "en"), ("rw-law-2", "en")]
+    after = [v.id for v in store.load().versions]
+    assert len(after) == 2 and set(before) < set(after)  # the public one keeps its version
+
+
 def test_a_judgment_anonymised_later_comes_down_in_every_language_and_stays_down(
     both_decisions, store, tmp_path
 ):

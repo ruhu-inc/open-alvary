@@ -113,7 +113,7 @@ from schema.models import (
     TreatyStatus,
 )
 from schema.record import EVENTS
-from workbench import content
+from workbench import content, structure
 from workbench.content import Library
 from workbench.record_view import label_of, steps_for
 from workbench.review import Review
@@ -1977,9 +1977,9 @@ def texts_from_workbench(
                 f"{len(built.errors)} problem(s) in its text's structure, first: {built.errors[0].message}"
             )
             continue
-        bound = (head.get("text_sha256"), head.get("structure_sha256"))
-        made = (head.get("serialization_profile"), head.get("structure_rules"))
-        if bound != (built.text_sha256, built.structure_sha256) or made != (built.profile_id, built.rules_id):
+        bound = tuple(head.get(key) for key in TEXT_SUBSTANCE)
+        made = (built.text_sha256, built.structure_sha256, built.profile_id, built.rules_id)
+        if not structure.approval_covers(bound, made):
             found.skipped[act["id"]] = (
                 "its approval does not cover this text and structure (approved before they were bound, "
                 "or the rules changed): approve it again"

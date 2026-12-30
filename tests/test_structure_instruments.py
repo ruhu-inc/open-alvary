@@ -455,3 +455,25 @@ def test_ng_guidance_1_stays_as_its_approvals_read_it():
     assert "sec_2.1" not in by_locator(result)
     assert structure.RULES[("ng", "guideline")] == structure.RULES[("ng", "circular")] == "ng-guidance-1"
     assert structure.NG_GUIDANCE_2 not in structure.RULES.values()
+
+
+def test_an_approval_stands_under_rules_that_only_add_to_its_own_and_read_the_text_alike():
+    made = ("text", "nodes", "profile", structure.NG_GUIDANCE_2)
+    assert structure.approval_covers(("text", "nodes", "profile", structure.NG_GUIDANCE), made)
+    assert structure.approval_covers(made, made)
+    for other in (
+        ("text", "other nodes", "profile", structure.NG_GUIDANCE),  # read differently: approved again
+        ("other text", "nodes", "profile", structure.NG_GUIDANCE),
+        ("text", "nodes", "other profile", structure.NG_GUIDANCE),
+        ("text", "nodes", "profile", structure.NG_SUBSIDIARY),  # rules it does not add to
+        ("text", "nodes", "profile", None),
+    ):
+        assert not structure.approval_covers(other, made)
+    # Only forwards: what the new rules read and someone approved is not covered by the old ones.
+    assert not structure.approval_covers(made, ("text", "nodes", "profile", structure.NG_GUIDANCE))
+    assert not structure.approval_covers((None,) * 4, made)
+
+
+def test_the_new_guidance_rules_read_an_ordinary_guideline_exactly_as_the_old_ones():
+    old, new = (build(GUIDELINE, rules=r)[1] for r in (structure.NG_GUIDANCE, structure.NG_GUIDANCE_2))
+    assert len(old.nodes) > 3 and old.structure_hash == new.structure_hash
