@@ -4277,6 +4277,7 @@ header nav a {
   display: grid;
   grid-template-columns: minmax(0, 700px) minmax(280px, 400px);
   grid-template-rows: auto 1fr;
+  align-content: start;
   justify-content: space-between;
   gap: 0 64px;
   padding: 28px 0 56px;

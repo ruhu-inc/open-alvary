@@ -217,3 +217,20 @@ test("a reader already answering a question is offered the console", async ({ pa
   await expect(page.locator(".header-signin")).toHaveText("Console", { timeout: 2500 });
   await expect(page.locator(".header-signin")).toHaveAttribute("href", "/console");
 });
+
+for (const width of [1280, 860, 390])
+  test(`a short follow-up answer stands right under its question at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const short = [
+      { type: "sources", items: [] },
+      { type: "text", text: "OpenAlvary does not hold a matching text." },
+      { type: "done", status: "ok", proof: "signed", cited: [], quotes: [] },
+    ];
+    await serve(page, [short, short]);
+    await send(page, "First?");
+    await send(page, "Second?");
+    const question = await page.locator(".ask-question").last().boundingBox();
+    const answer = await page.locator(".ask-answer").last().boundingBox();
+    expect(answer.y - (question.y + question.height)).toBeLessThan(40);
+    expect(question.height).toBeLessThan(80);
+  });
