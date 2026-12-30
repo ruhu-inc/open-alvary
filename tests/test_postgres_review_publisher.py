@@ -68,8 +68,8 @@ def test_the_publisher_reads_what_publishing_needs_and_writes_only_its_own_table
         assert not asked.warning_looks("rw-x") and not asked.structures_for(["rw-x"])
         for question in ("latest_pages", "latest_details", "latest_component_details"):
             assert not getattr(asked, question)("rw-x")
-        for question in ("approved_ids", "names", "latest_statuses"):
-            getattr(asked, question)()
+        assert asked.names(["app@example.org"]) == {"app@example.org": "App"}
+        assert not asked.approved_ids() and not asked.latest_statuses(["rw-x"])
         for statement in FORBIDDEN:
             with publisher.connect() as db, pytest.raises(ProgrammingError, match="permission denied"):
                 db.execute(text(statement))
