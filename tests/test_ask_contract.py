@@ -39,6 +39,7 @@ def test_question_without_any_passage_cannot_get_a_rule_from_the_writer():
     events = list(answer(library, writer, Spend(), "What does the missing law require?", [], "ng"))
     words = "".join(e["text"] for e in events if e["type"] == "text")
     assert words.startswith("OpenAlvary does not hold") and writer.messages == []
+    assert "Nigeria only" in words
     assert '"OpenAlvary does not hold"' in RULES and "Open Alvary" not in RULES
 
 
@@ -284,3 +285,18 @@ def test_the_later_law_link_opens_the_amending_section_when_known():
         if e["type"] == "sources"
     )
     assert items[0]["changes"][0]["url"] == "https://texts.example.test/sources/new#section-2"
+
+
+@pytest.mark.parametrize("words", ["**Status: In force** [1].", "In force [1].", "The Act is in force [1]."])
+def test_an_unconfirmed_law_cannot_be_labelled_in_force(words):
+    from api.ask.answer import checked_status
+
+    assert "not checked" in checked_status(words, {1})
+    assert checked_status(words, {2}) == words
+
+
+def test_a_qualification_does_not_remove_the_historical_rule():
+    from api.ask.answer import checked_status
+
+    caution = "The original fee was five units. We cannot confirm whether the Act is in force [1]."
+    assert checked_status(caution, {1}) == caution
