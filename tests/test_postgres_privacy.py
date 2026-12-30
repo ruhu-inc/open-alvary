@@ -201,3 +201,27 @@ def test_the_console_deletes_only_with_the_email_typed_and_sends_a_confirmation(
     assert gone.status_code == 200 and "oa_console=" in gone.headers.get("set-cookie", "")
     assert mailer.sent[-1].subject == "Your OpenAlvary account was deleted"
     assert browser.get("/api/v1/me").status_code == 401
+
+
+@pytest.mark.parametrize("scope", ["me", "organisation"])
+def test_downloads_include_ask_activity_dates_without_counts_or_fees(accounts, scope):
+    from test_postgres_console import FakeProvider, app_provider, client, onboard
+
+    from accounts.assistant import Allowance
+    from api.console import create_console_app
+
+    fake = FakeProvider()
+    browser = client(create_console_app(accounts, app_provider(fake)))
+    org, headers, _ = onboard(browser, fake)
+    owner = browser.get("/api/v1/me").json()["person"]["id"]
+    day = datetime.now(UTC).date()
+    usage = Allowance(accounts, lambda: day)
+    for amount in (0.009, 0.012):
+        usage.record(owner, org, amount)
+    route = "me" if scope == "me" else f"organisations/{org}"
+    response = browser.post(f"/api/v1/{route}/export", headers=headers)
+    assert response.status_code == 200 and "attachment" in response.headers["content-disposition"]
+    expected = {"day": day.isoformat()}
+    if scope == "me":
+        expected["organisation_id"] = org
+    assert response.json()["assistant_usage"] == [expected]

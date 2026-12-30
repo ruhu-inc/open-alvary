@@ -98,6 +98,13 @@ export async function signOut() {
   } catch {
     // Unreachable: the sign-in page, as before.
   }
+  try {
+    sessionStorage.removeItem("oa_ask");
+    sessionStorage.removeItem("oa_ask_now");
+    localStorage.removeItem("oa_ask_organisation");
+  } catch {
+    // Browser storage is optional.
+  }
   location.assign(next);
 }
 

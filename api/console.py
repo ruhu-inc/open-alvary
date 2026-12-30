@@ -36,6 +36,7 @@ import secrets
 import time
 import uuid
 from collections.abc import Callable
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from html import escape
@@ -47,10 +48,11 @@ from anyio import CancelScope, CapacityLimiter, to_thread
 from fastapi import BackgroundTasks, Depends, FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
+from sqlalchemy.exc import SQLAlchemyError
 
 from accounts import billing as billing_module
 from accounts import mail, policies, privacy, roles
-from accounts.assistant import Allowance
+from accounts.assistant import Allowance, public_usage
 from accounts.store import AccountError, Accounts, Context, about_answers
 from api.admission import client_address
 from api.ask.service import JURISDICTIONS, Assistant
@@ -724,6 +726,12 @@ def create_console_app(
 
     # ---------- your data: export and deletion (MAC-14) ----------
     def attachment(data: dict, name: str) -> Response:
+        # A download can list the days Ask was used. Counts and model fees stay in the ledger.
+        if "assistant_usage" in data:
+            data["assistant_usage"] = [
+                {key: row[key] for key in ("organisation_id", "day") if key in row}
+                for row in data["assistant_usage"]
+            ]
         return Response(
             json.dumps(data, ensure_ascii=False, indent=2, default=str),
             media_type="application/json",
@@ -1576,37 +1584,61 @@ def create_console_app(
             raise AccountError("not_available", 404, "Ask is not available here yet.")
 
     def may_ask(session: dict) -> None:
-        if accounts.person(session["person_id"])["policies_pending"]:
+        person = accounts.person(session["person_id"])
+        if person["policies_pending"] or ("display_name" in person and not person["display_name"]):
             raise AccountError("setup_needed", 403, "Finish setting up your account first.")
+
+    @contextmanager
+    def asking(request: Request, *, write=False):
+        offered()
+        try:
+            session = guard(request, write=write)
+            may_ask(session)
+            yield session
+        except SQLAlchemyError:
+            raise AccountError(
+                "unavailable", 503, "Ask could not reach the database. Please try again."
+            ) from None
+
+    async def ask_body(request: Request):
+        # Bound the body before parsing, including requests without Content-Length.
+        offered()
+        data = bytearray()
+        async for block in request.stream():
+            if len(data) + len(block) > 512 * 1024:
+                raise AccountError("too_large", 413, "The conversation is too long. Start a new one.")
+            data.extend(block)
+        try:
+            return json.loads(data)
+        except (ValueError, RecursionError):
+            return NOT_JSON
 
     @app.get("/api/v1/ask")
     def ask_state(request: Request):
-        offered()
-        session = guard(request)
-        may_ask(session)
-        return {
-            "csrf": session["csrf"],
-            "jurisdictions": [{"id": k, "name": v} for k, v in JURISDICTIONS.items()],
-            "organisations": allowance.of_person(session["person_id"]),
-        }
+        with asking(request) as session:
+            organisations = allowance.of_person(session["person_id"])
+            # Use the largest remaining allowance as the default without sending its size.
+            organisations.sort(key=lambda o: (o["usage"]["state"] == "used_up", -o["usage"]["about_left"]))
+            return {
+                "csrf": session["csrf"],
+                "conversation_scope": hashlib.sha256(("ask:" + session["csrf"]).encode()).hexdigest(),
+                "jurisdictions": [{"id": k, "name": v} for k, v in JURISDICTIONS.items()],
+                "organisations": [o | {"usage": public_usage(o["usage"])} for o in organisations],
+            }
 
     @app.post("/api/v1/ask")
-    def ask(request: Request, sent: object = Depends(json_sent)):
-        offered()
-        session = guard(request, write=True)
-        may_ask(session)
-        return AnswerStream(
-            assistant.ask(session["person_id"], body(sent), allowance),
-            media_type="application/x-ndjson",
-            headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
-        )
+    def ask(request: Request, sent: object = Depends(ask_body)):
+        with asking(request, write=True) as session:
+            return AnswerStream(
+                assistant.ask(session["person_id"], body(sent), allowance),
+                media_type="application/x-ndjson",
+                headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+            )
 
     @app.get("/api/v1/organisations/{organisation_id}/ai-usage")
     def ai_usage(request: Request, organisation_id: str):
-        session = guard(request)
-        if assistant is None:
-            raise AccountError("not_available", 404, "Ask is not available here yet.")
-        return allowance.report(session["person_id"], organisation_id)
+        with asking(request) as session:
+            return public_usage(allowance.report(session["person_id"], organisation_id))
 
     # Declared last: every console API route above wins over this.
     @app.api_route("/api/{rest:path}", methods=["GET", "POST", "PATCH", "DELETE", "PUT"])

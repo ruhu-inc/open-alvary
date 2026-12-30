@@ -457,6 +457,8 @@ def purge(accounts: Accounts, deleter: ProviderDeleter | None = None, now: datet
             ("keys", "api_key", "revoked_at < :y1", {}),
             ("connected_apps", "client_grant", "revoked_at < :y1", {}),
             ("usage_days", "usage_day", "day < CAST(:y2 AS date)", {}),
+            ("ask_failed_days", "ask_failed_day", "day < CAST(:y2 AS date)", {}),
+            ("ask_pending", "ask_pending", "expires_at < now()", {}),
             ("ask_usage_days", "ask_usage_day", "day < CAST(:y2 AS date)", {}),
             # Stripe's events, long past its three days of retries (stripe-billing §4.3).
             ("stripe_events", "stripe_webhook_event", "received_at < :d90", {}),

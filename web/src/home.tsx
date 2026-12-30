@@ -61,7 +61,7 @@ function AskBox({ state }: { state: AskState }) {
       <p className="home-note">
         Asking needs a free account. Reading and <Link to="/browse">searching the law</Link> does not.{" "}
         <br />
-        It finds and quotes the law; it does not give legal advice.
+        OpenAI receives your question. Leave out private details. This is legal information only.
       </p>
     </>
   );
@@ -108,18 +108,18 @@ function Example({ asking }: { asking: boolean }) {
       <div className="home-card">
         <h2>{asking ? QUESTIONS[0] : "Time to answer an information request"}</h2>
         <p>
-          A public institution must respond <b>“within 7 days after the application is received”</b>
+          A public institution must usually respond <b>“within 7 days after the application is received”</b>
           <span className="home-cite">1</span>
         </p>
         <p>
-          It must either give you the information or say in writing that it refuses<span className="home-cite">1</span>
+          It must give you the information or explain its refusal in writing. Sections 6 to 8 qualify this rule.<span className="home-cite">1</span>
         </p>
         <div className="home-source">
-          <Link to="/sources/ng-foi-act-2011">1 · Freedom of Information Act, 2011</Link>
+          <Link to="/sources/ng-foi-act-2011#section-4">1 · Freedom of Information Act, 2011</Link>
           <span>Section 4 · Nigeria · official copy linked</span>
         </div>
         <ul>
-          {["Quotation matches the published text", "In force", "No later change recorded"].map((said) => (
+          {["Quotation matches section 4", "Recorded as in force", "Check the law for exceptions"].map((said) => (
             <li key={said}>
               <Check size={15} strokeWidth={2.4} aria-hidden="true" />
               {said}
@@ -165,7 +165,7 @@ export function Home() {
       here = false;
     };
   }, []);
-  const asking = state !== "off" && state !== "unreachable";
+  const asking = state !== "loading" && state !== "off" && state !== "unreachable";
   return (
     <div className="home">
       <section className="hero" data-waiting={state === "loading" || undefined}>
@@ -180,8 +180,8 @@ export function Home() {
           </h1>
           <p className="lead">
             {asking
-              ? "Answers drawn only from legal texts reviewed against the official copy. Every quotation is checked, and every source is one click away."
-              : "Legal texts reviewed against the official copy, with their status, their changes and a link to every official source."}
+              ? "Ask uses published legal texts. Follow the citations to check the answer against the law."
+              : "Read published legal texts. Check the recorded status, changes and links to official sources."}
           </p>
           {asking ? <AskBox state={state} /> : <SearchBox />}
         </div>
@@ -218,13 +218,13 @@ export function Home() {
         </div>
         <div className="principle">
           <MessageSquareQuote aria-hidden="true" />
-          <h3>Every quotation checked</h3>
-          <p>Quoted words are matched to the provision they cite. A quotation that does not match is marked, not hidden.</p>
+          <h3>{asking ? "Check the quotations" : "Read the source"}</h3>
+          <p>{asking ? "Ask compares quotations with the cited words. It flags a mismatch so you can check the source." : "Open a law to read its provisions and see where the text came from."}</p>
         </div>
         <div className="principle">
           <Clock aria-hidden="true" />
-          <h3>Current, or it says so</h3>
-          <p>Each law is checked for repeal and amendment. If a later law changed it, you are told and shown where.</p>
+          <h3>Check for changes</h3>
+          <p>Look for recorded amendments and repeals. Our collection may miss later changes.</p>
         </div>
       </section>
       <section className="open-banner">

@@ -1,6 +1,7 @@
 /* The home page's own parts; everything else is the site's (style.css). Space does the separating between
    sections, so they carry no rules. */
 .home .hero { align-items: start; padding-top: 104px; padding-bottom: 136px; }
+.home .hero-copy { min-width: 0; }
 .home .hero .lead { margin-bottom: 26px; }
 .home .live-stats, .home .principles, .home .open-banner { margin-bottom: 136px; }
 .home .principles { border-top: 0; padding-top: 0; margin-top: 0; }

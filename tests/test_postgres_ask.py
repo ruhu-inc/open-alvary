@@ -125,3 +125,12 @@ def test_one_text_of_a_record_is_read_without_its_others(store, monkeypatch):
         with store.engine.begin() as connection, pytest.raises(SourceUnavailable):
             LegacyCatalogue(LegacyRepository(connection)).version(asked.id)
     assert len(read) == 3
+
+
+def test_only_published_records_not_the_readers_queries_are_cached(store):
+    publish_act(store, UNITS)
+    own = StoreLibrary(store)
+    assert own.search("repaid from salary", "ng")
+    own.catalogue("private search terms", "ng")
+    assert "private search terms" not in repr(own._kept.items)
+    assert "repaid from salary" not in repr(list(own._kept.items))

@@ -37,6 +37,7 @@ def test_nobody_is_shown_what_it_costs_us():
     [
         (0, 0, "ok"),
         (0.01, 1, "ok"),
+        (159.99, 79, "ok"),
         (160, 80, "low"),
         (199.9, 99, "low"),
         (200, 100, "used_up"),

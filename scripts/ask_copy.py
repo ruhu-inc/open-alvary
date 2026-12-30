@@ -29,6 +29,7 @@ from sqlalchemy.engine import make_url
 
 from api.store import Store, engine_for
 from changes.record import namespace
+from rights.policy import served_by_hash
 from schema.models import Corpus
 
 HOME = Path(__file__).resolve().parent.parent / "private-staging" / "ask-local" / "copy"
@@ -183,6 +184,7 @@ def batches(records: list[dict], seeded: Corpus):
         return Corpus.model_validate({**base, "languages": list(tongues.values()), **rows})
 
     for at in range(0, len(sources), BATCH):
+        published = set()
         some, rights, versions, parts = sources[at : at + BATCH], [], [], []
         for s in some:
             if not (HOME / f"{s['id']}.text.json").exists():
@@ -192,7 +194,10 @@ def batches(records: list[dict], seeded: Corpus):
             pages = [p for p in pages if p["text"]]
             first = pages[0]["text"]["id"] if pages else None
             if pages:
-                rights.append(read(f"{s['id']}.rights.json")["record"] | {"privacy_status": "cleared"})
+                grant = read(f"{s['id']}.rights.json")
+                rights.append(grant["record"] | {"privacy_status": "cleared", "approved_versions": []})
+                if (grant.get("decision") or {}).get("full_text") is True:
+                    published.add(s["id"])
             # The page opens the last reading of a file. The others in its language and of its date are earlier
             # readings, so each is named as the one the next corrects, and the page's own comes last.
             pages.sort(key=lambda p: (p["text"]["id"] == first, p["text"]["retrieved_at"], p["text"]["id"]))
@@ -211,7 +216,13 @@ def batches(records: list[dict], seeded: Corpus):
                     "content_verified_at": shown["retrieved_at"],
                 })  # fmt: skip
                 parts += nested(s["id"], shown, page["nodes"])
-        yield corpus(sources=some, rights=rights, versions=versions, structure=parts)
+        batch = corpus(sources=some, rights=rights, versions=versions, structure=parts)
+        # The public rights view omits internal version IDs. Name only the published
+        # versions in this copy that still pass the original hash and rights checks.
+        for record in batch.rights:
+            if record.source_id in published:
+                record.approved_versions = served_by_hash(record, batch.versions)
+        yield batch
 
     known, links = {s["id"] for s in sources}, []
     for s in (s for s in sources if (HOME / f"{s['id']}.rel.json").exists()):

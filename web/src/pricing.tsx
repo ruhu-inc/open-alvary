@@ -120,7 +120,7 @@ const compared = (ask: boolean): [string, Row[]][] => [
                   : agreed(p, `${times(p, STARTER, "ai_messages")} times Starter${p.allowance.members > 1 ? ", shared" : ""}`),
             ],
             ["Jurisdictions the assistant covers", () => "Nigeria for now"],
-            ["Every quotation checked against the text", () => true],
+            ["Quotation checks against cited text", () => true],
           ],
         ],
       ]
@@ -176,7 +176,7 @@ const questions = (ask: boolean): [string, string][] => [
     ? [
         [
           "How is AI usage counted?",
-          "By the AI computing each message takes: how much the AI models read and write, and which models do the work. A short follow-up uses little and long research uses more. An answer that fails is not counted. API and MCP requests do not use it.",
+          "Usage depends on the models and how much they read and write. A short follow-up uses little. Longer research uses more. Stopping an answer counts the work already done. Failed answers and API or MCP requests do not count.",
         ],
       ]
     : []) as [string, string][]),
@@ -222,7 +222,7 @@ const CONTACT = "mailto:hello@ruhu.ai?subject=OpenAlvary%20Enterprise";
 
 export function PricingPage() {
   const [yearly, setYearly] = useState(false);
-  const [ask, setAsk] = useState(true);
+  const [ask, setAsk] = useState(false);
   const [waiting, setWaiting] = useState(true);
   useEffect(() => {
     let here = true;
@@ -295,7 +295,7 @@ export function PricingPage() {
         Prices are in US dollars and don’t include tax. Any VAT or sales tax due is added at checkout, before you pay.
       </p>
       <p className="price-fine">
-        A jurisdiction is a country whose law you read, not where you are based.{" "}
+        Choose the jurisdiction whose law you need, wherever you are based.{" "}
         Buying a plan follows the <Link to="/plan-terms">paid plan terms</Link>.
       </p>
 
@@ -312,7 +312,7 @@ export function PricingPage() {
             </div>
             <div>
               <b>32% used</b>
-              <span>Resets on the 1st</span>
+              <span>Resets on the 1st at midnight UTC</span>
             </div>
             <div className="price-meter" role="img" aria-label="Example: 32% of the month’s AI usage is used">
               <span />

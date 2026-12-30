@@ -803,6 +803,39 @@ def test_a_section_that_a_chosen_one_refers_to_is_read_with_it():
     assert [p.locator for p in got] == ["sec_8", "sch_4"]
 
 
+def test_of_the_sections_named_in_a_list_the_one_that_answers_the_question_is_read():
+    chosen = passage(
+        "old", "sch_5", OLD, "CODE OF CONDUCT\nSections 66, 107 (1), 172 and 292\nSections 5 and 6 of the Police Act apply.",
+    )  # fmt: skip
+    others = [
+        passage("old", "sec_66", OLD, "No person shall be qualified for election if he is a lunatic."),
+        passage("old", "sec_107", OLD, "No person shall be qualified for a House of Assembly."),
+        passage("old", "sec_172", OLD, "A public officer shall observe the Code."),
+        passage(
+            "old", "sec_292", OLD, "A judge shall not after leaving office appear as a legal practitioner."
+        ),
+        passage("old", "sec_6", OLD, "A retired judge may appear as a legal practitioner."),
+        passage("old", "sec_293", OLD, "A retired judge may appear as a legal practitioner."),
+    ]
+    lists = {"old": [chosen, *others]}
+    got = research.pointed(["may a retired judge appear as a legal practitioner"], [chosen], lists)
+    assert got[0].locator == "sec_292"
+    assert not {"sec_6", "sec_293"} & {p.locator for p in got}
+    assert research.pointed(["may a retired judge appear"], [chosen, *others], lists) == []
+
+
+def test_a_section_named_by_what_was_chosen_is_left_when_it_is_not_near_the_question():
+    chosen = passage("old", "sch_5", OLD, "FORMS\nSection 900")
+    meanings = passage(
+        "old", "sec_1", OLD, '"Minister" means the Minister ;\n"home" has the meaning in section 901 ;\n"Board" means the Board.',
+    )  # fmt: skip
+    near = [passage("old", f"sec_{n}", OLD, f"A wallet limit of {n} naira a day.") for n in range(2, 20)]
+    far = passage("old", "sec_900", OLD, "The day on which a home for children is approved by the State.")
+    best = passage("old", "sec_901", OLD, "The wallet limit a day.")
+    lists = {"old": [chosen, meanings, far, best, *near]}
+    assert research.pointed(["wallet limit a day"], [chosen, meanings], lists) == []
+
+
 @pytest.mark.parametrize(
     "status, note, told",
     [
@@ -867,3 +900,21 @@ def test_rewording_the_whole_conversation_is_written_from_all_of_it(heard):
     assert "The Agency may sue." in model.asked and FEE in model.asked
     assert "every earlier answer" in model.asked
     assert [m["content"] for m in model.messages if m["role"] == "assistant"][0].startswith("Answer 1")
+
+
+def test_a_law_without_indexable_words_is_not_a_match():
+    other = passage("other", "sec_1", "Other", "——")
+    assert research.inside(["fee"], [[other]], set(), 2) == []
+
+
+def test_a_cross_reference_can_never_replace_an_existing_selection(monkeypatch):
+    selected = [passage("old", f"sec_{n}", OLD, "text") for n in range(research.MAX_PASSAGES)]
+    extra = passage("old", "sec_99", OLD, "extra")
+    monkeypatch.setattr(research, "pick", lambda *args, **options: (selected, []))
+    monkeypatch.setattr(research, "pointed", lambda *args: [extra])
+    library = Library()
+    library.held["old"] = selected + [extra]
+    library.search = lambda *args: selected[:1]
+    with ThreadPoolExecutor(4) as pool:
+        events = list(research.research(library, Model(), Spend(), "What is the fee?", [], "ng", pool))
+    assert events[-1] == ("found", selected)

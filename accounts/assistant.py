@@ -1,8 +1,8 @@
 """The monthly AI allowance for the assistant (/ask) (owner, 2026-12-29).
 
 What is counted is what each message costs us in model fees, so a short clarification uses little and long
-research uses more. People are shown a percentage, the date it starts again and about how many typical messages
-are left; never our costs. The plan says how many typical messages it holds (accounts/tiers.json, ai_messages),
+research uses more. People see a percentage and the reset date. Counts stay in the ledger.
+The plan says how many typical messages it holds (accounts/tiers.json, ai_messages),
 the whole organisation shares them, and a month is a calendar month, UTC. At the limit Ask pauses: nobody is
 charged. The answer being written when the limit is reached is finished, so a month can end slightly over.
 """
@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, date, datetime, timedelta
+from uuid import uuid4
 
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
@@ -25,6 +26,9 @@ TYPICAL = 11_000
 DEFAULT = 20  # Starter's, for a plan that names none
 LOW, PACE_DAYS, PACE_USED = 80, 3, 20  # warn at 80%; judge the pace only after 3 days and 20% used
 HISTORY_DAYS = 30
+# Hold room for a long answer until its actual token usage arrives. Only one
+# answer can start against the final fraction of either allowance.
+RESERVE = 100_000
 
 
 def allowance(access: dict) -> int:
@@ -49,7 +53,7 @@ def standing(messages: int, used: int, today: date) -> dict:
     """What people are shown. ``used`` is this month's cost in millionths of a dollar."""
     total, resets = messages * TYPICAL, next_month(today)
     out = used >= total
-    percent = 100 if out else min(99, max(1, round(used * 100 / total)) if used else 0)
+    percent = 100 if out else min(99, max(1, used * 100 // total) if used else 0)
     left = 0 if out else rounded((total - used) // TYPICAL)
     runs_out = None
     if not out and today.day > PACE_DAYS and percent >= PACE_USED:
@@ -64,6 +68,20 @@ def standing(messages: int, used: int, today: date) -> dict:
         "resets_on": resets.isoformat(),
         "runs_out_on": runs_out.isoformat() if runs_out else None,
     }
+
+
+def public_usage(usage: dict) -> dict:
+    """Only percentages and dates leave Ask. Counts remain available for data exports."""
+    out = {k: usage[k] for k in ("state", "used_percent", "resets_on", "runs_out_on")}
+    if "shared" in usage:
+        members = usage["members"]
+        out["shared"] = usage["shared"]
+        out["members"] = (
+            [{"name": m["name"], "share_percent": m["share_percent"]} for m in members]
+            if members
+            else members
+        )
+    return out
 
 
 class Allowance:
@@ -81,15 +99,68 @@ class Allowance:
         )
         return standing(allowance(access), int(used), today)
 
-    def spent_today(self) -> float:
-        """What every organisation's answers cost today, in dollars: the day's stop is one for the whole service,
-        however many copies of it run. An answer that failed is not here; the copy that wrote it counts it."""
-        with self.accounts.engine.connect() as conn:
-            table = self.accounts._t(conn, "ask_usage_day")
-            used = conn.scalar(
-                text(f"SELECT coalesce(sum(cost_micros), 0) FROM {table} WHERE day = :d"), {"d": self.today()}
+    def _spent(self, conn, day):
+        usage = self.accounts._t(conn, "ask_usage_day")
+        failed = self.accounts._t(conn, "ask_failed_day")
+        return int(
+            conn.scalar(
+                text(
+                    f"SELECT coalesce((SELECT sum(cost_micros) FROM {usage} WHERE day = :d), 0)"
+                    f" + coalesce((SELECT cost_micros FROM {failed} WHERE day = :d), 0)"
+                ),
+                {"d": day},
             )
-        return int(used) / 1_000_000
+        )
+
+    def spent_today(self) -> float:
+        """Completed and failed model work across every server in the current UTC day."""
+        with self.accounts.engine.connect() as conn:
+            return self._spent(conn, self.today()) / 1_000_000
+
+    @staticmethod
+    def _lock(conn):
+        # A short transaction shared by admissions and settlements. No connection
+        # stays checked out while waiting for the model, the reader or the network.
+        conn.execute(text("SELECT pg_advisory_xact_lock(hashtextextended('open-alvary:ask-budget', 0))"))
+
+    def reserve(self, person_id: str, organisation_id: str, daily_dollars: float) -> tuple[str, date]:
+        with self.accounts.engine.begin() as conn:
+            self._lock(conn)
+            day, ident = self.today(), str(uuid4())
+            self.accounts._membership(conn, person_id, organisation_id)
+            access = self.accounts.access(organisation_id, conn)
+            self._allowed(self._standing(conn, organisation_id, access), access)
+            pending = self.accounts._t(conn, "ask_pending")
+            usage = self.accounts._t(conn, "ask_usage_day")
+            conn.execute(text(f"DELETE FROM {pending} WHERE expires_at <= now()"))
+            params = {"o": organisation_id, "d": day, "start": day.replace(day=1), "end": next_month(day)}
+            total = allowance(access) * TYPICAL
+            spent = self._spent(conn, day)
+            if spent >= daily_dollars * 1e6:
+                raise AccountError(
+                    "daily_limit", 429, "Ask has reached its limit for today. Try again tomorrow.", 3600
+                )
+            busy = conn.execute(
+                text(
+                    f"SELECT (SELECT count(*) FROM {pending} WHERE day = :d) * :amount >= :left"
+                    f" OR (SELECT count(*) FROM {pending} WHERE organisation_id = :o AND day >= :start AND day < :end)"
+                    f" * :amount + (SELECT coalesce(sum(cost_micros), 0) FROM {usage}"
+                    " WHERE organisation_id = :o AND day >= :start AND day < :end) >= :total"
+                ),
+                params | {"amount": RESERVE, "left": round(daily_dollars * 1e6) - spent, "total": total},
+            ).scalar_one()
+            if busy is True:
+                raise AccountError(
+                    "already_answering",
+                    429,
+                    "Another answer is using the remaining allowance. Try again shortly.",
+                    5,
+                )
+            conn.execute(
+                text(f"INSERT INTO {pending} (id,organisation_id,day) VALUES (:id,:o,:d)"),
+                params | {"id": ident},
+            )
+        return ident, day
 
     def of_person(self, person_id: str) -> list[dict]:
         """The person's organisations and what each has left: any may be asked on behalf of."""
@@ -112,23 +183,51 @@ class Allowance:
         with self.accounts.engine.connect() as conn:
             self.accounts._membership(conn, person_id, organisation_id)
             access = self.accounts.access(organisation_id, conn)
-            if access.get("state") != "active":
-                raise AccountError("access_paused", 403, "This organisation's access is paused.")
-            now = self._standing(conn, organisation_id, access)
+            self._allowed(self._standing(conn, organisation_id, access), access)
+        return organisation_id
+
+    @staticmethod
+    def _allowed(now: dict, access: dict) -> None:
+        if access.get("state") != "active":
+            raise AccountError("access_paused", 403, "This organisation's access is paused.")
         if now["state"] == "used_up":
             again = date.fromisoformat(now["resets_on"])
             raise AccountError(
                 "allowance_used", 429,
                 f"This month's AI usage is used up. It starts again on {again.day} {again:%B}.",
             )  # fmt: skip
-        return organisation_id
 
-    def record(self, person_id: str, organisation_id: str, dollars: float) -> dict | None:
-        """Adds one message and what it cost, and answers what is left. An answer already given is never
-        spoilt by a failure here: it is logged, and the message goes uncounted."""
+    def record(
+        self,
+        person_id: str,
+        organisation_id: str,
+        dollars: float,
+        *,
+        reservation: tuple[str, date] | None = None,
+        charge: bool = True,
+    ) -> dict | None:
+        """Settle a reservation once, in its original day. Never bill a failed answer to a member."""
         accounts = self.accounts
         try:
             with accounts.engine.begin() as conn:
+                self._lock(conn)
+                day = self.today()
+                if reservation:
+                    ident, day = reservation
+                    pending = accounts._t(conn, "ask_pending")
+                    conn.execute(text(f"DELETE FROM {pending} WHERE id = :id"), {"id": ident})
+                amount = max(0, round(dollars * 1_000_000))
+                if not charge:
+                    if amount:
+                        failed = accounts._t(conn, "ask_failed_day")
+                        conn.execute(
+                            text(
+                                f"INSERT INTO {failed} AS f (day,cost_micros) VALUES (:d,:c)"
+                                " ON CONFLICT (day) DO UPDATE SET cost_micros = f.cost_micros + EXCLUDED.cost_micros"
+                            ),
+                            {"d": day, "c": amount},
+                        )
+                    return None
                 conn.execute(
                     text(
                         f"INSERT INTO {accounts._t(conn, 'ask_usage_day')} AS u"
@@ -136,12 +235,7 @@ class Allowance:
                         " ON CONFLICT (organisation_id, day, actor_id) DO UPDATE SET"
                         " messages = u.messages + 1, cost_micros = u.cost_micros + EXCLUDED.cost_micros"
                     ),
-                    {
-                        "o": organisation_id,
-                        "d": self.today(),
-                        "a": accounts._actor(conn, person_id)[1],
-                        "c": max(0, round(dollars * 1_000_000)),
-                    },
+                    {"o": organisation_id, "d": day, "a": accounts._actor(conn, person_id)[1], "c": amount},
                 )
                 return self._standing(conn, organisation_id, accounts.access(organisation_id, conn))
         except SQLAlchemyError as error:
