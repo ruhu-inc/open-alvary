@@ -5,6 +5,7 @@ correction is offered only at its own line, and an approval covers the original 
 import hashlib
 import json
 import os
+import re
 from copy import deepcopy
 
 import pytest
@@ -185,6 +186,37 @@ def test_a_change_another_reading_of_the_page_has_is_a_correction():
 def test_no_other_reading_excuses_a_lost_figure_sign_or_negative(was, now):
     """E06: the only other reading had missed the same word."""
     assert asked([was], [now], {"ocr": now}) and asked([was], [now])
+
+
+@pytest.mark.parametrize("was,now", [
+    ("3. Such limitation shallnot hinder supply.", "3. Such limitation shall hinder supply."),
+    ("3. The licence is nottransferable.", "3. The licence is transferable."),
+    ("3. The value does notexceed 40% of the price.", "3. The value does exceed 40% of the price."),
+    ("3. It shallnotexceed 40% of the price.", "3. It shall exceed 40% of the price."),
+    ("3. It isno defence.", "3. It is defence."),
+])  # fmt: skip
+def test_a_negative_the_scan_joined_to_a_word_is_never_lost_unasked(was, now):
+    """B4: the other reading had missed it too, and it was not seen inside the word."""
+    assert asked([was], [now]) and asked([was], [now], {"ocr": now})
+    parted = re.sub(r"(not|no)(?=\w)|(?<=\w)(?=not?\b)", lambda m: f"{m[0]} ", was)
+    assert asked([was], [parted]) == asked([was], [parted], {"ocr": now}) == []
+
+
+def test_an_answer_about_one_clause_says_nothing_of_another():
+    """B2: "not" was taken out of section 3 by a flag's answer and put back; section 4 then lost its own."""
+    lines = ["2. Citation.", "3. It shall not apply to children.", "4. The permit shall not be extended."]
+    flag = {"severity": "high", "kind": "only_in_primary", "primary": "not", "tokens": [5, 6],
+            "checks": {"docai-ocr": ""}, "readers_disagreeing": ["docai-ocr"]}  # fmt: skip
+    page = {"page": 1, "nodes": [para(line) for line in lines], "flags": [flag], "checks": {}}
+    answer = {content.flag_id(1, flag): {"decision": "use_check", "reader": "docai-ocr"}}
+
+    def left(*without):
+        units = [para(x.replace(" not", "") if n in without else x) for n, x in enumerate(lines)]
+        saved = {"page": 1, "revision": 1, "units": units, "resolutions": answer}
+        return [i.message for i in source_regions.left_out({"pages": [page]}, [saved], "en")]
+
+    assert left() == left(1) == []
+    assert len(left(2)) == len(left(1, 2)) == 1 and "4. The permit shall" in left(1, 2)[0]
 
 
 def test_what_a_person_took_from_another_reading_is_not_asked_again():
@@ -967,6 +999,14 @@ SCHEDULES = [
     (("SCHEDULE ONE", "SCHEDULE TWO"), ("SCHEDULE ONE", "SCHEDULE TWO"), "SCHEDULE TWO"),
     (("FIRST SCHEDULE", "SECOND SCHEDULE"), ("SCHEDULE ONE", "SCHEDULE TWO"), "SCHEDULE TWO"),
     (("SCHEDULE ONE", "SCHEDULE THREE"), ("FIRST SCHEDULE", "SECOND SCHEDULE"), None),
+    # B3: a number with a letter, and "No."
+    (("SCHEDULE 1", "SCHEDULE 1A"), ("SCHEDULE 1", "SCHEDULE 1A"), "SCHEDULE 1A"),
+    (("SCHEDULE 1", "SCHEDULE 2A"), ("SCHEDULE 1", "SCHEDULE 2A"), "SCHEDULE 2A"),
+    (("SCHEDULE IA", "SCHEDULE IB"), ("SCHEDULE IA", "SCHEDULE IB"), "SCHEDULE IB"),
+    (("SCHEDULE NO. 1", "SCHEDULE NO. 2"), ("SCHEDULE NO. 1", "SCHEDULE NO. 2"), "SCHEDULE NO. 2"),
+    (("SCHEDULE 1", "SCHEDULE 1A"), ("SCHEDULE 1", "SCHEDULE 1B"), None),
+    # B1: "I" is one, and no letter where the schedules are numbered.
+    (("SCHEDULE IX", "SCHEDULE I"), ("SCHEDULE IX", "SCHEDULE X"), None),
 ]
 
 
@@ -998,12 +1038,29 @@ def test_an_entry_opens_the_schedule_it_names_or_none(listed, over, opens):
         assert said.startswith(opens) and "12 per cent" in said and not asked
 
 
-@pytest.mark.parametrize("words,numbers", [
-    ("SCHEDULE TWO", {2}), ("Second Schedule", {2}), ("Schedule 2", {2}), ("SCHEDULE B", {2}),
-    ("Schedule XIV", {14}), ("Annexure V", {5, 22}), ("SCHEDULE", set()), ("Schedule of fees", set()),
+@pytest.mark.parametrize("words,said,number", [
+    ("SCHEDULE TWO", "two", (2,)), ("Second Schedule", "second", (2,)), ("Schedule 2", "2", (2,)),
+    ("2nd SCHEDULE", "2nd", (2,)), ("SCHEDULE NO. 2", "2", (2,)), ("SCHEDULE No 2: Fees", "2", (2,)),
+    ("Schedule XIV", "xiv", (14,)), ("Annexure V", "v", (5,)), ("SCHEDULE B", "b", (2,)),
+    ("SCHEDULE 1A", "1a", (1, "a")), ("Schedule 1(A)", "1a", (1, "a")), ("SCHEDULE 1-A", "1a", (1, "a")),
+    ("SCHEDULE 1 A", "1a", (1, "a")), ("SCHEDULE IA", "ia", (1, "a")), ("SCHEDULE A1", "a1", (1, "1")),
+    ("SCHEDULE 1-Forms", "1", (1,)), ("SCHEDULE 1. 1. Forms", "1", (1,)),
+    ("SCHEDULE 1 A list of fees", "1", (1,)),
+    ("SCHEDULE", None, None), ("Schedule of fees", None, None), ("SCHEDULE OF FEES", None, None),
 ])  # fmt: skip
-def test_the_number_a_schedule_is_called_by(words, numbers):
-    assert structure_inventory._schedule_named(words)[1] == numbers
+def test_the_number_a_schedule_is_called_by(words, said, number):
+    assert structure_inventory._schedule_named(words)[1:] == (said, number)
+
+
+@pytest.mark.parametrize("listed,over,opens", [
+    ("ANNEXURE I", ["ANNEXURE IX"], []), ("ANNEXURE I", ["ANNEXURE IX", "ANNEXURE 1"], [1]),
+    ("ANNEXURE I", ["ANNEXURE H", "ANNEXURE I"], [1]), ("ANNEXURE I", ["ANNEXURE A", "ANNEXURE 9"], [1]),
+    ("ANNEXURE V", ["ANNEXURE 5", "ANNEXURE 22"], [0]), ("ANNEXURE B", ["ANNEXURE II"], [0]),
+])  # fmt: skip
+def test_one_letter_is_a_number_or_a_letter_as_the_others_are(listed, over, opens):
+    """B1: "Annexure I" opened Annexure IX, the ninth, where the text has no Annexure I."""
+    named = [structure_inventory._schedule_named(words) for words in (listed, *over)]
+    assert structure_inventory._schedules_called(named[0], named[1:], named) == opens
 
 
 def test_a_list_in_a_second_language_opens_the_text_in_that_language():

@@ -315,6 +315,23 @@ def _weighed(words: list[str]) -> Counter:
     return Counter(filter(_telling, parts))
 
 
+def _hidden(gone: list[str], new: list[str]) -> bool:
+    """Whether what a word lost is a word that weighs, which the scan had joined to it: "shallnot" is now
+    "shall", "nottransferable" "transferable" (B4)."""
+
+    def cut(was: str, now: str) -> bool:
+        size = len(was) - len(now)
+        return size > 0 and any(
+            was[at : at + size] in WEIGHTY and was[:at] + was[at + size :] == now
+            for at in range(len(now) + 1)
+        )
+
+    if cut("".join(gone), "".join(new)):
+        return True
+    left = [word for word in new if word not in gone]
+    return any(cut(word, other) for word in gone if word not in new for other in left)
+
+
 def _respelt(
     gone: list[str], new: list[str], page_words: Counter, language: str | None = None, same_marks=False
 ) -> bool:
@@ -333,7 +350,7 @@ def _respelt(
         )
     if was == now or was.translate(SAME_GLYPH) == now.translate(SAME_GLYPH):
         return True
-    if not now or _weighed(gone) != _weighed(new):
+    if not now or _weighed(gone) != _weighed(new) or _hidden(gone, new):
         return False
     pairs = list(zip(gone, new, strict=True)) if len(gone) == len(new) else [(was, now)]
     for one, other in pairs:
@@ -361,7 +378,8 @@ class _Page:
 
     def __init__(self, source, units, parts: list[list[str]], checks: list, language: str | None, chosen=()):
         self.source, self.units, self.language = source, units, language
-        self.chosen = list(chosen)  # (what the machine read, what a person took from another reading instead)
+        # (What the machine read, what a person took from another reading instead, where on the page that was.)
+        self.chosen = list(chosen)
         self.words = Counter(word for words in source for word in _bares(words))
         # Words now on the page that no part of the original accounts for: where something moved may be.
         self.whole_parts = [_bares(words) for words in parts]
@@ -374,12 +392,19 @@ class _Page:
             at += len(words)
         self._maps: list[dict[int, int]] | None = None
 
-    def was_chosen(self, gone: list[str], new: list[str]) -> bool:
-        """Whether a person answered a flag about these very words by taking the other reading of them: they are
-        not asked again. Each such answer accounts for one change."""
+    def was_chosen(self, gone: list[str], new: list[str], first: int, last: int) -> bool:
+        """Whether a person answered a flag about these very words, the first to the last of the whole page, by
+        taking the other reading of them: they are not asked again. Each such answer accounts for one change, and
+        says nothing of the same word in another clause (B2)."""
         for one in self.chosen:
-            read, taken = one
-            if _times(gone, read) and (_times(new, taken) if new else not _times(gone, taken)):
+            read, taken, at = one
+            if not _times(gone, read) or not (_times(new, taken) if new else not _times(gone, taken)):
+                continue
+            size = at[1] - at[0]
+            # Of the same words twice running, a comparison names either.
+            places = [at[0] + size * n for n in (-1, 0, 1)]
+            said = self.flat[at[0] : at[1]]
+            if any(p <= first and last <= p + size and self.flat[p : p + size] == said for p in places):
                 self.chosen.remove(one)
                 return True
         return False
@@ -470,14 +495,14 @@ def _dropped(
         words, spoken = (page.words, page.language) if page else (Counter(), language)
         if not unmarked and _respelt(gone, new, words, spoken, beside[0] == beside[1]):
             continue
-        if page and page.was_chosen(gone, new):
+        if page and page.was_chosen(gone, new, start + a, start + b):
             continue
         twice = _doubled(said, here, a, b) and not (page and page.printed_twice(gone))
         if not new and (twice or page and page.moved(gone, there, a == 0)):
             continue
         # Another reading may have missed the very word that is lost: it excuses no figure, no sign and no word
         # that turns or bounds a sentence (E06). A person says so, by answering the flag or this question.
-        weighs = unmarked or bool(_weighed(gone) - _weighed(new))
+        weighs = unmarked or bool(_weighed(gone) - _weighed(new)) or _hidden(gone, new)
         if page and not weighs and page.also_read(start + a, start + b, there[c:d]):
             continue
         near = (
@@ -664,17 +689,40 @@ def _shown(words: str) -> str:
     return f"{words[: SHOWN // 2]} […{len(words) - SHOWN} more characters, {mark}…] {words[-SHOWN // 2 :]}"
 
 
-def _chosen(page: dict, now: dict) -> list[tuple[list[str], list[str]]]:
+def _flagged(flag: dict, read: list[str], said: list[str]) -> tuple[int, int] | None:
+    """Where on its page (``said``, bare) the words a flag is about stand: where the flag says, or the one place
+    that has them. A flag counts the words of the page as the editor does (editor.js, tokenMap)."""
+    first, last = flag["tokens"]
+    if [word for word in said[first:last] if word] == read:
+        return first, last
+    solid = [at for at, word in enumerate(said) if word]
+    words, size = [said[at] for at in solid], len(read)
+    found = [at for at in range(len(words) - size + 1) if words[at : at + size] == read]
+    return (solid[found[0]], solid[found[0] + size - 1] + 1) if len(found) == 1 else None
+
+
+def _chosen(page: dict, now: dict, source: list[list[str]], lifted: dict) -> list[tuple]:
     """What a person said of the flags of a page as it now stands by taking another reader's words: (the words
-    first read, the words taken)."""
+    first read, the words taken, where they stand among the page's words but for those ``lifted`` out)."""
     answers = content.standing(page, now.get("resolutions")) if now.get("resolutions") else {}
-    out = []
-    for flag in content.page_flags(page) if answers else ():
+    if not answers:
+        return []
+    said = [word for words in source for word in _bares(words)]
+    out, places = [], [(r, n) for r, words in enumerate(source) for n in range(len(words))]
+    before = [0]
+    for place in places:
+        before.append(before[-1] + (place not in lifted))
+    for flag, own in zip(content.page_flags(page), page["flags"], strict=True):
         answer = answers.get(flag["id"]) or {}
         taken = (flag.get("checks") or {}).get(answer.get("reader"))
-        if answer.get("decision") == "use_check" and isinstance(taken, str):
-            read = str(flag.get("primary") or "").split()
-            out.append(tuple([w for w in _bares(words) if w] for words in (read, taken.split())))
+        if answer.get("decision") != "use_check" or not isinstance(taken, str):
+            continue
+        read, taken = (
+            [w for w in _bares(words.split()) if w] for words in (str(flag.get("primary") or ""), taken)
+        )
+        at = _flagged(own, read, said) if read else None
+        if at and before[at[1]] - before[at[0]] == at[1] - at[0]:
+            out.append((read, taken, (before[at[0]], before[at[1]])))
     return out
 
 
@@ -703,7 +751,12 @@ def _outcomes(page: dict, now: dict, language: str | None = None) -> list[dict]:
         _bares(words.split()) for words in (page.get("checks") or {}).values() if isinstance(words, str)
     ]
     whole = _Page(
-        left_source, units, [part for own in parts for part in own], checks, language, _chosen(page, now)
+        left_source,
+        units,
+        [part for own in parts for part in own],
+        checks,
+        language,
+        _chosen(page, now, source, from_),
     )
     kept_words = {place for places in moved.values() for place in places}
     for unit, words in enumerate(units):
