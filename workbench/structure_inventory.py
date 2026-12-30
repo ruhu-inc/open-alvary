@@ -415,7 +415,7 @@ def _link_schedules(raw, nodes):
     it opens nothing. Returns the entries that open nothing, and those that opened none and now do."""
     named = {n.locator: _schedule_named(_opening(raw, n)) for n in nodes.values() if n.kind == "schedule"}
     places, others = list(named), list(named.values())
-    entries = [(n, _schedule_named(_opening(raw, n))) for n in nodes.values() if n.kind == "contents_entry"]
+    entries = [(n, _schedule_named(_listed(raw, n))) for n in nodes.values() if n.kind == "contents_entry"]
     lost, joined = [], []
     for entry, said in entries:
         if not said or not said[1]:
@@ -441,28 +441,11 @@ def _more_name(words):
     words = IN_BRACKETS.sub(r"\1 \2", words)
     found = A_SCHEDULE.match(words)
     after = re.findall(r"\w+", words[found.end() :].casefold()) if found else []
-    short = takewhile(lambda w: re.search(r"\d", w) or len(w) <= 3 and w not in SMALL_WORDS, after)
+    short = takewhile(lambda w: re.search(r"\d", w) or len(w) <= 2 and w not in SMALL_WORDS, after)
     return tuple(short)
 
 
-SMALL_WORDS = {
-    "of",
-    "for",
-    "the",
-    "to",
-    "on",
-    "in",
-    "and",
-    "or",
-    "by",
-    "an",
-    "de",
-    "des",
-    "du",
-    "la",
-    "le",
-    "les",
-}
+SMALL_WORDS = {*"of for the to on in and or by an de des du la le les under with".split()}
 
 
 def _two_names(raw, nodes, schedules):
@@ -487,9 +470,24 @@ def _two_names(raw, nodes, schedules):
     return lost
 
 
+PAGE_GIVEN = re.compile(r"\s*(?:\.\s?|…\s?){2,}\w*\s*$|\s*…\s*\w*\s*$|[\s.,]+\d+\s*$")
+
+
 def _listed(raw, entry):
-    """A contents entry's first line, less the page it gives after it."""
-    return re.sub(r"[\s.…]+\d+\s*$", "", _opening(raw, entry)) if entry.label else _opening(raw, entry)
+    """A contents entry's first line, less the page it gives after it: "SCHEDULE 1 A ...... 15". The number of
+    "SCHEDULE 1" is no page."""
+    whole = _opening(raw, entry)
+    less = PAGE_GIVEN.sub("", whole)
+    named, short = _schedule_named(whole), _schedule_named(less)
+    return whole if named and named[1] and not (short and short[1]) else less
+
+
+def _goes_on(raw, at):
+    """Whether what is printed at a place goes on from the line above it: "Amendment of the First", "Schedule to
+    the principal Act"."""
+    above = raw[:at].decode().rstrip()
+    last = re.search(r"(\w+)\W*$", above.rsplit("\n", 1)[-1])
+    return above.endswith(",") or bool(last) and last[1].casefold() in {*SMALL_WORDS, *ORDINALS}
 
 
 def _schedule_lines(raw, contents, entries):
@@ -499,7 +497,8 @@ def _schedule_lines(raw, contents, entries):
     for line in raw[contents.start : contents.end].split(b"\n") if contents else ():
         words = line.decode().strip()
         if words and len(words.split()) <= 12 and _schedule_named(words):
-            if at > entries[0].start and not any(e.start <= at < e.end for e in entries):
+            inside = any(e.start <= at < e.end for e in entries)
+            if at > entries[0].start and not inside and not _goes_on(raw, at):
                 out.append(at)
         at += len(line) + 1
     return out
@@ -521,7 +520,7 @@ def _leave_schedules(raw, nodes):
                 names.pop(0)
                 over = True
             if _schedule_named(_opening(raw, entry)):
-                over = entry
+                over = over if _goes_on(raw, entry.start) else entry
                 continue
             target = nodes.get(entry.target)
             schedule = nodes.get(over.target) if over and over is not True else None

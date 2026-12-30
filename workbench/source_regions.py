@@ -269,11 +269,11 @@ def _marks(words: list[str], first: int, last: int) -> Counter:
 
 FIGURES = re.compile(r"\d+")
 # One amount written in groups: "12,500", "12 500", "12, 000". "99, 100" may be two figures.
-GROUPED = re.compile(r"(?<![\d.,])[1-9]\d{0,2}(?:(?:,|\s|\s*,\s*(?=000))\d{3})+(?![\d,])")
-# "sections 44, 103" are two, whatever stands between them.
+GROUPED = re.compile(r"(?<![\d.,])[1-9]\d{0,2}(?:(?:,|\s|\s*,\s*(?=000))\d{3})+(?!\d|,\d)")
+# "sections 44, 103" are two, whatever stands between them and however long the list; so is a figure after "12, 14,".
 PROVISIONS = re.compile(
     r"\b(?:sections?|ss?|articles?|arts?|regulations?|regs?|rules?|paragraphs?|paras?|items?|parts?|chapters?|"
-    r"orders?|schedules?|clauses?|subsections?|ingingo)\b\W*(?:(?:\d[\w()]*|and|or|to|et|ou|à|na)\W+)*$",
+    r"orders?|schedules?|clauses?|subsections?|ingingo)\b\W*(?:(?:\d[\w()]*|[a-z](?=\))|and|or|to|et|ou|à|na)\W+)*$|\d\)?[,;]\s+$",
     re.IGNORECASE,
 )
 
@@ -521,7 +521,7 @@ def _dropped(
         unmarked = (
             only_marks
             or bool(_marks(said, a, b) - _marks(now, c, d))
-            or _run_together(said[a:b], now[c:d], " ".join(said[max(0, a - 6) : a]))
+            or _run_together(said[a:b], now[c:d], " ".join(said[:a]))
         )
         beside = (_marks(said, max(0, a - 1), b + 1), _marks(now, max(0, c - 1), d + 1))
         words, spoken = (page.words, page.language) if page else (Counter(), language)

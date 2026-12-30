@@ -297,6 +297,12 @@ def test_what_a_person_took_from_another_reading_is_not_asked_again():
     ("3. See sections 5 , 6 and 7.", "3. See sections 56 and 7."),
     ("3. See Articles 5, 48 , 49.", "3. See Articles 5, 4849."),
     ("3. See 131; 132.", "3. See 131132."),
+    # However long the list is.
+    ("3. See Articles 62, 66, 67, 81, 90, 91, 92, 93, 94,108 and 201.",
+     "3. See Articles 62, 66, 67, 81, 90, 91, 92, 93, 94108 and 201."),
+    ("3. See sections 24, 32, 40, 41, 42, 43, 44,103 and 104.", "3. See sections 24, 32, 40, 41, 42, 43, 44103 and 104."),
+    ("3. See sections 5 (1) (a), 6 (2) (b) and 44,103.", "3. See sections 5 (1) (a), 6 (2) (b) and 44103."),
+    ("3. The provisions numbered 12, 14, 44,103 apply.", "3. The provisions numbered 12, 14, 44103 apply."),
 ])  # fmt: skip
 def test_what_says_what_a_figure_is_is_never_lost_unasked(was, now):
     for language in ("en", "fr", None):
@@ -313,6 +319,8 @@ def test_what_says_what_a_figure_is_is_never_lost_unasked(was, now):
     ("3. A fine of 12, 000 francs.", "3. A fine of 12,000 francs."),
     ("3. A fine of 12, 000 francs.", "3. A fine of 12000 francs."),
     ("3. A fine of 12,500 francs.", "3. A fine of 12500 francs."),
+    ("3. A fee of 12,500, plus tax, is due.", "3. A fee of 12500, plus tax, is due."),
+    ("3. Under section 5 a fee of 12,500 is due.", "3. Under section 5 a fee of 12500 is due."),
     ("3. A fine of 1, 000, 000 francs.", "3. A fine of 1000000 francs."),
     ("3. In 2024: members, 5, and (see above) others.", "3. In 2024, members 5 and see above others."),
     ("(l) returns", "(1) returns"),
@@ -1061,6 +1069,11 @@ SCHEDULES = [
     (("SCHEDULE 1", "SCHEDULE 1 A – Rates"), ("SCHEDULE 1", "SCHEDULE 1A"), "SCHEDULE 1A"),
     (("SCHEDULE 1", "SCHEDULE 1AA"), ("SCHEDULE 1", "SCHEDULE 1AA"), "SCHEDULE 1AA"),
     (("SCHEDULE (I)", "SCHEDULE (II)"), ("SCHEDULE I", "SCHEDULE II"), "SCHEDULE II"),
+    # The page an entry gives is no part of its name, and hides none of it.
+    (("SCHEDULE 1 ...... 12", "SCHEDULE 1 A ...... 15"), ("SCHEDULE 1", "SCHEDULE 1A"), "SCHEDULE 1A"),
+    (("SCHEDULE 1 12", "SCHEDULE 1 A 15"), ("SCHEDULE 1", "SCHEDULE 1A"), "SCHEDULE 1A"),
+    (("SCHEDULE I 12", "SCHEDULE I B 15"), ("SCHEDULE I", "SCHEDULE IB"), "SCHEDULE IB"),
+    (("SCHEDULE 1 … xii", "SCHEDULE 1 (A) … xv"), ("SCHEDULE 1", "SCHEDULE 1A"), "SCHEDULE 1A"),
     # Whatever stands after the number, two names are not one schedule.
     (("SCHEDULE 1", "SCHEDULE 1ABC"), ("SCHEDULE 1", "SCHEDULE 1ABC"), None),
     # B1: "I" is one, and no letter where the schedules are numbered.
@@ -1152,6 +1165,31 @@ def test_items_listed_under_an_annex_that_is_no_entry_never_open_the_act():
     entries = sorted((n for n in nodes.values() if n.kind == "contents_entry"), key=lambda n: n.start)
     assert [bool(nodes.get(e.target)) for e in entries][:2] == [True, True]
     assert not any(nodes.get(e.target) for e in entries[2:])
+
+
+@pytest.mark.parametrize("title", [
+    ["2. Amendment of the First", "Schedule to the principal Act"], ["2. Amendment of", "Schedule 2"],
+    ["2. Amendment of the principal Act,", "Schedule 2 to the Act"],
+])  # fmt: skip
+def test_a_title_that_goes_on_to_a_line_beginning_schedule_starts_no_schedule(title):
+    final = printed(
+        "1. This Act is the Example Act.", "2. The First Schedule is amended.", "3. It begins on 1 May."
+    )
+    lines = ["ARRANGEMENT OF SECTIONS", "1. Short title", *title, "3. Commencement"]
+    final[0]["units"][:0] = [para(line) for line in lines]
+    targets = [n.target for n in publication.build(LAW, final).structure.nodes if n.kind == "contents_entry"]
+    assert targets[0] == "sec_1" and "sec_2" in targets and targets[-1] == "sec_3"
+
+
+def test_a_schedule_whose_title_begins_with_a_short_word_keeps_its_link():
+    final = printed("1. This Act is the Example Act.")
+    units = final[0]["units"]
+    units[:0] = [
+        para(x) for x in ("ARRANGEMENT OF SECTIONS", "1. Short title", "SCHEDULE", "Schedule—Tax on Imports")
+    ]
+    units += [para("SCHEDULE", "heading"), para("Seven per cent.")]
+    targets = [n.target for n in publication.build(LAW, final).structure.nodes if n.kind == "contents_entry"]
+    assert targets[1] and set(targets[1:]) == {targets[1]}
 
 
 def test_a_schedule_listed_with_its_title_under_its_name_keeps_its_link():
