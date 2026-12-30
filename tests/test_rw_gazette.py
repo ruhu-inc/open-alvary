@@ -2044,7 +2044,7 @@ def test_each_language_of_an_annex_is_titled_by_its_own_heading_not_its_text():
     assert rwanda.annex_title(annex, "en", [], "agreement") == (
         "Annex IV: Complaints Procedure and Settlement of Disputes"
     )
-    assert rwanda.annex_title(annex, "fr", [], "agreement") == "Annex: Procedure de plaintes"
+    assert rwanda.annex_title(annex, "fr", [], "agreement") == "Annex: Procédure de plaintes"
     assert rwanda.annex_title({"title": "ANNEX I: 2023/2024", "headings": {}}, "en", [], "law") == (
         "Annex I: 2023/2024"
     )
@@ -3469,3 +3469,63 @@ def test_a_figure_under_a_title_is_its_year_only_where_the_title_asks_for_one():
     assert RG._year_of_title("DETERMINING THE STATE FINANCES FOR THE FISCAL YEAR", "2006")
     assert not RG._year_of_title("RIGENA IMARI YA LETA Y’UMWAKA WA", "20")  # a page's number
     assert not RG._year_of_title("GOVERNING EXAMPLES", "2006")
+
+
+def test_a_currencys_code_keeps_its_capitals_beside_its_amount():
+    for printed, cited in (
+        ("LAW N° 1/2031 RELATING TO THE CREDIT (SDR 47,900,000)", "(SDR 47,900,000)"),
+        ("LAW N° 1/2031 RELATING TO THE GRANT (USD4,045,000)", "(USD4,045,000)"),
+        ("LOI N° 1/2031 RELATIF AU DON (68.900.000 DTS)", "(68.900.000 DTS)"),
+        ("ITEGEKO N° 1/2031 RYEMERERA INGUZANYO N° 4674-RW", "4674-RW"),
+    ):
+        assert RG.cited_title(printed, {}, "en").endswith(cited)
+    assert "ua" in RG.cited_title("ITEGEKO RYA UA MURI 2031", {}, "rw")  # beside no amount, no currency
+
+
+def test_a_french_title_takes_the_accents_its_own_text_prints():
+    nodes = paragraphs(
+        "Après examen de l'Accord de prêt signé à Zorville, au Quelborn le 06 avril 2031, entre la République "
+        "du Quelborn et la Banque a été relu.",
+        "Il a signé à Zorville la lettre à la Banque.",
+    )
+    title = RG.cited_title(
+        "LOI N° 26/2031 DU 30/06/2031 APPROUVANT L'ACCORD DE PRET SIGNE A ZORVILLE, ENTRE LA REPUBLIQUE DU "
+        "QUELBORN ET LA BANQUE, COMPLETANT LE DECRET-LOI N° 20/75",
+        RG.names_in(nodes, "fr"),
+        "fr",
+        nodes=nodes,
+    )
+    assert "prêt signé à Zorville, entre la République du Quelborn" in title
+    assert "complétant le décret-loi n° 20/75" in title  # French writes them no other way
+
+
+def test_a_word_that_could_be_two_is_left_where_the_text_does_not_say():
+    nodes = paragraphs("La Banque a relu la lettre envoyée à la Commission.")
+    assert RG.cited_title("LOI RELATIVE A UN POSTE", {}, "fr", nodes=nodes) == "Loi relative a un poste"
+    # Without the text, only what French spells one way.
+    assert RG.cited_title("LOI RELATIVE A LA SECURITE", {}, "fr") == "Loi relative a la sécurité"
+    assert RG.cited_title("LAW ON THE SECURITE FUND", {}, "en") == "Law on the securite fund"
+
+
+def test_a_lone_numeral_and_the_name_after_its_dash_are_written_as_the_text_writes_them():
+    nodes = paragraphs(
+        "Amasezerano yashyiriweho umukono i Zorbeni I - Nemqua kuwa 13 Gashyantare 2031 yemejwe."
+    )
+    title = RG.cited_title(
+        "ITEGEKO RYEMERERA AMASEZERANO YASHYIRIWEHO UMUKONO I ZORBENI I - NEMQUA KUWA 13 GASHYANTARE 2031",
+        RG.names_in(nodes, "rw"),
+        "rw",
+        nodes=nodes,
+    )
+    assert "umukono i Zorbeni I - Nemqua kuwa" in title or "umukono i zorbeni I - Nemqua kuwa" in title
+
+
+def test_a_word_misprinted_in_the_text_and_a_country_in_brackets():
+    nodes = paragraphs("Vu l'arrete en vigueur, signé à Zorville (Quelb) le 5 mai 2031 par la Banque.")
+    title = RG.cited_title(
+        "ARRETE MINISTERIEL N° 1/2031 ETABLISSANT L'ACCORD SIGNE A ZORVILLE (QUELB) LE 5 MAI 2031",
+        {},
+        "fr",
+        nodes=nodes,
+    )
+    assert title == "Arrêté ministériel n° 1/2031 établissant l'accord signé à zorville (Quelb) le 5 mai 2031"

@@ -415,3 +415,43 @@ def test_nigerian_instruments_are_read_by_their_rules_and_can_be_approved(kind, 
     pages = [{"page": n, "units": units} for n, units in enumerate(GAZETTE_SI, start=1)]
     built = publication.build({"id": f"ng-{kind}-example", "jurisdiction": "ng", "type": kind}, pages)
     assert built.rules_id == rules and not built.errors
+
+
+# A guideline that prints some numbers against their headings ("5.1.Power …"), between others that are not.
+UNSPACED = [
+    [
+        head("GUIDELINES ON VASKET TRIMMING FUNDS"),
+        head("1. Introduction"),
+        para("The Commission established the Fund in 2031."),
+        head("2.Eligibility"),
+        head("2.1.Trimming Projects"),
+        para("A trimmer may apply."),
+        head("2.2.Hauliers"),
+        para("A haulier may apply for 2.5.m quells."),
+        head("3. Terms"),
+        head("3.1.Loan (Trimming Projects only)"),
+        head("3.1.1. Amount"),
+        para("2.5.m quells at most."),
+    ],
+]  # fmt: skip
+
+
+def test_ng_guidance_2_reads_a_number_printed_against_its_heading():
+    text, result = build(UNSPACED, rules=structure.NG_GUIDANCE_2)
+    nodes = by_locator(result)
+    assert [n.locator for n in result.nodes if n.kind == "section"] == [
+        "sec_1", "sec_2", "sec_2.1", "sec_2.2", "sec_3", "sec_3.1", "sec_3.1.1",
+    ]  # fmt: skip
+    assert nodes["sec_2.1"].heading == "Trimming Projects"
+    assert nodes["sec_3.1.1"].parent is nodes["sec_3.1"]
+    assert span(text, nodes["sec_3.1.1"]).endswith("2.5.m quells at most.")  # a figure opens nothing
+    assert codes(result) == []
+    spans_nest(text, result)
+
+
+def test_ng_guidance_1_stays_as_its_approvals_read_it():
+    # G1: an existing rules id never changes what it reads, so the new reading is a new id no type is routed to.
+    _, result = build(UNSPACED, rules=structure.NG_GUIDANCE)
+    assert "sec_2.1" not in by_locator(result)
+    assert structure.RULES[("ng", "guideline")] == structure.RULES[("ng", "circular")] == "ng-guidance-1"
+    assert structure.NG_GUIDANCE_2 not in structure.RULES.values()
