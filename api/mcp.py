@@ -79,7 +79,7 @@ class _CursorError(Exception):
 
 SERVER_INFO = {
     "name": "open-alvary",
-    "title": "Open Alvary public legal catalogue",
+    "title": "OpenAlvary public legal catalogue",
     "version": "0.1.0",
     "icons": [
         {
@@ -108,7 +108,7 @@ INSTRUCTIONS = (
     f"get_legal_changes. Tell the user of every such change. {CURRENTNESS_BASIS} "
     "Distinguish records without a published text from cleared full text: a catalogue record does not "
     "grant reuse rights; check each source's rights status. "
-    "Zero results or unavailable means Open Alvary does not hold or publish the text within your plan's "
+    "Zero results or unavailable means OpenAlvary does not hold or publish the text within your plan's "
     "active jurisdictions, never that a law does not exist. "
     "Do not give legal advice, and do not harvest a whole Act part-by-part. "
     "Usage guide: https://open.alvary.ai/docs/ai-tools"
@@ -149,7 +149,7 @@ TOOLS = [
         "name": "check_claim",
         "title": "Check a legal claim and issue a signed receipt",
         "description": "Preview (may change): deterministically checks exact quoted words only against a named "
-        "part of a text Open Alvary publishes and what Open Alvary's record lists about its status on a date "
+        "part of a text OpenAlvary publishes and what OpenAlvary's record lists about its status on a date "
         "(and whether it is recorded as binding in a jurisdiction), returning a publisher-signed oa-receipt-1 receipt (oa-receipt-2, status matches_as_published, where a "
         "later change may affect the passage, its numbering or a nearby part) beside the claim. Does not judge paraphrases and gives no legal "
         "advice.",
@@ -308,7 +308,7 @@ TOOLS = [
         "name": "get_coverage",
         "title": "Catalogue coverage",
         "description": "Counts of catalogued sources and of sources with openly redistributable full text. "
-        "Call before making scope claims about what Open Alvary covers.",
+        "Call before making scope claims about what OpenAlvary covers.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
         "annotations": _annotations("Catalogue coverage"),
         "outputSchema": OUTPUT_SCHEMAS["get_coverage"],
@@ -499,7 +499,7 @@ TOOLS = [
                     "items": {"type": "string"},
                     "maxItems": 50,
                     "description": "Series IDs, such as a gazette's: changes to records that were "
-                    "published in that series, as far as Open Alvary holds them and has linked them. "
+                    "published in that series, as far as OpenAlvary holds them and has linked them. "
                     "Not every issue is held, and a link a reviewer marked as printed before changes "
                     "were recorded by series sends no change. A series "
                     "with no public record is refused like an unknown one.",
@@ -596,10 +596,10 @@ TOOLS = [
         "description": "Ranked legal evidence for a question, to cite in an answer: each unit is a provision "
         "(or a law's title and preamble) with its exact words or an excerpt, its anchor_id, byte span and "
         "span_hash, its citation such as s. 23(1)(a), the pages of the official file it is on, links to "
-        "read it on Open Alvary and the official file's address and hash, what quoting it asks for, whether "
+        "read it on OpenAlvary and the official file's address and hash, what quoting it asks for, whether "
         "it was in force (currentness, with what that rests on), the definitions it relies on and why it "
         "ranks there. A question that cites a part (NDPA s. 24(1)(a), section 24 of the Nigeria Data "
-        "Protection Act, Part V of the NDPA), names a page of a law (page 18 of the NDPA), is an Open Alvary "
+        "Protection Act, Part V of the NDPA), names a page of a law (page 18 of the NDPA), is an OpenAlvary "
         "or official address, names a law or asks what a term means is routed to that first. Quote only the "
         "words given; check cited parts with check_currentness before showing an answer. The official "
         "published copy always prevails; do not harvest a whole Act part-by-part.",

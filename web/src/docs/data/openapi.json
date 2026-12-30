@@ -1,11 +1,11 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "Open Alvary API",
-    "description": "Read-only access to the published Open Alvary corpus for organisations with access. Send an API key or access token as `Authorization: Bearer <credential>`.",
+    "title": "OpenAlvary API",
+    "description": "Read-only access to the published OpenAlvary corpus for organisations with access. Send an API key or access token as `Authorization: Bearer <credential>`.",
     "version": "1.0.0",
     "contact": {
-      "name": "Open Alvary",
+      "name": "OpenAlvary",
       "email": "hello@ruhu.ai",
       "url": "https://open.alvary.ai/docs"
     }
@@ -282,7 +282,7 @@
             "name": "collection",
             "in": "query",
             "required": false,
-            "description": "Series IDs, as `GET /series` gives them: changes to records that were published in that series (a gazette or an official journal), as far as Open Alvary holds them and has linked them. Not every issue is held, not every record is linked yet, and a link marked by a reviewer as printed before changes were recorded by series sends no change; any other new link does. A correction that moved a record to another series also reaches those who follow the one it left. Changes recorded before `collection_filter_since` in `/change-coverage`, or in one of its gaps, are not matched, nor are changes about a jurisdiction. A series with no public record is refused like an unknown one. Up to 50.",
+            "description": "Series IDs, as `GET /series` gives them: changes to records that were published in that series (a gazette or an official journal), as far as OpenAlvary holds them and has linked them. Not every issue is held, not every record is linked yet, and a link marked by a reviewer as printed before changes were recorded by series sends no change; any other new link does. A correction that moved a record to another series also reaches those who follow the one it left. Changes recorded before `collection_filter_since` in `/change-coverage`, or in one of its gaps, are not matched, nor are changes about a jurisdiction. A series with no public record is refused like an unknown one. Up to 50.",
             "schema": {
               "type": "array",
               "items": {
@@ -615,7 +615,7 @@
             "name": "collection",
             "in": "query",
             "required": false,
-            "description": "Series IDs, as `GET /series` gives them: changes to records that were published in that series (a gazette or an official journal), as far as Open Alvary holds them and has linked them. Not every issue is held, not every record is linked yet, and a link marked by a reviewer as printed before changes were recorded by series sends no change; any other new link does. A correction that moved a record to another series also reaches those who follow the one it left. Changes recorded before `collection_filter_since` in `/change-coverage`, or in one of its gaps, are not matched, nor are changes about a jurisdiction. A series with no public record is refused like an unknown one. Up to 50.",
+            "description": "Series IDs, as `GET /series` gives them: changes to records that were published in that series (a gazette or an official journal), as far as OpenAlvary holds them and has linked them. Not every issue is held, not every record is linked yet, and a link marked by a reviewer as printed before changes were recorded by series sends no change; any other new link does. A correction that moved a record to another series also reaches those who follow the one it left. Changes recorded before `collection_filter_since` in `/change-coverage`, or in one of its gaps, are not matched, nor are changes about a jurisdiction. A series with no public record is refused like an unknown one. Up to 50.",
             "schema": {
               "type": "array",
               "items": {
@@ -908,7 +908,7 @@
             "name": "collection",
             "in": "query",
             "required": false,
-            "description": "Series IDs, as `GET /series` gives them: changes to records that were published in that series (a gazette or an official journal), as far as Open Alvary holds them and has linked them. Not every issue is held, not every record is linked yet, and a link marked by a reviewer as printed before changes were recorded by series sends no change; any other new link does. A correction that moved a record to another series also reaches those who follow the one it left. Changes recorded before `collection_filter_since` in `/change-coverage`, or in one of its gaps, are not matched, nor are changes about a jurisdiction. A series with no public record is refused like an unknown one. Up to 50.",
+            "description": "Series IDs, as `GET /series` gives them: changes to records that were published in that series (a gazette or an official journal), as far as OpenAlvary holds them and has linked them. Not every issue is held, not every record is linked yet, and a link marked by a reviewer as printed before changes were recorded by series sends no change; any other new link does. A correction that moved a record to another series also reaches those who follow the one it left. Changes recorded before `collection_filter_since` in `/change-coverage`, or in one of its gaps, are not matched, nor are changes about a jurisdiction. A series with no public record is refused like an unknown one. Up to 50.",
             "schema": {
               "type": "array",
               "items": {
@@ -1201,7 +1201,7 @@
             "name": "collection",
             "in": "query",
             "required": false,
-            "description": "Series IDs, as `GET /series` gives them: changes to records that were published in that series (a gazette or an official journal), as far as Open Alvary holds them and has linked them. Not every issue is held, not every record is linked yet, and a link marked by a reviewer as printed before changes were recorded by series sends no change; any other new link does. A correction that moved a record to another series also reaches those who follow the one it left. Changes recorded before `collection_filter_since` in `/change-coverage`, or in one of its gaps, are not matched, nor are changes about a jurisdiction. A series with no public record is refused like an unknown one. Up to 50.",
+            "description": "Series IDs, as `GET /series` gives them: changes to records that were published in that series (a gazette or an official journal), as far as OpenAlvary holds them and has linked them. Not every issue is held, not every record is linked yet, and a link marked by a reviewer as printed before changes were recorded by series sends no change; any other new link does. A correction that moved a record to another series also reaches those who follow the one it left. Changes recorded before `collection_filter_since` in `/change-coverage`, or in one of its gaps, are not matched, nor are changes about a jurisdiction. A series with no public record is refused like an unknown one. Up to 50.",
             "schema": {
               "type": "array",
               "items": {
@@ -1488,7 +1488,7 @@
             }
           }
         },
-        "description": "When recording changes began, how far back they can be replayed, and what is held for each jurisdiction. Changes cover what Open Alvary holds, not every change in a country's law.",
+        "description": "When recording changes began, how far back they can be replayed, and what is held for each jurisdiction. Changes cover what OpenAlvary holds, not every change in a country's law.",
         "tags": [
           "Changes"
         ],
@@ -5488,7 +5488,7 @@
               "maxLength": 2000,
               "title": "Q"
             },
-            "description": "The question or words, 1 to 2,000 characters. It may be a citation (`NDPA s. 24(1)(a)`, `section 24 of the Nigeria Data Protection Act`, `Part V of the NDPA`), a page of one law (`page 18 of the NDPA`), or an address: an Open Alvary page or API address of a record or part, or a text's official address. A pinpoint alone (`s. 24`) is read within `source_id`."
+            "description": "The question or words, 1 to 2,000 characters. It may be a citation (`NDPA s. 24(1)(a)`, `section 24 of the Nigeria Data Protection Act`, `Part V of the NDPA`), a page of one law (`page 18 of the NDPA`), or an address: an OpenAlvary page or API address of a record or part, or a text's official address. A pinpoint alone (`s. 24`) is read within `source_id`."
           },
           {
             "name": "jurisdiction",
@@ -6791,7 +6791,7 @@
             }
           }
         },
-        "description": "The gazettes and official journals of a jurisdiction that Open Alvary has checked and holds at least one public record of, in ID order: each with the name it goes by now, its earlier names, its publisher and the series it became or was split into. A record's own answer says which series it was published in (`publications`). A series not listed is not known to Open Alvary, not yet checked, or has no public record here: the list says nothing about whether a gazette exists. There is no count of records and no list of issues: not every issue is held, and not every record is linked to its series yet. Law reports are not listed in this version.",
+        "description": "The gazettes and official journals of a jurisdiction that OpenAlvary has checked and holds at least one public record of, in ID order: each with the name it goes by now, its earlier names, its publisher and the series it became or was split into. A record's own answer says which series it was published in (`publications`). A series not listed is not known to Open Alvary, not yet checked, or has no public record here: the list says nothing about whether a gazette exists. There is no count of records and no list of issues: not every issue is held, and not every record is linked to its series yet. Law reports are not listed in this version.",
         "tags": [
           "Catalogue"
         ],
@@ -6947,7 +6947,7 @@
             }
           }
         },
-        "description": "One series by its ID, as [List a jurisdiction's series](/docs/api/list-series) gives it. An ID that Open Alvary recorded twice for one series answers 404: use the ID a record's `publications` gives, which is always the series itself.",
+        "description": "One series by its ID, as [List a jurisdiction's series](/docs/api/list-series) gives it. An ID that OpenAlvary recorded twice for one series answers 404: use the ID a record's `publications` gives, which is always the series itself.",
         "tags": [
           "Catalogue"
         ],
@@ -10093,7 +10093,7 @@
               "unknown"
             ],
             "title": "Relation",
-            "description": "What Open Alvary answers: the recorded relation once it has its own doctrinal review and the courts it names have theirs (and, for `binding` and `persuasive`, once the precedent rule has its own), `unknown` until then."
+            "description": "What OpenAlvary answers: the recorded relation once it has its own doctrinal review and the courts it names have theirs (and, for `binding` and `persuasive`, once the precedent rule has its own), `unknown` until then."
           },
           "recorded": {
             "type": "string",
@@ -11481,7 +11481,7 @@
             },
             "type": "array",
             "title": "Routes",
-            "description": "The routes taken, in order: `link` (the query is an Open Alvary or official address), `citation`, `page` (a page of one law's official file), `instrument`, `definition`, `topic`, and the modifiers `historical` and `comparative`."
+            "description": "The routes taken, in order: `link` (the query is an OpenAlvary or official address), `citation`, `page` (a page of one law's official file), `instrument`, `definition`, `topic`, and the modifiers `historical` and `comparative`."
           },
           "filters": {
             "additionalProperties": true,
@@ -15218,7 +15218,7 @@
           "names"
         ],
         "title": "SeriesView",
-        "description": "A series Open Alvary has checked and holds at least one public record of (M11b-02). It says what\nthe series is, never how much of it is held: there is no count of records and no list of issues."
+        "description": "A series OpenAlvary has checked and holds at least one public record of (M11b-02). It says what\nthe series is, never how much of it is held: there is no count of records and no list of issues."
       },
       "SourceDetail": {
         "properties": {
@@ -17877,7 +17877,7 @@
               "null"
             ],
             "format": "date-time",
-            "description": "When Open Alvary saw at the official source what the change announces. For `text_version_published`: when the official file the text was read from was retrieved. Null for every other kind of change, which is Open Alvary's own (cataloguing, a review, a correction, a rights decision or a withdrawal) and is seen nowhere else, and for texts announced before it was recorded."
+            "description": "When OpenAlvary saw at the official source what the change announces. For `text_version_published`: when the official file the text was read from was retrieved. Null for every other kind of change, which is OpenAlvary's own (cataloguing, a review, a correction, a rights decision or a withdrawal) and is seen nowhere else, and for texts announced before it was recorded."
           },
           "publisher_published_at": {
             "type": [

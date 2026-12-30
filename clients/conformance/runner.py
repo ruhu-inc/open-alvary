@@ -2,9 +2,9 @@
 
 Each scenario in ``scenarios/`` is JSON: a start time and steps. A step does one thing to the client
 (``sync``, ``retrieve``, ``check``) or to time (``advance``). It lists, in order, the requests the
-client must make during it (``exchanges``) with Open Alvary's answer to each, and says what the client
+client must make during it (``exchanges``) with OpenAlvary's answer to each, and says what the client
 must give back (``expect``). An answer's body may name a shared body in ``bodies.json`` as ``"$name"``;
-``"error": "connect"`` or ``"timeout"`` stands for Open Alvary out of reach. A request must match the
+``"error": "connect"`` or ``"timeout"`` stands for OpenAlvary out of reach. A request must match the
 method and path, and the ``params``, ``headers`` and ``json`` given (a JSON object matches when every
 key given matches); ``not_before`` is the least number of seconds since the previous request, which
 is how Retry-After is checked. Any request beyond those listed fails the step.
@@ -69,7 +69,7 @@ def _within(expected, actual) -> bool:
 
 
 class Server:
-    """Open Alvary as a scenario scripts it: each request must be the next one listed."""
+    """OpenAlvary as a scenario scripts it: each request must be the next one listed."""
 
     def __init__(self, clock: FakeClock, shared: dict):
         self.clock, self.shared = clock, shared
@@ -96,7 +96,7 @@ class Server:
             self.problems.append(f"{shown}: {mismatch}")
         answer = exchange["response"]
         if "error" in answer:
-            raise ERRORS[answer["error"]]("Open Alvary is out of reach (scripted).", request=request)
+            raise ERRORS[answer["error"]]("OpenAlvary is out of reach (scripted).", request=request)
         body = answer.get("body")
         if isinstance(body, str) and body.startswith("$"):
             body = self.shared[body[1:]]

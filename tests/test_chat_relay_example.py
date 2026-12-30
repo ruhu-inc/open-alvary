@@ -1,5 +1,5 @@
-"""M11a (M11-T5b): the reference chat relay in examples/chat-relay. It runs outside Open Alvary and
-imports nothing from it; here it is checked against the webhooks Open Alvary really signs."""
+"""M11a (M11-T5b): the reference chat relay in examples/chat-relay. It runs outside OpenAlvary and
+imports nothing from it; here it is checked against the webhooks OpenAlvary really signs."""
 
 import importlib.util
 import json
@@ -48,7 +48,7 @@ def config(tmp_path, **destinations):
 
 
 def signed(kind="change", delivery="del_1", secrets=(SECRET,), stamp=NOW, **fields):
-    """A webhook as Open Alvary sends it: its own envelope and its own signing."""
+    """A webhook as OpenAlvary sends it: its own envelope and its own signing."""
     body = webhooks._envelope(kind, delivery, **fields)
     keys = [(f"k{i}", secret) for i, secret in enumerate(secrets)]
     return webhooks.signature_headers(body, keys, delivery, stamp), body
@@ -106,7 +106,7 @@ def test_only_a_recent_signature_by_a_held_secret_is_taken(tmp_path):
     assert refused(lambda: relay.receive(settings, store, headers, body + b" ", NOW))[0] == 401
     wrong, wrong_body = change("del_3", secrets=("another-secret",))
     assert refused(lambda: relay.receive(settings, store, wrong, wrong_body, NOW))[0] == 401
-    # A rotation: Open Alvary signs with both keys; the relay may hold the old secret, the new or both.
+    # A rotation: OpenAlvary signs with both keys; the relay may hold the old secret, the new or both.
     both, both_body = change("del_4", secrets=(OLD, SECRET))
     for held in ([OLD], [SECRET], [OLD, SECRET], ["unrelated", OLD]):
         fresh = relay.Store(":memory:")
@@ -114,7 +114,7 @@ def test_only_a_recent_signature_by_a_held_secret_is_taken(tmp_path):
     assert refused(
         lambda: relay.receive(settings | {"signing_secrets": ["unrelated"]}, store, both, both_body, NOW)
     ) == (401, "invalid_signature")
-    # Open Alvary's own check agrees with the relay's.
+    # OpenAlvary's own check agrees with the relay's.
     assert webhooks.verify_signature(
         SECRET, body, headers["Open-Alvary-Timestamp"], headers["Open-Alvary-Signature"], 10**10
     )
@@ -173,7 +173,7 @@ def test_a_change_is_on_disk_with_its_record_before_the_answer_and_a_retry_adds_
     ]
     # Only the change's identity is kept: no summary, no monitor, no title.
     assert "PRIVILEGED" not in json.dumps(jobs) and "SECRETWATCH" not in json.dumps(jobs)
-    # The same delivery again (Open Alvary retries until it sees 2xx), and the same revision under a
+    # The same delivery again (OpenAlvary retries until it sees 2xx), and the same revision under a
     # new delivery: acknowledged, nothing queued twice.
     assert relay.receive(settings, again, headers, body, NOW + 5) == (202, {"queued": 0})
     other, other_body = change("del_2")
@@ -307,7 +307,7 @@ def test_the_message_carries_no_summary_no_monitor_and_no_live_mention():
     )  # fmt: skip
     # A change with no public record named, or of a kind not known, still says only what is safe.
     bare = relay.message("slack", SLIM | {"event_type": "new_kind"}, {"detail": "title"}, "https://x.example")
-    assert bare["text"].startswith("A change was recorded in the Open Alvary catalogue. Read it")
+    assert bare["text"].startswith("A change was recorded in the OpenAlvary catalogue. Read it")
 
 
 def resolver(*addresses):

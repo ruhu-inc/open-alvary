@@ -385,8 +385,10 @@ def test_the_client_run_here_is_the_last_supported_releases_client():
         then = subprocess.run(["git", "show", f"0c07de3e:{path}"], cwd=ROOT, capture_output=True, check=False)
         if then.returncode:  # a shallow or exported tree: the comparison needs the history
             pytest.skip("commit 0c07de3e is not in this checkout")
+        # The product's name, written OpenAlvary since, is in its comments and messages: nothing else may differ.
+        renamed = then.stdout.replace(b"Open Alvary", b"OpenAlvary")
         assert (
-            hashlib.sha256(then.stdout).hexdigest() == hashlib.sha256((ROOT / path).read_bytes()).hexdigest()
+            hashlib.sha256(renamed).hexdigest() == hashlib.sha256((ROOT / path).read_bytes()).hexdigest()
         ), f"{path} differs from the last supported release: keep the older client for these tests"
 
 

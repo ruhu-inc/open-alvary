@@ -293,14 +293,14 @@ def plan(
     return steps
 
 
-SENDER = "Open Alvary <no-reply@ruhu.ai>"
-CODE_SUBJECT = "Your Open Alvary sign-in code"
+SENDER = "OpenAlvary <no-reply@ruhu.ai>"
+CODE_SUBJECT = "Your OpenAlvary sign-in code"
 CODE_BODY = (
     '<div style="font-family:Helvetica,Arial,sans-serif;font-size:15px;line-height:1.55;color:#22372f;'
-    'max-width:560px"><p>Your Open Alvary sign-in code is:</p>'
+    'max-width:560px"><p>Your OpenAlvary sign-in code is:</p>'
     '<p style="font-size:28px;letter-spacing:4px;font-weight:600">{{ code }}</p>'
     "<p>It works for a few minutes, and a new code replaces this one. If you didn't try to sign in, "
-    "ignore this email.</p><p>Open Alvary · Operated by Ruhu, Inc.</p></div>"
+    "ignore this email.</p><p>OpenAlvary · Operated by Ruhu, Inc.</p></div>"
 )
 
 
@@ -388,7 +388,7 @@ def email_steps(m: Management) -> list[tuple[str, callable]]:
 
 
 def branding_steps(m: Management, site: str) -> list[tuple[str, callable]]:
-    """Auth0's own pages say Open Alvary, with the mark and the site's colours, not the tenant ID."""
+    """Auth0's own pages say OpenAlvary, with the mark and the site's colours, not the tenant ID."""
     steps = []
     settings = m.call(
         "GET",
@@ -400,7 +400,7 @@ def branding_steps(m: Management, site: str) -> list[tuple[str, callable]]:
         # The sign-in service remembers people for 30 days at most and 3 days idle (this plan's limit).
         "session_lifetime": 720,
         "idle_session_lifetime": 72,  # the most this plan allows
-        "friendly_name": "Open Alvary",
+        "friendly_name": "OpenAlvary",
         "picture_url": site + "/icon-512.png",
         "support_email": "hello@ruhu.ai",
         "support_url": site + "/about",
@@ -409,7 +409,7 @@ def branding_steps(m: Management, site: str) -> list[tuple[str, callable]]:
     if changed:
         steps.append(
             (
-                f"name the sign-in pages Open Alvary ({sorted(changed)})",
+                f"name the sign-in pages OpenAlvary ({sorted(changed)})",
                 lambda: m.call("PATCH", "tenants/settings", changed),
             )
         )

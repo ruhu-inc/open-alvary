@@ -1,6 +1,6 @@
-# Open Alvary Receipt Verifier (`oa-receipt-1`, `oa-receipt-2`)
+# OpenAlvary Receipt Verifier (`oa-receipt-1`, `oa-receipt-2`)
 
-Zero-dependency ES module for verifying Open Alvary Law check receipts in browsers and Node 20+ using Web Crypto.
+Zero-dependency ES module for verifying OpenAlvary Law check receipts in browsers and Node 20+ using Web Crypto.
 
 **License:** MIT (Copyright (c) 2026 Ruhu, Inc.)
 

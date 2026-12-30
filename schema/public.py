@@ -178,7 +178,7 @@ class SeriesRelation(WireModel):
 
 
 class SeriesView(WireModel):
-    """A series Open Alvary has checked and holds at least one public record of (M11b-02). It says what
+    """A series OpenAlvary has checked and holds at least one public record of (M11b-02). It says what
     the series is, never how much of it is held: there is no count of records and no list of issues."""
 
     id: ID

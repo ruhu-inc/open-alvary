@@ -329,7 +329,7 @@ export function Inbox({
                 <Pill>{LABEL[item.event.event_type] ?? item.event.event_type}</Pill>
                 {item.read ? null : <span className="sr-only">Unread.</span>}
                 <span>
-                  Recorded by Open Alvary <Instant value={item.event.committed_at} zone={zone} />
+                  Recorded by OpenAlvary <Instant value={item.event.committed_at} zone={zone} />
                 </span>
               </div>
               {item.event.work?.url ? (

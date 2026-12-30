@@ -240,7 +240,7 @@ export function Home() {
         </div>
         <div className="home-mission-links">
           <Link className="button light" to="/about">
-            About Open Alvary <ArrowUpRight size={17} aria-hidden="true" />
+            About OpenAlvary <ArrowUpRight size={17} aria-hidden="true" />
           </Link>
           <Link to="/developers">
             For developers <ArrowUpRight size={17} aria-hidden="true" />

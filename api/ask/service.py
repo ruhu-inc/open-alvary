@@ -58,7 +58,8 @@ def read(sent: dict) -> tuple[str, str, list[dict]]:
 
 
 class Assistant:
-    """``daily_dollars`` is a stop for the whole process, so a fault cannot run up a bill. A plan's monthly
+    """``daily_dollars`` is a stop for the whole service, so a fault cannot run up a bill: what the database
+    counted today over every copy, or what this copy spent (failed answers too), whichever is more. A plan's monthly
     allowance is accounts.assistant's: ``allowance``, when given, is asked first and told what each answer cost."""
 
     def __init__(self, library, model, daily_dollars: float = 2.0):
@@ -68,7 +69,7 @@ class Assistant:
 
     @classmethod
     def from_environment(cls, catalogue) -> Assistant | None:
-        """Reads ``catalogue``, the service's own, unless ALVARY_ASK_LIBRARY names an Open Alvary to read."""
+        """Reads ``catalogue``, the service's own, unless ALVARY_ASK_LIBRARY names an OpenAlvary to read."""
         key = os.getenv("OPENAI_API_KEY")
         if os.getenv("ALVARY_ASK") != "1" or not key:
             return None
@@ -79,6 +80,7 @@ class Assistant:
     def ask(self, person_id: str, sent: dict, allowance: Allowance | None = None) -> Iterator[bytes]:
         question, jurisdiction, history = read(sent)
         organisation = allowance.check(person_id, sent.get("organisation")) if allowance else None
+        counted = allowance.spent_today() if allowance else 0.0
 
         def count(dollars: float) -> dict | None:
             return allowance.record(person_id, organisation, dollars) if allowance else None
@@ -87,7 +89,7 @@ class Assistant:
             now, today = time.monotonic(), datetime.now(UTC).date().isoformat()
             if today != self._day:
                 self._day, self._spent = today, 0.0
-            if self._spent >= self.daily_dollars:
+            if max(self._spent, counted) >= self.daily_dollars:
                 raise AccountError(
                     "daily_limit", 429, "Ask has reached its limit for today. Try again tomorrow.", 3600
                 )

@@ -1,5 +1,5 @@
 /**
- * <oa-receipt> — Open Alvary verified receipt card Web Component.
+ * <oa-receipt> — OpenAlvary verified receipt card Web Component.
  *
  * Open Shadow DOM, module-scoped <template>, single shared constructed CSSStyleSheet
  * via adoptedStyleSheets, @container queries, @layer, ElementInternals :state(),
@@ -56,7 +56,7 @@ export function lookForStatus(status) {
 export function greyHeadlineForStatus(status) {
   switch (status) {
     case "not_in_catalogue":
-      return "Not in Open Alvary's catalogue";
+      return "Not in OpenAlvary's catalogue";
     case "no_part_named":
       return "Name a section";
     case "text_not_available":
@@ -182,7 +182,7 @@ export function recordLinesForReceipt(receipt) {
     } else if (curr.state === "in_force") {
       lines.push({
         icon: "question",
-        text: "Open Alvary's record lists this law as in force. Its amendments and repeals have not been reviewed, so this is not confirmed.",
+        text: "OpenAlvary's record lists this law as in force. Its amendments and repeals have not been reviewed, so this is not confirmed.",
       });
     } else if (curr.state === "partly_in_force") {
       lines.push({ icon: "question", text: `Recorded as partly in force on ${dateText}` });
@@ -191,7 +191,7 @@ export function recordLinesForReceipt(receipt) {
     } else {
       lines.push({
         icon: "question",
-        text: `Status on ${dateText} is unknown in Open Alvary's record`,
+        text: `Status on ${dateText} is unknown in OpenAlvary's record`,
       });
     }
   }
@@ -202,7 +202,7 @@ export function recordLinesForReceipt(receipt) {
     } else if (app.binds === "unknown") {
       lines.push({
         icon: "question",
-        text: `Whether this law binds in ${country} is unknown in Open Alvary's record`,
+        text: `Whether this law binds in ${country} is unknown in OpenAlvary's record`,
       });
     } else if (app.binds === "bound") {
       const relationText =
@@ -922,7 +922,7 @@ function getCardTemplate() {
             <blockquote class="quote-sent" data-ref="quote-sent"></blockquote>
           </div>
           <div data-ref="reading-section" hidden>
-            <p class="section-label">AI's reading (not checked by Open Alvary)</p>
+            <p class="section-label">AI's reading (not checked by OpenAlvary)</p>
             <p class="ai-reading" data-ref="ai-reading"></p>
           </div>
           <div data-ref="reader-links" hidden></div>
@@ -930,7 +930,7 @@ function getCardTemplate() {
           <details class="statement-details" data-ref="details">
             <summary>Verification details · verified in this browser</summary>
             <div class="details-body">
-              <p class="signed-by">Signed by Open Alvary · verified in this browser</p>
+              <p class="signed-by">Signed by OpenAlvary · verified in this browser</p>
               <p class="statement-text" data-ref="statement"></p>
               <dl class="meta-dl" data-ref="meta-dl"></dl>
               <div>
@@ -1241,7 +1241,7 @@ export class OaReceiptElement extends BaseElement {
       if (r.status === "not_in_catalogue") {
         const p = document.createElement("p");
         p.className = "grey-note";
-        p.textContent = "Open Alvary cannot check this law. That does not mean the law does not exist. ";
+        p.textContent = "OpenAlvary cannot check this law. That does not mean the law does not exist. ";
         const cov = document.createElement("a");
         cov.href = "/coverage";
         cov.textContent = "See Coverage";
@@ -1255,7 +1255,7 @@ export class OaReceiptElement extends BaseElement {
       } else if (r.status === "text_not_available") {
         const p = document.createElement("p");
         p.className = "grey-note";
-        p.textContent = "Open Alvary does not currently publish the full text for this record.";
+        p.textContent = "OpenAlvary does not currently publish the full text for this record.";
         greyArea.appendChild(p);
       } else if (r.status === "not_in_that_language") {
         const p = document.createElement("p");
@@ -1265,7 +1265,7 @@ export class OaReceiptElement extends BaseElement {
       } else if (r.status === "part_not_found") {
         const p = document.createElement("p");
         p.className = "grey-note";
-        p.textContent = "That section number was not found in Open Alvary's published text.";
+        p.textContent = "That section number was not found in OpenAlvary's published text.";
         greyArea.appendChild(p);
         if (r.nearest) {
           const box = document.createElement("div");
@@ -1366,7 +1366,7 @@ export class OaReceiptElement extends BaseElement {
         a.appendChild(sr);
         newerEl.appendChild(a);
       } else {
-        newerEl.appendChild(document.createTextNode("see Open Alvary's record."));
+        newerEl.appendChild(document.createTextNode("see OpenAlvary's record."));
       }
     } else {
       newerEl.hidden = true;

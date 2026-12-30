@@ -3493,7 +3493,7 @@ class Accounts:
             rows = conn.execute(
                 text(
                     f"SELECT e.seq, e.id, e.at, e.actor_type, coalesce(a.display_name, CASE e.actor_type WHEN"
-                    " 'operator' THEN 'Open Alvary' WHEN 'system' THEN CASE WHEN e.actor_ref LIKE 'stripe:%'"
+                    " 'operator' THEN 'OpenAlvary' WHEN 'system' THEN CASE WHEN e.actor_ref LIKE 'stripe:%'"
                     " THEN 'Stripe billing' ELSE 'System' END WHEN 'admin_key' THEN 'Admin key' ELSE 'Former member' END)"
                     " AS actor, e.action, e.target_type, e.target_id, e.summary, e.network_prefix,"
                     f" e.client_family FROM {self._t(conn, 'audit_event')} e LEFT JOIN {self._t(conn, 'actor')} a"

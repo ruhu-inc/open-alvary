@@ -32,7 +32,7 @@ export function ChangeCard({
   record?: (id: string, title: string) => ReactNode;
 }) {
   if (!card) return null;
-  // The first date, when Open Alvary recorded the change, is shown beside the change's label.
+  // The first date, when OpenAlvary recorded the change, is shown beside the change's label.
   const dates = card.dates.slice(1).filter((d) => d.value);
   // A standalone summary can already end with the card's qualification.
   const wording = summary.trimEnd();

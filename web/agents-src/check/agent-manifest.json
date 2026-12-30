@@ -1,5 +1,5 @@
 {
-  "brand": "Open Alvary law check",
+  "brand": "OpenAlvary law check",
   "theme": {
     "primary": "#1a1a1a"
   },
@@ -8,7 +8,7 @@
       "name": "law_check",
       "front_man": "law_check",
       "hocon": "./law_check.network.json",
-      "description": "Finds candidate legal sections and exact published wording in Open Alvary's catalogue for plain legal claims.",
+      "description": "Finds candidate legal sections and exact published wording in OpenAlvary's catalogue for plain legal claims.",
       "tags": [
         "agentified-website"
       ],

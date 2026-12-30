@@ -23,7 +23,7 @@ export function registerActions(actions) {
           type: "string",
           minLength: 1,
           maxLength: 160,
-          description: "The Open Alvary source_id of the cited record.",
+          description: "The OpenAlvary source_id of the cited record.",
         },
         pinpoint: {
           type: "string",

@@ -49,6 +49,18 @@ def test_an_organisation_shares_one_allowance_and_it_starts_again_each_month(acc
     assert ask.check(other, organisation) and ask.of_person(owner)[0]["usage"]["used_percent"] == 0
 
 
+def test_the_days_spending_is_added_up_over_every_organisation(accounts):
+    today = [date(2027, 1, 30)]
+    ask = Allowance(accounts, lambda: today[0])
+    assert ask.spent_today() == 0
+    for name in ("first", "second"):
+        owner, organisation = person(accounts, name)
+        ask.record(owner, organisation, 0.25)
+    assert ask.spent_today() == 0.5
+    today[0] += timedelta(days=1)
+    assert ask.spent_today() == 0
+
+
 def test_no_one_uses_an_organisation_they_are_not_in(accounts):
     _, organisation = person(accounts)
     stranger, _ = person(accounts, "stranger")

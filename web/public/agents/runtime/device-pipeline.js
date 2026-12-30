@@ -43,7 +43,7 @@ export const ANSWER_SCHEMA = {
 // Each section is headed by its citation only, with no list number: a small model wrote "section 2"
 // for the second section listed, which is not the law's numbering. Which section a quotation comes
 // from is found from its words (quotesToCheck).
-// Country names for the jurisdictions Open Alvary publishes, so the model can say whose law it is.
+// Country names for the jurisdictions OpenAlvary publishes, so the model can say whose law it is.
 const COUNTRIES = { ng: "Nigeria", rw: "Rwanda", gh: "Ghana", ke: "Kenya", za: "South Africa" };
 
 export function answerPrompt(question, sections) {
@@ -52,7 +52,7 @@ export function answerPrompt(question, sections) {
     .join("\n\n");
   return `You help people understand the law. You are not a lawyer and do not give legal advice.
 
-Use ONLY the sections below, each headed by its law and section, copied from laws published by Open Alvary. Do not use anything you remember about other laws.
+Use ONLY the sections below, each headed by its law and section, copied from laws published by OpenAlvary. Do not use anything you remember about other laws.
 
 A section answers the question only if it is about the same subject and situation. A section about a different subject (for example customs officers, the armed forces or tax, when the question is about the police, a landlord or a shop) does not answer it, even if it shares some words.
 If none of the sections answers the question, set "covered" to false, give no quotes, and say in one sentence that the sections found do not answer it. If you would have to say that a section does not directly address the question, or that it only implies an answer, it does not answer it.
@@ -227,9 +227,9 @@ export function quotesToCheck(answer, sections) {
   return out;
 }
 
-// Open Alvary limits how many calls one connection makes; say so plainly, with the wait it gives.
+// OpenAlvary limits how many calls one connection makes; say so plainly, with the wait it gives.
 function parseToolText(text) {
-  if (typeof text !== "string") throw new Error("Open Alvary did not answer. Try again shortly.");
+  if (typeof text !== "string") throw new Error("OpenAlvary did not answer. Try again shortly.");
   const body = text.replace(/^MCP tool error:\s*/, "");
   const limited = body.match(/^rate_limited\b.*?(\d+)\s*seconds?/);
   if (limited || body.startsWith("rate_limited")) {
@@ -239,12 +239,12 @@ function parseToolText(text) {
     throw error;
   }
   if (text.startsWith("MCP tool error:") || /^[a-z_]+: /.test(body) && !body.startsWith("{")) {
-    throw new Error(`Open Alvary could not answer: ${body}`);
+    throw new Error(`OpenAlvary could not answer: ${body}`);
   }
   return JSON.parse(text);
 }
 
-// Open Alvary's limit for one connection: a short wait is waited out and the call made again, at
+// OpenAlvary's limit for one connection: a short wait is waited out and the call made again, at
 // most twice, with up to a second of random extra so many visitors do not all retry at once. A longer
 // wait is reported to the visitor instead.
 export const RETRY_MAX_WAIT_SECONDS = 15;
@@ -424,7 +424,7 @@ export function scopeNote(question, jurisdictions) {
   return "";
 }
 
-// Whose law a record is, from its ID: Open Alvary's IDs begin with the record's jurisdiction, such as
+// Whose law a record is, from its ID: OpenAlvary's IDs begin with the record's jurisdiction, such as
 // gh-act-… for Ghana. A regional or international record (ecowas-…, aa-…) names no country here.
 export function countryOfSource(sourceId) {
   const code = /^([a-z]{2})-/.exec(String(sourceId || ""))?.[1];
@@ -631,11 +631,11 @@ export async function runDeviceTurn({ mcp, model, question, parentSpan, onStatus
     ? { answer: "gemini_cloud_answer", fit: "gemini_cloud_fit_check", words: "gemini_cloud_search_words" }
     : { answer: "gemini_nano_on_this_computer", fit: "gemini_nano_fit_check", words: "gemini_nano_search_words" };
   const run = step || ((_name, fn) => fn());
-  // One call to Open Alvary, as a step, waiting out a short limit.
+  // One call to OpenAlvary, as a step, waiting out a short limit.
   const tool = (name, args) => run(name, () => callWithRetry(() => mcp.callTool(name, args, parentSpan), {
     wait,
     onWait: (seconds) => {
-      const line = `Waiting ${seconds} ${seconds === 1 ? "second" : "seconds"} for Open Alvary's limit, then continuing…`;
+      const line = `Waiting ${seconds} ${seconds === 1 ? "second" : "seconds"} for OpenAlvary's limit, then continuing…`;
       onStatus?.(line);
       notify?.(name, line);
     },

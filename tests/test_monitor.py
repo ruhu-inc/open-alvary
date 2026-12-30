@@ -6,7 +6,7 @@ import pytest
 from scripts.monitor_probe import probe
 
 
-def transport(home=200, body="<title>Open Alvary</title>", ready=(200, {"status": "ok"})):
+def transport(home=200, body="<title>OpenAlvary</title>", ready=(200, {"status": "ok"})):
     def handler(request):
         if request.url.path == "/":
             return httpx.Response(home, text=body)

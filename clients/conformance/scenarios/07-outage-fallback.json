@@ -1,7 +1,7 @@
 {
   "name": "out of reach, the cache answers labelled",
   "covers": [
-    "A network error, a 5xx or a timeout on every attempt means Open Alvary is out of reach.",
+    "A network error, a 5xx or a timeout on every attempt means OpenAlvary is out of reach.",
     "Then the cached pack answers, every cited unit labelled currentness_not_checked with the time it was cached, and the answer is never presented as checked.",
     "A request with nothing cached, and a check, are not answered from the cache."
   ],

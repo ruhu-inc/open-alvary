@@ -12,7 +12,7 @@ published but not linked to the acts they amend):
 
 A later law found by 2 to 4 is then read, and the sections it says it changes are taken from its own words.
 What is found is told with the words that show it. Finding nothing is told as finding nothing: the laws
-Open Alvary does not hold cannot be searched."""
+OpenAlvary does not hold cannot be searched."""
 
 from __future__ import annotations
 

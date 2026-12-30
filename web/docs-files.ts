@@ -62,7 +62,7 @@ export function docsFiles(): Plugin {
       emit(
         "llms.txt",
         [
-          "# Open Alvary",
+          "# OpenAlvary",
           "",
           "> A public catalogue of African law, with each record's official source and rights status. A read-only REST API (https://api.open.alvary.ai/api/v1) and MCP server (https://api.open.alvary.ai/mcp) for organisations with an account (the Starter plan is free), and a public change feed (https://open.alvary.ai/api/changes).",
           "",

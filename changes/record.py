@@ -7,9 +7,9 @@ appends events for the differences, all under one LIF-02 publication revision. T
 records a baseline without events, so existing records are never announced as new. ``sweep`` runs
 the same comparison over every work, for changes nobody writes, such as a rights record's expiry.
 
-Two times an event may carry besides committed_at (G15). observed_at is when Open Alvary saw at the
+Two times an event may carry besides committed_at (G15). observed_at is when OpenAlvary saw at the
 official source what the event announces: written for text_version_published, as the retrieved_at of
-the official file its text was read from; null for every other type, whose change is Open Alvary's own
+the official file its text was read from; null for every other type, whose change is OpenAlvary's own
 (cataloguing, a review, a correction, a rights decision, a withdrawal) and is seen nowhere else.
 publisher_published_at is when the publisher published it: the catalogue the log is computed from keeps
 no publication date for a record or a text, so it is null on every event; the column is kept for
@@ -276,7 +276,7 @@ class _Recorder:
         left_issuer=None,
     ):
         """Plan one event; ``corrects`` (event_id, event_revision) makes it the next revision of that
-        event (SUB C1); ``observed_at`` is when Open Alvary saw at the official source what it announces,
+        event (SUB C1); ``observed_at`` is when OpenAlvary saw at the official source what it announces,
         where that is recorded (the module's notes); ``left_issuer`` is the authority a correction moved
         the record from. Returns the planned event."""
         projection = facts["projection"]
@@ -1675,7 +1675,7 @@ def _compare(rec: _Recorder, work_id: str, now: dict | None, before, status_fiel
             reason="restored" if restored else None,
             summary=f"{title} is available again in the catalogue."
             if restored
-            else f"{title} was added to the Open Alvary catalogue.",
+            else f"{title} was added to the OpenAlvary catalogue.",
         )
         first = True
         for version_id, facts in sorted(now["versions"].items()):

@@ -5,7 +5,7 @@ description: A record's details, its official source, and its full text once cle
 
 Every law in the catalogue is a **record**: its title, citation, type, legal status and official link. When the rights to its text are cleared, the record also has one or more **text versions** you can read in full.
 
-Open Alvary is not the publisher of these laws, regulations and judgments: the bodies that issue them publish them. A text version is a copy of the official text, checked against the official copy, and `canonical_url` links to the official copy at its publisher, which prevails where the two differ.
+OpenAlvary is not the publisher of these laws, regulations and judgments: the bodies that issue them publish them. A text version is a copy of the official text, checked against the official copy, and `canonical_url` links to the official copy at its publisher, which prevails where the two differ.
 
 ## Get a record
 
@@ -82,7 +82,7 @@ Only the answer for one record has `publications`. Lists, searches and citation 
 
 No `publications` does not mean the record was never published in a gazette. Reviewers link records to their series one at a time, and many are not linked yet. Law reports are not shown in this version.
 
-[List a jurisdiction's series](/docs/api/list-series) gives the series Open Alvary has checked and holds at least one public record of, and [Get a series](/docs/api/get-series) gives one, with its earlier names and the series it became. Neither says how much of a series is held: there is no count of records and no list of issues.
+[List a jurisdiction's series](/docs/api/list-series) gives the series OpenAlvary has checked and holds at least one public record of, and [Get a series](/docs/api/get-series) gives one, with its earlier names and the series it became. Neither says how much of a series is held: there is no count of records and no list of issues.
 
 When a publication is added to a public record, corrected or removed, the [change feed](/docs/changes) has a `metadata_corrected` whose `changed_fields` includes `publications`. Get the record again for the new list.
 

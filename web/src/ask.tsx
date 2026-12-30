@@ -373,7 +373,7 @@ export function AskPage() {
         change({
           state: "failed",
           step: "",
-          error: e instanceof TypeError ? "We couldn't reach Open Alvary. Check your connection and try again." : (e as Error).message,
+          error: e instanceof TypeError ? "We couldn't reach OpenAlvary. Check your connection and try again." : (e as Error).message,
         });
     } finally {
       if (running.current === control) running.current = null;
@@ -468,7 +468,7 @@ export function AskPage() {
       "Ask isn't available here yet."
     ) : may.is === "unreachable" ? (
       <>
-        We couldn't reach Open Alvary.{" "}
+        We couldn't reach OpenAlvary.{" "}
         <button type="button" className="ask-again" onClick={() => void access().then(setMay)}>
           Try again
         </button>

@@ -142,11 +142,11 @@ def test_the_three_dates_of_a_change_each_keep_their_own_name():
         published(None) | {"observed_at": "2026-11-30T08:00:00Z", "publisher_published_at": "2026-11-28"}
     )
     assert [(d["label"], d["value"], d["kind"]) for d in found["dates"]] == [
-        ("Recorded by Open Alvary", RECORDED, "instant"),
+        ("Recorded by OpenAlvary", RECORDED, "instant"),
         ("Observed at the source", "2026-11-30T08:00:00Z", "instant"),
         ("Published by the source", "2026-11-28", "as_given"),
     ]
-    assert [d["label"] for d in card(published(None))["dates"]] == ["Recorded by Open Alvary"]
+    assert [d["label"] for d in card(published(None))["dates"]] == ["Recorded by OpenAlvary"]
 
 
 def test_a_correction_names_its_fields_and_never_their_values():

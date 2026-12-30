@@ -70,10 +70,18 @@ test.describe("the pricing page", () => {
     expect((await page.goto("/pricing")).status()).toBe(200);
     const plan = (name) => page.getByRole("region", { name, exact: true });
     await expect(plan("Small team")).toContainText("$149/ month");
-    await page.getByRole("button", { name: /Yearly/ }).click();
+    await page.getByRole("button", { name: /Yearly/ }).first().click();
     await expect(plan("Pro")).toContainText("$490/ year");
     await expect(plan("Small team")).toContainText("saves $298 on monthly");
-    await expect(plan("Starter")).toContainText("Free");
+    await expect(plan("Enterprise")).toContainText("Custom");
+    // Starter is offered above the cards and compared below them, without a card of its own.
+    await expect(plan("Starter")).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Start free" })).toHaveCount(2);
+    const table = page.getByRole("region", { name: "Compare plans" });
+    await expect(table.getByRole("columnheader", { name: "Starter" })).toBeVisible();
+    await expect(table).toContainText("$490 / year");
+    await table.getByRole("button", { name: "Monthly" }).click();
+    await expect(plan("Pro")).toContainText("$49/ month");
     await expect(page.getByRole("heading", { name: "AI usage" })).toBeVisible();
     expect(await faults(page)).toEqual([]);
   });

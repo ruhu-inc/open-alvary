@@ -5,7 +5,7 @@
  * 1. The quoted words appear in the clause's own text, as whole words (compared in
  *    normal form), and the clause's text names the section it cites and no other.
  * 2. A live check_claim call with that exact citation and quote returns a receipt
- *    whose signature and claim.digest verify via Open Alvary's receipt.js, and whose
+ *    whose signature and claim.digest verify via OpenAlvary's receipt.js, and whose
  *    `part` is the section the clause cites.
  * 3. The receipt's status is "matches" or "words_found", it was issued just now with
  *    no date sent, for "ng", and the record is recorded as binding there.
@@ -37,7 +37,7 @@ const LIGATURE_MAP = new Map([
 ]);
 
 /**
- * Normal form matching Open Alvary's verifier (§8 Step 3):
+ * Normal form matching OpenAlvary's verifier (§8 Step 3):
  * NFC, strip soft hyphens and zero-width characters, fold common ligatures,
  * straight quotes, dashes to ASCII hyphen, collapse whitespace (incl. NBSP).
  * Case is preserved.
@@ -168,7 +168,7 @@ export function parseLawCheckReply(rawText) {
 }
 
 /**
- * Call Open Alvary's public /agents/mcp endpoint directly for check_claim (no key, no Authorization header).
+ * Call OpenAlvary's public /agents/mcp endpoint directly for check_claim (no key, no Authorization header).
  *
  * @param {{ citation: string, quote: string, jurisdiction?: string, language?: string }} args
  * @param {{ mcpUrl?: string, fetchImpl?: typeof fetch }} [options]
@@ -203,14 +203,14 @@ export async function callOpenAlvaryCheckClaim(args, options = {}) {
     return {
       ok: false,
       errorCode: "network_error",
-      errorMessage: `Could not reach Open Alvary: ${err.message}`,
+      errorMessage: `Could not reach OpenAlvary: ${err.message}`,
     };
   }
   if (!resp.ok) {
     return {
       ok: false,
       errorCode: `http_${resp.status}`,
-      errorMessage: `Open Alvary returned HTTP ${resp.status}.`,
+      errorMessage: `OpenAlvary returned HTTP ${resp.status}.`,
     };
   }
   const body = await resp.json();
@@ -335,7 +335,7 @@ export async function evaluateLegalBasisGate(params) {
 
   const checkResult = await checkFn(sentClaim);
   if (!checkResult || !checkResult.ok || !checkResult.receipt) {
-    return reject(checkResult?.errorMessage || "Could not verify the citation with Open Alvary.");
+    return reject(checkResult?.errorMessage || "Could not verify the citation with OpenAlvary.");
   }
 
   const receipt = checkResult.receipt;
@@ -344,7 +344,7 @@ export async function evaluateLegalBasisGate(params) {
     try {
       jwks = await loadReceiptKeys(params.keysUrl, params.fetchImpl);
     } catch (err) {
-      return reject(`Could not load Open Alvary's key list: ${err.message}`, {
+      return reject(`Could not load OpenAlvary's key list: ${err.message}`, {
         receipt,
         claim: sentClaim,
       });
@@ -422,7 +422,7 @@ export async function evaluateLegalBasisGate(params) {
     applicability.binds !== "bound"
   ) {
     return rejectReceipt(
-      "Open Alvary's record does not show this law as binding in Nigeria (ng).",
+      "OpenAlvary's record does not show this law as binding in Nigeria (ng).",
     );
   }
 

@@ -37,13 +37,13 @@ from changes.record import issuer_recorded
 # Pinned matching rules; a change needs a visible new revision (SUB-03). A monitor saved under
 # "lexical-1" may list no kinds of change, which means every kind but those told only on request. One
 # saved or given new filters since is "lexical-2": it lists its kinds, so it says exactly what it tells
-# of, and a kind added to Open Alvary later is not added to it unasked (M11b-04).
+# of, and a kind added to OpenAlvary later is not added to it unasked (M11b-04).
 MATCHER = "lexical-2"
 # Retain retired types in the feed and stored filters for corrections to historical events.
 RETIRED = ("treatment_recorded",)
 KINDS = tuple(sorted(t for t in TYPES if t not in OPT_IN and t not in RETIRED))
 FIXED_KINDS = (
-    "This monitor tells you of the kinds of change listed here. A kind that Open Alvary adds later is"
+    "This monitor tells you of the kinds of change listed here. A kind that OpenAlvary adds later is"
     " not added to it: edit the monitor to add one."
 )
 REFERENCES_NOTICE = (

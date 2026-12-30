@@ -45,7 +45,7 @@ pytestmark = pytest.mark.postgres
 EMPTY, PROPOSED, REPORTED = "ng-made-up-empty", "ng-made-up-proposed", "ng-made-up-law-reports"
 NAME, OLD_NAME = "Made-up Gazette", "Made-up Old Gazette"
 WORDS = (
-    "You will hear about changes to records that Open Alvary holds and has linked to this series, from"
+    "You will hear about changes to records that OpenAlvary holds and has linked to this series, from"
     " {since}. Not every issue is held, and not every record is linked yet. The first historic link to a"
     " record already public when recording began sends no alert. Changes to a whole place's coverage are not included."
 )

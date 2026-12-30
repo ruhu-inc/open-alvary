@@ -2,7 +2,7 @@
   "name": "fresh retrieve, then cached reuse",
   "covers": [
     "Before caching anything, the client notes where the change feed is now (start=now).",
-    "A pack fresh from Open Alvary is served as checked.",
+    "A pack fresh from OpenAlvary is served as checked.",
     "The same request again, however its words are spaced and its filters ordered, is answered from the cache with no request while the feed is followed, each unit labelled currentness_not_checked with the time it was cached, and never presented as checked."
   ],
   "start": "2026-10-19T09:00:00+00:00",

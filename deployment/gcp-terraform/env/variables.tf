@@ -356,13 +356,33 @@ variable "ingestion_image" {
   default     = ""
 }
 
+variable "ask_enabled" {
+  description = "Turns the assistant (/ask) on. It also needs openai-api-key in optional_secrets, with a value, and accounts."
+  type        = bool
+  default     = false
+  validation {
+    condition     = !var.ask_enabled || (contains(var.optional_secrets, "openai-api-key") && var.accounts_enabled)
+    error_message = "ask_enabled needs openai-api-key in optional_secrets, and accounts_enabled: people sign in to ask."
+  }
+}
+
+variable "ask_daily_dollars" {
+  description = "What the assistant may spend on its models in a UTC day, in US dollars, over the whole service; then it pauses until the next day."
+  type        = number
+  default     = 2
+  validation {
+    condition     = var.ask_daily_dollars > 0 && var.ask_daily_dollars <= 500
+    error_message = "ask_daily_dollars is more than 0 and at most 500."
+  }
+}
+
 variable "optional_secrets" {
   description = "Secrets the service reads when present: list the ones secrets.sh copied."
   type        = list(string)
   default     = []
   validation {
-    condition     = alltrue([for name in var.optional_secrets : contains(["resend-webhook-secret", "auth0-deletion-client-id", "auth0-deletion-client-secret", "stripe-secret-key", "stripe-webhook-secret", "stripe-portal-config-id", "law-check-key", "receipt-signing-key", "receipt-keys", "agents-admission-config"], name)])
-    error_message = "optional_secrets may name resend-webhook-secret, auth0-deletion-client-id, auth0-deletion-client-secret, stripe-secret-key, stripe-webhook-secret, stripe-portal-config-id, law-check-key, receipt-signing-key, receipt-keys and agents-admission-config."
+    condition     = alltrue([for name in var.optional_secrets : contains(["resend-webhook-secret", "auth0-deletion-client-id", "auth0-deletion-client-secret", "stripe-secret-key", "stripe-webhook-secret", "stripe-portal-config-id", "openai-api-key", "law-check-key", "receipt-signing-key", "receipt-keys", "agents-admission-config"], name)])
+    error_message = "optional_secrets may name resend-webhook-secret, auth0-deletion-client-id, auth0-deletion-client-secret, stripe-secret-key, stripe-webhook-secret, stripe-portal-config-id, openai-api-key, law-check-key, receipt-signing-key, receipt-keys and agents-admission-config."
   }
 }
 

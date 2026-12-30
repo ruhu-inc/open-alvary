@@ -12,6 +12,10 @@ Billing stays off until STRIPE_SECRET_KEY is set, which waits on the owner's pre
 prices, updated terms and privacy notice). Every request and the webhook endpoint use one API version,
 STRIPE_VERSION, whose payloads the parsers read (with the older top-level fields as a fallback).
 
+A plan bought at Checkout is a Managed Payments one: Link, a Stripe company, is merchant of record, and works out, collects and
+pays the tax. A subscription can only be made that way at Checkout, never moved to it later, so Team's annual invoice
+is an ordinary one that Ruhu, Inc. sells, with Stripe Tax wherever it is registered.
+
   python -m accounts.billing reconcile   compare every subscription with Stripe, and tell the owners of an
                                          organisation whose seat grace has started (daily job, jobs login)
 """
@@ -65,6 +69,10 @@ PRICE_ENV = {
     ("team", "month"): "STRIPE_PRICE_TEAM_MONTHLY",
     ("team", "year"): "STRIPE_PRICE_TEAM_ANNUAL",
 }
+# An annual invoice: days to pay it, and days past due after which the plan ends (paid plan terms, "Payments that
+# fail, and invoices"). Stripe's own setting for the second is 30 days at the least, and is every product's.
+INVOICE_DUE_DAYS = 14
+OVERDUE_ENDS_DAYS = 7
 # A subscription that counts against a new checkout (stripe-billing §5, Preconditions).
 SUBSCRIBED = ("active", "past_due", "unpaid", "incomplete", "trialing")
 # One that may still charge: cancelled before its organisation is deleted.
@@ -86,6 +94,7 @@ EVENTS = (
     "checkout.session.expired",
     "invoice.paid",
     "invoice.payment_failed",
+    "invoice.finalization_failed",
     "invoice.voided",
     "invoice.marked_uncollectible",
     "customer.subscription.updated",
@@ -93,6 +102,9 @@ EVENTS = (
     "charge.refunded",
     "charge.dispute.created",
 )
+# Ruhu, Inc.'s Stripe account may hold other products' customers too, and Stripe tells every endpoint of them all.
+# Everything made here carries this, so that ours can be told apart, here and in Stripe's dashboard and reports.
+APP = {"app": "open-alvary"}
 NONCE = re.compile(r"^[A-Za-z0-9_-]{16,128}$")
 POSTAL = re.compile(r"^[A-Za-z0-9 -]{2,20}$")
 WEBHOOK_EVENTS_KEPT_DAYS = 90
@@ -298,7 +310,7 @@ def _countries(metadata: dict[str, Any]) -> list[str]:
 
 @dataclass
 class Plan:
-    """A subscription as Open Alvary records it."""
+    """A subscription as OpenAlvary records it."""
 
     id: str
     organisation_id: str | None
@@ -452,7 +464,7 @@ class Billing:
             raise AccountError(
                 "has_grant",
                 409,
-                "Your current plan was arranged with Open Alvary. To pay for a plan instead, first choose"
+                "Your current plan was arranged with OpenAlvary. To pay for a plan instead, first choose"
                 " Go back to Starter, or contact us to change it.",
             )
         if current and current["source"] == "payment":
@@ -545,7 +557,7 @@ class Billing:
         key = hashlib.sha256(f"customer\0{organisation_id}".encode()).hexdigest()
         made = self._call(
             lambda: client.post(
-                "/customers", {**details, "metadata": {"organisation_id": organisation_id}}, key
+                "/customers", {**details, "metadata": {**APP, "organisation_id": organisation_id}}, key
             )
         )
         with self.accounts.engine.begin() as conn:
@@ -579,6 +591,7 @@ class Billing:
                 "amount": price.get("unit_amount"),
                 "currency": price.get("currency"),
                 "terms_version": terms,
+                "plan_terms_version": policies.PLAN_TERMS,
             },
             context=context,
         )
@@ -622,6 +635,7 @@ class Billing:
                     self._down()
                 # Already completed or expired: nothing to expire.
         metadata = {
+            **APP,
             "organisation_id": organisation_id,
             "tier_id": tier,
             "jurisdictions": ",".join(scope.get("jurisdictions") or []) or None,
@@ -638,10 +652,9 @@ class Billing:
                     "line_items": [{"price": price["id"], "quantity": 1}],
                     "success_url": back + "success",
                     "cancel_url": back + "cancelled",
-                    "automatic_tax": {"enabled": True},
-                    "tax_id_collection": {"enabled": True},
+                    # Tax, tax IDs and keeping the customer's name and address are Stripe's own work here.
+                    "managed_payments": {"enabled": True},
                     "billing_address_collection": "required",
-                    "customer_update": {"address": "auto", "name": "auto"},
                     "metadata": metadata,
                     "subscription_data": {"metadata": metadata},
                 },
@@ -677,7 +690,7 @@ class Billing:
         return {"url": session["url"]}
 
     def request_invoice(self, person_id: str, organisation_id: str, data: dict, *, context=None) -> dict:
-        """Team, annually, by bank transfer: a Net-30 invoice. The organisation stays on Starter until it is paid."""
+        """Team, annually, by bank transfer: an invoice due in 14 days. The organisation stays on Starter until it is paid."""
         client = self._stripe()
         nonce, terms = self._common(data)
         legal_name = " ".join(str(data.get("legal_name") or "").split())
@@ -734,6 +747,7 @@ class Billing:
                 client, organisation_id, customer, {"name": legal_name, "email": email, "address": address}
             )
             metadata = {
+                **APP,
                 "organisation_id": organisation_id,
                 "tier_id": "team",
                 "jurisdictions": ",".join(scope.get("jurisdictions") or []) or None,
@@ -747,7 +761,7 @@ class Billing:
                         "customer": customer_id,
                         "items": [{"price": price["id"], "quantity": 1}],
                         "collection_method": "send_invoice",
-                        "days_until_due": 30,
+                        "days_until_due": INVOICE_DUE_DAYS,
                         "automatic_tax": {"enabled": True},
                         "metadata": metadata,
                         "expand": ["latest_invoice"],
@@ -949,6 +963,21 @@ class Billing:
             if error.unreachable or error.code != "resource_missing":
                 raise
 
+    def _end_overdue(self, client: StripeClient, subscription: str, invoice: str) -> None:
+        """End a plan whose invoice was never paid. The subscription first: voiding its invoice first would
+        make it active again, unpaid, if the cancelling then failed. An invoice left open is only told of,
+        and a payment of it is too (paid_after_cancel)."""
+        try:
+            client.request("DELETE", f"/subscriptions/{subscription}")
+        except StripeError as error:
+            if error.unreachable or error.code != "resource_missing":
+                raise
+        try:
+            client.post(f"/invoices/{invoice}/void")
+        except StripeError as error:
+            log.warning("reconcile: an ended plan's invoice stays open: %s", error.status)
+            self.alert("overdue_invoice_left_open", {"subscription": subscription, "invoice": invoice})
+
     # ---------- webhooks ----------
     def handle_webhook(self, raw: bytes, signature: str) -> tuple[int, dict]:
         """Stripe's webhook, in the strict order of stripe-billing §6.1: verify, read, fetch outside any
@@ -992,6 +1021,13 @@ class Billing:
             except StripeError as error:
                 log.warning("stripe fetch failed for %s: %s", event_id, error.status)
                 return 500, {"retry": True}
+        elif kind == "charge.dispute.created" and not obj.get("customer") and _id(obj.get("charge")):
+            try:
+                obj = {**obj, "customer": client.get(f"/charges/{_id(obj['charge'])}").get("customer")}
+            except StripeError as error:
+                if error.unreachable:
+                    return 500, {"retry": True}
+                log.warning("the disputed charge could not be read for %s: %s", event_id, error.status)
         # 4. One transaction.
         with self.accounts.engine.begin() as conn:
             conn.execute(
@@ -1049,6 +1085,15 @@ class Billing:
                 f"SELECT organisation_id FROM {self._t(conn, 'billing_customer')} WHERE stripe_customer_id = :c"
             ),
             {"c": customer},
+        )
+
+    def _another_products(self, conn, subscription: dict, why: str) -> bool:
+        """Whether a subscription belongs to another product in the same Stripe account: neither its price, its
+        customer nor its mark is ours. One sign of ours is enough for the operator to hear of it instead."""
+        return (
+            why == "unmapped_price"
+            and (subscription.get("metadata") or {}).get("app") != APP["app"]
+            and self._organisation_of_customer(conn, _id(subscription.get("customer"))) is None
         )
 
     def _plan(self, conn, subscription: dict, recorded: dict | None = None) -> Plan | str:
@@ -1137,16 +1182,7 @@ class Billing:
         if kind not in EVENTS:
             return Outcome("ignored")
         if kind in ("charge.refunded", "charge.dispute.created"):
-            organisation = self._organisation_of_customer(conn, _id(obj.get("customer")))
-            if organisation:
-                self.accounts._audit(
-                    conn,
-                    actor,
-                    "billing.refunded" if kind == "charge.refunded" else "billing.disputed",
-                    organisation=organisation,
-                    target=("charge", _id(obj.get("charge")) or _id(obj)),
-                )
-            return Outcome("alerted", alert=kind)
+            return self._on_charge(conn, actor, kind, obj)
         if kind == "checkout.session.expired":
             done = conn.execute(
                 text(
@@ -1165,6 +1201,8 @@ class Billing:
             plan = self._plan(conn, fetched, local)
             if isinstance(plan, str):
                 over = "canceled" if kind == "customer.subscription.deleted" else fetched.get("status")
+                if local is None and self._another_products(conn, fetched, plan):
+                    return Outcome("another_product")
                 if local is None or over not in OVER:
                     return Outcome(plan, alert=plan)
                 # It cannot be read (its price is no longer one of ours: the lookup key moved to a new
@@ -1203,6 +1241,7 @@ class Billing:
             "checkout.session.completed": self._on_checkout_completed,
             "invoice.paid": self._on_invoice_paid,
             "invoice.payment_failed": self._on_payment_failed,
+            "invoice.finalization_failed": self._on_finalization_failed,
             "invoice.voided": self._on_invoice_voided,
             "invoice.marked_uncollectible": self._on_uncollectible,
             "customer.subscription.updated": self._on_subscription_updated,
@@ -1212,6 +1251,22 @@ class Billing:
         if unread:
             outcome.alert = outcome.alert or unread
         return outcome
+
+    def _on_charge(self, conn, actor, kind: str, obj: dict) -> Outcome:
+        """A refund or a dispute. A dispute names only its charge, whose customer is asked of Stripe before the
+        transaction (handle_webhook); when that is not known, the operator hears: a dispute has a deadline."""
+        customer = _id(obj.get("customer"))
+        organisation = self._organisation_of_customer(conn, customer)
+        if organisation is None:
+            return Outcome("another_product") if customer else Outcome("alerted", alert=kind)
+        self.accounts._audit(
+            conn,
+            actor,
+            "billing.refunded" if kind == "charge.refunded" else "billing.disputed",
+            organisation=organisation,
+            target=("charge", _id(obj.get("charge")) or _id(obj)),
+        )
+        return Outcome("alerted", alert=kind)
 
     # Each handler runs in the webhook's transaction with the organisation's row locked.
     def _on_checkout_completed(self, conn, actor, session, created, plan, recorded, fetched) -> Outcome:
@@ -1277,6 +1332,20 @@ class Billing:
             target=("invoice", invoice.get("id")),
         )
         return Outcome("payment_failed")
+
+    def _on_finalization_failed(self, conn, actor, invoice, created, plan, recorded, fetched) -> Outcome:
+        """Stripe could not issue an invoice, so nobody is charged while the subscription stays active: only a
+        person can put it right, in Stripe."""
+        if fetched is not None:
+            self._record(conn, plan)
+        self.accounts._audit(
+            conn,
+            actor,
+            "billing.invoice_not_issued",
+            organisation=plan.organisation_id,
+            target=("invoice", invoice.get("id")),
+        )
+        return Outcome("alerted", alert="invoice_not_issued")
 
     def _on_invoice_voided(self, conn, actor, invoice, created, plan, recorded, fetched) -> Outcome:
         if fetched is not None:
@@ -1444,10 +1513,11 @@ class Billing:
         return Outcome("granted")
 
     # ---------- the daily reconciliation (stripe-billing §2) ----------
-    def reconcile(self) -> dict:
+    def reconcile(self, now: float | None = None) -> dict:
         """Run as open_alvary_jobs. Each subscription's change is its own short transaction; Stripe is
         called outside them. Ends access Stripe has ended, records subscriptions found only in Stripe,
-        cancels a deleted organisation's live subscription and duplicates, alerts on what it does not
+        cancels a deleted organisation's live subscription and duplicates, ends a plan whose invoice is
+        OVERDUE_ENDS_DAYS past due, alerts on what it does not
         expect, and settles every organisation's seat grace."""
         done = {"checked": 0, "ended": 0, "recorded": 0, "cancelled": 0, "alerts": 0, "graces": 0}
         actor = ("system", "stripe:reconcile")
@@ -1490,6 +1560,8 @@ class Billing:
                 except StripeError as error:
                     log.warning("reconcile: Stripe failed listing a customer: %s", error.status)
             paid_here = {row["stripe_subscription_id"] for row in local if row["invoice_paid"]}
+            ours = {row["stripe_subscription_id"] for row in local}
+            overdue_since = (time.time() if now is None else now) - OVERDUE_ENDS_DAYS * 86400
             for _, subscription in sorted(seen.items()):
                 done["checked"] += 1
                 # An invoice subscription is active before its invoice is paid: whether one not known paid
@@ -1505,6 +1577,24 @@ class Billing:
                         subscription = {**subscription, "_paid": invoice.get("status") == "paid"}
                     except StripeError as error:
                         log.warning("reconcile: Stripe failed for an invoice: %s", error.status)
+                elif (
+                    subscription.get("collection_method") == "send_invoice"
+                    and subscription.get("status") == "past_due"
+                    and subscription["id"] in ours
+                    and _id(subscription.get("latest_invoice"))
+                ):
+                    try:
+                        invoice = client.get(f"/invoices/{_id(subscription['latest_invoice'])}")
+                        if (
+                            invoice.get("status") == "open"
+                            and 0 < (invoice.get("due_date") or 0) <= overdue_since
+                        ):
+                            self._end_overdue(client, subscription["id"], invoice["id"])
+                            subscription = {**subscription, "status": "canceled"}
+                            done["cancelled"] += 1
+                            self.alert("overdue_plan_ended", {"subscription": subscription["id"]})
+                    except StripeError as error:
+                        log.warning("reconcile: an overdue plan is tried again tomorrow: %s", error.status)
                 result = self._reconcile_one(subscription, actor)
                 for name in ("ended", "recorded", "alerts"):
                     done[name] += result.get(name, 0)

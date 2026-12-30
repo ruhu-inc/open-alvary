@@ -27,7 +27,7 @@ description: Answers to common questions, and how to reach us.
 
 ## Changes and monitors
 
-**How do I know when a law changes?** Follow the [change feed](/docs/changes), or create a monitor in the console to be emailed or to receive [webhooks](/docs/webhooks). Changes cover what Open Alvary holds, not every change in a country's law.
+**How do I know when a law changes?** Follow the [change feed](/docs/changes), or create a monitor in the console to be emailed or to receive [webhooks](/docs/webhooks). Changes cover what OpenAlvary holds, not every change in a country's law.
 
 **Why didn't my monitor tell me about an older change?** A monitor tells you about changes after it starts. Use **Preview recent changes** to see what it would have matched. A monitor you paused can catch up on the last 7 days when you resume it.
 

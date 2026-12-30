@@ -137,7 +137,7 @@ function receiptTab(card) {
     el(
       "span",
       "rp-muted",
-      "Signed by Open Alvary. Anyone can check it again with the saved proof.",
+      "Signed by OpenAlvary. Anyone can check it again with the saved proof.",
     ),
   );
   verified.append(tick, words);

@@ -28,7 +28,7 @@ import "@fontsource/dm-sans/latin-500.css";
 import "@fontsource/dm-sans/latin-600.css";
 import "@fontsource/libre-caslon-display/latin-400.css";
 import "./style.css";
-import { AcceptableUse, Privacy, Terms } from "./legal";
+import { AcceptableUse, PlanTerms, Privacy, Terms } from "./legal";
 import { Security } from "./security";
 import { ConnectPage } from "./connect";
 import { AskPage } from "./ask";
@@ -207,7 +207,7 @@ class PageBoundary extends React.Component<
 function NotFound({ record = false, series = false }: { record?: boolean; series?: boolean }) {
   useEffect(() => {
     document.title =
-      (record ? "Record not found" : series ? "Series not found" : "Page not found") + " · Open Alvary";
+      (record ? "Record not found" : series ? "Series not found" : "Page not found") + " · OpenAlvary";
   }, [record, series]);
   return (
     <div className="page not-found">
@@ -298,13 +298,14 @@ function App() {
       ["/about", "About & contribute"],
       ["/privacy", "Privacy"],
       ["/terms", "Terms of service"],
+      ["/plan-terms", "Paid plan terms"],
       ["/acceptable-use", "Acceptable use"],
       ["/security", "Security"],
     ].find(([url]) => url === pathname)?.[1];
     // Record pages and the not-found page name themselves.
-    if (title) document.title = `${title} · Open Alvary`;
+    if (title) document.title = `${title} · OpenAlvary`;
     else if (pathname === "/")
-      document.title = "Open Alvary · A shared foundation for African law";
+      document.title = "OpenAlvary · A shared foundation for African law";
     document
       .querySelector('link[rel="canonical"]')
       ?.setAttribute("href", location.origin + pathname);
@@ -353,6 +354,8 @@ function App() {
             <Privacy />
           ) : pathname === "/terms" ? (
             <Terms />
+          ) : pathname === "/plan-terms" ? (
+            <PlanTerms />
           ) : pathname === "/acceptable-use" ? (
             <AcceptableUse />
           ) : pathname === "/security" ? (
@@ -518,7 +521,7 @@ function SourceList({
           <h2 className="empty-title">{notices.length ? "No results from this search" : "No sources found"}</h2>
           <p>
             {elsewhere
-              ? `Open Alvary has no published records for ${elsewhere} yet. That says nothing about whether a law exists there.`
+              ? `OpenAlvary has no published records for ${elsewhere} yet. That says nothing about whether a law exists there.`
               : "Try other words, or clear the filters."}
           </p>
           <Link to="/browse">Start again</Link>
@@ -675,7 +678,7 @@ function Browse({ route }: { route: string }) {
 // The record's own title and description in the browser and in search results.
 function RecordTitle({ source: s }: { source: Source }) {
   useEffect(() => {
-    document.title = `${s.title} · Open Alvary`;
+    document.title = `${s.title} · OpenAlvary`;
     document
       .querySelector('meta[name="description"]')
       ?.setAttribute("content", s.summary || `${typeLabel(s.document_type)}: ${s.citation}`);
@@ -705,7 +708,7 @@ function Reader({ id }: { id: string }) {
   // Until the record is shown, the tab does not keep the previous page's title.
   useEffect(() => {
     if (!source.data && source.status !== 404)
-      document.title = (source.error ? "Record unavailable" : "Loading the record") + " · Open Alvary";
+      document.title = (source.error ? "Record unavailable" : "Loading the record") + " · OpenAlvary";
   }, [source.data, source.error, source.status]);
   // A record merged into another shows that one, at its own address (D2, 2026-12-06).
   useEffect(() => {
@@ -771,7 +774,7 @@ function Reader({ id }: { id: string }) {
                   <TextReportHint />
                 </div>
                 <p className="copy-note">
-                  A copy of the official text, checked against the official copy. Open Alvary is not its
+                  A copy of the official text, checked against the official copy. OpenAlvary is not its
                   publisher: the{" "}
                   <a href={s.canonical_url} target="_blank" rel="noreferrer">
                     official copy
@@ -847,7 +850,7 @@ function SeriesPage({ id }: { id: string }) {
   const series = useData<Series>("/series/" + encodeURIComponent(id));
   const s = series.data;
   useEffect(() => {
-    if (s) document.title = `${s.name} · Open Alvary`;
+    if (s) document.title = `${s.name} · OpenAlvary`;
   }, [s]);
   if (series.status === 404) return <NotFound series />;
   if (!s)
@@ -921,7 +924,7 @@ function SeriesPage({ id }: { id: string }) {
           </dl>
         </div>
         <div className="notice">
-          Open Alvary does not hold every issue of this series, and not every record is linked to its
+          OpenAlvary does not hold every issue of this series, and not every record is linked to its
           series yet. A record that was published in it says so on its own page, under “Published in”.
           <Link to={"/browse?jurisdiction=" + encodeURIComponent(s.jurisdiction_id)}>
             Browse {place} <ArrowRight size={15} aria-hidden="true" />
@@ -1460,7 +1463,7 @@ function Developers() {
           <dt>What it covers</dt>
           <dd>
             <code>https://open.alvary.ai/api/change-coverage</code>: when recording began and what is
-            held for each country. Changes cover what Open Alvary holds, not
+            held for each country. Changes cover what OpenAlvary holds, not
             every change in a country's law.
           </dd>
         </dl>
@@ -1505,7 +1508,7 @@ function About() {
         label="THE PROJECT & THE PEOPLE"
         title="A public foundation, built in the open."
       >
-        Open Alvary is building reusable legal-data infrastructure for African
+        OpenAlvary is building reusable legal-data infrastructure for African
         jurisdictions, each added as its sources are verified. This is an early
         catalogue preview.
       </PageTitle>
@@ -1585,7 +1588,7 @@ function About() {
           <p>
             <b>Original catalogue metadata:</b>{" "}
             {project.metadata_licence === "CC-BY-4.0"
-              ? "CC BY 4.0. Attribute Open Alvary contributors, link to the licence and indicate changes. This does not licence any linked source text."
+              ? "CC BY 4.0. Attribute OpenAlvary contributors, link to the licence and indicate changes. This does not licence any linked source text."
               : "A data licence is awaiting owner approval. No blanket open-data licence is asserted."}
           </p>
           <p>

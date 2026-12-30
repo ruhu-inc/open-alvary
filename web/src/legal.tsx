@@ -5,14 +5,14 @@
 import React from "react";
 import { Link, PageTitle } from "./site";
 
-export const LEGAL_VERSION = "2026-12-06";
+export const LEGAL_VERSION = "2026-12-30";
 // Approved by the owner on 2026-10-16 (terms, acceptable use, privacy, and the security page's
 // disclosure terms); version 2026-10-18 (data a day in the terms, no request logs for the API and MCP
 // in the privacy notice) approved on 2026-10-18; version 2026-10-21 (no query strings in website request
 // logs and the Referrer-Policy in the privacy notice; keeping copies in the acceptable use policy)
 // approved on 2026-10-21; version 2026-10-22 (serving your own users, what you send us, notice of
 // changes to the terms and to limits, the scope of a suspension; searches in the acceptable use policy)
-// approved on 2026-10-22; version 2026-10-27 (Open Alvary is not the publisher of the corpus: its copies,
+// approved on 2026-10-22; version 2026-10-27 (OpenAlvary is not the publisher of the corpus: its copies,
 // each checked against the official copy, link to it, and the official copy prevails; the owner's own
 // words) approved on 2026-10-27; version 2026-11-02 (the website's daily totals in the privacy notice and
 // the acceptable use policy) approved on 2026-11-02; version 2026-11-03 (the estimate of different visitors
@@ -24,20 +24,26 @@ export const LEGAL_VERSION = "2026-12-06";
 // questions answered by Gemini in Google's cloud, with reCAPTCHA, outside the EEA, UK and Switzerland,
 // in the privacy notice) approved on 2026-11-29; version 2026-12-06 (reader reports, citation copies counted,
 // and what best describes a developer and where they work, in the privacy notice; wording approved by the
-// owner on 2026-12-05, dated the day it took effect). A new version starts as a draft again: set this to false
-// until it is approved.
+// owner on 2026-12-05, dated the day it took effect); version 2026-12-29 (Ask and OpenAI, and payments by Stripe,
+// in the privacy notice; the paid plan terms are new) approved on 2026-12-29, its lines on changing plan and on
+// card retries corrected the same night, and never released; version 2026-12-30 takes its place (Link, a Stripe
+// company, is the merchant of record for plans paid online, and Ruhu, Inc. the seller: price and tax, refunds, invoices and questions in the plan terms, and
+// Stripe's part in the privacy notice), approved on 2026-12-30, before a lawyer's review. A new version starts as a draft again: set this to false until it is
+// approved.
 const APPROVED = true;
+// The paid plan terms' own version: accounts/policies.py, PLAN_TERMS.
+export const PLAN_TERMS_VERSION = "2026-12-30";
 const TO_CONFIRM: string[] = [];
 const OPERATOR = "Ruhu, Inc.";
 const ADDRESS = "1111B South Governors Ave, STE 52865, Dover, DE 19904, United States";
 
-export function Status() {
+export function Status({ version = LEGAL_VERSION, effect = "In effect for developer accounts." }) {
   return (
     <div className="legal-status" role="note">
       <p>
-        <b>Version {LEGAL_VERSION}.</b>{" "}
+        <b>Version {version}.</b>{" "}
         {APPROVED
-          ? "In effect for developer accounts."
+          ? effect
           : "Draft for review: not yet in effect. Developer accounts open once it is final."}
       </p>
       {!APPROVED && TO_CONFIRM.length ? <p>Still to confirm: {TO_CONFIRM.join("; ")}.</p> : null}
@@ -64,7 +70,7 @@ export function Terms() {
       <section>
         <h2>1. Who we are</h2>
         <p>
-          Open Alvary is operated by {OPERATOR}, a Delaware company whose registered address is {ADDRESS}
+          OpenAlvary is operated by {OPERATOR}, a Delaware company whose registered address is {ADDRESS}
           ("we", "us"). These terms are an agreement between us and you,
           the person creating or using a developer account, and, where you act for an organisation, that
           organisation too.
@@ -100,7 +106,7 @@ export function Terms() {
           we must act sooner to protect the service, and then we say why.
         </p>
         <p>
-          There are no charges while Open Alvary is in its pilot. Before any paid plan applies to you, we will
+          There are no charges while OpenAlvary is in its pilot. Before any paid plan applies to you, we will
           tell you its price and ask you to agree to it.
         </p>
       </section>
@@ -130,20 +136,20 @@ export function Terms() {
           others.
         </p>
         <p>
-          Open Alvary is not the publisher of the laws, regulations and judgments in the corpus. They are
+          OpenAlvary is not the publisher of the laws, regulations and judgments in the corpus. They are
           published by the bodies that issue them, such as a country’s Official Gazette, its parliament or its
-          courts. Open Alvary makes copies of those official texts available, each checked against the
+          courts. OpenAlvary makes copies of those official texts available, each checked against the
           official copy, and every record links to the official copy at its publisher. Where a copy here
           differs from the official copy, the official copy prevails.
         </p>
         <p>
-          Open Alvary is a source of legal information, not legal advice. Coverage is incomplete, and a record
+          OpenAlvary is a source of legal information, not legal advice. Coverage is incomplete, and a record
           may not reflect the latest amendment. The official source prevails; check it before relying on any
           text.
         </p>
         <p>
-          <b>Law check receipts.</b> A Law check receipt is Open Alvary's signed record of one check: which
-          words were looked for in a named section of a text Open Alvary publishes, and what Open Alvary's
+          <b>Law check receipts.</b> A Law check receipt is OpenAlvary's signed record of one check: which
+          words were looked for in a named section of a text OpenAlvary publishes, and what OpenAlvary's
           record listed about that text on the date checked. A receipt is provided as is with no warranty, is
           not legal advice, and does not certify compliance, validity, or that a law is in force. If you keep
           or display a receipt and a later re-check finds that no published text is available for it, stop
@@ -212,11 +218,120 @@ export function Terms() {
   );
 }
 
+export function PlanTerms() {
+  return (
+    <div className="page legal">
+      <PageTitle label="PLANS" title="Paid plan terms.">
+        What you agree to when your organisation buys Pro, Small team or Team. They add to the{" "}
+        <Link to="/terms">terms of service</Link>.
+      </PageTitle>
+      <Status version={PLAN_TERMS_VERSION} effect="In effect for organisations that buy a plan." />
+      <section>
+        <h2>What you pay for</h2>
+        <p>
+          A plan pays for the service: the infrastructure, computing and AI behind the API, MCP server, console
+          and assistant. It does not buy the law, which stays free for everyone to read and search on this
+          website. The free pilot ends for your organisation when it buys a plan.
+        </p>
+      </section>
+      <section>
+        <h2>Who you buy from and who takes the payment</h2>
+        <p>
+          {OPERATOR} sells you the plan, provides the service and is responsible for it.
+        </p>
+        <p>
+          When you pay online, Sold through Link, LLC ("Link"), a Stripe company, is the merchant of record. It
+          charges you, sends your receipts and handles payment disputes. Your bank statement shows LINK.COM*
+          OPENALVARY or similar. <a href="https://link.com/terms">Link's terms</a> also apply to the payment; these
+          terms apply to your plan.
+        </p>
+        <p>
+          When you pay for a year of Team by invoice, you pay {OPERATOR}, and Stripe sends the invoice for us.
+        </p>
+      </section>
+      <section>
+        <h2>Price and tax</h2>
+        <p>
+          You pay the price shown when you agree, in US dollars, in advance for each month or year. Prices don't
+          include tax. Any VAT, GST or sales tax due for your billing address is added and shown before you
+          pay, or on the invoice. At
+          checkout you may be able to pay in your own currency instead. The exchange rate is set at each payment and
+          includes a markup, so the amount can change at each renewal.
+        </p>
+      </section>
+      <section>
+        <h2>Renewal and cancelling</h2>
+        <p>
+          A plan renews each month or year, at the same price, until you cancel. An owner can cancel at any time
+          in the console, under Plan and limits. You keep the plan to the end of the period you paid for; then
+          your organisation moves to Starter and its limits. If you paid online, you can also cancel in your Link
+          account. Deleting your Link account cancels the plan too.
+        </p>
+        <p>
+          We email you at least 30 days before a price changes. The new price applies from your next renewal
+          after that, and you can cancel first.
+        </p>
+      </section>
+      <section>
+        <h2>Changing plan</h2>
+        <p>
+          A move to a larger plan, or from monthly to yearly, starts at once. We take the price of the days left on
+          your current plan off the new one, and you pay the difference. If those days are worth more than the new
+          plan's first payment, the rest pays for your next renewals. It isn't paid out in cash, and if you cancel, it
+          stays on your account for a future plan.
+        </p>
+        <p>
+          A move to a smaller plan, or from yearly to monthly on the same plan, starts when the period you paid
+          for ends.
+        </p>
+      </section>
+      <section>
+        <h2>Limits and AI usage</h2>
+        <p>
+          Each plan's limits are on the <Link to="/pricing">pricing page</Link>. When you reach one, the service
+          pauses or refuses the request; we never charge extra for use. AI usage starts again on the first of each
+          month, and what is left does not carry over.
+        </p>
+      </section>
+      <section>
+        <h2>Refunds</h2>
+        <p>
+          We don't refund part of a period, except where the law gives you that right. If you were charged by
+          mistake or twice, tell us within 14 days and we will refund it. If we end your plan without you having
+          broken the terms, we refund the time you had left.
+        </p>
+        <p>
+          If you paid online, you can also ask Link for a refund. Where{" "}
+          <a href="https://support.link.com/questions/sold-through-link-refunds">Link's refund policy</a> gives you
+          more than ours, Link's applies.
+        </p>
+      </section>
+      <section>
+        <h2>Payments that fail, and invoices</h2>
+        <p>
+          If a card payment fails, Stripe tries again over the next week. If it still fails,
+          the plan ends and your organisation moves to Starter. An invoice for a year of Team is due
+          within 14 days, and the plan starts when it is paid. If the invoice for a renewal is still unpaid 7
+          days after it was due, the plan ends and your organisation moves to Starter.
+        </p>
+      </section>
+      <section>
+        <h2>Questions about a payment</h2>
+        <p>
+          Write to <Email address="hello@ruhu.ai" /> about any charge, and please do so before disputing it with
+          your bank. For a payment made online, <a href="https://support.link.com/topics/sold-through-link">Link's
+          support</a> can help too. The <Link to="/privacy">privacy notice</Link> says what Stripe receives.
+        </p>
+      </section>
+    </div>
+  );
+}
+
 export function AcceptableUse() {
   return (
     <div className="page legal">
       <PageTitle label="ACCEPTABLE USE" title="Acceptable use policy.">
-        What you may not do with Open Alvary's developer services. It is part of the terms of service.
+        What you may not do with OpenAlvary's developer services. It is part of the terms of service.
       </PageTitle>
       <Status />
       <section>
@@ -233,7 +348,7 @@ export function AcceptableUse() {
         <h2>Respect the corpus and the people in it</h2>
         <ul>
           <li>Follow each record's rights status and conditions, including attribution.</li>
-          <li>Don't present Open Alvary's records as official publications, or remove notices that say where a text comes from.</li>
+          <li>Don't present OpenAlvary's records as official publications, or remove notices that say where a text comes from.</li>
           <li>Don't use the services to identify, profile or target individuals named in legal texts.</li>
           <li>Don't send us confidential client or case information in access requests or support messages.</li>
         </ul>
@@ -257,9 +372,9 @@ export function AcceptableUse() {
       <section>
         <h2>Law check</h2>
         <p>
-          Law check (at open.alvary.ai/agents/ and open.alvary.ai/agents/mcp) is Open Alvary's own public
+          Law check (at open.alvary.ai/agents/ and open.alvary.ai/agents/mcp) is OpenAlvary's own public
           service. It offers read-only tools (catalogue search, citation resolution, passage retrieval,
-          section reading, and quote checking with signed receipts, for one quote or a few at once) over Open Alvary's published Law check
+          section reading, and quote checking with signed receipts, for one quote or a few at once) over OpenAlvary's published Law check
           record list without requiring a developer key, subject to per-visitor and service limits. Do not
           send developer API keys or Authorization headers to Law check's public endpoint.
         </p>
@@ -295,14 +410,14 @@ export function Privacy() {
   return (
     <div className="page legal">
       <PageTitle label="PRIVACY" title="Privacy notice.">
-        What Open Alvary collects, why, for how long, and your choices. Reading the website needs no account and
+        What OpenAlvary collects, why, for how long, and your choices. Reading the website needs no account and
         sets no tracking.
       </PageTitle>
       <Status />
       <section>
         <h2>Who is responsible</h2>
         <p>
-          {OPERATOR} operates Open Alvary and decides how personal information is used for it. Write to us
+          {OPERATOR} operates OpenAlvary and decides how personal information is used for it. Write to us
           about privacy at <Email address={PRIVACY_EMAIL} />, or by post to {OPERATOR}, {ADDRESS}.
         </p>
       </section>
@@ -321,7 +436,7 @@ export function Privacy() {
           connection information such as IP addresses to deliver pages,
           limit abuse and keep operational logs for up to 30 days. Those logs never hold what you search for:
           a request whose address carries a search, or anything else after a question mark, is left out of
-          them. Our pages also ask your browser to tell other sites at most that you came from Open Alvary,
+          them. Our pages also ask your browser to tell other sites at most that you came from OpenAlvary,
           never which page or search. Please don't put personal or confidential information in searches.
         </p>
         <p>
@@ -337,14 +452,14 @@ export function Privacy() {
         <h2>Law check</h2>
         <p>
           When you use Law check at open.alvary.ai/agents/, any AI provider key you enter stays in your
-          browser's storage and is sent only to the AI provider you choose; Open Alvary never receives it.
+          browser's storage and is sent only to the AI provider you choose; OpenAlvary never receives it.
           If you choose Gemini Nano on this computer, in Chrome on a desktop computer, the answer is written
           by a model that runs in your own browser, and your question is not sent to Google or to any AI
           provider (Chrome downloads the model from Google once, under Google's terms).
         </p>
         <p>
           On a computer that cannot run Gemini Nano, Law check's example questions can be answered by Gemini in
-          Google's cloud, through Open Alvary's free Firebase project, if you choose that for an example. Only
+          Google's cloud, through OpenAlvary's free Firebase project, if you choose that for an example. Only
           the example question and the published law it quotes are sent to Google, under the terms of Google's
           free service, which let Google use them to improve its products. Before such a request, Google's
           reCAPTCHA checks that it comes from this page; reCAPTCHA is subject to Google's Privacy Policy and Terms
@@ -353,7 +468,7 @@ export function Privacy() {
           it. Questions you type are never sent this way.
         </p>
         <p>
-          To find and check the law, Ask AI sends Open Alvary the words of your question, or search words the
+          To find and check the law, Ask AI sends OpenAlvary the words of your question, or search words the
           AI model draws from it, and each quotation in the answer with its citation. A quote check you make
           yourself sends the citation, quoted words, and any optional reading sentence. We use these solely to
           answer that search or check; we do not log or store your questions, search words, claims, quotes,
@@ -361,6 +476,26 @@ export function Privacy() {
           outcome, its size and how long it took, with a code for your network that changes every day; we
           keep these logs for 30 days, and they never hold your words. Verified receipts are kept only in your
           browser tab's session storage and are cleared when you close the tab.
+        </p>
+      </section>
+      <section id="ask">
+        <h2>Ask</h2>
+        <p>
+          Ask, our research assistant, is for people with an account and uses models made by OpenAI. When you
+          send a message, we send OpenAI your question, the last few messages of the same conversation and
+          passages from published laws, to find the law and write the answer. We don't add your name, email
+          address or organisation. Please leave names and private details out of what you ask.
+        </p>
+        <p>
+          We don't keep your questions or the answers, and we don't use them to train anything. The conversation
+          stays in your browser tab and goes when you close it. OpenAI doesn't use them to train its
+          models unless a customer opts in, which we have not. It keeps records to detect abuse for up to 30
+          days, or longer if the law requires it.
+        </p>
+        <p>
+          We keep, for each person and organisation, how many messages were answered each day and what they cost
+          us, to apply your plan's monthly AI usage. An organisation's owners and admins can see how much of
+          it each member used, never what anyone asked.
         </p>
       </section>
       <section>
@@ -371,7 +506,7 @@ export function Privacy() {
           <li>your organisations, roles and invitations, and the access requests you make, to run access;</li>
           <li>
             what best describes you and the country you mainly work in, if you choose to say (for example legal
-            aid organisation, Nigeria), to understand who Open Alvary serves and to report it as totals, never by
+            aid organisation, Nigeria), to understand who OpenAlvary serves and to report it as totals, never by
             name;
           </li>
           <li>the versions of these documents you accepted, and when;</li>
@@ -388,7 +523,12 @@ export function Privacy() {
             keywords), their matches and which you have read, and your digest settings (time zone, time, day),
             to send you what you asked for. What you follow can show what you are working on: we keep it out of
             logs, analytics and exports, never use it to train anything, and only you (or your organisation,
-            for a monitor you share) can see it.
+            for a monitor you share) can see it;
+          </li>
+          <li>
+            if you buy a plan: the billing email, the plan, its price and dates, and whether it is paid, to give
+            your organisation what it paid for. Stripe collects the card and billing details on its own pages; we
+            never see or store card numbers.
           </li>
         </ul>
         <p>
@@ -406,9 +546,16 @@ export function Privacy() {
             Resend sends our emails, including sign-in codes, from Ireland, and keeps its records of those emails
             in the United States.
           </li>
+          <li>OpenAI, a United States company, provides the models that find the law and write the answers in Ask.</li>
+          <li>
+            Stripe sends our invoices and works out their tax, in the United States and other countries. When you
+            pay online, Stripe is the merchant of record, through its company Link. It then decides for itself how
+            to use your payment and billing details, under its own privacy policy: to take the payment, send
+            receipts, handle support, refunds and tax, prevent fraud and meet the law.
+          </li>
         </ul>
         <p>
-          They act on our instructions under contracts that protect your information, including where it is held
+          Except where Stripe acts for itself, as described above, they act on our instructions under contracts that protect your information, including where it is held
           outside your country.
         </p>
       </section>
@@ -420,10 +567,14 @@ export function Privacy() {
           <li>Organisations, memberships and invitations: while the organisation exists.</li>
           <li>Access requests and decisions: while the organisation exists and two years after.</li>
           <li>Key and app records: one year after they are revoked.</li>
-          <li>Usage totals and the audit log: two years.</li>
+          <li>Usage totals, including AI usage, and the audit log: two years.</li>
           <li>
             Monitors and their filters: while the monitor exists, removed at once when you delete it. Matches: 400
             days. Records of digests sent: 30 days.
+          </li>
+          <li>
+            Payments: we remove the billing email when the organisation is deleted. Stripe keeps payment and invoice
+            records for as long as the law requires.
           </li>
           <li>Website totals: kept, since they hold nothing about any one person.</li>
           <li>Reports of a problem with a record: 90 days after a reviewer closes them.</li>

@@ -279,7 +279,7 @@ function Preview() {
   }, [preview]);
   useEffect(() => {
     if (preview)
-      document.title = `Preview: ${preview.source.title} · Open Alvary`;
+      document.title = `Preview: ${preview.source.title} · OpenAlvary`;
   }, [preview]);
   let body: React.ReactNode;
   if (problem)

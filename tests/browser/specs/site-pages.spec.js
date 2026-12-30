@@ -56,7 +56,7 @@ test.describe("a catalogue search", () => {
 
   test("for a country with nothing published names it, and does not blame the search", async ({ page }) => {
     await page.goto("/browse?jurisdiction=zm");
-    await expect(page.locator(".empty")).toContainText("Open Alvary has no published records for Zambia yet.");
+    await expect(page.locator(".empty")).toContainText("OpenAlvary has no published records for Zambia yet.");
     await expect(page.locator(".empty")).not.toContainText("Try other words");
     await page.goto("/browse?jurisdiction=zm&q=schools");
     await expect(page.locator(".empty")).toContainText("Try other words");

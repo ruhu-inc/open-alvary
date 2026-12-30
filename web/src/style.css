@@ -2067,7 +2067,7 @@ nav.breadcrumb a:hover {
   }
 }
 
-/* The Open Alvary mark (an outlined arrowhead) beside the wordmark. */
+/* The OpenAlvary mark (an outlined arrowhead) beside the wordmark. */
 .brand {
   gap: 12px;
 }
@@ -2085,6 +2085,11 @@ nav.breadcrumb a:hover {
 }
 
 /* Terms, acceptable use, privacy and security: readable long-form text with a version note. */
+.legal .page-title a,
+.legal section a {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
 .legal section {
   max-width: 46rem;
   margin: 0 0 26px;

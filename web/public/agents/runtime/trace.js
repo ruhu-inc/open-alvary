@@ -21,7 +21,7 @@ export class TraceBus extends EventTarget {
       const v = fields[k];
       if (typeof v === "string" && /^[a-zA-Z0-9_.:-]{1,80}$/.test(v)) kept[k] = v;
     }
-    if (/^Waiting \d+ seconds? for Open Alvary's limit, then continuing…$/.test(fields.message)) {
+    if (/^Waiting \d+ seconds? for OpenAlvary's limit, then continuing…$/.test(fields.message)) {
       kept.message = fields.message;
     }
     return kept;

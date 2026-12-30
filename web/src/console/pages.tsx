@@ -325,6 +325,7 @@ type Plan = {
     note?: string;
     action?: "included" | "upgrade" | "contact" | "apply";
     limits?: string;
+    usd?: { month: number; year: number };
   };
 };
 
@@ -338,6 +339,7 @@ export function AccessPage({ me, org, refresh, projects }: PageProps) {
   const [confirmEnd, setConfirmEnd] = useState(false);
   const [asking, setAsking] = useState<Plan | null>(null);
   const [paying, setPaying] = useState<Plan | null>(null);
+  const [yearly, setYearly] = useState(false);
   const params = new URLSearchParams(location.search);
   // The notice on other pages opens the country choice here (?country=1).
   const [changing, setChanging] = useState(params.get("country") === "1");
@@ -430,7 +432,6 @@ export function AccessPage({ me, org, refresh, projects }: PageProps) {
   function planAction(plan: Plan) {
     const action = plan.listing.action;
     if (plan.id === currentId) return <span className="fine">Your current plan</span>;
-    if (action === "included") return <span className="fine">Included for everyone</span>;
     if (!owner) return <span className="fine">Owners can change plans</span>;
     if (stripe.enabled && action === "upgrade") {
       // stripe-billing §7.1: subscribers change plan in the portal; an operator's grant ends first.
@@ -444,7 +445,7 @@ export function AccessPage({ me, org, refresh, projects }: PageProps) {
       if (data.source === "manual" || data.source === "waiver") {
         return (
           <span className="fine">
-            Your current plan was arranged with Open Alvary. To pay for {plan.name} instead, first go back to Starter, or
+            Your current plan was arranged with OpenAlvary. To pay for {plan.name} instead, first go back to Starter, or
             write to hello@ruhu.ai.
           </span>
         );
@@ -507,11 +508,11 @@ export function AccessPage({ me, org, refresh, projects }: PageProps) {
             {subscription.collection_method === "send_invoice" ? (
               <>
                 <b>Your invoice is past due.</b> Your plan stays active for now. Pay it from the link Stripe sent, or
-                under Manage billing; if it stays unpaid for 30 days, the plan ends and Starter applies again.
+                under Manage billing; if it is still unpaid 7 days after it was due, the plan ends and Starter applies again.
               </>
             ) : (
               <>
-                <b>Your last payment didn't go through.</b> Stripe will try again over the next few weeks, and your plan
+                <b>Your last payment didn't go through.</b> Stripe will try again over the next week, and your plan
                 stays active meanwhile. {owner ? "Update your card under Manage billing so the plan doesn't end." : "An owner can update the card."}
               </>
             )}
@@ -633,12 +634,31 @@ export function AccessPage({ me, org, refresh, projects }: PageProps) {
         />
       ) : null}
       <section aria-labelledby="plans-title" className="plans-section">
-        <h2 id="plans-title" className="section-title">
-          Plans
-        </h2>
+        <div className="plans-head">
+          <h2 id="plans-title" className="section-title">
+            Plans
+          </h2>
+          <fieldset className="segmented">
+            <legend className="sr-only">Prices shown</legend>
+            {[false, true].map((year) => (
+              <label key={String(year)}>
+                <input type="radio" name="period" checked={yearly === year} onChange={() => setYearly(year)} />
+                <span>{year ? "Yearly, 2 months free" : "Monthly"}</span>
+              </label>
+            ))}
+          </fieldset>
+        </div>
+        {paid && owner && stripe.enabled ? (
+          <p className="fine">
+            A larger plan, or yearly billing, starts at once: we take the price of the days left on your current plan off
+            the new one. If they are worth more than its first payment, the rest pays for your next renewals. A smaller plan, or going from yearly to monthly on the same plan,
+            starts when the period you paid for ends.
+          </p>
+        ) : null}
         <div className="plans">
           {published
-            .filter((plan) => plan.listing.action !== "apply")
+            // Starter has no card: everyone starts on it, and "Current plan" above says so.
+            .filter((plan) => plan.listing.action !== "apply" && plan.listing.action !== "included")
             .map((plan) => (
               <div key={plan.id} className={"plan-card" + (plan.id === currentId ? " current" : "")}>
                 <div className="plan-top">
@@ -647,8 +667,17 @@ export function AccessPage({ me, org, refresh, projects }: PageProps) {
                 </div>
                 <p className="plan-for">{plan.listing.for}</p>
                 <div>
-                  <p className="plan-price">{plan.listing.price}</p>
-                  <p className="plan-note">{plan.listing.note}</p>
+                  <p className="plan-price">
+                    {plan.listing.usd ? "$" + number(yearly ? plan.listing.usd.year : plan.listing.usd.month) : plan.listing.price}
+                    {plan.listing.usd ? <small> a {yearly ? "year" : "month"}</small> : null}
+                  </p>
+                  <p className="plan-note">
+                    {!plan.listing.usd
+                      ? plan.listing.note
+                      : yearly
+                        ? `saves $${number(plan.listing.usd.month * 12 - plan.listing.usd.year)} on monthly`
+                        : `or $${number(plan.listing.usd.year)} a year`}
+                  </p>
                 </div>
                 <ul className="plan-limits">
                   {plan.allowance.members ? (
@@ -674,7 +703,7 @@ export function AccessPage({ me, org, refresh, projects }: PageProps) {
                         {plan.allowance.jurisdictions} {plan.allowance.jurisdictions === 1 ? "jurisdiction" : "jurisdictions"} of
                         your choice
                       </li>
-                      {plan.id === "starter" ? null : <li>Others at the Starter rate</li>}
+                      <li>Others at the Starter rate</li>
                     </>
                   ) : (
                     <li>{plan.listing.action === "contact" ? "All jurisdictions, including new ones" : "All jurisdictions"}</li>
@@ -769,6 +798,7 @@ export function AccessPage({ me, org, refresh, projects }: PageProps) {
         <UpgradeDialog
           org={org}
           plan={paying}
+          yearly={yearly}
           countries={published_countries}
           current={data.current.scope?.jurisdictions ?? []}
           onClose={() => setPaying(null)}
@@ -1008,6 +1038,7 @@ function nonce() {
 function UpgradeDialog({
   org,
   plan,
+  yearly,
   countries,
   current,
   onClose,
@@ -1015,13 +1046,14 @@ function UpgradeDialog({
 }: {
   org: Organisation;
   plan: Plan;
+  yearly: boolean;
   countries: Country[];
   current: string[];
   onClose: () => void;
   onInvoiced: () => void;
 }) {
   const limit = plan.allowance.jurisdictions ?? 0;
-  const [interval, setInterval_] = useState<"monthly" | "annual">("monthly");
+  const [interval, setInterval_] = useState<"monthly" | "annual">(yearly ? "annual" : "monthly");
   const [pay, setPay] = useState<"card" | "invoice">("card");
   const [chosen, setChosen] = useState<string[]>(current.slice(0, limit));
   const [teamName, setTeamName] = useState("");
@@ -1076,7 +1108,7 @@ function UpgradeDialog({
     return (
       <Dialog title="Invoice sent" onClose={onClose}>
         <p>
-          We've sent the invoice for Team, billed annually, to {billing.billing_email}. It's payable within 30 days.
+          We've sent the invoice for Team, billed annually, to {billing.billing_email}. It's payable within 14 days.
           Your organisation moves to Team as soon as it's paid; until then it stays on Starter.
         </p>
         {sent.invoice_url ? (
@@ -1122,7 +1154,7 @@ function UpgradeDialog({
                 <input type="radio" name="pay" checked={pay === "invoice"} onChange={() => setPay("invoice")} />
                 <span>
                   Invoice
-                  <small>Bank transfer within 30 days</small>
+                  <small>Bank transfer within 14 days</small>
                 </span>
               </label>
             </div>
@@ -1199,11 +1231,15 @@ function UpgradeDialog({
           <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
           <span>
             {invoice
-              ? `I'm ordering ${plan.name}, billed annually, at the price above: the invoice is binding and payable within 30 days. `
+              ? `I'm ordering ${plan.name}, billed annually, at the price above: the invoice is binding and payable within 14 days. `
               : `I agree to pay the price above for ${plan.name}, billed ${billed} until I cancel. `}
             I agree to the{" "}
             <External href="/terms" icon={false}>
               terms of service
+            </External>{" "}
+            and the{" "}
+            <External href="/plan-terms" icon={false}>
+              paid plan terms
             </External>
             .
           </span>
@@ -2271,7 +2307,7 @@ export function Connect({ org }: PageProps) {
       <Heading
         title="Connect an app"
         org={org}
-        description="Apps sign in with your Open Alvary account and act for one organisation. You approve each one, and can disconnect it any time."
+        description="Apps sign in with your OpenAlvary account and act for one organisation. You approve each one, and can disconnect it any time."
       />
       {org.access.state !== "active" ? <NeedsAccess what="Connected apps" org={org} /> : null}
       <CountryNotice org={org} />
@@ -2331,7 +2367,7 @@ export function Connect({ org }: PageProps) {
               <p className="fine">{current.consentNote}</p>
               {current.pluginRepoUrl ? (
                 <p className="fine">
-                  <External href={current.pluginRepoUrl}>Open Alvary plugin and agent skills on GitHub</External>
+                  <External href={current.pluginRepoUrl}>OpenAlvary plugin and agent skills on GitHub</External>
                 </p>
               ) : null}
             </>
@@ -3056,6 +3092,7 @@ const ACTIONS: Record<string, string> = {
   "billing.invoice_cancelled": "Cancelled an unpaid invoice",
   "billing.invoice_voided": "Invoice voided",
   "billing.payment_failed": "Payment failed",
+  "billing.invoice_not_issued": "Invoice couldn't be issued",
   "billing.plan_changed": "Changed the plan",
   "billing.cancelled": "Cancelled the subscription",
   "billing.refunded": "Payment refunded",
@@ -3420,7 +3457,7 @@ export function Profile({ me, refresh }: { me: Me; refresh: () => void }) {
   const [saved, setSaved] = useState(false);
   return (
     <>
-      <Heading title="Profile" description="Your name, and what you use Open Alvary for." />
+      <Heading title="Profile" description="Your name, and what you use OpenAlvary for." />
       <Problem error={error} onDismiss={() => setError(null)} />
       <form
         className="card form"

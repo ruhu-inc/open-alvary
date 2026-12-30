@@ -154,7 +154,7 @@ export function publicationLine(p: Publication): string {
     .join(", ");
 }
 
-// The Open Alvary mark: an arrowhead (a kite over two legs), drawn as an outline. Each line sits
+// The OpenAlvary mark: an arrowhead (a kite over two legs), drawn as an outline. Each line sits
 // inside the mark's shapes, so the outer edge and gaps stay the same; small marks take the heavier
 // line, which would otherwise fade. Shapes from brand/mark.py.
 const MARK_LINES = {

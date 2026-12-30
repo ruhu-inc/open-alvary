@@ -1,4 +1,4 @@
-// Shared catalogue of AI tools that connect to Open Alvary over MCP (or REST with an API key).
+// Shared catalogue of AI tools that connect to OpenAlvary over MCP (or REST with an API key).
 // Imported by /connect, /developers, /docs/ai-tools (at build time in Node and in the browser),
 // and /console/* so host lists, setup commands and consent notes never drift across surfaces.
 
@@ -8,7 +8,7 @@ export type AiHostInstallStep = {
   copyable?: boolean;
 };
 
-// What the Open Alvary side of a host check depends on. A check made against other protocol revisions,
+// What the OpenAlvary side of a host check depends on. A check made against other protocol revisions,
 // another permission or another way of signing in no longer supports a "verified" label (HOST-T3).
 // tests/test_s3_m10a_hosts.py holds these to api/mcp.py and the sign-in service, so changing either
 // there forces a change here, and every host not checked again stops being listed as verified.
@@ -45,7 +45,7 @@ export type HostVerification = {
   testedBuild: {
     host: string; // the host's own version, or "not recorded"
     protocols: string; // CURRENT_CONTRACT.protocols at the time
-    server: string; // the Open Alvary commit the host was tried against
+    server: string; // the OpenAlvary commit the host was tried against
     tools: readonly string[]; // as CURRENT_CONTRACT.tools: the tools the host could call then
   };
   versions: string; // the host versions the claim is made for, or "not recorded"
@@ -116,14 +116,14 @@ export const AI_HOSTS: readonly AiHost[] = [
       evidence: "git:cf8ce2c0 (the commit that listed it; no test record was kept)",
     },
     authMethod: "oauth_cimd",
-    consentNote: "Shows Verified publisher on the Open Alvary approval page.",
+    consentNote: "Shows Verified publisher on the OpenAlvary approval page.",
     installSteps: [
       {
         label:
           "In Claude, open Settings → Plugins → Browse plugins (or Customize → Connectors / claude.ai/settings/connectors) and choose Add custom connector.",
       },
-      { label: "Paste the Open Alvary MCP address and add it:", command: "{{mcpUrl}}", copyable: true },
-      { label: "Choose Connect. Sign in to Open Alvary, pick your organisation, and approve." },
+      { label: "Paste the OpenAlvary MCP address and add it:", command: "{{mcpUrl}}", copyable: true },
+      { label: "Choose Connect. Sign in to OpenAlvary, pick your organisation, and approve." },
     ],
   },
   {
@@ -146,10 +146,10 @@ export const AI_HOSTS: readonly AiHost[] = [
     },
     authMethod: "oauth_cimd",
     pluginRepoUrl: PLUGIN_REPO_URL,
-    consentNote: "Shows Verified publisher with a local browser sign-in notice on the Open Alvary approval page.",
+    consentNote: "Shows Verified publisher with a local browser sign-in notice on the OpenAlvary approval page.",
     installSteps: [
       {
-        label: "Add the Open Alvary MCP server:",
+        label: "Add the OpenAlvary MCP server:",
         command: "claude mcp add --transport http open-alvary {{mcpUrl}}",
         copyable: true,
       },
@@ -178,10 +178,10 @@ export const AI_HOSTS: readonly AiHost[] = [
     },
     authMethod: "oauth_cimd",
     pluginRepoUrl: PLUGIN_REPO_URL,
-    consentNote: "Shows Verified publisher with a local browser sign-in notice on the Open Alvary approval page.",
+    consentNote: "Shows Verified publisher with a local browser sign-in notice on the OpenAlvary approval page.",
     installSteps: [
       {
-        label: "Add the Open Alvary MCP server:",
+        label: "Add the OpenAlvary MCP server:",
         command: "codex mcp add open-alvary --url {{mcpUrl}}",
         copyable: true,
       },
@@ -195,7 +195,7 @@ export const AI_HOSTS: readonly AiHost[] = [
   {
     id: "antigravity",
     name: "Antigravity",
-    summary: "Install the Open Alvary plugin with agy plugin install, then approve in your browser.",
+    summary: "Install the OpenAlvary plugin with agy plugin install, then approve in your browser.",
     audience: "agent",
     status: "verified",
     verification: {
@@ -212,68 +212,68 @@ export const AI_HOSTS: readonly AiHost[] = [
     },
     authMethod: "oauth_cimd",
     pluginRepoUrl: PLUGIN_REPO_URL,
-    consentNote: "Shows Verified publisher on the Open Alvary approval page.",
+    consentNote: "Shows Verified publisher on the OpenAlvary approval page.",
     installSteps: [
       {
-        label: "Install the Open Alvary plugin (MCP server and legal research skills):",
+        label: "Install the OpenAlvary plugin (MCP server and legal research skills):",
         command: "agy plugin install https://github.com/ruhu-inc/open-alvary-skills",
         copyable: true,
       },
-      { label: "When Antigravity connects to Open Alvary, sign in, pick your organisation, and approve." },
+      { label: "When Antigravity connects to OpenAlvary, sign in, pick your organisation, and approve." },
     ],
   },
   {
     id: "chatgpt",
     name: "ChatGPT",
-    summary: "Add the Open Alvary MCP address in ChatGPT connector settings once enabled.",
+    summary: "Add the OpenAlvary MCP address in ChatGPT connector settings once enabled.",
     audience: "consumer",
     status: "deferred",
     authMethod: "oauth_cimd",
     consentNote: "Deferred pending OAuth client verification.",
     installSteps: [
-      { label: "Add a custom MCP connector using the Open Alvary address:", command: "{{mcpUrl}}", copyable: true },
-      { label: "Sign in to Open Alvary, pick your organisation, and approve." },
+      { label: "Add a custom MCP connector using the OpenAlvary address:", command: "{{mcpUrl}}", copyable: true },
+      { label: "Sign in to OpenAlvary, pick your organisation, and approve." },
     ],
   },
   {
     id: "cowork",
     name: "Claude Cowork",
-    summary: "Connect Open Alvary in Claude Cowork once verified.",
+    summary: "Connect OpenAlvary in Claude Cowork once verified.",
     audience: "consumer",
     status: "deferred",
     authMethod: "oauth_cimd",
     pluginRepoUrl: PLUGIN_REPO_URL,
     consentNote: "Deferred pending verification in Claude Cowork.",
     installSteps: [
-      { label: "Add the Open Alvary MCP address in Claude Cowork:", command: "{{mcpUrl}}", copyable: true },
-      { label: "Sign in to Open Alvary, pick your organisation, and approve." },
+      { label: "Add the OpenAlvary MCP address in Claude Cowork:", command: "{{mcpUrl}}", copyable: true },
+      { label: "Sign in to OpenAlvary, pick your organisation, and approve." },
     ],
   },
   {
     id: "gemini-cli",
     name: "Gemini CLI",
-    summary: "Install the Open Alvary extension in Gemini CLI once verified.",
+    summary: "Install the OpenAlvary extension in Gemini CLI once verified.",
     audience: "agent",
     status: "deferred",
     authMethod: "oauth_cimd",
     pluginRepoUrl: PLUGIN_REPO_URL,
     consentNote: "Deferred pending Gemini CLI verification.",
     installSteps: [
-      { label: "Add the Open Alvary MCP address in Gemini CLI:", command: "{{mcpUrl}}", copyable: true },
+      { label: "Add the OpenAlvary MCP address in Gemini CLI:", command: "{{mcpUrl}}", copyable: true },
       { label: "Approve the connection in the browser window that opens." },
     ],
   },
   {
     id: "cursor",
     name: "Cursor",
-    summary: "Add the Open Alvary MCP server in Cursor once verified.",
+    summary: "Add the OpenAlvary MCP server in Cursor once verified.",
     audience: "agent",
     status: "deferred",
     authMethod: "oauth_dcr",
     pluginRepoUrl: PLUGIN_REPO_URL,
     consentNote: "Shows Unverified app when connecting through dynamic client registration.",
     installSteps: [
-      { label: "Add the Open Alvary MCP address in Cursor MCP settings:", command: "{{mcpUrl}}", copyable: true },
+      { label: "Add the OpenAlvary MCP address in Cursor MCP settings:", command: "{{mcpUrl}}", copyable: true },
       { label: "Approve the connection in the browser window that opens." },
     ],
   },

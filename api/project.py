@@ -7,7 +7,7 @@ from pydantic import BaseModel, HttpUrl
 
 
 class ProjectInfo(BaseModel):
-    name: str = "Open Alvary"
+    name: str = "OpenAlvary"
     stage: str = "Metadata catalogue pilot"
     repository_url: HttpUrl | None = None
     maintainer: str | None = None

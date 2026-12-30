@@ -214,7 +214,7 @@ class Retriever:
     # --- the link and page routes ------------------------------------------------------------------
 
     def _link_arm(self, address: str, filters) -> list[Hit]:
-        """What an address names: an Open Alvary page or API address of a record (its text chosen as
+        """What an address names: an OpenAlvary page or API address of a record (its text chosen as
         the website chooses), a text or a part; else the texts whose official address it is."""
         parsed = urlsplit(address)
         path = re.sub(r"/+$", "", parsed.path)

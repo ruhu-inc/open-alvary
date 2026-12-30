@@ -58,12 +58,12 @@ SESSION_SKEW_SECONDS = 60
 
 SERVER_INFO = {
     "name": "open-alvary-law-check",
-    "title": "Open Alvary Law check",
+    "title": "OpenAlvary Law check",
     "version": "0.1.0",
 }
 
 INSTRUCTIONS = (
-    "Read-only Law check service over Open Alvary's covered legal texts. "
+    "Read-only Law check service over OpenAlvary's covered legal texts. "
     "Use check_claim to verify quoted words against a published section and obtain a signed receipt. "
     "Information only, not legal advice."
 )
@@ -258,7 +258,7 @@ LAW_CHECK_TOOLS = [
         "name": "check_claim",
         "title": "Check quoted words and issue a signed receipt",
         "description": "Deterministically checks whether quoted words appear in the named section of a "
-        "covered text Open Alvary publishes and what Open Alvary's record lists about its status, "
+        "covered text OpenAlvary publishes and what OpenAlvary's record lists about its status, "
         "returning a publisher-signed oa-receipt-1 receipt beside the claim. Does not give legal advice "
         "or judge whether a section supports a paraphrase.",
         "inputSchema": {
@@ -353,7 +353,7 @@ STOPS_BATCH = frozenset({"service_rate_limited", "paused", "temporarily_unavaila
 # key (REST paths to read instead, the console, a plan's countries); a visitor has none of those.
 BUSY = "Law check is busy right now. Try again in {seconds} seconds."
 NOT_COVERED = (
-    "Open Alvary does not publish this text, or this part of it. "
+    "OpenAlvary does not publish this text, or this part of it. "
     "The published texts are listed at https://open.alvary.ai/browse"
 )
 CANNOT_ANSWER = "Law check cannot answer right now. Try again shortly."

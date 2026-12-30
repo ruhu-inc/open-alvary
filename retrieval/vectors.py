@@ -6,7 +6,7 @@ stored precision, the instructions put before queries and documents, and the win
 of it is a new profile and a new generation (EMB-05). Queries and documents always use the same profile.
 
 Embedders:
-- ``http``: an OpenAI-compatible ``/embeddings`` endpoint that Open Alvary runs itself for an
+- ``http``: an OpenAI-compatible ``/embeddings`` endpoint that OpenAlvary runs itself for an
   open-weight model (EMB: the production path never depends on a proprietary API; where it runs and
   its budget are D29). The endpoint comes from the environment, never from a profile file.
 - ``hashing``: deterministic feature hashing of words, for tests and wiring checks only. It finds

@@ -92,7 +92,7 @@ export function ChangeList({ events, showWork = true }: { events: ChangeEvent[];
             <span className={"badge" + (e.event_type === "withdrawal" ? "" : " green")}>
               {LABEL[e.event_type] ?? e.event_type}
             </span>
-            <time dateTime={e.committed_at}>Recorded by Open Alvary {day(e.committed_at)}</time>
+            <time dateTime={e.committed_at}>Recorded by OpenAlvary {day(e.committed_at)}</time>
             {e.jurisdiction ? <span>{e.jurisdiction.name || jurisdictionName(e.jurisdiction.id)}</span> : null}
           </div>
           {showWork && e.work ? (
@@ -199,7 +199,7 @@ function RecentChanges({ initial }: { initial: URLSearchParams }) {
     <div className="page">
       <PageTitle label="CHANGES" title="What changed in the catalogue.">
         Records added, corrected or withdrawn, and texts published, newest first. These are changes to
-        what Open Alvary holds, not every change in a country's law.
+        what OpenAlvary holds, not every change in a country's law.
       </PageTitle>
       <div className="change-coverage info-panel">
         <History size={18} aria-hidden="true" />

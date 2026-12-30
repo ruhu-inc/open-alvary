@@ -85,7 +85,7 @@ export function CandidateReading({ documentId }: { documentId: string }) {
     if (id) document.getElementById(id)?.scrollIntoView({ block: "start" });
   }, [reading]);
   useEffect(() => {
-    if (shown) document.title = `Reader preview: ${shown.title} · Open Alvary`;
+    if (shown) document.title = `Reader preview: ${shown.title} · OpenAlvary`;
   }, [shown]);
 
   const review = "/#/doc/" + encodeURIComponent(documentId);

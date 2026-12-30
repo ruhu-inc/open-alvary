@@ -1,13 +1,13 @@
-"""What the client raises: a refusal Open Alvary answered, or Open Alvary out of reach with nothing in
+"""What the client raises: a refusal OpenAlvary answered, or OpenAlvary out of reach with nothing in
 the cache that may answer instead."""
 
 
 class OpenAlvaryError(Exception):
-    """Something Open Alvary refused, or could not be reached for."""
+    """Something OpenAlvary refused, or could not be reached for."""
 
 
 class Refused(OpenAlvaryError):
-    """Open Alvary answered with a problem document: ``code`` is one from the errors page."""
+    """OpenAlvary answered with a problem document: ``code`` is one from the errors page."""
 
     def __init__(self, status: int, code: str | None, detail: str | None = None):
         super().__init__(f"{status} {code or 'refused'}: {detail or 'Request refused.'}")
@@ -23,10 +23,10 @@ class RateLimited(Refused):
 
 
 class Unavailable(OpenAlvaryError):
-    """Open Alvary could not be reached (a network error, a timeout or a 5xx after the bounded attempts)
+    """OpenAlvary could not be reached (a network error, a timeout or a 5xx after the bounded attempts)
     and nothing cached may answer instead."""
 
 
 class CacheExpired(Unavailable):
-    """Open Alvary could not be reached and the change feed has not been read for seven days, so the
+    """OpenAlvary could not be reached and the change feed has not been read for seven days, so the
     cache no longer answers."""

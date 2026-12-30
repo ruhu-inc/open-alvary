@@ -1,5 +1,5 @@
 """The retrieval service (RSV, retrieval-service.md): from a question to ranked, rights-checked legal
-evidence that any client can cite. Open Alvary returns evidence; it never generates answers.
+evidence that any client can cite. OpenAlvary returns evidence; it never generates answers.
 
   router      RSV-03 query routes (citation, instrument, definition, topic; historical, comparative)
   ranking     RSV-05 fusion, documented signals, bands, diversification and the explanation

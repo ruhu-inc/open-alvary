@@ -96,6 +96,7 @@ PAGES = {
     "security": "security",
     "terms": "terms",
     "acceptable-use": "terms",
+    "plan-terms": "terms",
     "docs": "docs",
     "agents": "agents",
 }

@@ -8,7 +8,7 @@ into windows (`retrieval/vectors.py`). Changing any of it is a new profile and a
 revision the screen served (experiments/embeddings/candidates.json) and the GPU machines serve (the
 `embedder` variable of deployment/gcp-terraform and deployment/azure), with the screen's query
 instruction and 2,000-character windows. The tests keep the three revisions equal. The model runs on
-open weights served by Open Alvary itself, never a proprietary API.
+open weights served by OpenAlvary itself, never a proprietary API.
 
 `candidate-qwen3-embedding-0.6b.json` is the template it was made from, for further EMB candidates.
 Before use, set `revision` to the exact model revision being served, and serve it from an

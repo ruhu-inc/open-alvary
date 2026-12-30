@@ -1,4 +1,4 @@
-# Open Alvary
+# OpenAlvary
 
 Open, rights-aware legal-data infrastructure for African jurisdictions: laws and judgments as
 structured, versioned public data, for people and machines.
@@ -40,7 +40,7 @@ signed receipt. Its Ask AI answers plain questions, through Firebase AI Logic in
   project, only after the reader agrees, behind Firebase App Check (reCAPTCHA Enterprise, enforced), and
   not where Google's free tier may not serve the visitor (the EEA, the UK and Switzerland).
 
-In every case Open Alvary receives the question, or search words drawn from it, to search the law, and
+In every case OpenAlvary receives the question, or search words drawn from it, to search the law, and
 each quotation to check it.
 
 A small model invents laws when it answers from memory, so it is never asked to. The site's search finds
@@ -56,7 +56,7 @@ is checked against the published text before the reader sees the answer.
 | [`web/public/agents/vendor/`](web/public/agents/vendor/) | the Firebase library, bundled and served by the site |
 | [`tests/browser/specs/law-check-on-device.spec.js`](tests/browser/specs/law-check-on-device.spec.js) | browser tests with stand-ins for Chrome's on-device model and the Firebase library |
 
-Open Alvary has been public since October 2026; Law check was built from 23 November 2026, and Firebase
+OpenAlvary has been public since October 2026; Law check was built from 23 November 2026, and Firebase
 AI Logic was added on 28–29 November 2026 (see the commit history).
 
 The Firebase web settings in `web/public/agents/agent-manifest.json`, including its API key, are public by

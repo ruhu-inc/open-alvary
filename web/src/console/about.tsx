@@ -1,6 +1,6 @@
 // What best describes a person and the country they mainly work in (owner, 2026-12-05): both optional,
 // asked in Welcome, once on the dashboard for those who signed up before, and changed in Profile. Shown to
-// Open Alvary only as totals, never by name (accounts.traffic); kept on the person and deleted with them.
+// OpenAlvary only as totals, never by name (accounts.traffic); kept on the person and deleted with them.
 
 import { useId, useState } from "react";
 import { api, type Me } from "./api";
@@ -97,7 +97,7 @@ export function AboutFields({ value, onChange }: { value: About; onChange: (valu
           </optgroup>
           <option value="prefer_not_to_say">Prefer not to say</option>
         </select>
-        <small id={hintId}>Helps us see who Open Alvary serves. Shown only as totals, never by name.</small>
+        <small id={hintId}>Helps us see who OpenAlvary serves. Shown only as totals, never by name.</small>
       </div>
     </>
   );

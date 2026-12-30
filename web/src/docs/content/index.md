@@ -3,7 +3,7 @@ title: Overview
 description: Search, read and follow Africa's published law from your own code and AI tools.
 ---
 
-Open Alvary is a public catalogue of African law: what each law is, where its official text lives, and whether that text may be reused. The **REST API** and the **MCP server** give your code and your AI tools the same catalogue as [the website](/), with each record's rights status. The **change feed** tells you what changed, in order.
+OpenAlvary is a public catalogue of African law: what each law is, where its official text lives, and whether that text may be reused. The **REST API** and the **MCP server** give your code and your AI tools the same catalogue as [the website](/), with each record's rights status. The **change feed** tells you what changed, in order.
 
 ## At a glance
 
@@ -76,7 +76,7 @@ Every record added, corrected or withdrawn, every text published, every checked 
 
 ## Retrieve evidence for AI answers
 
-If your application writes answers with a language model, [Retrieve evidence](/docs/retrieval) gives it the parts of published texts that answer a question, each with its exact words, citation and hashes, and [Check cited parts](/docs/retrieval#check-before-you-answer) confirms them before an answer is shown. Open Alvary never writes the answer.
+If your application writes answers with a language model, [Retrieve evidence](/docs/retrieval) gives it the parts of published texts that answer a question, each with its exact words, citation and hashes, and [Check cited parts](/docs/retrieval#check-before-you-answer) confirms them before an answer is shown. OpenAlvary never writes the answer.
 
 ## Key terms
 

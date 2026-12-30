@@ -123,7 +123,7 @@ def resolve(q, rights):
         raise HTTPException(409, "The requested passage could not be reopened.")
     url = "/?" + urlencode(q.model_dump(mode="json") | {"pin": pin})
     label = "Amendment to section 3" if q.document == "translation" else f"Section {n}"
-    attribution = f"Fictional example · Open Alvary · {edition} · {lang} · {label}"
+    attribution = f"Fictional example · OpenAlvary · {edition} · {lang} · {label}"
     copied = "\n".join([words, attribution, f"Requested {day} · Reviewed through {cutoff}", *warnings, url])
     return dict(
         text=words,

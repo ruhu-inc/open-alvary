@@ -523,7 +523,7 @@ export class Engine {
         open.delete(name);
       }
     };
-    // A wait for Open Alvary's limit, shown as that step's progress.
+    // A wait for OpenAlvary's limit, shown as that step's progress.
     const notify = (name, message) => this.trace.note("tool_progress", {
       parent: open.get(name) ?? runSpan, origin, tool: name, toolKind: "MCP", message,
     });

@@ -129,7 +129,7 @@ def test_a_monitor_starts_when_it_is_saved_not_when_it_was_previewed(world):
     assert item["watch"]["id"] == saved["id"] and item["event"]["summary"]
     # Each match carries its card, and the inbox says what its list may be taken to mean.
     assert item["event"]["card"] == cards.card({k: v for k, v in item["event"].items() if k != "card"})
-    assert item["event"]["card"]["dates"][0]["label"] == "Recorded by Open Alvary"
+    assert item["event"]["card"]["dates"][0]["label"] == "Recorded by OpenAlvary"
     assert inbox["coverage"]["wording"] == cards.POSITIVE
     assert {s["state"] for s in inbox["coverage"]["status"]} == {"unavailable"}
 

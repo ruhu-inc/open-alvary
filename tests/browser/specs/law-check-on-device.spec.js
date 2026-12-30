@@ -21,7 +21,7 @@ function installFakeNano(page, { availability = "available", defer = false } = {
       if (prompt.startsWith("Decide whether")) return { answers: !prompt.includes("[unfit]") };
       const question = (prompt.match(/Question: ([\s\S]*)$/) || [])[1] || "";
       if (question.includes("[none]")) {
-        return { covered: false, answer: "Open Alvary has no published section on this.", quotes: [] };
+        return { covered: false, answer: "OpenAlvary has no published section on this.", quotes: [] };
       }
       const first = (prompt.match(/=== [^\n]* ===\n([\s\S]*?)(?:\n\n===|\n\nQuestion:)/) || [])[1] || "";
       const words = first.replace(/\s+/g, " ").trim().split(" ");
@@ -208,7 +208,7 @@ test.describe("Ask AI with Gemini Nano on this computer", () => {
     await expect(bands(page).first()).toContainText("Quoted words found");
   });
 
-  test("a long wait for Open Alvary's limit is reported to the visitor", async ({ page }) => {
+  test("a long wait for OpenAlvary's limit is reported to the visitor", async ({ page }) => {
     await installFakeNano(page);
     await page.route("**/agents/mcp", async (route) => {
       const body = route.request().postDataJSON?.() || {};
@@ -223,7 +223,7 @@ test.describe("Ask AI with Gemini Nano on this computer", () => {
     await expect(page.locator("#thread-list")).toContainText("Too many questions from your connection just now. Try again in 40 seconds.");
   });
 
-  test("a short wait for Open Alvary's limit is waited out, shown, and the answer still comes", async ({ page }) => {
+  test("a short wait for OpenAlvary's limit is waited out, shown, and the answer still comes", async ({ page }) => {
     await installFakeNano(page);
     let limited = true;
     await page.route("**/agents/mcp", async (route) => {
@@ -241,7 +241,7 @@ test.describe("Ask AI with Gemini Nano on this computer", () => {
     });
     await page.goto("/agents/#ask");
     await ask(page, "In Nigeria, who can ask for information?");
-    await expect(page.getByText("Waiting 2 seconds for Open Alvary's limit, then continuing…")).toBeVisible();
+    await expect(page.getByText("Waiting 2 seconds for OpenAlvary's limit, then continuing…")).toBeVisible();
     await expect(page.locator(".lc-msg-ai")).toHaveCount(1);
     await expect(bands(page).first()).toContainText("Quoted words found");
     await expect(page.locator("#thread-list")).not.toContainText("Too many questions");
@@ -254,7 +254,7 @@ test.describe("Ask AI with Gemini Nano on this computer", () => {
     await ask(page, "In Nigeria, can my landlord lock my shop? [none]");
     // Whatever the model wrote, nothing it says about the law is shown without a checked quotation.
     await expect(page.locator(".lc-msg-ai .lc-ai-text")).toContainText("The published sections found do not answer this question.");
-    await expect(page.locator(".lc-msg-ai .lc-ai-text")).not.toContainText("Open Alvary has no published section on this.");
+    await expect(page.locator(".lc-msg-ai .lc-ai-text")).not.toContainText("OpenAlvary has no published section on this.");
     await expect(page.locator(".lc-msg-ai .lc-ai-text")).toContainText("Try naming the law or the country");
     await expect(page.locator("oa-receipt")).toHaveCount(0);
     // A miss is tried once more with the words a law would use.

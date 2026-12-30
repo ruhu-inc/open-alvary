@@ -174,7 +174,7 @@ def create_service(
                         "type": "https://open.alvary.ai/docs/errors#wrong_address",
                         "title": "Request refused",
                         "status": 403,
-                        "detail": "Requests reach Open Alvary at open.alvary.ai and api.open.alvary.ai.",
+                        "detail": "Requests reach OpenAlvary at open.alvary.ai and api.open.alvary.ai.",
                         "code": "wrong_address",
                     },
                     status_code=403,
@@ -562,6 +562,7 @@ STATIC_PAGES = (
     "/about",
     "/privacy",
     "/terms",
+    "/plan-terms",
     "/acceptable-use",
     "/security",
 )
@@ -620,7 +621,7 @@ mimetypes.add_type("image/x-icon", ".ico")
 mimetypes.add_type("text/markdown", ".md")
 
 # Brand icons stay directly reachable on the API host (HTTP 200, no 308 redirect) so MCP clients and
-# favicon resolvers for api.open.alvary.ai show Open Alvary's mark instead of falling back to alvary.ai.
+# favicon resolvers for api.open.alvary.ai show OpenAlvary's mark instead of falling back to alvary.ai.
 API_HOST_ICONS = frozenset(
     {"favicon.ico", "favicon.svg", "favicon-32.png", "apple-touch-icon.png", "icon-192.png", "icon-512.png"}
 )

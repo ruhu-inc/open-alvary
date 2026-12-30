@@ -3,7 +3,7 @@ title: Monitors and webhooks
 description: Get your monitors' matches at your own endpoint, signed, as they happen.
 ---
 
-A **monitor** watches the catalogue for the changes you choose: countries, records and kinds of change. Its matches arrive in your inbox in the console, and by email if you like. A **webhook** also sends each match to your own HTTPS endpoint as it happens, signed so you can check it came from Open Alvary.
+A **monitor** watches the catalogue for the changes you choose: countries, records and kinds of change. Its matches arrive in your inbox in the console, and by email if you like. A **webhook** also sends each match to your own HTTPS endpoint as it happens, signed so you can check it came from OpenAlvary.
 
 | Plan | Monitors | Email | Webhook endpoints |
 |---|---|---|---|

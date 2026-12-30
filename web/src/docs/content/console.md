@@ -49,11 +49,16 @@ Every new organisation starts on **Starter**: free, with no card, and ready at o
 Choose your name at the bottom left of the console, then **Plan and limits**.
 
 - {1} Your current plan and its limits.
-- {2} **Request upgrade** on Pro, Small team or Team. For Enterprise, choose **Contact us**.
+- {2} **Monthly** or **Yearly** prices.
+- {3} **Upgrade** or **Request upgrade** on Pro, Small team or Team. For Enterprise, choose **Contact us**.
 
-![Plan and limits: the current plan, Starter, and cards for Pro, Team and Enterprise](/guide/plans.webp)
+![Plan and limits: the current plan, Starter, and cards for Pro, Small team, Team and Enterprise](/guide/plans.webp)
 
-The request form asks how you will use the corpus. Only owners can request a plan.
+**Upgrade** is there when paying online is open. Choose your jurisdictions, and monthly or yearly; read the price and the [paid plan terms](/plan-terms); then pay on Stripe's page, by card or another way it shows. Your receipt comes from Link, Stripe's service, and your bank statement shows LINK.COM* OPENALVARY. The plan starts once the payment is confirmed. **Manage billing** then has your invoices, your card, changing plan and cancelling. Only owners can do this.
+
+When you change plan, a larger plan, or yearly billing, starts at once: we take the price of the days left on your current plan off the new one. If they are worth more than its first payment, the rest pays for your next renewals. A smaller plan, or going from yearly to monthly on the same plan, starts when the period you paid for ends.
+
+Until paying online is open, **Request upgrade** opens a form that asks how you will use the corpus. Only owners can request a plan.
 
 - {1} What you are building. Don't include confidential client or case details.
 - {2} The jurisdictions you need most. Pro includes 1 of your choice, Small team 3 and Team 5; other jurisdictions still answer, at the Starter rate.
@@ -62,7 +67,7 @@ The request form asks how you will use the corpus. Only owners can request a pla
 
 ![The upgrade request form: how you will use it, jurisdiction, expected requests a day and Send request](/guide/plan-request.webp)
 
-Your request shows as **Being reviewed**, and we reply by email. Paying online is coming; until then, we confirm each upgrade by email. You can withdraw the request while it is open.
+Your request shows as **Being reviewed**, and we reply by email. You can withdraw the request while it is open.
 
 ![The plan page with the request for Pro marked Being reviewed](/guide/plan-requested.webp)
 
@@ -102,7 +107,7 @@ The list shows each key's visible part, its type, who made it, when it was made,
 
 ## Connect an AI tool {#apps}
 
-AI tools that speak MCP sign in with your Open Alvary account and read the corpus for one organisation. You approve each one, and can disconnect it any time. Open **Connected apps** and choose **Connect an app**.
+AI tools that speak MCP sign in with your OpenAlvary account and read the corpus for one organisation. You approve each one, and can disconnect it any time. Open **Connected apps** and choose **Connect an app**.
 
 ![The Connected apps page with no apps yet and the Connect an app button](/guide/apps.webp)
 
@@ -111,7 +116,7 @@ AI tools that speak MCP sign in with your Open Alvary account and read the corpu
 - {1} Choose the tab for your tool.
 - {2} Copy the address, `https://api.open.alvary.ai/mcp`.
 
-In Claude, open **Settings → Plugins → Browse plugins** (or **Customize → Connectors**), choose **Add custom connector**, paste the address and add it. Then choose **Connect**: Claude sends you to Open Alvary to sign in and approve.
+In Claude, open **Settings → Plugins → Browse plugins** (or **Customize → Connectors**), choose **Add custom connector**, paste the address and add it. Then choose **Connect**: Claude sends you to OpenAlvary to sign in and approve.
 
 ![Connect an app, Claude tab: the steps and the MCP address with a Copy button](/guide/connect-claude.webp)
 
@@ -166,7 +171,7 @@ A monitor watches for changes to the records you care about: laws added, catalog
 
 ![The New monitor form with country, authority, series, change types, reviewed references, keyword and email options](/guide/monitor-new.webp)
 
-Leave countries empty to follow every country, or kinds empty to follow every kind in that list, but choose at least one country, record, authority, series, kind or keyword: a monitor with none is refused. A monitor keeps the kinds it was saved with: a kind Open Alvary adds later is not added to it, and you edit the monitor to add one.
+Leave countries empty to follow every country, or kinds empty to follow every kind in that list, but choose at least one country, record, authority, series, kind or keyword: a monitor with none is refused. A monitor keeps the kinds it was saved with: a kind OpenAlvary adds later is not added to it, and you edit the monitor to add one.
 
 **Add several** makes several monitors in one go. Tick a country as a whole, or the authorities or the series (gazettes and official journals) you want from it: each tick becomes a monitor of its own, so "this country or that authority" is two ticks. **Review** then lists exactly the monitors that would be created, leaves out any you already have, and says how many of your plan's monitors that takes and how many are left. Nothing is created until you choose **Create**, and then all of them are, or none if they do not all fit. Afterwards each is an ordinary monitor: rename, edit, pause or delete it on its own. Nothing changes them later, so an authority that appears in the list afterwards is not added for you. A change that several of your monitors match is shown once in the Inbox and in the email, with the names of the monitors that matched.
 
@@ -204,7 +209,7 @@ An email is extra: your inbox is the full record of your matches. If we can't te
 
 ## Webhooks {#webhooks}
 
-On every plan except Starter, webhooks send your monitors' matches to your own HTTPS endpoint as they happen, signed so you can check each one came from Open Alvary. Create a monitor first, then open **Webhooks** and choose **Add endpoint**. The [webhooks guide](/docs/webhooks) has the code to receive them.
+On every plan except Starter, webhooks send your monitors' matches to your own HTTPS endpoint as they happen, signed so you can check each one came from OpenAlvary. Create a monitor first, then open **Webhooks** and choose **Add endpoint**. The [webhooks guide](/docs/webhooks) has the code to receive them.
 
 ![The Webhooks page with no endpoints and Add endpoint](/guide/webhooks-empty.webp)
 
@@ -253,7 +258,7 @@ Below that you can add a sign-in method (Google or an email code), and see and e
 
 Under **Your data**:
 
-- {1} **Download my data**: everything Open Alvary holds about you.
+- {1} **Download my data**: everything OpenAlvary holds about you.
 - {2} **Delete my account**. The console first tells you what follows: your keys and connected apps stop, and an organisation where you are the only member is deleted with it.
 
 ![Your data in Settings: Download my data and Delete my account](/guide/your-data.webp)

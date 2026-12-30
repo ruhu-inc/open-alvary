@@ -1045,7 +1045,7 @@ class Feed:
                 for r in rows
                 if r["works"]
             ],
-            "notice": "Changes to what Open Alvary holds, not every change in a country's law.",
+            "notice": "Changes to what OpenAlvary holds, not every change in a country's law.",
         }
 
 
@@ -1505,9 +1505,9 @@ def atom(events: list[dict], self_url: str, origin: str) -> str:
     return (
         '<?xml version="1.0" encoding="utf-8"?>'
         '<feed xmlns="http://www.w3.org/2005/Atom">'
-        f"<id>{escape(self_url)}</id><title>Open Alvary changes</title><updated>{updated}</updated>"
+        f"<id>{escape(self_url)}</id><title>OpenAlvary changes</title><updated>{updated}</updated>"
         f'<link rel="self" href="{escape(self_url)}"/><link rel="alternate" href="{escape(origin)}/changes"/>'
-        "<author><name>Open Alvary</name></author>"
+        "<author><name>OpenAlvary</name></author>"
         f"{entries}</feed>"
     )
 
@@ -1527,8 +1527,8 @@ def rss(events: list[dict], self_url: str, origin: str) -> str:
     return (
         '<?xml version="1.0" encoding="utf-8"?>'
         '<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel>'
-        f"<title>Open Alvary changes</title><link>{escape(origin)}/changes</link>"
-        "<description>Changes to the Open Alvary catalogue of African law.</description>"
+        f"<title>OpenAlvary changes</title><link>{escape(origin)}/changes</link>"
+        "<description>Changes to the OpenAlvary catalogue of African law.</description>"
         f'<atom:link href="{escape(self_url)}" rel="self" type="application/rss+xml"/>'
         f"{items}</channel></rss>"
     )

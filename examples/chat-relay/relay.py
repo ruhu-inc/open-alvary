@@ -1,6 +1,6 @@
-"""A reference relay from Open Alvary webhooks to Slack or Microsoft Teams. You run it; Open Alvary does not.
+"""A reference relay from OpenAlvary webhooks to Slack or Microsoft Teams. You run it; OpenAlvary does not.
 
-Open Alvary sends signed webhooks and never formats messages for a chat vendor. This program is a
+OpenAlvary sends signed webhooks and never formats messages for a chat vendor. This program is a
 template for doing that yourself. It uses only Python's standard library and imports nothing from Open
 Alvary, so it can be copied out of this repository and kept on your own server.
 
@@ -8,17 +8,17 @@ What it does, in order:
 
 1. Receives a webhook, checks its signature (`Open-Alvary-Signature`, within 300 seconds, any of the
    signing secrets you hold during a rotation) and its shape.
-2. Answers the verification challenge Open Alvary sends when the endpoint is added.
+2. Answers the verification challenge OpenAlvary sends when the endpoint is added.
 3. For a change: writes one job per destination to its own database, together with the record that this
    delivery and this revision of the change were taken, and only then answers 2xx. A crash after the
    answer loses nothing, and a retry of the same delivery adds nothing.
-4. A worker sends each job. Before every attempt it asks Open Alvary for the change again
+4. A worker sends each job. Before every attempt it asks OpenAlvary for the change again
    (`GET /api/v1/changes/{event_id}`): a change that is no longer served, that has a newer revision, or
    that belongs to another feed epoch is not posted. This holds for the full and the minimal webhook.
 5. Posts a short message with no summary, no monitor names or IDs and no filters, with mentions and
    link previews switched off.
 
-A message posted to a chat channel cannot be recalled by this program or by Open Alvary: a change
+A message posted to a chat channel cannot be recalled by this program or by OpenAlvary: a change
 withdrawn after it was posted stays in the channel until a person removes it. Keep the default,
 `detail: "generic"`, for any channel whose membership you are not sure of.
 
@@ -72,7 +72,7 @@ def signed_by(
     secrets: list[str], body: bytes, timestamp: str, signature: str, now: float | None = None
 ) -> bool:
     """Whether one of ``secrets`` signed ``timestamp.body``, and recently. Constant-time. During a
-    rotation Open Alvary signs with every current key, and you may hold the old and the new secret."""
+    rotation OpenAlvary signs with every current key, and you may hold the old and the new secret."""
     try:
         stamp = int(timestamp)
     except (TypeError, ValueError):
@@ -297,9 +297,9 @@ def post_json(url: str, payload: dict, resolve=socket.getaddrinfo, timeout: floa
         connection.close()
 
 
-# ---------- asking Open Alvary again ----------
+# ---------- asking OpenAlvary again ----------
 def current(config: dict, job: dict, fetch=None) -> tuple[str, dict | None]:
-    """What Open Alvary serves for the job's change now: ("ok", the change) when it is still served at
+    """What OpenAlvary serves for the job's change now: ("ok", the change) when it is still served at
     the same revision in the same feed epoch; ("suppress", None) when it is not; ("later", None) when
     the answer could not be had. ``fetch(url, headers) -> (status, body)``."""
     fetch = fetch or _get
@@ -351,9 +351,9 @@ def _plain(text: str) -> str:
 
 def message(kind: str, event: dict, settings: dict, console_url: str) -> dict:
     """The post for one change. Never the change's summary, the monitors it matched or their filters.
-    ``detail: "title"`` adds the record's title and country, as Open Alvary serves them now; the default,
+    ``detail: "title"`` adds the record's title and country, as OpenAlvary serves them now; the default,
     ``"generic"``, says only that a change of this kind was recorded and where to read it."""
-    line = LABELS.get(event.get("event_type"), "A change was recorded") + " in the Open Alvary catalogue."
+    line = LABELS.get(event.get("event_type"), "A change was recorded") + " in the OpenAlvary catalogue."
     work, place = event.get("work") or {}, event.get("jurisdiction") or {}
     if settings.get("detail") == "title" and isinstance(work.get("title"), str) and work["title"].strip():
         line += " " + _plain(work["title"])

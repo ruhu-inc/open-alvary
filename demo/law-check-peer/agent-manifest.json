@@ -8,7 +8,7 @@
       "name": "vendor_desk",
       "front_man": "vendor_desk",
       "hocon": "./vendor_desk.network.json",
-      "description": "Drafts records-request contract clauses for Example Vendor and checks legal wording through Open Alvary law check.",
+      "description": "Drafts records-request contract clauses for Example Vendor and checks legal wording through OpenAlvary law check.",
       "tags": [
         "agentified-website",
         "demo"

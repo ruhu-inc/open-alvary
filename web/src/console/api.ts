@@ -37,7 +37,7 @@ export async function api<T = unknown>(
       body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
     });
   } catch {
-    throw new ApiError(0, "network", "We couldn't reach Open Alvary. Check your connection and try again.");
+    throw new ApiError(0, "network", "We couldn't reach OpenAlvary. Check your connection and try again.");
   }
   if (response.status === 204) return undefined as T;
   const data = await response.json().catch(() => ({}));
@@ -66,7 +66,7 @@ export async function download(path: string): Promise<void> {
       headers: { "X-CSRF-Token": csrf },
     });
   } catch {
-    throw new ApiError(0, "network", "We couldn't reach Open Alvary. Check your connection and try again.");
+    throw new ApiError(0, "network", "We couldn't reach OpenAlvary. Check your connection and try again.");
   }
   if (!response.ok) {
     const error = (await response.json().catch(() => ({})))?.error ?? {};

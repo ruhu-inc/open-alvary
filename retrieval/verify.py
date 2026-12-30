@@ -438,21 +438,21 @@ def _currentness_clause(currentness: dict, date_sent: bool) -> str:
     assessed_at = currentness["assessed_at"]
     if state == "in_force":
         if basis == "provision":
-            return f"Open Alvary's record lists this provision as in force on {assessed_at}, from reviewed legal events."
+            return f"OpenAlvary's record lists this provision as in force on {assessed_at}, from reviewed legal events."
         if date_sent:
             return (
-                f"Open Alvary's record lists the text as in force on {assessed_at}, "
+                f"OpenAlvary's record lists the text as in force on {assessed_at}, "
                 "by the text's effective dates only; it holds no reviewed legal events for it."
             )
         return (
-            f"Open Alvary's record lists the law as in force on {assessed_at}; "
+            f"OpenAlvary's record lists the law as in force on {assessed_at}; "
             "it holds no reviewed legal events for it."
         )
     if state == "partly_in_force":
-        return f"Open Alvary's record lists this provision as partly in force on {assessed_at}."
+        return f"OpenAlvary's record lists this provision as partly in force on {assessed_at}."
     if state == "contested":
-        return f"Open Alvary's record lists the status on {assessed_at} as contested."
-    return f"Open Alvary's record lists the status on {assessed_at} as unknown."
+        return f"OpenAlvary's record lists the status on {assessed_at} as contested."
+    return f"OpenAlvary's record lists the status on {assessed_at} as unknown."
 
 
 def _changed_clause(qualifications: list[dict] | None) -> str:
@@ -482,31 +482,31 @@ def _build_statement(
 ) -> str:
     if status == "not_in_catalogue":
         return (
-            "Open Alvary's catalogue does not hold a public record matching this citation. "
-            "This describes Open Alvary's catalogue; it is not legal advice."
+            "OpenAlvary's catalogue does not hold a public record matching this citation. "
+            "This describes OpenAlvary's catalogue; it is not legal advice."
         )
     if status == "no_part_named":
         label = resolved_title or "this record"
         return (
             f"This citation names {label}, not a specific section or part. "
             "Name a section or part to check its words. "
-            "This describes Open Alvary's catalogue; it is not legal advice."
+            "This describes OpenAlvary's catalogue; it is not legal advice."
         )
     if status == "text_not_available":
         return (
-            "No published text is available in Open Alvary's catalogue to check this citation. "
-            "This describes Open Alvary's catalogue; it is not legal advice."
+            "No published text is available in OpenAlvary's catalogue to check this citation. "
+            "This describes OpenAlvary's catalogue; it is not legal advice."
         )
     if status == "not_in_that_language":
         return (
-            "Open Alvary does not publish a text of this record in the requested language. "
-            "This describes Open Alvary's catalogue; it is not legal advice."
+            "OpenAlvary does not publish a text of this record in the requested language. "
+            "This describes OpenAlvary's catalogue; it is not legal advice."
         )
     if status == "ambiguous":
         return (
-            "More than one record or part in Open Alvary's catalogue matches this citation. "
+            "More than one record or part in OpenAlvary's catalogue matches this citation. "
             "Choose one of the listed alternatives. "
-            "This describes Open Alvary's catalogue; it is not legal advice."
+            "This describes OpenAlvary's catalogue; it is not legal advice."
         )
     if status == "part_not_found":
         if nearest is not None:
@@ -523,19 +523,19 @@ def _build_statement(
         if part is not None:
             loc = f"{part['pinpoint']} of {part['title']}" if part["pinpoint"] else part["title"]
             return (
-                f"Open Alvary's record lists {loc} as not in force on {assessed_at}, "
-                "in the text Open Alvary publishes from the official source linked here. "
+                f"OpenAlvary's record lists {loc} as not in force on {assessed_at}, "
+                "in the text OpenAlvary publishes from the official source linked here. "
                 "This describes a published text; it is not legal advice."
             )
         return (
             f"No published text of this record is listed as in force on {assessed_at}. "
-            "This describes Open Alvary's catalogue; it is not legal advice."
+            "This describes OpenAlvary's catalogue; it is not legal advice."
         )
     if status == "does_not_bind":
         assert part is not None
         return (
-            f"Open Alvary's record lists {part['title']} as not binding in the requested jurisdiction "
-            f"on {assessed_at}, in the text Open Alvary publishes from the official source linked here. "
+            f"OpenAlvary's record lists {part['title']} as not binding in the requested jurisdiction "
+            f"on {assessed_at}, in the text OpenAlvary publishes from the official source linked here. "
             "This describes a published text; it is not legal advice."
         )
 
@@ -543,7 +543,7 @@ def _build_statement(
     loc = f"{part['pinpoint']} of {part['title']}" if part["pinpoint"] else part["title"]
     if status == "wording_differs":
         return (
-            f"The quoted words are not in {loc}, in the text Open Alvary publishes "
+            f"The quoted words are not in {loc}, in the text OpenAlvary publishes "
             "from the official source linked here. "
             "This describes a published text; it is not legal advice."
         )
@@ -553,31 +553,31 @@ def _build_statement(
         curr_clause = f"{curr_clause} {changed_clause}".strip()
     if status == "located":
         return (
-            f"No words were checked. {loc} was located in the text Open Alvary publishes "
+            f"No words were checked. {loc} was located in the text OpenAlvary publishes "
             f"from the official source linked here. {curr_clause} "
             "This describes a published text; it is not legal advice."
         )
     if status == "words_found_with_omissions":
         return (
-            f"The quoted words are in {loc}, with words left out, in the text Open Alvary publishes "
+            f"The quoted words are in {loc}, with words left out, in the text OpenAlvary publishes "
             f"from the official source linked here. {curr_clause} "
             "This describes a published text; it is not legal advice."
         )
     if status == "matches":
         return (
-            f"The quoted words are in {loc}, in the text Open Alvary publishes "
+            f"The quoted words are in {loc}, in the text OpenAlvary publishes "
             f"from the official source linked here. {curr_clause} "
             "This describes a published text; it is not legal advice."
         )
     if status == "matches_as_published":
         return (
-            f"The quoted words are in {loc} as published, in the text Open Alvary publishes "
+            f"The quoted words are in {loc} as published, in the text OpenAlvary publishes "
             f"from the official source linked here. {curr_clause} {changed_clause} "
             "This describes a published text; it is not legal advice."
         )
     # words_found
     return (
-        f"The quoted words are in {loc}, in the text Open Alvary publishes "
+        f"The quoted words are in {loc}, in the text OpenAlvary publishes "
         f"from the official source linked here. {curr_clause} "
         "This describes a published text; it is not legal advice."
     )

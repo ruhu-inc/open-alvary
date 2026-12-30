@@ -223,7 +223,7 @@ def test_an_annual_invoice_paid_after_its_due_date_activates_team_and_one_paid_a
     )
     sub = next(iter(stripe.subscriptions.values()))
     assert sub["collection_method"] == "send_invoice"
-    # Day 31: the subscription is past_due when the transfer arrives.
+    # Day 15: the subscription is past_due when the transfer arrives.
     sub["status"] = "past_due"
     send(billing, "customer.subscription.updated", sub)
     invoice = stripe.invoices[sub["latest_invoice"]]
@@ -319,13 +319,21 @@ def test_the_same_checkout_request_twice_gives_the_same_session_and_each_purchas
     assert second != first and [s["status"] for s in stripe.sessions.values()] == ["expired", "open"]
     terms = policies.CURRENT["terms"]
     assert [a["summary"] for a in actions(accounts, organisation, "billing.price_agreed")] == [
-        {"tier_id": "team", "interval": "month", "amount": 39900, "currency": "usd", "terms_version": terms},
+        {
+            "tier_id": "team",
+            "interval": "month",
+            "amount": 39900,
+            "currency": "usd",
+            "terms_version": terms,
+            "plan_terms_version": policies.PLAN_TERMS,
+        },
         {
             "tier_id": "developer",
             "interval": "month",
             "amount": 4900,
             "currency": "usd",
             "terms_version": terms,
+            "plan_terms_version": policies.PLAN_TERMS,
         },
     ]
     accepted = sql(
@@ -334,6 +342,32 @@ def test_the_same_checkout_request_twice_gives_the_same_session_and_each_purchas
         p=owner,
     )
     assert accepted[0]["n"] == 1
+
+
+def test_checkout_leaves_the_selling_and_the_tax_to_stripe_and_an_annual_invoice_does_not(world):
+    accounts, billing, stripe, _ = world
+    owner, organisation = person(accounts)
+    start(billing, owner, organisation)
+    (sent,) = stripe.posted("/checkout/sessions")
+    assert sent["managed_payments"] == {"enabled": "true"}
+    assert not {"automatic_tax", "tax_id_collection", "customer_update"} & set(sent)
+    other, theirs = person(accounts, "bisi")
+    annual_invoice(billing, other, theirs)
+    (invoiced,) = stripe.posted("/subscriptions")
+    assert invoiced["automatic_tax"] == {"enabled": "true"} and "managed_payments" not in invoiced
+
+
+def test_an_invoice_stripe_could_not_issue_is_told_to_the_operator_and_keeps_the_plan(world):
+    accounts, billing, stripe, alerts = world
+    owner, organisation = person(accounts)
+    session, sub = paid_checkout(billing, stripe, owner, organisation)
+    send(billing, "checkout.session.completed", session)
+    before = live(accounts, organisation)
+    renewal = stripe.invoice(sub, status="draft")
+    assert send(billing, "invoice.finalization_failed", renewal)[1]["outcome"] == "alerted"
+    assert alerts[-1][0] == "invoice_not_issued" and alerts[-1][1]["subscription"] == sub["id"]
+    assert live(accounts, organisation) == before
+    assert len(actions(accounts, organisation, "billing.invoice_not_issued")) == 1
 
 
 def test_a_subscription_in_stripe_without_its_webhook_yet_refuses_a_second_checkout(world):
@@ -583,6 +617,50 @@ def test_a_price_not_ours_is_never_guessed(world):
     assert accounts.access(organisation)["starter"] and alerts[-1][0] == "unmapped_price"
 
 
+def test_another_products_payments_in_the_same_stripe_account_are_left_alone(world):
+    """Ruhu, Inc.'s Stripe account holds other products too, and Stripe tells each endpoint of them all."""
+    accounts, billing, stripe, alerts = world
+    owner, organisation = person(accounts)
+    _, ours = paid_checkout(billing, stripe, owner, organisation)
+    theirs = stripe.subscription("cus_theirs", "oa_pro_monthly", metadata={"app": "another"})
+    theirs["items"]["data"][0]["price"] = {"id": "price_theirs", "lookup_key": None, "unit_amount": 900}
+    for kind, obj in (
+        ("invoice.paid", invoice_paid(stripe, theirs)),
+        ("customer.subscription.updated", theirs),
+        ("customer.subscription.deleted", dict(theirs, status="canceled")),
+        ("charge.refunded", {"id": "ch_1", "customer": "cus_theirs"}),
+    ):
+        assert send(billing, kind, obj)[1]["outcome"] == "another_product"
+    stripe.charges["ch_1"] = {"id": "ch_1", "customer": "cus_theirs"}
+    dispute = {"id": "dp_1", "charge": "ch_1"}
+    assert send(billing, "charge.dispute.created", dispute)[1]["outcome"] == "another_product"
+    assert alerts == [] and sql(accounts, "SELECT 1 FROM {billing_subscription}") == []
+    # One of ours at a price that is not: the operator hears, whether its customer or its mark says so.
+    ours["items"]["data"][0]["price"] = theirs["items"]["data"][0]["price"]
+    assert ours["metadata"]["app"] == "open-alvary"
+    assert send(billing, "customer.subscription.updated", ours)[1]["outcome"] == "unmapped_price"
+    ours["customer"] = "cus_unknown"
+    assert send(billing, "customer.subscription.updated", ours)[1]["outcome"] == "unmapped_price"
+
+
+def test_a_dispute_is_recorded_for_the_organisation_whose_charge_it_is(world):
+    accounts, billing, stripe, alerts = world
+    _, organisation, sub = subscribed(accounts, billing, stripe, "amina")
+    stripe.charges["ch_1"] = {"id": "ch_1", "customer": sub["customer"]}
+    dispute = {"id": "dp_1", "charge": "ch_1"}
+    stripe.down = True
+    assert send(billing, "charge.dispute.created", dispute)[0] == 500  # Stripe sends it again
+    stripe.down = False
+    assert send(billing, "charge.dispute.created", dispute)[1]["outcome"] == "alerted"
+    assert len(actions(accounts, organisation, "billing.disputed")) == 1
+    assert alerts[-1][0] == "charge.dispute.created"
+    # A charge that cannot be read is told all the same: a dispute has a deadline.
+    assert (
+        send(billing, "charge.dispute.created", {"id": "dp_2", "charge": "ch_gone"})[1]["outcome"]
+        == "alerted"
+    )
+
+
 def test_a_second_paid_checkout_is_cancelled_after_the_commit(world):
     accounts, billing, stripe, alerts = world
     owner, organisation = person(accounts)
@@ -780,6 +858,46 @@ def test_the_reconciliation_tells_the_operator_what_only_a_webhook_can_put_right
         ("reconcile_paid_without_access", unseen["id"]),
         ("reconcile_paid_without_access", paid["id"]),
     }
+
+
+def test_a_plan_whose_invoice_is_seven_days_overdue_ends_and_one_less_overdue_or_paid_does_not(world):
+    accounts, billing, stripe, alerts = world
+    due, day = 1_800_000_000, 86400
+
+    def renewal(name, status="open"):
+        """Team by invoice, paid for its first year, whose renewal invoice is now past due."""
+        owner, organisation = person(accounts, name)
+        annual_invoice(billing, owner, organisation, nonce=name[0] * 20)
+        sub = [s for s in stripe.subscriptions.values() if s["collection_method"] == "send_invoice"][-1]
+        invoice = stripe.invoices[sub["latest_invoice"]]
+        invoice["status"] = "paid"
+        assert send(billing, "invoice.paid", invoice)[1]["outcome"] == "granted"
+        invoice.update(status=status, due_date=due)
+        sub["status"] = "past_due"
+        send(billing, "customer.subscription.updated", sub)
+        return organisation, sub, invoice
+
+    unpaid, sub, invoice = renewal("amina")
+    paid, paid_sub, _ = renewal("bola", "paid")  # its webhook is on the way
+    alerts.clear()
+    assert billing.reconcile(now=due + 7 * day - 1)["cancelled"] == 0
+    assert accounts.access(unpaid)["tier"]["id"] == "team"
+
+    stripe.calls.clear()
+    done = billing.reconcile(now=due + 7 * day)
+    assert done["cancelled"] == 1 and done["ended"] == 1
+    # The subscription first: voiding the invoice first could leave an unpaid plan active.
+    assert [(m, p) for m, p, _ in stripe.calls if m in ("POST", "DELETE")] == [
+        ("DELETE", f"/subscriptions/{sub['id']}"),
+        ("POST", f"/invoices/{invoice['id']}/void"),
+    ]
+    assert accounts.access(unpaid)["starter"] and accounts.access(paid)["tier"]["id"] == "team"
+    assert [a for a in alerts if a[0] == "overdue_plan_ended"] == [
+        ("overdue_plan_ended", {"subscription": sub["id"]})
+    ]
+    # Once: the next day finds nothing to end.
+    assert billing.reconcile(now=due + 8 * day)["cancelled"] == 0
+    assert stripe.subscriptions[paid_sub["id"]]["status"] == "past_due"
 
 
 def test_an_invoice_request_that_stopped_part_way_is_finished_by_its_retry(world):

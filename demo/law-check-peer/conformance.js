@@ -90,7 +90,7 @@ export async function runCycleCase() {
   const net = new AgentNetwork(
     {
       llm_config: { model_name: "scripted" },
-      link_labels: { [peerUrl]: "Open Alvary law check" },
+      link_labels: { [peerUrl]: "OpenAlvary law check" },
       tools: [
         {
           name: "vendor_desk",
@@ -153,7 +153,7 @@ export async function runOverBudgetCase() {
   const net = new AgentNetwork(
     {
       llm_config: { model_name: "scripted" },
-      link_labels: { [peerUrl]: "Open Alvary law check" },
+      link_labels: { [peerUrl]: "OpenAlvary law check" },
       tools: [
         {
           name: "vendor_desk",

@@ -62,7 +62,7 @@ def test_the_scenarios_answer_with_valid_public_documents():
     assert covered == {"sync", "retrieve", "check", "advance"}
 
 
-# --- a scripted Open Alvary ---------------------------------------------------------------------------
+# --- a scripted OpenAlvary ---------------------------------------------------------------------------
 
 
 def scripted(cache=None, clock=None):

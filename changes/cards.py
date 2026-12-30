@@ -184,7 +184,7 @@ def card(event: dict) -> dict:
     names a public record), ``notes`` to read with them, and the three dates a change can carry, each
     under its own name."""
     lines, notes = KINDS.get(event.get("event_type"), lambda e: ([], []))(event)
-    dates = [{"label": "Recorded by Open Alvary", "value": event.get("committed_at"), "kind": "instant"}]
+    dates = [{"label": "Recorded by OpenAlvary", "value": event.get("committed_at"), "kind": "instant"}]
     if event.get("observed_at"):
         dates.append({"label": "Observed at the source", "value": event["observed_at"], "kind": "instant"})
     if event.get("publisher_published_at"):

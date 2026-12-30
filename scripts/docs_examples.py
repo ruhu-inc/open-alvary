@@ -166,7 +166,7 @@ def change_examples(url: str) -> dict[str, dict]:
 
 
 TEXT_NOTE = (
-    "An illustration: an invented Act, published in a scratch copy of the catalogue, not a law Open Alvary "
+    "An illustration: an invented Act, published in a scratch copy of the catalogue, not a law OpenAlvary "
     "holds. Your answers hold the texts published for your request."
 )
 EXAMPLE_WORK = "ng-example-data-act-2023"

@@ -1,7 +1,7 @@
 """The published texts, as the assistant reads them.
 
 ``StoreLibrary`` reads them from the service's own database, and is what the service uses. ``SiteLibrary``
-reads them from a running Open Alvary over its public addresses, the Law check tools and the website's data
+reads them from a running OpenAlvary over its public addresses, the Law check tools and the website's data
 path: slower, but it needs no copy of the corpus. Each holds what it read for a short while only, so a text
 that is withdrawn is not quoted long after."""
 

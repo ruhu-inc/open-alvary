@@ -30,7 +30,7 @@ const clauseListEl = document.getElementById("clause-list");
 const consent = new UnifiedConsentController(createDialogConsentPrompt(dialogEl));
 
 /**
- * Load Open Alvary's <oa-receipt> custom element so the demo site cannot restyle
+ * Load OpenAlvary's <oa-receipt> custom element so the demo site cannot restyle
  * the receipt card's band, published text, or statement.
  */
 async function ensureReceiptCard() {

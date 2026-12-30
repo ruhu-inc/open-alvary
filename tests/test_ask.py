@@ -252,14 +252,26 @@ def test_a_person_has_two_answers_at_a_time_and_a_stopped_one_makes_room():
 class Counted:
     """An allowance that only notes what it is told."""
 
-    def __init__(self):
-        self.costs = []
+    def __init__(self, elsewhere=0.0):
+        self.costs, self.elsewhere = [], elsewhere
 
     def check(self, person_id, organisation_id):
         return organisation_id
 
+    def spent_today(self):
+        return self.elsewhere + sum(self.costs)
+
     def record(self, person_id, organisation_id, dollars):
         self.costs.append(dollars)
+
+
+def test_the_days_limit_is_one_for_every_copy_of_the_service():
+    with pytest.raises(AccountError) as refused:
+        Assistant(Library(), Model(cost=0), daily_dollars=1.0).ask("p1", ASKED, Counted(elsewhere=1.0))
+    assert refused.value.code == "daily_limit"
+    assert list(
+        Assistant(Library(), Model(cost=0), daily_dollars=1.0).ask("p1", ASKED, Counted(elsewhere=0.9))
+    )
 
 
 def test_an_answer_or_a_stopped_one_is_counted_and_a_failed_one_is_not():

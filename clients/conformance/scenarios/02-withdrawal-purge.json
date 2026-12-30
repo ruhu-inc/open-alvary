@@ -2,7 +2,7 @@
   "name": "a withdrawal purges at once",
   "covers": [
     "A withdrawal in the feed purges every cached unit and pack citing that version at once.",
-    "With Open Alvary out of reach afterwards, nothing citing the withdrawn version is served."
+    "With OpenAlvary out of reach afterwards, nothing citing the withdrawn version is served."
   ],
   "start": "2026-10-19T09:00:00+00:00",
   "steps": [

@@ -5,7 +5,7 @@ export const SIZES: Record<string, [number, number]> = {
   welcome: [588, 820],
   dashboard: [1280, 800],
   "account-menu": [264, 380],
-  plans: [1280, 800],
+  plans: [1280, 850],
   "plan-request": [608, 760],
   "plan-requested": [1280, 800],
   "keys-empty": [1280, 800],

@@ -1,4 +1,4 @@
-"""The reference client for Open Alvary's retrieval service (RSV-09).
+"""The reference client for OpenAlvary's retrieval service (RSV-09).
 
 It asks for evidence (``GET /retrieve``), checks cited parts (``POST /currentness``) and follows the
 change feed (``GET /changes``) from its saved position, keeping its cache honest:
@@ -9,7 +9,7 @@ change feed (``GET /changes``) from its saved position, keeping its cache honest
 - a feed reset marks every cached unit as needing the check operation before reuse.
 
 Nothing is cached before the client has a feed position, so no change can fall between the two.
-When Open Alvary cannot be reached it answers from the cache only: every cited unit is labelled
+When OpenAlvary cannot be reached it answers from the cache only: every cited unit is labelled
 ``currentness_not_checked`` with the time it was cached, nothing whose withdrawal it has seen is
 served, and after seven days without a successful feed read nothing is served at all. A request is
 sent at most three times and never sooner than Retry-After says. Query text and legal text are never
@@ -58,7 +58,7 @@ class SystemClock:
 
 @dataclass(frozen=True)
 class Cited:
-    """One cited unit as served. ``label`` is ``checked`` when Open Alvary assessed its currentness in
+    """One cited unit as served. ``label`` is ``checked`` when OpenAlvary assessed its currentness in
     this call (a fresh pack, the check operation or a 304), otherwise ``currentness_not_checked``.
     ``flags`` say why it would need a check: ``newer_text``, ``currentness``, ``needs_check`` or
     ``newer_version``."""
@@ -73,7 +73,7 @@ class Cited:
 @dataclass(frozen=True)
 class Answer:
     """An evidence pack and how it was served: from the cache or not, checked or not, and whether
-    Open Alvary was out of reach (``offline``). A cached answer is ``checked`` only when every unit
+    OpenAlvary was out of reach (``offline``). A cached answer is ``checked`` only when every unit
     was checked in this call; an offline answer never is."""
 
     pack: dict
@@ -208,7 +208,7 @@ def _quiet_httpx() -> None:
 
 
 class Client:
-    """``Client(API, key)`` talks to Open Alvary with an API key, keeping evidence in ``cache`` (in
+    """``Client(API, key)`` talks to OpenAlvary with an API key, keeping evidence in ``cache`` (in
     memory unless given). ``transport`` (an ``httpx.BaseTransport``) and ``clock`` (``now()`` and
     ``sleep(seconds)``) are for tests and other runtimes."""
 
@@ -270,7 +270,7 @@ class Client:
             raise RateLimited(
                 problem.get("code"), problem.get("detail"), _retry_after(response, self.clock.now())
             )
-        raise Unavailable(f"Open Alvary could not be reached ({method} {path}).")
+        raise Unavailable(f"OpenAlvary could not be reached ({method} {path}).")
 
     @staticmethod
     def _json(response: httpx.Response) -> dict:
@@ -388,7 +388,7 @@ class Client:
         type, status, as_of, year_from, year_to, source_id, version_id, max_units, max_evidence_bytes
         and include. A cached pack is reused while the feed is followed: as it is when nothing has
         flagged its units, after the check operation when something has, and fetched again when the
-        check finds a part changed or gone. When Open Alvary cannot be reached the cached pack answers,
+        check finds a part changed or gone. When OpenAlvary cannot be reached the cached pack answers,
         labelled; raises Unavailable (or CacheExpired) when nothing may answer."""
         request = normalise(query, filters)
         current = self._follow_feed()
@@ -421,7 +421,7 @@ class Client:
         )
         now = self.clock.now()
         if response.status_code == 304 and entry is not None:
-            # The same pack Open Alvary would send now, rechecked by it before answering.
+            # The same pack OpenAlvary would send now, rechecked by it before answering.
             asked = entry["pack"].get("query", {}).get("as_of")
             with self.cache.transaction():
                 for unit in entry["pack"]["evidence"]:
@@ -439,11 +439,11 @@ class Client:
         entry = self.cache.pack(request.key)
         units = self.cache.units_of(entry) if entry is not None else []
         if entry is None or any(u is None or self.cache.withdrawn(u["version_id"]) for u in units):
-            raise Unavailable("Open Alvary could not be reached and nothing cached answers this.") from outage
+            raise Unavailable("OpenAlvary could not be reached and nothing cached answers this.") from outage
         if any(u["flags"] for u in units):
             # Flagged to be checked before reuse, and nothing can check it now: not served.
             raise Unavailable(
-                "Open Alvary could not be reached, and the cached answer must be checked before it is used."
+                "OpenAlvary could not be reached, and the cached answer must be checked before it is used."
             ) from outage
         self._within_offline_limit(outage)
         return self._served(entry, units, checked=False, offline=True)
@@ -485,7 +485,7 @@ class Client:
         ``anchor_id`` (or ``version_id`` and ``locator``), ``span_hash`` and ``as_of``. Sent 100 at a
         time and answered as one page, indexed as given. What it finds updates the cache: ``unchanged``
         confirms a unit, ``newer_version`` has its packs fetched again, ``span_mismatch`` and
-        ``unavailable`` purge it. Raises Unavailable when Open Alvary cannot be reached: a check is
+        ``unavailable`` purge it. Raises Unavailable when OpenAlvary cannot be reached: a check is
         never answered from the cache."""
         return self._check([_item(i) for i in items])
 
@@ -515,7 +515,7 @@ class Client:
                             self.cache.put(
                                 "unit", key, record | {"flags": [*record["flags"], "newer_version"]}
                             )
-                    else:  # span_mismatch or unavailable: the cached words are not Open Alvary's now
+                    else:  # span_mismatch or unavailable: the cached words are not OpenAlvary's now
                         self.cache.purge(unit=key)
 
     # --- the application's own answers -------------------------------------------------------------

@@ -1031,7 +1031,7 @@ function WatchDialog({
             {referencesOnly
               ? "This monitor follows reviewed references only. Choose a kind above to include it."
               : "None chosen means every kind listed here."}{" "}
-            If Open Alvary adds another kind later, edit the monitor to include it.
+            If OpenAlvary adds another kind later, edit the monitor to include it.
           </small>
           <label className={"choice" + (references ? " on" : "")}>
             <input

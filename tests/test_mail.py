@@ -22,14 +22,14 @@ def recorder(statuses):
 def test_messages_are_sent_through_resend_with_our_sender_and_reply_address(monkeypatch):
     monkeypatch.setattr(mail.time, "sleep", lambda s: None)
     sent, client = recorder([])
-    mailer = mail.Mailer("re_test", "Open Alvary <no-reply@ruhu.ai>", "hello@ruhu.ai", client=client)
+    mailer = mail.Mailer("re_test", "OpenAlvary <no-reply@ruhu.ai>", "hello@ruhu.ai", client=client)
     message = mail.invitation(
         "guest@example.org", "Legal Clinic", "Amina Uwase", "developer", "https://open.alvary.ai"
     )
     assert mailer.send(message)
     [body] = sent
     assert body["to"] == ["guest@example.org"] and body["reply_to"] == "hello@ruhu.ai"
-    assert body["from"] == "Open Alvary <no-reply@ruhu.ai>"
+    assert body["from"] == "OpenAlvary <no-reply@ruhu.ai>"
     assert (
         "Amina Uwase invited you to join Legal Clinic" in body["text"] and "expires in 7 days" in body["text"]
     )
@@ -107,7 +107,7 @@ def test_new_terms_say_when_they_take_effect_and_what_counts_as_accepting():
     notice = mail.terms_notice(
         "a@example.org", "2026-10-22", date(2026, 11, 21), "- One change.", "https://x"
     )
-    assert notice.subject == "Open Alvary's terms change on 21 November 2026"
+    assert notice.subject == "OpenAlvary's terms change on 21 November 2026"
     assert "- One change." in notice.text and "https://x/acceptable-use" in notice.text
     assert "after 21 November 2026 counts as accepting" in notice.text
 
@@ -116,8 +116,8 @@ def test_a_name_goes_into_mail_on_one_line_short_and_never_as_a_link():
     message = mail.invitation(
         "g@example.org", "Legal\r\nClinic\u202e\u200b", "Amina\nUwase", "viewer", "https://x"
     )
-    assert message.subject == "You're invited to Legal Clinic on Open Alvary"
-    assert "Amina Uwase invited you to join Legal Clinic on Open Alvary" in message.text
+    assert message.subject == "You're invited to Legal Clinic on OpenAlvary"
+    assert "Amina Uwase invited you to join Legal Clinic on OpenAlvary" in message.text
     long = mail.request_received("g@example.org", "Clinic " * 30, "https://x")
     assert "Clinic Clinic" in long.text and "Clinic " * 16 not in long.text and "…" in long.text
 
@@ -139,8 +139,8 @@ def test_a_name_goes_into_mail_on_one_line_short_and_never_as_a_link():
 )
 def test_a_name_that_could_be_a_link_or_nothing_gives_way_to_plain_words(name):
     invited = mail.invitation("g@example.org", name, name, "viewer", "https://x")
-    assert invited.subject == "You're invited to an organisation on Open Alvary"
-    assert "Someone invited you to join an organisation on Open Alvary as viewer" in invited.text
+    assert invited.subject == "You're invited to an organisation on OpenAlvary"
+    assert "Someone invited you to join an organisation on OpenAlvary as viewer" in invited.text
     for message in (
         mail.request_received("g@example.org", name, "https://x"),
         mail.request_for_operator("o@example.org", name, False, "https://x"),

@@ -1,4 +1,4 @@
-"""Where a client keeps Open Alvary evidence for its own users (RSV-09).
+"""Where a client keeps OpenAlvary evidence for its own users (RSV-09).
 
 A cache holds evidence units keyed by (anchor_id, content_hash), evidence packs keyed by (normalised
 request, dataset revision, profiles), the application's own answers with the units they cite, the
@@ -62,7 +62,7 @@ class Cache(ABC):
         self.put("state", "feed", {**self.feed(), **values})
 
     def profiles(self) -> str | None:
-        """The profiles of the latest pack Open Alvary sent: a pack of other profiles is not reused."""
+        """The profiles of the latest pack OpenAlvary sent: a pack of other profiles is not reused."""
         return (self.get("state", "profiles") or {}).get("value")
 
     def withdrawn(self, version_id: str) -> bool:
@@ -71,7 +71,7 @@ class Cache(ABC):
     # --- packs and units ---------------------------------------------------------------------------
 
     def store_pack(self, request: str, pack: dict, etag: str | None, now: datetime) -> None:
-        """A pack fresh from Open Alvary and its units, which replace what was cached for them. Its
+        """A pack fresh from OpenAlvary and its units, which replace what was cached for them. Its
         revisions say which dataset and profiles it belongs to."""
         revisions = {k: v for k, v in pack["revisions"].items() if v is not None}
         dataset = revisions.pop("dataset")
@@ -102,7 +102,7 @@ class Cache(ABC):
                     "checked_at": at,
                 }
                 self.put("unit", key, record)
-                self.delete("withdrawn", unit["version_id"])  # Open Alvary has just served it: public again
+                self.delete("withdrawn", unit["version_id"])  # OpenAlvary has just served it: public again
             entry = {"request": request, "dataset": dataset, "profiles": profiles, "etag": etag}
             self.put(
                 "pack", request, entry | {"pack": pack, "cites": _cites(pack["evidence"]), "cached_at": at}
@@ -141,7 +141,7 @@ class Cache(ABC):
         return count
 
     def confirm(self, key: str, currentness: dict | None, now: datetime, as_of: str | None = None) -> None:
-        """Open Alvary has just confirmed a unit: its flags go and its currentness, for the date asked
+        """OpenAlvary has just confirmed a unit: its flags go and its currentness, for the date asked
         (``as_of``; today when None), is the one it gave."""
         record = self.get("unit", key)
         if record is not None:

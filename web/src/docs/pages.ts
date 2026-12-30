@@ -98,7 +98,7 @@ function aiHostsMarkdown(): string {
       : host.consentNote;
     blocks.push(note);
     // This page can be built or saved ahead of time, so it says how long the listing holds.
-    blocks.push(`Tried with Open Alvary; this listing holds until ${lapsesOn(host)} unless it is tried again.`);
+    blocks.push(`Tried with OpenAlvary; this listing holds until ${lapsesOn(host)} unless it is tried again.`);
   }
   return blocks.join("\n\n");
 }
