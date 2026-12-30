@@ -726,6 +726,12 @@ def create_console_app(
 
     # ---------- your data: export and deletion (MAC-14) ----------
     def attachment(data: dict, name: str) -> Response:
+        # A download can list the days Ask was used. Counts and model fees stay in the ledger.
+        if "assistant_usage" in data:
+            data["assistant_usage"] = [
+                {key: row[key] for key in ("organisation_id", "day") if key in row}
+                for row in data["assistant_usage"]
+            ]
         return Response(
             json.dumps(data, ensure_ascii=False, indent=2, default=str),
             media_type="application/json",
