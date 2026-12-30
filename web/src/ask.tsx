@@ -38,6 +38,9 @@ type Turn = {
   step: string;
   state: "working" | "done" | "stopped" | "failed";
   status?: string;
+  proof?: string;
+  organisation?: string;
+  invalid?: string[];
   sources: AskSource[] | null;
   checkedOn?: string;
   quotes: Quote[];
@@ -47,7 +50,6 @@ type Turn = {
 type Allowance = {
   state: "ok" | "pace" | "low" | "used_up";
   used_percent: number;
-  about_left: number;
   resets_on: string;
   runs_out_on: string | null;
 };
@@ -55,7 +57,7 @@ type Allowance = {
 type Organisation = { id: string; name: string; paused: boolean; usage: Allowance };
 type Access =
   | { is: "loading" | "signed_out" | "setup" | "off" | "unreachable" }
-  | { is: "ready"; csrf: string; jurisdictions: { id: string; name: string }[]; organisations: Organisation[] };
+  | { is: "ready"; csrf: string; conversation_scope: string; jurisdictions: { id: string; name: string }[]; organisations: Organisation[] };
 
 const KEPT = "oa_ask";
 const PAYER = "oa_ask_organisation";
@@ -66,11 +68,12 @@ const EXAMPLES = [
   "How long can a baby stay with its mother in prison?",
 ];
 
-function kept(): { turns: Turn[]; draft: string } {
+function kept(): { turns: Turn[]; draft: string; scope?: string } {
   try {
     const was = JSON.parse(sessionStorage.getItem(KEPT) ?? "null");
     if (was && Array.isArray(was.turns) && typeof was.draft === "string")
       return {
+        scope: was.scope,
         draft: was.draft,
         // An answer cut off by a reload is not still coming.
         turns: was.turns.map((t: Turn) => (t.state === "working" ? { ...t, state: "stopped", step: "" } : t)),
@@ -120,7 +123,7 @@ function SourceCard({ s, id, checkedOn, cited }: { s: AskSource; id: string; che
   const status = s.status ? (LEGAL_STATUS_DETAIL[s.status] ?? LEGAL_STATUS[s.status]) : undefined;
   const ended = !!s.status && ["repealed", "expired", "superseded", "struck_down", "lapsed", "withdrawn"].includes(s.status);
   return (
-    <li id={id} className={cited ? "ask-source" : "ask-source ask-source-uncited"} tabIndex={-1}>
+    <li id={id} className={cited ? "ask-source" : "ask-source ask-source-uncited"} aria-label={`Source ${s.n}. ${s.citation}`} tabIndex={-1}>
       <span className="ask-source-n" aria-hidden="true">{s.n}</span>
       <div>
         <a className="ask-source-name" href={s.url} target="_blank" rel="noreferrer">
@@ -159,7 +162,7 @@ function SourceCard({ s, id, checkedOn, cited }: { s: AskSource; id: string; che
           {!s.changes.length && !s.changes_note ? (
             <li>
               <Check size={14} aria-hidden="true" />
-              No later change among the laws published here{checkedOn ? ` (checked ${date(checkedOn)})` : ""}
+              No later change found in the published texts{checkedOn ? ` (checked ${date(checkedOn)})` : ""}
             </li>
           ) : null}
         </ul>
@@ -207,9 +210,10 @@ function Answered({ turn, onRetry }: { turn: Turn; onRetry?: () => void }) {
             {turn.step}
           </p>
         ) : null}
-        <AnswerText text={turn.answer} writing={turn.state === "working"} sources={sources.length} wrong={wrong.map((q) => q.quote)} onCite={cite} />
+        <AnswerText text={turn.answer} writing={turn.state === "working"} sources={sources.length} wrong={wrong.map((q) => q.quote.replace(/\s*\n\s*/g, " "))} onCite={cite} />
+        {turn.invalid?.length ? <p className="ask-notice" role="alert">A source number could not be verified. Check the cited text before relying on this answer.</p> : null}
         {turn.status === "cut_short" ? <p className="ask-notice">The answer reached its length limit. Ask about the part you need next.</p> : null}
-        {turn.status === "refused" || turn.status === "empty" ? <p className="ask-notice">No answer was written. Try asking it another way.</p> : null}
+        {turn.status === "refused" || turn.status === "empty" ? <p className="ask-notice" role="alert">No answer was written. Try asking it another way.{" "}{onRetry ? <button type="button" className="ask-again" onClick={onRetry}>Try again</button> : null}</p> : null}
         {turn.state === "stopped" ? (
           <p className="ask-notice">
             This answer was stopped before it was finished.{" "}
@@ -255,8 +259,8 @@ function Answered({ turn, onRetry }: { turn: Turn; onRetry?: () => void }) {
 
 export function AskPage() {
   const [start] = useState(kept);
-  const [turns, setTurns] = useState<Turn[]>(start.turns);
-  const [draft, setDraft] = useState(start.draft);
+  const [turns, setTurns] = useState<Turn[]>([]);
+  const [draft, setDraft] = useState("");
   const [may, setMay] = useState<Access>({ is: "loading" });
   const [place, setPlace] = useState("ng");
   const [chosen, setChosen] = useState(() => {
@@ -273,22 +277,51 @@ export function AskPage() {
 
   const payers = may.is === "ready" ? may.organisations.filter((o) => !o.paused) : [];
   // The one chosen before, or else the one with the most left.
-  const payer = payers.find((o) => o.id === chosen) ?? [...payers].sort((a, b) => b.usage.about_left - a.usage.about_left)[0];
+  const payer = payers.find((o) => o.id === chosen) ?? payers[0];
   const usedUp = payer?.usage.state === "used_up";
   const told = (usage: Allowance) =>
     setMay((m) => (m.is === "ready" ? { ...m, organisations: m.organisations.map((o) => (o.id === payer?.id ? { ...o, usage } : o)) } : m));
 
+  function restore(result: Access) {
+    // Only the same signed-in session can reopen its tab. The question waiting
+    // for sign-in is the only thing allowed to cross sessions.
+    const same = result.is === "ready" && !!start.scope && start.scope === result.conversation_scope;
+    setTurns(same ? start.turns : []);
+    setDraft(same || !start.scope ? start.draft : "");
+    setMay(result);
+  }
   useEffect(() => {
-    void access().then(setMay);
-    return () => running.current?.abort();
+    let active = true;
+    void access().then((state) => { if (active) restore(state); });
+    const stop = () => {
+      running.current?.abort();
+      running.current = null;
+    };
+    // Some browsers reject fetch before unloading. Keep the last visible
+    // answer in the tab, so a reload can offer the interrupted question again.
+    window.addEventListener("beforeunload", stop);
+    return () => {
+      active = false;
+      window.removeEventListener("beforeunload", stop);
+      stop();
+    };
   }, []);
   useEffect(() => {
+    if (may.is === "loading" || may.is === "unreachable") return;
     try {
-      sessionStorage.setItem(KEPT, JSON.stringify({ turns, draft }));
+      if (may.is === "off") {
+        sessionStorage.removeItem(KEPT);
+        sessionStorage.removeItem(NOW);
+      } else {
+        sessionStorage.setItem(KEPT, JSON.stringify({
+          turns: may.is === "ready" ? turns : [], draft,
+          scope: may.is === "ready" ? may.conversation_scope : undefined,
+        }));
+      }
     } catch {
-      /* storage unavailable or full: the conversation lasts until the page is left */
+      // Storage may be disabled or full. Keep working in memory.
     }
-  }, [turns, draft]);
+  }, [turns, draft, may]);
 
   const change = (values: Partial<Turn> | ((t: Turn) => Partial<Turn>)) =>
     setTurns((all) => all.map((t, i) => (i === all.length - 1 ? { ...t, ...(typeof values === "function" ? values(t) : values) } : t)));
@@ -299,7 +332,7 @@ export function AskPage() {
     if (may.is === "signed_out") {
       // The question waits in this tab while the person signs in.
       try {
-        sessionStorage.setItem(KEPT, JSON.stringify({ turns, draft: question }));
+        sessionStorage.setItem(KEPT, JSON.stringify({ turns: [], draft: question }));
       } catch {
         /* storage unavailable: it is typed again */
       }
@@ -309,8 +342,13 @@ export function AskPage() {
     if (may.is !== "ready" || running.current || !payer || usedUp) return;
     const control = new AbortController();
     running.current = control;
+    let timedOut = false;
+    const timer = window.setTimeout(() => {
+      timedOut = true;
+      control.abort();
+    }, 150_000);
     setDraft("");
-    setTurns([...before, { question, answer: "", step: "Searching the published laws", state: "working", sources: null, quotes: [], cited: [] }]);
+    setTurns([...before, { question, organisation: payer.id, answer: "", step: "Searching the published laws", state: "working", sources: null, quotes: [], cited: [] }]);
     // The first question moves the box to the foot of the page; whoever was typing in it still is.
     const typing = document.activeElement === field.current;
     requestAnimationFrame(() => {
@@ -329,11 +367,12 @@ export function AskPage() {
           jurisdiction: place,
           organisation: payer.id,
           history: before
-            .filter((t) => t.state === "done" && t.answer)
+            .filter((t) => t.state === "done" && t.answer && t.proof && t.organisation === payer.id)
             .slice(-4)
             .map((t) => ({
               question: t.question,
-              answer: t.answer,
+              answer: Array.from(t.answer).slice(0, 12000).join(""),
+              proof: t.proof,
               // What it cited, by name only: a rewording is written from the same provisions, without a new search.
               sources: (t.sources ?? []).filter((s) => t.cited.includes(s.n)).map(({ n, source_id, anchor_id, part }) => ({ n, source_id, anchor_id, part })),
             })),
@@ -341,8 +380,30 @@ export function AskPage() {
       });
       if (!r.ok || !r.body) {
         const said = (await r.json().catch(() => null))?.error?.message;
-        if (r.status === 401) setMay({ is: "signed_out" });
-        else if (r.status === 429) void access().then(setMay); // used up meanwhile, here or by a colleague
+        if (running.current !== control) return;
+        if (r.status === 401 || r.status === 404) {
+          setTurns([]);
+          setDraft(r.status === 401 ? question : "");
+          setMay({ is: r.status === 401 ? "signed_out" : "off" });
+          return;
+        }
+        if (r.status === 429 || r.status === 403) {
+          const current = await access();
+          if (running.current !== control) return;
+          if (current.is === "ready" && current.conversation_scope !== may.conversation_scope) {
+            setTurns([]);
+            setDraft("");
+            setMay(current);
+            return;
+          }
+          if (current.is !== "ready" && current.is !== "unreachable") {
+            setTurns([]);
+            setDraft(current.is === "off" ? "" : question);
+            setMay(current);
+            return;
+          }
+          if (current.is === "ready") setMay(current);
+        }
         throw new Error(said ?? "The answer could not be started. Please try again.");
       }
       const reader = r.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -350,6 +411,7 @@ export function AskPage() {
       let over = false;
       for (;;) {
         const { done, value } = await reader.read();
+        if (running.current !== control) return;
         if (done) break;
         const lines = (rest + value).split("\n");
         rest = lines.pop() ?? "";
@@ -361,21 +423,24 @@ export function AskPage() {
           else if (e.type === "text") change((t) => ({ answer: t.answer + e.text }));
           else if (e.type === "done") {
             over = true;
-            change({ state: "done", status: e.status, quotes: e.quotes, cited: e.cited, step: "" });
+            change({ state: "done", status: e.status, proof: e.proof, invalid: e.invalid_citations, quotes: e.quotes, cited: e.cited, step: "" });
           } else if (e.type === "usage") told(e.usage);
           else if (e.type === "error") throw new Error(e.message);
         }
       }
       if (!over) throw new Error("The connection was lost before the answer was finished.");
     } catch (e) {
-      if (control.signal.aborted) change({ state: "stopped", step: "" });
+      if (running.current !== control) return;
+      if (timedOut) change({ state: "failed", step: "", error: "The answer took too long. Please try again." });
+      else if (control.signal.aborted) change({ state: "stopped", step: "" });
       else
         change({
           state: "failed",
           step: "",
-          error: e instanceof TypeError ? "We couldn't reach OpenAlvary. Check your connection and try again." : (e as Error).message,
+          error: e instanceof SyntaxError ? "The response could not be read. Please try again." : e instanceof TypeError ? "We couldn't reach OpenAlvary. Check your connection and try again." : (e as Error).message,
         });
     } finally {
+      window.clearTimeout(timer);
       if (running.current === control) running.current = null;
     }
   }
@@ -393,8 +458,11 @@ export function AskPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [may.is]);
 
+  if (may.is === "loading") return <section className="ask-page"><p role="status">Checking access…</p></section>;
+  if (may.is === "off") return <section className="ask-page"><h1>Ask isn't available here yet.</h1><Link to="/browse">Search the catalogue</Link></section>;
+
   const places = may.is === "ready" ? may.jurisdictions : [{ id: "ng", name: "Nigeria" }];
-  const closed = (may.is === "ready" && (!payer || usedUp)) || may.is === "off" || may.is === "unreachable" || may.is === "setup";
+  const closed = (may.is === "ready" && (!payer || usedUp)) || may.is === "unreachable" || may.is === "setup";
   const box = (
     <form
       className="ask-box"
@@ -434,6 +502,7 @@ export function AskPage() {
             <span>Counts towards</span>
             <select
               value={payer?.id}
+              disabled={working}
               onChange={(e) => {
                 setChosen(e.target.value);
                 try {
@@ -456,7 +525,7 @@ export function AskPage() {
             <Square size={13} aria-hidden="true" /> Stop
           </button>
         ) : (
-          <button key="ask" type="submit" className="button primary" disabled={closed || may.is === "loading"}>
+          <button key="ask" type="submit" className="button primary" disabled={closed}>
             {may.is === "signed_out" ? "Sign in to ask" : "Ask"} <ArrowRight size={16} aria-hidden="true" />
           </button>
         )}
@@ -464,12 +533,10 @@ export function AskPage() {
     </form>
   );
   const notice =
-    may.is === "off" ? (
-      "Ask isn't available here yet."
-    ) : may.is === "unreachable" ? (
+    may.is === "unreachable" ? (
       <>
         We couldn't reach OpenAlvary.{" "}
-        <button type="button" className="ask-again" onClick={() => void access().then(setMay)}>
+        <button type="button" className="ask-again" onClick={() => void access().then(restore)}>
           Try again
         </button>
       </>
@@ -481,13 +548,13 @@ export function AskPage() {
       <>Your access is paused. <a href="/console/access">See why</a></>
     ) : usedUp ? (
       <>
-        This month's AI usage is used up. It starts again on {dayMonth(payer.usage.resets_on)}. <a href="/console/access">See plans</a>
+        You have used 100% of this month's AI usage. It resets on {dayMonth(payer.usage.resets_on)} UTC. <a href="/console/access">See plans</a>
       </>
     ) : payer && payer.usage.state !== "ok" ? (
       <>
         {payer.usage.state === "pace"
-          ? `At this pace, this month's AI usage will run out around ${dayMonth(payer.usage.runs_out_on!)}.`
-          : `You have used ${payer.usage.used_percent}% of this month's AI usage. It resets on ${dayMonth(payer.usage.resets_on)}.`}{" "}
+          ? `You have used ${payer.usage.used_percent}%. At this pace it will run out around ${dayMonth(payer.usage.runs_out_on!)}. It resets on ${dayMonth(payer.usage.resets_on)} UTC.`
+          : `You have used ${payer.usage.used_percent}% of this month's AI usage. It resets on ${dayMonth(payer.usage.resets_on)} UTC.`}{" "}
         <a href="/console/usage">See usage</a>
       </>
     ) : null;
@@ -501,7 +568,7 @@ export function AskPage() {
         <h1>
           Ask <em>African law.</em>
         </h1>
-        <p className="lead">Answers drawn only from the legal texts published here. Every quotation is checked, and every source is beside the answer.</p>
+        <p className="lead">Ask uses the legal texts published here. You can check each source beside the answer.</p>
         {notice ? <p className="ask-notice" role="status">{notice}</p> : null}
         {box}
         {usedUp ? null : (
@@ -516,8 +583,8 @@ export function AskPage() {
           </ul>
         )}
         <p className="ask-fine">
-          This finds and explains the law; it is not legal advice, and it can be wrong. Your question and the passages found are sent to OpenAI to
-          write the answer, so leave out names and private details. <Link to="/coverage">See what is covered</Link>
+          Answers can be wrong. This is legal information only. OpenAI receives your question, recent messages and the legal passages.
+          Leave out names and private details. <Link to="/coverage">See what is covered</Link>
         </p>
       </section>
     );
@@ -533,13 +600,14 @@ export function AskPage() {
             running.current = null;
             setTurns([]);
             setDraft("");
+            requestAnimationFrame(() => field.current?.focus({preventScroll:true}));
             scrollTo(0, 0);
           }}
         >
           New conversation
         </button>
       </div>
-      {turns.map((t, i) => (
+      {may.is === "ready" && turns.map((t, i) => (
         <Answered
           key={i}
           turn={t}

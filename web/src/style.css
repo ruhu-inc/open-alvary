@@ -4165,6 +4165,7 @@ header nav a {
 }
 .ask-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -4172,12 +4173,16 @@ header nav a {
 }
 .ask-row label {
   display: flex;
+  max-width: 100%;
+  min-width: 0;
   align-items: center;
   gap: 10px;
   font-size: 13px;
   color: var(--muted);
 }
 .ask-row select {
+  min-width: 0;
+  max-width: 100%;
   border: 1px solid var(--line);
   border-radius: 3px;
   background: #fafafa;
@@ -4398,6 +4403,7 @@ header nav a {
   padding: 0;
 }
 .ask-source {
+  overflow-wrap: anywhere;
   display: grid;
   grid-template-columns: 22px minmax(0, 1fr);
   gap: 10px;

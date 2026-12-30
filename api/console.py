@@ -1615,6 +1615,7 @@ def create_console_app(
             organisations.sort(key=lambda o: (o["usage"]["state"] == "used_up", -o["usage"]["about_left"]))
             return {
                 "csrf": session["csrf"],
+                "conversation_scope": hashlib.sha256(("ask:" + session["csrf"]).encode()).hexdigest(),
                 "jurisdictions": [{"id": k, "name": v} for k, v in JURISDICTIONS.items()],
                 "organisations": [o | {"usage": public_usage(o["usage"])} for o in organisations],
             }

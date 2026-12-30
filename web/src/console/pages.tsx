@@ -2415,13 +2415,10 @@ const REFUSALS: Record<string, [string, string]> = {
 type AiUsage = {
   state: "ok" | "pace" | "low" | "used_up";
   used_percent: number;
-  about_left: number;
-  about_total: number;
   resets_on: string;
   runs_out_on: string | null;
-  days: { day: string; messages: number }[];
   shared: boolean;
-  members: { name: string; messages: number; share_percent: number }[] | null;
+  members: { name: string; share_percent: number }[] | null;
 };
 
 const dayMonth = (iso: string) =>
@@ -2433,11 +2430,6 @@ function AiUsageCard({ org }: { org: Organisation }) {
   if (usage.error) return <Problem error={usage.error} />;
   if (!usage.data) return null;
   const u = usage.data;
-  const byDay = new Map(u.days.map((d) => [d.day, d.messages]));
-  const series = Array.from({ length: 30 }, (_, i) => {
-    const day = new Date(Date.now() - (29 - i) * 86400000).toISOString().slice(0, 10);
-    return { day, requests: byDay.get(day) ?? 0 };
-  });
   const resets = dayMonth(u.resets_on);
   const warning =
     u.state === "used_up"
@@ -2456,7 +2448,7 @@ function AiUsageCard({ org }: { org: Organisation }) {
         </div>
         <div className="meter-head">
           <b>{u.used_percent}% used</b>
-          <span className="fine">Resets {resets}</span>
+          <span className="fine">Resets {resets} UTC</span>
         </div>
         <div
           className={u.state === "ok" ? "meter" : `meter ${u.state}`}
@@ -2487,19 +2479,12 @@ function AiUsageCard({ org }: { org: Organisation }) {
           </p>
         ) : null}
       </div>
-      {u.days.length ? (
-        <div className="card">
-          <h3>Messages a day</h3>
-          <Chart series={series} what="Messages" />
-        </div>
-      ) : null}
       {u.members?.length ? (
         <div className="table-wrap">
           <table>
             <thead>
               <tr>
                 <th scope="col">Member, this month</th>
-                <th scope="col">Messages</th>
                 <th scope="col">Share of usage</th>
               </tr>
             </thead>
@@ -2507,7 +2492,6 @@ function AiUsageCard({ org }: { org: Organisation }) {
               {u.members.map((m, i) => (
                 <tr key={i}>
                   <td>{m.name}</td>
-                  <td>{number(m.messages)}</td>
                   <td>{m.share_percent}%</td>
                 </tr>
               ))}
