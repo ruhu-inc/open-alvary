@@ -28,9 +28,9 @@ export const LEGAL_VERSION = "2026-12-30";
 // in the privacy notice; the paid plan terms are new) approved on 2026-12-29, its lines on changing plan and on
 // card retries corrected the same night, and never released; version 2026-12-30 takes its place (Link, a Stripe
 // company, is the merchant of record for plans paid online, and Ruhu, Inc. the seller: price and tax, refunds, invoices and questions in the plan terms, and
-// Stripe's part in the privacy notice), waiting for the owner. A new version starts as a draft again: set this to false until it is
+// Stripe's part in the privacy notice), approved on 2026-12-30, before a lawyer's review. A new version starts as a draft again: set this to false until it is
 // approved.
-const APPROVED = false;
+const APPROVED = true;
 // The paid plan terms' own version: accounts/policies.py, PLAN_TERMS.
 export const PLAN_TERMS_VERSION = "2026-12-30";
 const TO_CONFIRM: string[] = [];
