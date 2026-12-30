@@ -1745,7 +1745,9 @@
    "fact": "Use of the assistant against a plan's allowance",
    "writer": "accounts.assistant",
    "tables": [
-    "accounts.ask_usage_day"
+    "accounts.ask_usage_day",
+    "accounts.ask_pending",
+    "accounts.ask_failed_day"
    ],
    "also": {
     "accounts.privacy": "deletes what its retention period ends for"
@@ -1756,10 +1758,24 @@
      "ask_usage_day": [
       "INSERT",
       "UPDATE"
+     ],
+     "ask_pending": [
+      "INSERT",
+      "DELETE"
+     ],
+     "ask_failed_day": [
+      "INSERT",
+      "UPDATE"
      ]
     },
     "jobs": {
      "ask_usage_day": [
+      "DELETE"
+     ],
+     "ask_pending": [
+      "DELETE"
+     ],
+     "ask_failed_day": [
       "DELETE"
      ]
     }
