@@ -115,7 +115,7 @@ function Example({ asking }: { asking: boolean }) {
           It must give you the information or explain its refusal in writing. Sections 6 to 8 qualify this rule.<span className="home-cite">1</span>
         </p>
         <div className="home-source">
-          <Link to="/sources/ng-foi-act-2011">1 · Freedom of Information Act, 2011</Link>
+          <Link to="/sources/ng-foi-act-2011#section-4">1 · Freedom of Information Act, 2011</Link>
           <span>Section 4 · Nigeria · official copy linked</span>
         </div>
         <ul>

@@ -144,8 +144,10 @@ for (const path of ["/", "/pricing"]) {
       await route.fulfill({ status: 404 });
     });
     try {
+      await page.setViewportSize({ width: 320, height: 680 });
       await page.goto(new URL(path, url).href);
       await expect(page.locator("[data-waiting]")).toHaveCount(1);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
       expect(await page.locator("main").textContent()).not.toMatch(
         /Sign in to ask|AI assistant|AI usage|Every quotation checked/,
       );
