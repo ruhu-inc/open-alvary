@@ -237,11 +237,16 @@ export function PlanTerms() {
       <section>
         <h2>Who you buy from and who takes the payment</h2>
         <p>
-          {OPERATOR} sells you the plan, provides the service and is responsible for it. When you pay online, the
-          payment is "Sold through Link": Link, a Stripe company, is the merchant of record. It charges you, sends
-          your receipts and appears on your bank statement, as LINK.COM* OPENALVARY or similar. Link's own terms,
-          shown at checkout, also apply to the payment. When you pay for a year of Team by invoice, you pay{" "}
-          {OPERATOR}, and Stripe sends the invoice for us.
+          {OPERATOR} sells you the plan, provides the service and is responsible for it.
+        </p>
+        <p>
+          When you pay online, Sold through Link, LLC ("Link"), a Stripe company, is the merchant of record. It
+          charges you, sends your receipts and handles payment disputes. Your bank statement shows LINK.COM*
+          OPENALVARY or similar. <a href="https://link.com/terms">Link's terms</a> also apply to the payment; these
+          terms apply to your plan.
+        </p>
+        <p>
+          When you pay for a year of Team by invoice, you pay {OPERATOR}, and Stripe sends the invoice for us.
         </p>
       </section>
       <section>
@@ -296,8 +301,9 @@ export function PlanTerms() {
           broken the terms, we refund the time you had left.
         </p>
         <p>
-          If you paid online, you can also ask Link for a refund. Where Link's refund policy gives you more than
-          ours, Link's applies.
+          If you paid online, you can also ask Link for a refund. Where{" "}
+          <a href="https://support.link.com/questions/sold-through-link-refunds">Link's refund policy</a> gives you
+          more than ours, Link's applies.
         </p>
       </section>
       <section>
