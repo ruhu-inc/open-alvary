@@ -90,3 +90,23 @@ def test_closing_a_stream_before_its_first_word_releases_the_allocation(accounts
     stream.close()
     assert usage.spent_today() == pytest.approx(0.099)
     assert list(assistant.ask(a, ASKED | {"organisation": org}, usage))
+
+
+def test_a_removed_member_and_paused_account_cannot_start_an_answer(accounts):
+    owner, org = person(accounts)
+    grant(accounts, org)
+    member = joined(accounts, owner, org, "another")
+    usage = Allowance(accounts)
+    with accounts.engine.connect() as conn:
+        member_id = accounts._membership(conn, member, org)["id"]
+    accounts.remove_member(owner, org, member_id)
+    writer = Model()
+    assistant = Assistant(Library(), writer)
+    with pytest.raises(AccountError) as former:
+        assistant.ask(member, ASKED | {"organisation": org}, usage)
+    assert former.value.status == 404
+    accounts.revoke_access("operator", org, "Paused for test")
+    with pytest.raises(AccountError) as paused:
+        assistant.ask(owner, ASKED | {"organisation": org}, usage)
+    assert paused.value.status == 403
+    assert not writer.called and not assistant._busy

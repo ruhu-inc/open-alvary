@@ -70,6 +70,20 @@ def standing(messages: int, used: int, today: date) -> dict:
     }
 
 
+def public_usage(usage: dict) -> dict:
+    """Only percentages and dates leave Ask. Counts remain available for data exports."""
+    out = {k: usage[k] for k in ("state", "used_percent", "resets_on", "runs_out_on")}
+    if "shared" in usage:
+        members = usage["members"]
+        out["shared"] = usage["shared"]
+        out["members"] = (
+            [{"name": m["name"], "share_percent": m["share_percent"]} for m in members]
+            if members
+            else members
+        )
+    return out
+
+
 class Allowance:
     def __init__(self, accounts: Accounts, today=lambda: datetime.now(UTC).date()):
         self.accounts, self.today = accounts, today

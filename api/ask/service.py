@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import hmac
 import json
 import os
+import secrets
 import threading
 import time
 from collections.abc import Iterator
 from datetime import UTC, datetime
 
-from accounts.assistant import Allowance
+from accounts import keys
+from accounts.assistant import Allowance, public_usage
 from accounts.store import AccountError
 from api.ask.answer import answer
 from api.ask.library import JURISDICTIONS, SiteLibrary, StoreLibrary
@@ -29,8 +32,11 @@ def _names_a_source(s: object) -> bool:
     return (
         isinstance(s, dict)
         and type(s.get("n")) is int
+        and 1 <= s["n"] <= MAX_SOURCES
+        and not set(s) - {"n", "source_id", "anchor_id", "part"}
         and all(isinstance(s.get(k), str) and 0 < len(s[k]) <= 300 for k in ("source_id", "anchor_id"))
         and type(s.get("part", 0)) is int
+        and s.get("part", 0) >= 0
     )
 
 
@@ -38,22 +44,28 @@ def read(sent: dict) -> tuple[str, str, list[dict]]:
     question, jurisdiction, history = sent.get("question"), sent.get("jurisdiction"), sent.get("history", [])
     if not isinstance(question, str) or not question.strip():
         raise _wrong("Write a question first.")
+    if not any(c.isprintable() and not c.isspace() for c in question) or "\x00" in question:
+        raise _wrong("Write a question first.")
+    try:
+        question.encode()
+    except UnicodeError:
+        raise _wrong("The question could not be read. Please type it again.") from None
     if len(question) > MAX_QUESTION:
         raise _wrong(f"Keep the question under {MAX_QUESTION:,} characters.")
     if not isinstance(jurisdiction, str) or jurisdiction not in JURISDICTIONS:
         raise _wrong("Choose a jurisdiction from the list.")
-    if not isinstance(history, list):
+    if not isinstance(history, list) or len(history) > MAX_TURNS:
         raise _wrong("The conversation could not be read. Start a new one.")
     turns = []
-    for t in history[-MAX_TURNS:]:
+    for t in history:
         if not isinstance(t, dict) or not all(isinstance(t.get(k), str) for k in ("question", "answer")):
             raise _wrong("The conversation could not be read. Start a new one.")
-        cited = t.get("sources") or []
+        if len(t["question"]) > MAX_QUESTION or len(t["answer"]) > MAX_ANSWER:
+            raise _wrong("This conversation is too long. Start a new one.")
+        cited = t.get("sources", [])
         if not isinstance(cited, list) or len(cited) > MAX_SOURCES or not all(map(_names_a_source, cited)):
             raise _wrong("The conversation could not be read. Start a new one.")
-        turns.append(
-            {"question": t["question"][:MAX_QUESTION], "answer": t["answer"][:MAX_ANSWER], "sources": cited}
-        )
+        turns.append({"question": t["question"], "answer": t["answer"], "sources": cited})
     return question.strip(), jurisdiction, turns
 
 
@@ -62,7 +74,8 @@ class Assistant:
     counts today over every copy, including work on failed answers. A plan's monthly
     allowance is accounts.assistant's: ``allowance``, when given, is asked first and told what each answer cost."""
 
-    def __init__(self, library, model, daily_dollars: float = 2.0):
+    def __init__(self, library, model, daily_dollars: float = 2.0, *, history_key: bytes | None = None):
+        self._history_key = history_key or secrets.token_bytes(32)
         self.library, self.model, self.daily_dollars = library, model, daily_dollars
         self._lock, self._busy = threading.Lock(), {}
         self._day, self._spent = "", 0.0
@@ -75,11 +88,27 @@ class Assistant:
             return None
         elsewhere = os.getenv("ALVARY_ASK_LIBRARY")
         library = SiteLibrary(elsewhere) if elsewhere else StoreLibrary(catalogue)
-        return cls(library, Model(key), float(os.getenv("ALVARY_ASK_DAILY_DOLLARS", "2")))
+        # The console already shares a secret across service instances. Derive a
+        # separate key for authenticating turns without retaining conversations.
+        signing = keys.secret_hash("ask/turn/v1") if os.getenv("ALVARY_KEY_PEPPER") else None
+        return cls(
+            library, Model(key), float(os.getenv("ALVARY_ASK_DAILY_DOLLARS", "2")), history_key=signing
+        )
 
     def ask(self, person_id: str, sent: dict, allowance: Allowance | None = None) -> Iterator[bytes]:
         question, jurisdiction, history = read(sent)
         organisation = allowance.check(person_id, sent.get("organisation")) if allowance else None
+
+        def proof(turn: dict) -> str:
+            payload = json.dumps(
+                [person_id, organisation, jurisdiction, turn], sort_keys=True, separators=(",", ":")
+            )
+            return hmac.digest(self._history_key, payload.encode(), "sha256").hex()
+
+        for turn, original in zip(history, sent.get("history", []), strict=True):
+            tag = original.get("proof")
+            if not isinstance(tag, str) or not tag.isascii() or not hmac.compare_digest(proof(turn), tag):
+                raise _wrong("This conversation could not be verified. Start a new one.")
         counted = allowance.spent_today() if allowance else 0.0
 
         with self._lock:
@@ -122,24 +151,38 @@ class Assistant:
                 return allowance.record(person_id, organisation, dollars)
             return None
 
-        stream = self._run(question, jurisdiction, history, settle, release)
+        stream = self._run(question, jurisdiction, history, settle, release, proof)
         next(stream)  # Enter the finally block even if sending the headers fails.
         return stream
 
-    def _run(self, question, jurisdiction, history, settle, release) -> Iterator[bytes]:
+    def _run(self, question, jurisdiction, history, settle, release, proof) -> Iterator[bytes]:
         spend, settled = Spend(), False
         events = answer(self.library, self.model, spend, question, history, jurisdiction)
         stopped = False
+        sources, words = [], []
         try:
             yield b""
             for event in events:
                 left = None
+                if event["type"] == "sources":
+                    sources = event["items"]
+                elif event["type"] == "text":
+                    words.append(event["text"])
+                elif event["type"] == "done" and event["status"] == "ok":
+                    cited = [
+                        {k: s[k] for k in ("n", "source_id", "anchor_id", "part")}
+                        for s in sources
+                        if s["n"] in event["cited"]
+                    ]
+                    event["proof"] = proof(
+                        {"question": question, "answer": "".join(words)[:MAX_ANSWER], "sources": cited}
+                    )
                 if event["type"] in ("done", "error"):
                     settled = True
                     left = settle(spend.dollars, event.get("status") in ("ok", "cut_short"))
                 yield (json.dumps(event, ensure_ascii=False) + "\n").encode()
                 if left:
-                    yield (json.dumps({"type": "usage", "usage": left}) + "\n").encode()
+                    yield (json.dumps({"type": "usage", "usage": public_usage(left)}) + "\n").encode()
         except GeneratorExit:
             stopped = True
             raise
