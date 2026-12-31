@@ -643,7 +643,7 @@ def test_the_console_takes_the_answers_at_welcome_and_later(console):
     other = client(app)
     sign_in(other, fake, sub="google-oauth2|other", email="other@example.org", code="o")
     token = {"X-CSRF-Token": other.get("/api/v1/me").json()["csrf"]}
-    other.post("/api/v1/me/policies", json={"versions": policies.current()}, headers=token)
+    other.post("/api/v1/me/policies", json={"versions": policies.CURRENT}, headers=token)
     refused = other.post(
         "/api/v1/me/welcome",
         json={"display_name": "Other", "organisation_name": "Other", "describes": "spy"},

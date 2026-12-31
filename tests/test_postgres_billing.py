@@ -26,12 +26,6 @@ TEAM = ["gh", "ke", "ng", "rw", "za"]
 SITE = "https://open.example.test"
 
 
-@pytest.fixture(autouse=True)
-def plans_are_open(monkeypatch):
-    """These tests buy plans: after the day the terms they rest on take effect."""
-    monkeypatch.setattr(policies, "today", lambda: policies.TAKES_EFFECT)
-
-
 @pytest.fixture
 def world(pg_engine):
     migrate(pg_engine)
@@ -328,7 +322,7 @@ def test_the_same_checkout_request_twice_gives_the_same_session_and_each_purchas
     # A new dialog (a new nonce), for another plan, under the same terms: a second agreement.
     second = start(billing, owner, organisation, nonce="b" * 20, tier="developer", countries=["ng"])
     assert second != first and [s["status"] for s in stripe.sessions.values()] == ["expired", "open"]
-    terms = policies.current()["terms"]
+    terms = policies.CURRENT["terms"]
     assert [a["summary"] for a in actions(accounts, organisation, "billing.price_agreed")] == [
         {
             "tier_id": "team",
@@ -1118,7 +1112,7 @@ def test_a_plan_is_bought_only_for_business_and_the_agreement_is_kept_six_years_
     assert (kept[0]["tier_id"], kept[0]["billing_interval"], kept[0]["amount"]) == ("team", "month", 39900)
     assert (
         kept[0]["statement"] == policies.BUYER_STATEMENT
-        and kept[0]["terms_version"] == policies.current()["terms"]
+        and kept[0]["terms_version"] == policies.CURRENT["terms"]
     )
     theirs = privacy.export_person(accounts, owner)["agreements_to_buy"]
     assert [a["statement"] for a in theirs] == [policies.BUYER_STATEMENT]
@@ -1130,3 +1124,15 @@ def test_a_plan_is_bought_only_for_business_and_the_agreement_is_kept_six_years_
     sql(accounts, "UPDATE {billing_subscription} SET status = 'canceled', updated_at = :at", at=later)
     assert privacy.purge(accounts, now=later + timedelta(days=5 * 365))["billing_agreements"] == 0
     assert privacy.purge(accounts, now=later + timedelta(days=7 * 365))["billing_agreements"] == 1
+
+
+def test_nobody_buys_a_plan_before_accepting_the_terms_it_rests_on(world, monkeypatch):
+    accounts, billing, stripe, _ = world
+    owner, organisation = person(accounts)
+    monkeypatch.setattr(policies, "CURRENT", dict.fromkeys(policies.CURRENT, "2099-01-01"))
+    for request in (start, annual_invoice):
+        with pytest.raises(AccountError) as refused:
+            request(billing, owner, organisation)
+        assert refused.value.code == "policies_pending"
+    accounts.accept_policies(owner, dict(policies.CURRENT))
+    assert start(billing, owner, organisation)

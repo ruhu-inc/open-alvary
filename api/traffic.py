@@ -97,10 +97,6 @@ PAGES = {
     "terms": "terms",
     "acceptable-use": "terms",
     "plan-terms": "terms",
-    # The published version not yet in force (accounts/policies.py).
-    "terms/next": "terms",
-    "acceptable-use/next": "terms",
-    "privacy/next": "privacy",
     "docs": "docs",
     "agents": "agents",
 }
@@ -188,8 +184,6 @@ def page_kind(path: str) -> str | None:
     first, *below = path.strip("/").split("/")
     if any(part.startswith(".") for part in below):
         return None
-    if len(below) == 1 and f"{first}/{below[0]}" in PAGES:
-        return PAGES[f"{first}/{below[0]}"]
     kind = PAGES.get(first)
     if kind in ("record", "series"):
         return kind if len(below) == 1 else None

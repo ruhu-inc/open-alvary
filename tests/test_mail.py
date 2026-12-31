@@ -1,7 +1,6 @@
 """Account email (ACS-07): messages say what happened and what to do; sending never blocks a change."""
 
 import json
-from datetime import date
 
 import httpx
 import pytest
@@ -103,13 +102,11 @@ def test_decisions_say_what_to_do_next():
     assert changed.subject == "A sign-in method was added" and "Google was added" in changed.text
 
 
-def test_new_terms_say_when_they_take_effect_and_what_counts_as_accepting():
-    notice = mail.terms_notice(
-        "a@example.org", "2026-10-22", date(2026, 11, 21), "- One change.", "https://x"
-    )
-    assert notice.subject == "OpenAlvary's terms change on 21 November 2026"
-    assert "- One change." in notice.text and "https://x/acceptable-use/next" in notice.text
-    assert "after 21 November 2026 counts as accepting" in notice.text
+def test_new_terms_are_in_effect_when_owners_are_told_what_changed():
+    notice = mail.terms_notice("a@example.org", "2026-10-22", "- One change.", "https://x")
+    assert notice.subject == "OpenAlvary's terms have changed"
+    assert "- One change." in notice.text and "https://x/acceptable-use" in notice.text
+    assert "accept them at your next sign-in" in notice.text and "effect on" not in notice.text
 
 
 def test_a_name_goes_into_mail_on_one_line_short_and_never_as_a_link():

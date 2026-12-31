@@ -151,8 +151,6 @@ def test_every_page_of_the_website_counts_as_one():
     assert T.page_kind("series") is None and T.page_kind("series/a/b") is None
     assert T.page_kind("docs/api/mcp") == T.page_kind("docs") == "docs"
     assert T.page_kind("/about/") == "about"
-    assert T.page_kind("terms/next") == "terms" and T.page_kind("privacy/next") == "privacy"
-    assert T.page_kind("terms/old") is None
     assert T.page_kind("connect") == "connect"
     assert T.page_kind("/connect/") == "connect"
     traffic = counter()

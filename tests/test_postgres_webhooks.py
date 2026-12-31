@@ -84,7 +84,7 @@ def world(pg_engine):
         email="a@example.org",
         label="a",
     )
-    accounts.accept_policies(signed["id"], policies.current())
+    accounts.accept_policies(signed["id"], dict(policies.CURRENT))
     organisation = accounts.welcome(signed["id"], "Amina", "Amina")
     receiver = Endpoint()
     hooks = Webhooks(
@@ -817,7 +817,7 @@ def test_two_owner_notice_mail_skips_owner_suspended_after_composition_and_retry
         email="b@example.org",
         label="b",
     )
-    accounts.accept_policies(second["id"], policies.current())
+    accounts.accept_policies(second["id"], dict(policies.CURRENT))
     with accounts.engine.begin() as db:
         db.execute(
             text(

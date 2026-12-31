@@ -11,19 +11,12 @@ from stripe_stand_in import StandInStripe, billing_with, send
 from test_postgres import pg_engine as pg_engine
 from test_postgres_logins import CATALOGUE, JOBS, PUBLISH, RETRIEVAL, SERVICE, person, signed  # noqa: F401
 
-from accounts import policies
 from accounts.store import TIERS, Accounts
 from changes import worker
 from rights import logins
 
 pytestmark = pytest.mark.postgres
 TEAM = ["gh", "ke", "ng", "rw", "za"]
-
-
-@pytest.fixture(autouse=True)
-def plans_are_open(monkeypatch):
-    """These tests buy plans: after the day the terms they rest on take effect."""
-    monkeypatch.setattr(policies, "today", lambda: policies.TAKES_EFFECT)
 
 
 def attempt(engine, statement, **params):

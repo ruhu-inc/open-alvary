@@ -225,17 +225,15 @@ def access_revoked(to: str, organisation: str, base: str) -> Message:
     )
 
 
-def terms_notice(to: str, version: str, effective, changes: str, base: str) -> Message:
-    """New terms, emailed to each organisation's owners at least 30 days ahead (terms, "Changes")."""
-    when = f"{effective.day} {effective:%B %Y}"
+def terms_notice(to: str, version: str, changes: str, base: str) -> Message:
+    """A new version of the terms, emailed to each organisation's owners when it is published (terms, "Changes")."""
     return Message(
         to,
-        f"OpenAlvary's terms change on {when}",
+        "OpenAlvary's terms have changed",
         f"We have published version {version} of the OpenAlvary terms of service, acceptable use policy "
-        f"and privacy notice. It takes effect on {when}.\n\nWhat changes:\n\n{changes}\n\n"
-        f"Read them at {base}/terms/next, {base}/acceptable-use/next and {base}/privacy/next. Using your organisation's "
-        f"keys or connected apps after {when} counts as accepting them, and the console asks you to accept "
-        "them at your next sign-in. If you don't accept them, you can close your account in the console.\n\n"
+        f"and privacy notice.\n\nWhat changes:\n\n{changes}\n\n"
+        f"Read them at {base}/terms, {base}/acceptable-use and {base}/privacy. The console asks you to accept "
+        "them at your next sign-in. If you don't accept them, you can close your account.\n\n"
         "You receive this because you own an organisation on OpenAlvary. Questions: reply to this email.\n\n"
         + SIGN_OFF,
     )

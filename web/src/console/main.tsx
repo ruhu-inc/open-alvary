@@ -27,7 +27,6 @@ import { createRoot } from "react-dom/client";
 import "./console.css";
 import { RootBoundary, safeDecode } from "../safe";
 import { ApiError, api, go, setCsrf, signOut, type Me, type Organisation } from "./api";
-import { onDay } from "../policy-dates";
 import { Consent } from "./consent";
 import { AccessPage, Apps, Connect, Keys, Overview, Usage } from "./pages";
 import { currentPath, heldBack, isSettings, pageBehind } from "./route";
@@ -700,11 +699,9 @@ function Welcome({ me, onDone }: { me: Me; onDone: () => void }) {
               and the{" "}
               <External href="/acceptable-use">acceptable use policy</External>
               .
-              {me.policies.coming ? null : (
-                <small>
-                  They limit what you can claim from us. <External href="/terms#limits">Read the limits</External>
-                </small>
-              )}
+              <small>
+                They limit what you can claim from us. <External href="/terms#limits">Read the limits</External>
+              </small>
             </span>
           </label>
           <label className="choice">
@@ -715,12 +712,6 @@ function Welcome({ me, onDone }: { me: Me; onDone: () => void }) {
               .
             </span>
           </label>
-          {me.policies.coming ? (
-            <p className="fine">
-              New terms take effect on {onDay(me.policies.coming.takes_effect)}, and limit what you can claim from us. We will
-              ask you to accept them then. <External href={me.policies.coming.paths.terms}>Read the new terms</External>
-            </p>
-          ) : null}
           <Problem error={error} />
           <button className="btn wide" type="submit" disabled={busy}>
             {busy ? "Saving…" : toAsk() ? "Continue to your question" : "Continue to the console"}

@@ -561,12 +561,9 @@ STATIC_PAGES = (
     "/agents/",
     "/about",
     "/privacy",
-    "/privacy/next",
     "/terms",
-    "/terms/next",
     "/plan-terms",
     "/acceptable-use",
-    "/acceptable-use/next",
     "/security",
 )
 

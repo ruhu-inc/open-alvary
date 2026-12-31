@@ -623,7 +623,7 @@ def test_a_name_withheld_since_it_was_announced_is_told_again_by_no_channel(
         label="a",
     )
     owner = signed["id"]
-    accounts.accept_policies(owner, policies.current())
+    accounts.accept_policies(owner, dict(policies.CURRENT))
     organisation = accounts.welcome(owner, "Amina", "Amina")
     accounts.grant_access(
         "op",

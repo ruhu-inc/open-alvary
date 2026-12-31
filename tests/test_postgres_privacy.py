@@ -36,7 +36,7 @@ def person(accounts, name):
         email=f"{name}@example.org",
         label=name,
     )
-    accounts.accept_policies(signed["id"], policies.current())
+    accounts.accept_policies(signed["id"], dict(policies.CURRENT))
     return signed["id"], accounts.welcome(signed["id"], name.title(), f"{name.title()} Org")
 
 

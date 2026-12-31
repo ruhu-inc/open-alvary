@@ -538,11 +538,12 @@ class Billing:
             raise AccountError("invalid_input", 400, "Enter a team name of 1 to 120 characters.")
         return name
 
-    def _common(self, data: dict) -> tuple[str, str]:
-        if not policies.new_in_force():  # the terms a plan rests on; until then, "no charges" stands
-            when = f"{policies.TAKES_EFFECT.day} {policies.TAKES_EFFECT:%B %Y}"
+    def _common(self, person_id: str, data: dict) -> tuple[str, str]:
+        if self.accounts.person(person_id)["policies_pending"]:  # a page left open since before a new version
             raise AccountError(
-                "plans_not_open", 409, f"Paid plans open on {when}, when the new terms take effect."
+                "policies_pending",
+                409,
+                "Our terms have changed. Reload the page, accept them, then choose your plan.",
             )
         if data.get("terms_agreed") is not True:
             raise AccountError("terms_required", 400, "Agree to the price and the terms to continue.")
@@ -555,7 +556,7 @@ class Billing:
         nonce = data.get("dialog_nonce")
         if not isinstance(nonce, str) or not NONCE.match(nonce):
             raise AccountError("invalid_input", 400, "Reload the page and try again.")
-        return nonce, policies.current()["terms"]
+        return nonce, policies.CURRENT["terms"]
 
     def _ensure_customer(
         self, client: StripeClient, organisation_id: str, existing: dict | None, details: dict
@@ -638,7 +639,7 @@ class Billing:
         tier, interval = data.get("tier"), INTERVALS.get(data.get("interval"))
         if tier not in SELF_SERVE or interval is None:
             raise AccountError("invalid_input", 400, "Choose Pro, Small team or Team, monthly or annual.")
-        nonce, terms = self._common(data)
+        nonce, terms = self._common(person_id, data)
         team_name = self._team_name(data.get("team_name")) if tier in TEAM_PLANS else None
         with self.accounts.engine.connect() as conn:
             self._owner(conn, person_id, organisation_id)
@@ -738,7 +739,7 @@ class Billing:
     def request_invoice(self, person_id: str, organisation_id: str, data: dict, *, context=None) -> dict:
         """Team, annually, by bank transfer: an invoice due in 14 days. The organisation stays on Starter until it is paid."""
         client = self._stripe()
-        nonce, terms = self._common(data)
+        nonce, terms = self._common(person_id, data)
         legal_name = " ".join(str(data.get("legal_name") or "").split())
         if not 1 <= len(legal_name) <= 200:
             raise AccountError("invalid_input", 400, "Enter the organisation's legal name.")

@@ -193,7 +193,7 @@ def prepare(url: str, records: int, pepper: bytes) -> dict:
         email="benchmark@example.test",
         label="benchmark@example.test",
     )
-    accounts.accept_policies(person["id"], policies.current())
+    accounts.accept_policies(person["id"], dict(policies.CURRENT))
     organisation = accounts.welcome(person["id"], "Benchmark", "Benchmark")
     accounts.grant_access(
         "benchmark", organisation, tier="benchmark", scope={"all": True}, source="manual", ends_at=None,

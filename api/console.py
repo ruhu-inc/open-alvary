@@ -624,9 +624,8 @@ def create_console_app(
             },
             "policies": {
                 "pending": person["policies_pending"],
-                "current": policies.current(),
+                "current": policies.CURRENT,
                 "paths": policies.PATHS,
-                "coming": policies.coming(),
             },
             "organisations": accounts.organisations(person_id),
             "invitations": accounts.invitations_for(person_id),
@@ -1586,6 +1585,7 @@ def create_console_app(
 
     def may_ask(session: dict) -> None:
         person = accounts.person(session["person_id"])
+        # Ask rests on the terms and the privacy notice that cover it: nobody uses it before accepting them.
         if person["policies_pending"] or ("display_name" in person and not person["display_name"]):
             raise AccountError("setup_needed", 403, "Finish setting up your account first.")
 

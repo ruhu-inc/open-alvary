@@ -635,11 +635,11 @@ class Accounts:
             ).all()
         accepted = {(d, v) for d, v in accepted}
         person = dict(row)
-        person["policies_pending"] = [d for d, v in policies.current().items() if (d, v) not in accepted]
+        person["policies_pending"] = [d for d, v in policies.CURRENT.items() if (d, v) not in accepted]
         return person
 
     def accept_policies(self, person_id: str, versions: dict, context=None) -> None:
-        if versions != policies.current():
+        if versions != policies.CURRENT:
             raise AccountError(
                 "policy_changed", 409, "The terms changed while you were reading. Review them again."
             )

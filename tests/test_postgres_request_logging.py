@@ -63,7 +63,7 @@ def service(pg_engine, monkeypatch):
         email="a@example.org",
         label="a@example.org",
     )
-    accounts.accept_policies(signed["id"], policies.current())
+    accounts.accept_policies(signed["id"], dict(policies.CURRENT))
     organisation = accounts.welcome(signed["id"], "Amina", "Amina")
     grant(accounts, organisation)
     yield create_service(store=store), key(accounts, signed["id"], organisation), nodes

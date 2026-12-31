@@ -42,7 +42,7 @@ def second_organisation(accounts, hooks):
         email="b@example.org",
         label="b",
     )
-    accounts.accept_policies(signed["id"], policies.current())
+    accounts.accept_policies(signed["id"], dict(policies.CURRENT))
     organisation = accounts.welcome(signed["id"], "Bola", "Bola")
     plan(accounts, organisation, "developer")
     monitor = Watches(accounts).create(signed["id"], organisation, {"name": "Also", "filters": NIGERIA})

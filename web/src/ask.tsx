@@ -542,7 +542,8 @@ export function AskPage() {
       </>
     ) : may.is === "setup" ? (
       <>
-        Your account needs a few details before you can ask. <a href="/console/welcome?return_to=%2Fask">Finish setting up</a>
+        Before you ask, finish setting up your account or accept our new terms.{" "}
+        <a href="/console/welcome?return_to=%2Fask">Continue</a>
       </>
     ) : may.is === "ready" && !payer ? (
       <>Your access is paused. <a href="/console/access">See why</a></>

@@ -51,7 +51,7 @@ def person(accounts, name="amina", subject=None):
         email=f"{name}@example.org",
         label=f"{name}@example.org",
     )
-    accounts.accept_policies(signed["id"], policies.current())
+    accounts.accept_policies(signed["id"], dict(policies.CURRENT))
     organisation = accounts.welcome(signed["id"], name.title(), name.title())
     return signed["id"], organisation
 
@@ -145,13 +145,13 @@ def test_terms_come_before_the_personal_organisation_which_is_made_once(accounts
     signed = accounts.sign_in(
         issuer=ISSUER, subject="email|a", method="email", email="a@example.org", label="a"
     )
-    assert set(accounts.person(signed["id"])["policies_pending"]) == set(policies.current())
+    assert set(accounts.person(signed["id"])["policies_pending"]) == set(policies.CURRENT)
     with pytest.raises(AccountError, match="Accept the terms"):
         accounts.welcome(signed["id"], "A", "A")
     with pytest.raises(AccountError) as changed:
         accounts.accept_policies(signed["id"], {"terms": "2000-01-01"})
     assert changed.value.code == "policy_changed"
-    accounts.accept_policies(signed["id"], policies.current())
+    accounts.accept_policies(signed["id"], dict(policies.CURRENT))
     first = accounts.welcome(signed["id"], "Amina Uwase", "Amina Uwase")
     assert accounts.welcome(signed["id"], "Amina", "Other") == first
     [organisation] = accounts.organisations(signed["id"])
