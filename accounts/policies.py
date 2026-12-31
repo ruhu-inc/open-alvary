@@ -1,12 +1,12 @@
 """The documents people accept at sign-up, by version (D25). A new version is a new date; people
 accept it at their next sign-in before using the console. It takes effect when it is published (terms of service,
-"Changes"); organisations' owners are emailed what it changes:
+"Changes"), which promise no email about it. Organisations' owners can still be sent what it changes, by hand:
 python -m accounts.operator --operator <you> terms-notice VERSION --reason R."""
 
 CURRENT = {
-    "terms": "2026-12-31",
-    "acceptable_use": "2026-12-31",
-    "privacy": "2026-12-31",
+    "terms": "2027-01-01",
+    "acceptable_use": "2027-01-01",
+    "privacy": "2027-01-01",
 }
 PATHS = {"terms": "/terms", "acceptable_use": "/acceptable-use", "privacy": "/privacy"}
 # The terms added for an organisation that buys a plan (/plan-terms): agreed to with the price, before paying, and
@@ -21,6 +21,11 @@ BUYER_STATEMENT = (
 
 # What each version changes, as the owner approved it, for the notice emailed to owners.
 CHANGES = {
+    "2027-01-01": (
+        "- Terms of service: when the terms change, the console asks you to accept the new version at your next"
+        " sign-in. We no longer promise an email about it.\n"
+        "- The acceptable use policy and the privacy notice have not changed."
+    ),
     "2026-12-31": (
         "- Privacy notice: Ask, a research assistant for people with an account, uses OpenAI's models. When you ask"
         " something, your question, the last few messages of that conversation and passages from published laws are"

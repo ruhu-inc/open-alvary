@@ -5,7 +5,7 @@
 import React from "react";
 import { Link, PageTitle } from "./site";
 
-export const LEGAL_VERSION = "2026-12-31";
+export const LEGAL_VERSION = "2027-01-01";
 // Approved by the owner on 2026-10-16 (terms, acceptable use, privacy, and the security page's
 // disclosure terms); version 2026-10-18 (data a day in the terms, no request logs for the API and MCP
 // in the privacy notice) approved on 2026-10-18; version 2026-10-21 (no query strings in website request
@@ -31,8 +31,9 @@ export const LEGAL_VERSION = "2026-12-31";
 // Stripe's part in the privacy notice), approved on 2026-12-30 and never released; version 2026-12-31 takes its place (the terms of
 // service: no promise that a text or an answer is right, limits on what can be claimed, claims a customer causes,
 // disputes, and Starter free; the plan terms: business use and a full year from payment; the privacy notice:
-// monitors in downloads, and agreements to buy), its limits approved by the owner on 2026-12-31. A new version starts as a draft again: set this to false until it is
-// approved.
+// monitors in downloads, and agreements to buy), its limits approved by the owner on 2026-12-31; version 2027-01-01
+// drops the promise to email owners about new terms, on the owner's word the same day. A new version starts as a
+// draft again: set this to false until it is approved.
 const APPROVED = true;
 // The paid plan terms' own version: accounts/policies.py, PLAN_TERMS.
 export const PLAN_TERMS_VERSION = "2026-12-31";
@@ -251,11 +252,10 @@ export function Terms() {
       <section>
         <h2>15. Changes</h2>
         <p>
-          We may change these terms. A new version takes effect when we publish it, and shows its date. We email
-          each organisation's owners about it, and the console asks you to accept it at your next sign-in. Using
-          the services after it is published, including with keys or connected apps, counts as accepting it. It
-          does not apply to a claim about something that happened before it. If you don't accept it, stop using the
-          services; you can close your account.
+          We may change these terms. A new version takes effect when we publish it, and shows its date. The console
+          asks you to accept it at your next sign-in. Using the services after it is published, including with keys
+          or connected apps, counts as accepting it. It does not apply to a claim about something that happened
+          before it. If you don't accept it, stop using the services; you can close your account.
         </p>
       </section>
       <section>
