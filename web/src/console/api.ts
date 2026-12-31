@@ -183,7 +183,13 @@ export type Me = {
     second_factor: string;
     created_at: string;
   };
-  policies: { pending: string[]; current: Record<string, string>; paths: Record<string, string> };
+  policies: {
+    pending: string[];
+    current: Record<string, string>;
+    paths: Record<string, string>;
+    // The published version not yet in force, if there is one.
+    coming?: { version: string; takes_effect: string; paths: Record<string, string> } | null;
+  };
   organisations: Organisation[];
   invitations: { id: string; role: string; expires_at: string; organisation: string }[];
   csrf: string;

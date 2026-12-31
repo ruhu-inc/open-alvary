@@ -51,7 +51,7 @@ def api(pg_engine, monkeypatch):
         email="a@example.org",
         label="a@example.org",
     )
-    accounts.accept_policies(signed["id"], dict(policies.CURRENT))
+    accounts.accept_policies(signed["id"], policies.current())
     organisation = accounts.welcome(signed["id"], "Amina", "Amina")
     return TestClient(create_service(store=store)), accounts, signed["id"], organisation
 

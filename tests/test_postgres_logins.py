@@ -118,7 +118,7 @@ def person(accounts, name="amina"):
         email=f"{name}@example.org",
         label=f"{name}@example.org",
     )
-    accounts.accept_policies(done["id"], dict(policies.CURRENT))
+    accounts.accept_policies(done["id"], policies.current())
     return done["id"], accounts.welcome(done["id"], name.title(), f"{name.title()} Org")
 
 
@@ -517,9 +517,12 @@ def test_the_worker_daily_and_terms_jobs_run_on_their_own_login(signed, monkeypa
     assert privacy.purge(accounts, Deleter())["accounts"] == 1
 
     # New terms: the one thing the terms job can be told to do.
+    monkeypatch.setattr(
+        policies, "today", lambda: policies.TAKES_EFFECT - timedelta(days=policies.NOTICE_DAYS)
+    )
     told = len(mailer.sent)
     notice = AccessAdmin(accounts, mailer).terms_notice(
-        Action("Operator", "Test"), next(iter(policies.CHANGES)), today + timedelta(days=40)
+        Action("Operator", "Test"), policies.NEW, policies.TAKES_EFFECT
     )
     assert notice["owners"] >= 1 and len(mailer.sent) == told + notice["owners"]
 

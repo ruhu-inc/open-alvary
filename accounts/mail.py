@@ -233,7 +233,7 @@ def terms_notice(to: str, version: str, effective, changes: str, base: str) -> M
         f"OpenAlvary's terms change on {when}",
         f"We have published version {version} of the OpenAlvary terms of service, acceptable use policy "
         f"and privacy notice. It takes effect on {when}.\n\nWhat changes:\n\n{changes}\n\n"
-        f"Read them at {base}/terms, {base}/acceptable-use and {base}/privacy. Using your organisation's "
+        f"Read them at {base}/terms/next, {base}/acceptable-use/next and {base}/privacy/next. Using your organisation's "
         f"keys or connected apps after {when} counts as accepting them, and the console asks you to accept "
         "them at your next sign-in. If you don't accept them, you can close your account in the console.\n\n"
         "You receive this because you own an organisation on OpenAlvary. Questions: reply to this email.\n\n"

@@ -108,7 +108,7 @@ def test_new_terms_say_when_they_take_effect_and_what_counts_as_accepting():
         "a@example.org", "2026-10-22", date(2026, 11, 21), "- One change.", "https://x"
     )
     assert notice.subject == "OpenAlvary's terms change on 21 November 2026"
-    assert "- One change." in notice.text and "https://x/acceptable-use" in notice.text
+    assert "- One change." in notice.text and "https://x/acceptable-use/next" in notice.text
     assert "after 21 November 2026 counts as accepting" in notice.text
 
 

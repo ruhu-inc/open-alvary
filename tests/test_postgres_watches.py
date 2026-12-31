@@ -62,7 +62,7 @@ def person(accounts, name):
         email=f"{name}@example.org",
         label=name,
     )
-    accounts.accept_policies(signed["id"], dict(policies.CURRENT))
+    accounts.accept_policies(signed["id"], policies.current())
     return signed["id"], accounts.welcome(signed["id"], name.title(), name.title())
 
 

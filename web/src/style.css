@@ -2136,6 +2136,15 @@ nav.breadcrumb a:hover {
   gap: 4px;
 }
 
+.page.legal .legal-status p {
+  color: inherit; /* the paragraphs' grey is too pale on this background */
+}
+.legal-status a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 /* Changes (SUB C1) */
 .change-coverage {
   display: flex;

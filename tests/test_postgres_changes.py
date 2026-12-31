@@ -340,7 +340,7 @@ def surfaces(pg_engine, monkeypatch):
         email="a@example.org",
         label="a",
     )
-    accounts.accept_policies(signed["id"], dict(policies.CURRENT))
+    accounts.accept_policies(signed["id"], policies.current())
     organisation = accounts.welcome(signed["id"], "Amina", "Amina")
     grant(accounts, organisation)
     return store, TestClient(create_service(store=store)), key(accounts, signed["id"], organisation)

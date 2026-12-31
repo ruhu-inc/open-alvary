@@ -576,7 +576,14 @@ class AccessAdmin:
         changes = policies.CHANGES.get(version)
         if changes is None:
             raise AccountError("invalid_input", 400, f"accounts/policies.py has no CHANGES for {version}.")
-        today = datetime.now(UTC).date()
+        if version == policies.NEW and effective != policies.TAKES_EFFECT:
+            raise AccountError(
+                "invalid_input",
+                400,
+                f"The website says this version takes effect on {policies.TAKES_EFFECT}. Name that day, or release"
+                " another one first (accounts/policies.py, web/src/policy-dates.ts).",
+            )
+        today = policies.today()
         if effective < today:
             raise AccountError("invalid_input", 400, "The date the terms take effect has passed.")
         if effective < today + timedelta(days=policies.NOTICE_DAYS) and not sooner:

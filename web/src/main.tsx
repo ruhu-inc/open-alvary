@@ -29,6 +29,8 @@ import "@fontsource/dm-sans/latin-600.css";
 import "@fontsource/libre-caslon-display/latin-400.css";
 import "./style.css";
 import { AcceptableUse, PlanTerms, Privacy, Terms } from "./legal";
+import * as InForce from "./legal-2026-12-06";
+import { newInForce } from "./policy-dates";
 import { Security } from "./security";
 import { ConnectPage } from "./connect";
 import { AskPage } from "./ask";
@@ -297,9 +299,12 @@ function App() {
       ["/releases", "Releases"],
       ["/about", "About & contribute"],
       ["/privacy", "Privacy"],
+      ["/privacy/next", "New privacy notice"],
       ["/terms", "Terms of service"],
+      ["/terms/next", "New terms of service"],
       ["/plan-terms", "Paid plan terms"],
       ["/acceptable-use", "Acceptable use"],
+      ["/acceptable-use/next", "New acceptable use policy"],
       ["/security", "Security"],
     ].find(([url]) => url === pathname)?.[1];
     // Record pages and the not-found page name themselves.
@@ -351,12 +356,18 @@ function App() {
           ) : pathname === "/about" ? (
             <About />
           ) : pathname === "/privacy" ? (
+            newInForce() ? <Privacy /> : <InForce.Privacy />
+          ) : pathname === "/privacy/next" ? (
             <Privacy />
           ) : pathname === "/terms" ? (
+            newInForce() ? <Terms /> : <InForce.Terms />
+          ) : pathname === "/terms/next" ? (
             <Terms />
           ) : pathname === "/plan-terms" ? (
             <PlanTerms />
           ) : pathname === "/acceptable-use" ? (
+            newInForce() ? <AcceptableUse /> : <InForce.AcceptableUse />
+          ) : pathname === "/acceptable-use/next" ? (
             <AcceptableUse />
           ) : pathname === "/security" ? (
             <Security />

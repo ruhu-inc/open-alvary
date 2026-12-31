@@ -186,7 +186,7 @@ def second_organisation(accounts):
     )  # fmt: skip
     from accounts import policies
 
-    accounts.accept_policies(signed["id"], dict(policies.CURRENT))
+    accounts.accept_policies(signed["id"], policies.current())
     return signed["id"], accounts.welcome(signed["id"], "Bola", "Bola")
 
 

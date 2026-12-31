@@ -3,9 +3,9 @@
 // a new version is a new date, which people accept at their next sign-in.
 
 import React from "react";
+import { IN_FORCE, NEW_VERSION, TAKES_EFFECT, newInForce, newPath, onDay } from "./policy-dates";
 import { Link, PageTitle } from "./site";
 
-export const LEGAL_VERSION = "2026-12-31";
 // Approved by the owner on 2026-10-16 (terms, acceptable use, privacy, and the security page's
 // disclosure terms); version 2026-10-18 (data a day in the terms, no request logs for the API and MCP
 // in the privacy notice) approved on 2026-10-18; version 2026-10-21 (no query strings in website request
@@ -36,27 +36,41 @@ export const LEGAL_VERSION = "2026-12-31";
 const APPROVED = true;
 // The paid plan terms' own version: accounts/policies.py, PLAN_TERMS.
 export const PLAN_TERMS_VERSION = "2026-12-31";
-const TO_CONFIRM: string[] = [];
-const OPERATOR = "Ruhu, Inc.";
-const ADDRESS = "1111B South Governors Ave, STE 52865, Dover, DE 19904, United States";
+export const OPERATOR = "Ruhu, Inc.";
+export const ADDRESS = "1111B South Governors Ave, STE 52865, Dover, DE 19904, United States";
 
-export function Status({ version = LEGAL_VERSION, effect = "In effect for developer accounts." }) {
+type StatusProps = { version?: string; path?: string; effect?: string };
+
+// Which version this is and whether it is in force. `path` is the document's address, for the link between the
+// version in force and the one that takes its place.
+export function Status({ version = newInForce() ? NEW_VERSION : IN_FORCE, path, effect = "In effect for developer accounts." }: StatusProps) {
+  const waiting = !newInForce();
   return (
     <div className="legal-status" role="note">
       <p>
         <b>Version {version}.</b>{" "}
-        {APPROVED
-          ? effect
-          : "Draft for review: not yet in effect. Developer accounts open once it is final."}
+        {!APPROVED && version === NEW_VERSION
+          ? "Draft for review: not yet in effect."
+          : waiting && version === NEW_VERSION
+            ? `Takes effect on ${onDay(TAKES_EFFECT)}.`
+            : effect}
       </p>
-      {!APPROVED && TO_CONFIRM.length ? <p>Still to confirm: {TO_CONFIRM.join("; ")}.</p> : null}
+      {!waiting || !path ? null : version === NEW_VERSION ? (
+        <p>
+          Until then, <Link to={path}>version {IN_FORCE}</Link> applies.
+        </p>
+      ) : (
+        <p>
+          A new version takes its place on {onDay(TAKES_EFFECT)}. <Link to={`${path}/next`}>Read the new version</Link>
+        </p>
+      )}
     </div>
   );
 }
 
 // Ruhu, Inc.'s own addresses, as on its legal pages: legal matters and privacy.
 export const LEGAL_EMAIL = "hello@ruhu.ai";
-const PRIVACY_EMAIL = "privacy@ruhu.ai";
+export const PRIVACY_EMAIL = "privacy@ruhu.ai";
 
 export function Email({ address }: { address: string }) {
   return <a href={`mailto:${address}`}>{address}</a>;
@@ -73,7 +87,7 @@ export function Terms() {
         For accounts, the console, the API, MCP and Ask. Reading the website needs no
         account and is not covered by these terms.
       </PageTitle>
-      <Status />
+      <Status version={NEW_VERSION} path="/terms" />
       <section>
         <h2>1. Who we are</h2>
         <p>
@@ -131,7 +145,7 @@ export function Terms() {
         <h2>6. What you send us</h2>
         <p>
           We use what your organisation sends the API and MCP only to answer that request. We don't keep it or
-          share it, and we don't use it to train anything. The <Link to="/privacy">privacy notice</Link> says
+          share it, and we don't use it to train anything. The <Link to={newPath("/privacy")}>privacy notice</Link> says
           what we do keep, such as usage totals and the monitors you create.
         </p>
         <p>
@@ -171,7 +185,7 @@ export function Terms() {
       <section>
         <h2>8. Acceptable use</h2>
         <p>
-          Use the services within the <Link to="/acceptable-use">acceptable use policy</Link>, which is part of
+          Use the services within the <Link to={newPath("/acceptable-use")}>acceptable use policy</Link>, which is part of
           these terms.
         </p>
       </section>
@@ -295,7 +309,7 @@ export function PlanTerms() {
     <div className="page legal">
       <PageTitle label="PLANS" title="Paid plan terms.">
         What you agree to when your organisation buys Pro, Small team or Team. They add to the{" "}
-        <Link to="/terms">terms of service</Link>.
+        <Link to={newPath("/terms")}>terms of service</Link>.
       </PageTitle>
       <Status version={PLAN_TERMS_VERSION} effect="In effect for organisations that buy a plan." />
       <section>
@@ -318,7 +332,7 @@ export function PlanTerms() {
         <h2>What you can claim from us</h2>
         <p>
           The services give general legal information, not legal advice. The{" "}
-          <Link to="/terms">terms of service</Link>, sections 10 and 11, limit what you can claim from us. Please
+          <Link to={newPath("/terms")}>terms of service</Link>, sections 10 and 11, limit what you can claim from us. Please
           read them before you buy.
         </p>
       </section>
@@ -408,7 +422,7 @@ export function PlanTerms() {
         <p>
           Write to <Email address="hello@ruhu.ai" /> about any charge, and please do so before disputing it with
           your bank. For a payment made online, <a href="https://support.link.com/topics/sold-through-link">Link's
-          support</a> can help too. The <Link to="/privacy">privacy notice</Link> says what Stripe receives.
+          support</a> can help too. The <Link to={newPath("/privacy")}>privacy notice</Link> says what Stripe receives.
         </p>
       </section>
     </div>
@@ -421,7 +435,7 @@ export function AcceptableUse() {
       <PageTitle label="ACCEPTABLE USE" title="Acceptable use policy.">
         What you may not do with OpenAlvary's developer services. It is part of the terms of service.
       </PageTitle>
-      <Status />
+      <Status version={NEW_VERSION} path="/acceptable-use" />
       <section>
         <h2>Use the services as they are offered</h2>
         <ul>
@@ -501,7 +515,7 @@ export function Privacy() {
         What OpenAlvary collects, why, for how long, and your choices. Reading the website needs no account and
         sets no tracking.
       </PageTitle>
-      <Status />
+      <Status version={NEW_VERSION} path="/privacy" />
       <section>
         <h2>Who is responsible</h2>
         <p>

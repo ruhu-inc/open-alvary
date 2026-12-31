@@ -146,7 +146,9 @@ def onboard(browser, fake, **kwargs):
     me = browser.get("/api/v1/me").json()
     headers = {"X-CSRF-Token": me["csrf"]}
     assert (
-        browser.post("/api/v1/me/policies", json={"versions": policies.CURRENT}, headers=headers).status_code
+        browser.post(
+            "/api/v1/me/policies", json={"versions": policies.current()}, headers=headers
+        ).status_code
         == 204
     )
     organisation = browser.post(
@@ -172,8 +174,8 @@ def test_sign_in_welcome_and_session(console):
     )
     me = browser.get("/api/v1/me")
     assert me.headers["cache-control"] == "no-store"
-    assert set(me.json()["policies"]["pending"]) == set(policies.CURRENT)
-    assert browser.post("/api/v1/me/policies", json={"versions": policies.CURRENT}).json()["error"][
+    assert set(me.json()["policies"]["pending"]) == set(policies.current())
+    assert browser.post("/api/v1/me/policies", json={"versions": policies.current()}).json()["error"][
         "code"
     ] == ("csrf_failed")
     organisation, headers, _ = onboard(client(app), fake)  # the same person again, from a new browser
@@ -1594,7 +1596,7 @@ def test_project_members_through_the_console_and_the_approval_page_offers_only_p
     viewer_browser = client(consent_app)
     sign_in(viewer_browser, fake, sub="google-oauth2|vera", email="vera@example.org", code="v")
     viewer = accounts.person_for_identity(ISSUER, "google-oauth2|vera")
-    accounts.accept_policies(viewer, dict(policies.CURRENT))
+    accounts.accept_policies(viewer, policies.current())
     accounts.accept_invitation(viewer, accounts.invite(owner, organisation, "vera@example.org", "viewer"))
     member = next(
         m for m in accounts.members(owner, organisation)["members"] if m["display_name"] != "Amina Uwase"
@@ -1642,7 +1644,7 @@ def test_a_project_admin_creates_and_rotates_its_shared_keys_without_a_second_fa
     dev_browser = client(app)
     sign_in(dev_browser, fake, sub="google-oauth2|dede", email="dede@example.org", code="d")
     dev = accounts.person_for_identity(ISSUER, "google-oauth2|dede")
-    accounts.accept_policies(dev, dict(policies.CURRENT))
+    accounts.accept_policies(dev, policies.current())
     accounts.accept_invitation(dev, accounts.invite(owner, organisation, "dede@example.org", "developer"))
     member = next(m for m in accounts.members(owner, organisation)["members"] if m["role"] == "developer")
     accounts.set_project_member(owner, organisation, production, member["id"], "project_admin")

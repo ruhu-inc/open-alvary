@@ -56,7 +56,7 @@ def person(accounts, name, organisation=None):
         email=f"{name}@example.org",
         label=name,
     )
-    accounts.accept_policies(signed["id"], dict(policies.CURRENT))
+    accounts.accept_policies(signed["id"], policies.current())
     own = accounts.welcome(signed["id"], name.title(), organisation or f"{name.title()} Org")
     return signed["id"], own
 
@@ -327,7 +327,7 @@ def test_operators_pin_and_unpin_verified_publishers_and_the_label_follows(world
     ]
 
 
-def test_owners_are_told_of_new_terms_once_each_and_at_least_30_days_ahead(world):
+def test_owners_are_told_of_new_terms_once_each_and_at_least_30_days_ahead(world, monkeypatch):
     owner_store, admin, _, _ = world
     amina, own = person(owner_store, "amina")
     second = owner_store.create_organisation(amina, "Amina Two")
@@ -335,6 +335,9 @@ def test_owners_are_told_of_new_terms_once_each_and_at_least_30_days_ahead(world
     version = next(iter(policies.CHANGES))
     today = datetime.now(UTC).date()
     soon, later = today + timedelta(days=10), today + timedelta(days=policies.NOTICE_DAYS)
+    with pytest.raises(AccountError, match="The website says"):  # never a day the site does not show
+        admin.terms_notice(act("New terms"), policies.NEW, policies.TAKES_EFFECT + timedelta(days=1))
+    monkeypatch.setattr(policies, "NEW", "2099-01-01")  # the days below are this test's own
     with pytest.raises(AccountError, match="at least 30 days"):
         admin.terms_notice(act("New terms"), version, soon)
     with pytest.raises(AccountError, match="no CHANGES"):
@@ -352,7 +355,7 @@ def test_owners_are_told_of_new_terms_once_each_and_at_least_30_days_ahead(world
     assert (told["sent"], told["failed"]) == (1, 1)
     assert sorted(m.to for m in admin.mailer.sent) == ["amina@example.org", "bola@example.org"]
     notice = admin.mailer.sent[0] if admin.mailer.sent[0].to == "amina@example.org" else admin.mailer.sent[1]
-    assert version in notice.text and "https://site.test/terms" in notice.text
+    assert version in notice.text and "https://site.test/terms/next" in notice.text
 
     admin.mailer = RecordingMailer()  # the next run tells only the owner whose mail failed
     again = admin.terms_notice(act("Owner approved"), version, later)

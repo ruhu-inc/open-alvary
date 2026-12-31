@@ -3,15 +3,46 @@ accept it at their next sign-in before using the console. Organisations' owners 
 NOTICE_DAYS before a new version takes effect (terms of service, "Changes"), with what it changes:
 python -m accounts.operator --operator <you> terms-notice VERSION --effective DATE --reason R."""
 
-CURRENT = {
-    "terms": "2026-12-31",
-    "acceptable_use": "2026-12-31",
-    "privacy": "2026-12-31",
-}
+from datetime import UTC, date, datetime
+
+# The version people have accepted, and the one that takes its place on TAKES_EFFECT (UTC). Until that day the
+# website shows the new one beside it (/terms/next), so owners can read it when they are told of it: the notice
+# goes out NOTICE_DAYS before, and the day set here must be the day the notice names. web/src/policy-dates.ts
+# says the same. Once it is in force, IN_FORCE becomes it when the next one is written.
+IN_FORCE = "2026-12-06"
+NEW = "2026-12-31"
+TAKES_EFFECT = date(2027, 2, 8)
 PATHS = {"terms": "/terms", "acceptable_use": "/acceptable-use", "privacy": "/privacy"}
 NOTICE_DAYS = 30
+
+
+def today() -> date:
+    return datetime.now(UTC).date()
+
+
+def new_in_force() -> bool:
+    return today() >= TAKES_EFFECT
+
+
+def current() -> dict[str, str]:
+    """The version of each document in force today: what people are asked to accept."""
+    return dict.fromkeys(PATHS, NEW if new_in_force() else IN_FORCE)
+
+
+def coming() -> dict | None:
+    """The published version not yet in force, and when it will be."""
+    if new_in_force():
+        return None
+    return {
+        "version": NEW,
+        "takes_effect": TAKES_EFFECT.isoformat(),
+        "paths": {document: f"{path}/next" for document, path in PATHS.items()},
+    }
+
+
 # The terms added for an organisation that buys a plan (/plan-terms): agreed to with the price, before paying, and
-# recorded with it (accounts.billing). Nobody else accepts them, so they are not among CURRENT.
+# recorded with it (accounts.billing). Nobody else accepts them, so they are not in current().
+# They rest on the terms of service NEW, so nobody can buy a plan before those are in force.
 PLAN_TERMS = "2026-12-31"
 
 # What a buyer confirms beside the price, as the console shows it and as the agreement records it.

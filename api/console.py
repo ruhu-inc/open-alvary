@@ -624,8 +624,9 @@ def create_console_app(
             },
             "policies": {
                 "pending": person["policies_pending"],
-                "current": policies.CURRENT,
+                "current": policies.current(),
                 "paths": policies.PATHS,
+                "coming": policies.coming(),
             },
             "organisations": accounts.organisations(person_id),
             "invitations": accounts.invitations_for(person_id),

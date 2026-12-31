@@ -33,7 +33,7 @@ def colleague(accounts, owner, organisation, name="chidi"):
         issuer="https://login.example.test/", subject=f"email|{name}", method="email",
         email=f"{name}@example.org", label=name,
     )  # fmt: skip
-    accounts.accept_policies(signed["id"], dict(policies.CURRENT))
+    accounts.accept_policies(signed["id"], policies.current())
     accounts.accept_invitation(
         signed["id"], accounts.invite(owner, organisation, f"{name}@example.org", "admin")
     )

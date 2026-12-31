@@ -539,6 +539,11 @@ class Billing:
         return name
 
     def _common(self, data: dict) -> tuple[str, str]:
+        if not policies.new_in_force():  # the terms a plan rests on; until then, "no charges" stands
+            when = f"{policies.TAKES_EFFECT.day} {policies.TAKES_EFFECT:%B %Y}"
+            raise AccountError(
+                "plans_not_open", 409, f"Paid plans open on {when}, when the new terms take effect."
+            )
         if data.get("terms_agreed") is not True:
             raise AccountError("terms_required", 400, "Agree to the price and the terms to continue.")
         if data.get("business_confirmed") is not True:
@@ -550,7 +555,7 @@ class Billing:
         nonce = data.get("dialog_nonce")
         if not isinstance(nonce, str) or not NONCE.match(nonce):
             raise AccountError("invalid_input", 400, "Reload the page and try again.")
-        return nonce, policies.CURRENT["terms"]
+        return nonce, policies.current()["terms"]
 
     def _ensure_customer(
         self, client: StripeClient, organisation_id: str, existing: dict | None, details: dict
