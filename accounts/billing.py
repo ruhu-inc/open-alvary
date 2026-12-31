@@ -33,7 +33,7 @@ import sys
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, NoReturn
 from urllib.parse import urlencode
 
@@ -541,6 +541,12 @@ class Billing:
     def _common(self, data: dict) -> tuple[str, str]:
         if data.get("terms_agreed") is not True:
             raise AccountError("terms_required", 400, "Agree to the price and the terms to continue.")
+        if data.get("business_confirmed") is not True:
+            raise AccountError(
+                "business_required",
+                400,
+                "Plans are for business and professional use. Confirm that, and that you have read the terms.",
+            )
         nonce = data.get("dialog_nonce")
         if not isinstance(nonce, str) or not NONCE.match(nonce):
             raise AccountError("invalid_input", 400, "Reload the page and try again.")
@@ -570,9 +576,34 @@ class Billing:
             )
             return self._customer(conn, organisation_id)["stripe_customer_id"]
 
-    def _agree(self, conn, person_id, organisation_id, tier, interval, price, terms, context) -> None:
+    def _agree(
+        self, conn, person_id, organisation_id, tier, interval, price, terms, context, *, method: str
+    ) -> None:
         """The price the owner agreed to (stripe-billing §5, Price agreement): the terms' version in
-        policy_acceptance, and the plan and price in the organisation's audit log."""
+        policy_acceptance, the plan and price in the organisation's audit log, and the whole agreement, with
+        what the buyer confirmed, in billing_agreement, which outlives the log."""
+        conn.execute(
+            text(
+                f"INSERT INTO {self._t(conn, 'billing_agreement')} (organisation_id, organisation_name, person_id,"
+                " email, tier_id, billing_interval, collection_method, amount, currency, terms_version,"
+                " plan_terms_version, statement)"
+                " SELECT o.id, o.name, p.id, p.email, :tier, :interval, :method, :amount, :currency, :terms,"
+                f" :plan_terms, :statement FROM {self._t(conn, 'organisation')} o, {self._t(conn, 'person')} p"
+                " WHERE o.id = :o AND p.id = :p"
+            ),
+            {
+                "o": organisation_id,
+                "p": person_id,
+                "tier": tier,
+                "interval": interval,
+                "method": method,
+                "amount": price.get("unit_amount"),
+                "currency": price.get("currency"),
+                "terms": terms,
+                "plan_terms": policies.PLAN_TERMS,
+                "statement": policies.BUYER_STATEMENT,
+            },
+        )
         conn.execute(
             text(
                 f"INSERT INTO {self._t(conn, 'policy_acceptance')} (person_id, document, version)"
@@ -670,7 +701,17 @@ class Billing:
                 ),
                 {"s": session["id"], "k": key, "o": organisation_id},
             )
-            self._agree(conn, person_id, organisation_id, tier, interval, price, terms, context)
+            self._agree(
+                conn,
+                person_id,
+                organisation_id,
+                tier,
+                interval,
+                price,
+                terms,
+                context,
+                method="charge_automatically",
+            )
         return {"url": session["url"]}
 
     def open_portal(self, person_id: str, organisation_id: str, *, site: str) -> dict:
@@ -811,7 +852,9 @@ class Billing:
                 ),
                 {"e": email, "o": organisation_id},
             )
-            self._agree(conn, person_id, organisation_id, "team", "year", price, terms, context)
+            self._agree(
+                conn, person_id, organisation_id, "team", "year", price, terms, context, method="send_invoice"
+            )
             self.accounts._audit(
                 conn,
                 self.accounts._actor(conn, person_id),
@@ -1028,6 +1071,8 @@ class Billing:
                 if error.unreachable:
                     return 500, {"retry": True}
                 log.warning("the disputed charge could not be read for %s: %s", event_id, error.status)
+        if kind == "invoice.paid" and not self._full_year(client, obj, fetched or local, created):
+            return 500, {"retry": True}
         # 4. One transaction.
         with self.accounts.engine.begin() as conn:
             conn.execute(
@@ -1065,6 +1110,44 @@ class Billing:
                 {"event": event_id, "type": kind, "subscription": subscription_id, "outcome": outcome.name},
             )
         return 200, {"received": True, "outcome": outcome.name}
+
+    def _full_year(
+        self, client: StripeClient, invoice: dict, subscription: dict | None, at: datetime
+    ) -> bool:
+        """A first annual invoice buys a full year from the day it is paid (paid plan terms), but Stripe counts
+        the year from the day it was ordered. Its next invoice is moved to a year after the payment: with a
+        trial_end, Stripe's way to move a billing date without charging for the move. Asked before anything is
+        written, and the same however often Stripe sends the event; False asks it to send the event again."""
+        if (
+            invoice.get("billing_reason") != "subscription_create"
+            or invoice.get("collection_method") != "send_invoice"
+            or subscription is None
+            or subscription.get("status") in ENDED
+        ):
+            return True
+        if "metadata" in subscription and (subscription["metadata"] or {}).get("app") != APP["app"]:
+            return True  # another product's, in the same Stripe account
+        paid = _moment((invoice.get("status_transitions") or {}).get("paid_at")) or at
+        ordered = _moment(invoice.get("created"))
+        if ordered is None or paid - ordered < timedelta(hours=1):
+            return True
+        try:
+            end = paid.replace(year=paid.year + 1)
+        except ValueError:  # 29 February
+            end = paid.replace(year=paid.year + 1, month=3, day=1)
+        subscription_id = invoice_subscription(invoice)
+        try:
+            client.post(
+                f"/subscriptions/{subscription_id}",
+                {"trial_end": int(end.timestamp()), "proration_behavior": "none"},
+                f"{invoice['id']}:full-year",
+            )
+        except StripeError as error:
+            if error.unreachable:
+                return False
+            log.warning("the paid year of %s was not moved: %s", subscription_id, error.status)
+            self.alert("invoice_year_not_moved", {"subscription": subscription_id, "invoice": invoice["id"]})
+        return True
 
     def _local(self, conn, subscription_id: str, *, lock: bool = False) -> dict | None:
         row = conn.execute(
@@ -1691,7 +1774,7 @@ class Billing:
             if current and current["source"] == "payment" and current["reference"] != plan.id:
                 result["cancel"].append(plan.id)
                 alerts.append(("reconcile_duplicate", {"subscription": plan.id}))
-            elif current is None and plan.status == "active" and paid:
+            elif current is None and plan.status in ("active", "trialing") and paid:
                 # Paid in Stripe, and the organisation is on Starter: the webhook that grants never came,
                 # or its grant was held. Sending the event again from Stripe grants it.
                 alerts.append(("reconcile_paid_without_access", {"subscription": plan.id}))

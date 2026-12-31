@@ -57,6 +57,9 @@ function scopeWords(projects: Project[], project: string | null) {
   return project ? ` in the ${projectName(projects, project)} project` : "";
 }
 
+// What a buyer confirms beside the price: accounts/policies.py, BUYER_STATEMENT, recorded with the agreement.
+const BUYER_STATEMENT =
+  "I'm buying this for my business, profession or organisation, and I have authority to do so. I have read the terms, including the limits on liability.";
 const API_ORIGIN =
   location.hostname === "open.alvary.ai" ? "https://api.open.alvary.ai" : location.origin;
 const MCP_URL = mcpUrl(location.origin);
@@ -1058,6 +1061,8 @@ function UpgradeDialog({
   const [chosen, setChosen] = useState<string[]>(current.slice(0, limit));
   const [teamName, setTeamName] = useState("");
   const [agreed, setAgreed] = useState(false);
+  const [business, setBusiness] = useState(false);
+  const confirmed = agreed && business;
   const missingCountries = limit > 0 && !chosen.length;
   const [dialog, setDialog] = useState(nonce);
   const [billing, setBilling] = useState({ legal_name: "", billing_email: "", line1: "", line2: "", city: "", state: "", postal_code: "", country: "" });
@@ -1077,6 +1082,7 @@ function UpgradeDialog({
     const common = {
       jurisdictions: chosen,
       terms_agreed: agreed,
+      business_confirmed: business,
       dialog_nonce: dialog,
       ...(naming && teamName.trim() ? { team_name: teamName.trim() } : {}),
     };
@@ -1244,14 +1250,28 @@ function UpgradeDialog({
             .
           </span>
         </label>
+        <label className={"choice" + (business ? " on" : "")}>
+          <input type="checkbox" checked={business} onChange={(e) => setBusiness(e.target.checked)} />
+          <span>
+            {BUYER_STATEMENT}
+            <small>
+              OpenAlvary gives general legal information, not legal advice.{" "}
+              <External href="/terms#limits" icon={false}>
+                Read the limits
+              </External>
+            </small>
+          </span>
+        </label>
         <Problem error={error} />
-        {price && !busy && (missingCountries || !agreed) ? (
+        {price && !busy && (missingCountries || !confirmed) ? (
           <p className="fine" id="upgrade-needs" role="status">
-            {missingCountries && !agreed
-              ? `To continue, choose ${limit === 1 ? "a jurisdiction" : "at least one jurisdiction"} and tick the agreement.`
+            {missingCountries && !confirmed
+              ? `To continue, choose ${limit === 1 ? "a jurisdiction" : "at least one jurisdiction"} and tick both boxes.`
               : missingCountries
                 ? `To continue, choose ${limit === 1 ? "a jurisdiction" : "at least one jurisdiction"}.`
-                : "To continue, tick the agreement."}
+                : agreed || business
+                  ? "To continue, tick the other box too."
+                  : "To continue, tick both boxes."}
           </p>
         ) : null}
         <div className="dialog-actions">
@@ -1262,7 +1282,7 @@ function UpgradeDialog({
             className="btn"
             type="submit"
             aria-describedby="upgrade-needs"
-            disabled={busy || !agreed || !price || missingCountries}
+            disabled={busy || !confirmed || !price || missingCountries}
           >
             {busy ? "Working…" : invoice ? "Send the invoice" : "Continue to payment"}
           </button>

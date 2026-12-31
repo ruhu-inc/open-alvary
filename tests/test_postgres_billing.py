@@ -3,6 +3,8 @@ HTTP transport (tests/stripe_stand_in.py): no network. Every call the stand-in a
 transaction is open on the database at that moment (stripe-billing §1.3)."""
 
 import json
+import time
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi import FastAPI
@@ -66,6 +68,7 @@ def sql(accounts, statement, **params):
                 "entitlement",
                 "entitlement_event",
                 "audit_event",
+                "billing_agreement",
                 "billing_customer",
                 "billing_subscription",
                 "stripe_webhook_event",
@@ -83,6 +86,7 @@ def start(billing, who, organisation, *, tier="team", countries=TEAM, nonce="n" 
         "interval": "monthly",
         "jurisdictions": list(countries),
         "terms_agreed": True,
+        "business_confirmed": True,
         "dialog_nonce": nonce,
         **extra,
     }
@@ -203,6 +207,7 @@ def annual_invoice(billing, who, organisation, nonce="i" * 20, **extra):
         "billing_address": {"line1": "1 KN 5 Rd", "city": "Kigali", "country": "rw"},
         "jurisdictions": TEAM,
         "terms_agreed": True,
+        "business_confirmed": True,
         "dialog_nonce": nonce,
         **extra,
     }
@@ -742,6 +747,7 @@ def test_the_console_routes_ask_only_the_role_and_the_webhook_needs_only_stripes
         "interval": "annual",
         "jurisdictions": TEAM,
         "terms_agreed": True,
+        "business_confirmed": True,
         "dialog_nonce": "f" * 20,
     }
     # No second factor before paying (the owner, 2026-12-09: as Anthropic's console).
@@ -1012,3 +1018,109 @@ def test_owners_are_told_once_when_a_seat_grace_starts(world):
         o=organisation,
     )
     assert billing.seat_notices(outbox, SITE) == 1 and len(outbox.sent) == 2
+
+
+def ordered_and_paid(stripe, sub, *, ordered, paid):
+    invoice = stripe.invoices[sub["latest_invoice"]]
+    invoice.update(
+        status="paid",
+        created=int(ordered),
+        billing_reason="subscription_create",
+        collection_method="send_invoice",
+        status_transitions={"paid_at": int(paid)},
+    )
+    return invoice
+
+
+def test_a_year_bought_by_invoice_runs_from_the_day_it_is_paid(world):
+    accounts, billing, stripe, _ = world
+    owner, organisation = person(accounts)
+    annual_invoice(billing, owner, organisation)
+    sub = next(iter(stripe.subscriptions.values()))
+    paid = int(time.time())
+    invoice = ordered_and_paid(stripe, sub, ordered=paid - 10 * 86400, paid=paid)
+    # Stripe cannot be reached: nothing is written, and it sends the event again.
+    stripe.unreachable = lambda method, path: method == "POST" and path == f"/subscriptions/{sub['id']}"
+    body, signature = signed("invoice.paid", invoice, event_id="evt_year1")
+    assert billing.handle_webhook(body, signature)[0] == 500
+    assert accounts.access(organisation)["starter"]
+    stripe.unreachable = None
+    body, signature = signed("invoice.paid", invoice, event_id="evt_year1")
+    assert billing.handle_webhook(body, signature)[1]["outcome"] == "granted"
+    moved = stripe.posted(f"/subscriptions/{sub['id']}")[-1]
+    when = datetime.fromtimestamp(paid, UTC)
+    end = datetime.fromtimestamp(int(moved["trial_end"]), UTC)
+    assert (end.year, end.month) in {(when.year + 1, when.month), (when.year + 1, 3)}
+    assert 365 <= (end - when).days <= 366 and moved["proration_behavior"] == "none"
+    # Stripe calls the paid year a trial: the plan stays, and the console shows the new date.
+    assert send(billing, "customer.subscription.updated", sub)[1]["outcome"] == "synced"
+    assert accounts.access(organisation)["tier"]["id"] == "team"
+    row = sql(accounts, "SELECT status, invoice_paid, current_period_end FROM {billing_subscription}")[0]
+    assert row["status"] == "trialing" and row["invoice_paid"] and row["current_period_end"] == end
+
+
+@pytest.mark.parametrize("why", ["paid at once", "a renewal", "by card", "another product"])
+def test_no_other_payment_moves_a_plans_dates(world, why):
+    accounts, billing, stripe, _ = world
+    owner, organisation = person(accounts)
+    annual_invoice(billing, owner, organisation)
+    sub = next(iter(stripe.subscriptions.values()))
+    now = int(time.time())
+    invoice = ordered_and_paid(stripe, sub, ordered=now - 5 * 86400, paid=now)
+    if why == "paid at once":
+        invoice["created"] = now - 60
+    elif why == "a renewal":
+        invoice["billing_reason"] = "subscription_cycle"
+    elif why == "by card":
+        invoice["collection_method"] = "charge_automatically"
+    else:
+        sub["metadata"] = {"app": "another"}
+        sql(accounts, "DELETE FROM {billing_subscription}")
+    send(billing, "invoice.paid", invoice)
+    assert not [b for b in stripe.posted(f"/subscriptions/{sub['id']}") if "trial_end" in b]
+
+
+def test_a_year_stripe_refuses_to_move_still_starts_and_the_operator_is_told(world):
+    accounts, billing, stripe, alerts = world
+    owner, organisation = person(accounts)
+    annual_invoice(billing, owner, organisation)
+    sub = next(iter(stripe.subscriptions.values()))
+    now = int(time.time())
+    invoice = ordered_and_paid(stripe, sub, ordered=now - 5 * 86400, paid=now)
+    stripe.refuse = lambda method, path: (
+        (400, {"error": {"code": "parameter_invalid", "message": "No"}})
+        if method == "POST" and path == f"/subscriptions/{sub['id']}"
+        else None
+    )
+    assert send(billing, "invoice.paid", invoice)[1]["outcome"] == "granted"
+    assert alerts[-1][0] == "invoice_year_not_moved"
+
+
+def test_a_plan_is_bought_only_for_business_and_the_agreement_is_kept_six_years_after_it_ends(world):
+    accounts, billing, stripe, _ = world
+    owner, organisation = person(accounts)
+    for request in (start, annual_invoice):
+        with pytest.raises(AccountError) as refused:
+            request(billing, owner, organisation, business_confirmed=False)
+        assert refused.value.code == "business_required"
+    assert sql(accounts, "SELECT * FROM {billing_agreement}") == []
+    session, sub = paid_checkout(billing, stripe, owner, organisation)
+    send(billing, "checkout.session.completed", session)
+    kept = sql(accounts, "SELECT * FROM {billing_agreement}")
+    assert len(kept) == 1
+    assert (kept[0]["organisation_id"], kept[0]["person_id"]) == (organisation, owner)
+    assert (kept[0]["tier_id"], kept[0]["billing_interval"], kept[0]["amount"]) == ("team", "month", 39900)
+    assert (
+        kept[0]["statement"] == policies.BUYER_STATEMENT
+        and kept[0]["terms_version"] == policies.CURRENT["terms"]
+    )
+    theirs = privacy.export_person(accounts, owner)["agreements_to_buy"]
+    assert [a["statement"] for a in theirs] == [policies.BUYER_STATEMENT]
+    ours = privacy.export_organisation(accounts, owner, organisation)["billing"]["agreements"]
+    assert [a["tier_id"] for a in ours] == ["team"]
+    # Seven years on: kept while the plan runs, and until six years after it ended.
+    later = datetime.now(UTC) + timedelta(days=7 * 365)
+    assert privacy.purge(accounts, now=later)["billing_agreements"] == 0
+    sql(accounts, "UPDATE {billing_subscription} SET status = 'canceled', updated_at = :at", at=later)
+    assert privacy.purge(accounts, now=later + timedelta(days=5 * 365))["billing_agreements"] == 0
+    assert privacy.purge(accounts, now=later + timedelta(days=7 * 365))["billing_agreements"] == 1

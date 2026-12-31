@@ -1446,6 +1446,7 @@
    "fact": "Billing",
    "writer": "accounts.billing",
    "tables": [
+    "accounts.billing_agreement",
     "accounts.billing_customer",
     "accounts.billing_subscription",
     "accounts.stripe_webhook_event"
@@ -1457,6 +1458,9 @@
    "views": [],
    "logins": {
     "service": {
+     "billing_agreement": [
+      "INSERT"
+     ],
      "billing_customer": [
       "INSERT",
       "UPDATE"
@@ -1471,6 +1475,9 @@
      ]
     },
     "jobs": {
+     "billing_agreement": [
+      "DELETE"
+     ],
      "billing_customer": [
       "UPDATE"
      ],

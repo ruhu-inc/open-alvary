@@ -5,7 +5,7 @@
 import React from "react";
 import { Link, PageTitle } from "./site";
 
-export const LEGAL_VERSION = "2026-12-30";
+export const LEGAL_VERSION = "2026-12-31";
 // Approved by the owner on 2026-10-16 (terms, acceptable use, privacy, and the security page's
 // disclosure terms); version 2026-10-18 (data a day in the terms, no request logs for the API and MCP
 // in the privacy notice) approved on 2026-10-18; version 2026-10-21 (no query strings in website request
@@ -28,11 +28,14 @@ export const LEGAL_VERSION = "2026-12-30";
 // in the privacy notice; the paid plan terms are new) approved on 2026-12-29, its lines on changing plan and on
 // card retries corrected the same night, and never released; version 2026-12-30 takes its place (Link, a Stripe
 // company, is the merchant of record for plans paid online, and Ruhu, Inc. the seller: price and tax, refunds, invoices and questions in the plan terms, and
-// Stripe's part in the privacy notice), approved on 2026-12-30, before a lawyer's review. A new version starts as a draft again: set this to false until it is
+// Stripe's part in the privacy notice), approved on 2026-12-30 and never released; version 2026-12-31 takes its place (the terms of
+// service: no promise that a text or an answer is right, limits on what can be claimed, claims a customer causes,
+// disputes, and Starter free; the plan terms: business use and a full year from payment; the privacy notice:
+// monitors in downloads, and agreements to buy), its limits approved by the owner on 2026-12-31. A new version starts as a draft again: set this to false until it is
 // approved.
 const APPROVED = true;
 // The paid plan terms' own version: accounts/policies.py, PLAN_TERMS.
-export const PLAN_TERMS_VERSION = "2026-12-30";
+export const PLAN_TERMS_VERSION = "2026-12-31";
 const TO_CONFIRM: string[] = [];
 const OPERATOR = "Ruhu, Inc.";
 const ADDRESS = "1111B South Governors Ave, STE 52865, Dover, DE 19904, United States";
@@ -60,10 +63,14 @@ export function Email({ address }: { address: string }) {
 }
 
 export function Terms() {
+  // A link to one section, as the console's to the limits, opens there: the page is drawn after it loads.
+  React.useEffect(() => {
+    if (location.hash === "#limits") document.getElementById("limits")?.scrollIntoView({ block: "start" });
+  }, []);
   return (
     <div className="page legal">
       <PageTitle label="TERMS OF SERVICE" title="Terms of service.">
-        For developer accounts, the console, the API and MCP. Reading the website needs no
+        For accounts, the console, the API, MCP and Ask. Reading the website needs no
         account and is not covered by these terms.
       </PageTitle>
       <Status />
@@ -79,8 +86,8 @@ export function Terms() {
       <section>
         <h2>2. What these terms cover</h2>
         <p>
-          The developer console at open.alvary.ai/console, the REST API and MCP server at api.open.alvary.ai
-          (together, "the services"). Searching and reading
+          The developer console at open.alvary.ai/console, the REST API and MCP server at api.open.alvary.ai, and
+          Ask at open.alvary.ai/ask (together, "the services"). Searching and reading
           the website stay open to everyone without an account.
         </p>
       </section>
@@ -106,8 +113,9 @@ export function Terms() {
           we must act sooner to protect the service, and then we say why.
         </p>
         <p>
-          There are no charges while OpenAlvary is in its pilot. Before any paid plan applies to you, we will
-          tell you its price and ask you to agree to it.
+          Starter is free. We charge your organisation only after an owner agrees to a plan, its price and the{" "}
+          <Link to="/plan-terms">paid plan terms</Link>. Continuing to use the services never puts you on a paid
+          plan.
         </p>
       </section>
       <section>
@@ -125,6 +133,10 @@ export function Terms() {
           We use what your organisation sends the API and MCP only to answer that request. We don't keep it or
           share it, and we don't use it to train anything. The <Link to="/privacy">privacy notice</Link> says
           what we do keep, such as usage totals and the monitors you create.
+        </p>
+        <p>
+          Ask sends your messages to OpenAI, as the privacy notice explains. Leave names, private details and
+          client information out of what you ask.
         </p>
       </section>
       <section>
@@ -174,22 +186,70 @@ export function Terms() {
         </p>
       </section>
       <section>
-        <h2>10. No warranty</h2>
+        <h2>10. No promise that a text or an answer is right</h2>
         <p>
-          We provide the services as they are and as available. We work to keep them accurate and running but
-          do not promise that they will be error-free, complete or uninterrupted.
+          We provide the services, including Ask, as they are and as available. To the extent the law allows, we
+          give no warranty of any kind, including that a text, legal status, search result or AI answer is
+          accurate, complete, current or fit for your purpose.
+        </p>
+        <p>
+          Ask uses AI. It can misstate the law, miss a change or cite the wrong text. You are responsible for
+          checking what it says before you act on it or let anyone else rely on it.
+        </p>
+      </section>
+      <section id="limits">
+        <h2>11. Limits on what you can claim from us</h2>
+        <p>
+          <b>Please read this section: it limits our liability to you.</b>
+        </p>
+        <p>
+          <b>
+            Ask and OpenAlvary give general legal information, not legal advice. We are not your lawyer. You must
+            check the official text and take advice from a qualified lawyer before you act. To the extent the law
+            allows, we are not liable for any loss from relying on an answer, a text or a legal status.
+          </b>
+        </p>
+        <p>
+          To the extent the law allows, we are also not liable for lost profit, revenue, business, goodwill or
+          data, for the outcome of a case or transaction, for the cost of replacement services, or for any
+          indirect or consequential loss, even if we were told it could happen.
+        </p>
+        <p>
+          <b>
+            If a court decides that we are liable despite this, the most you can claim, in total, is what you paid
+            for the plan for the month or year in which the problem happened.
+          </b>
+        </p>
+        <p>
+          These limits do not apply to fraud, wilful misconduct, gross negligence, death or personal injury caused
+          by negligence, refunds we owe you, or anything the law does not let us limit.
         </p>
       </section>
       <section>
-        <h2>11. Liability</h2>
+        <h2>12. Claims you cause</h2>
         <p>
-          To the extent the law allows, we are not liable for indirect or consequential loss, or for loss
-          arising from reliance on the corpus without checking the official source. Nothing in these terms
-          limits liability that cannot be limited by law.
+          If someone else brings a claim against us because of what you or your users sent to the services, an app
+          or advice you gave to others using them, or your breach of these terms, you will pay the resulting
+          damages and reasonable legal costs. This does not apply to the extent that we caused the claim. We will
+          tell you about it promptly and let you take part in the defence.
         </p>
       </section>
       <section>
-        <h2>12. Changes</h2>
+        <h2>13. Claims are against the company only</h2>
+        <p>
+          Your agreement is with {OPERATOR} only. To the extent the law allows, you will not bring a claim
+          connected with the services against its directors, officers, employees or shareholders personally.
+        </p>
+      </section>
+      <section>
+        <h2>14. Events outside our control</h2>
+        <p>
+          We are not responsible for delay or failure caused by something outside our reasonable control, including
+          failures of hosting, payment, network or AI providers, or of official sources.
+        </p>
+      </section>
+      <section>
+        <h2>15. Changes</h2>
         <p>
           When we change these terms, we publish the new version with its date. We email each organisation's
           owners at least 30 days before a new version takes effect, unless the law or the service's protection
@@ -198,13 +258,25 @@ export function Terms() {
         </p>
       </section>
       <section>
-        <h2>13. Law and disputes</h2>
+        <h2>16. Law and disputes</h2>
         <p>
-          These terms are governed by the laws of the State of Delaware, United States. If a dispute arises, we
-          will first try to settle it with you in good faith for at least 30 days, and then through mediation,
-          before either of us goes to court. The courts of the State of Delaware have exclusive jurisdiction.
-          Nothing in these terms takes away rights you have under the consumer law of the country where you
-          live.
+          Tell us about a dispute first, and give us 30 days to settle it with you. Either of us may still ask a
+          court for an urgent order. These terms are governed by the laws of the State of Delaware, United States,
+          and the courts of the State of Delaware have exclusive jurisdiction.
+        </p>
+        <p>
+          To the extent the law allows, each of us may bring claims only on our own behalf, not as part of a class
+          or group action, and each of us gives up the right to a jury trial.
+        </p>
+      </section>
+      <section>
+        <h2>17. Which terms come first</h2>
+        <p>
+          If these documents disagree, a signed order comes first, then the{" "}
+          <Link to="/plan-terms">paid plan terms</Link> for billing, then these terms, then the acceptable use
+          policy. If a court finds part of a term invalid, the rest stays in force. Nothing in these terms takes
+          away rights the law gives you that cannot be given up by contract, including under the consumer law of
+          the country where you live.
         </p>
       </section>
       <section>
@@ -232,6 +304,22 @@ export function PlanTerms() {
           A plan pays for the service: the infrastructure, computing and AI behind the API, MCP server, console
           and assistant. It does not buy the law, which stays free for everyone to read and search on this
           website. The free pilot ends for your organisation when it buys a plan.
+        </p>
+      </section>
+      <section>
+        <h2>Who can buy a plan</h2>
+        <p>
+          Paid plans are for use in a business, profession, public body or other organisation. By buying one you
+          confirm that you are not buying it mainly for personal or household use, and that you have authority to
+          bind the organisation.
+        </p>
+      </section>
+      <section>
+        <h2>What you can claim from us</h2>
+        <p>
+          The services give general legal information, not legal advice. The{" "}
+          <Link to="/terms">terms of service</Link>, sections 10 and 11, limit what you can claim from us. Please
+          read them before you buy.
         </p>
       </section>
       <section>
@@ -311,7 +399,7 @@ export function PlanTerms() {
         <p>
           If a card payment fails, Stripe tries again over the next week. If it still fails,
           the plan ends and your organisation moves to Starter. An invoice for a year of Team is due
-          within 14 days, and the plan starts when it is paid. If the invoice for a renewal is still unpaid 7
+          within 14 days. The plan starts when it is paid and runs for a full year from then. If the invoice for a renewal is still unpaid 7
           days after it was due, the plan ends and your organisation moves to Starter.
         </p>
       </section>
@@ -522,8 +610,9 @@ export function Privacy() {
             if you create monitors: their names and what they follow (countries, records, kinds of change,
             keywords), their matches and which you have read, and your digest settings (time zone, time, day),
             to send you what you asked for. What you follow can show what you are working on: we keep it out of
-            logs, analytics and exports, never use it to train anything, and only you (or your organisation,
-            for a monitor you share) can see it;
+            logs and analytics, never use it to train anything, and only you (or your organisation, for a monitor
+            you share) can see it. The copy of your data you can download includes your own monitors, and the copy
+            an owner can download includes the organisation's shared ones;
           </li>
           <li>
             if you buy a plan: the billing email, the plan, its price and dates, and whether it is paid, to give
@@ -571,6 +660,10 @@ export function Privacy() {
           <li>
             Monitors and their filters: while the monitor exists, removed at once when you delete it. Matches: 400
             days. Records of digests sent: 30 days.
+          </li>
+          <li>
+            Agreements to buy a plan (who agreed, their email address, the plan, price and terms): while the plan
+            runs and six years after, to answer a claim about it.
           </li>
           <li>
             Payments: we remove the billing email when the organisation is deleted. Stripe keeps payment and invoice

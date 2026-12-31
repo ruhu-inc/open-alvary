@@ -30,6 +30,11 @@ from accounts.store import AccountError, Accounts
 log = logging.getLogger("open_alvary.privacy")
 EXPORT_SCHEMA = "account-export-1"
 CLOSED_KEPT = timedelta(days=30)
+AGREEMENT_KEPT = timedelta(days=6 * 365 + 2)  # six years, in which a claim on a contract can still be brought
+AGREEMENT = (
+    "at, organisation_name, email, tier_id, billing_interval, amount, currency, terms_version, plan_terms_version,"
+    " statement"
+)
 LOCAL_ISSUERS = ("https://dev-login.invalid/",)  # api.console.DEV_ISSUER
 
 
@@ -272,6 +277,13 @@ def export_person(accounts: Accounts, person_id: str) -> dict:
                     p=person_id,
                 )
             ),
+            "agreements_to_buy": _clean(
+                _rows(
+                    conn,
+                    f"SELECT {AGREEMENT} FROM {t(conn, 'billing_agreement')} WHERE person_id = :p ORDER BY at",
+                    p=person_id,
+                )
+            ),
             "webhook_endpoints_created": _clean(
                 _rows(
                     conn,
@@ -339,6 +351,11 @@ def export_organisation(accounts: Accounts, person_id: str, organisation_id: str
             f" FROM {t(conn, 'billing_subscription')} WHERE organisation_id = :o ORDER BY updated_at",
             o=organisation_id,
         )
+        agreements = _rows(
+            conn,
+            f"SELECT {AGREEMENT} FROM {t(conn, 'billing_agreement')} WHERE organisation_id = :o ORDER BY at",
+            o=organisation_id,
+        )
         assistant_usage = _rows(
             conn,
             f"SELECT day, sum(messages)::bigint AS messages FROM {t(conn, 'ask_usage_day')} WHERE organisation_id = :o"
@@ -367,6 +384,7 @@ def export_organisation(accounts: Accounts, person_id: str, organisation_id: str
                 "billing": {
                     "billing_email": billing_customer[0]["billing_email"] if billing_customer else None,
                     "subscriptions": _clean(subscriptions),
+                    "agreements": _clean(agreements),
                 },
             },
             default=_stamp,
@@ -460,6 +478,14 @@ def purge(accounts: Accounts, deleter: ProviderDeleter | None = None, now: datet
             ("ask_failed_days", "ask_failed_day", "day < CAST(:y2 AS date)", {}),
             ("ask_pending", "ask_pending", "expires_at < now()", {}),
             ("ask_usage_days", "ask_usage_day", "day < CAST(:y2 AS date)", {}),
+            # Agreements to buy a plan: while the organisation's plan runs and six years after it ends.
+            (
+                "billing_agreements",
+                "billing_agreement",
+                f"at < :y6 AND organisation_id NOT IN (SELECT organisation_id FROM {t(conn, 'billing_subscription')}"
+                " WHERE status NOT IN ('canceled', 'incomplete_expired') OR updated_at >= :y6)",
+                {},
+            ),
             # Stripe's events, long past its three days of retries (stripe-billing §4.3).
             ("stripe_events", "stripe_webhook_event", "received_at < :d90", {}),
             # Reader reports 90 days after they were closed (migration 0060).
@@ -473,6 +499,7 @@ def purge(accounts: Accounts, deleter: ProviderDeleter | None = None, now: datet
                     "d90": now - timedelta(days=90),
                     "y1": now - timedelta(days=365),
                     "y2": now - timedelta(days=730),
+                    "y6": now - AGREEMENT_KEPT,
                 }
                 | params,
             ).rowcount

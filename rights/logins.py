@@ -231,6 +231,7 @@ SERVICE = Login(
             "ask_failed_day": WRITE,
             "audit_event": "SELECT, INSERT",
             # Stripe billing (migration 0059): the console's checkout and the webhooks that grant paid access.
+            "billing_agreement": "SELECT, INSERT",
             "billing_customer": WRITE,
             "billing_subscription": WRITE,
             "client_grant": "SELECT, INSERT, UPDATE (revoked_at, revoked_reason)",
@@ -303,6 +304,7 @@ JOBS = Login(
             "audit_seal": "SELECT, INSERT",
             # The daily Stripe reconciliation (accounts.billing reconcile): it records a subscription found only
             # in Stripe and keeps each in step; the customers' rows only change, never appear.
+            "billing_agreement": "SELECT (organisation_id, at), DELETE",
             "billing_customer": "SELECT, UPDATE",
             "billing_subscription": WRITE,
             "client_grant": "SELECT (revoked_at), DELETE",

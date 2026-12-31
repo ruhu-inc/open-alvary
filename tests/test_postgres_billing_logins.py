@@ -109,6 +109,7 @@ def test_the_daily_reconciliation_runs_on_the_jobs_login(signed):  # noqa: F811
                 "interval": "monthly",
                 "jurisdictions": TEAM,
                 "terms_agreed": True,
+                "business_confirmed": True,
                 "dialog_nonce": "n" * 20,
             },
             site="https://open.example.test",

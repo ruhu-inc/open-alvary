@@ -4,19 +4,25 @@ NOTICE_DAYS before a new version takes effect (terms of service, "Changes"), wit
 python -m accounts.operator --operator <you> terms-notice VERSION --effective DATE --reason R."""
 
 CURRENT = {
-    "terms": "2026-12-30",
-    "acceptable_use": "2026-12-30",
-    "privacy": "2026-12-30",
+    "terms": "2026-12-31",
+    "acceptable_use": "2026-12-31",
+    "privacy": "2026-12-31",
 }
 PATHS = {"terms": "/terms", "acceptable_use": "/acceptable-use", "privacy": "/privacy"}
 NOTICE_DAYS = 30
 # The terms added for an organisation that buys a plan (/plan-terms): agreed to with the price, before paying, and
 # recorded with it (accounts.billing). Nobody else accepts them, so they are not among CURRENT.
-PLAN_TERMS = "2026-12-30"
+PLAN_TERMS = "2026-12-31"
+
+# What a buyer confirms beside the price, as the console shows it and as the agreement records it.
+BUYER_STATEMENT = (
+    "I'm buying this for my business, profession or organisation, and I have authority to do so. I have read the"
+    " terms, including the limits on liability."
+)
 
 # What each version changes, as the owner approved it, for the notice emailed to owners.
 CHANGES = {
-    "2026-12-30": (
+    "2026-12-31": (
         "- Privacy notice: Ask, a research assistant for people with an account, uses OpenAI's models. When you ask"
         " something, your question, the last few messages of that conversation and passages from published laws are"
         " sent to OpenAI to find the law and write the answer; we don't add your name, email address or organisation."
@@ -26,8 +32,19 @@ CHANGES = {
         " years, to apply your plan's monthly AI usage.\n"
         "- Privacy notice: when you pay for a plan online, Stripe is the merchant of record, through its company Link,"
         " and uses your payment and billing details under its own privacy policy. We never see or store card numbers.\n"
-        "- The terms of service and the acceptable use policy themselves have not changed. Buying a plan has short"
-        " terms of its own, which you see with the price."
+        "- Privacy notice: the copy of your data you can download includes the names and filters of your monitors, and"
+        " an owner's copy includes the organisation's shared ones. The notice used to say monitors were left out of"
+        " downloads. We keep each agreement to buy a plan while the plan runs and for six years after.\n"
+        "- Terms of service: they now cover Ask. We make no promise that a text, a legal status or an AI answer is"
+        " right, and to the extent the law allows we are not liable for loss from relying on one: check the official"
+        " text and take advice from a qualified lawyer before you act. If a court decides we are liable despite this,"
+        " the most you can claim is what you paid for the plan for the month or year in which the problem happened.\n"
+        "- Terms of service: you cover claims others bring against us because of your use; claims are against Ruhu,"
+        " Inc. only, not its people; disputes no longer go to mediation first, and to the extent the law allows"
+        " claims are brought one by one, without a jury.\n"
+        "- Terms of service: Starter is free, and nobody is charged without agreeing to a plan and its price. Paid"
+        " plans are for business and professional use and have short terms of their own, which you see with the price.\n"
+        "- The acceptable use policy itself has not changed."
     ),
     "2026-12-06": (
         "- Privacy notice: readers of the website can report a problem with a record. We keep the reason they"

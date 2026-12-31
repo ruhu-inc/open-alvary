@@ -23,3 +23,8 @@ def test_the_paid_plan_terms_shown_are_the_ones_recorded_with_the_price():
     assert f'PLAN_TERMS_VERSION = "{policies.PLAN_TERMS}"' in source
     assert 'pathname === "/plan-terms"' in Path("web/src/main.tsx").read_text()
     assert 'href="/plan-terms"' in Path("web/src/console/pages.tsx").read_text()
+
+
+def test_the_buyer_confirms_the_words_the_agreement_records():
+    assert f'"{policies.BUYER_STATEMENT}"' in Path("web/src/console/pages.tsx").read_text()
+    assert 'id="limits"' in Path("web/src/legal.tsx").read_text()

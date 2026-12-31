@@ -699,6 +699,9 @@ function Welcome({ me, onDone }: { me: Me; onDone: () => void }) {
               and the{" "}
               <External href="/acceptable-use">acceptable use policy</External>
               .
+              <small>
+                They limit what you can claim from us. <External href="/terms#limits">Read the limits</External>
+              </small>
             </span>
           </label>
           <label className="choice">

@@ -439,6 +439,10 @@ export function SiteFooter() {
         <Link to="/security">Security</Link>
         <ProjectRepository />
       </div>
+      <p className="footer-notice">
+        OpenAlvary gives legal information, not legal advice. Copies can contain mistakes or be out of date. The
+        official text prevails: check it before you rely on a record.
+      </p>
     </footer>
   );
 }

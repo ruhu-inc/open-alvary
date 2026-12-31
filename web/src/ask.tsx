@@ -583,7 +583,7 @@ export function AskPage() {
           </ul>
         )}
         <p className="ask-fine">
-          Answers can be wrong. This is legal information only. OpenAI receives your question, recent messages and the legal passages.
+          Ask gives general legal information, not legal advice, and can be wrong. Check the official text and take advice from a qualified lawyer before you act. OpenAI receives your question, recent messages and the legal passages.
           Leave out names and private details. <Link to="/coverage">See what is covered</Link>
         </p>
       </section>
@@ -618,7 +618,7 @@ export function AskPage() {
       <div className="ask-dock">
         {notice ? <p className="ask-notice" role="status">{notice}</p> : null}
         {box}
-        <p className="ask-fine">Not legal advice. Check the official copy before you rely on an answer.</p>
+        <p className="ask-fine">Ask gives general legal information, not legal advice. Check the official text and take advice from a qualified lawyer before you act.</p>
       </div>
     </section>
   );

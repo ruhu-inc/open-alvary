@@ -197,6 +197,9 @@ class StandInStripe:
                 return self.missing("subscription")
             if method == "DELETE":
                 sub["status"] = "canceled"
+            elif method == "POST" and "trial_end" in body:
+                sub["status"] = "trialing"
+                sub["items"]["data"][0]["current_period_end"] = int(body["trial_end"])
             return 200, sub
         if parts[0] == "invoices":
             if len(parts) == 1:
