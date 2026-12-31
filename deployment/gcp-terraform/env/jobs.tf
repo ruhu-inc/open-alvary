@@ -109,6 +109,8 @@ locals {
       }
     } : {},
   )
+  # The rest have 1Gi. The seed reads the whole catalogue: 1Gi ran out on 2026-12-30 and 2026-12-31.
+  job_memory     = { migrate = "4Gi" }
   scheduled_jobs = { for name, job in local.jobs : name => job if job.cron != null }
 
   # Moved off the shared account: the logins job always; access-role with the migrations, whose login it
@@ -193,7 +195,7 @@ resource "google_cloud_run_v2_job" "public" {
         resources {
           limits = {
             cpu    = "1"
-            memory = "1Gi"
+            memory = lookup(local.job_memory, each.key, "1Gi")
           }
         }
 
