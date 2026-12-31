@@ -881,6 +881,8 @@ REASONS = {
     "not_printed": "Nothing like it is printed there: the machine misread the page",
     "not_law": "It is printed, but is no part of the law: a stamp, a header, a handwritten mark",
     "elsewhere": "It is in the text already, in another place",
+    # A Gazette prints the languages of one law side by side, and the reader may take a word across.
+    "other_language": "It is another language's version of the law, printed on the same page",
 }
 
 
