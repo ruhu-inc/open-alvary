@@ -115,6 +115,21 @@ test("a change to part of an article is marked on the article as a change to tha
   await expect(page.locator("#article-3 .change-mark")).toHaveAttribute("title", "Substituted by An invented Law 2100");
 });
 
+test("the amending law's words open under the change they make, line by line, and only where recorded", async ({ page }) => {
+  const words = "3. Article 2 is replaced—\n\n“Article 2: The levy is payable yearly.”";
+  const said = { event_id: "e1", effect: "substituted", affected: "art. 2", affected_locators: ["art_2"], precision: "unknown", texts: [], amending_citation: "An invented Law 2099", amending_words: words };
+  const silent = { ...said, event_id: "e2", affected: "art. 3", affected_locators: ["art_3"], amending_words: undefined };
+  await changed(page, "**/site/v1/sources/rw-law-000-2099", (body) => ({ ...body, changes_summary: { total: 2, not_in_text: 2 } }));
+  await page.route("**/site/v1/sources/rw-law-000-2099/legal-changes*", (route) => route.fulfill({ json: { total: 2, items: [said, silent] } }));
+  await page.goto("/sources/rw-law-000-2099");
+  const section = page.locator("#law-changes");
+  await expect(section.locator("details blockquote")).toBeHidden();
+  await section.locator("summary").click(); // one only: nothing is offered where no words were recorded
+  await expect(section.locator("details blockquote")).toBeVisible();
+  expect(await section.locator("details blockquote").textContent()).toBe(words);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+});
+
 test("change markers and table match the edition, language and bytes together", async ({ page }) => {
   const path = "/site/v1/sources/rw-law-000-2099";
   const { text } = await (await page.request.get(path + "/text")).json();

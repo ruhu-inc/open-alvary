@@ -353,6 +353,7 @@ def _asserted(row: dict, public_texts: set[str], names_withheld: bool = False) -
 
 
 # An anchor answers with its whole span, never silently shortened (BUD-01), inside the 1 MiB JSON cap.
+PAGE_WORDS = 20_000  # bytes of amending words on a page of changes, so that an MCP answer holds it
 MAX_ANCHOR_BYTES = 900 * 1024
 # A text search serves its first 1,000 hits, 25 a page by default and 100 at most (API-03).
 MAX_HIT_OFFSET = 1000
@@ -641,13 +642,15 @@ class LegacyCatalogue:
         return self._changes
 
     def legal_changes(self, source_id: str, *, locator: str | None = None, limit: int = 50,
-                      cursor: str | None = None, current: bool = False) -> LegalChangePage:  # fmt: skip
+                      cursor: str | None = None, current: bool = False,
+                      page_words: int | None = PAGE_WORDS) -> LegalChangePage:  # fmt: skip
         """Every reviewed change by a later law to a record's words, newest first, a page at a time; with
         ``locator``, those that reach that part (as a read of it is qualified). Each says whether each
         published text of the record includes it (legal-status plan, Phase 2B).
 
         ``current`` leaves out what a later review corrected, before anything is sorted, counted or cut
-        (AR25): a reader's page is never filled by corrected answers. The history keeps them all."""
+        (AR25): a reader's page is never filled by corrected answers. The history keeps them all.
+        ``page_words`` ends a page early once it holds that many bytes of amending words."""
         from retrieval.qualifications import Qualifier, reaches, shared_labeller
 
         source, rights = self._require(source_id)
@@ -664,7 +667,13 @@ class LegacyCatalogue:
         start = _offset(cursor, "changes")
         anchors = Qualifier(self.repository.connection, self, self.now.date())
         items = []
+        words = 0
         for c in found[start : start + limit]:
+            # The words of a record whose own text is not published are not published either.
+            amending = c.amending_words if versions else None
+            words += len((amending or "").encode())
+            if items and page_words is not None and words > page_words:
+                break  # the rest are on the next page
             items.append(
                 LegalChangeView(
                     event_id=c.event_id, effect=c.effect,
@@ -685,14 +694,14 @@ class LegacyCatalogue:
                                      in_this_text=(c.in_texts or {}).get(v.id, "unknown"))
                         for v in versions
                     ),
-                    evidence_url=c.evidence_url, note=c.note, supersedes=c.supersedes,
+                    evidence_url=c.evidence_url, note=c.note, amending_words=amending, supersedes=c.supersedes,
                     superseded_by=later.get(c.event_id),
                 )
             )  # fmt: skip
-        more = start + limit < len(found)
+        after = start + len(items)
         return LegalChangePage(
             source_id=source.id, total=len(found), items=tuple(items),
-            next_cursor=_cursor(start + limit, "changes") if more else None,
+            next_cursor=_cursor(after, "changes") if after < len(found) else None,
         )  # fmt: skip
 
     def link_effects(self, newer: str, kind: str, older: str) -> list:

@@ -12656,7 +12656,7 @@
               }
             ],
             "title": "Amending Anchor Id",
-            "description": "Its amending provision, where published here: read it for the new words."
+            "description": "Its amending provision, where published here. The new words are there, and in `amending_words` when recorded."
           },
           "effective_from": {
             "anyOf": [
@@ -12739,6 +12739,18 @@
             ],
             "title": "Note",
             "description": "The reviewer's note."
+          },
+          "amending_words": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amending Words",
+            "description": "The amending law's own words that make the change, as a reviewer took them from its text. Absent when they are not recorded: read the source at `evidence_url`."
           },
           "supersedes": {
             "anyOf": [

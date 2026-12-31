@@ -533,6 +533,9 @@ table.changes td:nth-child(4), table.changes td:nth-child(6), table.changes td:n
 .toolbar-line input[type=search] { flex: 1 1 14rem; }
 .batch-row { display: grid; grid-template-columns: 8.5rem minmax(9rem, 1.4fr) minmax(10rem, 1fr) minmax(7rem, 1fr) minmax(6rem, 1fr) auto; gap: .35rem; align-items: center; margin-bottom: .35rem; }
 .batch-row input, .batch-row select { width: 100%; box-sizing: border-box; min-width: 0; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: .3rem .4rem; }
+.batch-row .batch-words { grid-column: 1 / -1; width: 100%; box-sizing: border-box; resize: vertical; }
+.amending-words > summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+.amending-words > div { white-space: pre-line; max-width: 60ch; margin-top: .3rem; }
 .batch-target { display: flex; gap: .3rem; align-items: center; min-width: 0; }
 .batch-target select { flex: 1 1 8rem; }
 .batch-target input { flex: 1 1 4.5rem; }

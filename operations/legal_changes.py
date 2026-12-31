@@ -76,6 +76,7 @@ def change_row(
         "in_texts": dict(in_texts or {}),
         "evidence_url": evidence.get("url"),
         "evidence_quote": evidence.get("quote"),
+        "amending_words": change.get("amending_words"),
         "note": change.get("note"),
         "reviewed_by": reviewer,
         "reviewed_at": when if isinstance(when, datetime) else datetime.fromisoformat(str(when)),
@@ -87,7 +88,7 @@ COLUMNS = (
     "event_id", "affected_work", "effect", "scope", "locators", "inserted", "insert_after", "amending_work",
     "amending_citation", "amending_provision", "amending_locator", "date_from", "date_to", "precision",
     "conditions", "in_texts", "evidence_url", "evidence_quote", "note", "reviewed_by", "reviewed_at",
-    "supersedes_event_id",
+    "supersedes_event_id", "amending_words",
 )  # fmt: skip
 
 

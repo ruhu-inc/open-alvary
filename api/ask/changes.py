@@ -21,16 +21,9 @@ import unicodedata
 from concurrent.futures import Executor
 from dataclasses import dataclass, replace
 
-from api.ask.library import Law, Library, LibraryError, Passage
+from api.ask.library import EFFECT, Law, Library, LibraryError, Passage, recorded
 
 LATER = {"amended_by", "repealed_by", "replaced_by", "superseded_by"}
-EFFECT = {
-    "substituted": "Replaced",
-    "inserted": "Added to",
-    "repealed": "Repealed",
-    "words_amended": "Amended",
-    "renumbered": "Renumbered",
-}
 TOP = re.compile(r"^(?:sec|art|reg|rule)_([0-9]+[a-z]{0,2})(?:_|$)", re.I)
 NUMBER = re.compile(
     r"\b(?:law|loi)\s*n\s*[o°º.]*\s*([0-9]+[a-z]*/[0-9]{4})", re.I
@@ -68,6 +61,16 @@ class Change:
     when: str | None = None
     passage: Passage | None = None
     whole: bool = False  # recorded for the law without saying which section
+    more: tuple[Passage, ...] = ()  # the rest of its words, when they are too long for one passage
+
+
+def part_of(locator: str) -> str:
+    """What a change is kept under: a section's number, or a schedule. Nothing for a chapter or a part, whose
+    sections are not known here: such a change is told with every section."""
+    if m := TOP.match(locator):
+        return m[1].lower()
+    first = locator.split("__")[0]
+    return first if first.startswith("sch") else ""
 
 
 @dataclass(frozen=True)
@@ -299,7 +302,9 @@ def check_law(library: Library, source_id: str, jurisdiction: str, pool: Executo
                 c.get("amending_work_id"), c.get("amending_provision") or "", c.get("note") or "", "reviewed",
                 seen.pop() if len(seen) == 1 else "unknown", c.get("effective_from"),
             )  # fmt: skip
-            hit = {m[1].lower() for x in where if (m := TOP.match(x))}
+            if words := recorded(source_id, c):
+                change = replace(change, passage=words[0], more=tuple(words[1:]))
+            hit = {k for x in where if (k := part_of(x))}
             for n in hit or {"*"}:
                 sections.setdefault(n, []).append(change if hit else replace(change, whole=True))
         later, unread = _later_laws(library, law, name, jurisdiction, pool)
@@ -307,6 +312,14 @@ def check_law(library: Library, source_id: str, jurisdiction: str, pool: Executo
         for other, about in later:
             hits, everywhere = read_later_law(library, other, name, about)
             for n, changes in hits.items():
+                # A reviewer's record stands in place of what is read here, and keeps the words found for it.
+                read = next((c.passage for c in changes if c.passage), None)
+                sections[n] = [
+                    replace(c, passage=read)
+                    if c.found == "reviewed" and c.by_source == other.id and not c.passage
+                    else c
+                    for c in sections.get(n, ())
+                ]
                 known = {c.by_source for c in sections.get(n, ()) if c.found == "reviewed"}
                 sections.setdefault(n, []).extend(c for c in changes if c.by_source not in known)
             if everywhere:
@@ -341,8 +354,11 @@ def note(passages: list[Passage], checks: dict[str, LawCheck]) -> tuple[list[Pas
     """The passages with their later changes noted, and the later laws' own words, as passages to cite."""
     out, held, added = [], {(p.source_id, p.locator) for p in passages}, []
     for p in passages:
-        found, m = checks[p.source_id], TOP.match(p.locator)
-        changes = found.sections.get("*", ()) + (found.sections.get(m[1].lower(), ()) if m else ())
+        if p.recorded:  # a later law's own words, which are not the words these changes were made to
+            out.append(p)
+            continue
+        found, part = checks[p.source_id], part_of(p.locator)
+        changes = found.sections.get("*", ()) + (found.sections.get(part, ()) if part else ())
         notes = list(found.notes)
         if not found.complete:
             notes.append("The check for later changes could not be finished.")
@@ -350,5 +366,5 @@ def note(passages: list[Passage], checks: dict[str, LawCheck]) -> tuple[list[Pas
         for c in changes:
             if c.passage and (c.passage.source_id, c.passage.locator) not in held:
                 held.add((c.passage.source_id, c.passage.locator))
-                added.append(c.passage)
+                added += [c.passage, *c.more]
     return out, added

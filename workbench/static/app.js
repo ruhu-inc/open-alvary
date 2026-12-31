@@ -3412,7 +3412,7 @@ async function eventsView(actId) {
     const anchor = provisionSelect(data.provisions, evidence.locator);
     const showAnchor = el("button", { class: "small", text: "Show its page", on: { click: () => { if (pageOf[anchor.value]) original.show(pageOf[anchor.value]); } } });
     anchor.addEventListener("change", touched);
-    const quote = el("textarea", { rows: 3, value: evidence.quote || "", placeholder: "The words that say so", on: { input: touched } });
+    const quote = el("textarea", { rows: 3, value: evidence.quote || "", placeholder: "The words that say so (not published)", on: { input: touched } });
     const url = el("input", { type: "url", value: evidence.url || "", on: { input: touched } });
     // The law that makes the change (asserting work). Empty means this law, as before; an amendment recorded
     // on the amended law names the amending law here, so the record no longer says the law amends itself.
@@ -3453,13 +3453,14 @@ async function eventsView(actId) {
     const hint = standing + (known.suggested ? ` (${known.stale ? "answered before the change or the text was edited" : "copied from another version"}: ${IN_TEXT_LABEL[known.suggested] || known.suggested}; choose to confirm)`
       : known.legacy ? ` (answered earlier, before each edition was answered on its own: ${IN_TEXT_LABEL[known.legacy] || known.legacy}; choose to confirm)` : "");
     const changeNote = el("textarea", { rows: 2, maxlength: 1000, value: ch.note || "", placeholder: "What the boxes above cannot say (optional)", on: { input: touched } });
+    const newWords = el("textarea", { rows: 5, value: ch.amending_words || "", placeholder: "The amending law's words that make this change, copied exactly", on: { input: touched } });
     const changeOf = () => {
       const names = insertedNames.value.split(",").map((x) => x.trim()).filter(Boolean);
       const given = { effect: optional(effect.value), asserting_citation: optional(citation.value.trim()), asserting_provision: optional(section.value.trim()),
         inserted: effect.value === "inserted" ? names : [], insert_after: effect.value === "inserted" ? optional(after.value) : null,
-        note: optional(changeNote.value.trim()) };
+        note: optional(changeNote.value.trim()), amending_words: optional(newWords.value.trim()) };
       if (ownText()) given.in_this_text = inText.value;
-      const any = given.effect || given.asserting_citation || given.asserting_provision || given.note || (given.in_this_text && given.in_this_text !== "unknown") || Object.keys(ch.in_texts || {}).length;
+      const any = given.effect || given.asserting_citation || given.asserting_provision || given.note || given.amending_words || (given.in_this_text && given.in_this_text !== "unknown") || Object.keys(ch.in_texts || {}).length;
       return any ? given : null;
     };
     const comment = el("textarea", { rows: 1, placeholder: "Note for the record (optional)" });
@@ -3505,7 +3506,7 @@ async function eventsView(actId) {
       field("Condition", conditions),
       field("Address of the text that says so", url),
       el("div", { class: "editor-grid" }, anchorBox, field("Corrects a published event", supersedes)),
-      field("Its words", quote),
+      field("The words that say so", quote),
       el("div", { class: "editor-subhead", text: "What it does to the words of the law" }),
       el("div", { class: "editor-grid" },
         field("Kind of change", effect),
@@ -3513,6 +3514,7 @@ async function eventsView(actId) {
         field("Its section", section),
         ownText() ? field("In this text?", inText, `does the text shown here include this change${hint}`) : null),
       insertedBox,
+      field("Amending words", newWords, "published under this law and read by Ask: exactly as the official text prints them"),
       field("Note on the change", changeNote),
       comment,
       el("p", { class: "editor-actions" },
@@ -3642,7 +3644,8 @@ async function lawChangesView(actId) {
           const [tone, word] = EVENT_STATUS[e.status] || ["medium", e.status];
           return el("tr", {},
             el("td", { text: whereOf(e) }),
-            el("td", { "data-label": "Change", text: spaced(c.effect || e.event.type) }),
+            el("td", { "data-label": "Change" }, spaced(c.effect || e.event.type),
+              c.amending_words ? el("details", { class: "amending-words" }, el("summary", { text: "Amending words" }), el("div", { text: c.amending_words })) : null),
             el("td", { "data-label": "By its section", text: c.asserting_provision || (e.event.evidence || {}).locator || "—" }),
             el("td", { "data-label": "From", text: e.event.date_from || (e.event.conditions ? "on a condition" : "—") }),
             el("td", { "data-label": "In this text?", text: inTextOf(e) }),
@@ -3683,7 +3686,7 @@ async function lawChangesView(actId) {
 }
 
 // Pasted change rows, one per line, columns split by tabs (from a spreadsheet) or by " | ": change,
-// provisions of this law, its section, its locator, its words, note. An inserted provision's column
+// provisions of this law, its section, its locator, the words that say so, note, amending words. An inserted provision's column
 // reads "s. 41A after sec_41". A first line naming the columns is skipped. Nothing is added unless
 // every line reads: the errors name each line that doesn't.
 function readPastedRows(text, effects, locators) {
@@ -3700,10 +3703,10 @@ function readPastedRows(text, effects, locators) {
     const line = `Line ${index + 1}`;
     const effect = effectOf(cells[0] || "");
     if (!effect) return errors.push(`${line}: "${cells[0]}" is not a change (${effects.map(spaced).join(", ")})`);
-    const [, place = "", section = "", sectionAt = "", quote = "", note = ""] = cells;
+    const [, place = "", section = "", sectionAt = "", quote = "", note = "", words = ""] = cells;
     if (!place) return errors.push(`${line}: no provision of this law`);
-    if (cells.length > 6) return errors.push(`${line}: ${cells.length} columns, at most 6`);
-    const row = { effect, section, sectionAt, quote, note };
+    if (cells.length > 7) return errors.push(`${line}: ${cells.length} columns, at most 7`);
+    const row = { effect, section, sectionAt, quote, note, words };
     if (effect === "inserted") {
       const split = place.match(/^(.*?)\s+after\s+(\S+)$/i);
       if (!split) return errors.push(`${line}: an inserted provision reads "s. 41A after sec_41"`);
@@ -3769,21 +3772,22 @@ function batchForm(data, id, done) {
     const after = provisionSelect(data.provisions, "");
     const section = el("input", { type: "text", placeholder: "s. 3" });
     const sectionAt = el("input", { type: "text", placeholder: "its locator (sec_3), if held", list: "amending-provisions" });
-    const quote = el("input", { type: "text", placeholder: "its words (optional)" });
+    const quote = el("input", { type: "text", placeholder: "the words that say so (optional, not published)" });
     const note = el("input", { type: "text", placeholder: "note (optional)" });
+    const words = el("textarea", { rows: 5, class: "batch-words", placeholder: "Amending words, copied exactly (published under this law)" });
     const target = el("div", { class: "batch-target" });
     if (given.effect) effect.value = given.effect;
     for (const [box, name] of [[effect, "Change"], [where, "Provisions changed"], [names, "Provisions inserted"], [after, "Inserted after"],
-      [section, "The amending law's section"], [sectionAt, "That section's locator"], [quote, "That section's words"], [note, "Note"]]) box.setAttribute("aria-label", name);
-    for (const [box, value] of [[where, given.where], [names, given.names], [after, given.after], [section, given.section], [sectionAt, given.sectionAt], [quote, given.quote], [note, given.note]]) {
+      [section, "The amending law's section"], [sectionAt, "That section's locator"], [quote, "The words that say so"], [note, "Note"], [words, "Amending words"]]) box.setAttribute("aria-label", name);
+    for (const [box, value] of [[where, given.where], [names, given.names], [after, given.after], [section, given.section], [sectionAt, given.sectionAt], [quote, given.quote], [note, given.note], [words, given.words]]) {
       if (value) box.value = value;
     }
     const drawTarget = () => target.replaceChildren(...(effect.value === "inserted" ? [names, el("span", { class: "muted small", text: "after" }), after] : [where]));
     effect.addEventListener("change", drawTarget);
     drawTarget();
-    const row = { effect, where, names, after, section, sectionAt, quote, note };
+    const row = { effect, where, names, after, section, sectionAt, quote, note, words };
     const line = el("div", { class: "batch-row" }, effect, target, el("div", { class: "batch-target" }, section, sectionAt), quote, note,
-      el("button", { class: "small", text: "Remove", on: { click: () => { rows.splice(rows.indexOf(row), 1); line.remove(); count(); } } }));
+      el("button", { class: "small", text: "Remove", on: { click: () => { rows.splice(rows.indexOf(row), 1); line.remove(); count(); } } }), words);
     rows.push(row);
     rowsBox.append(line);
     count();
@@ -3805,7 +3809,7 @@ function batchForm(data, id, done) {
         inserted: r.effect.value === "inserted" ? r.names.value.split(",").map((x) => x.trim()).filter(Boolean) : [],
         insert_after: r.effect.value === "inserted" ? optional(r.after.value) : null,
         asserting_provision: optional(r.section.value.trim()), evidence_locator: optional(r.sectionAt.value.trim()),
-        quote: optional(r.quote.value.trim()), note: optional(r.note.value.trim()),
+        quote: optional(r.quote.value.trim()), note: optional(r.note.value.trim()), amending_words: optional(r.words.value.trim()),
       })),
     };
     const result = await api(`/api/documents/${id}/changes/batch`, { method: "POST", body });
@@ -3818,13 +3822,13 @@ function batchForm(data, id, done) {
   const pasted = el("textarea", { rows: 4, placeholder: "words amended\tsec_5__subsec_2\ts. 3\tsec_3\t\"bank\" for \"institution\"\nrepealed\tsec_9\ts. 4\ninserted\ts. 41A after sec_41\ts. 6" });
   const paste = el("details", { class: "batch-paste" },
     el("summary", { text: "Paste rows" }),
-    el("p", { class: "muted small", text: "One change per line; columns separated by tabs (from a spreadsheet) or \" | \": change, provisions of this law, its section, its locator, its words, note. An inserted provision: \"s. 41A after sec_41\". The rows are added below: check each one there before proposing." }),
+    el("p", { class: "muted small", text: "One change per line; columns separated by tabs (from a spreadsheet) or \" | \": change, provisions of this law, its section, its locator, the words that say so, note, amending words. An inserted provision: \"s. 41A after sec_41\". The rows are added below: check each one there before proposing." }),
     pasted,
     el("p", { class: "editor-actions" }, el("button", { text: "Add these rows", on: { click: () => {
       const { rows: read, errors } = readPastedRows(pasted.value, data.effects, data.provisions.map((p) => p.locator));
       if (errors.length) return toast(errors.slice(0, 3).join("; ") + (errors.length > 3 ? `; and ${errors.length - 3} more` : ""));
       if (!read.length) return toast("Nothing to add");
-      const blank = rows.length === 1 && !["where", "names", "section", "sectionAt", "quote", "note"].some((k) => rows[0][k].value.trim());
+      const blank = rows.length === 1 && !["where", "names", "section", "sectionAt", "quote", "note", "words"].some((k) => rows[0][k].value.trim());
       if (blank) { rows.length = 0; rowsBox.replaceChildren(); }
       read.forEach((r) => addRow(r));
       pasted.value = "";
@@ -3840,7 +3844,7 @@ function batchForm(data, id, done) {
     field("Condition", conditions),
     el("div", { class: "editor-grid" }, field("Address of the amending law's text (needed)", url), field("In this text?", inText, "does the text shown include these changes")),
     allVersionsBox,
-    el("div", { class: "batch-box" }, el("div", { class: "batch-row batch-head" }, ["Change", "Provisions of this law", "Its section", "Its words", "Note", ""].map((h) => el("span", { class: "editor-label", text: h })))),
+    el("div", { class: "batch-box" }, el("div", { class: "batch-row batch-head" }, ["Change", "Provisions of this law", "Its section", "Words that say so", "Note", ""].map((h) => el("span", { class: "editor-label", text: h })))),
     // A change is what the later law does to this law's words; there is no "superseded" change (owner
     // pilot, 2026-12-09): whatever ends the whole law is one "repealed" row on "whole", and the status
     // panel above says whether the law is Repealed or Superseded.

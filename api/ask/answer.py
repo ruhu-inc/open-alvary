@@ -64,7 +64,7 @@ Rules:
 
 def shown(passages: list[Passage], records: dict[str, str]) -> str:
     """The passages as the writer reads them. ``records``: by law, what our record says of its status."""
-    out, told_at, recorded = [], {}, set()
+    out, told_at, stated = [], {}, set()
     for n, p in enumerate(passages, 1):
         lines = [f"[{n}] {p.citation}" + (f" · {p.heading}" if p.heading else "")]
         if p.status and p.status != "unknown":
@@ -79,13 +79,13 @@ def shown(passages: list[Passage], records: dict[str, str]) -> str:
             }.get(c.in_text, "")
             by = f"{c.effect} by {c.by_provision or c.by_title}{where}."
             if c.whole:
-                by = f"section not recorded. {by} What it did: {c.words or 'not recorded'}"
+                by = f"section not recorded. {by} What it did: {c.words or ('read that passage.' if where else 'not recorded')}"
             lines.append(f"LATER CHANGE: {by} {told}".strip())
         if p.changes_note:
             first = told_at.setdefault((p.source_id, p.changes_note), n)
             lines.append(f"NOTE: {p.changes_note if first == n else f'the same as at [{first}].'}")
-        if records.get(p.source_id) and p.source_id not in recorded:
-            recorded.add(p.source_id)
+        if records.get(p.source_id) and p.source_id not in stated and not p.recorded:
+            stated.add(p.source_id)
             lines.append(f"OUR RECORD of this law: {records[p.source_id]}")
         out.append("\n".join([*lines, p.text]))
     return "\n\n---\n\n".join(out)
@@ -105,6 +105,8 @@ def _reader_url(library: Library, source_id: str, passage: Passage | None) -> st
     # The public reader addresses provisions by locator. The internal node
     # ID identifies a passage for follow-ups but is not a page fragment.
     url = f"{library.base}/sources/{source_id}"
+    if passage and passage.recorded:
+        return url + "#law-changes"  # the words stand among the changes to this law
     if passage and passage.source_id == source_id and passage.locator not in ("", "document"):
         url += "#" + page_anchor({"locator": passage.locator})
     return url
@@ -112,18 +114,18 @@ def _reader_url(library: Library, source_id: str, passage: Passage | None) -> st
 
 def source(n: int, p: Passage, library: Library) -> dict:
     try:
-        law = library.law(p.source_id)
+        law = library.law(p.source_id) if not p.recorded else None  # not the status of the law it changes
     except LibraryError:
         law = None
     return {
         "n": n, "source_id": p.source_id, "anchor_id": p.anchor_id, "part": p.part, "title": p.title, "citation": p.citation,
         "heading": p.heading, "text": p.text, "status": law.status if law else None,
-        "status_note": law.status_note if law else "", "official_url": law.official_url if law else None,
+        "status_note": law.status_note if law else "", "official_url": law.official_url if law else p.recorded if p.recorded.startswith("http") else None,
         "url": _reader_url(library, p.source_id, p),
         "changes": [
             {"effect": c.effect, "by": c.by_provision or c.by_title, "found": c.found, "in_text": c.in_text, "when": c.when,
              "whole": c.whole, "did": c.words if c.whole else "",
-             "url": _reader_url(library, c.by_source, c.passage) if c.by_source else None}
+             "url": _reader_url(library, c.by_source or p.source_id, c.passage) if c.by_source or (c.passage and c.passage.recorded) else None}
             for c in p.changes
         ],
         "changes_note": p.changes_note,

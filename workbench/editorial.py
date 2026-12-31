@@ -59,6 +59,8 @@ TEXTUAL_EFFECTS = ("substituted", "inserted", "repealed", "words_amended", "renu
 EFFECT_TYPE = {"repealed": "repealed"}  # each other textual change is an "amended" event
 IN_THIS_TEXT = ("yes", "no", "partly", "unknown")
 MAX_BATCH = 200
+MOST_WORDS = 20_000  # characters of the amending law's words with one change, as the database allows (0097)
+MOST_WORD_BYTES = 40_000  # so that one change always fits an MCP answer
 SHA256 = re.compile(r"[0-9a-f]{64}")
 JSON_BODY = Body(...)
 
@@ -88,6 +90,21 @@ def problems(error: ValidationError) -> str:
 
 def _clean(value) -> str | None:
     return " ".join(str(value).split()) or None if value is not None else None
+
+
+def _words(value) -> str | None:
+    """The amending law's words, their lines kept. Refused when too long: words cut short would read as the
+    whole of what the law now says."""
+    if value is None:
+        return None
+    lines = [" ".join(line.split()) for line in str(value).splitlines()]
+    words = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+    if len(words) > MOST_WORDS or len(words.encode()) > MOST_WORD_BYTES:
+        raise ValueError(
+            f"the amending words are too long ({len(words):,} characters; at most {MOST_WORDS:,}): "
+            "enter each section as its own change"
+        )
+    return words or None
 
 
 # --- legal events (CPR-02) ---------------------------------------------------------------------------
@@ -157,6 +174,7 @@ def change_fields(given, text_sha256: str | None = None) -> dict | None:
         "insert_after": _clean(given.get("insert_after")),
         "in_this_text": _clean(given.get("in_this_text")) or "unknown",
         "note": (_clean(given.get("note")) or "")[:1000] or None,
+        "amending_words": _words(given.get("amending_words")),
     }
     if out["effect"] is not None and out["effect"] not in TEXTUAL_EFFECTS:
         raise ValueError(f"the change's effect must be one of {', '.join(TEXTUAL_EFFECTS)}")
@@ -744,6 +762,7 @@ def install(app: FastAPI, store, library, review) -> None:
                     "insert_after": after,
                     "in_this_text": body.get("in_this_text"),
                     "note": row.get("note"),
+                    "amending_words": row.get("amending_words"),
                 },
             }
             event_id = f"evt_{uuid.uuid4()}"

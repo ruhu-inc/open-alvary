@@ -17,7 +17,7 @@ from accounts.store import AccountError
 from api.ask import library as texts
 from api.ask import model as provider
 from api.ask import research
-from api.ask.answer import answer, check_quotes
+from api.ask.answer import _held, answer, check_quotes, shown, source
 from api.ask.changes import Checker, changed_by, name_of, names, numbers
 from api.ask.library import Law, LibraryError, Passage, SiteLibrary
 from api.ask.model import Spend
@@ -146,6 +146,59 @@ def test_a_reviewers_record_stands_in_place_of_what_the_check_read_in_the_same_l
     }  # fmt: skip
     (fee, _), later = check(Library(reviewed=[recorded]), *Library().held["old"])
     assert [(c.found, c.in_text, c.when) for c in fee.changes] == [("reviewed", "no", "2018-11-06")]
+
+
+RECORDED = {
+    "event_id": "evt_00000000-0000-4000-8000-000000000001", "effect": "substituted", "affected": "s. 7",
+    "amending_citation": "Widgets (Amendment) Act 2021", "amending_provision": "s. 3", "affected_locators": ["sec_7"],
+    "effective_from": "2021-02-01", "texts": [{"language": "en", "in_this_text": "no"}],
+    "amending_words": "7. The fee is nine hundred naira.", "evidence_url": "https://nass.example/act.pdf",
+}  # fmt: skip
+
+
+def test_the_recorded_words_of_an_amending_law_that_is_not_held_come_along_to_be_cited():
+    library = Library(reviewed=[RECORDED])
+    (fee, sue), later = check(library, *library.held["old"])
+    words = next(p for p in later if p.recorded)
+    assert (
+        words.text == "7. The fee is nine hundred naira."
+        and words.citation == "Widgets (Amendment) Act 2021, s. 3"
+    )
+    assert any(c.passage == words for c in fee.changes) and not any(c.passage == words for c in sue.changes)
+    told = shown([fee, words], {words.source_id: "In force."})
+    assert "Replaced by s. 3 (passage [2]). The words below do not include it." in told
+    # The status of the law it changes is not the status of the amending law, and its page is not a record here.
+    card = source(2, words, library)
+    assert (
+        card["status"] is None
+        and card["status_note"] == ""
+        and card["official_url"] == "https://nass.example/act.pdf"
+    )
+    assert card["url"].endswith("/sources/old#law-changes") and "was not checked" in card["changes_note"]
+    assert check_quotes('It says "The fee is nine hundred naira" [2].', [fee, words])[0]["ok"]
+
+
+def test_recorded_words_are_read_again_for_a_follow_up_and_dropped_once_corrected():
+    cited = [{"sources": [{"n": 2, "source_id": "old", "anchor_id": RECORDED["event_id"], "part": 0}]}]
+    assert [p.text for p in _held(Library(reviewed=[RECORDED]), cited)] == [RECORDED["amending_words"]]
+    assert _held(Library(reviewed=[RECORDED | {"superseded_by": "evt_x"}]), cited) == []
+
+
+def test_a_section_inserted_by_a_later_law_is_among_the_sections_ask_may_choose():
+    inserted = RECORDED | {"effect": "inserted", "affected": "s. 7", "inserted": ["s. 7A"], "insert_after": "sec_7",
+                           "affected_locators": [], "amending_words": "7A. Drones are widgets."}  # fmt: skip
+    library = Library(reviewed=[inserted, RECORDED | {"superseded_by": "evt_x"}])
+    chosen = [p for p in library.parts("old") if p.recorded]
+    assert [(p.heading, p.text) for p in chosen] == [("s. 7A: added", "7A. Drones are widgets.")]
+    assert check(library, *chosen)[0] == chosen  # its own words stay as they are, not marked as changed
+
+
+def test_amending_words_too_long_for_one_passage_are_all_given():
+    long = RECORDED | {"amending_words": "\n".join(f"({n}) " + "word " * 150 for n in range(1, 21))}
+    library = Library(reviewed=[long])
+    _, later = check(library, *library.held["old"])
+    said = [p for p in later if p.recorded]
+    assert len(said) > 1 and "(20)" in said[-1].text and len({p.key for p in said}) == len(said)
 
 
 def test_a_check_that_could_not_be_finished_says_so():

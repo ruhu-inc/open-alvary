@@ -167,7 +167,7 @@ def batches(records: list[dict], seeded: Corpus):
     offices = {a.id: a.model_dump(mode="json") for a in seeded.authorities}
     for x in records:
         j = x["jurisdiction_id"]
-        places.setdefault(j, {"id": j, "name": NAMES.get(j, j)})
+        places.setdefault(j, {"id": j, "name": NAMES.get(j, j), "country_code": j[:2].upper()})
         offices.setdefault(
             x["authority_id"],
             {"id": x["authority_id"], "jurisdiction_id": j, "kind": "other", "official_url": x["canonical_url"],
@@ -250,7 +250,7 @@ def changes(records: list[dict]) -> list[dict]:
                     "date_from": c.get("effective_from"), "date_to": c.get("effective_until"), "precision": c["precision"],
                     "conditions": c.get("conditions"), "evidence_url": c.get("evidence_url"), "note": c.get("note"),
                     "in_texts": json.dumps({t["content_hash"]: t["in_this_text"] for t in c["texts"]}),
-                    "supersedes_event_id": c.get("supersedes"),
+                    "supersedes_event_id": c.get("supersedes"), "amending_words": c.get("amending_words"),
                 })  # fmt: skip
     return rows
 

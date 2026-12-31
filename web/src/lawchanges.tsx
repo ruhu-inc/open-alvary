@@ -3,7 +3,7 @@
 // force may have sections a later law substituted, repealed or amended: the text here is the law as
 // published, so a reader is told which parts may not read as the law now does. The same rows the API and
 // MCP serve (GET /site/v1/sources/{id}/legal-changes).
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { anchorForLocator, type TextVersion } from "./published-text";
 import type { Source } from "./site";
 
@@ -28,6 +28,7 @@ export type LegalChange = {
   texts: ChangeInText[];
   evidence_url?: string | null;
   note?: string | null;
+  amending_words?: string | null;
   superseded_by?: string | null;
 };
 type Edition = Pick<TextVersion, "id" | "language" | "content_hash">;
@@ -282,7 +283,8 @@ export function LawChanges({ changes, version }: { changes: LegalChangePage; ver
               </th>
             </tr>
             {rows.map((c) => (
-              <tr key={c.event_id}>
+              <Fragment key={c.event_id}>
+              <tr className={c.amending_words ? "law-changes-worded" : undefined}>
                 <td>
                   {c.effect === "inserted"
                     ? `${(c.inserted ?? []).join(", ")} (after ${c.affected})`
@@ -305,6 +307,20 @@ export function LawChanges({ changes, version }: { changes: LegalChangePage; ver
                 <td>{when(c)}</td>
                 <td>{IN_TEXT[answer(c, version)]}</td>
               </tr>
+              {c.amending_words ? (
+                <tr className="law-changes-words">
+                  <td colSpan={4}>
+                    <details>
+                      <summary>
+                        Read the amending words
+                        <span className="visually-hidden"> for {c.effect === "inserted" ? (c.inserted ?? []).join(", ") : c.affected}</span>
+                      </summary>
+                      <blockquote>{c.amending_words}</blockquote>
+                    </details>
+                  </td>
+                </tr>
+              ) : null}
+              </Fragment>
             ))}
           </tbody>
         ))}

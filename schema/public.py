@@ -904,6 +904,9 @@ class LegalChangeView(WireModel):
     texts: tuple[ChangeInText, ...] = ()
     evidence_url: str | None = None
     note: str | None = None
+    # The amending law's own words, as a reviewer took them from its text; absent when not recorded, or when
+    # no text of the record is published.
+    amending_words: str | None = Field(**OMIT)
     supersedes: ID | None = None
     superseded_by: ID | None = None
 

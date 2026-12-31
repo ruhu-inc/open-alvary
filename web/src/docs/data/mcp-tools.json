@@ -3053,6 +3053,18 @@
               "default": null,
               "title": "Note"
             },
+            "amending_words": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Amending Words"
+            },
             "supersedes": {
               "anyOf": [
                 {

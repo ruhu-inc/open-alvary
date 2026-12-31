@@ -69,6 +69,7 @@ class Change:
     note: str | None = None
     date_to: date | None = None
     reviewed_at: datetime | None = None
+    amending_words: str | None = None
 
 
 def _holds(outer: str, inner: str) -> bool:
@@ -291,7 +292,8 @@ class Changes:
                     text(
                         "SELECT event_id, effect, scope, locators, date_from, precision, conditions, inserted,"
                         " insert_after, amending_work, amending_citation, amending_provision, amending_locator,"
-                        f" in_texts, evidence_url, supersedes_event_id, note, date_to, reviewed_at FROM {self.table}"
+                        f" in_texts, evidence_url, supersedes_event_id, note, date_to, reviewed_at, amending_words"
+                        f" FROM {self.table}"
                         " WHERE affected_work = :w ORDER BY event_id"
                     ),
                     {"w": work_id},
@@ -315,11 +317,12 @@ class Changes:
             unnamed = self._not_public({r[9] for r in rows if r[9]})
             self._of[work_id] = [
                 Change(r[0], r[1], r[2], tuple(r[3] or ()), r[4], r[5], r[6], tuple(r[7] or ()), r[8],
-                       # The amending law's record, citation, provision, part and official link: none of
+                       # The amending law's record, citation, provision, part, link and words: none of
                        # them when that record is not public now. The change itself is still told.
                        *((None,) * 4 if r[9] in unnamed else r[9:13]),
                        {k: v for k, v in (r[13] or {}).items() if k not in ambiguous},
-                       None if r[9] in unnamed else r[14], r[15], r[16], r[17], r[18])
+                       None if r[9] in unnamed else r[14], r[15], r[16], r[17], r[18],
+                       None if r[9] in unnamed else r[19])
                 for r in rows
             ]  # fmt: skip
         return self._of[work_id]

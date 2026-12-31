@@ -61,6 +61,7 @@ class Passage:
     changes_note: str = ""  # what the check could not settle
     part: int = 0  # which portion of a section too long to read whole, from 1; 0 is the section itself
     matched: str = ""  # the words a search found in it
+    recorded: str = ""  # for a later law's words kept with this law's changes: the address they were read at
 
     @property
     def key(self) -> tuple[str, int]:
@@ -147,6 +148,42 @@ def portions(p: Passage) -> list[Passage]:
         name = f"{p.heading[:100]} (portion {n} of {len(cuts)})"
         out.append(p.but(text="\n".join(lines).strip(), heading=name, part=n))
     return [x for x in out if x.text]
+
+
+EFFECT = {
+    "substituted": "Replaced",
+    "inserted": "Added to",
+    "repealed": "Repealed",
+    "words_amended": "Amended",
+    "renumbered": "Renumbered",
+}
+RECORDED = "These are the amending law's words as a reviewer recorded them. Whether that law has itself been changed since was not checked."
+
+
+def recorded(source_id: str, c: dict) -> list[Passage]:
+    """The amending law's words as a reviewer recorded them with a change, as passages to cite. The amending
+    law may have no record here: the words stand under the law they change, by the change's own ID."""
+    words = (c.get("amending_words") or "").strip()
+    if not words:
+        return []
+    by, where = c.get("amending_citation") or "A later law", c.get("amending_provision") or ""
+    citation = where if by in where else ", ".join(x for x in (by, where) if x)
+    part = ", ".join(c.get("inserted") or []) or c.get("affected") or ""
+    did = "added" if c.get("effect") == "inserted" else EFFECT.get(c.get("effect"), "Changed").lower()
+    heading = "The whole law: " + did if part == "whole" else f"{part}: {did}" if part else did.capitalize()
+    return portions(
+        Passage(
+            c["event_id"],
+            source_id,
+            c["event_id"],
+            by,
+            citation,
+            heading,
+            words,
+            changes_note=RECORDED,
+            recorded=c.get("evidence_url") or "-",
+        )  # fmt: skip
+    )
 
 
 def _bare(s: str) -> str:
@@ -313,8 +350,14 @@ class Library:
         ]
 
     def parts(self, source_id: str) -> list[Passage]:
-        """The law's sections, the long ones in portions."""
-        return [x for p in self.sections(source_id) for x in portions(p)]
+        """The law's sections, the long ones in portions, and after them the words later laws gave it, where a
+        reviewer recorded them: a section inserted since is in no published text."""
+        own = [x for p in self.sections(source_id) for x in portions(p)]
+        try:
+            later = [c for c in self.reviewed_changes(source_id) if not c.get("superseded_by")]
+        except LibraryError:
+            later = []  # the check for later changes says that it could not be finished
+        return own + [x for c in later for x in recorded(source_id, c)]
 
     def _pages(self, part: str, source_id: str) -> list[dict]:
         page = self._record(part, source_id) or {}

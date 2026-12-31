@@ -117,6 +117,8 @@ ADDED = {
     "GET /sources/{source_id} 200.publications: new field": "now has `publications`",
     # DETAILS-1: what a reviewer confirmed of a document beside its text.
     "GET /sources/{source_id} 200.details: new field": "now has `details`",
+    # The amending law's own words beside the change they make.
+    "GET /sources/{source_id}/legal-changes 200.items[].amending_words: new field": "can now have `amending_words`",
     "GET /series: new operation": "list-series",
     "GET /series/{series_id}: new operation": "get-series",
     # M11b-02: changes read by the series their record was published in.

@@ -120,6 +120,17 @@ def test_changes_and_events_are_published_and_kept_in_step(store):
     assert rows(store)[substituted[0]].in_texts == {SHA: "no", "b" * 64: "yes"}
 
 
+def test_amending_words_are_published_corrected_and_taken_away_with_the_reviewed_change(store):
+    publish_act(store, UNITS, effective_from=date(2023, 6, 12))
+    event_id, reviewed = head("substituted", amending_words="The levy is payable yearly.")
+    publish(store, {event_id: reviewed})
+    assert rows(store)[event_id].amending_words == "The levy is payable yearly."
+    assert publish(store, {event_id: reviewed})["changes"]["unchanged"] == 1
+    reviewed["event"]["change"]["amending_words"] = None
+    assert publish(store, {event_id: reviewed})["changes"]["updated"] == 1
+    assert rows(store)[event_id].amending_words is None
+
+
 def test_a_change_that_no_longer_fits_is_held_back_and_the_run_goes_on(store):
     publish_act(store, UNITS, effective_from=date(2023, 6, 12))
     gone = head("substituted", locators=("sec_9",))

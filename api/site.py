@@ -957,7 +957,7 @@ def create_site_app(
         _only(request)
 
         def read(service) -> dict:
-            page = service.legal_changes(source_id, limit=100, current=True)
+            page = service.legal_changes(source_id, limit=100, current=True, page_words=None)
             payload = page.model_dump(mode="json", exclude={"next_cursor"})
             payload["version_summaries"] = []
             for edition in page.items[0].texts if page.items else ():
