@@ -3982,6 +3982,7 @@ header nav a {
 .law-changes { margin-top: 52px; }
 .law-changes h2 { font: 400 26px/1.2 var(--serif); margin: 0 0 8px; }
 .law-changes-intro, .law-changes-more { font-size: 0.9rem; color: var(--muted); margin: 0 0 0.75rem; }
+.later-changes > .law-changes-more { margin-top: .75rem; }
 .law-changes-filter { display: inline-flex; gap: 0.5rem; align-items: center; font-size: 0.9rem; margin-bottom: 0.75rem; }
 .law-changes-filter input { padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; font: inherit; width: 8rem; }
 .law-changes-table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
@@ -3999,6 +4000,8 @@ header nav a {
   .law-changes-table tr:not(.law-changes-group) td { border: 0; padding: 2px 8px; }
   .law-changes-table tr.law-changes-worded { border-bottom: 0; }
   .law-changes-table tr.law-changes-words td { grid-column: 1 / -1; }
+  .later-changes .law-changes-table tr:not(.law-changes-group) { grid-template-columns: 1fr; }
+  .later-changes .law-changes-table td[data-label]::before { content: attr(data-label) ": "; color: var(--muted); }
 }
 .change-mark {
   display: inline-block;
@@ -4015,6 +4018,7 @@ header nav a {
   white-space: nowrap;
 }
 .change-mark::after { content: "Changed by a later law"; }
+.change-mark.later::after { content: "Later changed in the main law"; }
 .change-mark { user-select: none; }
 .change-mark:hover, .change-mark:focus-visible { text-decoration: underline; }
 @media print { .change-mark { display: none; } }

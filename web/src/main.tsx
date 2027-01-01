@@ -5,7 +5,7 @@ import { CurrentLaw, type History } from "./history";
 import { RecordActions, RecordCards, RecordTimeline, TextStatus } from "./record";
 import { CaseLawSection, type CaseLaw } from "./caselaw";
 import { Comparison } from "./comparison";
-import { ChangesBanner, CoverageLine, LawChanges, changeMarks, type LegalChangePage } from "./lawchanges";
+import { ChangesBanner, CoverageLine, LaterChanges, LawChanges, PutInBanner, changeMarks, laterMarks, type LegalChangePage } from "./lawchanges";
 import { RecordReport, ReportProvider, SelectionReport, TextReportHint } from "./report";
 import { createRoot } from "react-dom/client";
 import {
@@ -62,6 +62,7 @@ import { RootBoundary } from "./safe";
 import {
   MissingPart,
   ChangeMarks,
+  LaterMarks,
   PublishedText,
   TextContents,
   TextLanguages,
@@ -701,7 +702,7 @@ function Reader({ id }: { id: string }) {
   const text = useReading(id);
   const reading = text.reading;
   const changes = useData<LegalChangePage>(
-    source.data?.changes_summary || reading?.coverageStated
+    source.data?.changes_summary || source.data?.changes_to_words_put_in || reading?.coverageStated
       ? "/sources/" + encodeURIComponent(id) + "/legal-changes"
       : "",
   );
@@ -793,6 +794,7 @@ function Reader({ id }: { id: string }) {
                   changes={changes.data}
                   version={reading.version}
                 />
+                <PutInBanner source={s} changes={changes.data} />
                 <TextLanguages reading={reading} />
                 <TextLanguageStatement reading={reading} />
                 {!reading.pending && !reading.failed && !reading.line &&
@@ -800,7 +802,9 @@ function Reader({ id }: { id: string }) {
                 {reading.comparable && reading.version.language &&
                   <Comparison key={"compare-" + reading.version.id} source={id} language={reading.version.language} nodes={reading.provisions} />}
                 <ChangeMarks.Provider value={changeMarks(changes.data, reading.version)}>
-                  <PublishedText reading={reading} />
+                  <LaterMarks.Provider value={laterMarks(changes.data)}>
+                    <PublishedText reading={reading} />
+                  </LaterMarks.Provider>
                 </ChangeMarks.Provider>
                 <SelectionReport />
                 <p className="hash">SHA-256 {reading.version.content_hash}</p>
@@ -810,7 +814,7 @@ function Reader({ id }: { id: string }) {
             ) : (
               <TextProblem state={text.state} official={s.canonical_url} retry={text.retry} />
             )}
-            {changes.data?.items.length ? (
+            {changes.data?.items.some((c) => c.relation !== "on_words_put_in") ? (
               <LawChanges changes={changes.data} version={reading?.version} />
             ) : reading?.coverageStated && reading.version.language && changes.data?.coverage ? (
               <section className="law-changes" id="law-changes" aria-labelledby="law-changes-h">
@@ -818,6 +822,7 @@ function Reader({ id }: { id: string }) {
                 <CoverageLine coverage={changes.data.coverage[reading.version.language]} />
               </section>
             ) : null}
+            {changes.data ? <LaterChanges changes={changes.data} /> : null}
             <CaseLawSection data={caseLaw.data} />
             <RecordTimeline source={s} history={history.data} />
           </div>

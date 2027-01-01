@@ -757,10 +757,31 @@ const CELL_STATES: Record<string, string> = {
 // linking to "Changes to this law".
 export const ChangeMarks = createContext<Map<string, string[]>>(new Map());
 
+// block id -> what later laws did, in another law, to the words that block had put there. The block itself
+// did not change, so its marker never says that it did (amendment chains, 2027-01-01).
+export const LaterMarks = createContext<Map<string, string[]>>(new Map());
+
 function ChangeMark({ id }: { id: string | null }) {
   const marks = useContext(ChangeMarks);
+  const later = useContext(LaterMarks);
   const said = id ? marks.get(id) : undefined;
-  if (!said?.length) return null;
+  const elsewhere = id ? later.get(id) : undefined;
+  if (elsewhere?.length)
+    return (
+      <>
+        {said?.length ? <Mark said={said} /> : null}
+        <a
+          className="change-mark later"
+          href="#later-changes"
+          title={elsewhere.join("\n")}
+          aria-label={"Later changed in the main law: " + elsewhere.join("; ")}
+        />
+      </>
+    );
+  return said?.length ? <Mark said={said} /> : null;
+}
+
+function Mark({ said }: { said: string[] }) {
   // No text of its own: the page's text stays exactly the law's (its label is drawn by the stylesheet).
   return (
     <a

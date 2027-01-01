@@ -43,6 +43,7 @@ export type Source = {
   status_as_of?: string | null;
   status_note?: string | null;
   // What later laws did to its words (Phase 2B): how many changes, the parts they touch, how many no text has.
+  changes_to_words_put_in?: number;
   changes_summary?: { total: number; affected: string[]; affected_more: number; not_in_text: number } | null;
   rights_status: string;
   catalogue_note: string | null;
