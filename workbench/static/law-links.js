@@ -498,7 +498,7 @@ function laterChangesCard(data, actions) {
             el("td", { "data-label": "Put in by", text: put }),
             el("td", { "data-label": "Change" }, changeLabel(c.effect), c.amending_words ? el("details", { class: "amending-words" }, el("summary", { text: "Amending words" }), el("div", { text: c.amending_words })) : null),
             el("td", { "data-label": "By", text: [c.asserting_citation || e.event.asserting_work, c.asserting_provision].filter(Boolean).join(", ") }),
-            el("td", { "data-label": "From", text: e.event.date_from || (e.event.conditions ? "on a condition" : "—") }),
+            el("td", { class: "nowrap", "data-label": "From", text: e.event.date_from || (e.event.conditions ? "on a condition" : "—") }),
             el("td", { "data-label": "State" }, pill(tone, word)),
             el("td", {}, ...actions(e)));
         })))))));

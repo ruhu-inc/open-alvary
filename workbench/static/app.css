@@ -550,6 +550,7 @@ table.changes td:nth-child(4), table.changes td:nth-child(6), table.changes td:n
 .form-more > summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 .form-more[open] > summary { margin-bottom: .4rem; }
 .batch-words { resize: vertical; }
+table.changes td.nowrap { white-space: nowrap; }
 .where-line { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .3rem .8rem; align-items: center; padding: .5rem 0; border-top: 1px solid var(--line); }
 .editor-actions.end { display: flex; justify-content: flex-end; }
 .waiting-laws, .waiting-places { list-style: none; margin: 0; padding: 0; }
