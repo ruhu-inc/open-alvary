@@ -152,9 +152,16 @@ def test_an_unmarked_quotation_and_the_real_section_never_merge(quoted):
     assert body(listing(1, 2, 3, 4), lines)[1] == {"section_numbered_again"}
 
 
-@pytest.mark.parametrize("printed", ["2—(1)", "2 —(1)", "2 — (1)", "2- (1)", "2 - (1)", "2-(1)"])
-def test_a_sections_own_first_line_is_no_second_number(printed):
-    assert body(listing(1, 2, 3), numbered(["1.", printed, "3."])) == (["sec_1", "sec_2", "sec_3"], set())
+@pytest.mark.parametrize("notes", [[], ["Powers."], ["Powers.", "Cap. 5."]])
+@pytest.mark.parametrize(
+    "printed", ["2—(1)", "2 —(1)", "2 — (1)", "2- (1)", "2 - (1)", "2-(1)", "2.", "2. (1)"]
+)
+def test_a_sections_own_first_line_is_no_second_number(printed, notes):
+    first = {"kind": "paragraph", "text": f"{printed} The" + WORDS, **({"notes": notes} if notes else {})}
+    lines = [*numbered(["1."]), first, *numbered(["3."])]
+    assert body(listing(1, 2, 3), lines) == (["sec_1", "sec_2", "sec_3"], set())
+    twice = [*numbered(["1."]), first, *numbered(["2 - (1)", "3."])]
+    assert body(listing(1, 2, 3), twice)[1] == {"section_numbered_again"}
 
 
 def test_a_numbered_recital_before_section_1_is_an_error():

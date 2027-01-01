@@ -2898,12 +2898,15 @@ class ActBuilder(Builder):
         self.listed_opened.append((f"sec_{slug(found.group(1))}", leaf))
         return found
 
-    @staticmethod
-    def opens(node: Node, locator: str, index: int) -> bool:
-        """Whether a line is the one that opened the section at ``locator``, whichever rule read its number ("3—(1)")."""
+    def opens(self, node: Node, locator: str, index: int) -> bool:
+        """Whether a line is the one that opened the section at ``locator``, whichever rule read its number ("3—(1)").
+        The margin notes beside a line are read before it, and open nothing."""
         while node is not None and node.locator != locator:
             node = node.parent
-        return node is not None and min(i for held in node.walk() for i in held.leaves) == index
+        if node is None:
+            return False
+        lines = (i for held in node.walk() for i in held.leaves if self.leaves[i].role == "text")
+        return min(lines, default=-1) == index
 
     def check_listed(self) -> None:
         """Errors for the lines LISTED_SECTION matches that did not settle: a section the contents list that no line
